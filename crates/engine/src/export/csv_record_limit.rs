@@ -11,31 +11,49 @@ pub(crate) fn write_checked_csv<W: Write>(
 ) -> Result<(), AppError> {
     let mut checked = CheckedCsv::new(writer, MAX_RECORD_BYTES);
     let result = write(&mut checked);
-    if checked.exceeded {
-        return Err(AppError::Message(format!(
-            "A CSV record exceeds the {MAX_RECORD_BYTES}-byte import limit. No output was published."
-        )));
-    }
+    checked.records.check_limit()?;
     result
 }
 
 pub(crate) struct CheckedCsv<W> {
     writer: W,
-    limit: usize,
-    record_bytes: usize,
-    quoted: bool,
-    exceeded: bool,
+    records: CsvRecords,
 }
 
 impl<W> CheckedCsv<W> {
     fn new(writer: W, limit: usize) -> Self {
         Self {
             writer,
+            records: CsvRecords::new(limit),
+        }
+    }
+}
+
+pub(super) struct CsvRecords {
+    limit: usize,
+    record_bytes: usize,
+    quoted: bool,
+    exceeded: bool,
+}
+
+impl CsvRecords {
+    pub(super) fn new(limit: usize) -> Self {
+        Self {
             limit,
             record_bytes: 0,
             quoted: false,
             exceeded: false,
         }
+    }
+
+    pub(super) fn check_limit(&self) -> Result<(), AppError> {
+        if self.exceeded {
+            return Err(AppError::Message(format!(
+                "A CSV record exceeds the {}-byte import limit. No output was published.",
+                self.limit
+            )));
+        }
+        Ok(())
     }
 
     fn add_record_bytes(&mut self, count: usize) -> io::Result<()> {
@@ -49,10 +67,12 @@ impl<W> CheckedCsv<W> {
         self.record_bytes += count;
         Ok(())
     }
-}
 
-impl<W: Write> Write for CheckedCsv<W> {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+    pub(super) fn scan(
+        &mut self,
+        bytes: &[u8],
+        mut end_record: impl FnMut(usize) -> io::Result<()>,
+    ) -> io::Result<()> {
         let mut start = 0;
         for index in memchr2_iter(b'"', b'\n', bytes) {
             if bytes[index] == b'"' {
@@ -63,9 +83,16 @@ impl<W: Write> Write for CheckedCsv<W> {
                 self.add_record_bytes(index - start)?;
                 self.record_bytes = 0;
                 start = index + 1;
+                end_record(start)?;
             }
         }
-        self.add_record_bytes(bytes.len() - start)?;
+        self.add_record_bytes(bytes.len() - start)
+    }
+}
+
+impl<W: Write> Write for CheckedCsv<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.records.scan(bytes, |_| Ok(()))?;
         self.writer.write_all(bytes)?;
         Ok(bytes.len())
     }
@@ -97,7 +124,7 @@ mod tests {
                 .try_for_each(|chunk| writer.write_all(chunk))
                 .unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::FileTooLarge);
-            assert!(writer.exceeded);
+            assert!(writer.records.check_limit().is_err());
         }
     }
 }

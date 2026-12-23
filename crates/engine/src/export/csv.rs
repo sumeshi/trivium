@@ -283,13 +283,15 @@ pub fn export_project_with_job(
                     )
                 })?;
             } else {
-                write_batch(
-                    &mut *writer,
-                    &mut frame,
-                    missing,
-                    job,
-                    "failed to write CSV batch",
-                )?;
+                write_checked_csv(&mut *writer, |writer| {
+                    write_batch(
+                        writer,
+                        &mut frame,
+                        missing,
+                        job,
+                        "failed to write CSV batch",
+                    )
+                })?;
             }
             written += ids.len();
             job.check_cancelled()?;
@@ -345,36 +347,34 @@ fn write_batch(
     job: &JobContext,
     error_context: &'static str,
 ) -> Result<(), AppError> {
-    write_checked_csv(writer, |writer| {
-        if let Some(missing) =
-            missing.filter(|_| frame.columns().iter().any(|column| column.null_count() > 0))
-        {
-            let mut csv = csv::WriterBuilder::new().flexible(true).from_writer(writer);
-            let mut record = CsvRecord::default();
-            for row in 0..frame.height() {
-                if row.is_multiple_of(1024) {
-                    job.check_cancelled()?;
-                }
-                record.clear();
-                for column in frame.columns() {
-                    let value = column.get(row).context(error_context)?;
-                    record.push(anyvalue_text(&value).as_deref());
-                }
-                let row_missing = record.missing_fields();
-                missing.shortened |= row_missing.shortened;
-                missing.converted_to_empty |= row_missing.converted_to_empty;
-                csv.write_record(record.finish()).context(error_context)?;
+    if let Some(missing) =
+        missing.filter(|_| frame.columns().iter().any(|column| column.null_count() > 0))
+    {
+        let mut csv = csv::WriterBuilder::new().flexible(true).from_writer(writer);
+        let mut record = CsvRecord::default();
+        for row in 0..frame.height() {
+            if row.is_multiple_of(1024) {
+                job.check_cancelled()?;
             }
-            csv.flush().context(error_context)?;
-            return Ok(());
+            record.clear();
+            for column in frame.columns() {
+                let value = column.get(row).context(error_context)?;
+                record.push(anyvalue_text(&value).as_deref());
+            }
+            let row_missing = record.missing_fields();
+            missing.shortened |= row_missing.shortened;
+            missing.converted_to_empty |= row_missing.converted_to_empty;
+            csv.write_record(record.finish()).context(error_context)?;
         }
-        let mut csv = CsvWriter::new(writer).include_header(false);
-        if frame.width() == 1 {
-            // A missing single field must encode an empty cell. A bare newline
-            // would instead be skipped as a blank line by CSV readers.
-            csv = csv.with_null_value("\"\"".into());
-        }
-        csv.finish(frame).context(error_context)?;
-        Ok(())
-    })
+        csv.flush().context(error_context)?;
+        return Ok(());
+    }
+    let mut csv = CsvWriter::new(writer).include_header(false);
+    if frame.width() == 1 {
+        // A missing single field must encode an empty cell. A bare newline
+        // would instead be skipped as a blank line by CSV readers.
+        csv = csv.with_null_value("\"\"".into());
+    }
+    csv.finish(frame).context(error_context)?;
+    Ok(())
 }

@@ -1,14 +1,13 @@
 //! Split encoded CSV or JSON Lines for external ordering.
-use super::sorted_runs::ExternalSorter;
-use crate::{error::AppError, jobs::JobContext};
+use super::{csv_record_limit::CsvRecords, sorted_runs::ExternalSorter};
+use crate::{error::AppError, import::record_limit::MAX_RECORD_BYTES, jobs::JobContext};
 use std::io::{self, Write};
 pub(crate) struct RecordSink<'a> {
     sorter: &'a mut ExternalSorter,
     ranks: &'a [usize],
     job: &'a JobContext,
     record: Vec<u8>,
-    quoted: bool,
-    csv: bool,
+    csv: Option<CsvRecords>,
     bytes: u64,
     written: usize,
 }
@@ -19,14 +18,13 @@ impl<'a> RecordSink<'a> {
             ranks,
             job,
             record: Vec::new(),
-            quoted: false,
-            csv: true,
+            csv: Some(CsvRecords::new(MAX_RECORD_BYTES)),
             bytes: 0,
             written: 0,
         }
     }
     pub fn json_lines(mut self) -> Self {
-        self.csv = false;
+        self.csv = None;
         self
     }
     pub fn encode(
@@ -36,8 +34,11 @@ impl<'a> RecordSink<'a> {
         let result = write(&mut self);
         // The encoder may wrap cancellation as a generic write error.
         self.job.check_cancelled()?;
+        if let Some(records) = &self.csv {
+            records.check_limit()?;
+        }
         result?;
-        if !self.record.is_empty() || self.quoted || self.written != self.ranks.len() {
+        if !self.record.is_empty() || self.written != self.ranks.len() {
             return Err(AppError::Message("Incomplete encoded result batch.".into()));
         }
         Ok(self.bytes)
@@ -47,32 +48,31 @@ impl Write for RecordSink<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.bytes += bytes.len() as u64;
         let mut start = 0;
-        for index in memchr::memchr2_iter(b'"', b'\n', bytes) {
-            if bytes[index] == b'"' {
-                if self.csv {
-                    self.quoted = !self.quoted;
-                }
-            } else if !self.quoted {
-                let rank = self
-                    .ranks
-                    .get(self.written)
-                    .ok_or_else(|| io::Error::other("Writer emitted unexpected row"))?;
-                let segment = &bytes[start..=index];
-                if self.record.is_empty() {
-                    // Polars normally supplies whole records together. Pass
-                    // their exact bytes through without a second row buffer.
-                    self.sorter
-                        .push(*rank as u64, segment, self.job)
-                        .map_err(io::Error::other)?;
-                } else {
-                    self.record.extend_from_slice(segment);
-                    self.sorter
-                        .push(*rank as u64, &self.record, self.job)
-                        .map_err(io::Error::other)?;
-                    self.record.clear();
-                }
-                self.written += 1;
-                start = index + 1;
+        let mut end_record = |end: usize| {
+            let rank = self
+                .ranks
+                .get(self.written)
+                .ok_or_else(|| io::Error::other("Writer emitted unexpected row"))?;
+            let segment = &bytes[start..end];
+            let row = if self.record.is_empty() {
+                segment
+            } else {
+                self.record.extend_from_slice(segment);
+                &self.record
+            };
+            self.sorter
+                .push(*rank as u64, row, self.job)
+                .map_err(io::Error::other)?;
+            self.record.clear();
+            self.written += 1;
+            start = end;
+            Ok(())
+        };
+        if let Some(records) = &mut self.csv {
+            records.scan(bytes, end_record)?;
+        } else {
+            for newline in memchr::memchr_iter(b'\n', bytes) {
+                end_record(newline + 1)?;
             }
         }
         self.record.extend_from_slice(&bytes[start..]);
@@ -86,6 +86,28 @@ impl Write for RecordSink<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sorted_csv_reports_the_record_limit_even_if_the_encoder_wraps_the_error() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut sorter = ExternalSorter::new(&directory.path().join("runs")).unwrap();
+        let job = JobContext::none();
+        let mut sink = RecordSink::new(&mut sorter, &[1, 0], &job);
+        sink.csv = Some(CsvRecords::new(5));
+        let error = sink
+            .encode(|writer| {
+                writer.write_all(b"\"a\nb\"\n\"a\n").unwrap();
+                writer
+                    .write_all(b"bc\"\n")
+                    .map_err(|_| AppError::Message("write failed".into()))
+            })
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "A CSV record exceeds the 5-byte import limit. No output was published."
+        );
+    }
+
     #[test]
     fn quoted_newlines_and_escaped_quotes_survive_every_chunk_boundary() {
         check_chunks(
