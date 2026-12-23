@@ -185,6 +185,12 @@ impl StatsAccumulator {
         job.check_cancelled()
     }
 
+    pub(crate) fn only_blank_text(&self) -> bool {
+        self.hinted.is_none()
+            && !self.counts.is_empty()
+            && self.flags.nonblank_kind() == ColumnKind::Null
+    }
+
     pub fn finish(self, rare_max: u64, job: &JobContext) -> Result<ColumnStats, AppError> {
         if let Some(error) = &self.failure {
             return Err(AppError::Message(error.clone()));

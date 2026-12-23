@@ -58,6 +58,10 @@ pub struct ImportPreview {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(as = "Option<BTreeMap<usize, Vec<usize>>>", optional)]
     pub missing_columns: BTreeMap<usize, Vec<usize>>,
+    /// JSON strings that would otherwise look like literal values.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(as = "Option<BTreeMap<usize, Vec<usize>>>", optional)]
+    pub quoted_columns: BTreeMap<usize, Vec<usize>>,
     pub encoding: String,
     pub bom: bool,
     pub truncated: bool,
@@ -178,6 +182,7 @@ pub fn preview_import_from_path_with_job(
         columns: Vec::new(),
         rows: Vec::new(),
         missing_columns: BTreeMap::new(),
+        quoted_columns: BTreeMap::new(),
         encoding: crate::import::text_encoding::label(encoding).into(),
         bom,
         truncated: !complete,

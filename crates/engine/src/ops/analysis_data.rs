@@ -239,13 +239,19 @@ impl AnalysisSource {
         {
             return Ok(inferred.finish());
         }
-        let name = column.series.name().as_str();
+        self.source_column_kind(column.series.name().as_str(), job)
+    }
+
+    pub(super) fn source_column_kind(
+        &self,
+        name: &str,
+        job: &JobContext,
+    ) -> Result<ColumnKind, AppError> {
         if let Ok(Some(kind)) = cached_column_kind(&self.path, name) {
             job.check_cancelled()?;
             return Ok(kind);
         }
-        // A stale/missing cache still keeps the old whole-column inference for
-        // an empty result. Scan only this column without retaining its batches.
+        let mut inferred = KindFlags::default();
         let field = self.meta.require_column(name)?;
         let projection = [name.to_owned()];
         let mut reader = ProjectBatchReader::open(&self.path, &projection)?;

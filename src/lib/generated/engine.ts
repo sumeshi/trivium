@@ -93,7 +93,11 @@ columnLabels?: { [key in number]?: string }, columns: Array<string>, rows: Array
 /**
  * Zero-based missing JSON column indices by displayed row. Explicit nulls are present.
  */
-missingColumns?: { [key in number]?: Array<number> }, encoding: string, bom: boolean, truncated: boolean, suggestedDelimiter: string | null, warnings: Array<string>, };
+missingColumns?: { [key in number]?: Array<number> },
+/**
+ * JSON strings that would otherwise look like literal values.
+ */
+quotedColumns?: { [key in number]?: Array<number> }, encoding: string, bom: boolean, truncated: boolean, suggestedDelimiter: string | null, warnings: Array<string>, };
 export type ExportImportReportResult = { destination: string, issuesWritten: number,
 /**
  * Whether every recorded issue is present, independently of source recovery.

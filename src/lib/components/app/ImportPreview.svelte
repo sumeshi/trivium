@@ -86,8 +86,10 @@
   $: suggestion = $state.result?.suggestedDelimiter;
   const delimiterNames: Record<string, string> = { ',': 'comma', '\t': 'tab', ';': 'semicolon', '|': 'pipe' };
   const delimiterName = (value: string) => delimiterNames[value] ?? value;
-  const cellText = (value: string | null, missing: number[] | undefined, column: number) =>
-    value === null ? (missing?.includes(column) ? 'missing' : 'null') : displayString(value, 'missing');
+  const cellText = (value: string | null, column: number, missing?: number[], quoted?: number[]) => {
+    if (value === null) return missing?.includes(column) ? 'missing' : 'null';
+    return quoted?.includes(column) ? JSON.stringify(value) : displayString(value, 'missing');
+  };
   const applySuggestion = () => { if (suggestion !== null && suggestion !== undefined) dispatch('delimiter', suggestion); };
   onDestroy(() => preview.configure(null));
 </script>
@@ -129,7 +131,7 @@
                 {#each $state.result.rows as row, rowIndex}
                   <tr>
                     {#each row as value, column}
-                      <td class:placeholder={value === null}>{cellText(value, $state.result.missingColumns?.[rowIndex], column)}</td>
+                      <td class:placeholder={value === null}>{cellText(value, column, $state.result.missingColumns?.[rowIndex], $state.result.quotedColumns?.[rowIndex])}</td>
                     {/each}
                   </tr>
                 {/each}

@@ -603,7 +603,7 @@ fn a_literal_bom_after_the_encoding_marker_is_not_stripped_again() {
 }
 
 #[test]
-fn preview_marks_only_missing_json_keys_in_displayed_rows() {
+fn preview_distinguishes_missing_keys_and_literal_looking_json_strings() {
     let source = r#"[{"k":null},{"k":"null"},{},{"k":""}]"#;
     let (_, preview) = sample("values.json", source, ImportOptions::default());
     assert_eq!(
@@ -619,11 +619,20 @@ fn preview_marks_only_missing_json_keys_in_displayed_rows() {
         serde_json::to_value(preview).unwrap()["missingColumns"],
         serde_json::json!({"2":[0]})
     );
-    let (_, preview) = sample("values.jsonl", "{\"k\":null}\n", ImportOptions::default());
-    assert!(serde_json::to_value(preview)
-        .unwrap()
-        .get("missingColumns")
-        .is_none());
+    let values = r#"{"k":null}
+{"k":"42"}
+{"k":42}
+{"k":false}
+{"k":"false"}
+{"k":[1]}
+{"k":"[1]"}"#;
+    let (_, preview) = sample("values.jsonl", values, ImportOptions::default());
+    let result = serde_json::to_value(preview).unwrap();
+    assert!(result.get("missingColumns").is_none());
+    assert_eq!(
+        result["quotedColumns"],
+        serde_json::json!({"1":[0],"4":[0],"6":[0]})
+    );
 }
 
 #[test]

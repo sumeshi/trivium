@@ -226,22 +226,32 @@ fn display(
         }
         let mut row = vec![None; preview.columns.len()];
         let mut present = vec![false; row.len()];
+        let mut quoted = Vec::new();
         // Use the importer's object-field traversal. Arrays occupy a single cell.
         visit_fields(&value, |pointer, field| {
             if let Some(&index) = columns.get(pointer).filter(|&&index| index < row.len()) {
                 row[index] = value_to_cell(field);
                 present[index] = true;
+                if field
+                    .as_str()
+                    .is_some_and(crate::value_utils::json_kind::quote_string)
+                {
+                    quoted.push(index);
+                }
             }
             Ok(())
         })?;
         if !preview.add_row(row) {
             break;
         }
+        let row_index = preview.rows.len() - 1;
+        if !quoted.is_empty() {
+            quoted.sort_unstable();
+            preview.quoted_columns.insert(row_index, quoted);
+        }
         let missing: Vec<_> = (0..present.len()).filter(|&i| !present[i]).collect();
         if !missing.is_empty() {
-            preview
-                .missing_columns
-                .insert(preview.rows.len() - 1, missing);
+            preview.missing_columns.insert(row_index, missing);
         }
     }
     Ok(())

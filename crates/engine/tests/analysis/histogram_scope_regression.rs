@@ -214,6 +214,30 @@ fn empty_and_missing_only_selections_keep_the_source_kind() {
 }
 
 #[test]
+fn filtered_blank_text_stays_distinct_without_changing_the_chart_type() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("blank.csv");
+    fs::write(
+        &path,
+        "status,n,time,empty\nvalid,42,2026-01-01T00:00:00Z,\nkeep,,,\nkeep, , , \n",
+    )
+    .unwrap();
+    let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
+    let id = common::import(&store, &path);
+    let columns = common::column_ids(&store, id);
+    for (name, kind) in [("n", "int"), ("time", "datetime"), ("empty", "string")] {
+        let params =
+            json!({"projectId": id, "column": common::id(&columns, name), "search": "keep"});
+        let stats =
+            ops::stats::column_stats(&store, serde_json::from_value(params).unwrap()).unwrap();
+        assert_eq!(
+            (stats.kind.as_str(), stats.unique, stats.missing),
+            (kind, 2, 0)
+        );
+    }
+}
+
+#[test]
 fn stats_histogram_and_time_analysis_infer_types_from_the_same_filtered_rows() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("mixed.jsonl");

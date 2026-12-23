@@ -71,6 +71,7 @@ fn column_stats_with_limits(
             |row| Ok(json_kind::Row::read(&source.meta, &batch.frame, row)?.get(field)),
         )?;
     }
+    let blank_selection = source.ids.len() < source.meta.total_records && stats.only_blank_text();
     let mut result = stats.finish(payload.rare_max, job)?;
     if source
         .meta
@@ -79,6 +80,8 @@ fn column_stats_with_limits(
         .is_some_and(|formats| formats.contains_key(&field.id))
     {
         result.kind = "datetime".into();
+    } else if blank_selection {
+        result.kind = source.source_column_kind(&field.id, job)?.as_str().into();
     }
     Ok(result)
 }
