@@ -1,6 +1,6 @@
 //! The CSV crate accepts an open quoted field at EOF. Recovery must identify
 //! that unknown tail instead of fabricating a final merged record.
-use super::positions::PhysicalPositions;
+use super::{positions::PhysicalPositions, MAX_CSV_COLUMNS};
 use crate::{
     annotation_columns::MAX_LEADING_ANNOTATION_COLUMNS,
     import::{
@@ -98,7 +98,6 @@ pub(crate) struct QuoteCheckedReader<R> {
     record_bytes: usize,
     record_line: usize,
     record_fields: usize,
-    max_columns: usize,
     limit: usize,
     job: Option<JobId>,
     pending: Option<io::Error>,
@@ -120,11 +119,6 @@ impl<R: Read> QuoteCheckedReader<R> {
 
     pub(super) fn with_previews(mut self, capture: bool) -> Self {
         self.preview = capture.then(|| Box::new([0; MAX_SKIPPED_PREVIEW_BYTES]));
-        self
-    }
-
-    pub(super) fn with_column_limit(mut self, max_columns: usize) -> Self {
-        self.max_columns = max_columns;
         self
     }
 
@@ -151,7 +145,6 @@ impl<R: Read> QuoteCheckedReader<R> {
             record_bytes: 0,
             record_line: 1,
             record_fields: 1,
-            max_columns: super::super::MAX_CSV_COLUMNS,
             limit,
             job,
             pending: None,
@@ -176,10 +169,10 @@ impl<R: Read> QuoteCheckedReader<R> {
         }
         let record_end = newline && !matches!(self.state, State::Quoted);
         if byte == self.separator && !matches!(self.state, State::Quoted) {
-            if self.record_fields >= self.max_columns + MAX_LEADING_ANNOTATION_COLUMNS {
+            if self.record_fields >= MAX_CSV_COLUMNS + MAX_LEADING_ANNOTATION_COLUMNS {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, format!(
                     "CSV record starting on line {} exceeds the limit of {} data columns: at least {} data columns remain even after allowing the maximum leading Trivium annotation columns. No columns were discarded.",
-                    self.record_line, self.max_columns, self.max_columns + 1
+                    self.record_line, MAX_CSV_COLUMNS, MAX_CSV_COLUMNS + 1
                 )));
             }
             self.record_fields += 1;

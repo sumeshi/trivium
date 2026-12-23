@@ -19,6 +19,19 @@ pub(crate) fn blank_json_line(line: &str) -> bool {
         .all(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
 }
 
+/// Maximum data columns in an imported source and in any generated result
+/// that must remain exportable and reimportable.
+pub(crate) const MAX_DATA_COLUMNS: usize = 4_096;
+
+pub(crate) fn check_generated_columns(columns: usize) -> Result<(), crate::error::AppError> {
+    if columns > MAX_DATA_COLUMNS {
+        return Err(crate::error::AppError::InvalidImportSource(format!(
+            "This result would have {columns} columns. Generated results support up to {MAX_DATA_COLUMNS} columns."
+        )));
+    }
+    Ok(())
+}
+
 /// The selected filename determines both preview and import format.
 pub(crate) fn source_format(path: &std::path::Path) -> &'static str {
     let extension = path

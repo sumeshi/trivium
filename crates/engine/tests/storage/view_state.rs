@@ -178,6 +178,45 @@ fn view_state_round_trips_all_fields() {
 }
 
 #[test]
+fn saved_view_search_uses_the_shared_search_trim_rule() {
+    let (_root, store, id, _) = setup();
+    let mut state = sample_state();
+    state.search = " \u{feff} ".into();
+    save(&store, id, &state);
+    assert_eq!(load(&store, id).unwrap().search, "");
+}
+
+#[test]
+fn saved_views_validate_pattern_rules_before_replacing_the_view() {
+    let (_root, store, id, _) = setup();
+    let state = |pattern: &str| ViewState {
+        condition: Some(json!({
+            "type": "group", "id": "root", "kind": "and", "collapsed": false,
+            "children": [{
+                "type": "format", "id": "leaf", "columns": ["c000001"], "negated": false,
+                "format": {"schemaVersion": 1, "id": "test-format", "name": "Test", "pattern": pattern,
+                    "examples": [{"text": "a", "values": ["a"]}]}
+            }]
+        })),
+        ..Default::default()
+    };
+    for pattern in ["(?<=x)y", "b"] {
+        assert!(save_view_state(
+            &store,
+            SaveViewStatePayload {
+                project_id: id,
+                state: state(pattern),
+                expected_revision: None,
+            }
+        )
+        .is_err());
+    }
+    assert!(load(&store, id).is_none());
+    save(&store, id, &state("a"));
+    assert!(load(&store, id).is_some());
+}
+
+#[test]
 fn minimal_view_payload_saves_without_a_flag_filter_or_rules() {
     let (_root, store, id, _) = setup();
     let payload = serde_json::from_value(json!({

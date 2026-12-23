@@ -133,7 +133,7 @@ fn valid_display_format(value: &str) -> bool {
 }
 
 fn valid_format(value: &Value) -> bool {
-    use crate::formats::FormatDefinition;
+    use crate::formats::{CompiledFormat, FormatDefinition};
     value.is_object()
         && value.get("examples").is_none_or(|v| {
             v.as_array()
@@ -142,9 +142,8 @@ fn valid_format(value: &Value) -> bool {
         && ["valueGroup", "validation"]
             .iter()
             .all(|key| value.get(key).is_none_or(|v| !v.is_null()))
-        && FormatDefinition::deserialize(value).is_ok_and(|f| {
-            f.schema_version == 1 && !f.id.trim().is_empty() && !f.name.trim().is_empty()
-        })
+        && FormatDefinition::deserialize(value)
+            .is_ok_and(|definition| CompiledFormat::new(&definition).is_ok())
 }
 
 fn normalize_map<T>(
@@ -312,6 +311,7 @@ fn normalize_group_panel(panel: &mut SavedGroupPanel, known: &HashSet<&str>) -> 
 }
 
 fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), AppError> {
+    state.search = crate::search::trim_search_text(&state.search).to_owned();
     if state.version != VIEW_STATE_VERSION {
         return Err(AppError::Message("Unsupported view state version.".into()));
     }
@@ -391,7 +391,6 @@ pub fn save_view_state(
     store: &ProjectsStore,
     mut payload: SaveViewStatePayload,
 ) -> Result<Option<String>, AppError> {
-    payload.state.search = crate::search::trim_search_text(&payload.state.search).to_owned();
     let meta = store
         .try_find(&payload.project_id)
         .map_err(AppError::from)?

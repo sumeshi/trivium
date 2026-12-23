@@ -103,7 +103,7 @@ fn import_csv(
             ))
         }
     };
-    let mut importer = csv::CsvImporter::open_with_column_limit(
+    let mut importer = csv::CsvImporter::open_with_columns(
         source,
         csv::build_delimiter(config.delimiter)?,
         csv::BatchLimits::default(),
@@ -111,7 +111,6 @@ fn import_csv(
         job,
         config.diagnostics,
         csv::ColumnOptions {
-            max_columns: options.max_columns,
             restore_annotations: config.restore_annotations,
             allow_short_rows: options.allow_short_rows,
         },

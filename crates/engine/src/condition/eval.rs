@@ -19,7 +19,7 @@ mod tags;
 mod text;
 pub use bound::BoundNode;
 pub(crate) use bound::RowSource;
-pub(crate) use budget::validate as validate_budget;
+pub(crate) use budget::validate_query;
 pub use formats::PreparedFormat;
 use ordered::{ordered_matches, OrderedBound};
 pub use tags::TagFilter;
@@ -134,8 +134,21 @@ impl PreparedNode {
         Self::prepare_inner(node, true)
     }
 
-    pub(crate) fn and(self, other: Self) -> Self {
-        Self::group(GroupKind::And, vec![self, other])
+    pub(crate) fn prepare_query(
+        search: Option<&Node>,
+        condition: Option<&Node>,
+    ) -> Result<Option<Self>, EvalError> {
+        validate_query(search, condition)?;
+        let search = search
+            .map(|node| Self::prepare_inner(node, true))
+            .transpose()?;
+        let condition = condition
+            .map(|node| Self::prepare_inner(node, false))
+            .transpose()?;
+        Ok(match (search, condition) {
+            (Some(left), Some(right)) => Some(Self::group(GroupKind::And, vec![left, right])),
+            (left, right) => left.or(right),
+        })
     }
 
     fn group(kind: GroupKind, children: Vec<Self>) -> Self {

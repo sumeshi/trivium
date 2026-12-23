@@ -486,12 +486,12 @@ fn nearby_json_keeps_original_types_missing_columns_and_collision_free_provenanc
 }
 
 #[test]
-fn nearby_preserves_all_source_columns_and_provenance_at_the_import_limit() {
+fn nearby_preserves_source_columns_at_the_derived_limit_and_exports_reimportable_results() {
     use trivium_engine::import::csv::MAX_CSV_COLUMNS;
 
     let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
     let path = root.path().join("wide.csv");
-    let mut writer = csv::Writer::from_path(&path).unwrap();
     let mut headers = [
         "trivium-safe",
         "trivium-suspicious",
@@ -503,16 +503,17 @@ fn nearby_preserves_all_source_columns_and_provenance_at_the_import_limit() {
     ]
     .map(str::to_string)
     .to_vec();
-    headers.extend((2..=MAX_CSV_COLUMNS).map(|position| format!("Column {position}")));
+    headers
+        .extend((headers.len()..MAX_CSV_COLUMNS - 1).map(|position| format!("Column {position}")));
     let timestamp = "2015-03-22T14:33:53.237Z";
     let mut row = vec!["safe", "", "", "original data", "", "", timestamp];
     row.resize(headers.len(), "wide value");
+    let mut writer = csv::Writer::from_path(&path).unwrap();
     writer.write_record(&headers).unwrap();
     writer.write_record(&row).unwrap();
     writer.flush().unwrap();
     drop(writer);
-
-    let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
+    assert_eq!(headers.len(), MAX_CSV_COLUMNS - 1);
     let source = create_project(
         &store,
         CreateProjectPayload {
@@ -537,7 +538,7 @@ fn nearby_preserves_all_source_columns_and_provenance_at_the_import_limit() {
         &JobContext::none(),
     )
     .unwrap();
-    assert_eq!(result.meta.columns.len(), headers.len() + 1);
+    assert_eq!(result.meta.columns.len(), MAX_CSV_COLUMNS);
     assert_eq!(result.meta.total_records, 1);
     let cells = common::rows(&store, result.meta.id).remove(0);
     assert_eq!(result.meta.columns[0].label, "Source row");
@@ -553,8 +554,55 @@ fn nearby_preserves_all_source_columns_and_provenance_at_the_import_limit() {
         assert_eq!(common::cell_text(&cells, &column.id), Some(*value));
     }
 
+    for include_annotations in [false, true] {
+        let destination = root
+            .path()
+            .join(format!("nearby-export-{include_annotations}.csv"));
+        let exported = export_project(
+            &store,
+            ExportProjectPayload {
+                project_id: result.meta.id,
+                destination: destination.to_string_lossy().into_owned(),
+                allow_overwrite: false,
+                scope: Some("all".into()),
+                spec: QuerySpec::default(),
+                columns: None,
+                row_indices: None,
+                include_annotations: Some(include_annotations),
+            },
+        )
+        .unwrap();
+        assert_eq!(exported.rows, 1);
+        assert_eq!(
+            exported.columns.len(),
+            MAX_CSV_COLUMNS + if include_annotations { 6 } else { 0 }
+        );
+        let imported = create_project(
+            &store,
+            CreateProjectPayload {
+                path: destination.to_string_lossy().into(),
+                description: None,
+                delimiter: None,
+                restore_annotations: Some(include_annotations),
+                import_options: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(imported.meta.total_records, 1);
+        assert_eq!(imported.meta.columns.len(), exported.columns.len());
+        let imported_row = common::rows(&store, imported.meta.id).remove(0);
+        let trace = imported
+            .meta
+            .columns
+            .iter()
+            .find(|column| column.label == "Source row")
+            .unwrap();
+        assert_eq!(common::cell_text(&imported_row, &trace.id), Some("1"));
+    }
+
     let result_column_id = common::id(&common::column_ids(&store, result.meta.id), "Timestamp");
-    let nested = open_nearby_csv(
+    let before = store.try_all().unwrap().len();
+    let error = open_nearby_csv(
         &store,
         OpenNearbyCsvPayload {
             expected_datetime_formats: Default::default(),
@@ -565,15 +613,15 @@ fn nearby_preserves_all_source_columns_and_provenance_at_the_import_limit() {
         },
         &JobContext::none(),
     )
-    .unwrap();
-    assert_eq!(nested.meta.columns.len(), result.meta.columns.len() + 1);
-    assert_eq!(nested.meta.columns[0].label, "Source row (2)");
-    assert_eq!(nested.meta.columns[1].label, "Source row");
-    let nested_cells = common::rows(&store, nested.meta.id).remove(0);
-    let expected = ["1", "1"].into_iter().chain(row);
-    for (column, value) in nested.meta.columns.iter().zip(expected) {
-        assert_eq!(common::cell_text(&nested_cells, &column.id), Some(value));
-    }
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains(&(MAX_CSV_COLUMNS + 1).to_string())
+            && error.to_string().contains(&MAX_CSV_COLUMNS.to_string()),
+        "{error}"
+    );
+    assert_eq!(store.try_all().unwrap().len(), before);
     assert_eq!(store.staging_root().read_dir().unwrap().count(), 0);
 }
 

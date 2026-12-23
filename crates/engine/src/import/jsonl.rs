@@ -26,7 +26,7 @@ pub const DEFAULT_BATCH_ROWS: usize = 50_000;
 /// memory. A single oversized record still forms a batch of its own.
 pub const DEFAULT_BATCH_BYTES: usize = 8 * 1024 * 1024;
 /// Bound dense schema overhead before any row-by-column buffers are allocated.
-pub const MAX_JSON_COLUMNS: usize = 4_096;
+pub const MAX_JSON_COLUMNS: usize = crate::import::MAX_DATA_COLUMNS;
 /// Total UTF-8 bytes of distinct escaped column paths, including shared prefixes.
 const MAX_JSON_PATH_BYTES: usize = 8 * 1024 * 1024;
 /// How many scanned records pass between progress reports during pass 1.
@@ -74,6 +74,30 @@ impl Default for JsonColumnPaths {
 }
 
 impl JsonColumnPaths {
+    fn from_columns(columns: &[ColumnMeta]) -> Result<Self, AppError> {
+        crate::import::check_generated_columns(columns.len())?;
+        let remaining_path_bytes = columns
+            .iter()
+            .try_fold(MAX_JSON_PATH_BYTES, |bytes, column| {
+                bytes.checked_sub(column.source.len())
+            })
+            .ok_or_else(|| Self::path_budget_error(1))?;
+        Ok(Self {
+            index: columns
+                .iter()
+                .enumerate()
+                .map(|(index, column)| (column.source.clone(), index))
+                .collect(),
+            remaining_path_bytes,
+        })
+    }
+
+    fn path_budget_error(record: usize) -> AppError {
+        AppError::InvalidImportSource(format!(
+            "JSON record {record} exceeds the {MAX_JSON_PATH_BYTES}-byte limit for total flattened column paths. No columns were discarded."
+        ))
+    }
+
     pub(crate) fn collect(
         &mut self,
         value: &serde_json::Value,
@@ -90,9 +114,10 @@ impl JsonColumnPaths {
                     "JSON record {record} exceeds the limit of {MAX_JSON_COLUMNS} flattened columns. No columns were discarded."
                 )));
             }
-            self.remaining_path_bytes = self.remaining_path_bytes.checked_sub(pointer.len()).ok_or_else(|| {
-                AppError::InvalidImportSource(format!("JSON record {record} exceeds the {MAX_JSON_PATH_BYTES}-byte limit for total flattened column paths. No columns were discarded."))
-            })?;
+            self.remaining_path_bytes = self
+                .remaining_path_bytes
+                .checked_sub(pointer.len())
+                .ok_or_else(|| Self::path_budget_error(record))?;
             self.index.insert(pointer.to_owned(), order);
             new_column(pointer, order);
             Ok(())
@@ -178,14 +203,9 @@ impl JsonImporter {
         let metadata = fs::metadata(path)
             .map_err(|e| AppError::Message(format!("Failed to read file metadata: {}", e)))?;
         let mut pointers = Vec::new();
-        let mut paths = JsonColumnPaths {
-            index: source_columns
-                .unwrap_or_default()
-                .iter()
-                .enumerate()
-                .map(|(index, column)| (column.source.clone(), index))
-                .collect(),
-            ..JsonColumnPaths::default()
+        let mut paths = match source_columns {
+            Some(columns) => JsonColumnPaths::from_columns(columns)?,
+            None => JsonColumnPaths::default(),
         };
         let mut rows = 0usize;
 
@@ -395,6 +415,22 @@ pub(crate) fn retain_columns(value: &mut serde_json::Value, columns: &HashMap<St
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn generated_json_columns_obey_the_width_and_path_budgets() {
+        let sources: Vec<_> = (0..=MAX_JSON_COLUMNS)
+            .map(|index| format!("/key{index}"))
+            .collect();
+        let mut columns = crate::import::columns::identify(&sources, true);
+        assert!(JsonColumnPaths::from_columns(&columns).is_err());
+        columns.pop();
+        assert_eq!(
+            JsonColumnPaths::from_columns(&columns).unwrap().index.len(),
+            MAX_JSON_COLUMNS
+        );
+        columns[0].source = "x".repeat(MAX_JSON_PATH_BYTES);
+        assert!(JsonColumnPaths::from_columns(&columns).is_err());
+    }
 
     #[test]
     fn path_budget_counts_distinct_escaped_paths_across_records() {

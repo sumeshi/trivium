@@ -9,7 +9,7 @@ const MAX_TOKENS: usize = MAX_TERMS * 3;
 /// Parse a query whose original input size was already checked. Resolving a
 /// short column label to its internal ID can increase the text length.
 pub(crate) fn parse_search_query_syntax(input: &str) -> Result<Vec<SearchToken>, String> {
-    let input = input.trim();
+    let input = super::trim_search_text(input);
     if input.is_empty() {
         return Ok(Vec::new());
     }
@@ -96,6 +96,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn bom_only_queries_trim_to_empty_like_the_search_box() {
+        for query in ["\u{feff}", " \u{feff}\u{85}\t"] {
+            validate_search_query(query).unwrap();
+            assert!(crate::condition::parse_resolved_search_node(query)
+                .unwrap()
+                .is_none());
+        }
+        assert_eq!(
+            crate::condition::parse_resolved_search_node("\u{feff}alpha\u{feff}").unwrap(),
+            crate::condition::parse_resolved_search_node("alpha").unwrap()
+        );
     }
 
     #[test]

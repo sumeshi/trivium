@@ -15,7 +15,7 @@ use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::models::{CellKind, ProjectMeta};
 use crate::store::ProjectsStore;
-use crate::value_utils::{analysis_value, anyvalue_to_search_string, exact::key_kind, json_kind};
+use crate::value_utils::{analysis_value, anyvalue_to_search_string, json_kind};
 
 use super::analysis_data::{AnalysisSource, SelectedRows};
 use super::query::{QuerySpec, ResultRequest};
@@ -270,7 +270,7 @@ fn build_tree(
                     } else {
                         types.get(field)
                     };
-                    let kind = key_kind(json_kind::cell_kind(tag, &value)?);
+                    let kind = group_cell_kind(json_kind::cell_kind(tag, &value)?);
                     GroupValue {
                         label,
                         value: original,
@@ -315,6 +315,15 @@ fn build_tree(
             datetime_formats,
         },
     ))
+}
+
+// Grouping intentionally puts missing and explicit null in one absent bucket.
+fn group_cell_kind(kind: CellKind) -> CellKind {
+    if kind == CellKind::Missing {
+        CellKind::Null
+    } else {
+        kind
+    }
 }
 
 fn to_response(node: GroupNode, observation_format: SecondsFormat) -> GroupTreeNode {

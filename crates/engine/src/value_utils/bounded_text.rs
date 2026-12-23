@@ -10,9 +10,9 @@ pub(crate) fn present_text<'a>(
     limit: usize,
 ) -> Result<Option<Cow<'a, str>>, ()> {
     match value {
-        AnyValue::Null | AnyValue::String(_) | AnyValue::StringOwned(_) => {
-            Ok(super::anyvalue_text(value))
-        }
+        AnyValue::Null => Ok(None),
+        AnyValue::String(text) => bounded_text(text, limit),
+        AnyValue::StringOwned(text) => bounded_text(text.as_str(), limit),
         _ => {
             let mut output = Text {
                 value: String::new(),
@@ -22,6 +22,13 @@ pub(crate) fn present_text<'a>(
             Ok(present.then_some(Cow::Owned(output.value)))
         }
     }
+}
+
+fn bounded_text(text: &str, limit: usize) -> Result<Option<Cow<'_, str>>, ()> {
+    if text.len() > limit {
+        return Err(());
+    }
+    Ok(Some(Cow::Borrowed(text)))
 }
 
 struct Text {
@@ -90,5 +97,19 @@ fn is_present(value: &AnyValue) -> bool {
         AnyValue::Null => false,
         AnyValue::List(series) => series.iter().any(|value| is_present(&value)),
         _ => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn string_values_enforce_the_byte_limit() {
+        for value in [AnyValue::String("abc"), AnyValue::StringOwned("abc".into())] {
+            assert_eq!(present_text(&value, 3).unwrap().unwrap(), "abc");
+            assert!(present_text(&value, 2).is_err());
+        }
+        assert!(present_text(&AnyValue::String("é"), 1).is_err());
     }
 }

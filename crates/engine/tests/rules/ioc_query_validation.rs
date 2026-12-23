@@ -99,6 +99,8 @@ fn search_validation_distinguishes_blank_input_from_empty_or_incomplete_expressi
     for query in [
         "",
         " \t\n",
+        "\u{feff}",
+        " \u{feff}\u{85} ",
         "powershell",
         "command:powershell|notepad",
         "one|||two",

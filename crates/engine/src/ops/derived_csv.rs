@@ -12,7 +12,6 @@ use crate::{
     analysis::group_time::GroupGranularity,
     error::AppError,
     export::limited::write_limited,
-    import::csv::MAX_CSV_COLUMNS,
     jobs::JobContext,
     models::{ColumnMeta, ColumnOrigin, FlagEntry, JsonParent, ProjectMeta, ProjectSummary},
     storage::{save_flags, update_project_meta},
@@ -80,7 +79,6 @@ pub(super) enum GeneratedColumns<'a> {
 pub(super) struct CsvOptions<'a> {
     pub fields: &'a [Field<'a>],
     pub byte_limit: u64,
-    pub max_columns: usize,
     pub quote_style: csv::QuoteStyle,
     pub allow_short_rows: bool,
 }
@@ -90,7 +88,6 @@ impl Default for CsvOptions<'_> {
         Self {
             fields: &[],
             byte_limit: RESULT_BYTES,
-            max_columns: MAX_CSV_COLUMNS,
             quote_style: csv::QuoteStyle::Necessary,
             allow_short_rows: false,
         }

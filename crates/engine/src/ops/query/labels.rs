@@ -5,7 +5,7 @@ use std::{borrow::Cow, collections::HashMap};
 use crate::{
     error::AppError,
     models::ColumnMeta,
-    search::{fold_case, search_scopes},
+    search::{fold_case, search_scopes, trim_search_text},
 };
 
 use super::QuerySpec;
@@ -15,6 +15,12 @@ impl QuerySpec {
     /// rewriting search labels or consulting the result cache.
     pub fn resolve_search_labels(&mut self, columns: &[ColumnMeta]) -> Result<(), AppError> {
         self.validate_filter()?;
+        if let Some(search) = self.filters.search.as_mut() {
+            let trimmed = trim_search_text(search);
+            if trimmed.len() != search.len() {
+                *search = trimmed.to_owned();
+            }
+        }
         if let Some(key) = self
             .sort_key
             .as_deref()
