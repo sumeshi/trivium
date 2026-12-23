@@ -1,4 +1,4 @@
-//! Require explicit overwrite consent and protect every case-managed file.
+//! Require explicit overwrite consent and protect managed storage and original evidence files.
 use crate::{error::AppError, store::ProjectsStore};
 use anyhow::Context;
 use std::{
@@ -61,8 +61,8 @@ fn canonical_path(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
-/// Existing outputs, including original evidence files, require explicit
-/// consent. Application storage remains protected even when consent is given.
+/// Existing outputs require explicit consent. Application storage and
+/// original evidence files remain protected even when consent is given.
 /// Re-run immediately before replacement to catch a newly created destination.
 pub(crate) fn validate_destination(
     destination: &Path,
@@ -75,31 +75,21 @@ pub(crate) fn validate_destination(
         }
         None => allow_overwrite,
     };
-    ensure_destination_is_not_managed(destination, store)?;
-    let mode = if allow_overwrite {
-        PublishMode::Replace
-    } else {
-        PublishMode::CreateNew
-    };
-    match fs::symlink_metadata(destination) {
-        Ok(_) if !allow_overwrite => Err(AppError::Message(format!(
+    if !existing_output(destination, store)? {
+        return Ok(PublishMode::CreateNew);
+    }
+    if !allow_overwrite {
+        return Err(AppError::Message(format!(
             "Overwrite confirmation required: {}",
             destination.display()
-        ))),
-        Ok(_) => Ok(mode),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(mode),
-        Err(error) => Err(anyhow::Error::new(error)
-            .context("failed to inspect output destination")
-            .into()),
+        )));
     }
+    Ok(PublishMode::Replace)
 }
 
 /// Managed case and configuration trees are not export directories. Desktop
 /// preference paths are configured explicitly; a CLI store's parent stays usable.
-pub(crate) fn ensure_destination_is_not_managed(
-    destination: &Path,
-    store: &ProjectsStore,
-) -> Result<(), AppError> {
+fn existing_output(destination: &Path, store: &ProjectsStore) -> Result<bool, AppError> {
     let (directories, files) = store.managed_output_paths();
     let destination_path = canonical_path(destination).context("failed to resolve output path")?;
     for directory in &directories {
@@ -116,7 +106,7 @@ pub(crate) fn ensure_destination_is_not_managed(
     }
     let destination = match regular_file_identity(destination) {
         Ok(identity) => identity,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
             return Err(AppError::Message(
                 "Choose a regular file as the output destination.".into(),
@@ -128,6 +118,14 @@ pub(crate) fn ensure_destination_is_not_managed(
                 .into())
         }
     };
+    // Imports record canonical paths. Identity also covers hard-link aliases.
+    for source in store.original_source_paths()? {
+        if matches_managed_path(&destination_path, &source, false)
+            || regular_file_identity(&source).is_ok_and(|handle| handle == destination)
+        {
+            return Err(source_evidence_error());
+        }
+    }
     let mut pending = directories;
     pending.extend(files);
     let mut visited = HashSet::new();
@@ -163,7 +161,7 @@ pub(crate) fn ensure_destination_is_not_managed(
             }
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 // Use the nonblocking regular-file open on Unix before testing hard-link identity.
@@ -293,6 +291,12 @@ fn matches_managed_path(destination: &Path, managed: &Path, directory: bool) -> 
             destination == managed
         }
     }
+}
+
+fn source_evidence_error() -> AppError {
+    AppError::Message(
+        "Choose a different file name: the destination is an original evidence file.".into(),
+    )
 }
 
 fn managed_error() -> AppError {

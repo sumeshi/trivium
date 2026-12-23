@@ -603,20 +603,31 @@ fn an_unmapped_id_never_silently_binds_to_an_extra_target_column() {
 }
 
 #[test]
-fn preset_output_requires_source_overwrite_consent_and_preserves_case_storage() {
+fn preset_output_never_overwrites_source_and_preserves_case_storage() {
     let (root, store, id_a, _id_b, ids) = setup();
     let source = root.path().join("a.csv");
     let parquet = store.project_dir(&id_a).join("data.parquet");
     let database = store.project_dir(&id_a).join("project.sqlite");
     for destination in [&source, &parquet, &database] {
         let before = fs::read(destination).unwrap();
-        let error = save_preset(&store, save_payload(id_a, &ids, destination)).unwrap_err();
-        let message = String::from(error);
-        assert!(
-            message.contains("Overwrite confirmation required:") || message.contains("managed"),
-            "{message}"
-        );
-        assert_eq!(fs::read(destination).unwrap(), before);
+        for allow_overwrite in [false, true] {
+            let mut payload = save_payload(id_a, &ids, destination);
+            payload.allow_overwrite = allow_overwrite;
+            let error = save_preset(&store, payload).unwrap_err();
+            let message = String::from(error);
+            if destination == &source {
+                assert!(
+                    message.contains("original evidence file"),
+                    "unexpected error: {message}"
+                );
+            } else {
+                assert!(
+                    message.contains("managed case storage"),
+                    "unexpected error: {message}"
+                );
+            }
+            assert_eq!(fs::read(destination).unwrap(), before);
+        }
     }
 }
 

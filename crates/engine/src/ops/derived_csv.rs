@@ -44,7 +44,8 @@ pub(super) struct GeneratedWorkspace(pub(super) PathBuf);
 
 impl GeneratedWorkspace {
     pub(super) fn new(store: &ProjectsStore) -> Result<Self, AppError> {
-        fs::create_dir_all(store.staging_root()).context("failed to create result workspace")?;
+        crate::store::ensure_ordinary_directory(&store.staging_root())
+            .context("failed to create result workspace")?;
         let path = store
             .staging_root()
             .join(format!("derived-result-{}", Uuid::new_v4()));

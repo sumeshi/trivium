@@ -58,6 +58,51 @@ fn a_directory_is_never_an_output_file_even_with_overwrite_consent() {
 }
 
 #[test]
+fn damaged_or_missing_project_metadata_does_not_block_unrelated_outputs() {
+    use crate::ops::projects::{create_project, CreateProjectPayload};
+    let fixture = Fixture::new(false);
+    let source = fixture.root.join("source.csv");
+    fs::write(&source, "id,value\n1,original evidence\n").unwrap();
+    let project = create_project(
+        &fixture.store,
+        CreateProjectPayload {
+            path: source.to_string_lossy().into_owned(),
+            description: None,
+            delimiter: None,
+            restore_annotations: None,
+            import_options: None,
+        },
+    )
+    .unwrap();
+    let empty = fixture.store.project_dir(&Uuid::new_v4());
+    fs::create_dir_all(&empty).unwrap();
+    let damaged = fixture.store.project_dir(&Uuid::new_v4());
+    fs::create_dir_all(&damaged).unwrap();
+    fs::write(
+        damaged.join(crate::storage::PROJECT_DATABASE),
+        b"not a database",
+    )
+    .unwrap();
+    let output = fixture.root.join("output.csv");
+    fs::write(&output, b"existing output").unwrap();
+
+    assert!(validate_destination(&output, &fixture.store, true).is_ok());
+    let error = validate_destination(&source, &fixture.store, true).unwrap_err();
+    assert!(
+        error.to_string().contains("original evidence file"),
+        "{error}"
+    );
+    fs::remove_file(&source).unwrap();
+    assert_eq!(
+        validate_destination(&source, &fixture.store, true).unwrap(),
+        PublishMode::CreateNew
+    );
+    assert!(validate_destination(&output, &fixture.store, true).is_ok());
+    fs::remove_dir_all(fixture.store.project_dir(&project.meta.id)).unwrap();
+    assert!(validate_destination(&output, &fixture.store, true).is_ok());
+}
+
+#[test]
 fn explicit_overwrite_never_replaces_managed_formats_or_desktop_appearance_files() {
     let fixture = Fixture::new(true);
     for path in fixture.managed() {

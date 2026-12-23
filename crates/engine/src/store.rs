@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     fs::{self, File},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -62,6 +62,30 @@ impl RowOrigins {
     }
 }
 
+/// Reject links and non-directories without following the managed entry.
+pub fn ordinary_directory_exists(path: &Path) -> std::io::Result<bool> {
+    use std::io::{Error, ErrorKind};
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_dir() => Ok(true),
+        Ok(_) => Err(Error::new(
+            ErrorKind::InvalidInput,
+            format!("Managed path is not an ordinary directory: {path:?}"),
+        )),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn ensure_ordinary_directory(path: &Path) -> std::io::Result<()> {
+    if !ordinary_directory_exists(path)? {
+        fs::create_dir_all(path)?;
+        if !ordinary_directory_exists(path)? {
+            return Err(std::io::ErrorKind::NotFound.into());
+        }
+    }
+    Ok(())
+}
+
 /// A workspace contains portable project directories. The SQLite metadata in
 /// each directory is authoritative; there is no second mutable registry or
 /// process-wide collection of open annotation DBs.
@@ -88,7 +112,7 @@ impl ProjectsStore {
     }
 
     pub fn new(root_dir: PathBuf) -> Result<Self> {
-        fs::create_dir_all(root_dir.join("projects"))?;
+        ensure_ordinary_directory(&root_dir.join("projects"))?;
         let store = Self {
             root_dir,
             preferences_root: None,
@@ -135,6 +159,25 @@ impl ProjectsStore {
         (directories, files)
     }
 
+    pub(crate) fn checked_projects_root(&self) -> Result<PathBuf> {
+        let path = self.root_dir.join("projects");
+        if !ordinary_directory_exists(&path)? {
+            bail!("Project directory is missing: {path:?}");
+        }
+        Ok(path)
+    }
+
+    /// Original evidence files recorded by readable saved cases, including
+    /// temporary results. Damaged case metadata is skipped so it cannot block
+    /// unrelated exports.
+    pub(crate) fn original_source_paths(&self) -> Result<impl Iterator<Item = PathBuf>> {
+        Ok(fs::read_dir(self.checked_projects_root()?)?
+            .flatten()
+            .filter_map(|entry| read_saved_case(&entry).ok().flatten())
+            .filter_map(|meta| meta.source_path)
+            .map(PathBuf::from))
+    }
+
     pub fn try_all(&self) -> Result<Vec<ProjectMeta>> {
         let (projects, warnings) = self.scan_projects()?;
         if let Some(warning) = warnings.first() {
@@ -146,7 +189,7 @@ impl ProjectsStore {
     pub(crate) fn scan_projects(&self) -> Result<(Vec<ProjectMeta>, Vec<ProjectWarning>)> {
         let mut projects = Vec::new();
         let mut warnings = Vec::new();
-        for entry in fs::read_dir(self.root_dir.join("projects"))? {
+        for entry in fs::read_dir(self.checked_projects_root()?)? {
             let entry = entry?;
             match read_saved_case(&entry) {
                 Ok(Some(meta)) => projects.push(meta),
@@ -190,7 +233,7 @@ impl ProjectsStore {
 
     fn open_project(&self, id: &Uuid) -> Result<Option<(ProjectMeta, Connection)>> {
         let directory = self.project_dir(id);
-        if directory.exists() && !directory.join(PROJECT_DATABASE).exists() {
+        if ordinary_directory_exists(&directory)? && !directory.join(PROJECT_DATABASE).exists() {
             bail!("Unsupported saved case {directory:?}: project.sqlite is required; files were preserved");
         }
         let project = storage::open_project_meta(&directory)?;

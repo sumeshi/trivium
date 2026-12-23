@@ -1,4 +1,5 @@
-//! Every output requires explicit overwrite consent; case storage is protected.
+//! Every existing output requires explicit overwrite consent; managed storage
+//! and source evidence are protected.
 
 use std::{fs, path::Path};
 use trivium_engine::{
@@ -91,7 +92,7 @@ fn output(
 }
 
 #[test]
-fn every_output_confirms_existing_files_and_sources_then_honors_explicit_consent() {
+fn every_output_confirms_existing_files_and_honors_explicit_consent() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("store")).unwrap();
     let first_source = root.path().join("a.csv");
@@ -101,33 +102,26 @@ fn every_output_confirms_existing_files_and_sources_then_honors_explicit_consent
     let second = create(&store, &second_source);
     create(&store, &third_source);
     for kind in ["CSV", "IOC", "Preset", "Diff"] {
-        for destination in [
-            root.path().join("existing.out"),
-            first_source.clone(),
-            third_source.clone(),
-        ] {
-            fs::write(&destination, b"previous output or source").unwrap();
-            let error = output(kind, &store, first, second, &destination, false).unwrap_err();
-            assert!(
-                error
-                    .to_string()
-                    .starts_with("Overwrite confirmation required:"),
-                "{kind}: {error}"
-            );
-            assert!(error
+        let destination = root.path().join(format!("existing-{kind}.out"));
+        fs::write(&destination, b"previous output").unwrap();
+        let error = output(kind, &store, first, second, &destination, false).unwrap_err();
+        assert!(
+            error
                 .to_string()
-                .contains(destination.to_string_lossy().as_ref()));
-            assert_eq!(
-                fs::read(&destination).unwrap(),
-                b"previous output or source"
-            );
-            output(kind, &store, first, second, &destination, true).unwrap();
-            assert_ne!(
-                fs::read(&destination).unwrap(),
-                b"previous output or source",
-                "{kind}"
-            );
-        }
+                .starts_with("Overwrite confirmation required:"),
+            "{kind}: {error}"
+        );
+        assert!(error
+            .to_string()
+            .contains(destination.to_string_lossy().as_ref()));
+        assert_eq!(fs::read(&destination).unwrap(), b"previous output");
+        output(kind, &store, first, second, &destination, true).unwrap();
+        assert_ne!(
+            fs::read(&destination).unwrap(),
+            b"previous output",
+            "{kind}"
+        );
+
         let fresh = root.path().join(format!("new-{kind}.out"));
         output(kind, &store, first, second, &fresh, false).unwrap();
         assert!(fresh.is_file(), "new output needs no overwrite consent");
@@ -144,6 +138,31 @@ fn every_output_confirms_existing_files_and_sources_then_honors_explicit_consent
 }
 
 #[test]
+fn source_evidence_is_never_replaced_even_with_consent() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("store")).unwrap();
+    let first_source = root.path().join("a.csv");
+    let second_source = root.path().join("b.csv");
+    let third_source = root.path().join("c.csv");
+    let first = create(&store, &first_source);
+    let second = create(&store, &second_source);
+    create(&store, &third_source);
+    for kind in ["CSV", "IOC", "Preset", "Diff"] {
+        for source in [&first_source, &third_source] {
+            let before = fs::read(source).unwrap();
+            for consent in [false, true] {
+                let error = output(kind, &store, first, second, source, consent).unwrap_err();
+                assert!(
+                    error.to_string().contains("original evidence file"),
+                    "{kind}: {error}"
+                );
+                assert_eq!(fs::read(source).unwrap(), before, "{kind}");
+            }
+        }
+    }
+}
+
+#[test]
 fn existing_aliases_require_consent_and_managed_aliases_remain_blocked() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("store")).unwrap();
@@ -152,16 +171,43 @@ fn existing_aliases_require_consent_and_managed_aliases_remain_blocked() {
     let before = fs::read(&source).unwrap();
     let alias = root.path().join("source-alias.csv");
     fs::hard_link(&source, &alias).unwrap();
-    assert!(output("CSV", &store, id, id, &alias, false)
+    for consent in [false, true] {
+        let error = output("CSV", &store, id, id, &alias, consent).unwrap_err();
+        assert!(
+            error.to_string().contains("original evidence file"),
+            "{error}"
+        );
+        assert_eq!(fs::read(&source).unwrap(), before);
+        assert_eq!(fs::read(&alias).unwrap(), before);
+    }
+    #[cfg(unix)]
+    {
+        let symlink = root.path().join("source-symlink.csv");
+        std::os::unix::fs::symlink(&source, &symlink).unwrap();
+        for consent in [false, true] {
+            let error = output("CSV", &store, id, id, &symlink, consent).unwrap_err();
+            assert!(
+                error.to_string().contains("original evidence file"),
+                "{error}"
+            );
+            assert_eq!(fs::read(&source).unwrap(), before);
+            assert_eq!(fs::read(&symlink).unwrap(), before);
+        }
+    }
+
+    let ordinary = root.path().join("ordinary.csv");
+    fs::write(&ordinary, b"previous ordinary output").unwrap();
+    let ordinary_alias = root.path().join("ordinary-alias.csv");
+    fs::hard_link(&ordinary, &ordinary_alias).unwrap();
+    assert!(output("CSV", &store, id, id, &ordinary_alias, false)
         .unwrap_err()
         .to_string()
         .starts_with("Overwrite confirmation required:"));
-    assert_eq!(fs::read(&source).unwrap(), before);
-    output("CSV", &store, id, id, &alias, true).unwrap();
-    assert_eq!(
-        fs::read(&source).unwrap(),
-        before,
-        "atomic replacement changes only the requested hardlink"
+    output("CSV", &store, id, id, &ordinary_alias, true).unwrap();
+    assert_eq!(fs::read(&ordinary).unwrap(), b"previous ordinary output");
+    assert_ne!(
+        fs::read(&ordinary_alias).unwrap(),
+        b"previous ordinary output"
     );
 
     let managed = store.project_dir(&id).join("data.parquet");
@@ -171,16 +217,6 @@ fn existing_aliases_require_consent_and_managed_aliases_remain_blocked() {
         .unwrap_err()
         .to_string()
         .contains("managed case storage"));
-    #[cfg(unix)]
-    {
-        let symlink = root.path().join("source-symlink.csv");
-        std::os::unix::fs::symlink(&source, &symlink).unwrap();
-        assert!(output("CSV", &store, id, id, &symlink, false)
-            .unwrap_err()
-            .to_string()
-            .starts_with("Overwrite confirmation required:"));
-        assert_eq!(fs::read(&source).unwrap(), before);
-    }
 }
 
 #[test]

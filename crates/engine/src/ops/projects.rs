@@ -1,5 +1,4 @@
-use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -15,26 +14,18 @@ use crate::{
     store::ProjectsStore,
 };
 
-use sha2::{Digest, Sha256};
-
 use super::{derived_csv::GeneratedColumns, query::cache_remove_project};
 pub mod datetime_format;
 mod load;
 mod parse;
 mod profile;
+mod source;
 mod temporary;
 
 pub use load::{load_column_kinds_with_job, load_project, load_project_with_job};
 pub(super) use profile::cached_column_kind;
 use profile::save_import_profile;
 pub use temporary::is_temporary_project;
-
-/// Fixed-size streaming buffer. The whole source is never held in memory just
-/// to compute the hash.
-const HASH_BUFFER_SIZE: usize = 64 * 1024;
-/// Name of the copied source inside the staging directory. The parsers read
-/// these bytes, so the hash and the parsed content are the same snapshot.
-const STAGED_SOURCE_FILE: &str = "source";
 
 /// Removes an in-progress staging directory on every exit path, including a
 /// panic. It is disarmed only after the completed directory has been renamed
@@ -66,72 +57,6 @@ impl Drop for StagingDir {
             let _ = fs::remove_dir_all(&self.path);
         }
     }
-}
-
-struct CopiedSource {
-    path: PathBuf,
-    sha256: String,
-    size: u64,
-}
-
-/// Copies the source into the staging directory while hashing the same bytes
-/// with a fixed-size buffer. The source itself is opened read-only and is
-/// never modified or moved.
-fn copy_source_and_hash(
-    source: &Path,
-    destination: &Path,
-    job: &JobContext,
-) -> Result<CopiedSource, AppError> {
-    job.check_cancelled()?;
-    let mut input = crate::source_file::open_regular(source)
-        .map_err(|e| AppError::Message(format!("Failed to open file: {}", e)))?;
-    let before = input
-        .metadata()
-        .map_err(|e| AppError::Message(format!("Failed to read file metadata: {}", e)))?;
-
-    let mut output = File::create(destination)
-        .map_err(|e| AppError::Message(format!("Failed to create temporary import file: {}", e)))?;
-    let mut hasher = Sha256::new();
-    let mut buffer = [0u8; HASH_BUFFER_SIZE];
-    let mut size = 0u64;
-    loop {
-        job.check_cancelled()?;
-        let read = input
-            .read(&mut buffer)
-            .map_err(|e| AppError::Message(format!("Failed to read file: {}", e)))?;
-        if read == 0 {
-            break;
-        }
-        output.write_all(&buffer[..read]).map_err(|e| {
-            AppError::Message(format!("Failed to write temporary import file: {}", e))
-        })?;
-        hasher.update(&buffer[..read]);
-        size += read as u64;
-        job.report_progress(size, Some(before.len()), Some("Copying source".into()));
-    }
-    job.check_cancelled()?;
-    drop(output);
-
-    // Detect a source that changed between the copy start and end. The parser
-    // reads the copied bytes, so a changed source must not be recorded as the
-    // imported snapshot.
-    let after = fs::metadata(source)
-        .map_err(|e| AppError::Message(format!("Failed to read file metadata: {}", e)))?;
-    let modified_changed = match (before.modified(), after.modified()) {
-        (Ok(before), Ok(after)) => before != after,
-        _ => false,
-    };
-    if before.len() != after.len() || size != before.len() || modified_changed {
-        return Err(AppError::Message(
-            "Source file changed during import. Try again.".into(),
-        ));
-    }
-
-    Ok(CopiedSource {
-        path: destination.to_path_buf(),
-        sha256: format!("{:x}", hasher.finalize()),
-        size,
-    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -252,10 +177,11 @@ fn create_project_impl(
     let source_format = crate::import::source_format(&source_path);
 
     let project_id = Uuid::new_v4();
-    fs::create_dir_all(store.staging_root()).context("failed to create import workspace")?;
+    crate::store::ensure_ordinary_directory(&store.staging_root())
+        .context("failed to create import workspace")?;
     let mut staging = StagingDir::create(store.staging_dir(&project_id))?;
     job.report_progress(0, Some(4), Some("Copying source".into()));
-    let copied = copy_source_and_hash(source, &staging.path().join(STAGED_SOURCE_FILE), job)?;
+    let copied = source::copy(source, staging.path(), job)?;
     job.check_cancelled()?;
 
     // Parse the copied snapshot, not the source path, so the hash recorded in
@@ -347,7 +273,7 @@ fn create_project_impl(
             if temporary {
                 temporary::source_path(store, &project_id, source_format)?
             } else {
-                fs::canonicalize(source).unwrap_or_else(|_| source.to_owned())
+                copied.snapshot.canonical_path.clone()
             }
             .to_string_lossy()
             .to_string(),
@@ -386,7 +312,9 @@ fn create_project_impl(
     // after this line is not observed; the import completes and is registered.
     job.report_progress(3, Some(4), Some("Creating project".into()));
     job.check_cancelled()?;
+    copied.snapshot.verify()?;
 
+    store.checked_projects_root()?;
     let project_dir = store.project_dir(&project_id);
     if project_dir.exists() {
         return Err(AppError::Message(format!(
@@ -435,6 +363,7 @@ pub fn save_project_description(
 
 /// Removes a project directory and clears related caches.
 pub fn delete_project(store: &ProjectsStore, request: ProjectRequest) -> Result<(), AppError> {
+    store.checked_projects_root()?;
     let Some(meta) = store
         .try_find(&request.project_id)
         .map_err(AppError::from)?
@@ -446,7 +375,7 @@ pub fn delete_project(store: &ProjectsStore, request: ProjectRequest) -> Result<
     // failed rename leaves the entire case visible and unchanged. Connections
     // used by try_find have already closed; no database tombstone is written.
     let trash_root = store.trash_root();
-    fs::create_dir_all(&trash_root)
+    crate::store::ensure_ordinary_directory(&trash_root)
         .with_context(|| {
             format!("failed to create deletion workspace {trash_root:?}; saved case was preserved")
         })

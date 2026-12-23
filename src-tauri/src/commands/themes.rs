@@ -4,16 +4,15 @@ use std::{fs, path::Path};
 use tauri::Manager;
 use trivium_engine::{
     error::AppError,
+    limits::{MAX_THEME_BYTES, MAX_USER_THEMES},
     storage::{lock_catalog, write_file_atomic},
+    store::ensure_ordinary_directory,
 };
 
 use super::{
     bounded_file::{read_text, ImportTextKind},
     storage_worker::{run_catalog_write, CatalogWriteFailure},
 };
-
-const MAX_THEME_BYTES: usize = 65_536;
-const MAX_USER_THEMES: usize = 128;
 
 fn error(message: impl Into<String>) -> AppError {
     AppError::Message(message.into())
@@ -33,12 +32,15 @@ fn validate_profile(id: &str, text: &str) -> Result<(), AppError> {
             byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
         })
         || device
-        || matches!(id, "constructor" | "prototype")
+        || matches!(id, "__proto__" | "constructor" | "prototype")
     {
         return Err(error("Invalid theme ID."));
     }
     if text.len() > MAX_THEME_BYTES {
-        return Err(error("Theme JSON must be 64 KiB or smaller."));
+        return Err(error(format!(
+            "Theme JSON must be {} KiB or smaller.",
+            MAX_THEME_BYTES / 1024
+        )));
     }
     let definition: serde_json::Value =
         serde_json::from_str(text).map_err(|_| error("Invalid theme JSON."))?;
@@ -61,14 +63,13 @@ fn save_profile(
     expected: Option<&str>,
 ) -> Result<(), AppError> {
     validate_profile(id, text)?;
-    match fs::symlink_metadata(directory) {
-        Ok(metadata) if metadata.file_type().is_dir() => {}
-        Ok(_) => return Err(error("The theme folder must be an ordinary directory.")),
-        Err(failure) if failure.kind() == std::io::ErrorKind::NotFound => {
-            fs::create_dir_all(directory).map_err(|error| AppError::Other(error.into()))?;
+    ensure_ordinary_directory(directory).map_err(|failure| {
+        if failure.kind() == std::io::ErrorKind::InvalidInput {
+            error("The theme folder must be an ordinary directory.")
+        } else {
+            AppError::Other(failure.into())
         }
-        Err(failure) => return Err(AppError::Other(failure.into())),
-    }
+    })?;
     let _lock = lock_catalog(directory)?;
     let destination = directory.join(format!("{id}.json"));
     let current = match fs::symlink_metadata(&destination) {
@@ -102,7 +103,9 @@ fn save_profile(
             {
                 count += 1;
                 if count >= MAX_USER_THEMES {
-                    return Err(error("The theme folder already contains 128 theme files. Replace an existing theme to import another."));
+                    return Err(error(format!(
+                        "The theme folder already contains {MAX_USER_THEMES} theme files. Replace an existing theme to import another."
+                    )));
                 }
             }
         }

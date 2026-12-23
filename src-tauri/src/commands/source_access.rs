@@ -2,7 +2,7 @@
 use parking_lot::Mutex;
 use serde::Serialize;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
 use tauri::{DragDropEvent, Emitter, Manager, Window};
@@ -20,7 +20,20 @@ pub enum ImportFailure {
 }
 
 #[derive(Default)]
-pub(crate) struct DroppedSources(Mutex<HashSet<PathBuf>>);
+pub(crate) struct DroppedSources(Mutex<HashMap<String, PathBuf>>);
+
+impl DroppedSources {
+    fn allows(&self, original: &str, canonical: &Path) -> bool {
+        self.0
+            .lock()
+            .get(original)
+            .is_some_and(|path| path == canonical)
+    }
+
+    fn consume(&self, original: &str) {
+        self.0.lock().remove(original);
+    }
+}
 
 #[derive(Clone, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -69,8 +82,8 @@ impl DroppedSources {
             }
             DragDropEvent::Drop { paths, .. } => {
                 let (files, ignored) = classify_dragged_files(paths);
-                let (paths, canonical): (Vec<_>, Vec<_>) = files.into_iter().unzip();
-                self.0.lock().extend(canonical);
+                let paths = files.iter().map(|(path, _)| path.clone()).collect();
+                self.0.lock().extend(files);
                 FileDropEvent::Drop { paths, ignored }
             }
             DragDropEvent::Over { .. } => FileDropEvent::Over,
@@ -96,9 +109,13 @@ fn selected_input(path: &str, allowed: impl FnOnce(&Path) -> bool) -> Result<Pat
 
 pub(super) fn data_path(app: &tauri::AppHandle, path: &str) -> Result<PathBuf, AppError> {
     selected_input(path, |file| {
-        app.fs_scope().is_allowed(file) || app.state::<DroppedSources>().0.lock().contains(file)
+        app.fs_scope().is_allowed(file) || app.state::<DroppedSources>().allows(path, file)
     })
     .map_err(AppError::InvalidImportSource)
+}
+
+pub(super) fn consume_drop(app: &tauri::AppHandle, path: &str) {
+    app.state::<DroppedSources>().consume(path);
 }
 
 pub(super) fn picker_path(app: &tauri::AppHandle, path: &str) -> Result<String, AppError> {
@@ -160,11 +177,18 @@ mod tests {
             (&dotfile, false),
         ] {
             assert_eq!(
-                selected_input(path.to_str().unwrap(), |p| drops.0.lock().contains(p)).is_ok(),
+                selected_input(path.to_str().unwrap(), |p| drops
+                    .allows(path.to_str().unwrap(), p))
+                .is_ok(),
                 allowed
             );
         }
         assert!(selected_input(directory.to_str().unwrap(), |_| true).is_err());
+        let canonical = file.canonicalize().unwrap();
+        let original = file.to_str().unwrap();
+        assert!(!drops.allows(original, &sibling.canonicalize().unwrap()));
+        drops.consume(original);
+        assert!(!drops.allows(original, &canonical));
         std::fs::remove_dir_all(root).unwrap();
     }
 }

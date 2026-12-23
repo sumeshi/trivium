@@ -369,35 +369,29 @@ fn prepare(bytes: &[u8]) -> Result<PreparedImage, String> {
     }
 }
 
-fn validate_managed_directory(destination: &Path) -> Result<bool, String> {
+fn managed_directory(destination: &Path, create: bool) -> Result<bool, String> {
     let directory = destination
         .parent()
         .ok_or("Invalid background storage directory.")?;
-    match fs::symlink_metadata(directory) {
-        Ok(metadata) => {
-            if metadata.file_type().is_symlink() || !metadata.is_dir() {
-                return Err("Background storage must be a regular application directory.".into());
-            }
-            Ok(true)
+    let result = if create {
+        trivium_engine::store::ensure_ordinary_directory(directory).map(|()| true)
+    } else {
+        trivium_engine::store::ordinary_directory_exists(directory)
+    };
+    result.map_err(|error| {
+        if error.kind() == io::ErrorKind::InvalidInput {
+            "Background storage must be a regular application directory.".into()
+        } else {
+            format!("Could not access background storage: {error}")
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(format!("Could not inspect background storage: {error}")),
-    }
-}
-
-fn ensure_managed_directory(destination: &Path) -> Result<(), String> {
-    if !validate_managed_directory(destination)? {
-        fs::create_dir_all(destination.parent().unwrap())
-            .map_err(|error| format!("Could not create background storage: {error}"))?;
-    }
-    Ok(())
+    })
 }
 
 fn import_file(destination: &Path, source: &Path) -> Result<WallpaperImage, WallpaperImportError> {
     let prepared = read_bounded(source)
         .and_then(|bytes| prepare(&bytes))
         .map_err(|message| WallpaperImportError::Source { message })?;
-    ensure_managed_directory(destination)?;
+    managed_directory(destination, true)?;
     let temporary = destination.with_file_name(format!(".wallpaper-{}.tmp", Uuid::new_v4()));
     let result = (|| -> io::Result<()> {
         let mut file = OpenOptions::new()
@@ -417,7 +411,7 @@ fn import_file(destination: &Path, source: &Path) -> Result<WallpaperImage, Wall
 }
 
 fn load_file(destination: &Path) -> Result<Option<WallpaperImage>, String> {
-    if !validate_managed_directory(destination)? {
+    if !managed_directory(destination, false)? {
         return Ok(None);
     }
     match fs::symlink_metadata(destination) {
@@ -447,7 +441,7 @@ fn load_file(destination: &Path) -> Result<Option<WallpaperImage>, String> {
 }
 
 fn clear_file(destination: &Path) -> Result<(), String> {
-    if !validate_managed_directory(destination)? {
+    if !managed_directory(destination, false)? {
         return Ok(());
     }
     match fs::remove_file(destination) {

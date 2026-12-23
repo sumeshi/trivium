@@ -1,4 +1,5 @@
 import { BUILTIN_THEMES } from "./themeCatalog.generated.ts";
+import { MAX_THEME_BYTES } from "../generated/engine.ts";
 
 export const DEFAULT_THEME = "light" as const;
 export const THEME_PREFERENCE_VERSION = 2 as const;
@@ -26,6 +27,7 @@ export function normalizeThemeHex(value: string): string | null {
 }
 const userThemes = new Map<string, UserTheme>();
 const own = (value: object, key: string) => Object.prototype.hasOwnProperty.call(value, key);
+const utf8 = new TextEncoder();
 
 export function parseBuiltinTheme(value: unknown): BuiltinTheme | null {
   return BUILTIN_THEMES.some(definition => definition.id === value) ? value as BuiltinTheme : null;
@@ -36,7 +38,7 @@ export function parseTheme(value: unknown): Theme | null {
 }
 export function parseUserTheme(value: unknown): UserTheme {
   if (typeof value === "string") {
-    if (value.length > 65_536) throw new Error("Theme JSON must be 64 KiB or smaller.");
+    if (utf8.encode(value).length > MAX_THEME_BYTES) throw new Error(`Theme JSON must be ${MAX_THEME_BYTES / 1024} KiB or smaller.`);
     try { value = JSON.parse(value); } catch { throw new Error("Invalid theme JSON."); }
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a Trivium theme.");

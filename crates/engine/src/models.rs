@@ -39,7 +39,7 @@ pub struct ProjectMeta {
     #[ts(type = "number | null")]
     pub source_size: Option<u64>,
     /// Absolute path of the evidence file as it was when the project was
-    /// created. Export refuses to overwrite this file.
+    /// created. Export refuses to overwrite this file, even with consent.
     pub source_path: Option<String>,
     /// Decoding choices and recovery diagnostics for imported data.
     #[serde(default, skip_serializing_if = "Option::is_none")]

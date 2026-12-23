@@ -4,7 +4,7 @@ use regex::{Regex, RegexBuilder};
 use sha2::{Digest, Sha256};
 
 use super::{catalog::validate_format_id, FormatDefinition, FormatExample};
-use crate::error::AppError;
+use crate::{error::AppError, limits::MAX_FORMAT_BYTES};
 
 mod email;
 mod ipv4;
@@ -48,11 +48,12 @@ impl CompiledFormat {
         if serde_json::to_vec(definition)
             .map_err(|error| AppError::Other(error.into()))?
             .len()
-            > 256 * 1024
+            > MAX_FORMAT_BYTES
         {
-            return Err(AppError::Message(
-                "Format definition exceeds 256 KiB.".into(),
-            ));
+            return Err(AppError::Message(format!(
+                "Format definition exceeds {} KiB.",
+                MAX_FORMAT_BYTES / 1024
+            )));
         }
         if definition.schema_version != 1 {
             return Err(AppError::Message(
