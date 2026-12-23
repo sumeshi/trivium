@@ -8,7 +8,15 @@ JSON Lines protocol 1 · [Python client](examples/automate.py)
 trivium-cli --workspace /path/to/investigation
 ```
 
-Use `trivium-cli.exe` on Windows. The workspace is the directory containing `projects/`. Use the desktop workspace to access existing cases.
+`--help` (or `-h`) prints usage and `--version` prints the version and protocol 1. Both exit without opening a workspace.
+
+Use `trivium-cli.exe` on Windows. The workspace is the directory containing `projects/`. The desktop app uses `<app local data dir>/trivium`, where the app local data directory includes the `com.trivium.app` identifier. By default this is:
+
+- Linux: `$XDG_DATA_HOME/com.trivium.app/trivium` (or `~/.local/share/com.trivium.app/trivium`)
+- macOS: `~/Library/Application Support/com.trivium.app/trivium`
+- Windows: `%LOCALAPPDATA%\com.trivium.app\trivium`
+
+Pass that directory to `--workspace` to access existing cases.
 
 Keep the process open. Write one UTF-8 JSON object per line to stdin, flush, then read one JSON line from stdout. Close stdin when finished. Diagnostics go to stderr.
 
@@ -101,6 +109,24 @@ For grouped comparisons or regex, pass a `condition` like this. Comparison value
 
 Nest `and` or `or` groups. Use `{"tag":"review"}` for an exact tag. Add `"negated":true` to a comparison or tag to invert it.
 
+A format condition matches values recognized by a format definition in selected columns:
+
+```json
+{
+  "columns": ["c000002"],
+  "format": {
+    "schemaVersion": 1,
+    "id": "error-code",
+    "name": "Error code",
+    "pattern": "ERR-[0-9]+"
+  },
+  "equals": "ERR-42",
+  "negated": false
+}
+```
+
+`columns` is a nonempty array of column IDs. `format` is a format definition (`schemaVersion: 1`, `id`, `name`, `pattern`, and optional `valueGroup`, `validation`, `examples`). `equals` optionally requires an exact extracted value, and `negated` optionally inverts the match (default `false`). Format conditions match selected columns only, not joined row text, and can be combined in groups.
+
 | Operators | Comparison |
 | --- | --- |
 | `eq`, `in`, `ne` | Exact, case-sensitive text. `ne` excludes all listed values. |
@@ -122,6 +148,7 @@ Nest `and` or `or` groups. Use `{"tag":"review"}` for an exact tag. Add `"negate
 | `diff` | **`projectIdA`**, **`projectIdB`**, **`keyColumns`**, `destination`, `allowOverwrite` | `entries`, `status_counts`, optional CSV |
 
 - Use column IDs for `column` and arrays of IDs for plural fields. For groups, specify one granularity per column (`exact`, `year`, `month`, `day`, `hour`, `minute`) or omit the array for exact grouping. Calendar groups use UTC.
+- `rareMax` defaults to `1`. The `rare` list contains up to 20 values whose occurrence count in the current result is at most `rareMax` (`count <= rareMax`); it is a frequency threshold, not a row limit.
 - Histogram `range` takes string bounds, e.g. `{"min":"0","max":"100"}`. In time analysis, gap counts are seconds. Session and burst counts are events.
 - For `surround`, the anchor must have a valid timestamp. Rows with missing or invalid timestamps are skipped. `neighbors` counts events on each side and `window` counts seconds on each side. Both include the anchor.
 - Exact groups, `dupes` and `diff` preserve types and whitespace. Missing fields and nulls share a bucket. For groups or stats with `valueKind`, combine `eq` on the original text (`label` or `value`) with `kind` on `valueKind`.

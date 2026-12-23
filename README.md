@@ -99,7 +99,7 @@ Export all rows, filtered results, or a selection to CSV, with or without annota
 
 ### Color themes
 
-Choose a built-in theme or create your own. You can also import and export custom themes as JSON.
+Choose a built-in theme or create your own. You can also import and export custom themes as JSON. **Trivium** is an additional built-in dark theme; the gallery below shows the other built-in themes.
 
 | Light and Dark | Toki, Sakura, Kohaku, Yukari |
 | --- | --- |
