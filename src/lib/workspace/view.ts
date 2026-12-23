@@ -6,7 +6,7 @@ import type { ViewWriter, WorkspaceSession, WorkspaceViewport } from "./session"
 import { cloneTree, type SavedView } from "./viewState.ts";
 import { reportViewConflict, saveWorkspaceView, tabViewSaves, waitForWorkspaceSave } from "./session.ts";
 import { restoreView } from "./viewStateMapping.ts";
-import type { GroupPanelState } from "../analysis/grouping";
+import { pruneGroupGranularities, type GroupPanelState } from "../analysis/grouping.ts";
 
 interface ViewOptions {
   backend: Backend;
@@ -59,8 +59,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     const panel = options.groupPanel?.();
     const groupPanel = panel && {
       ...panel,
-      granularities: Object.fromEntries(panel.columns.filter(column => Object.hasOwn(panel.granularities, column))
-        .map(column => [column, panel.granularities[column]])),
+      granularities: pruneGroupGranularities(panel.columns, panel.granularities),
       filter: panel.filter ? { ids: panel.filter.ids, selection: panel.filter.selection } : null,
     };
     return {

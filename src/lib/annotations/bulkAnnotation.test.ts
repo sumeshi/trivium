@@ -342,6 +342,52 @@ for(const [target,changeProject,selectionOnly] of [
 }
 `));
 
+test("only the original bulk target can show or repeat a completed edit", () => runSvelteTest(String.raw`
+import { createWorkspaceController } from './src/lib/workspace/controller.ts';
+import { get } from 'svelte/store';
+const Panel = await compileHeadless('annotations/BulkControls');
+for (const mode of ['during', 'after', 'reopened', 'selection', 'undo']) {
+  const workspace = createWorkspaceController();
+  globalThis.__workspace = workspace;
+  workspace.currentProjectId.set('case');
+  workspace.queryCountKnown.set(true);
+  workspace.totalFilteredRows.set(2);
+  workspace.rowSelection.set({ ids: new Set([0]) });
+  const write = Promise.withResolvers();
+  workspace.backend.set({ bulkApply: () => write.promise, bulkUndo: () => write.promise });
+  let panel = await mountHeadless(Panel);
+  const state = () => panel.$capture_state();
+  const target = mode === 'selection' ? 'selection' : 'filtered';
+  state().edit({ target, memo: 'reviewed' });
+  await tick();
+  const running = state().run(mode === 'undo' ? 'undo' : 'apply');
+  const finish = async () => {
+    write.resolve({ updated: 1 });
+    await running;
+    await tick();
+  };
+  if (mode === 'after') {
+    await finish();
+    workspace.appliedFilters.update(filters => structuredClone(filters));
+    await tick();
+    assert.equal(state().count, 1, 'refreshing the same query preserves the result');
+    assert.equal(state().memo, 'reviewed');
+  }
+  if (mode === 'reopened') panel.$destroy();
+  if (mode === 'selection') workspace.rowSelection.set({ ids: new Set([1]) });
+  else workspace.search.set('new results');
+  if (mode === 'reopened') panel = await mountHeadless(Panel);
+  if (mode !== 'after') await finish();
+  await tick();
+  assert.equal(state().count, null, mode);
+  assert.equal(state().target, target, mode);
+  assert.equal(state().memo, mode === 'undo' ? 'reviewed' : '', mode);
+  assert.equal(get(workspace.bulkEditor).hasPatch, mode === 'undo', mode);
+  panel.$destroy();
+  workspace.dispose();
+}
+`));
+
 test("an accepted bulk write failure remains visible after its target's search changes", () => runSvelteTest(String.raw`
 import { createWorkspaceController } from './src/lib/workspace/controller.ts';
 import { createBackend } from './src/lib/backend.ts';

@@ -54,6 +54,12 @@ export function createBulkEditor() {
     discard() {
       if (!get(state).busy) state.set(empty);
     },
+    retainDraft(target?: BulkTarget) {
+      const { busy, applied } = get(state);
+      if (busy || (target !== undefined && !applied)) return;
+      const form = get(editor).draft ?? { ...empty.form, target: target ?? empty.form.target };
+      state.set({ ...empty, form });
+    },
     async run(operation: BulkOperation, write: () => Promise<BulkApplied | null>) {
       const { form, applied, busy } = get(state);
       if (busy) return;

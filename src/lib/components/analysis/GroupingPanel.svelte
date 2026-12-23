@@ -8,7 +8,7 @@
   import { datetimeAnalysisColumns } from "../../analysis/analysisColumns";
   import { formatDateTimeInColumn } from "../../analysis/dateDisplay";
   import { showToast } from "../../utils/toast";
-  import { GROUP_GRANULARITIES, GROUP_PAGE_SIZE, groupDisplayValue, groupRowsPage, isMissingGroup, MAX_GROUP_LEVELS, selectedGroupGranularities, visibleGroups } from "../../analysis/grouping";
+  import { GROUP_GRANULARITIES, GROUP_PAGE_SIZE, groupDisplayValue, groupRowsPage, isMissingGroup, MAX_GROUP_LEVELS, pruneGroupGranularities, selectedGroupGranularities, visibleGroups } from "../../analysis/grouping";
   import type { GroupGranularity, GroupSortDirection, GroupSortKey } from "../../analysis/grouping";
   import type { Backend, GroupTreeArgs, OpenGroupCsvArgs } from "../../backend";
   import type { GroupTreeNode, GroupTreeResponse, QueryFilters } from "../../types";
@@ -88,13 +88,18 @@
   $: visible = visibleGroups(tree?.nodes ?? [], expanded, sortBy, sortDirection);
   $: presentation = groupRowsPage(visible, page);
 
+  function setLevels(levels: string[]) {
+    groupColumns = levels;
+    granularities = pruneGroupGranularities(levels, granularities);
+  }
+
   export async function groupByColumn(columnId: string): Promise<void> {
     if (!columns.includes(columnId) || groupColumns.includes(columnId)) return;
     if (groupColumns.length >= MAX_GROUP_LEVELS) {
       error = `Use up to ${MAX_GROUP_LEVELS} group levels. Remove a level before adding another.`;
       return;
     }
-    groupColumns = [...groupColumns, columnId];
+    setLevels([...groupColumns, columnId]);
     await tick();
   }
 
@@ -115,13 +120,13 @@
     if (next < 0 || next >= groupColumns.length) return;
     const copy = [...groupColumns];
     [copy[index], copy[next]] = [copy[next], copy[index]];
-    groupColumns = copy;
+    setLevels(copy);
     void restoreGroupingFocus(event, next, true);
   }
 
   async function replaceColumn(index: number, column: string) {
     if (groupColumns[index] === column || !columns.includes(column) || groupColumns.some((name, position) => position !== index && name === column)) return;
-    groupColumns = groupColumns.map((name, position) => position === index ? column : name);
+    setLevels(groupColumns.map((name, position) => position === index ? column : name));
     await tick();
     if (panel?.isConnected) panel.querySelector<HTMLElement>(`#group-level-${index}`)?.focus({ preventScroll: true });
   }
@@ -139,16 +144,12 @@
 
   function removeLevel(column: string, event?: MouseEvent) {
     const index = groupColumns.indexOf(column);
-    groupColumns = groupColumns.filter(name => name !== column);
-    const next = { ...granularities };
-    delete next[column];
-    granularities = next;
+    setLevels(groupColumns.filter(name => name !== column));
     void restoreGroupingFocus(event, Math.min(index, groupColumns.length - 1));
   }
 
   function ungroupAll(event?: MouseEvent) {
-    groupColumns = [];
-    granularities = {};
+    setLevels([]);
     void selectPath(0);
     void restoreGroupingFocus(event, -1);
   }

@@ -2,7 +2,7 @@
   import { formatCount } from "../../utils/formatCount";
   import { onDestroy } from "svelte";
   import { rawText } from "../../utils/textareaText";
-  import { get } from "svelte/store";
+  import { derived, get } from "svelte/store";
   import { errorMessage, isResultChanged } from "../../errors";
   import { buildBulkAnnotateArgs } from "../../annotations/bulkAnnotation";
   import type { BulkDraft, BulkFlag, BulkTarget, BulkTagOperation } from "../../annotations/bulkAnnotation";
@@ -13,7 +13,7 @@
   const workspace = useWorkspace();
   const { resultStatus, backend, projectDetail, rowSelection, selectedCount, selectionReady, totalFilteredRows } = workspace;
   const editor = workspace.bulkEditor;
-  if (!get(editor).draft) editor.discard();
+  editor.retainDraft();
   $: ({ target, flag, memo, clearMemo, tag: tagInput, tagOperation } = $editor.form);
   let count: number | null = null;
   let resultKind: "applied" | "restored" = "applied";
@@ -23,24 +23,24 @@
 
   const invalidate = () => {
     generation += 1;
+    count = null;
     error = "";
   };
   function edit(change: Partial<BulkDraft>) {
     editor.edit(change);
-    count = null;
     invalidate();
   }
-  // Only results and selections depend on the current table view. A project
-  // change invalidates every scope, including All rows.
-  const subscriptions = [workspace.currentProjectId, workspace.appliedFilters,
-    workspace.search, workspace.searchColumns, workspace.flagFilter,
-    workspace.bookmarkedOnly, workspace.conditionPayload,
+  // Annotation refreshes can publish the same filters again.
+  const filters = derived([workspace.filterInputs, workspace.appliedFilters], values => JSON.stringify(values));
+  const subscriptions = [workspace.currentProjectId, filters,
     workspace.sortKey, workspace.sortDirection, rowSelection].map(store => {
     let initial = true;
     return store.subscribe(() => {
       if (initial) { initial = false; return; }
       if (store === rowSelection && target !== "selection") return;
-      if (store === workspace.currentProjectId || target !== "all") invalidate();
+      if (store !== workspace.currentProjectId && target === "all") return;
+      invalidate();
+      editor.retainDraft(target);
     });
   });
   const cleanup = () => {
@@ -61,7 +61,6 @@
 
   function discard() {
     editor.discard();
-    count = null;
     invalidate();
   }
 
@@ -101,7 +100,9 @@
       const result = await editor.run(operation, () => operation === "undo"
         ? api.bulkUndo({ projectId: owner })
         : api.bulkApply(captureArgs(), () => generation === ticket && (!alive || current())));
-      if (!result || !owned()) return;
+      if (!result) return;
+      if (!owned()) return editor.retainDraft();
+      if (generation !== ticket) return editor.retainDraft(target);
       count = result.updated;
       resultKind = operation === "undo" ? "restored" : "applied";
     } catch (err) {

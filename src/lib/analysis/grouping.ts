@@ -25,6 +25,13 @@ export const GROUP_GRANULARITIES = [
   ["day", "Day (UTC)"], ["hour", "Hour (UTC)"], ["minute", "Minute (UTC)"],
 ] as const satisfies readonly (readonly [GroupGranularity, string])[];
 
+export function pruneGroupGranularities(
+  columns: readonly string[], settings: Readonly<Record<string, GroupGranularity>>,
+): Record<string, GroupGranularity> {
+  return Object.fromEntries(columns.filter(column => Object.hasOwn(settings, column))
+    .map(column => [column, settings[column]]));
+}
+
 /** Only explicit per-column granularity choices apply. */
 export function selectedGroupGranularities(
   columns: readonly string[], settings: Readonly<Record<string, GroupGranularity>>,

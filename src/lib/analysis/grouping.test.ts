@@ -740,6 +740,15 @@ try {
     assert.deepEqual(requests.at(-1).searchColumns, ['event']);
   }
   assert.deepEqual(focus, Array.from({length: 2}, () => ['#group-calendar-1', {preventScroll: true}]));
+  globalThis.__workspace.projectDetail.update(detail => ({...detail, columns: [...columns, 'actor']}));
+  await tick();
+  const state = () => panel.$capture_state();
+  await state().changeGranularity('event', 0, 'month', {});
+  await state().changeGranularity('timestamp', 1, 'day', {});
+  await state().replaceColumn(1, 'actor');
+  assert.deepEqual(state().granularities, {event: 'month'});
+  await state().replaceColumn(1, 'timestamp');
+  assert.deepEqual(requests.at(-1).groupGranularities, ['month', 'exact']);
 } finally { panel.$destroy(); }
 `));
 
