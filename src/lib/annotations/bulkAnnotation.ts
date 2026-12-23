@@ -1,3 +1,4 @@
+import { get, writable } from "svelte/store";
 import type { AnnotationPatch, Backend, BulkAnnotateArgs } from "../backend";
 import type { BulkApplied, QueryFilters } from "../types";
 import { selectionTarget, type RowSelection } from "../table/selection.ts";
@@ -19,6 +20,31 @@ export interface BulkDraft {
 export const EMPTY_BULK_DRAFT: Readonly<BulkDraft> = {
   target: "filtered", flag: "keep", memo: "", clearMemo: false, tag: "", tagOperation: "add",
 };
+
+/** A tab keeps its edit and pending operation across panel and view remounts. */
+export function createBulkEditor() {
+  const state = writable<{ draft: BulkDraft | null; busy: boolean }>({ draft: null, busy: false });
+  return {
+    subscribe: state.subscribe,
+    edit(draft: BulkDraft | null) {
+      if (!get(state).busy) state.set({ draft, busy: false });
+    },
+    async run(submitted: BulkDraft | null, write: () => Promise<BulkApplied | null>) {
+      const current = get(state);
+      if (current.busy) return;
+      let draft = submitted ?? current.draft;
+      state.set({ draft, busy: true });
+      try {
+        const result = await write();
+        if (!result) throw new Error("Target changed. Apply again.");
+        if (submitted) draft = null;
+        return result;
+      } finally {
+        state.set({ draft, busy: false });
+      }
+    },
+  };
+}
 
 /** Omitted fields stay unchanged; tag text is one exact label, including commas. */
 export function buildBulkPatch(input: Omit<BulkDraft, "target">): AnnotationPatch {

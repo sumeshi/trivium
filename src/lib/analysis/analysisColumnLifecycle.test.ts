@@ -179,7 +179,6 @@ const workspace=createWorkspaceController();
 const detail=id=>({project:{meta:{id,name:id,total_records:2}},columns:['recorded','received'],
  column_kinds:{recorded:'datetime',received:'datetime'},column_max_chars:{},iocs:[]});
 const edited={
- bulk:{target:'filtered',flag:'safe',memo:'draft',clearMemo:false,tag:'review',tagOperation:'add'},
  time:{column:'received',gapSeconds:5,sessionMinutes:0,burstWindowSeconds:10,burstMin:2},
  stats:{column:'recorded',histogramMode:'datetime',rareMax:2,bucketCount:3},
  timeline:{column:'',view:'tags',fullPeriodScope:null},

@@ -235,6 +235,9 @@
     if (!await selectTool(tool, true)) return;
     if (drawerContentEl) drawerContentEl.scrollTop = 0;
   };
+  export function openBulkEditor() {
+    return selectTool('bulk', true);
+  }
   export async function openIocEditor(ruleId?: string): Promise<void> {
     if (presetOwnsDrawer()) return;
     drawerTrigger = document.getElementById('tool-group-annotations') as HTMLButtonElement | null;
@@ -473,7 +476,7 @@
           <PresetControls bind:this={presetControls} ready={groupReady} {columnWidths} {defaultColumnWidths}
             on:submit on:columnWidths={(event) => dispatch('columnWidths', event.detail)} />
         {:else if activeTool === 'bulk'}
-          <BulkControls bind:draft={analysisInputs.bulk} />
+          <BulkControls />
         {:else if activeTool === 'tags'}
           <TagsPanel on:search={(event) => searchByTag(event.detail.query)}
             on:filter={(event) => filterByTag(event.detail.tag)} />

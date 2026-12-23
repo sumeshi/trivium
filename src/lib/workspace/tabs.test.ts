@@ -311,7 +311,6 @@ test("tab snapshots isolate controls, history and original-ID selections without
     extractPanel: { open: true, selectedColumns: ['c1'], scope: 'all' },
     analysisInputs: {
       ...initialAnalysisInputs(),
-      bulk: { target: 'selection', flag: 'keep', memo: 'draft', clearMemo: false, tag: 'review', tagOperation: 'add' },
       time: { column: 'c1', gapSeconds: 5, sessionMinutes: 0, burstWindowSeconds: 10, burstMin: 2 },
       stats: { column: 'c1', histogramMode: 'auto', rareMax: 2, bucketCount: 3 },
       timeline: { column: 'c1', view: 'tags', fullPeriodScope: '["a","c1"]' },
@@ -324,7 +323,6 @@ test("tab snapshots isolate controls, history and original-ID selections without
   snapshot.rowSelection.all!.total = 200;
   snapshot.history.entries[0].offset = 0;
   snapshot.extractPanel!.selectedColumns!.push('c2');
-  snapshot.analysisInputs!.bulk!.memo = "edited";
   snapshot.analysisInputs!.time.gapSeconds = 60;
   snapshot.analysisInputs!.stats.bucketCount = 50;
   snapshot.analysisInputs!.timeline.column = 'c2';
@@ -337,7 +335,6 @@ test("tab snapshots isolate controls, history and original-ID selections without
   assert.equal(copied.writable, false);
   assert.deepEqual(copied.extractPanel, { open: true, selectedColumns: ['c1'], scope: 'all' });
   assert.deepEqual(copied.analysisInputs, {
-    bulk: { target: 'selection', flag: 'keep', memo: 'draft', clearMemo: false, tag: 'review', tagOperation: 'add' },
     time: { column: 'c1', gapSeconds: 5, sessionMinutes: 0, burstWindowSeconds: 10, burstMin: 2 },
     stats: { column: 'c1', histogramMode: 'auto', rareMax: 2, bucketCount: 3 },
     timeline: { column: 'c1', view: 'tags', fullPeriodScope: '["a","c1"]' },

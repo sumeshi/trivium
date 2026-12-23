@@ -17,8 +17,9 @@ const detail=id=>({project:summary(id),columns:['c1'],column_max_chars:{},
 const failReads=new Set(),heldReads=new Map();
 const loaded=[],deleted=[],extractionJobs=[],groupJobs=[],nearbyJobs=[],logJobs=[],deleteJobs=[],cancelledRequests=[];
 let failDelete=false,holdDeletes=false,finished=0;
+let listedProjects=['a','b'];
 mockIPC((command,args)=>{
-  if(command==='list_projects') return {projects:[summary('a'),summary('b')],warnings:[]};
+  if(command==='list_projects') return {projects:listedProjects.map(summary),warnings:[]};
   if(command==='load_project') {
     const id=args.request.projectId;
     loaded.push(id);
@@ -528,6 +529,80 @@ assert.equal(finished,0);
 await state.close.retry();
 assert.equal(finished,1);
 assert.deepEqual(writes,['held edits','held edits']);
+app.$destroy();clearMocks();
+`));
+
+test('an inactive bulk draft survives view replacement and protects every destructive exit', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');
+const editor=state.bulkEditorFor('a');
+editor.edit({memo:'review'});
+await state.handleRefreshRequest();
+assert.equal(state.bulkEditorFor('a'),editor);
+await state.handleSelectProject('b');
+await state.handleCloseTab('a');
+await state.handleCloseTabs(null);
+state.requestDeleteProjects(['a','b']);
+assert.equal(app.$capture_state().deleteCandidates,null);
+await state.close.request();
+assert.equal(finished,0);
+assert.deepEqual(get(state.projectState).openProjectIds,['a','b']);
+assert.equal(get(state.projectState).selectedProjectId,'b');
+assert.equal(get(editor).draft.memo,'review');
+listedProjects=['b'];
+failReads.add('a');
+await state.projectController.loadProjects(true);
+assert.deepEqual(get(state.projectState).openProjectIds,['a','b'],'discovery keeps missing cases with drafts');
+await state.handleSelectProject('a');
+await tick();
+assert.equal(get(app.$capture_state().failedEditor).draft.memo,'review');
+app.$capture_state().failedEditor.edit(null);
+await state.handleSelectProject('b');
+await state.handleCloseTab('a');
+assert.deepEqual(get(state.projectState).openProjectIds,['b']);
+assert.ok(!state.bulkEditors.has('a'));
+await state.close.request();
+assert.equal(finished,1);
+app.$destroy();clearMocks();
+`));
+
+test('app close drains a pending bulk edit and rechecks the draft if its target changed', () => runSvelteTest(appFixture + String.raw`
+const {acceptSave}=await import('./src/lib/workspace/saveDrain.ts');
+await state.handleSelectProject('a');
+const editor=state.bulkEditorFor('a');
+for(const result of [null,{updated:1}]){
+  let finish;
+  const applying=editor.run({memo:'review'},()=>acceptSave(()=>new Promise(resolve=>{finish=resolve;})));
+  const closing=state.close.request();
+  assert.equal(get(state.closeState).phase,'waiting');
+  finish(result);
+  if(!result){
+    await assert.rejects(applying,/Target changed/);
+    await closing;
+    assert.equal(finished,0);
+    assert.equal(get(editor).draft.memo,'review');
+    await state.close.keepOpen();
+  }else{
+    await Promise.all([applying,closing]);
+    assert.equal(finished,1);
+  }
+}
+app.$destroy();clearMocks();
+`));
+
+test('a single tab close retires a timeline before the view save completes', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');
+let release;
+const save=new Promise(resolve=>{release=resolve;});
+app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,snapshotSession:()=>null,
+ saveBeforeTabClose:()=>save,markTabViewSaved:()=>{}}});
+const opening=state.openLogResults({projectId:'a',logs:[{projectId:'a'}]});
+await new Promise(resolve=>setImmediate(resolve));
+const closing=state.handleCloseTab('a');
+logJobs.shift()(summary('late'));
+await opening;
+assert.deepEqual(deleted,['late']);
+release();await closing;
+assert.deepEqual(get(state.projectState).openProjectIds,[]);
 app.$destroy();clearMocks();
 `));
 

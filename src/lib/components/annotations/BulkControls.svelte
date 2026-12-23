@@ -5,19 +5,18 @@
   import { get } from "svelte/store";
   import { errorMessage, isResultChanged } from "../../errors";
   import { buildBulkAnnotateArgs, buildBulkPatch, EMPTY_BULK_DRAFT } from "../../annotations/bulkAnnotation";
-  import type { BulkDraft, BulkFlag, BulkTarget } from "../../annotations/bulkAnnotation";
+  import type { BulkFlag, BulkTarget } from "../../annotations/bulkAnnotation";
   import { showToast } from "../../utils/toast";
   import { FLAG_OPTIONS } from '../../table/state';
   import { useWorkspace } from "../../workspace/context";
 
   const workspace = useWorkspace();
   const { resultStatus, backend, projectDetail, rowSelection, selectedCount, selectionReady, totalFilteredRows } = workspace;
-  export let draft: BulkDraft | null = null;
-  let { target, flag, memo, clearMemo, tag: tagInput, tagOperation } = draft ?? EMPTY_BULK_DRAFT;
+  const editor = workspace.bulkEditor;
+  let { target, flag, memo, clearMemo, tag: tagInput, tagOperation } = get(editor).draft ?? EMPTY_BULK_DRAFT;
   let count: number | null = null;
   let resultKind: "applied" | "restored" = "applied";
   let error = "";
-  let busy = false;
   let alive = true;
   let generation = 0;
 
@@ -55,7 +54,17 @@
   $: edit = { flag, memo, clearMemo, tag: tagInput, tagOperation };
   $: patch = buildBulkPatch(edit);
   $: hasPatch = Object.keys(patch).length > 0;
-  $: draft = hasPatch ? { target, ...edit } : null;
+  $: patchDraft = hasPatch ? { target, ...edit } : null;
+  $: editor.edit(patchDraft);
+  $: busy = $editor.busy;
+
+  function discard() {
+    if (busy) return;
+    ({ target, flag, memo, clearMemo, tag: tagInput, tagOperation } = EMPTY_BULK_DRAFT);
+    count = null;
+    invalidate();
+  }
+
   $: cannotApply = !hasPatch || targetEmpty || !targetReady(target, $resultStatus === "ready", $selectionReady);
 
   const captureArgs = () => buildBulkAnnotateArgs({
@@ -86,22 +95,17 @@
     const ticket = generation;
     const owned = () => alive && get(workspace.currentProjectId) === owner;
     const current = () => owned() && targetReady(target, get(resultStatus) === "ready", get(selectionReady));
-    // A submitted edit can finish after its panel closes.
-    const submitted = draft;
-    if (operation === "apply") draft = null;
-    busy = true; error = ""; count = null;
+    error = ""; count = null;
     try {
       // Closing the panel preserves an accepted Apply. Changes that affect
       // the target while mounted cancel a pending preview.
       const result = operation === "undo"
-        ? await api.bulkUndo({ projectId: owner })
-        : await api.bulkApply(captureArgs(), () => generation === ticket && (!alive || current()));
-      if (!owned()) return;
-      if (!result) { draft = submitted; error = "Target changed. Apply again."; return; }
+        ? await editor.run(null, () => api.bulkUndo({ projectId: owner }))
+        : await editor.run(patchDraft, () => api.bulkApply(captureArgs(), () => generation === ticket && (!alive || current())));
+      if (!result || !owned()) return;
       count = result.updated;
       resultKind = operation === "undo" ? "restored" : "applied";
     } catch (err) {
-      if (owned()) draft = submitted;
       const detail = errorMessage(err);
       if (owned() && !isResultChanged(err)) error = detail;
       else {
@@ -109,7 +113,7 @@
         const source = sourceName ? ` for ${sourceName}` : "";
         showToast(`Could not ${action}${source}. ${detail}`, "error");
       }
-    } finally { if (alive) busy = false; }
+    }
   };
 </script>
 
@@ -159,6 +163,9 @@
       disabled={busy || clearMemo}></textarea>
   </div>
   <div class="bulk-actions">
+    {#if $editor.draft}
+      <button type="button" class="ghost compact-action" on:click={discard} disabled={busy} title="Discard this draft">Discard</button>
+    {/if}
     <button type="button" class="ghost compact-action" on:click={() => void run("undo")} aria-disabled={busy} title="Undo the last bulk annotation">Undo</button>
     <button type="button" class="primary compact-action" on:click={() => void run("apply")}
       aria-disabled={busy || cannotApply}>Apply</button>

@@ -44,6 +44,7 @@
   import type { ColumnDisplayFormat } from "../analysis/dateDisplay";
   import { acceptSavePreparation } from '../workspace/saveDrain';
   import type { NearbyIntent } from '../analysis/nearbyEvents';
+  import type { createBulkEditor } from '../annotations/bulkAnnotation';
 
   export let canSearchLogs = true;
   export let getOpenLogs: () => OpenLog[] = () => [];
@@ -62,6 +63,7 @@
   export let projectDetail: LoadProjectResponse;
   export let backend: Backend;
   export let session: WorkspaceSession | null = null;
+  export let bulkEditor: ReturnType<typeof createBulkEditor> | undefined = undefined;
   export let onSessionSnapshot: (session: WorkspaceSession, saving?: Promise<void>) => void = () => {};
   export let closing = false;
   export let temporary = false;
@@ -75,6 +77,7 @@
   const workspace = createWorkspaceController(
     (projectId, entries) => dispatch('iocsSaved', { projectId, entries }),
     () => annotationRefreshTimer !== null,
+    bulkEditor,
   );
   provideWorkspace(workspace);
   const {
@@ -309,6 +312,7 @@
     else if (filterControls?.hasUnsavedPattern() &&
       !(workspace.iocEditor.hasUnsavedChanges() && !workspace.iocEditor.isBusy())) filterControls.focusUnsavedPattern();
     else if (workspace.iocEditor.hasUnsavedChanges() || workspace.iocEditor.isBusy()) void filterControls?.openIocEditor();
+    else if (get(workspace.bulkEditor).draft) void filterControls?.openBulkEditor();
   }
 
   export function pauseForClose(): void {

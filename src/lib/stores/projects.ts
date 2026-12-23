@@ -69,6 +69,7 @@ export function createProjectController(
   backend: Backend,
   canNavigate: (mode: NavigationMode) => boolean = () => true,
   confirmDuplicate?: (name: string, existing: string) => Promise<boolean>,
+  hasDraft: (id: string) => boolean = () => false,
 ) {
   // Only the active detail is retained; inactive tabs have IDs and UI snapshots.
   let disposed = false;
@@ -237,8 +238,10 @@ export function createProjectController(
     ];
     const discovered = new Set(projects.map(project => project.meta.id));
     // A draft may have been started while Recent was reading the directory.
-    if (current.selectedProjectId && !discovered.has(current.selectedProjectId) && !canNavigate("automatic")) {
-      retained.add(current.selectedProjectId);
+    for (const id of current.openProjectIds) {
+      if (!discovered.has(id) && (hasDraft(id) || (id === current.selectedProjectId && !canNavigate("automatic")))) {
+        retained.add(id);
+      }
     }
     current.projects.forEach((project, index) => {
       if ((deletingProjects.has(project.meta.id) || retained.has(project.meta.id)) && !discovered.has(project.meta.id)) {

@@ -4,6 +4,7 @@ import { createViewHistory } from "../stores/viewHistory.ts";
 import { createOwnedRequests } from "./requests.ts";
 import { derived, get } from "svelte/store";
 import { createIocEditor } from "../annotations/iocEditor.ts";
+import { createBulkEditor } from "../annotations/bulkAnnotation.ts";
 import { hasPendingFilterWrites } from "../annotations/annotationWrites.ts";
 import { queryFilters } from "../filters/searchScope.ts";
 import type { IocEntry } from "../types";
@@ -12,6 +13,7 @@ import type { IocEntry } from "../types";
 export function createWorkspaceController(
   onIocsSaved: (projectId: string, entries: IocEntry[]) => void = () => {},
   annotationRefreshPending = () => false,
+  bulkEditor = createBulkEditor(),
 ) {
   const state = createWorkspaceState();
   const iocEditor = createIocEditor({
@@ -54,6 +56,7 @@ export function createWorkspaceController(
       history.recordAppliedCondition(0, get(conditions.conditionTree), 0, null);
     },
     iocEditor,
+    bulkEditor,
     onDispose,
     createReadScope() {
       const scope = createOwnedRequests();

@@ -8,6 +8,9 @@ from fixture_cleanup import delete_fixture_project
 from row_navigation import open_project, wait_for
 
 
+_UNDO = '.bulk-actions button[title="Undo the last bulk annotation"]'
+
+
 def _rows(web, project_id: str) -> list[dict]:
     return web.command("query_project_rows", {"projectId": project_id, "offset": 0, "limit": 10})["rows"]
 
@@ -33,7 +36,7 @@ def _calls(web, start: int, project_id: str, name: str) -> list[dict]:
 
 
 def _bulk_keyboard_action(web, owner: str, action: str, count: int, *, enabled_after: bool = True) -> None:
-    button = web.node('.bulk-actions .primary' if action == 'Apply' else '.bulk-actions .ghost')
+    button = web.node('.bulk-actions .primary' if action == 'Apply' else _UNDO)
     command = 'bulk_update' if action == 'Apply' else 'bulk_undo'
     expected = _bulk_status(action, count)
     assert web.script("return document.activeElement===arguments[0];", button)
@@ -161,6 +164,8 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
         web.named("Set bulk flag Critical", ".bulk-form")
         web.write('textarea[aria-label="Bulk note"]', "combined note\ue007second line")
         web.write('[aria-label="Bulk tag"]', "combined tag")
+        web.named(f"Close {source.name}")
+        wait_for(lambda: web.view().get("toast", ""), lambda text: "bulk edit" in text, "pending edit blocks tab close")
         web.drawer("Groups")
         web.close_drawer()
         web.tab(data["id"]); web.results(data["total"])
@@ -189,7 +194,7 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
         web.choose('select[aria-label="Bulk target"]', "selection")
         web.click(web.element('input[aria-label="Select all matching rows"]'))
         wait_for(web.state, lambda state: state["selectionTotal"] == 0, "selection becomes empty")
-        assert web.script("return document.querySelector('.bulk-actions .ghost').getAttribute('aria-disabled')==='false';")
+        assert web.script("return arguments[0].getAttribute('aria-disabled')==='false';", web.node(_UNDO))
         _bulk_action(web, "Undo", 2)
         assert _rows(web, project_id) == original
 

@@ -179,6 +179,7 @@ for (const operation of ['apply', 'undo']) {
     workspace.observeAnnotationRevision(revision);
     expected += updated;
     assert.equal(panel.$capture_state().count, updated);
+    assert.equal(get(workspace.bulkEditor).draft, null);
     assert.equal(refreshes, expected, operation + ' table refresh');
     assert.equal(get(annotationVersions).case?.all ?? 0, expected, operation + ' analyses');
     assert.deepEqual(changes, Array.from({ length: expected }, () => ({ projectId: 'case', kind: 'bulk' })), operation + ' cached rows');
@@ -227,8 +228,8 @@ for(const operation of ['undo','apply']){
   const panel=await mountHeadless(Panel);
   if(operation==='apply'){panel.$capture_state().chooseFlag('critical');await tick();}
   const running=panel.$capture_state().run(operation);
-  assert.equal(panel.$capture_state().busy,true,'the accepted operation is pending');
-  assert.equal(panel.$capture_state().draft,null,'a submitted edit is no longer a draft');
+  assert.equal(get(workspace.bulkEditor).busy,true,'the accepted operation is pending');
+  if(operation==='apply') assert.equal(get(workspace.bulkEditor).draft.flag,'critical','keep the edit until success');
   if(mode==='query-changed')workspace.search.set('different query');
   if(mode==='query-loading'){workspace.queryCountKnown.set(false);workspace.appliedResultLoading.set(true);}
   if(mode==='other-case')workspace.currentProjectId.set('other');
@@ -239,11 +240,18 @@ for(const operation of ['undo','apply']){
   const state=panel.$capture_state();
   const visible=['same','query-changed','query-loading'].includes(mode);
   assert.equal(state.error,visible?message:'',operation+'/'+mode);
-  if (operation==='apply' && visible) assert.equal(state.draft.flag,'critical','a failed edit can be retried');
+  if (operation==='apply') assert.equal(get(workspace.bulkEditor).draft.flag,'critical','a failed edit can be retried');
   const action=operation==='undo'?'undo bulk annotation':'apply bulk annotation';
   assert.deepEqual(get(toast),visible?null:{message:'Could not '+action+' for origin.csv. '+message,tone:'error'});
-  if(!['disposed','drawer-closed'].includes(mode))assert.equal(state.busy,false);
+  assert.equal(get(workspace.bulkEditor).busy,false);
   if(mode!=='drawer-closed')panel.$destroy();
+  if(operation==='apply' && mode==='drawer-closed'){
+    const retry=await mountHeadless(Panel);
+    assert.equal(retry.$capture_state().flag,'critical');
+    retry.$capture_state().discard();await tick();
+    assert.equal(get(workspace.bulkEditor).draft,null);
+    retry.$destroy();
+  }
   workspace.dispose();
  }
 }
@@ -315,6 +323,7 @@ test("an accepted bulk write failure remains visible after its target's search c
 import { createWorkspaceController } from './src/lib/workspace/controller.ts';
 import { createBackend } from './src/lib/backend.ts';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
+import { get } from 'svelte/store';
 globalThis.window={};
 let rejectWrite;const pending=new Promise((resolve,reject)=>{rejectWrite=reject;});
 const calls=[];
@@ -334,7 +343,7 @@ assert.deepEqual(calls,['bulk_preview','bulk_update'],'the backend dispatched th
 workspace.search.set('a later search');
 rejectWrite(Error('synthetic database write failed'));await applying;await tick();
 assert.equal(panel.$capture_state().error,'synthetic database write failed');
-assert.equal(panel.$capture_state().busy,false);
+assert.equal(get(workspace.bulkEditor).busy,false);
 assert.deepEqual(calls,['bulk_preview','bulk_update'],'failure cannot retry or retarget the write');
 panel.$destroy();workspace.dispose();clearMocks();
 `));

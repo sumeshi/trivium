@@ -1,11 +1,13 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte';
+  import { get } from 'svelte/store';
   import { isHistoryShortcut } from './lib/utils/keyboard';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import type { UnlistenFn } from '@tauri-apps/api/event';
   import { confirm, open } from '@tauri-apps/plugin-dialog';
+  import { createBulkEditor } from './lib/annotations/bulkAnnotation';
   import { annotationVersions } from './lib/annotations/annotationVersions';
   import { createBackend } from './lib/backend';
   import { listenToJobEvents } from './lib/jobEvents';
@@ -39,11 +41,17 @@
   // The window's native close guard is installed before any editable UI opens.
   sealSaveAdmission();
   const backend: Backend = createBackend();
+  const bulkEditors = new Map<string, ReturnType<typeof createBulkEditor>>();
+  function bulkEdit(id: string) {
+    const editor = bulkEditors.get(id);
+    return editor && get(editor);
+  }
   const projectController = createProjectController(backend, mode => !tabCloseBusy && canLeaveView(mode), (name, existing) =>
     confirm(`“${name}” has the same SHA-256 as “${existing}”. Open it in a separate tab?
 
 The project stays in Recent either way.`,
-      { title: 'Matching log', okLabel: 'Open anyway', cancelLabel: 'Keep closed' }));
+      { title: 'Matching log', okLabel: 'Open anyway', cancelLabel: 'Keep closed' }),
+    id => !!bulkEdit(id)?.draft);
   const projectState = projectController.state;
   const { canCreateProject, importProgress } = projectController;
   const projectExports = createProjectExports(backend, queueToast, showToast);
@@ -60,6 +68,7 @@ The project stays in Recent either way.`,
     close.dispose();
     projectController.dispose();
     sessions.clear();
+    bulkEditors.clear();
     clearToasts();
   });
 
@@ -82,7 +91,7 @@ The project stays in Recent either way.`,
   let appDestroyed = false;
   let initializedApp = false;
   const close = createAppClose({
-    unsavedDraft: () => header?.unsavedDraftMessage() ?? activeView?.unsavedDraftMessage() ?? null,
+    unsavedDraft: () => unsavedDraftMessage(true),
     notifyDraft: (message) => {
       showToast(message, 'error');
       void tick().then(() => {
@@ -94,8 +103,8 @@ The project stays in Recent either way.`,
     drain: flushAllSaves,
     flushActive: async () => {
       await tick();
-      const headerDraft = header?.unsavedDraftMessage();
-      if (headerDraft) throw new Error(headerDraft);
+      const draft = unsavedDraftMessage();
+      if (draft) throw new Error(draft);
       await activeView?.flushForClose();
       await retryUnmountedTabViews();
       await projectController.cleanupTemporaryProjects(tick);
@@ -161,6 +170,16 @@ The project stays in Recent either way.`,
   $: if (closing) deleteCandidates = null;
 
   const sessions = new Map<string, WorkspaceSession>();
+  function bulkEditorFor(id: string) {
+    let editor = bulkEditors.get(id);
+    if (!editor) {
+      editor = createBulkEditor();
+      bulkEditors.set(id, editor);
+    }
+    return editor;
+  }
+  $: failedEditor = $projectState.detailError && $projectState.selectedProjectId
+    ? bulkEditors.get($projectState.selectedProjectId) : undefined;
   $: activeTemporary = $projectState.selectedProjectId !== null && !!projectsById.get($projectState.selectedProjectId)?.temporary;
   $: projectsById = new Map($projectState.projects.map(project => [project.meta.id, project]));
   $: recentProjects = sidebarOpen
@@ -172,7 +191,26 @@ The project stays in Recent either way.`,
   });
   $: tabLabels = logLabels(openProjects.map(({ meta }) => ({ id: meta.id, name: meta.source_file_name || meta.name })));
   $: retainedTabs = new Set([...$projectState.openProjectIds, ...$projectState.deletingProjectIds]);
-  $: for (const id of sessions.keys()) if (!retainedTabs.has(id)) sessions.delete(id);
+  $: for (const tabs of [sessions, bulkEditors]) {
+    for (const id of tabs.keys()) if (!retainedTabs.has(id)) tabs.delete(id);
+  }
+
+  function bulkDraftMessage(ids: readonly string[], canWait = false) {
+    for (const id of ids) {
+      const edit = bulkEdit(id);
+      if (!edit?.draft || (edit.busy && canWait)) continue;
+      const meta = projectsById.get(id)?.meta;
+      const name = tabLabels.get(id) || meta?.source_file_name || meta?.name || id;
+      return edit.busy ? 'Wait for the bulk edit in ' + name + ' to finish.'
+        : 'Apply or discard the bulk edit in ' + name + ' before closing.';
+    }
+    return null;
+  }
+
+  function unsavedDraftMessage(canWait = false) {
+    return header?.unsavedDraftMessage() ?? activeView?.unsavedDraftMessage()
+      ?? bulkDraftMessage($projectState.openProjectIds, canWait);
+  }
 
   const retainSession = (session: WorkspaceSession) => {
     if (retainedTabs.has(session.projectId)) {
@@ -224,6 +262,16 @@ The project stays in Recent either way.`,
     activeView?.focusUnsavedDraft();
     return false;
   };
+
+  function canRetireTabs(ids: readonly string[]) {
+    const active = $projectState.selectedProjectId;
+    if (active && ids.includes(active) && !canLeaveProject()) return false;
+    const message = bulkDraftMessage(ids);
+    if (!message) return true;
+    showToast(message, 'error');
+    if (active && ids.includes(active)) activeView?.focusUnsavedDraft();
+    return false;
+  }
 
   const pickCsv = async () => {
     if (editsBlocked()) return;
@@ -292,7 +340,7 @@ The project stays in Recent either way.`,
     const targets = $projectState.projects
       .filter(({ meta, temporary }) => !temporary && selected.has(meta.id) && !$projectState.deletingProjectIds.includes(meta.id))
       .map(({ meta }) => ({ id: meta.id, name: recentLabels.get(meta.id) || meta.source_file_name || meta.name }));
-    if (!targets.length || (targets.some(item => item.id === $projectState.selectedProjectId) && !canLeaveProject())) return;
+    if (!targets.length || !canRetireTabs(targets.map(item => item.id))) return;
     deleteCandidates = targets;
   };
 
@@ -300,13 +348,12 @@ The project stays in Recent either way.`,
     const targets = deleteCandidates;
     deleteCandidates = null;
     if (!targets || editsBlocked()) return;
-    const active = $projectState.selectedProjectId;
-    if (targets.some(item => item.id === active) && !canLeaveProject()) return;
+    const ids = targets.map(item => item.id);
+    if (!canRetireTabs(ids)) return;
     if (targets.length > 1) tabCloseBusy = true;
     try {
       await acceptSave(async () => {
         captureActive();
-        const ids = targets.map(item => item.id);
         if ($extractState.pending && ids.includes($extractState.pending.request.projectId)) extractions.cancel();
         cancelAnalysisTab(ids);
         const { failures, adjacentLoadFailed } = await projectController.deleteProjects(ids, tick, () => {
@@ -439,8 +486,12 @@ The project stays in Recent either way.`,
     }
   };
 
+  function beginTabClose(ids: readonly string[]) {
+    tabCloseBusy = true;
+    cancelAnalysisTab(ids);
+  }
+
   const closeTab = async (projectId: string, selectAdjacent = true) => {
-    cancelAnalysisTab([projectId]);
     if (projectsById.get(projectId)?.temporary) {
       await projectController.deleteProject(projectId, tick, { selectAdjacent });
     } else {
@@ -455,8 +506,8 @@ The project stays in Recent either way.`,
   };
 
   const handleCloseTab = async (projectId: string, restoreFocus = false) => {
-    if (editsBlocked() || (projectId === $projectState.selectedProjectId && !canLeaveProject())) return;
-    tabCloseBusy = true;
+    if (editsBlocked() || !canRetireTabs([projectId])) return;
+    beginTabClose([projectId]);
     try {
       await acceptSave(async () => {
         captureActive();
@@ -478,12 +529,10 @@ The project stays in Recent either way.`,
     const targets = rightOnly
       ? keepProjectId ? $projectState.openProjectIds.slice($projectState.openProjectIds.indexOf(keepProjectId) + 1) : []
       : $projectState.openProjectIds.filter(id => id !== keepProjectId);
-    if (!targets.length) return;
-    if (targets.includes($projectState.selectedProjectId ?? '') && !canLeaveProject()) return;
+    if (!targets.length || !canRetireTabs(targets)) return;
     if ($projectState.creating) { showToast('Wait for the import to finish before closing multiple tabs.', 'error'); return; }
-    tabCloseBusy = true;
+    beginTabClose(targets);
     if (!keepProjectId || targets.includes($extractState.pending?.request.projectId ?? '')) extractions.cancel();
-    cancelAnalysisTab(targets);
     try {
       await acceptSave(async () => {
         captureActive();
@@ -633,6 +682,11 @@ The project stays in Recent either way.`,
               const projectId = $projectState.selectedProjectId;
               if (projectId) void handleSelectProject(projectId);
             }}>Retry</button>
+            {#if $failedEditor?.draft}
+              {#if $failedEditor.draft.memo}<textarea readonly aria-label="Bulk note" value={$failedEditor.draft.memo}></textarea>{/if}
+              {#if $failedEditor.draft.tag}<textarea readonly aria-label="Bulk tag" value={$failedEditor.draft.tag}></textarea>{/if}
+              <button type="button" disabled={$failedEditor.busy} on:click={() => failedEditor?.edit(null)}>Discard bulk edit</button>
+            {/if}
           </div>
         {:else if $projectState.projectDetail}
           {#key $projectState.selectedProjectId}
@@ -653,6 +707,7 @@ The project stays in Recent either way.`,
               closing={closing || !closeReady}
               temporary={activeTemporary}
               projectDetail={$projectState.projectDetail}
+              bulkEditor={bulkEditorFor($projectState.selectedProjectId)}
               session={$projectState.retrySavedView ? null : sessions.get($projectState.selectedProjectId) ?? null}
               extractPending={$extractState.pending}
               {analysisBusy}
@@ -725,6 +780,7 @@ The project stays in Recent either way.`,
   .project-load-error { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; min-width: 0; }
   .project-load-error h2 { margin: 0; color: var(--fg); font-size: 14px; }
   .project-load-error p { margin: 0; max-width: 48rem; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .project-load-error textarea { width: min(100%, 30rem); padding: 6px; resize: vertical; background: var(--surface); border: 1px solid var(--border); color: var(--fg); font: inherit; }
   .project-load-error button { padding: 5px 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--fg); font-size: 12px; }
   .project-load-error button:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 2px; }
 </style>

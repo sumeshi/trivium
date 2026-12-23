@@ -468,6 +468,7 @@ def _mixed_nearby_from_row(web, root: Path) -> None:
         assert _active(web) == project_id
         assert web.script("return ['#bulk-note','#bulk-tag'].map(id=>document.querySelector(id)?.value)") == [
             "Verify this event", "review"]
+        web.named("Discard", ".bulk-form")
         web.close_drawer()
         web.tab(result_id)
         result = web.command("load_project", {"projectId": result_id}, request=True)
