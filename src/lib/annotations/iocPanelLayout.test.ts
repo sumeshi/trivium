@@ -3,6 +3,7 @@ import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 
 test('clean IOC import and export pickers hold navigation until their case-owned work finishes', () => runSvelteTest(String.raw`
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
+import { get } from 'svelte/store';
 import { createWorkspaceController } from './src/lib/workspace/controller.ts';
 import { createBackend } from './src/lib/backend.ts';
 globalThis.window={};
@@ -44,6 +45,18 @@ for(const [action,chooser,command,path] of [
  assert.equal(controls.blocksToolNavigation(),false);
  assert.deepEqual(commands,[chooser,command]);
 }
+const editor=workspace.iocEditor;
+mockIPC(name=>{
+ if(name==='plugin:dialog|open')throw new Error('Picker failed');
+ assert.equal(name,'save_iocs');
+});
+await panel.$capture_state().pick('import');
+assert.equal(get(editor.state).error,'Picker failed');
+assert.equal(get(editor.state).notice,'');
+editor.update(get(editor.state).entries[0].id,'query','updated');
+assert.equal(await editor.save(),true);
+assert.equal(get(editor.state).error,'');
+assert.equal(get(editor.state).notice,'Rules saved.');
 panel.$destroy();controls.$destroy();workspace.dispose();clearMocks();
 `));
 

@@ -5,7 +5,7 @@ import type { IocCellMatch } from '../generated/engine';
 import type { CellKind, IocEntry, LoadProjectResponse } from '../types';
 import { createCellIocEntry, iocEntryError, IocRuleSourceError, isIocRuleSourceError, prepareIocEntry } from './iocRules.ts';
 import { errorMessage, isBulkUndoRejected } from '../errors.ts';
-import { acceptSave } from '../workspace/saveDrain.ts';
+import { acceptSave, acceptSavePreparation } from '../workspace/saveDrain.ts';
 
 export interface IocEditorState {
   entries: IocEntry[];
@@ -148,6 +148,16 @@ export function createIocEditor(options: EditorOptions) {
     },
     hasUnsavedChanges,
     isBusy: () => !disposed && get(state).busy,
+    async prepareFile(choose: () => Promise<void>) {
+      if (!editable()) return;
+      const ticket = generation;
+      state.update(value => ({ ...value, error: '', notice: '' }));
+      try {
+        await acceptSavePreparation(choose);
+      } catch (error) {
+        if (ticket === generation) report(error);
+      }
+    },
     save(): Promise<boolean> {
       const drafts = validated(true);
       if (!drafts) return Promise.resolve(false);

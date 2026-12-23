@@ -7,9 +7,7 @@
   import { IOC_CELL_TYPES, createIocValidator } from '../../annotations/iocRules';
   import { rawText } from '../../utils/textareaText';
   import { SEARCH_SYNTAX_HELP } from '../../filters/searchHelp';
-  import { errorMessage } from '../../errors';
   import { caseInsensitivePickerExtensions } from '../../utils/pickerExtensions';
-  import { acceptSavePreparation } from '../../workspace/saveDrain';
   import { useWorkspace } from '../../workspace/context';
   import { FLAG_OPTIONS } from '../../table/state';
   import type { IocEntry } from '../../types';
@@ -20,7 +18,6 @@
   const editorState = iocEditor.state;
   let panel: HTMLDivElement | null = null;
   let picking = false;
-  let pickerError = '';
   let alive = true;
   let selectedId = '';
   let selectedPosition = 0;
@@ -79,9 +76,9 @@
     if (!owner) return;
     const isCurrent = () => alive && get(currentProjectId) === owner;
     const stem = ($projectDetail?.project.meta.source_file_name ?? $projectDetail?.project.meta.name ?? 'rules').replace(/\.[^.]+$/, '');
-    picking = true; pickerError = '';
+    picking = true;
     try {
-      await acceptSavePreparation(async () => {
+      await iocEditor.prepareFile(async () => {
         const filters = [{ name: 'IOC rules', extensions: caseInsensitivePickerExtensions(['csv']) }];
         const path = operation === 'import' ? await open({ multiple: false, filters })
           : await chooseSaveDestination('iocs', `trivium-iocs-${stem}.csv`, owner);
@@ -97,8 +94,7 @@
           if (isCurrent()) await iocEditor.importFile(selected);
         } else await iocEditor.exportFile(selected);
       });
-    } catch (error) { if (isCurrent()) pickerError = errorMessage(error); }
-    finally { if (alive) picking = false; }
+    } finally { if (alive) picking = false; }
   };
 </script>
 
@@ -203,7 +199,7 @@
       {/each}
     </div>
   </div>
-  {#if pickerError || $editorState.error}<p class="memo-error" role="alert">{pickerError || $editorState.error}</p>
+  {#if $editorState.error}<p class="memo-error" role="alert">{$editorState.error}</p>
   {:else if $editorState.notice || busy}<p class="condition-count" role="status">{busy ? 'Working…' : $editorState.notice}</p>{/if}
   <div class="ioc-footer">
     <button type="button" class="ghost compact-action" on:click={() => void iocEditor.undo()} disabled={busy}
