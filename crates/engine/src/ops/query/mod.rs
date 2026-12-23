@@ -37,14 +37,16 @@ use crate::{
     models::{FlagEntry, ProjectRow},
     project_io::{
         is_internal_column, read_page_dataframe_with_job, read_page_rows_dataframe_with_job,
-        INTERNAL_ROW_ID,
     },
     storage::{annotation_state, count_matching_flags_on, load_flags_on, load_page_flags_on},
     store::ProjectsStore,
 };
 
 pub(super) use self::page::is_unconditional_page;
-use super::{analysis_data::SelectedRows, util::DEFAULT_PAGE_SIZE};
+use super::{
+    analysis_data::SelectedRows,
+    rows::{PageMode, RowPage},
+};
 
 /// QuerySpec fields (shared contract) plus project selection and paging.
 ///
@@ -145,9 +147,37 @@ pub fn query_project_rows_with_projection(
 /// Include the intersection with an existing table selection in the same result snapshot.
 pub fn query_project_rows_with_selection(
     store: &ProjectsStore,
+    payload: QueryRowsPayload,
+    page_columns: Option<&[String]>,
+    selected_row_ids: Option<&[usize]>,
+    job: &JobContext,
+) -> Result<QueryRowsResponse, AppError> {
+    query_rows(
+        store,
+        payload,
+        page_columns,
+        selected_row_ids,
+        PageMode::Table,
+        job,
+    )
+}
+
+/// Use the same bounded response pages as the other CLI row methods.
+pub fn query_project_rows_bounded(
+    store: &ProjectsStore,
+    payload: QueryRowsPayload,
+    page_columns: Option<&[String]>,
+    job: &JobContext,
+) -> Result<QueryRowsResponse, AppError> {
+    query_rows(store, payload, page_columns, None, PageMode::Bounded, job)
+}
+
+fn query_rows(
+    store: &ProjectsStore,
     mut payload: QueryRowsPayload,
     page_columns: Option<&[String]>,
     selected_row_ids: Option<&[usize]>,
+    mode: PageMode,
     job: &JobContext,
 ) -> Result<QueryRowsResponse, AppError> {
     job.check_cancelled()?;
@@ -162,27 +192,31 @@ pub fn query_project_rows_with_selection(
         .filter(|name| !is_internal_column(name))
         .cloned()
         .collect();
-    let (visible_columns, mut page_projection) = page_projection(&meta, page_columns)?;
-    page_projection.push(INTERNAL_ROW_ID.to_string());
-
-    let offset = payload.offset.unwrap_or(0);
-    let limit = payload.limit.unwrap_or(DEFAULT_PAGE_SIZE).max(1);
+    let page = RowPage::new(&meta, page_columns, payload.offset, payload.limit, mode)?;
+    let offset = page.offset;
 
     let unconditional = is_unconditional_page(&payload.spec);
     let read_page = |ids: &[usize], flags: &HashMap<usize, FlagEntry>| {
         job.report_progress(1, Some(3), Some("Reading page".into()));
-        let frame = if unconditional {
-            read_page_dataframe_with_job(
-                &parquet_path,
-                &page_projection,
-                offset.min(total_rows),
-                limit,
-                job,
-            )?
-        } else {
-            read_page_rows_dataframe_with_job(&parquet_path, &page_projection, ids, job)?
+        let rows = match mode {
+            PageMode::Bounded => page.read_response(store, &meta, ids, flags, job)?,
+            PageMode::Table => {
+                let frame = if unconditional {
+                    read_page_dataframe_with_job(
+                        &parquet_path,
+                        &page.projection,
+                        offset.min(total_rows),
+                        ids.len(),
+                        job,
+                    )?
+                } else {
+                    read_page_rows_dataframe_with_job(&parquet_path, &page.projection, ids, job)?
+                };
+                job.check_cancelled()?;
+                job.report_progress(2, Some(3), Some("Building page".into()));
+                page::materialize_page_rows(store, &frame, ids, &page.visible, flags, &meta)?
+            }
         };
-        job.check_cancelled()?;
         if !store
             .database_path(&meta.id)
             .try_exists()
@@ -190,8 +224,6 @@ pub fn query_project_rows_with_selection(
         {
             return Err(AppError::Message("Project not found.".into()));
         }
-        job.report_progress(2, Some(3), Some("Building page".into()));
-        let rows = page::materialize_page_rows(store, &frame, ids, &visible_columns, flags, &meta)?;
         job.report_progress(3, Some(3), Some("Rows ready".into()));
         Ok(rows)
     };
@@ -241,10 +273,8 @@ pub fn query_project_rows_with_selection(
     // It needs neither search/sort resolution nor a full frame read.
     if unconditional {
         job.check_cancelled()?;
-        let start = offset.min(total_rows);
-        let end = start.saturating_add(limit).min(total_rows);
-        let row_ids: Vec<usize> = (start..end).collect();
-        let page_flags = load_page_flags_on(&tx, &row_ids, |_| Ok(())).map_err(AppError::from)?;
+        let row_ids: Vec<_> = page.range(total_rows)?.collect();
+        let page_flags = load_page_flags_on(&tx, &row_ids, page.text_budget())?;
         // Close SQLite before decoding evidence. An open handle can block a
         // concurrent case directory rename on Windows even after commit.
         drop(tx);
@@ -272,8 +302,8 @@ pub fn query_project_rows_with_selection(
 
     if let Some((cache_key, cached)) = resolved {
         job.check_cancelled()?;
-        let row_ids = page_row_ids(&cached.ids, offset, limit);
-        let page_flags = load_page_flags_on(&tx, row_ids, |_| Ok(()))?;
+        let row_ids = &cached.ids[page.range(cached.ids.len())?];
+        let page_flags = load_page_flags_on(&tx, row_ids, page.text_budget())?;
         let annotated_filtered = cached.filtered_flag_count(
             cache_key.as_ref(),
             version,
@@ -320,7 +350,7 @@ pub fn query_project_rows_with_selection(
     let annotated_filtered = target.annotated_filtered;
     let annotated_total = target.annotated_total;
 
-    let row_ids = page_row_ids(&filtered_ids, offset, limit);
+    let row_ids = &filtered_ids[page.range(filtered_ids.len())?];
     let rows = read_page(row_ids, &target.flags)?;
 
     Ok(QueryRowsResponse {
@@ -337,12 +367,6 @@ pub fn query_project_rows_with_selection(
             .map(|ids| select_result_rows(ids, &filtered_ids, SelectionMode::Reconcile, job))
             .transpose()?,
     })
-}
-
-fn page_row_ids(ids: &[usize], offset: usize, limit: usize) -> &[usize] {
-    let start = offset.min(ids.len());
-    let end = start.saturating_add(limit).min(ids.len());
-    &ids[start..end]
 }
 
 /// Never discard an explicit selection and silently act on a wider result.

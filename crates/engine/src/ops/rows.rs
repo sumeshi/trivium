@@ -1,6 +1,6 @@
 pub use super::query::{
     clear_result_cache, locate_project_row, locate_project_row_with_job, query_project_rows,
-    query_project_rows_with_job, query_project_rows_with_projection,
+    query_project_rows_bounded, query_project_rows_with_job, query_project_rows_with_projection,
     query_project_rows_with_selection, result_cache_stats, LocateRowPayload, LocateRowResponse,
     QueryFilters, QueryRowsPayload, QueryRowsResponse, QuerySpec, ResultCacheStats, ResultRequest,
 };
@@ -10,12 +10,14 @@ pub use super::query::{
     ResolvedProjectTarget, ResolvedTarget,
 };
 
+use std::{collections::HashMap, ops::Range};
+
 use serde::{Deserialize, Serialize};
 
 use crate::{
     error::AppError,
     jobs::JobContext,
-    models::{ProjectMeta, ProjectRow},
+    models::{ColumnMeta, FlagEntry, ProjectMeta, ProjectRow},
     project_io::{ProjectBatchReader, INTERNAL_ROW_ID},
     storage::{existing_annotation_connection, load_page_flag_snapshot_on},
     store::ProjectsStore,
@@ -34,7 +36,10 @@ impl<T> From<T> for AnalysisRequest<T> {
     fn from(selection: T) -> Self {
         Self {
             selection,
-            page: AnalysisPage::default(),
+            page: AnalysisPage {
+                limit: Some(usize::MAX),
+                ..Default::default()
+            },
         }
     }
 }
@@ -56,7 +61,7 @@ pub struct AnalysisRowsResponse {
 
 const MAX_PAGE_ITEMS: usize = 100_000;
 const MAX_PAGE_BYTES: usize = 32 * 1024 * 1024;
-const PAGE_TOO_LARGE: &str = "Analysis page exceeds 100,000 rows plus cells or 32 MiB of text. Use offset and limit or reduce pageColumns.";
+const PAGE_TOO_LARGE: &str = "Page exceeds 100,000 rows plus cells or 32 MiB of text. Use offset and limit or reduce pageColumns.";
 
 impl AnalysisPage {
     pub(super) fn read(
@@ -68,34 +73,24 @@ impl AnalysisPage {
         job: &JobContext,
     ) -> Result<AnalysisRowsResponse, AppError> {
         job.check_cancelled()?;
-        let (visible, mut projection) =
-            super::query::page_projection(meta, self.page_columns.as_deref())?;
-        let offset = self.offset.unwrap_or(0);
-        let count = total
-            .saturating_sub(offset)
-            .min(self.limit.unwrap_or(total).max(1));
-        if count.saturating_mul(1 + visible.len()) > MAX_PAGE_ITEMS {
-            return Err(AppError::Message(PAGE_TOO_LARGE.into()));
-        }
-        if count == 0 {
+        let page = RowPage::new(
+            meta,
+            self.page_columns.as_deref(),
+            self.offset,
+            self.limit,
+            PageMode::Bounded,
+        )?;
+        let offset = page.offset;
+        let range = page.range(total)?;
+        if range.is_empty() {
             return Ok(AnalysisRowsResponse {
                 rows: Vec::new(),
                 offset,
                 total,
             });
         }
-        let mut bytes = MAX_PAGE_BYTES;
-        let mut charge = |size| -> anyhow::Result<()> {
-            bytes = bytes
-                .checked_sub(size)
-                .ok_or_else(|| anyhow::anyhow!(PAGE_TOO_LARGE))?;
-            Ok(())
-        };
-        for column in &visible {
-            charge(column.id.len().saturating_mul(count))?;
-        }
-        let ids: Vec<_> = selected.skip(offset).take(count).collect();
-        if ids.len() != count {
+        let ids: Vec<_> = selected.skip(range.start).take(range.len()).collect();
+        if ids.len() != range.len() {
             return Err(AppError::Message(
                 "Analysis page does not match the selected row count.".into(),
             ));
@@ -105,23 +100,122 @@ impl AnalysisPage {
                 .transaction()
                 .map_err(anyhow::Error::from)?,
             &ids,
-            &mut charge,
+            page.text_budget(),
         )?;
+        let rows = page.read_response(store, meta, &ids, &flags, job)?;
+        Ok(AnalysisRowsResponse {
+            rows,
+            offset,
+            total,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum PageMode {
+    Table,
+    Bounded,
+}
+
+impl PageMode {
+    fn count(
+        self,
+        columns: usize,
+        limit: Option<usize>,
+        available: usize,
+    ) -> Result<usize, AppError> {
+        let max_rows = match self {
+            Self::Table => usize::MAX,
+            Self::Bounded => MAX_PAGE_ITEMS / (1 + columns),
+        };
+        let default = super::util::DEFAULT_PAGE_SIZE.min(max_rows);
+        let count = limit.unwrap_or(default).max(1).min(available);
+        if count > max_rows {
+            return Err(AppError::Message(PAGE_TOO_LARGE.into()));
+        }
+        Ok(count)
+    }
+}
+
+pub(super) struct RowPage {
+    pub visible: Vec<ColumnMeta>,
+    pub projection: Vec<String>,
+    pub offset: usize,
+    limit: Option<usize>,
+    mode: PageMode,
+}
+
+impl RowPage {
+    pub fn new(
+        meta: &ProjectMeta,
+        page_columns: Option<&[String]>,
+        offset: Option<usize>,
+        limit: Option<usize>,
+        mode: PageMode,
+    ) -> Result<Self, AppError> {
+        let (visible, mut projection) = super::query::page_projection(meta, page_columns)?;
+        if projection.is_empty() || matches!(mode, PageMode::Table) {
+            projection.push(INTERNAL_ROW_ID.to_owned());
+        }
+        Ok(Self {
+            visible,
+            projection,
+            offset: offset.unwrap_or(0),
+            limit,
+            mode,
+        })
+    }
+
+    pub fn range(&self, total: usize) -> Result<Range<usize>, AppError> {
+        let start = self.offset.min(total);
+        let count = self
+            .mode
+            .count(self.visible.len(), self.limit, total - start)?;
+        Ok(start..start + count)
+    }
+
+    pub fn text_budget(&self) -> impl FnMut(usize) -> anyhow::Result<()> {
+        let mut remaining = match self.mode {
+            PageMode::Bounded => MAX_PAGE_BYTES,
+            PageMode::Table => usize::MAX,
+        };
+        move |size| {
+            remaining = remaining
+                .checked_sub(size)
+                .ok_or_else(|| anyhow::anyhow!(PAGE_TOO_LARGE))?;
+            Ok(())
+        }
+    }
+
+    pub fn read_response(
+        &self,
+        store: &ProjectsStore,
+        meta: &ProjectMeta,
+        ids: &[usize],
+        flags: &HashMap<usize, FlagEntry>,
+        job: &JobContext,
+    ) -> Result<Vec<ProjectRow>, AppError> {
+        let count = ids.len();
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+        // Filtered queries can supply an existing annotation snapshot without a page read.
+        let mut charge = self.text_budget();
+        for column in &self.visible {
+            charge(column.id.len().saturating_mul(count))?;
+        }
         // Read each source batch once, placing its previews directly in the requested order.
         let mut positions: Vec<_> = (0..count).collect();
         positions.sort_unstable_by_key(|&position| ids[position]);
-        if projection.is_empty() {
-            projection.push(INTERNAL_ROW_ID.to_owned());
-        }
         let path = store.project_dir(&meta.id).join("data.parquet");
-        let mut reader = ProjectBatchReader::for_rows(&path, &projection, &ids)?;
+        let mut reader = ProjectBatchReader::for_rows(&path, &self.projection, ids)?;
         let origins = store.row_origins(&meta.id);
         let mut rows = vec![None; count];
         let mut pending = positions.as_slice();
         while let Some(&first) = pending.first() {
             let batch = reader.batch_at_row(ids[first], job)?;
             let end = batch.offset + batch.frame.height();
-            let columns = CellColumns::for_project(&batch.frame, &visible, meta)?;
+            let columns = CellColumns::for_project(&batch.frame, &self.visible, meta)?;
             let length = pending.partition_point(|&position| ids[position] < end);
             for &position in &pending[..length] {
                 if position.is_multiple_of(1024) {
@@ -135,6 +229,13 @@ impl AnalysisPage {
                     flags.get(&id),
                     origins.as_deref(),
                 )?;
+                charge(row.flag.len())?;
+                if let Some(memo) = &row.memo {
+                    charge(memo.len())?;
+                }
+                for tag in &row.tags {
+                    charge(tag.len())?;
+                }
                 for cell in row.cells.values() {
                     if let Some(text) = &cell.text {
                         charge(text.len())?;
@@ -145,14 +246,18 @@ impl AnalysisPage {
             pending = &pending[length..];
         }
         job.check_cancelled()?;
-        let rows = rows
+        Ok(rows
             .into_iter()
             .map(|row| row.expect("every requested row was visited"))
-            .collect();
-        Ok(AnalysisRowsResponse {
-            rows,
-            offset,
-            total,
-        })
+            .collect())
     }
+}
+
+#[test]
+fn wide_columns_reduce_only_the_default_response_size() {
+    let page = PageMode::Bounded;
+    assert_eq!(page.count(1024, None, 250).unwrap(), 97);
+    assert_eq!(page.count(1, None, 250).unwrap(), 250);
+    assert!(page.count(1024, Some(98), 250).is_err());
+    assert_eq!(PageMode::Table.count(1024, None, 250).unwrap(), 250);
 }

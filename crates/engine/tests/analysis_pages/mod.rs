@@ -83,7 +83,7 @@ fn analysis_pages_preserve_source_ids_annotations_and_projected_json_kinds() {
 }
 
 #[test]
-fn oversized_analysis_results_require_paging_or_projection() {
+fn row_methods_share_defaults_and_check_the_actual_page_after_projection() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("many.csv");
     let mut data = "time,key,a,b,c,d,e,f,g\n".to_owned();
@@ -103,15 +103,28 @@ fn oversized_analysis_results_require_paging_or_projection() {
     let mut dupes = json!({"projectId":id,"columns":[key],"mode":"duplicates"});
     let mut surround =
         json!({"projectId":id,"column":time,"rowIndex":0,"mode":"neighbors","count":u64::MAX});
-    for (method, params) in [("dupes", &dupes), ("surround", &surround)] {
+    for (method, mut params) in [
+        ("query", json!({"projectId": id})),
+        ("query", json!({"projectId": id, "search": "same"})),
+        ("dupes", dupes.clone()),
+        ("surround", surround.clone()),
+    ] {
+        let first = cli.call(method, params.clone());
+        assert_eq!(ids(&first).len(), 250);
+        params["limit"] = json!(10_002);
         let response = cli.request(method, params.clone());
         assert_eq!(response["error"]["code"], "operation_failed");
         assert!(response["error"]["message"]
             .as_str()
             .unwrap()
             .contains("offset and limit"));
+        params["offset"] = json!(10_000);
+        let last = cli.call(method, params);
+        assert_eq!(ids(&last).len(), 2);
+        assert_eq!(last["offset"], 10_000);
     }
 
+    dupes["limit"] = json!(10_002);
     dupes["pageColumns"] = json!([]);
     let projected = cli.call("dupes", dupes);
     assert_eq!(projected["total"], 10_002);

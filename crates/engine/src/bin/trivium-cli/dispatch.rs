@@ -101,7 +101,7 @@ static METHODS: &[Method] = &[
     }),
     ("query", &[PROJECT, FILTERS, SORT, PAGE], |store, params| {
         operation(store, params, |store, page: PageRequest| {
-            ops::rows::query_project_rows_with_projection(
+            ops::rows::query_project_rows_bounded(
                 store,
                 page.query,
                 page.page_columns.as_deref(),

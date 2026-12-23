@@ -66,7 +66,7 @@ def main():
                 print("No saved cases. Use --source to import one.")
                 return
             project = projects[0]["meta"]["id"]
-        result = engine.call("query", {"projectId": project, "search": args.search, "limit": 50})
+        result = engine.call("query", {"projectId": project, "search": args.search})
         print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
