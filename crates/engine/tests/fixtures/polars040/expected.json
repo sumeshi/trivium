@@ -44,6 +44,7 @@
         "c000002": {
           "text": "2026-11-28T01:02:03.000000001Z",
           "kind": "string",
+          "jsonString": true,
           "truncated": false,
           "length": 30,
           "datetime_nanos": "1795827723000000001"
@@ -51,6 +52,7 @@
         "c000003": {
           "text": "  00123  ",
           "kind": "string",
+          "jsonString": true,
           "truncated": false,
           "length": 9
         },
@@ -63,6 +65,7 @@
         "c000004": {
           "text": "https://example.test/a",
           "kind": "string",
+          "jsonString": true,
           "truncated": false,
           "length": 22
         },
@@ -102,12 +105,14 @@
         "c000003": {
           "text": "line\nnext",
           "kind": "string",
+          "jsonString": true,
           "truncated": false,
           "length": 9
         },
         "c000006": {
           "text": "legacy",
           "kind": "string",
+          "jsonString": true,
           "truncated": false,
           "length": 6
         },
@@ -120,6 +125,7 @@
         "c000002": {
           "text": "2026-11-28T01:02:03.000000002Z",
           "kind": "string",
+          "jsonString": true,
           "truncated": false,
           "length": 30,
           "datetime_nanos": "1795827723000000002"
