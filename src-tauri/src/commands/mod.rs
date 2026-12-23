@@ -60,6 +60,7 @@ pub use projects::{
 pub use rows::{locate_project_row, query_project_rows};
 pub(crate) use save_destination::SaveDestinations;
 pub use save_destination::{choose_save_destination, export_definition_file};
+pub use source_access::resolve_file_drop;
 pub(crate) use source_access::{dispatch_file_drop, DroppedSources};
 pub use stats::column_stats;
 pub use tags::list_project_tags;

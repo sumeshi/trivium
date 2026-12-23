@@ -6,9 +6,11 @@ import { createFileDrop, DATA_PICKER_EXTENSIONS, UNSUPPORTED_DROP } from './file
 function fixture() {
   let blocked: string | null = null;
   const selected: string[][] = [], notices: string[] = [];
+  const decisions: [string, boolean][] = [];
   const drop = createFileDrop({ blocked: () => blocked,
+    resolve: (batch, accept) => decisions.push([batch, accept]),
     select: paths => selected.push(paths), notify: message => notices.push(message) });
-  return { drop, selected, notices, block: (message: string | null) => { blocked = message; } };
+  return { drop, selected, notices, decisions, block: (message: string | null) => { blocked = message; } };
 }
 
 test('native drops stage exactly the paths accepted by the native file check', () => {
@@ -17,7 +19,7 @@ test('native drops stage exactly the paths accepted by the native file check', (
   drop.handle({ type: 'enter', supported: 4, ignored: 0 });
   assert.deepEqual(get(drop.state), { supported: 4, ignored: 0, blocked: null });
   assert.deepEqual(selected, []);
-  drop.handle({ type: 'drop', paths, ignored: 0 });
+  drop.handle({ type: 'drop', batch: 'first', paths, ignored: 0 });
   assert.equal(get(drop.state), null);
   assert.deepEqual(selected, [paths]);
   assert.deepEqual(notices, []);
@@ -31,7 +33,7 @@ test('leave, Escape-style clear and disposal never change the pending selection'
   }
   drop.handle({ type: 'enter', supported: 1, ignored: 0 });
   drop.dispose();
-  drop.handle({ type: 'drop', paths: ['one.csv'], ignored: 0 });
+  drop.handle({ type: 'drop', batch: 'first', paths: ['one.csv'], ignored: 0 });
   assert.equal(get(drop.state), null);
   assert.deepEqual(selected, []);
 });
@@ -40,10 +42,10 @@ test('unsupported files are reported and mixed drops stage only supported paths'
   const { drop, selected, notices } = fixture();
   drop.handle({ type: 'enter', supported: 0, ignored: 1 });
   assert.deepEqual(get(drop.state), { supported: 0, ignored: 1, blocked: null });
-  drop.handle({ type: 'drop', paths: [], ignored: 1 });
+  drop.handle({ type: 'drop', batch: 'first', paths: [], ignored: 1 });
   assert.deepEqual(selected, []);
   assert.equal(notices[0], UNSUPPORTED_DROP);
-  drop.handle({ type: 'drop', paths: ['one.csv'], ignored: 1 });
+  drop.handle({ type: 'drop', batch: 'first', paths: ['one.csv'], ignored: 1 });
   assert.deepEqual(selected, [['one.csv']]);
   assert.equal(notices[1], `1 unsupported item skipped. ${UNSUPPORTED_DROP}`);
 });
@@ -57,19 +59,21 @@ test('the case-sensitive picker admits supported data extensions in mixed case',
 });
 
 test('busy, closing or dialog state is checked again at drop time', () => {
-  const { drop, selected, notices, block } = fixture();
+  const { drop, selected, notices, decisions, block } = fixture();
   drop.handle({ type: 'enter', supported: 1, ignored: 0 });
   block('An import is already running.');
   drop.handle({ type: 'over' });
   assert.equal(get(drop.state)?.blocked, 'An import is already running.');
   block('Close the dialog before adding files.');
-  drop.handle({ type: 'drop', paths: ['one.csv'], ignored: 0 });
+  drop.handle({ type: 'drop', batch: 'first', paths: ['one.csv'], ignored: 0 });
   assert.deepEqual(notices, ['Close the dialog before adding files.']);
   assert.deepEqual(selected, []);
   assert.equal(get(drop.state), null);
   block(null);
-  drop.handle({ type: 'drop', paths: ['one.csv'], ignored: 0 });
+  drop.handle({ type: 'drop', batch: 'second', paths: ['one.csv'], ignored: 0 });
   assert.deepEqual(selected, [['one.csv']]);
+  drop.release();
+  assert.deepEqual(decisions, [['first', false], ['second', true], ['second', false]]);
 });
 
 test('over events neither activate an internal drag nor publish every mouse movement', () => {

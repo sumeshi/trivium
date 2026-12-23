@@ -69,6 +69,7 @@ fn main() {
             write_preference,
             save_theme_profile,
             create_project,
+            resolve_file_drop,
             preview_import,
             preview_skipped_records,
             choose_save_destination,

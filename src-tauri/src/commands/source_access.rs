@@ -8,6 +8,7 @@ use std::{
 use tauri::{DragDropEvent, Emitter, Manager, Window};
 use tauri_plugin_fs::FsExt;
 use trivium_engine::error::AppError;
+use uuid::Uuid;
 
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
@@ -19,28 +20,69 @@ pub enum ImportFailure {
     Other(String),
 }
 
+struct DropBatch {
+    id: Uuid,
+    files: HashMap<String, PathBuf>,
+}
+
 #[derive(Default)]
-pub(crate) struct DroppedSources(Mutex<HashMap<String, PathBuf>>);
+struct DropGrants {
+    offered: Option<DropBatch>,
+    selected: Option<DropBatch>,
+}
+
+#[derive(Default)]
+pub(crate) struct DroppedSources(Mutex<DropGrants>);
 
 impl DroppedSources {
+    // A blocked drop must not revoke an import that may still be retried.
+    fn decide(&self, batch: Uuid, accept: bool) {
+        let mut grants = self.0.lock();
+        if let Some(offer) = grants.offered.take_if(|offer| offer.id == batch) {
+            if accept {
+                grants.selected = Some(offer);
+            }
+        } else if !accept {
+            grants.selected.take_if(|selected| selected.id == batch);
+        }
+    }
+
     fn allows(&self, original: &str, canonical: &Path) -> bool {
         self.0
             .lock()
-            .get(original)
+            .selected
+            .as_ref()
+            .and_then(|batch| batch.files.get(original))
             .is_some_and(|path| path == canonical)
     }
 
     fn consume(&self, original: &str) {
-        self.0.lock().remove(original);
+        let mut grants = self.0.lock();
+        grants.selected.take_if(|batch| {
+            batch.files.remove(original);
+            batch.files.is_empty()
+        });
     }
+}
+
+#[tauri::command]
+pub fn resolve_file_drop(drops: tauri::State<'_, DroppedSources>, batch: Uuid, accept: bool) {
+    drops.decide(batch, accept);
 }
 
 #[derive(Clone, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum FileDropEvent {
-    Enter { supported: usize, ignored: usize },
+    Enter {
+        supported: usize,
+        ignored: usize,
+    },
     Over,
-    Drop { paths: Vec<String>, ignored: usize },
+    Drop {
+        batch: Uuid,
+        paths: Vec<String>,
+        ignored: usize,
+    },
     Leave,
 }
 
@@ -83,8 +125,18 @@ impl DroppedSources {
             DragDropEvent::Drop { paths, .. } => {
                 let (files, ignored) = classify_dragged_files(paths);
                 let paths = files.iter().map(|(path, _)| path.clone()).collect();
-                self.0.lock().extend(files);
-                FileDropEvent::Drop { paths, ignored }
+                let batch = Uuid::new_v4();
+                if !files.is_empty() {
+                    self.0.lock().offered = Some(DropBatch {
+                        id: batch,
+                        files: files.into_iter().collect(),
+                    });
+                }
+                FileDropEvent::Drop {
+                    batch,
+                    paths,
+                    ignored,
+                }
             }
             DragDropEvent::Over { .. } => FileDropEvent::Over,
             DragDropEvent::Leave => FileDropEvent::Leave,
@@ -162,13 +214,23 @@ mod tests {
             serde_json::to_value(hover).unwrap(),
             serde_json::json!({ "type": "enter", "supported": 2, "ignored": 3 })
         );
-        assert!(drops.0.lock().is_empty(), "Hover must not grant access");
+        assert!(
+            drops.0.lock().offered.is_none(),
+            "Hover must not grant access"
+        );
         std::fs::remove_file(&removed).unwrap();
         let drop = drops.event(&DragDropEvent::Drop { paths, position });
+        let Some(FileDropEvent::Drop { batch, .. }) = drop else {
+            panic!("missing drop");
+        };
         assert_eq!(
             serde_json::to_value(drop).unwrap(),
-            serde_json::json!({ "type": "drop", "paths": [file], "ignored": 4 })
+            serde_json::json!({ "type": "drop", "batch":batch, "paths": [file], "ignored": 4 })
         );
+        let canonical = file.canonicalize().unwrap();
+        let original = file.to_str().unwrap();
+        assert!(!drops.allows(original, &canonical));
+        drops.decide(batch, true);
         for (path, allowed) in [
             (&file, true),
             (&sibling, false),
@@ -184,11 +246,45 @@ mod tests {
             );
         }
         assert!(selected_input(directory.to_str().unwrap(), |_| true).is_err());
-        let canonical = file.canonicalize().unwrap();
-        let original = file.to_str().unwrap();
-        assert!(!drops.allows(original, &sibling.canonicalize().unwrap()));
+        let target = sibling.canonicalize().unwrap();
+        let other = sibling.to_str().unwrap();
+        assert!(!drops.allows(original, &target));
+
+        let offer = |paths| {
+            let Some(FileDropEvent::Drop { batch, .. }) =
+                drops.event(&DragDropEvent::Drop { paths, position })
+            else {
+                panic!("missing drop");
+            };
+            batch
+        };
+        drops.decide(offer(vec![sibling.clone()]), false);
+        assert!(
+            drops.allows(original, &canonical),
+            "blocked drops preserve retries"
+        );
+        assert!(!drops.allows(other, &target));
+        let replacement = offer(vec![sibling.clone()]);
+        drops.decide(replacement, true);
+        assert!(!drops.allows(original, &canonical));
+        drops.decide(batch, false);
+        assert!(
+            drops.allows(other, &target),
+            "a stale release cannot revoke a newer drop"
+        );
+        drops.decide(replacement, false);
+        assert!(
+            !drops.allows(other, &target),
+            "file picker replaces the drop"
+        );
+
+        drops.decide(offer(vec![file.clone(), sibling.clone()]), true);
         drops.consume(original);
         assert!(!drops.allows(original, &canonical));
+        assert!(
+            drops.allows(other, &target),
+            "unprocessed files stay available for retry"
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 }
