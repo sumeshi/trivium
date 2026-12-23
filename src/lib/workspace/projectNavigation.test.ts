@@ -1131,6 +1131,27 @@ assert.deepEqual(get(state.projectState).projects.map(project=>project.meta.id),
 app.$destroy();clearMocks();
 `));
 
+test('tab close menu actions restore focus to the active tab or the project menu', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');await state.handleSelectProject('b');
+document.body={};
+document.activeElement=document.body;
+let tabFocus=0,menuFocus=0;
+app.$inject_state({
+ projectTabs:{focusCurrentTab(){tabFocus++;return true;}},
+ header:{focusProjectMenu(){menuFocus++;}},
+});
+await state.handleCloseTabs('a',false,true);
+assert.deepEqual(get(state.projectState).openProjectIds,['a']);
+assert.equal(tabFocus,1);
+assert.equal(menuFocus,0);
+document.activeElement=document.body;
+app.$inject_state({projectTabs:{focusCurrentTab(){return false;}}});
+await state.handleCloseTabs(null,false,true);
+assert.deepEqual(get(state.projectState).openProjectIds,[]);
+assert.equal(menuFocus,1);
+app.$destroy();clearMocks();
+`));
+
 test('Close others preserves the outgoing tab save if the kept tab fails to load', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');await state.handleSelectProject('b');
 window.dispatchEvent=()=>true;

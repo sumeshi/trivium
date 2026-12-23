@@ -52,6 +52,10 @@
     closed = true;
     dispatch('close', { restoreFocus });
   };
+  const shouldRestoreFocus = (keyboard: boolean) => {
+    const focused = document.activeElement;
+    return keyboard && (focused === document.body || Boolean(menuEl?.contains(focused)));
+  };
 
   const placeMenu = () => {
     if (!menuEl) return;
@@ -147,25 +151,25 @@
       if (!cell.current()) return;
       dispatch('notify', { message: 'Failed to copy cell value.', tone: 'error' });
     }
-    const focused = document.activeElement;
-    close(keyboard && (focused === document.body || Boolean(menuEl?.contains(focused))));
+    close(shouldRestoreFocus(keyboard));
   };
 
-  const withFullValue = async (use: (literal: CellLiteral) => void) => {
+  const withFullValue = async (event: MouseEvent | undefined, use: (literal: CellLiteral) => void) => {
     if (!filterable) return;
+    const keyboard = event?.detail === 0;
     const cell = await readValue();
     if (!cell?.current()) return;
     const literal = cellLiteral(projectId, columnId, cell.value, cell.kind);
-    close();
+    close(shouldRestoreFocus(keyboard));
     use(literal);
   };
 
-  const applyFilter = (op: 'eq' | 'ne') => withFullValue(cell =>
+  const applyFilter = (op: 'eq' | 'ne', event?: MouseEvent) => withFullValue(event, cell =>
     addFilterCondition(cell.columnId, op, cell.value, cell.kind));
 
-  const searchValue = (across = false) => {
+  const searchValue = (across = false, event?: MouseEvent) => {
     if (!searchable) return;
-    return withFullValue(({ value }) => {
+    return withFullValue(event, ({ value }) => {
       if (across && (analysisBusy || !canSearchLogs)) return;
       if (!normalizeSearchText(value)) {
         dispatch('notify', { message: NO_SEARCH_TEXT, tone: 'error' });
@@ -180,7 +184,7 @@
     });
   };
 
-  const createIocRule = () => withFullValue(cell => dispatch('iocRule', cell));
+  const createIocRule = (event?: MouseEvent) => withFullValue(event, cell => dispatch('iocRule', cell));
 </script>
 
 <svelte:window
@@ -204,18 +208,18 @@
       Copy value
     </button>
     <button type="button" role="menuitem" disabled={busy || !searchable}
-      title={searchable ? 'Add a contains rule for this literal value in the search columns' : NO_SEARCH_TEXT} on:click={() => searchValue()}>
+      title={searchable ? 'Add a contains rule for this literal value in the search columns' : NO_SEARCH_TEXT} on:click={(event) => searchValue(false, event)}>
       Search
     </button>
     <button type="button" role="menuitem" aria-haspopup="dialog" disabled={busy || analysisBusy || !searchable || !canSearchLogs}
-      title={canSearchLogs ? '' : 'No source logs are open.'} on:click={() => searchValue(true)}>Search across logs…</button>
+      title={canSearchLogs ? '' : 'No source logs are open.'} on:click={(event) => searchValue(true, event)}>Search across logs…</button>
     <div class="context-menu-separator" role="separator"></div>
     <button type="button" role="menuitem" disabled={busy || !filterable}
-      title={filterable ? '' : 'Null and missing cells have no filter value.'} on:click={() => applyFilter('eq')}>
+      title={filterable ? '' : 'Null and missing cells have no filter value.'} on:click={(event) => applyFilter('eq', event)}>
       Filter in
     </button>
     <button type="button" role="menuitem" disabled={busy || !filterable}
-      title={filterable ? '' : 'Null and missing cells have no filter value.'} on:click={() => applyFilter('ne')}>
+      title={filterable ? '' : 'Null and missing cells have no filter value.'} on:click={(event) => applyFilter('ne', event)}>
       Filter out
     </button>
     <div class="context-menu-separator" role="separator"></div>

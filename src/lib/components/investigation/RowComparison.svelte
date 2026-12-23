@@ -103,36 +103,33 @@
   $: shown = onlyChanges && base ? fields.filter(id => page.some(p => differs(base.cells[id], p.cells[id]))) : fields;
 </script>
 
-{#if loading}
-  <span role="status">Reading {formatCount(total, 'row')}…</span>
-{:else}
-  <div class="controls">
-    {#if error}
-      <span role="alert">{error}</span>
-    {:else if base}
-      <strong>{formatCount(rows.length, 'row')}, {formatCount(patterns.length, 'pattern')}</strong>
-      <label>Baseline
-        <select bind:value={baselineRow} on:change={() => offset = 0}>
-          {#each patterns as pattern}
-            {@const row = pattern === base ? baselineRow : pattern.indices[0]}
-            <option value={row}>Row {row + 1} ({pattern.indices.length})</option>
-          {/each}
-        </select>
-      </label>
-      <label><input type="checkbox" bind:checked={onlyChanges}/>Differences only</label>
-    {/if}
-    <ColumnPicker compact label="Ignore fields" heading="Fields to ignore" id="ignored-fields"
-      {columns} {labels} bind:open={choosingFields} selection={pendingIgnored} on:change={event => pendingIgnored = event.detail} />
-    {#if !error && others.length > pageSize}
-      <button disabled={!offset} on:click={() => offset -= pageSize}>Previous</button>
-      <button disabled={offset + pageSize >= others.length} on:click={() => offset += pageSize}>Next</button>
-    {/if}
-  </div>
-{/if}
-{#if !loading && !error && base}
+<div class="controls" aria-busy={loading}>
+  {#if error}
+    <span role="alert">{error}</span>
+  {:else if base}
+    <strong>{formatCount(rows.length, 'row')}, {formatCount(patterns.length, 'pattern')}</strong>
+    <label>Baseline
+      <select bind:value={baselineRow} on:change={() => offset = 0} disabled={loading}>
+        {#each patterns as pattern}
+          {@const row = pattern === base ? baselineRow : pattern.indices[0]}
+          <option value={row}>Row {row + 1} ({pattern.indices.length})</option>
+        {/each}
+      </select>
+    </label>
+    <label><input type="checkbox" bind:checked={onlyChanges} disabled={loading}/>Differences only</label>
+  {/if}
+  <ColumnPicker compact label="Ignore fields" heading="Fields to ignore" id="ignored-fields"
+    {columns} {labels} bind:open={choosingFields} selection={pendingIgnored} on:change={event => pendingIgnored = event.detail} />
+  {#if !error && others.length > pageSize}
+    <button disabled={loading || !offset} on:click={() => offset -= pageSize}>Previous</button>
+    <button disabled={loading || offset + pageSize >= others.length} on:click={() => offset += pageSize}>Next</button>
+  {/if}
+  {#if loading}<span role="status">Reading {formatCount(total, 'row')}…</span>{/if}
+</div>
+{#if !error && base}
   {@const visible = [base, ...page]}
   {#key page}
-    <div class="scroll">
+    <div class="scroll" aria-busy={loading}>
       <table>
         <thead><tr><th>Field</th>
           {#each visible as pattern}
@@ -140,7 +137,7 @@
               {pattern === base ? 'Baseline' : 'Pattern'} ({formatCount(pattern.indices.length, 'row')})
               <div class="indices">
                 {#each pattern.indices as index}
-                  <button on:click={() => dispatch('jump', { projectId, rowIndex: index })}>#{index + 1}</button>
+                  <button disabled={loading} on:click={() => dispatch('jump', { projectId, rowIndex: index })}>#{index + 1}</button>
                 {/each}
               </div>
             </th>

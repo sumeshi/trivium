@@ -194,12 +194,16 @@ def _custom_pattern(web, name):
     web.write('[aria-label="Pattern name"]', name)
     web.write('[aria-label="Pattern expression"]', "TOKEN-[0-9]{2}")
     web.tap(web.element('.brand-name'))
-    wait_for(lambda: web.script("return !document.querySelector('#search-pattern-menu')?.getClientRects().length;"),
-             bool, "clicking outside closes the pattern popover")
+    wait_for(lambda: web.script("return !!document.querySelector('#search-pattern-menu')?.getClientRects().length;"),
+             bool, "clicking outside keeps the unsaved pattern editor open")
+    assert web.script("""
+      return [document.querySelector('[aria-label="Pattern name"]').value,
+        document.querySelector('[aria-label="Pattern expression"]').value];
+    """) == [name, "TOKEN-[0-9]{2}"], "An unsaved pattern draft stays visible after an outside click"
     web.tap(web.element('.project-tab.active .tab-close'))
     wait_for(lambda: web.script("return document.querySelector('.toast.error')?.textContent??'';"),
-             lambda text: "Save or cancel your pattern" in text, "closing the tab protects the hidden draft")
-    wait_for(lambda: web.script("return document.querySelector('#search-pattern-menu')?.getClientRects().length;"),
+             lambda text: "Save or cancel your pattern" in text, "closing the tab protects the unsaved pattern draft")
+    wait_for(lambda: web.script("return !!document.querySelector('#search-pattern-menu')?.getClientRects().length;"),
              bool, "the close guard focuses the unsaved pattern")
     assert web.script("""
       return [document.querySelector('[aria-label="Pattern name"]').value,

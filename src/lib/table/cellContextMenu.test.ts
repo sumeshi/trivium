@@ -266,3 +266,35 @@ for(const [kind,text] of [['null','null'],['missing',''],['string',' \t\r\n '],[
 }
 assert.deepEqual(notices,['This cell has no text to search.',...Array(2).fill('This cell exceeds the 64 KiB search query limit.')]);
 `));
+
+test('keyboard cell actions restore the cell when focus stayed in the menu', () => runSvelteTest(String.raw`
+const body={},button={};
+globalThis.document={dispatchEvent:()=>true,activeElement:null,body};
+const filters=[],ioc=[];
+globalThis.__workspace={backend:writable(null),projectDetail:writable({project:{meta:{id:'case'}}}),
+ addFilterCondition(...args){filters.push(args);},createReadScope:()=>({dispose(){}})};
+const Menu=await compileHeadless('table/CellContextMenu');
+for(const [name,invoke] of [
+ ['Search',(state,event)=>state.searchValue(false,event)],
+ ['Filter in',(state,event)=>state.applyFilter('eq',event)],
+ ['Filter out',(state,event)=>state.applyFilter('ne',event)],
+ ['Create IOC rule',(state,event)=>state.createIocRule(event)],
+]){
+ for(const [detail,focused,restoreFocus] of [
+  [0,button,true],[0,body,true],[1,button,false],[1,body,false],
+ ]){
+  filters.length=0;ioc.length=0;
+  document.activeElement=focused;
+  const menu=await mountHeadless(Menu,{projectId:'case',rowIndex:1,columnId:'c1',preview:{text:'value',kind:'string'},x:0,y:0});
+  menu.$inject_state({menuEl:{contains:element=>element===button}});
+  const closes=[];
+  menu.$on('close',event=>closes.push(event.detail));
+  menu.$on('iocRule',event=>ioc.push(event.detail));
+  await invoke(menu.$capture_state(),{detail});
+  assert.deepEqual(closes,[{restoreFocus}],name+' detail '+detail+' focus '+(focused===button?'menu':'body'));
+  if(name==='Search')assert.deepEqual(filters,[['', 'contains', 'value']]);
+  if(name==='Create IOC rule')assert.deepEqual(ioc,[{projectId:'case',columnId:'c1',value:'value'}]);
+  menu.$destroy();
+ }
+}
+`));

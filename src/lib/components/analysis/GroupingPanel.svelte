@@ -444,7 +444,7 @@
   .group-sort select { flex: 0 0 auto; width: auto; min-width: 65px; height: 24px; padding: 2px 4px; font-size: 10px; }
   .group-sort .text-button { white-space: nowrap; }
   .text-button { display: inline-flex; align-items: center; gap: 3px; background: transparent; border: 0; padding: 2px 4px; border-radius: 3px; color: var(--muted); font-size: 10px; }
-  .panel-error { margin: 0; color: var(--critical); font-size: 11px; }
+  .panel-error { margin: 0; color: var(--danger); font-size: 11px; }
   .group-tree { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
   .group-result-heading, .group-row {
     display: grid;
