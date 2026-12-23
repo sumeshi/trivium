@@ -461,17 +461,17 @@
             bind:selectedColumns={extractColumns} bind:scope={extractScope}
             on:extract={(event) => dispatch('extract', event.detail)} />
         {:else if activeTool === 'stats'}
-          <StatsPanel open={true} on:submit
+          <StatsPanel {resultReady} on:submit
             bind:column={analysisInputs.stats.column} bind:histogramMode={analysisInputs.stats.histogramMode}
             bind:rareMax={analysisInputs.stats.rareMax} bind:bucketCount={analysisInputs.stats.bucketCount} />
         {:else if activeTool === 'groups'}
-          <GroupingPanel open={groupReady} bind:this={groupingPanel} bind:groupColumns bind:granularities={groupGranularities}
+          <GroupingPanel bind:this={groupingPanel} bind:groupColumns bind:granularities={groupGranularities}
             bind:sortBy={groupSortBy} bind:sortDirection={groupSortDirection} bind:timeColumn={groupTimeColumn}
             {analysisBusy} {resultReady} on:submit on:openResults on:jumpOccurrence={handleGroupJump} />
         {:else if activeTool === 'time'}
-          <TimePanel open={true} bind:inputs={analysisInputs.time} on:submit />
+          <TimePanel {resultReady} bind:inputs={analysisInputs.time} on:submit />
         {:else if activeTool === 'timeline'}
-          <TimelinePanel open={true} bind:column={analysisInputs.timeline.column} bind:view={analysisInputs.timeline.view}
+          <TimelinePanel {resultReady} bind:column={analysisInputs.timeline.column} bind:view={analysisInputs.timeline.view}
             bind:fullPeriodScope={analysisInputs.timeline.fullPeriodScope} on:submit />
         {:else if activeTool === 'presets'}
           <PresetControls bind:this={presetControls} ready={groupReady} {columnWidths} {defaultColumnWidths}

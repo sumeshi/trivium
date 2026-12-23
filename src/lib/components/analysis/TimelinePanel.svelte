@@ -15,7 +15,7 @@
   } from "../../analysis/timelinePresentation";
 
   import TimeColumnSelect from "./TimeColumnSelect.svelte";
-  import { createPanelRequest, shouldRequestPanel } from "../../panelRequest";
+  import { createPanelRequest } from "../../panelRequest";
   import { annotationVersions } from '../../annotations/annotationVersions';
   import { useWorkspace } from "../../workspace/context";
   const {
@@ -24,7 +24,7 @@
 
   const reads = createReadScope();
 
-  export let open = false;
+  export let resultReady: boolean;
   export let view: "flags" | "tags" = "flags";
 
   const BUCKET_COUNT = 60;
@@ -112,6 +112,7 @@
   };
 
   const selectBuckets = (low: number, high: number) => {
+    if (!resultReady || loading || error) return;
     const selected = timelineBucketSelection(buckets, low, high);
     if (!selected?.start || !selected.end || !column) return;
     const min = parseTimelineNanos(selected.start), rawEnd = parseTimelineNanos(selected.end);
@@ -234,7 +235,7 @@
   ) => {
     await requests.run(
       current => requestTimelineHistogram(
-        () => !destroyed && open && current(),
+        () => !destroyed && resultReady && current(),
         () => reads.run("histogram", api, (requestId) => api.histogram({
           requestId,
           projectId: activeProjectId,
@@ -263,7 +264,7 @@
   };
 
   const runQueued = async () => {
-    if (inFlight || !queued || requestTimer !== null || !open || destroyed) return;
+    if (inFlight || !queued || requestTimer !== null || !resultReady || destroyed) return;
     const args = queued;
     queued = null;
     inFlight = true;
@@ -271,7 +272,7 @@
       await loadHistogram(...args);
     } finally {
       inFlight = false;
-      if (queued && requestTimer === null && open && !destroyed) void runQueued();
+      if (queued && requestTimer === null && resultReady && !destroyed) void runQueued();
     }
   };
 
@@ -310,21 +311,19 @@
     autoFocus = fullPeriodScope !== periodScope;
     cancelHistogram();
     error = "";
-    dragStart = null;
-    dragEnd = null;
-    dragging = false;
+    pauseGesture();
   }
 
-  $: if (!open || !$backend || !projectId || !column) {
+  $: requestKey = `${resetKey}::${JSON.stringify(zoomRange)}::${autoFocus}::${view}::${$resultAnnotationVersion}::${$annotationVersions[projectId]?.[view] ?? 0}`;
+  $: if (!resultReady || !$backend || !projectId || !column) {
     // Ignore any response that was already in flight.
     cancelHistogram();
     histogram = null;
     inspectedIndex = null;
     lastRequestKey = "";
-  }
-
-  $: requestKey = `${resetKey}::${JSON.stringify(zoomRange)}::${autoFocus}::${view}::${$resultAnnotationVersion}::${$annotationVersions[projectId]?.[view] ?? 0}`;
-  $: if ($backend && column !== null && shouldRequestPanel({ open, projectId, column }) && requestKey !== lastRequestKey) {
+    pauseGesture();
+    error = "";
+  } else if (requestKey !== lastRequestKey) {
     lastRequestKey = requestKey;
     scheduleHistogram($backend, projectId, column, zoomRange, $appliedFilters, autoFocus, view);
   }
@@ -386,7 +385,7 @@
         </button>
       </div>
     </div>
-    {#if open}
+    {#if resultReady}
       {#if error}
         <p class="condition-count" role="alert">{error}</p>
       {:else if histogram && buckets.length > 0 && buckets[0].start}
@@ -526,7 +525,7 @@
           <summary class="condition-count">Time intervals ({buckets.length})</summary>
           <ol class="bucket-list">
             {#each buckets as bucket, index (`${index}:${bucket.start}`)}
-              <li><button type="button" class="analysis-row-action" title={bucketTitle(bucket, view, tagBreakdown ? timelineTagCounts(tagBreakdown, index) : null)} disabled={bucket.count === 0}
+              <li><button type="button" class="analysis-row-action" title={bucketTitle(bucket, view, tagBreakdown ? timelineTagCounts(tagBreakdown, index) : null)} disabled={loading || bucket.count === 0}
                 on:focus={() => inspectedIndex = index} on:click={() => selectBuckets(index, index)}>
                 <span>{bucket.start}</span><span class="bucket-count">{bucket.count.toLocaleString()}</span>
               </button></li>

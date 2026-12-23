@@ -40,7 +40,7 @@ workspace.appliedFilters.set(structuredClone(scope));
 globalThis.__workspace=workspace;
 globalThis.__annotations=writable({});
 const Panel=await compileHeadless('analysis/TimelinePanel');
-let panel=await mountHeadless(Panel,{open:true,column:'Timestamp'});
+let panel=await mountHeadless(Panel,{resultReady:true,column:'Timestamp'});
 const state=()=>panel.$capture_state();
 const settle=async()=>{
  const deadline=Date.now()+5000;
@@ -78,7 +78,7 @@ try{
 
  const {column,view,fullPeriodScope}=state();
  panel.$destroy();
- panel=await mountHeadless(Panel,{open:true,column,view,fullPeriodScope});
+ panel=await mountHeadless(Panel,{resultReady:true,column,view,fullPeriodScope});
  await settle();
  assert.equal(requests.at(-1).focus,false,'revisiting Timeline keeps Show all for the same project and datetime column');
  assert.equal(state().histogram.outside,0);
@@ -119,6 +119,8 @@ try{
  const heldReset=holdRequest();state().showAll();
  const releaseReset=await heldReset;
  assert.equal(state().histogram.buckets[0].start,start);
+ state().inspectWithKeyboard({key:'Enter',preventDefault(){}});await flush();
+ assert.deepEqual(get(workspace.conditionPayload),before,'the previous histogram cannot filter during refresh');
  panel.$inject_state({svgEl:{getScreenCTM:()=>({inverse:()=>({})}),
   createSVGPoint:()=>({x:0,y:0,matrixTransform(){return this;}})}});
  const pointer={button:0,clientX:1,clientY:20,preventDefault(){}};
@@ -158,7 +160,7 @@ workspace.currentProjectId.set('constant-case');
 globalThis.__workspace=workspace;
 globalThis.__annotations=writable({});
 const Panel=await compileHeadless('analysis/TimelinePanel');
-const panel=await mountHeadless(Panel,{open:true,column:'Timestamp'});
+const panel=await mountHeadless(Panel,{resultReady:true,column:'Timestamp'});
 const state=()=>panel.$capture_state();
 try{
  await new Promise(done=>setTimeout(done,160));await flush();
@@ -269,12 +271,16 @@ for(const source of ['timeline','time-analysis']){
  selector.$on('submit',submitSearch);
  const state=()=>selector.$capture_state();
  assert.equal(state().column,'Created','opening follows the saved range without clearing it');
+ await state().selectColumn('Created');
+ assert.equal(get(workspace.appliedFilters),before);
  await state().selectColumn('');
+ assert.deepEqual(get(workspace.appliedFilters).condition,independent,'clearing removes only the selected interval');
  const reopened=await mountHeadless(Select,{source,column:state().column});
  assert.equal(reopened.$capture_state().column,'','an explicitly cleared column stays empty on reopen');
  reopened.$destroy();
- await state().selectColumn('Created');
- assert.equal(get(workspace.appliedFilters),before);
+ workspace.goBack();await submitSearch();
+ assert.deepEqual(get(workspace.appliedFilters),before);
+ assert.equal(state().column,'Created','Back restores a cleared column with its interval');
  await state().selectColumn('Modified');
  assert.equal(state().column,'Modified');
  assert.deepEqual(get(workspace.appliedFilters).condition,independent,'the new scan cannot use the old range during debounce');

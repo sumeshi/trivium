@@ -4,14 +4,14 @@
   import type { ColumnStats, Histogram, QueryFilters } from "../../types";
   import { DEFAULT_COLUMN_STATS_INPUTS } from "../../analysis/analysisInputs";
   import type { ColumnStatsInputs } from "../../analysis/analysisInputs";
-  import { createPanelRequest, shouldRequestPanel } from "../../panelRequest";
+  import { createPanelRequest } from "../../panelRequest";
   import { shortTimelineLabel } from "../../analysis/timelineRange";
   import ValueCountList from "./ValueCountList.svelte";
   import { useWorkspace } from "../../workspace/context";
   const { appliedFilters, resultAnnotationVersion, backend, columnLabels, projectDetail, createReadScope } = useWorkspace();
   const reads = createReadScope();
 
-  export let open = false;
+  export let resultReady: boolean;
 
   export let column = DEFAULT_COLUMN_STATS_INPUTS.column;
   export let rareMax = DEFAULT_COLUMN_STATS_INPUTS.rareMax;
@@ -54,15 +54,6 @@
   $: if (projectId && !columns.includes(column)) {
     column = columns[0] ?? "";
   }
-  $: if (!numeric) {
-    reads.cancel("histogram");
-    histogramRequests.invalidate();
-    lastHistogramKey = "";
-    histogram = null;
-    histogramError = "";
-    histogramLoading = false;
-  }
-
   const loadStats = async (
     api: Backend,
     activeScope: { projectId: string; annotationRevision: number },
@@ -125,36 +116,31 @@
     );
   };
 
-  $: if (!open) {
-    reads.cancelAll();
-    // Ignore any response that was already in flight.
-    statsRequests.invalidate();
-    histogramRequests.invalidate();
-    statsLoading = false;
-    histogramLoading = false;
-    lastStatsKey = "";
-    lastHistogramKey = "";
-  }
-
-  // Annotation updates can also publish an equivalent applied QuerySpec.
-  // One semantic scope should trigger one aggregation, not both notifications.
+  $: api = resultReady && projectId && column ? $backend : null;
   $: statsKey = JSON.stringify([scope, column, rareMax, $appliedFilters]);
   $: histogramKey = JSON.stringify([scope, column, bucketCount, histogramMode, $appliedFilters]);
-  $: if ($backend && shouldRequestPanel({ open, projectId, column }) && statsKey !== lastStatsKey) {
+  $: if (!api) {
+    reads.cancel("stats");
+    statsRequests.invalidate();
+    stats = null;
+    error = "";
+    statsLoading = false;
+    lastStatsKey = "";
+  } else if (statsKey !== lastStatsKey) {
     lastStatsKey = statsKey;
-    void loadStats($backend, scope, column, rareMax, $appliedFilters);
+    void loadStats(api, scope, column, rareMax, $appliedFilters);
   }
 
-  $: if ($backend && shouldRequestPanel({ open, projectId, column }) && numeric && histogramKey !== lastHistogramKey) {
+  $: if (!api || !numeric) {
+    reads.cancel("histogram");
+    histogramRequests.invalidate();
+    histogram = null;
+    histogramError = "";
+    histogramLoading = false;
+    lastHistogramKey = "";
+  } else if (histogramKey !== lastHistogramKey) {
     lastHistogramKey = histogramKey;
-    void loadHistogram(
-      $backend,
-      scope,
-      column,
-      bucketCount,
-      histogramMode,
-      $appliedFilters
-    );
+    void loadHistogram(api, scope, column, bucketCount, histogramMode, $appliedFilters);
   }
   $: histogramMaximum = Math.max(1, ...(histogram?.buckets ?? []).map(bucket => bucket.count));
   $: histogramTotal = (histogram?.buckets ?? []).reduce((sum, bucket) => sum + bucket.count, 0);

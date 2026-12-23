@@ -20,7 +20,6 @@
     loading = busy; error = message;
   });
   const dispatch = createEventDispatcher<{ openResults: OpenGroupCsvArgs; jumpOccurrence: number; submit: void }>();
-  export let open = true;
   export let groupColumns: string[] = [];
   export let granularities: Record<string, GroupGranularity> = {};
   export let sortBy: GroupSortKey = "count";
@@ -69,15 +68,14 @@
     projectId, groupColumns, selectedGranularities, effectiveTimeColumn, $resultAnnotationVersion, $appliedFilters, refreshRevision,
     $projectDetail?.project.meta.datetime_formats ?? {},
   ]);
-  $: if (!open || !$backend || !projectId || groupColumns.length === 0) {
+  $: if (!$backend || !projectId || groupColumns.length === 0 || (!resultReady && lastKey !== requestKey)) {
     reads.cancelAll();
     requests.invalidate();
     lastKey = "";
     clearTree();
     loading = false;
     error = "";
-  }
-  $: if (open && !changingPath && $backend && projectId && groupColumns.length > 0 && requestKey !== lastKey) {
+  } else if (resultReady && !changingPath && requestKey !== lastKey) {
     lastKey = requestKey;
     void loadTree($backend, projectId, groupColumns, selectedGranularities, effectiveTimeColumn, $appliedFilters);
   }
@@ -344,10 +342,10 @@
       {/each}
     </nav>
   {/if}
-  {#if error}<p class="panel-error" role="alert">{error}</p>{/if}
-  {#if loading}
+  {#if resultReady && error}<p class="panel-error" role="alert">{error}</p>{/if}
+  {#if resultReady && loading}
     <p class="group-summary" role="status">Grouping current results…</p>
-  {:else if tree}
+  {:else if treeReady && tree}
     <div class="group-summary">
       <span><strong class="section-label">Values</strong> ({formatCount(tree.total, 'row')} in {formatCount(tree.nodes.length, 'group')})</span>
       <div class="group-sort">
@@ -383,7 +381,7 @@
               <Icon name={expanded.has(row.node) ? 'down' : 'next'} size={12} />
             </button>
           {:else}<span class="leaf-mark" aria-hidden="true"></span>{/if}
-          <button type="button" class="analysis-row-action group-value" disabled={!treeReady} on:click={() => applyPath(row.path)}
+          <button type="button" class="analysis-row-action group-value" on:click={() => applyPath(row.path)}
             title={`Filter by ${pathLabel($columnLabels, tree.columns, row.path)} (${formatCount(row.node.count, 'row')})`}>
             <span class="group-value-column">{$columnLabels.get(tree.columns[row.depth]) ?? tree.columns[row.depth]}</span><span class="group-value-divider" aria-hidden="true"><Icon name="next" size={12} /></span><span class="group-value-label">{groupDisplayValue(row.node)}</span>
           </button>
@@ -397,7 +395,7 @@
                   {@const short = compactTime(timestamp)}
                   {@const description = `${label} observed ${timestamp}. Go to row #${(occurrence.rowIndex + 1).toLocaleString()}`}
                   <button type="button" data-group-occurrence={kind} class="group-occurrence"
-                    disabled={!treeReady} title={description} aria-label={description} on:click={() => jumpOccurrence(occurrence.rowIndex)}>
+                    title={description} aria-label={description} on:click={() => jumpOccurrence(occurrence.rowIndex)}>
                     <time datetime={occurrence.timestamp}><span class="group-date">{short.date}</span> {short.clock}</time>
                   </button>
                 {:else}
@@ -416,7 +414,7 @@
         <button type="button" class="ghost compact-action" on:click={() => page = presentation.page + 1} disabled={presentation.page + 1 >= presentation.pages} aria-label="Next group page">Next</button>
       </nav>
     {/if}
-  {:else if !loading && !error}
+  {:else if !groupColumns.length}
     <p class="group-summary">No grouping columns selected.</p>
   {/if}
 </section>

@@ -16,13 +16,13 @@
   $: choices = datetimeAnalysisColumns(columns, kinds);
   $: projectId = $projectDetail?.project.meta.id ?? "";
   $: saved = source && activePeriod(source, $conditionTree)?.column;
-  $: if (projectId && column !== "") {
+  $: if (projectId && (saved || column !== "")) {
     column = initialDatetimeColumn(columns, kinds, saved ?? column ?? "");
   }
 
   const selectColumn = async (next: string) => {
     const period = source && activePeriod(source);
-    if (next && period && period.column !== next) {
+    if (period && period.column !== next) {
       removeNode(period.id);
       // Publish the new scope before the panel requests the next column.
       dispatch("submit");

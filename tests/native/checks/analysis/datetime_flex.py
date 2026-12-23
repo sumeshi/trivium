@@ -168,7 +168,7 @@ def verify_datetime_flex(web, data: dict, root: Path, evidence: Path, report: di
         assert web.script("return document.querySelector('[aria-label=\"Time column\"]').value;") == ""
         assert not any(entry["name"] == "time_analysis" for entry in web.trace(after=before))
         web.close_drawer()
-        web.named("Clear all filters")
+        web.applied(condition=None)
         web.results(len(values))
 
         web.write('[aria-label="Search rows"]', "record-6")

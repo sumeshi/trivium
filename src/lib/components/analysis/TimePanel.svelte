@@ -4,14 +4,14 @@
   import type { QueryFilters, TimeAnalysis } from "../../types";
   import { DEFAULT_TIME_ANALYSIS_INPUTS } from "../../analysis/analysisInputs";
   import type { TimeAnalysisInputs } from "../../analysis/analysisInputs";
-  import { createPanelRequest, shouldRequestPanel } from "../../panelRequest";
+  import { createPanelRequest } from "../../panelRequest";
   import TimeColumnSelect from "./TimeColumnSelect.svelte";
   import TimeSpanList from "./TimeSpanList.svelte";
   import { useWorkspace } from "../../workspace/context";
   const { appliedFilters, resultAnnotationVersion, backend, columnLabels, projectDetail, createReadScope } = useWorkspace();
   const reads = createReadScope();
 
-  export let open = false;
+  export let resultReady: boolean;
   export let inputs: TimeAnalysisInputs = { ...DEFAULT_TIME_ANALYSIS_INPUTS };
   let analysis: TimeAnalysis | null = null;
   let error = "";
@@ -71,7 +71,8 @@
     );
   };
 
-  $: if (!open || !$backend || !projectId || !column) {
+  $: analysisKey = JSON.stringify([scope, inputs, $appliedFilters]);
+  $: if (!resultReady || !$backend || !projectId || !column) {
     reads.cancelAll();
     // Ignore any response that was already in flight.
     requests.invalidate();
@@ -79,17 +80,9 @@
     error = "";
     loading = false;
     lastAnalysisKey = "";
-  }
-
-  $: analysisKey = JSON.stringify([scope, inputs, $appliedFilters]);
-  $: if ($backend && column !== null && shouldRequestPanel({ open, projectId, column }) && analysisKey !== lastAnalysisKey) {
+  } else if (analysisKey !== lastAnalysisKey) {
     lastAnalysisKey = analysisKey;
-    void loadAnalysis(
-      $backend,
-      scope,
-      inputs,
-      $appliedFilters
-    );
+    void loadAnalysis($backend, scope, inputs, $appliedFilters);
   }
 </script>
 
