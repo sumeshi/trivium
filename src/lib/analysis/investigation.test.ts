@@ -42,6 +42,30 @@ test("unvisited tabs use saved filters and visibility without silently widening 
   for (status of ["unreadable", "newer"] as const) await assert.rejects(configureLog(api, tab, kinds), /saved settings/);
 });
 
+test("configureLog drops idle search columns but keeps them for an unscoped rule", async () => {
+  const kinds = {} as const;
+  const tab = { id: "a", name: "a", columnsMeta: columns("c1", "c2") };
+  const idleView: ViewState = { ...savedView, columnOrder: ["c1", "c2"], hiddenColumns: [], search: "",
+    searchColumns: ["c2"], flagFilter: "all", bookmarkedOnly: false, condition: null };
+  const idle = await configureLog({
+    loadViewState: async () => ({ status: "ok", revision: "1", state: idleView }),
+  }, tab, kinds);
+  assert.deepEqual(idle.filters.searchColumns, []);
+  assert.equal(idle.filterSummary.active, false);
+
+  const unscopedView: ViewState = {
+    ...idleView,
+    condition: { type: "group", id: "root", kind: "and", collapsed: false, children: [
+      { type: "condition", id: "rule", column: "", searchScope: true, op: "contains", value: "needle", negated: false },
+    ] },
+  };
+  const ruled = await configureLog({
+    loadViewState: async () => ({ status: "ok", revision: "1", state: unscopedView }),
+  }, tab, kinds);
+  assert.deepEqual(ruled.filters.searchColumns, ["c2"]);
+  assert.equal(ruled.filterSummary.active, true);
+});
+
 test("timeline prefers a visible timestamp and leaves logs with only hidden timestamps unchecked", async () => {
   const kinds = { sent: "datetime", received: "datetime" } as const;
   const tab = { id: "a", name: "vpn", columnsMeta: columns("sent", "received", "message"), view: { ...savedView, hiddenColumns: ["sent"] } };

@@ -498,6 +498,25 @@ test("explicitly disabling a background while an image is importing wins over au
   });
 });
 
+test("enabling a background while it is being cleared wins over the automatic disable", async () => {
+  await environment(async f => {
+    await initWallpaper();
+    const gate = deferred();
+    f.imageHandler(async command => {
+      if (command === "clear_wallpaper") { await gate.promise; return null; }
+      return image;
+    });
+    const clearing = clearWallpaper();
+    await turn();
+    await setWallpaperSettings({ ...get(wallpaper).settings, enabled: true });
+    gate.resolve();
+    await clearing;
+    assert.equal(get(wallpaper).image, null);
+    assert.equal(get(wallpaper).settings.enabled, true);
+    assert.equal(JSON.parse(f.files.get("/managed/appearance.json")!).enabled, true);
+  });
+});
+
 test("late catalog startup reads cannot replace a newly imported definition with the same ID", async () => {
   await environment(async f => {
     const old = custom("catalog-race-theme");

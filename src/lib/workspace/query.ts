@@ -35,6 +35,7 @@ type PageRequest = {
   pageColumns: string[];
   priority: number;
   promise: Promise<void>;
+  cancelBackoff?: () => void;
   observers?: PageObserver[];
 };
 type SlotWaiter = {
@@ -115,15 +116,32 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   const resetCache = () => {
     clearPages();
     workspace.totalRows.set(get(workspace.projectDetail)?.project.meta.total_records ?? 0);
+    workspace.totalFilteredRows.set(0);
     workspace.queryCountKnown.set(false);
     workspace.resultToken.set(undefined);
     workspace.flaggedCount.set(0);
     workspace.filteredFlaggedCount.set(0);
   };
+  const waitBackoff = (request: PageRequest, delay: number) => new Promise<void>((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      if (request.cancelBackoff === finish) request.cancelBackoff = undefined;
+      resolve();
+    };
+    request.cancelBackoff = finish;
+    timer = setTimeout(finish, delay);
+  });
   const normalize = (filters: QueryFilters) => structuredClone(workspace.scopedFilters(filters));
   const retirePageReads = () => {
     pageEpoch += 1;
-    for (const request of pageRequests.values()) reads.cancel(request.key);
+    for (const request of pageRequests.values()) {
+      reads.cancel(request.key);
+      request.cancelBackoff?.();
+    }
     discardStaleWaiters();
     pageRequests.clear();
     workspace.pendingPages.set(new Set());
@@ -213,94 +231,98 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
             const published = await withSlot(() => isCurrent() && !request.cancelled &&
               (request.owner !== "viewport" || wantedPages.has(page)), async () => {
               request.running = true;
-              const annotationsCurrent = workspace.beginAnnotationRead(projectId);
-              const selectionToCheck = get(workspace.selectionNeedsValidation)
-                ? { revision: selectionRevision, selected: get(workspace.rowSelection) } : null;
-              timing?.mark("dispatched");
-              const response = initial && !attempt && !selectionToCheck ? initial : await reads.runUntilCancelled(key, options.backend, (requestId) =>
-                options.backend.queryProjectRows({
-                  ...payload, requestId,
-                  ...(selectionToCheck && !selectionToCheck.selected.all && selectionToCheck.selected.ids.size
-                    ? { selectedRowIds: [...selectionToCheck.selected.ids] } : {}),
-                }));
-              if (!response || request.cancelled || !isCurrent()) return true;
-              timing?.mark("responded");
-              const isFresh = () => !request.cancelled && isCurrent() && annotationsCurrent(response.annotation_revision);
-              if (!isFresh()) return false;
-              workspace.observeAnnotationRevision(response.annotation_revision);
-              workspace.recordTagUsage(filters, !!response.reads_tags);
-              if (get(workspace.resultToken) !== response.result_token && get(workspace.queryCountKnown)) {
-                if (get(workspace.rowsCache).size > 0) {
-                  void applyFilters(filters, false, true);
-                  return true;
+              try {
+                const annotationsCurrent = workspace.beginAnnotationRead(projectId);
+                const selectionToCheck = get(workspace.selectionNeedsValidation)
+                  ? { revision: selectionRevision, selected: get(workspace.rowSelection) } : null;
+                timing?.mark("dispatched");
+                const response = initial && !attempt && !selectionToCheck ? initial : await reads.runUntilCancelled(key, options.backend, (requestId) =>
+                  options.backend.queryProjectRows({
+                    ...payload, requestId,
+                    ...(selectionToCheck && !selectionToCheck.selected.all && selectionToCheck.selected.ids.size
+                      ? { selectedRowIds: [...selectionToCheck.selected.ids] } : {}),
+                  }));
+                if (!response || request.cancelled || !isCurrent()) return true;
+                timing?.mark("responded");
+                const isFresh = () => !request.cancelled && isCurrent() && annotationsCurrent(response.annotation_revision);
+                if (!isFresh()) return false;
+                workspace.observeAnnotationRevision(response.annotation_revision);
+                workspace.recordTagUsage(filters, !!response.reads_tags);
+                if (get(workspace.resultToken) !== response.result_token && get(workspace.queryCountKnown)) {
+                  if (get(workspace.rowsCache).size > 0) {
+                    void applyFilters(filters, false, true);
+                    return true;
+                  }
+                  // The old result is no longer valid while we verify membership and restore the viewport.
+                  workspace.appliedResultLoading.set(true);
+                  workspace.queryCountKnown.set(false);
+                  workspace.totalFilteredRows.set(0);
+                  requireSelectionCheck();
                 }
-                // The old result is no longer valid while we verify membership and restore the viewport.
-                workspace.appliedResultLoading.set(true);
-                workspace.queryCountKnown.set(false);
-                requireSelectionCheck();
-              }
-              const needsMembershipCheck = () => {
-                if (!get(workspace.selectionNeedsValidation) || response.total_filtered_rows === 0) return false;
-                const currentSelection = get(workspace.rowSelection);
-                return !currentSelection.all && currentSelection.ids.size > 0 && (selectionToCheck?.revision !== selectionRevision
-                  || selectionToCheck.selected !== currentSelection);
-              };
-              if (needsMembershipCheck()) return false;
-              workspace.totalRows.set(response.total_rows);
-              workspace.totalFilteredRows.set(response.total_filtered_rows);
-              await options.restoreViewport(response.total_filtered_rows, isFresh);
-              if (!isCurrent()) return true;
-              if (!isFresh()) return false;
-              if (needsMembershipCheck()) return false;
-              if (get(workspace.selectionNeedsValidation)) {
-                workspace.reconcileSelection(response.total_filtered_rows, response.result_token, response.matching_selected_row_ids);
-                workspace.selectionNeedsValidation.set(false);
-              }
-              workspace.resultToken.set(response.result_token);
-              workspace.queryCountKnown.set(true);
-              workspace.appliedResultLoading.set(false);
-              failedPages.delete(page);
-              publishError();
-              timing?.rows(response.rows.length, Object.keys(response.rows[0]?.cells ?? {}).length);
-              timing?.mark("normalizeStarted");
-              const currentColumns = get(workspace.pageColumns);
-              // A wider read may finish after columns were hidden. Cache its
-              // requested subset without a second IPC or charging hidden cells.
-              const rows = currentColumns.length < pageColumns.length
-                ? response.rows.map(row => normalizeRow({ ...row, cells: Object.fromEntries(
-                    currentColumns.filter(column => Object.hasOwn(row.cells, column))
-                      .map(column => [column, row.cells[column]]),
-                  ) }))
-                : response.rows.map(normalizeRow);
-              timing?.mark("normalized");
-              const size = fittedPageSize(limit, rows);
-              if (size === limit) {
-                workspace.registerLoadedPage(page, response.offset, rows, response.annotation_revision);
-              } else {
-                retirePageReads();
-                clearPages();
-                workspace.pageSize.set(size);
-                for (let start = 0; start < rows.length; start += size) {
-                  const position = response.offset + start;
-                  workspace.registerLoadedPage(workspace.pageAt(position), position,
-                    rows.slice(start, start + size), response.annotation_revision);
+                const needsMembershipCheck = () => {
+                  if (!get(workspace.selectionNeedsValidation) || response.total_filtered_rows === 0) return false;
+                  const currentSelection = get(workspace.rowSelection);
+                  return !currentSelection.all && currentSelection.ids.size > 0 && (selectionToCheck?.revision !== selectionRevision
+                    || selectionToCheck.selected !== currentSelection);
+                };
+                if (needsMembershipCheck()) return false;
+                workspace.totalRows.set(response.total_rows);
+                workspace.totalFilteredRows.set(response.total_filtered_rows);
+                await options.restoreViewport(response.total_filtered_rows, isFresh);
+                if (!isCurrent()) return true;
+                if (!isFresh()) return false;
+                if (needsMembershipCheck()) return false;
+                if (get(workspace.selectionNeedsValidation)) {
+                  workspace.reconcileSelection(response.total_filtered_rows, response.result_token, response.matching_selected_row_ids);
+                  workspace.selectionNeedsValidation.set(false);
                 }
+                workspace.resultToken.set(response.result_token);
+                workspace.queryCountKnown.set(true);
+                workspace.appliedResultLoading.set(false);
+                failedPages.delete(page);
+                publishError();
+                timing?.rows(response.rows.length, Object.keys(response.rows[0]?.cells ?? {}).length);
+                timing?.mark("normalizeStarted");
+                const currentColumns = get(workspace.pageColumns);
+                // A wider read may finish after columns were hidden. Cache its
+                // requested subset without a second IPC or charging hidden cells.
+                const rows = currentColumns.length < pageColumns.length
+                  ? response.rows.map(row => normalizeRow({ ...row, cells: Object.fromEntries(
+                      currentColumns.filter(column => Object.hasOwn(row.cells, column))
+                        .map(column => [column, row.cells[column]]),
+                    ) }))
+                  : response.rows.map(normalizeRow);
+                timing?.mark("normalized");
+                const size = fittedPageSize(limit, rows);
+                if (size === limit) {
+                  workspace.registerLoadedPage(page, response.offset, rows, response.annotation_revision);
+                } else {
+                  retirePageReads();
+                  clearPages();
+                  workspace.pageSize.set(size);
+                  for (let start = 0; start < rows.length; start += size) {
+                    const position = response.offset + start;
+                    workspace.registerLoadedPage(workspace.pageAt(position), position,
+                      rows.slice(start, start + size), response.annotation_revision);
+                  }
+                }
+                workspace.applyAnnotationCounts(response.annotated_total, response.annotated_filtered, response.annotation_revision);
+                request.observers?.forEach(observe => observe(response));
+                timing?.mark("published");
+                options.summary(response.annotated_total);
+                timing?.present(isCurrent);
+                return true;
+              } finally {
+                request.running = false;
               }
-              workspace.applyAnnotationCounts(response.annotated_total, response.annotated_filtered, response.annotation_revision);
-              request.observers?.forEach(observe => observe(response));
-              timing?.mark("published");
-              options.summary(response.annotated_total);
-              timing?.present(isCurrent);
-              return true;
             }, () => request.priority);
             if (published !== false) return;
             if (attempt === 2) throw new Error("Annotations keep changing while rows load. Refresh the project to retry.");
           } catch (error) {
-            if (attempt < 2 && isJobLimitError(error) && !request.cancelled && isCurrent()) {
-              await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
-            } else throw error;
-          } finally {
             request.running = false;
+            if (attempt < 2 && isJobLimitError(error) && !request.cancelled && isCurrent()) {
+              await waitBackoff(request, 250 * (attempt + 1));
+            } else throw error;
           }
         }
       } catch (error) {
@@ -378,6 +400,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     for (const request of pageRequests.values()) {
       if (!request.running && request.owner === "viewport" && !wantedPages.has(request.page)) {
         request.cancelled = true;
+        request.cancelBackoff?.();
         forgetPageRequest(request);
       }
     }
@@ -537,6 +560,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
         if (request.owner !== "jump" || wantedPages.has(request.page)) continue;
         request.cancelled = true;
         reads.cancel(request.key);
+        request.cancelBackoff?.();
         forgetPageRequest(request);
       }
       discardStaleWaiters();

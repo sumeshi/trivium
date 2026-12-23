@@ -55,8 +55,8 @@
       hiddenColumns: Array.from(get(hiddenColumns)),
       sortKey: get(sortKey),
       sortDirection: get(sortDirection),
-      columnOrder: layout.columnOrder ?? [],
-      columnWidths: layout.columnWidths ?? {},
+      ...(layout.columnOrder !== undefined ? { columnOrder: layout.columnOrder } : {}),
+      ...(layout.columnWidths !== undefined ? { columnWidths: layout.columnWidths } : {}),
       filters: { search: normalizeSearchText(get(search)), searchColumns: [...get(searchColumns)],
         flagFilter: get(flagFilter), bookmarkedOnly: get(bookmarkedOnly) },
     });

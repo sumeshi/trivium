@@ -4,7 +4,7 @@ import { describeAppliedFilters } from "../filters/appliedFilterSummary.ts";
 import { buildCondition } from "../stores/condition.ts";
 import { restoreView } from "../workspace/viewStateMapping.ts";
 import { waitForWorkspaceSave } from "../workspace/session.ts";
-import { emptyFilters, queryFilters } from "../filters/searchScope.ts";
+import { effectiveSearchColumns, emptyFilters, queryFilters } from "../filters/searchScope.ts";
 import type { Backend } from "../backend";
 import type { ColumnMeta, LogInput } from "../generated/engine";
 import type { LoadProjectResponse, ViewState } from "../types";
@@ -85,10 +85,11 @@ export async function configureLog(api: Pick<Backend, "loadViewState">, log: Ope
   if (state && (!view || (!log.view && warnings.length))) {
     throw new Error(unavailable);
   }
-  const searchColumns = [...new Set(view?.searchColumns)];
+  const selectedColumns = [...new Set(view?.searchColumns)];
+  const condition = view ? buildCondition(view.condition, selectedColumns.length ? selectedColumns : ids) : null;
+  const searchColumns = view ? effectiveSearchColumns(view.search, selectedColumns, condition) : [];
   const filters = view ? queryFilters({
-    ...view, searchColumns,
-    condition: buildCondition(view.condition, searchColumns.length ? searchColumns : ids),
+    ...view, searchColumns, condition,
   }) : emptyFilters();
   const labels = columnPickerLabels(log.columnsMeta);
   const columns = displayColumnOrder(ids, view?.columnOrder ?? []);
