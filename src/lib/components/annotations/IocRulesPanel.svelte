@@ -1,13 +1,13 @@
 <script lang="ts">
   import PanelAction from '../PanelAction.svelte';
-  import { chooseSaveDestination } from '../../saveDestination';
+  import { chooseSaveDestination, forgetSaveDestination } from '../../saveDestination';
   import { onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
-  import { confirm, open } from '@tauri-apps/plugin-dialog';
+  import { confirm } from '@tauri-apps/plugin-dialog';
   import { IOC_CELL_TYPES, createIocValidator } from '../../annotations/iocRules';
   import { rawText } from '../../utils/textareaText';
   import { SEARCH_SYNTAX_HELP } from '../../filters/searchHelp';
-  import { caseInsensitivePickerExtensions } from '../../utils/pickerExtensions';
+  import { chooseImportFile, forgetImportFile } from '../../utils/filePicker';
   import { useWorkspace } from '../../workspace/context';
   import { FLAG_OPTIONS } from '../../table/state';
   import type { IocEntry } from '../../types';
@@ -79,11 +79,15 @@
     picking = true;
     try {
       await iocEditor.prepareFile(async () => {
-        const filters = [{ name: 'IOC rules', extensions: caseInsensitivePickerExtensions(['csv']) }];
-        const path = operation === 'import' ? await open({ multiple: false, filters })
+        const path = operation === 'import' ? await chooseImportFile('iocs')
           : await chooseSaveDestination('iocs', `trivium-iocs-${stem}.csv`, owner);
-        if (!path || !isCurrent()) return;
-        const selected = Array.isArray(path) ? path[0] : path;
+        if (!path) return;
+        const forget = () => operation === 'import'
+          ? forgetImportFile('iocs', path) : forgetSaveDestination('iocs', path, owner);
+        if (!isCurrent()) {
+          await forget();
+          return;
+        }
         if (operation === 'import') {
           const changed = iocEditor.hasUnsavedChanges();
           if (changed || get(editorState).entries.length) {
@@ -92,10 +96,17 @@
             const replace = await confirm(message, {
               title: 'Replace IOC rules?', kind: 'warning', okLabel: 'Replace rules', cancelLabel: changed ? 'Keep changes' : 'Keep rules',
             });
-            if (!replace) return;
+            if (!replace) {
+              await forget();
+              return;
+            }
           }
-          if (isCurrent()) await iocEditor.importFile(selected);
-        } else await iocEditor.exportFile(selected);
+          if (isCurrent()) {
+            if (!await iocEditor.importFile(path)) await forget();
+          } else await forget();
+        } else {
+          if (!await iocEditor.exportFile(path)) await forget();
+        }
       });
     } finally { if (alive) picking = false; }
   };

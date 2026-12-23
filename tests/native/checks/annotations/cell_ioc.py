@@ -214,7 +214,7 @@ def _verify_mixed_rule_roundtrip(web, owner: str, raw: str, ids: dict, original:
     assert saved() != expected
     assert saved()[0]["cell"]["value"] == "replaced source value" and saved()[1]["query"] == "cohort:hide"
     assert rows() == original, "Editing existing rules does not apply annotations"
-    picker(web, export_path)
+    picker(web, export_path, input_kind="iocs")
     web.named("Import IOC rules", ".ioc-panel")
     _notice(web, "Rules imported.")
     assert saved() == pending
@@ -299,7 +299,7 @@ def verify_compact_ioc_list(web, owner: str, root: Path, evidence: Path, report:
         out = csv.writer(handle)
         out.writerow(["flag", "tag", "query", "column", "value"])
         out.writerows((entry["flag"], entry["tag"], entry["query"], "", "") for entry in intended)
-    picker(web, source)
+    picker(web, source, input_kind="iocs")
     web.named("Import IOC rules", ".ioc-panel")
     _notice(web, "Rules imported.")
     canonical = web.command("load_project", {"projectId": owner}, request=True)["iocs"]
@@ -517,7 +517,7 @@ def verify_cell_iocs(web, data, root: Path, evidence: Path, report: dict, picker
         assert len(records) == 1 and records[0]["value"] == raw and records[0]["column"] == "message" and records[0]["query"] == ""
         web.write('[aria-label="Rule value 1"]', "temporary unsaved edit")
         start = web.checkpoint()
-        picker(web, exported, answer="Keep changes")
+        picker(web, exported, answer="Keep changes", input_kind="iocs")
         web.named("Import IOC rules", ".ioc-panel")
         wait_for(lambda: web.script("""
           const button=document.querySelector('[aria-label="Import IOC rules"]');
@@ -527,7 +527,7 @@ def verify_cell_iocs(web, data, root: Path, evidence: Path, report: dict, picker
         assert web.script("return document.querySelector('[aria-label=\"Rule value 1\"]').value;") == "temporary unsaved edit"
         assert saved_rules() == expected
         assert "unsaved IOC rule changes" in web.script("return window.__presetIocPicker.messages[0];")
-        picker(web, exported)
+        picker(web, exported, input_kind="iocs")
         web.named("Import IOC rules", ".ioc-panel")
         _notice(web, "Rules imported.")
         messages = web.script("return window.__presetIocPicker.messages;")

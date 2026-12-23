@@ -32,7 +32,11 @@ pub async fn load_preset(
 ) -> Result<PresetData, String> {
     let store = state.projects.clone();
     run_storage_read(payload.project_id.unwrap_or_default(), move || {
-        payload.source = super::source_access::picker_path(&app, &payload.source)?;
+        payload.source = super::source_access::picker_path(
+            &app,
+            &payload.source,
+            super::source_access::PickerKind::Preset,
+        )?;
         ops::preset::load_preset(&store, payload)
     })
     .await

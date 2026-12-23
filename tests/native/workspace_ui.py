@@ -74,7 +74,8 @@ from runtime import ApplicationSession, IPC_COMMAND_JS, PickerTimeout, isolated_
 TOOLS = {"Conditions": "conditions", "Extract": "extract", "Column stats": "stats", "Groups": "groups", "Time analysis": "time", "Timeline": "timeline", "Presets": "presets", "Bulk annotation": "bulk", "IOC rules": "iocs"}
 IPC_COMMANDS = frozenset({
     "show_text_menu", "read_import_text", "read_preference", "write_preference", "preview_import", "preview_skipped_records",
-    "choose_save_destination", "export_definition_file", "export_import_report", "list_project_tags",
+    "choose_import_files", "forget_import_file", "choose_save_destination", "forget_save_destination",
+    "export_definition_file", "export_import_report", "list_project_tags",
     "preview_datetime_format", "save_datetime_format", "cancel_operation_request",
     "list_formats", "save_format", "delete_format", "extract_values",
     "import_wallpaper", "load_wallpaper", "clear_wallpaper", "save_theme_profile",

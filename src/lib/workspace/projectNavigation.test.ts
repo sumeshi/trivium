@@ -59,10 +59,11 @@ const tabSession=(id,view,writable=true)=>({projectId:id,view,rowSelection:{ids:
 
 test('a later file drop owns the import draft after the native picker replies', () => runSvelteTest(appFixture + String.raw`
 const {toast}=await import('./src/lib/utils/toast.ts');
-const choices=[],decisions=[];
+const choices=[],decisions=[],forgotten=[];
 mockIPC((command,args)=>{
  if(command==='resolve_file_drop') { decisions.push(args);return args.accept; }
- assert.equal(command,'plugin:dialog|open');
+ if(command==='forget_import_file'){forgotten.push(args);return;}
+ assert.equal(command,'choose_import_files');assert.equal(args.kind,'data');
  return new Promise((resolve,reject)=>choices.push({resolve,reject}));
 });
 const drop=path=>state.fileDrop.handle({type:'drop',batch:path,paths:[path],ignored:0});
@@ -102,6 +103,11 @@ assert.deepEqual(decisions,[
  {batch:'/input/another.csv',accept:true},
  {batch:'/input/another.csv',accept:false}
 ]);
+assert.deepEqual(forgotten,[
+ {kind:'data',path:'/input/older.csv'},
+ {kind:'data',path:'/input/newer.csv'},
+ {kind:'data',path:'/input/another.csv'}
+]);
 app.$destroy();clearMocks();
 `));
 
@@ -109,7 +115,8 @@ test('a delayed Recent selection cannot hide a later drop or file picker', () =>
 let resolveRead;
 mockIPC((command,args)=>{
  if(command==='load_project') return new Promise(resolve=>{resolveRead=resolve;});
- if(command==='plugin:dialog|open') return ['/input/new.csv'];
+ if(command==='choose_import_files') return ['/input/new.csv'];
+ if(command==='forget_import_file') return;
  if(command==='resolve_file_drop') return true;
  throw Error(command);
 });

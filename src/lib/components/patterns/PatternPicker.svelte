@@ -1,9 +1,9 @@
 <script lang="ts">
   import PanelAction from '../PanelAction.svelte';
-  import { chooseSaveDestination, exportDefinitionFile } from '../../saveDestination';
+  import { chooseSaveDestination, exportDefinitionFile, forgetSaveDestination } from '../../saveDestination';
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import { get } from 'svelte/store';
-  import { confirm, open } from '@tauri-apps/plugin-dialog';
+  import { confirm } from '@tauri-apps/plugin-dialog';
   import { useWorkspace } from '../../workspace/context';
   import { formats, formatCatalogError, ensureFormatsLoaded, saveCustomFormat, deleteCustomFormat } from '../../patterns/patternCatalog';
   import { formatFileName, parseFormatDefinition } from '../../patterns/formats';
@@ -11,7 +11,7 @@
   import { acceptSavePreparation } from '../../workspace/saveDrain';
   import { errorMessage } from '../../errors';
   import { readImportText } from '../../utils/boundedText';
-  import { caseInsensitivePickerExtensions } from '../../utils/pickerExtensions';
+  import { chooseImportFile, forgetImportFile } from '../../utils/filePicker';
   import PatternLabel from './PatternLabel.svelte';
 
   const { backend } = useWorkspace();
@@ -119,10 +119,19 @@
     busy = true; error = '';
     try {
       await acceptSavePreparation(async () => {
-        const source = await open({ multiple: false, filters: [{ name: 'Trivium pattern', extensions: caseInsensitivePickerExtensions(['json']) }] });
-        if (!source || destroyed) return;
-        const path = Array.isArray(source) ? source[0] : source;
-        const text = await readImportText(path, 'pattern');
+        const path = await chooseImportFile('pattern');
+        if (!path) return;
+        if (destroyed) {
+          await forgetImportFile('pattern', path);
+          return;
+        }
+        let text: string;
+        try {
+          text = await readImportText(path, 'pattern');
+        } catch (reason) {
+          await forgetImportFile('pattern', path);
+          throw reason;
+        }
         const definition = parseFormatDefinition(JSON.parse(text));
         if (destroyed) return;
         if ($formats.some(entry => entry.builtin && entry.definition.id === definition.id)) {
@@ -148,7 +157,11 @@
     try {
       await acceptSavePreparation(async () => {
         const destination = await chooseSaveDestination('pattern', formatFileName(snapshot));
-        if (!destination || destroyed) return;
+        if (!destination) return;
+        if (destroyed) {
+          await forgetSaveDestination('pattern', destination);
+          return;
+        }
         await exportDefinitionFile('pattern', destination, JSON.stringify(snapshot, null, 2) + '\n');
       });
     } catch (reason) { if (!destroyed) error = errorMessage(reason, 'Could not export pattern.'); }

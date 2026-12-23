@@ -1,6 +1,6 @@
 <script lang="ts">
   import PanelHeader from '../PanelHeader.svelte';
-  import { chooseSaveDestination } from '../../saveDestination';
+  import { chooseSaveDestination, forgetSaveDestination } from '../../saveDestination';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { cycleFocus, isTabKey } from '../../utils/keyboard';
   import { acceptSavePreparation } from '../../workspace/saveDrain';
@@ -107,10 +107,19 @@
     try {
       await acceptSavePreparation(async () => {
         const destination = await chooseSaveDestination('importReport', `trivium-import-report-${stem}.jsonl`, owner);
-        if (!destination || !isCurrent()) return;
+        if (!destination) return;
+        if (!isCurrent()) {
+          await forgetSaveDestination('importReport', destination, owner);
+          return;
+        }
         // Native Save confirms replacing an existing destination.
         exportStage = 'running';
-        await service.exportImportReport({ projectId: owner, destination, allowOverwrite: true });
+        try {
+          await service.exportImportReport({ projectId: owner, destination, allowOverwrite: true });
+        } catch (error) {
+          await forgetSaveDestination('importReport', destination, owner);
+          throw error;
+        }
         if (isCurrent()) notice = 'Report exported.';
         else showToast(`Exported import report for ${sourceName}.`);
       });

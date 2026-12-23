@@ -63,8 +63,8 @@ export function createProjectExports(
 ) {
   const pending = writable<PendingExport[]>([]);
 
-  async function start(args: ExportProjectArgs, sourceName: string): Promise<void> {
-    if (get(pending).some(task => task.projectId === args.projectId)) return;
+  async function start(args: ExportProjectArgs, sourceName: string): Promise<boolean> {
+    if (get(pending).some(task => task.projectId === args.projectId)) return false;
     const requestId = crypto.randomUUID();
     pending.update(tasks => [...tasks, { requestId, projectId: args.projectId, sourceName, cancelling: false }]);
     try {
@@ -81,6 +81,7 @@ export function createProjectExports(
     } finally {
       pending.update(tasks => tasks.filter(task => task.requestId !== requestId));
     }
+    return true;
   }
 
   async function cancel(requestId: string): Promise<void> {

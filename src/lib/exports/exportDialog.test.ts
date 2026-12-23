@@ -238,8 +238,9 @@ globalThis.Element=class {};globalThis.HTMLElement=class {};
 const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
 let choose, rejectChoice, finish, start;
 const started=new Promise(resolve=>{start=resolve;});
-const exports=[];
+const exports=[],forgotten=[];
 mockIPC((command,args)=>{
+ if(command==='forget_save_destination'){forgotten.push(args);return;}
  assert.equal(command,'choose_save_destination');
  assert.equal(args.projectId,'source-case');
  return new Promise((resolve,reject)=>{choose=resolve;rejectChoice=reject;});
@@ -283,5 +284,10 @@ assert.deepEqual(exports,[{args:{projectId:'source-case',destination:'/chosen/so
   columns:['c1'],includeAnnotations:false,allowOverwrite:true},name:'Original case'}]);
 assert.equal(view.canAutoNavigate(),true,'a running background export no longer holds tab navigation');
 finish();await exporting;
-view.$destroy();clearMocks();
+state.openExportDialog();await tick();
+const stale=state.runExport(options);
+view.$destroy();
+choose('/chosen/stale.csv');await stale;
+assert.deepEqual(forgotten,[{kind:'project',projectId:'source-case',destination:'/chosen/stale.csv'}]);
+clearMocks();
 `));

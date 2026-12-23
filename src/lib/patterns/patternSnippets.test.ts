@@ -35,7 +35,7 @@ filters.$inject_state({searchControls:search});
 const definition={schemaVersion:1,id:'audit-pattern',name:'Audit pattern',pattern:'[0-9]+'};
 for (const [operation,chooser,transfer] of [
  ['exportPattern','choose_save_destination','export_definition_file'],
- ['importPattern','plugin:dialog|open','read_import_text'],
+ ['importPattern','choose_import_files','read_import_text'],
 ]) {
  let choose, enteredPicker, finishTransfer, enteredTransfer;
  const pickerStarted=new Promise(resolve=>{enteredPicker=resolve;});
@@ -147,7 +147,7 @@ let started, resolveCall, rejectCall;
 mockIPC((command,args)=>{
  if(command==='read_import_text')return JSON.stringify(definition);
  if(command==='list_formats')return [];
- assert.ok(command==='plugin:dialog|open'||command==='save_format');
+ assert.ok(command==='choose_import_files'||command==='save_format');
  return new Promise((resolve,reject)=>{
   resolveCall=value=>resolve(command==='save_format'?{definition:args.payload.definition,builtin:false}:value);
   rejectCall=reject;
@@ -344,7 +344,7 @@ const {flushAllSaves}=await import('./src/lib/workspace/saveDrain.ts');
 const commands=[];
 mockIPC(command=>{
  commands.push(command);
- if(command==='plugin:dialog|open') return '/chosen/pattern.json';
+ if(command==='choose_import_files') return ['/chosen/pattern.json'];
  if(command==='read_import_text') return '{';
  throw new Error('Unexpected IPC '+command);
 });
@@ -352,7 +352,7 @@ globalThis.__workspace={backend:writable({})};
 const Picker=await compileHeadless('patterns/PatternPicker');
 const panel=await mountHeadless(Picker);
 await panel.$capture_state().importPattern({currentTarget:null});
-assert.deepEqual(commands,['plugin:dialog|open','read_import_text']);
+assert.deepEqual(commands,['choose_import_files','read_import_text']);
 assert.equal(panel.$capture_state().editing,null);
 assert.match(panel.$capture_state().error,/JSON/);
 await flushAllSaves();

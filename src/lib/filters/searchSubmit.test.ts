@@ -188,7 +188,7 @@ search.$destroy();workspace.dispose();
 
 test('preset and statistics actions commit one query before export, including changed sorts', () => runSvelteTest(projectFixture + String.raw`
 const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
-mockIPC(async command=>{assert.equal(command,'plugin:dialog|open');return 'saved.json';});
+mockIPC(async (command,args)=>{assert.equal(command,'choose_import_files');assert.equal(args.kind,'preset');return ['saved.json'];});
 const preset=await mountHeadless(await compileHeadless('filters/PresetControls'));
 const list=await mountHeadless(await compileHeadless('analysis/ValueCountList'),{column:'c1'});
 const state=()=>project.$capture_state();
