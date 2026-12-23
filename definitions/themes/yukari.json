@@ -13,11 +13,9 @@
     "surface-weak": "#e9eef6",
     "surface-soft": "#f7f9fc",
     "surface-strong": "#dce4f0",
-    "overlay": "rgba(238, 240, 245, 0.9)",
     "border": "#c5cfdd",
     "border-strong": "#8192ab",
     "hover": "color-mix(in srgb, var(--fg) 5%, var(--surface))",
-    "heading": "var(--fg)",
     "accent": "#5948a5",
     "accent-contrast": "#ffffff",
     "accent-soft": "color-mix(in srgb, var(--accent) 12%, var(--surface))",
@@ -40,8 +38,6 @@
     "flag-critical-selected-fg": "var(--danger)",
     "bookmark-row-strength": "5%",
     "bookmark": "#8a6515",
-    "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
-    "shadow-soft": "0 8px 24px rgba(31, 41, 55, 0.09)",
     "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)"
   }
 }

@@ -15,11 +15,9 @@ export const BUILTIN_THEMES = [
       "surface-weak": "#181b29",
       "surface-soft": "#10131f",
       "surface-strong": "#1f2434",
-      "overlay": "rgba(3, 5, 15, 0.94)",
       "border": "#262938",
       "border-strong": "#626a87",
       "hover": "color-mix(in srgb, var(--fg) 5%, var(--surface))",
-      "heading": "var(--fg)",
       "accent": "#879de9",
       "accent-contrast": "#0d1225",
       "accent-soft": "color-mix(in srgb, var(--accent) 12%, var(--surface))",
@@ -42,8 +40,6 @@ export const BUILTIN_THEMES = [
       "flag-critical-selected-fg": "var(--danger)",
       "bookmark-row-strength": "5%",
       "bookmark": "#efcc7c",
-      "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
-      "shadow-soft": "0 8px 24px rgba(0, 0, 0, 0.24)",
       "shadow-strong": "0 18px 48px rgba(0, 0, 0, 0.42)",
       "flag-safe-selected-border": "color-mix(in srgb, var(--positive) 40%, var(--surface))",
       "flag-suspicious-selected-border": "color-mix(in srgb, var(--warning) 40%, var(--surface))",
@@ -65,11 +61,9 @@ export const BUILTIN_THEMES = [
       "surface-weak": "#f0f3f6",
       "surface-soft": "#fcfcfd",
       "surface-strong": "#e7edf3",
-      "overlay": "rgba(238, 240, 245, 0.9)",
       "border": "#c7ced7",
       "border-strong": "#828e9c",
       "hover": "color-mix(in srgb, var(--fg) 5%, var(--surface))",
-      "heading": "var(--fg)",
       "accent": "#526b82",
       "accent-contrast": "#ffffff",
       "accent-soft": "color-mix(in srgb, var(--accent) 12%, var(--surface))",
@@ -92,8 +86,6 @@ export const BUILTIN_THEMES = [
       "flag-critical-selected-fg": "var(--danger)",
       "bookmark-row-strength": "10%",
       "bookmark": "#8a6515",
-      "bookmark-soft": "color-mix(in srgb, var(--bookmark) 10%, var(--surface))",
-      "shadow-soft": "0 8px 24px rgba(31, 41, 55, 0.09)",
       "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)",
       "flag-safe-selected-border": "color-mix(in srgb, var(--positive) 40%, var(--surface))",
       "flag-suspicious-selected-border": "color-mix(in srgb, var(--warning) 40%, var(--surface))",
@@ -115,11 +107,9 @@ export const BUILTIN_THEMES = [
       "surface-weak": "#222b37",
       "surface-soft": "#1c2430",
       "surface-strong": "#2c3747",
-      "overlay": "rgba(10, 13, 18, 0.9)",
       "border": "#3a475b",
       "border-strong": "#6a7a94",
       "hover": "color-mix(in srgb, var(--fg) 5%, var(--surface))",
-      "heading": "var(--fg)",
       "accent": "#9ec5ef",
       "accent-contrast": "#111b2b",
       "accent-soft": "color-mix(in srgb, var(--accent) 12%, var(--surface))",
@@ -142,8 +132,6 @@ export const BUILTIN_THEMES = [
       "flag-critical-selected-fg": "var(--danger)",
       "bookmark-row-strength": "10%",
       "bookmark": "#efcc7c",
-      "bookmark-soft": "color-mix(in srgb, var(--bookmark) 10%, var(--surface))",
-      "shadow-soft": "0 8px 24px rgba(0, 0, 0, 0.24)",
       "shadow-strong": "0 18px 48px rgba(0, 0, 0, 0.42)",
       "flag-safe-selected-border": "color-mix(in srgb, var(--positive) 40%, var(--surface))",
       "flag-suspicious-selected-border": "color-mix(in srgb, var(--warning) 40%, var(--surface))",
@@ -165,11 +153,9 @@ export const BUILTIN_THEMES = [
       "surface-weak": "#fff1ee",
       "surface-soft": "#fcfcfd",
       "surface-strong": "#fce1d9",
-      "overlay": "rgba(238, 240, 245, 0.9)",
       "border": "#e5c1bc",
       "border-strong": "#b4847f",
       "hover": "color-mix(in srgb, var(--fg) 5%, var(--surface))",
-      "heading": "var(--fg)",
       "accent": "#96424d",
       "accent-contrast": "#ffffff",
       "accent-soft": "var(--surface-weak)",
@@ -192,9 +178,10 @@ export const BUILTIN_THEMES = [
       "flag-critical-selected-fg": "var(--danger)",
       "bookmark-row-strength": "5%",
       "bookmark": "#8a6515",
-      "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
-      "shadow-soft": "0 8px 24px rgba(31, 41, 55, 0.09)",
-      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)"
+      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)",
+      "flag-safe-selected-border": "color-mix(in srgb, var(--positive) 40%, var(--surface))",
+      "flag-suspicious-selected-border": "color-mix(in srgb, var(--warning) 40%, var(--surface))",
+      "flag-critical-selected-border": "color-mix(in srgb, var(--danger) 40%, var(--surface))"
     }
   },
   {
@@ -212,11 +199,9 @@ export const BUILTIN_THEMES = [
       "surface-weak": "#fff0f6",
       "surface-soft": "#fcfcfd",
       "surface-strong": "#f9e1ec",
-      "overlay": "rgba(238, 240, 245, 0.9)",
       "border": "#ddc6d5",
       "border-strong": "#a57b97",
       "hover": "color-mix(in srgb, var(--fg) 5%, var(--surface))",
-      "heading": "var(--fg)",
       "accent": "#923c6a",
       "accent-contrast": "#ffffff",
       "accent-soft": "var(--surface-weak)",
@@ -239,9 +224,10 @@ export const BUILTIN_THEMES = [
       "flag-critical-selected-fg": "var(--danger)",
       "bookmark-row-strength": "5%",
       "bookmark": "#8a6515",
-      "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
-      "shadow-soft": "0 8px 24px rgba(31, 41, 55, 0.09)",
-      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)"
+      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)",
+      "flag-safe-selected-border": "color-mix(in srgb, var(--positive) 40%, var(--surface))",
+      "flag-suspicious-selected-border": "color-mix(in srgb, var(--warning) 40%, var(--surface))",
+      "flag-critical-selected-border": "color-mix(in srgb, var(--danger) 40%, var(--surface))"
     }
   },
   {
@@ -259,11 +245,9 @@ export const BUILTIN_THEMES = [
       "surface-weak": "#fff4df",
       "surface-soft": "#fcfcfd",
       "surface-strong": "#ffe1aa",
-      "overlay": "rgba(238, 240, 245, 0.9)",
       "border": "#e9d0a8",
       "border-strong": "#aa7e42",
       "hover": "color-mix(in srgb, var(--fg) 5%, var(--surface))",
-      "heading": "var(--fg)",
       "accent": "#8a5d16",
       "accent-contrast": "#ffffff",
       "accent-soft": "var(--surface-weak)",
@@ -286,9 +270,10 @@ export const BUILTIN_THEMES = [
       "flag-critical-selected-fg": "var(--danger)",
       "bookmark-row-strength": "5%",
       "bookmark": "#8a6515",
-      "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
-      "shadow-soft": "0 8px 24px rgba(31, 41, 55, 0.09)",
-      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)"
+      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)",
+      "flag-safe-selected-border": "color-mix(in srgb, var(--positive) 40%, var(--surface))",
+      "flag-suspicious-selected-border": "color-mix(in srgb, var(--warning) 40%, var(--surface))",
+      "flag-critical-selected-border": "color-mix(in srgb, var(--danger) 40%, var(--surface))"
     }
   },
   {
@@ -306,11 +291,9 @@ export const BUILTIN_THEMES = [
       "surface-weak": "#eefaf3",
       "surface-soft": "#fcfcfd",
       "surface-strong": "#dbf1e4",
-      "overlay": "rgba(238, 240, 245, 0.9)",
       "border": "#bfd8c9",
       "border-strong": "#6f9881",
       "hover": "color-mix(in srgb, var(--fg) 5%, var(--surface))",
-      "heading": "var(--fg)",
       "accent": "#2a694d",
       "accent-contrast": "#ffffff",
       "accent-soft": "var(--surface-weak)",
@@ -333,9 +316,10 @@ export const BUILTIN_THEMES = [
       "flag-critical-selected-fg": "var(--danger)",
       "bookmark-row-strength": "5%",
       "bookmark": "#8a6515",
-      "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
-      "shadow-soft": "0 8px 24px rgba(31, 41, 55, 0.09)",
-      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)"
+      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)",
+      "flag-safe-selected-border": "color-mix(in srgb, var(--positive) 40%, var(--surface))",
+      "flag-suspicious-selected-border": "color-mix(in srgb, var(--warning) 40%, var(--surface))",
+      "flag-critical-selected-border": "color-mix(in srgb, var(--danger) 40%, var(--surface))"
     }
   },
   {
@@ -353,11 +337,9 @@ export const BUILTIN_THEMES = [
       "surface-weak": "#edf9f9",
       "surface-soft": "#fcfcfd",
       "surface-strong": "#d9eeee",
-      "overlay": "rgba(238, 240, 245, 0.9)",
       "border": "#b8d4d5",
       "border-strong": "#6f979a",
       "hover": "color-mix(in srgb, var(--fg) 5%, var(--surface))",
-      "heading": "var(--fg)",
       "accent": "#2e696d",
       "accent-contrast": "#ffffff",
       "accent-soft": "var(--surface-weak)",
@@ -380,9 +362,10 @@ export const BUILTIN_THEMES = [
       "flag-critical-selected-fg": "var(--danger)",
       "bookmark-row-strength": "5%",
       "bookmark": "#8a6515",
-      "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
-      "shadow-soft": "0 8px 24px rgba(31, 41, 55, 0.09)",
-      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)"
+      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)",
+      "flag-safe-selected-border": "color-mix(in srgb, var(--positive) 40%, var(--surface))",
+      "flag-suspicious-selected-border": "color-mix(in srgb, var(--warning) 40%, var(--surface))",
+      "flag-critical-selected-border": "color-mix(in srgb, var(--danger) 40%, var(--surface))"
     }
   },
   {
@@ -400,11 +383,9 @@ export const BUILTIN_THEMES = [
       "surface-weak": "#edf6ff",
       "surface-soft": "#fcfcfd",
       "surface-strong": "#dcecff",
-      "overlay": "rgba(238, 240, 245, 0.9)",
       "border": "#bfd4e7",
       "border-strong": "#728ea7",
       "hover": "color-mix(in srgb, var(--fg) 5%, var(--surface))",
-      "heading": "var(--fg)",
       "accent": "#346792",
       "accent-contrast": "#ffffff",
       "accent-soft": "var(--surface-weak)",
@@ -427,9 +408,10 @@ export const BUILTIN_THEMES = [
       "flag-critical-selected-fg": "var(--danger)",
       "bookmark-row-strength": "5%",
       "bookmark": "#8a6515",
-      "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
-      "shadow-soft": "0 8px 24px rgba(31, 41, 55, 0.09)",
-      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)"
+      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)",
+      "flag-safe-selected-border": "color-mix(in srgb, var(--positive) 40%, var(--surface))",
+      "flag-suspicious-selected-border": "color-mix(in srgb, var(--warning) 40%, var(--surface))",
+      "flag-critical-selected-border": "color-mix(in srgb, var(--danger) 40%, var(--surface))"
     }
   },
   {
@@ -447,11 +429,9 @@ export const BUILTIN_THEMES = [
       "surface-weak": "#e9eef6",
       "surface-soft": "#f7f9fc",
       "surface-strong": "#dce4f0",
-      "overlay": "rgba(238, 240, 245, 0.9)",
       "border": "#c5cfdd",
       "border-strong": "#8192ab",
       "hover": "color-mix(in srgb, var(--fg) 5%, var(--surface))",
-      "heading": "var(--fg)",
       "accent": "#5948a5",
       "accent-contrast": "#ffffff",
       "accent-soft": "color-mix(in srgb, var(--accent) 12%, var(--surface))",
@@ -474,9 +454,10 @@ export const BUILTIN_THEMES = [
       "flag-critical-selected-fg": "var(--danger)",
       "bookmark-row-strength": "5%",
       "bookmark": "#8a6515",
-      "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
-      "shadow-soft": "0 8px 24px rgba(31, 41, 55, 0.09)",
-      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)"
+      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)",
+      "flag-safe-selected-border": "color-mix(in srgb, var(--positive) 40%, var(--surface))",
+      "flag-suspicious-selected-border": "color-mix(in srgb, var(--warning) 40%, var(--surface))",
+      "flag-critical-selected-border": "color-mix(in srgb, var(--danger) 40%, var(--surface))"
     }
   },
   {
@@ -494,11 +475,9 @@ export const BUILTIN_THEMES = [
       "surface-weak": "#d7dadd",
       "surface-soft": "#eef0f2",
       "surface-strong": "#d5d9df",
-      "overlay": "rgba(223, 226, 230, 0.92)",
       "border": "#b0b7c1",
       "border-strong": "#6b7684",
       "hover": "color-mix(in srgb, var(--fg) 5%, var(--surface))",
-      "heading": "var(--fg)",
       "accent": "#252b33",
       "accent-contrast": "#ffffff",
       "accent-soft": "color-mix(in srgb, var(--accent) 12%, var(--surface))",
@@ -521,9 +500,10 @@ export const BUILTIN_THEMES = [
       "flag-critical-selected-fg": "var(--danger)",
       "bookmark-row-strength": "5%",
       "bookmark": "#8a6515",
-      "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
-      "shadow-soft": "0 8px 24px rgba(31, 41, 55, 0.09)",
-      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)"
+      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)",
+      "flag-safe-selected-border": "color-mix(in srgb, var(--positive) 40%, var(--surface))",
+      "flag-suspicious-selected-border": "color-mix(in srgb, var(--warning) 40%, var(--surface))",
+      "flag-critical-selected-border": "color-mix(in srgb, var(--danger) 40%, var(--surface))"
     }
   },
   {
@@ -541,11 +521,9 @@ export const BUILTIN_THEMES = [
       "surface-weak": "#303a49",
       "surface-soft": "#2b3442",
       "surface-strong": "#3b4657",
-      "overlay": "rgba(12, 13, 18, 0.9)",
       "border": "#485568",
       "border-strong": "#7f90aa",
       "hover": "color-mix(in srgb, var(--fg) 5%, var(--surface))",
-      "heading": "var(--fg)",
       "accent": "#b7c1df",
       "accent-contrast": "#1c2433",
       "accent-soft": "color-mix(in srgb, var(--accent) 12%, var(--surface))",
@@ -568,9 +546,10 @@ export const BUILTIN_THEMES = [
       "flag-critical-selected-fg": "var(--danger)",
       "bookmark-row-strength": "5%",
       "bookmark": "#efcc7c",
-      "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
-      "shadow-soft": "0 8px 24px rgba(0, 0, 0, 0.24)",
-      "shadow-strong": "0 18px 48px rgba(0, 0, 0, 0.42)"
+      "shadow-strong": "0 18px 48px rgba(0, 0, 0, 0.42)",
+      "flag-safe-selected-border": "color-mix(in srgb, var(--positive) 40%, var(--surface))",
+      "flag-suspicious-selected-border": "color-mix(in srgb, var(--warning) 40%, var(--surface))",
+      "flag-critical-selected-border": "color-mix(in srgb, var(--danger) 40%, var(--surface))"
     }
   },
   {
@@ -588,11 +567,9 @@ export const BUILTIN_THEMES = [
       "surface-weak": "#37344d",
       "surface-soft": "#312e44",
       "surface-strong": "#45405c",
-      "overlay": "rgba(12, 13, 18, 0.9)",
       "border": "#5a536e",
       "border-strong": "#9785ad",
       "hover": "color-mix(in srgb, var(--fg) 5%, var(--surface))",
-      "heading": "var(--fg)",
       "accent": "#cbb8ee",
       "accent-contrast": "#261f37",
       "accent-soft": "color-mix(in srgb, var(--accent) 12%, var(--surface))",
@@ -615,9 +592,10 @@ export const BUILTIN_THEMES = [
       "flag-critical-selected-fg": "var(--danger)",
       "bookmark-row-strength": "5%",
       "bookmark": "#efcc7c",
-      "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
-      "shadow-soft": "0 8px 24px rgba(0, 0, 0, 0.24)",
-      "shadow-strong": "0 18px 48px rgba(0, 0, 0, 0.42)"
+      "shadow-strong": "0 18px 48px rgba(0, 0, 0, 0.42)",
+      "flag-safe-selected-border": "color-mix(in srgb, var(--positive) 40%, var(--surface))",
+      "flag-suspicious-selected-border": "color-mix(in srgb, var(--warning) 40%, var(--surface))",
+      "flag-critical-selected-border": "color-mix(in srgb, var(--danger) 40%, var(--surface))"
     }
   },
   {
@@ -635,11 +613,9 @@ export const BUILTIN_THEMES = [
       "surface-weak": "#3e3b38",
       "surface-soft": "#393634",
       "surface-strong": "#46433f",
-      "overlay": "rgba(12, 13, 18, 0.9)",
       "border": "#625b54",
       "border-strong": "#a29688",
       "hover": "color-mix(in srgb, var(--fg) 5%, var(--surface))",
-      "heading": "var(--fg)",
       "accent": "#abc9c4",
       "accent-contrast": "#24302e",
       "accent-soft": "color-mix(in srgb, var(--accent) 12%, var(--surface))",
@@ -662,9 +638,10 @@ export const BUILTIN_THEMES = [
       "flag-critical-selected-fg": "var(--danger)",
       "bookmark-row-strength": "5%",
       "bookmark": "#efcc7c",
-      "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
-      "shadow-soft": "0 8px 24px rgba(0, 0, 0, 0.24)",
-      "shadow-strong": "0 18px 48px rgba(0, 0, 0, 0.42)"
+      "shadow-strong": "0 18px 48px rgba(0, 0, 0, 0.42)",
+      "flag-safe-selected-border": "color-mix(in srgb, var(--positive) 40%, var(--surface))",
+      "flag-suspicious-selected-border": "color-mix(in srgb, var(--warning) 40%, var(--surface))",
+      "flag-critical-selected-border": "color-mix(in srgb, var(--danger) 40%, var(--surface))"
     }
   }
 ] as const;

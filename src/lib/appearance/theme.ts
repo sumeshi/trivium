@@ -3,15 +3,18 @@ import { readPreference, writePreference } from "../preferences.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { appLocalDataDir, join } from "@tauri-apps/api/path";
 import { get, writable } from "svelte/store";
-import { createThemePreference, DEFAULT_THEME, EDITABLE_THEME_COLORS, getUserTheme, parseSavedTheme,
-  parseTheme, parseUserTheme, registerUserTheme, THEME_OPTIONS, themeBase } from "./themeModel.ts";
-import type { Theme, UserTheme } from "./themeModel";
+import { createCachedTheme, createThemePreference, DEFAULT_THEME, EDITABLE_THEME_COLORS, getUserTheme, parseSavedTheme,
+  parseTheme, parseUserTheme, registerUserTheme, THEME_OPTIONS, THEME_PAINT_STORAGE_KEY, THEME_STORAGE_KEY,
+  themeBase } from "./themeModel.ts";
+import type { Theme, UserTheme } from "./themeModel.ts";
+import { assertThemeContrast } from "./themeEditor.ts";
 import { acceptSave, acceptSavePreparation, trackAcceptedSave } from "../workspace/saveDrain.ts";
 import { CatalogRejectedError, rethrowCatalogError } from "../errors.ts";
 import { readImportText } from "../utils/boundedText.ts";
 import { MAX_USER_THEMES } from "../generated/engine.ts";
 
-const THEME_KEY = "trivium:theme";
+const THEME_KEY = THEME_STORAGE_KEY;
+const THEME_PAINT_KEY = THEME_PAINT_STORAGE_KEY;
 let themeRevision = 0;
 let explicitSelectionRevision = 0;
 let previewOwner: number | null = null;
@@ -57,8 +60,9 @@ function queueWrite(work: () => Promise<void>, expectedFailure?: (error: unknown
 async function themeDirectory() {
   return join(await appLocalDataDir(), "themes");
 }
-function cacheThemePreference(preference: string) {
+function cacheThemePreference(theme: Theme, preference: string) {
   try { localStorage.setItem(THEME_KEY, preference); } catch {}
+  try { localStorage.setItem(THEME_PAINT_KEY, JSON.stringify(createCachedTheme(theme))); } catch {}
 }
 
 export async function initTheme() {
@@ -91,17 +95,17 @@ export async function initTheme() {
   } catch {}
   if (revision !== themeRevision) return;
   let cached: Theme | null = null;
-  if (saved) cacheThemePreference(JSON.stringify(createThemePreference(saved)));
-  else {
+  if (!saved) {
     try { cached = parseSavedTheme(localStorage.getItem(THEME_KEY)); } catch {}
   }
   const next = saved ?? cached ?? DEFAULT_THEME;
+  cacheThemePreference(next, JSON.stringify(createThemePreference(next)));
   if (previewOwner === null) applyThemeAttr(next);
   theme.set(next);
 }
 function persistTheme(next: Theme) {
   const preference = JSON.stringify(createThemePreference(next), null, 2);
-  cacheThemePreference(preference);
+  cacheThemePreference(next, preference);
   const write = queueWrite(() => writePreference("theme.json", preference));
   // Browser fallback remains usable; the raw failure stays in the close drain.
   return write.catch(() => {});
@@ -120,7 +124,7 @@ type ConfirmThemeReplacement = (name: string) => boolean | Promise<boolean>;
 export function importThemeFile(path: string, confirmReplace: ConfirmThemeReplacement = () => false): Promise<Theme | null> {
   return acceptSavePreparation(async () => {
     const selectionRevision = explicitSelectionRevision, intent = ++writeIntent;
-    const definition = parseUserTheme(await readImportText(path, "theme"));
+    const definition = assertThemeContrast(parseUserTheme(await readImportText(path, "theme")));
     const saved = await storeUserTheme(definition, selectionRevision, intent, { confirmReplace });
     return saved ? `user:${definition.id}` as const : null;
   });
@@ -131,6 +135,7 @@ async function storeUserTheme(
   definition: UserTheme, selectionRevision: number, intent: number,
   target: { id?: string; text?: string } | { confirmReplace: ConfirmThemeReplacement },
 ): Promise<boolean> {
+  assertThemeContrast(definition);
   const value = `user:${definition.id}` as Theme;
   const preference = JSON.stringify(createThemePreference(value), null, 2);
   let saved = false;
@@ -179,7 +184,7 @@ async function storeUserTheme(
   if (selected && maySelect()) {
     lastSelectedWrite = intent;
     selectTheme(value);
-    cacheThemePreference(preference);
+    cacheThemePreference(value, preference);
   }
   return saved;
 }
@@ -210,7 +215,7 @@ export function beginThemePreview() {
     save(input: UserTheme): Promise<Theme> {
       if (!current()) return Promise.reject(new Error("The selected theme changed. Reopen the color editor."));
       if (saving) return Promise.reject(new Error("The theme is already being saved."));
-      const definition = parseUserTheme(input);
+      const definition = assertThemeContrast(parseUserTheme(input));
       saving = true;
       return acceptSavePreparation(() => storeUserTheme(definition, selectionRevision, ++writeIntent, target))
         .then(() => `user:${definition.id}` as Theme).finally(() => { saving = false; });

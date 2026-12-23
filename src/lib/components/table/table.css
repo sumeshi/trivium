@@ -481,19 +481,19 @@
 .flag-buttons button.flag-safe.selected {
   background: var(--flag-safe-selected-bg, var(--positive));
   color: var(--flag-safe-selected-fg, var(--flag-selected-text));
-  border-color: var(--flag-safe-selected-border, transparent);
+  border-color: var(--flag-safe-selected-border);
 }
 
 .flag-buttons button.flag-suspicious.selected {
   background: var(--flag-suspicious-selected-bg, var(--warning));
   color: var(--flag-suspicious-selected-fg, var(--flag-selected-text));
-  border-color: var(--flag-suspicious-selected-border, transparent);
+  border-color: var(--flag-suspicious-selected-border);
 }
 
 .flag-buttons button.flag-critical.selected {
   background: var(--flag-critical-selected-bg, var(--danger));
   color: var(--flag-critical-selected-fg, var(--flag-selected-text));
-  border-color: var(--flag-critical-selected-border, transparent);
+  border-color: var(--flag-critical-selected-border);
 }
 
 .loading-placeholder {
