@@ -14,7 +14,7 @@ import { tableRowHeight } from "../appearance/tableTextSize.ts";
 import { showToast } from "../utils/toast.ts";
 import { annotationChangeAffectsResult } from "./annotations.ts";
 import { annotationVersions, annotationWriteVersion, invalidateAnnotationAnalyses, type RowChange } from "../annotations/annotationVersions.ts";
-import { emptyFilters, effectiveSearchColumns, normalizeSearchText, orderSearchColumns } from "../filters/searchScope.ts";
+import { emptyFilters, effectiveSearchColumns, orderSearchColumns, queryFilters } from "../filters/searchScope.ts";
 import { normalizeFlag, normalizeRow, applyAnnotationEntry } from "../table/state.ts";
 import type { CachedRow, MemoEditorTarget } from "../table/state";
 
@@ -67,7 +67,6 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     subscribe: storedSearchColumns.subscribe,
     set: setSearchColumns,
     update: (update: (current: string[]) => string[]) => setSearchColumns(update(get(storedSearchColumns))),
-    order: searchColumnOrder,
     restore(columns: readonly string[]) {
       const restored = [...new Set(columns)];
       restoredSearchOrder = restored.length ? restored : undefined;
@@ -102,6 +101,13 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
 
   const sortKey = writable<string | null>(null);
   const sortDirection = writable<"asc" | "desc">("asc");
+
+  const scopedFilters = (filters: QueryFilters) => {
+    const columns = effectiveSearchColumns(filters.search, filters.searchColumns, filters.condition);
+    return queryFilters({ ...filters, searchColumns: columns.length ? searchColumnOrder(columns) : [] });
+  };
+  const querySignature = (filters: QueryFilters) =>
+    JSON.stringify([scopedFilters(filters), get(sortKey), get(sortDirection)]);
 
   const isExporting = writable(false);
   const sortRevision = writable(0);
@@ -139,6 +145,10 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     ([pending, loading, known]) => pending || loading ? "pending" : known ? "ready" : "unavailable",
   );
   const resultToken = writable<string | undefined>();
+  // Refreshing a query temporarily clears the token, even for identical results.
+  const confirmedRows = derived([resultStatus, resultToken, totalFilteredRows], ([status, token, total], set) => {
+    if (status === "ready") set(JSON.stringify([token, total]));
+  }, "");
   const queryError = writable<{ message: string; page: number; cancelled?: true } | null>(null);
   /** Annotated rows in the whole project. */
   const flaggedCount = writable(0);
@@ -244,11 +254,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
   let needsAnnotationRefresh = false;
   const annotationBlockedPages = new Set<number>();
 
-  function annotationScopeKey(): string {
-    const filters = get(appliedFilters);
-    return JSON.stringify([normalizeSearchText(filters.search), filters.flagFilter, filters.bookmarkedOnly,
-      effectiveSearchColumns(filters.search, filters.searchColumns, filters.condition), filters.condition]);
-  }
+  const annotationScopeKey = () => JSON.stringify(get(appliedFilters));
 
   function annotationEntry(row: CachedRow): FlagEntry {
     return { flag: normalizeFlag(row.flag), memo: row.memo,
@@ -606,6 +612,8 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     flagFilter,
     bookmarkedOnly,
     appliedFilters,
+    scopedFilters,
+    querySignature,
     sortKey,
     sortDirection,
     isExporting,
@@ -624,6 +632,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     filtersPending,
     resultStatus,
     resultToken,
+    confirmedRows,
     queryError,
     flaggedCount,
     filteredFlaggedCount,

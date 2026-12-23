@@ -28,6 +28,11 @@ export function createWorkspaceController(
     columns: derived(state.projectDetail, detail => detail?.columns ?? []),
     searchColumns: state.searchColumns,
   });
+  const filterInputs = derived(
+    [state.search, state.flagFilter, state.bookmarkedOnly, state.searchColumns, conditions.conditionPayload],
+    ([search, flagFilter, bookmarkedOnly, searchColumns, condition]) =>
+      queryFilters({ search, flagFilter, bookmarkedOnly, searchColumns, condition }),
+  );
   const history = createViewHistory();
   const cleanups = new Set<() => void>();
   let disposed = false;
@@ -40,11 +45,8 @@ export function createWorkspaceController(
     ...state,
     ...conditions,
     ...history,
-    filterInputs: derived(
-      [state.search, state.flagFilter, state.bookmarkedOnly, state.searchColumns, conditions.conditionPayload],
-      ([search, flagFilter, bookmarkedOnly, searchColumns, condition]) =>
-        queryFilters({ search, flagFilter, bookmarkedOnly, searchColumns, condition }),
-    ),
+    filterInputs,
+    inputScope: derived([filterInputs, state.sortKey, state.sortDirection], ([filters]) => state.querySignature(filters)),
     annotationResultPending() {
       const id = get(state.currentProjectId);
       return !!id && state.resultDependsOnAnnotations()

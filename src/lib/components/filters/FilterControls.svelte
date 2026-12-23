@@ -43,7 +43,7 @@
   export let groupSession: GroupPanelSettings | null = null;
   export let groupReady = true;
   export let analysisBusy = false;
-  export let bookmarkJumpReady = true;
+  export let resultReady = true;
   export let jumpToGroupOccurrence: (rowIndex: number) => Promise<boolean | undefined> = async () => undefined;
 
   let toolbarHeight = 0;
@@ -376,7 +376,7 @@
         <BookmarkIcon />
       </button>
       {#if bookmarkMenuOpen}
-        <BookmarksMenu jumpReady={bookmarkJumpReady} on:close={() => closeBookmarks()}
+        <BookmarksMenu jumpReady={resultReady} on:close={() => closeBookmarks()}
           on:jump={(event) => { closeBookmarks(); dispatch('jump', event.detail); }} />
       {/if}
     </div>
@@ -467,7 +467,7 @@
         {:else if activeTool === 'groups'}
           <GroupingPanel open={groupReady} bind:this={groupingPanel} bind:groupColumns bind:granularities={groupGranularities}
             bind:sortBy={groupSortBy} bind:sortDirection={groupSortDirection} bind:timeColumn={groupTimeColumn}
-            {analysisBusy} jumpReady={bookmarkJumpReady} on:submit on:openResults on:jumpOccurrence={handleGroupJump} />
+            {analysisBusy} {resultReady} on:submit on:openResults on:jumpOccurrence={handleGroupJump} />
         {:else if activeTool === 'time'}
           <TimePanel open={true} bind:inputs={analysisInputs.time} on:submit />
         {:else if activeTool === 'timeline'}

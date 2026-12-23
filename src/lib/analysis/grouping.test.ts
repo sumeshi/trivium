@@ -137,6 +137,31 @@ test("group pages include expanded ancestors only and clamp after collapse", () 
   assert.deepEqual(collapsed.rows.map((row) => row.node.label), ["parent", "other"]);
 });
 
+test("expanding and collapsing a group on a later page keeps its parent in place", () => runSvelteTest(String.raw`
+import { createWorkspaceController } from './src/lib/workspace/controller.ts';
+const workspace = globalThis.__workspace = createWorkspaceController();
+const child = { label: 'nested', count: 1, children: [] };
+const nodes = Array.from({length: 110}, (_, i) => ({ label: String(i), count: 110 - i, children: [child] }));
+workspace.projectDetail.set({project:{meta:{id:'case'}},columns:['host','actor']});
+workspace.backend.set({groupTree: async () => ({nodes, total: 110})});
+const panel = await mountHeadless(await compileHeadless('analysis/GroupingPanel'), {groupColumns:['host','actor']});
+try {
+  await new Promise(resolve => setImmediate(resolve));
+  panel.$set({page:1});
+  await tick();
+  const { toggle, presentation } = panel.$capture_state();
+  const parent = presentation.rows[2].node;
+  for (const expanded of [true,false]) {
+    toggle(parent);
+    await tick();
+    const {page, rows} = panel.$capture_state().presentation;
+    assert.equal(page, 1);
+    assert.equal(rows[2].node, parent);
+    assert.equal(rows[3].depth, expanded ? 1 : 0);
+  }
+} finally { panel.$destroy(); workspace.dispose(); }
+`));
+
 test("nested drilldown narrows an existing OR without losing exact values", () => {
   const root: EditorGroup = {
     type: "group", id: "root", kind: "or", collapsed: false,
@@ -268,12 +293,16 @@ try{
  pending=false;
  panel.$capture_state().jumpOccurrence(42);
  assert.deepEqual(jumps,[42]);
- panel.$set({analysisBusy:true,jumpReady:false});
+ panel.$set({resultReady:false});
  await flush();
  panel.$capture_state().openResults();
  panel.$capture_state().jumpOccurrence(42);
- assert.equal(exports.length,1);
+ assert.equal(exports.length,1,'pending or unavailable rows cannot publish an older grouping');
  assert.equal(jumps.length,1);
+ panel.$set({analysisBusy:true,resultReady:true});
+ await flush();
+ panel.$capture_state().openResults();
+ assert.equal(exports.length,1);
  filters.update(filter=>({...filter,searchColumns:['host']}));
  await flush();
  assert.equal(calls.length,2,'a condition-only scope change must rescan groups');

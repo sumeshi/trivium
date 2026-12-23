@@ -1,4 +1,4 @@
-import { derived, get, writable } from "svelte/store";
+import { get, writable } from "svelte/store";
 import type { Backend, QueryProjectRowsResponse } from "../backend";
 import type { WorkspaceController } from "./controller";
 import type { WorkspaceQuery } from "./query";
@@ -62,8 +62,7 @@ export function createWorkspaceNavigation(
   };
 
   // Inputs can change before the debounced query advances its revision.
-  const inputScope = derived([workspace.filterInputs, workspace.sortKey, workspace.sortDirection],
-    ([filters]) => queries.signatureFor(filters));
+  const { inputScope } = workspace;
 
   const jumpToOriginalRow = async (number: number | undefined,
     { showContext, source }: { showContext?: ShowContext; source?: boolean } = {}) => {

@@ -346,10 +346,11 @@ test("only the original bulk target can show or repeat a completed edit", () => 
 import { createWorkspaceController } from './src/lib/workspace/controller.ts';
 import { get } from 'svelte/store';
 const Panel = await compileHeadless('annotations/BulkControls');
-for (const mode of ['during', 'after', 'reopened', 'selection', 'undo']) {
+for (const mode of ['during', 'after', 'reopened', 'selection', 'undo', 'rows', 'rowsDuring', 'switched', 'switchedSelection']) {
   const workspace = createWorkspaceController();
   globalThis.__workspace = workspace;
   workspace.currentProjectId.set('case');
+  workspace.resultToken.set('original');
   workspace.queryCountKnown.set(true);
   workspace.totalFilteredRows.set(2);
   workspace.rowSelection.set({ ids: new Set([0]) });
@@ -357,7 +358,7 @@ for (const mode of ['during', 'after', 'reopened', 'selection', 'undo']) {
   workspace.backend.set({ bulkApply: () => write.promise, bulkUndo: () => write.promise });
   let panel = await mountHeadless(Panel);
   const state = () => panel.$capture_state();
-  const target = mode === 'selection' ? 'selection' : 'filtered';
+  const target = mode === 'selection' || mode === 'switchedSelection' ? 'selection' : 'filtered';
   state().edit({ target, memo: 'reviewed' });
   await tick();
   const running = state().run(mode === 'undo' ? 'undo' : 'apply');
@@ -366,6 +367,19 @@ for (const mode of ['during', 'after', 'reopened', 'selection', 'undo']) {
     await running;
     await tick();
   };
+  if (mode.startsWith('switched')) {
+    await finish();
+    state().edit({target: 'all'});
+    await tick();
+    if (target === 'selection') workspace.rowSelection.set({ ids: new Set([1]) });
+    else workspace.search.set('new results');
+    state().edit({target});
+    await tick();
+    assert.equal(get(workspace.bulkEditor).draft?.memo, 'reviewed', mode);
+    panel.$destroy();
+    workspace.dispose();
+    continue;
+  }
   if (mode === 'after') {
     await finish();
     workspace.appliedFilters.update(filters => structuredClone(filters));
@@ -374,10 +388,25 @@ for (const mode of ['during', 'after', 'reopened', 'selection', 'undo']) {
     assert.equal(state().memo, 'reviewed');
   }
   if (mode === 'reopened') panel.$destroy();
-  if (mode === 'selection') workspace.rowSelection.set({ ids: new Set([1]) });
+  if (mode === 'rows' || mode === 'rowsDuring') {
+    const refresh = async token => {
+      workspace.queryCountKnown.set(false);
+      workspace.resultToken.set(undefined);
+      await tick();
+      workspace.resultToken.set(token);
+      workspace.queryCountKnown.set(true);
+      await tick();
+    };
+    if (mode === 'rows') {
+      await finish();
+      await refresh('original');
+      assert.equal(state().count, 1, 'the same result across a reload keeps the applied edit');
+    }
+    await refresh('different');
+  } else if (mode === 'selection') workspace.rowSelection.set({ ids: new Set([1]) });
   else workspace.search.set('new results');
   if (mode === 'reopened') panel = await mountHeadless(Panel);
-  if (mode !== 'after') await finish();
+  if (mode !== 'after' && mode !== 'rows') await finish();
   await tick();
   assert.equal(state().count, null, mode);
   assert.equal(state().target, target, mode);

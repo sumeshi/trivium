@@ -5,7 +5,6 @@ import { fittedPageSize, projectedPageSize } from "../table/pageCache.ts";
 import { PREFETCH_PAGES, normalizeRow } from "../table/state.ts";
 import { errorMessage, isJobLimitError } from "../errors.ts";
 import { logicalRowAt } from "../table/virtualScroll.ts";
-import { effectiveSearchColumns, normalizeSearchText } from "../filters/searchScope.ts";
 import { beginPageTiming } from "../table/renderPerformance.ts";
 import type { WorkspaceController } from "./controller";
 import type { WorkspaceViewport } from "./session";
@@ -101,15 +100,6 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       const next = new Set(pending); next.delete(request.key); return next;
     });
   };
-  const searchScope = (filters: QueryFilters) => effectiveSearchColumns(
-    filters.search,
-    workspace.searchColumns.order(filters.searchColumns),
-    filters.condition,
-  );
-  const signatureFor = (filters: QueryFilters) =>
-    JSON.stringify([normalizeSearchText(filters.search), filters.flagFilter, filters.bookmarkedOnly,
-      searchScope(filters),
-      get(workspace.sortKey), get(workspace.sortDirection), filters.condition]);
   const clearPages = (keepRows = false) => {
     workspace.resetPageCache(keepRows);
     failedPages.clear();
@@ -123,12 +113,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     workspace.flaggedCount.set(0);
     workspace.filteredFlaggedCount.set(0);
   };
-  const normalize = (filters: QueryFilters): QueryFilters => ({
-    ...filters,
-    search: normalizeSearchText(filters.search),
-    searchColumns: searchScope(filters),
-    condition: structuredClone(filters.condition),
-  });
+  const normalize = (filters: QueryFilters) => structuredClone(workspace.scopedFilters(filters));
   const retirePageReads = () => {
     pageEpoch += 1;
     for (const request of pageRequests.values()) reads.cancel(request.key);
@@ -155,7 +140,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     projectedColumns = new Set(get(workspace.pageColumns));
     workspace.pageSize.set(sizeForProjection());
     const applied = normalize(filters);
-    signature = signatureFor(applied);
+    signature = workspace.querySignature(applied);
     cancelledPage = cancelledSearchPage ?? null;
     resetCache();
     workspace.appliedFilters.set(applied);
@@ -436,7 +421,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   const applyFilters = (filters: QueryFilters, resetScroll: boolean, force: boolean, restoredRow?: number,
     initial?: QueryProjectRowsResponse): Promise<void> => {
     if (disposed || !get(workspace.projectDetail)) return Promise.resolve();
-    const sameScope = signatureFor(filters) === signature;
+    const sameScope = workspace.querySignature(filters) === signature;
     if (!force && sameScope) return Promise.resolve();
     if (sameScope) requireSelectionCheck();
     const body = get(workspace.bodyScrollEl);
@@ -516,7 +501,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   return {
     get revision() { return revision; },
     get signature() { return signature; },
-    signatureFor, normalize, initialize, invalidateSelection, requestPage, requestViewportPage, readRowAtPosition, ensureRangeLoaded, applyFilters,
+    normalize, initialize, invalidateSelection, requestPage, requestViewportPage, readRowAtPosition, ensureRangeLoaded, applyFilters,
     retryFailedPage: () => {
       const error = get(workspace.queryError);
       if (error?.cancelled) cancelledPage = null;

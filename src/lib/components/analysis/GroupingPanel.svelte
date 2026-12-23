@@ -27,7 +27,7 @@
   export let sortDirection: GroupSortDirection = "desc";
   export let timeColumn = "";
   export let analysisBusy = false;
-  export let jumpReady = true;
+  export let resultReady = true;
   let panel: HTMLElement | null = null;
   let nextLevelSelect: HTMLSelectElement | undefined;
   let tree: GroupTreeResponse | null = null;
@@ -50,10 +50,6 @@
   $: effectiveTimeColumn = columns.includes(timeColumn) ? timeColumn : "";
   $: projectId = $projectDetail?.project.meta.id ?? "";
   $: availableColumns = columns.filter((name) => !groupColumns.includes(name));
-  $: filterKey = JSON.stringify([
-    $appliedFilters.search.trim(), $appliedFilters.searchColumns,
-    $appliedFilters.flagFilter, $appliedFilters.bookmarkedOnly, $appliedFilters.condition,
-  ]);
   $: selectedGranularities = selectedGroupGranularities(groupColumns, granularities);
   $: groupingKey = JSON.stringify([projectId, groupColumns, selectedGranularities]);
   $: if (groupingKey !== previousGrouping) {
@@ -70,7 +66,7 @@
     previousGranularities = [...selectedGranularities];
   }
   $: requestKey = JSON.stringify([
-    projectId, groupColumns, selectedGranularities, effectiveTimeColumn, $resultAnnotationVersion, filterKey, refreshRevision,
+    projectId, groupColumns, selectedGranularities, effectiveTimeColumn, $resultAnnotationVersion, $appliedFilters, refreshRevision,
     $projectDetail?.project.meta.datetime_formats ?? {},
   ]);
   $: if (!open || !$backend || !projectId || groupColumns.length === 0) {
@@ -87,6 +83,7 @@
   }
   $: visible = visibleGroups(tree?.nodes ?? [], expanded, sortBy, sortDirection);
   $: presentation = groupRowsPage(visible, page);
+  $: treeReady = resultReady && !!tree && !loading && lastKey === requestKey;
 
   function setLevels(levels: string[]) {
     groupColumns = levels;
@@ -183,7 +180,6 @@
     const next = new Set(expanded);
     if (!next.delete(node)) next.add(node);
     expanded = next;
-    page = 0;
   }
 
   function clearTree() {
@@ -210,7 +206,7 @@
   }
 
   function openResults() {
-    if (treeScope && tree?.nodes.length && !analysisBusy && lastKey === requestKey) {
+    if (treeReady && treeScope && tree?.nodes.length && !analysisBusy) {
       if (annotationResultPending()) {
         showToast("Wait for annotation changes to finish before opening groups.", "error");
         return;
@@ -223,7 +219,7 @@
   }
 
   function jumpOccurrence(rowIndex: number) {
-    if (jumpReady && tree && lastKey === requestKey) dispatch("jumpOccurrence", rowIndex);
+    if (treeReady) dispatch("jumpOccurrence", rowIndex);
   }
 
   function compactTime(timestamp: string): { date: string; clock: string } {
@@ -232,7 +228,7 @@
   }
 
   function applyPath(path: GroupTreeNode[]) {
-    if (!tree || loading) return;
+    if (!treeReady || !tree) return;
     filterByGroupPath(tree.columns, path, "narrow");
     dispatch("submit");
   }
@@ -269,7 +265,7 @@
         <Icon name="reload" size={14} />
       </button>
       <button type="button" class="icon-button" on:click={openResults}
-        disabled={analysisBusy || !tree?.nodes.length} aria-busy={analysisBusy}
+        disabled={!treeReady || analysisBusy || !tree?.nodes.length} aria-busy={analysisBusy}
         aria-label="Open group results in a new tab" title={analysisBusy ? "Opening a results tab…" : "Open group results in a new tab"}>
         <Icon name="open" size={14} />
       </button>
@@ -387,7 +383,7 @@
               <Icon name={expanded.has(row.node) ? 'down' : 'next'} size={12} />
             </button>
           {:else}<span class="leaf-mark" aria-hidden="true"></span>{/if}
-          <button type="button" class="analysis-row-action group-value" on:click={() => applyPath(row.path)}
+          <button type="button" class="analysis-row-action group-value" disabled={!treeReady} on:click={() => applyPath(row.path)}
             title={`Filter by ${pathLabel($columnLabels, tree.columns, row.path)} (${formatCount(row.node.count, 'row')})`}>
             <span class="group-value-column">{$columnLabels.get(tree.columns[row.depth]) ?? tree.columns[row.depth]}</span><span class="group-value-divider" aria-hidden="true"><Icon name="next" size={12} /></span><span class="group-value-label">{groupDisplayValue(row.node)}</span>
           </button>
@@ -401,7 +397,7 @@
                   {@const short = compactTime(timestamp)}
                   {@const description = `${label} observed ${timestamp}. Go to row #${(occurrence.rowIndex + 1).toLocaleString()}`}
                   <button type="button" data-group-occurrence={kind} class="group-occurrence"
-                    disabled={!jumpReady} title={description} aria-label={description} on:click={() => jumpOccurrence(occurrence.rowIndex)}>
+                    disabled={!treeReady} title={description} aria-label={description} on:click={() => jumpOccurrence(occurrence.rowIndex)}>
                     <time datetime={occurrence.timestamp}><span class="group-date">{short.date}</span> {short.clock}</time>
                   </button>
                 {:else}

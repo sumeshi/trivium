@@ -2,7 +2,7 @@
   import { formatCount } from "../../utils/formatCount";
   import { onDestroy } from "svelte";
   import { rawText } from "../../utils/textareaText";
-  import { derived, get } from "svelte/store";
+  import { get } from "svelte/store";
   import { errorMessage, isResultChanged } from "../../errors";
   import { buildBulkAnnotateArgs } from "../../annotations/bulkAnnotation";
   import type { BulkDraft, BulkFlag, BulkTarget, BulkTagOperation } from "../../annotations/bulkAnnotation";
@@ -30,17 +30,15 @@
     editor.edit(change);
     invalidate();
   }
-  // Annotation refreshes can publish the same filters again.
-  const filters = derived([workspace.filterInputs, workspace.appliedFilters], values => JSON.stringify(values));
-  const subscriptions = [workspace.currentProjectId, filters,
-    workspace.sortKey, workspace.sortDirection, rowSelection].map(store => {
+  const subscriptions = [workspace.currentProjectId, workspace.inputScope,
+    workspace.confirmedRows, rowSelection].map(store => {
     let initial = true;
     return store.subscribe(() => {
       if (initial) { initial = false; return; }
-      if (store === rowSelection && target !== "selection") return;
-      if (store !== workspace.currentProjectId && target === "all") return;
-      invalidate();
-      editor.retainDraft(target);
+      const affected = (scope: BulkTarget) => store === workspace.currentProjectId
+        || (store === rowSelection ? scope === "selection" : scope !== "all");
+      if (affected(get(editor).form.target)) invalidate();
+      editor.retainDraft(affected);
     });
   });
   const cleanup = () => {
@@ -102,7 +100,7 @@
         : api.bulkApply(captureArgs(), () => generation === ticket && (!alive || current())));
       if (!result) return;
       if (!owned()) return editor.retainDraft();
-      if (generation !== ticket) return editor.retainDraft(target);
+      if (generation !== ticket) return editor.retainDraft(scope => scope === target);
       count = result.updated;
       resultKind = operation === "undo" ? "restored" : "applied";
     } catch (err) {

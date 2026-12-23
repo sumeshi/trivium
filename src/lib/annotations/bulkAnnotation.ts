@@ -54,25 +54,27 @@ export function createBulkEditor() {
     discard() {
       if (!get(state).busy) state.set(empty);
     },
-    retainDraft(target?: BulkTarget) {
-      const { busy, applied } = get(state);
-      if (busy || (target !== undefined && !applied)) return;
-      const form = get(editor).draft ?? { ...empty.form, target: target ?? empty.form.target };
-      state.set({ ...empty, form });
+    retainDraft(affected?: (target: BulkTarget) => boolean) {
+      const { form, busy, applied } = get(state);
+      if (affected ? !applied || !affected(applied.target) : busy) return;
+      const target = affected ? form.target : empty.form.target;
+      state.set({ busy, applied: null, form: get(editor).draft ?? { ...empty.form, target } });
     },
     async run(operation: BulkOperation, write: () => Promise<BulkApplied | null>) {
       const { form, applied, busy } = get(state);
       if (busy) return;
       // A repeat Apply can target different rows. Protect it until this write succeeds.
-      let baseline = operation === "apply" && sameEdit(form, applied) ? null : applied;
+      const baseline = operation === "apply" && sameEdit(form, applied) ? null : applied;
       state.set({ form, applied: baseline, busy: true });
+      let result: BulkApplied | null = null;
       try {
-        const result = await write();
+        result = await write();
         if (!result) throw new Error("Target changed. Apply again.");
-        if (operation === "apply") baseline = form;
         return result;
       } finally {
-        state.set({ form, applied: baseline, busy: false });
+        state.update(current => ({
+          ...current, busy: false, applied: operation === "apply" && result ? form : current.applied,
+        }));
       }
     },
   };

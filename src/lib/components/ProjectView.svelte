@@ -474,7 +474,7 @@
       filterTimeout = null;
     }
     pendingFilters = null;
-    const savedResult = tabSession?.selectionSignature === queries.signatureFor(filters) ? tabSession : null;
+    const savedResult = tabSession?.selectionSignature === workspace.querySignature(filters) ? tabSession : null;
     const cancelledSearchPage = savedResult?.cancelledSearchPage;
     const canLoadRows = queries.initialize(filters, cancelledSearchPage);
     pendingViewport = savedResult?.viewport;
@@ -848,7 +848,7 @@
     analysisSession={session?.projectId === projectDetail.project.meta.id ? session.analysisInputs ?? null : null}
     groupSession={groupRestore}
     groupReady={initialized}
-    bookmarkJumpReady={initialized && $resultStatus === 'ready' && annotationRefreshTimer === null}
+    resultReady={initialized && $resultStatus === 'ready' && annotationRefreshTimer === null}
     on:extract={(event) => dispatch('extract', event.detail)}
     on:openResults={(event) => dispatch('openGroupResults', event.detail)}
     {jumpToGroupOccurrence}
