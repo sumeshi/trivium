@@ -97,7 +97,7 @@ impl StorageWorker {
             return Err("The application is closing. Wait or keep it open before editing.".into());
         }
         if queue.closed || queue.tasks.len() >= self.shared.max_pending {
-            return Err("The storage queue is full. Wait for a save to finish.".into());
+            return Err(trivium_engine::error::messages::STORAGE_QUEUE_FULL.into());
         }
         queue.tasks.push_back(Task {
             project,

@@ -1,7 +1,9 @@
 //! Deterministic Rust -> TypeScript wire contract generation.
 use std::{env, fs, path::PathBuf};
 use trivium_engine::{
-    analysis, annotation, condition, formats,
+    analysis, annotation, condition,
+    error::{messages, AppError},
+    formats,
     import::{diagnostics, options},
     jobs, limits, models, ops,
 };
@@ -121,26 +123,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "\nexport const CELL_KINDS = {} as const;\n",
         serde_json::to_string(models::CellKind::ALL)?
     ));
+    let messages = serde_json::json!({
+        "memoConflict": AppError::MemoConflict.to_string(),
+        "previewTargetChanged": messages::PREVIEW_TARGET_CHANGED,
+        "previewAnnotationsChanged": messages::PREVIEW_ANNOTATIONS_CHANGED,
+        "currentResultsChanged": messages::CURRENT_RESULTS_CHANGED,
+        "selectionChanged": messages::SELECTION_CHANGED,
+        "cancelled": messages::CANCELLED,
+        "operationQueueFull": messages::OPERATION_QUEUE_FULL,
+        "storageQueueFull": messages::STORAGE_QUEUE_FULL,
+    });
     out.push_str(&format!(
-        "\nexport const MAX_COMPARE_ROWS = {};\n",
-        ops::cell::MAX_COMPARE_ROWS
+        "\nexport const ERROR_MESSAGES = {} as const;\n",
+        serde_json::to_string_pretty(&messages)?
     ));
-    out.push_str(&format!(
-        "\nexport const MAX_GROUP_LEVELS = {};\n",
-        analysis::group::MAX_GROUP_LEVELS
-    ));
-    out.push_str(&format!(
-        "\nexport const MAX_FORMAT_BYTES = {};\n",
-        limits::MAX_FORMAT_BYTES
-    ));
-    out.push_str(&format!(
-        "\nexport const MAX_THEME_BYTES = {};\n",
-        limits::MAX_THEME_BYTES
-    ));
-    out.push_str(&format!(
-        "\nexport const MAX_USER_THEMES = {};\n",
-        limits::MAX_USER_THEMES
-    ));
+    for (name, value) in [
+        ("MAX_COMPARE_ROWS", ops::cell::MAX_COMPARE_ROWS),
+        ("MAX_GROUP_LEVELS", analysis::group::MAX_GROUP_LEVELS),
+        ("MAX_FORMAT_BYTES", limits::MAX_FORMAT_BYTES),
+        ("MAX_THEME_BYTES", limits::MAX_THEME_BYTES),
+        ("MAX_USER_THEMES", limits::MAX_USER_THEMES),
+    ] {
+        out.push_str(&format!("\nexport const {name} = {value};\n"));
+    }
     // Use the same omitted-field defaults as native and CLI requests.
     let input = serde_json::json!({"projectId": uuid::Uuid::nil(), "column": ""});
     let time: ops::time::TimeAnalysisPayload = serde_json::from_value(input.clone())?;

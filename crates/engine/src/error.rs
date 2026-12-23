@@ -32,3 +32,17 @@ impl From<AppError> for String {
         err.to_string()
     }
 }
+
+/// Messages that the desktop client uses to classify string rejections.
+pub mod messages {
+    pub const PREVIEW_TARGET_CHANGED: &str = "Target changed; preview again.";
+    pub const PREVIEW_ANNOTATIONS_CHANGED: &str = "Annotations changed; preview again.";
+    pub const CURRENT_RESULTS_CHANGED: &str =
+        "The current results changed. Refresh the table and try again.";
+    pub const SELECTION_CHANGED: &str =
+        "Selected rows are no longer in the current result. Select again.";
+    pub const CANCELLED: &str = "Cancelled.";
+    pub const OPERATION_QUEUE_FULL: &str =
+        "The operation queue is full. Wait for an operation to finish.";
+    pub const STORAGE_QUEUE_FULL: &str = "The storage queue is full. Wait for a save to finish.";
+}

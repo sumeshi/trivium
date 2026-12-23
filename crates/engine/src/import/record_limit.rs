@@ -41,7 +41,7 @@ pub(crate) fn limit_error(limit: usize, source_line: Option<usize>) -> io::Error
 
 pub(crate) fn check_job(id: Option<JobId>) -> io::Result<()> {
     if id.is_some_and(jobs::is_cancelled) {
-        Err(io::Error::other("Cancelled."))
+        Err(io::Error::other(crate::error::messages::CANCELLED))
     } else {
         Ok(())
     }

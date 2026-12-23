@@ -200,7 +200,9 @@ pub fn bulk_update_with_job(
     let target = resolve_bulk_target(store, &mut request, job)?;
     let payload = request.action;
     if payload.preview_token.as_deref() != Some(target.token.as_str()) {
-        return Err(AppError::Message("Target changed; preview again.".into()));
+        return Err(AppError::Message(
+            crate::error::messages::PREVIEW_TARGET_CHANGED.into(),
+        ));
     }
     job.check_cancelled()?;
     apply_bulk_patch(

@@ -79,7 +79,7 @@ pub type ProgressFn = Arc<dyn Fn(JobProgress) + Send + Sync>;
 /// The fixed error text the frontend uses to distinguish a cancelled job from
 /// a failure.
 pub fn cancelled_error() -> AppError {
-    AppError::Message("Cancelled.".into())
+    AppError::Message(crate::error::messages::CANCELLED.into())
 }
 
 /// Cooperative cancellation and throttled progress for an engine operation.

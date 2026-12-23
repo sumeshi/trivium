@@ -71,7 +71,7 @@ pub(super) fn apply_bulk_patch_with_limit(
     let mut db = connection(path)?;
     let (tx, state) = annotation_write(&mut db)?;
     if state.version != expected_version {
-        bail!("Annotations changed; preview again.");
+        bail!(crate::error::messages::PREVIEW_ANNOTATIONS_CHANGED);
     }
     let mut changed = 0usize;
     let mut undo_bytes = 0usize;

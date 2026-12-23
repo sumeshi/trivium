@@ -440,7 +440,7 @@ pub(crate) fn select_result_rows(
     }
     if !unchecked.is_empty() && !matches!(mode, SelectionMode::Reconcile) {
         return Err(AppError::Message(
-            "Selected rows are no longer in the current result. Select again.".into(),
+            crate::error::messages::SELECTION_CHANGED.into(),
         ));
     }
     Ok(rows)

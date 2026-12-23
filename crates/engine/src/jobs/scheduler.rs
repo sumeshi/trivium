@@ -193,7 +193,7 @@ pub fn queue_job_with_request(
         }
         if state.jobs.values().filter(|entry| !entry.running).count() >= MAX_QUEUED_JOBS {
             return Err(AppError::Message(
-                "The operation queue is full. Wait for an operation to finish.".into(),
+                crate::error::messages::OPERATION_QUEUE_FULL.into(),
             ));
         }
         let guard = state.insert(kind, project_id, request_id);

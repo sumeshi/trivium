@@ -60,7 +60,7 @@ impl AnalysisColumn<'_> {
 }
 
 pub(super) fn result_changed() -> AppError {
-    AppError::Message("The current results changed. Refresh the table and try again.".into())
+    AppError::Message(crate::error::messages::CURRENT_RESULTS_CHANGED.into())
 }
 
 pub(super) fn check_result(actual: Option<&str>, expected: Option<&str>) -> Result<(), AppError> {
