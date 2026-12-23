@@ -1,14 +1,18 @@
 //! Auxiliary scans obey the same native cancellation and bounded-reader contract.
 use std::{
     fs,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
 };
 use trivium_engine::{
-    jobs::{queue_job, request_cancel, JobContext, JobKind, ProgressFn},
+    jobs::{queue_job, request_cancel, JobContext, JobKind, JobProgress, ProgressFn},
     ops::{
         self,
         diff::DiffProjectsPayload,
         dupes::{DupeMode, DupesPayload},
+        rows::{query_project_rows_with_job, QueryFilters, QueryRowsPayload, QuerySpec},
         surround::{SurroundMode, SurroundingRowsPayload},
     },
     project_io::{
@@ -138,6 +142,44 @@ fn surrounding_scan_cancels_before_sort_or_wide_row_reads() {
     )
     .unwrap_err();
     assert_cancelled_after_one_batch(error);
+}
+
+#[test]
+fn column_empty_scan_reports_progress_before_cancellation() {
+    let _lock = LOCK.lock().unwrap();
+    let data = Fixture::new();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&cancelled);
+    let guard = queue_job(JobKind::Query, Some(data.id)).unwrap();
+    let emit: ProgressFn = Arc::new(move |progress: JobProgress| {
+        if progress.message.as_deref() == Some("Evaluating query rows") {
+            flag.store(true, Ordering::SeqCst);
+            request_cancel(progress.id);
+        }
+    });
+    let job = JobContext::with_job(guard, Some(emit));
+    let error = query_project_rows_with_job(
+        &data.store,
+        QueryRowsPayload {
+            project_id: data.id,
+            spec: QuerySpec {
+                filters: QueryFilters {
+                    flag_filter: Some("critical".into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            offset: None,
+            limit: None,
+        },
+        &job,
+    )
+    .unwrap_err();
+    assert_eq!(error.to_string(), "Cancelled.");
+    assert!(
+        cancelled.load(Ordering::SeqCst),
+        "column-empty scan must report progress"
+    );
 }
 
 #[test]

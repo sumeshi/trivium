@@ -52,27 +52,31 @@ pub(super) fn resolve_batches(
             job.check_cancelled()?;
             let height = PROJECT_BATCH_ROWS.min(total_rows - offset);
             let selected = batch_candidates(candidates, offset, height);
-            if selected.is_some_and(<[usize]>::is_empty) {
-                continue;
+            if !selected.is_some_and(<[usize]>::is_empty) {
+                let eligible = selected.map(|rows| candidate_mask(rows, offset, height));
+                let frame = DataFrame::new_infer_height(vec![Series::full_null(
+                    INTERNAL_ROW_ID.into(),
+                    height,
+                    &DataType::Null,
+                )
+                .into()])
+                .map_err(|error| AppError::from(anyhow::Error::from(error)))?;
+                annotated_filtered += append_matching_rows(
+                    &frame,
+                    offset,
+                    spec,
+                    prepared,
+                    flags,
+                    eligible.as_deref(),
+                    &mut filtered,
+                    job,
+                )?;
             }
-            let eligible = selected.map(|rows| candidate_mask(rows, offset, height));
-            let frame = DataFrame::new_infer_height(vec![Series::full_null(
-                INTERNAL_ROW_ID.into(),
-                height,
-                &DataType::Null,
-            )
-            .into()])
-            .map_err(|error| AppError::from(anyhow::Error::from(error)))?;
-            annotated_filtered += append_matching_rows(
-                &frame,
-                offset,
-                spec,
-                prepared,
-                flags,
-                eligible.as_deref(),
-                &mut filtered,
-                job,
-            )?;
+            job.report_progress(
+                (offset + height) as u64,
+                Some(total_rows as u64),
+                Some("Evaluating query rows".into()),
+            );
         }
     } else {
         let mut reader = match candidates {

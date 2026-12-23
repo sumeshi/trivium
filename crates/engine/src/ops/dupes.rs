@@ -89,7 +89,7 @@ pub fn duplicate_rows_page(
             }
             drop(keys);
             job.check_cancelled()?;
-            let (total, selected) = index.finish(payload.mode == DupeMode::Duplicates);
+            let (total, selected) = index.finish(payload.mode == DupeMode::Duplicates, job)?;
             Ok((total, selected.take(total)))
         },
     )

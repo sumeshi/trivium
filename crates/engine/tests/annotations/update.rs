@@ -165,6 +165,22 @@ fn edits_check_the_committed_tags_against_search_and_exact_rules() {
 }
 
 #[test]
+fn oversized_tag_filter_search_is_rejected_before_the_annotation_changes() {
+    let (_root, store, id) = setup(1);
+    let request = serde_json::from_value(serde_json::json!({
+        "projectId": id,
+        "row_index": 0,
+        "tags": ["review"],
+        "tagFilter": {"search": "x".repeat(64 * 1024 + 1)}
+    }))
+    .unwrap();
+    let error = trivium_engine::ops::flags::update_annotation_checked(&store, request)
+        .expect_err("oversized tag-filter search must be rejected");
+    assert!(error.to_string().contains("64 KiB"), "{error}");
+    assert_eq!(load_flag(&database_path(&store, id), 0).unwrap(), None);
+}
+
+#[test]
 fn mixed_tag_search_uses_only_a_current_match() {
     let (_root, store, id) = setup(1);
     let edit = |tags: &[&str], revision: Option<u64>| {

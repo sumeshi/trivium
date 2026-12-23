@@ -1,4 +1,5 @@
 use super::{GroupKind, PreparedNode, PreparedTag};
+use crate::error::AppError;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -115,25 +116,43 @@ struct Changes {
     leave: bool,
 }
 
+pub(crate) struct PreparedTagFilter {
+    predicate: TagPredicate,
+    matched_revision: Option<u64>,
+}
+
 impl TagFilter {
-    pub(crate) fn affected(self, before: &[String], after: &[String], revision: u64) -> bool {
+    /// Validate and prepare the persisted predicate before applying an edit.
+    pub(crate) fn prepare(self) -> Result<PreparedTagFilter, AppError> {
+        crate::search::validate_search_query(&self.search).map_err(AppError::Message)?;
         let search = if self.search.contains('@') {
-            let Ok(Some(node)) = crate::condition::parse_resolved_search_node(&self.search) else {
-                return true;
-            };
-            let Ok(node) = PreparedNode::prepare_search(&node) else {
-                return true;
-            };
+            let node = crate::condition::parse_resolved_search_node(&self.search)
+                .map_err(AppError::Message)?
+                .ok_or_else(|| {
+                    AppError::Message(
+                        "Invalid search query: enter at least one search term.".into(),
+                    )
+                })?;
+            let node = PreparedNode::prepare_search(&node)
+                .map_err(|error| AppError::Message(error.to_string()))?;
             Some(TagPredicate::project(&node))
         } else {
             None
         };
         let children = search.into_iter().chain(self.condition).collect();
-        TagPredicate::Group {
-            kind: GroupKind::And,
-            children,
-        }
-        .affected(before, after, || {
+        Ok(PreparedTagFilter {
+            predicate: TagPredicate::Group {
+                kind: GroupKind::And,
+                children,
+            },
+            matched_revision: self.matched_revision,
+        })
+    }
+}
+
+impl PreparedTagFilter {
+    pub(crate) fn affected(&self, before: &[String], after: &[String], revision: u64) -> bool {
+        self.predicate.affected(before, after, || {
             (self.matched_revision == Some(revision)).then_some(true)
         })
     }

@@ -142,6 +142,7 @@ pub(in crate::ops) fn analysis_page_ids<I: Iterator<Item = usize>>(
     let Some(key) = key.filter(|_| total < result_cache::MAX_RESULT_BYTES / size_of::<usize>())
     else {
         let ids: Vec<_> = selected.skip(range.start).take(range.len()).collect();
+        job.check_cancelled()?;
         if ids.len() != range.len() {
             return Err(mismatch());
         }
