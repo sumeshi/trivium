@@ -17,7 +17,7 @@ mod reader;
 pub(crate) use annotations::{check_annotation_headers, flag_entry};
 pub(crate) use open::ColumnOptions;
 pub(crate) use reader::{
-    complete_prefix, strict_min_fields, validate_recovery_record, validate_width,
+    complete_prefix, strict_min_fields, unreadable_tail, validate_recovery_record, validate_width,
     PhysicalPositions, QuoteCheckedReader,
 };
 
@@ -30,7 +30,7 @@ pub const DEFAULT_BATCH_ROWS: usize = 50_000;
 /// oversized record still forms its own batch because it cannot be split.
 pub const DEFAULT_BATCH_BYTES: usize = 8 * 1024 * 1024;
 /// Source columns, excluding up to 16 recognized leading Trivium annotation blocks.
-pub const MAX_CSV_COLUMNS: usize = 4_096;
+pub const MAX_CSV_COLUMNS: usize = crate::import::MAX_DATA_COLUMNS;
 /// Read buffer for the CSV reader.
 pub const DEFAULT_READ_BUFFER_BYTES: usize = 64 * 1024;
 pub(crate) const NO_READABLE_COLUMNS: &str = "The CSV data has no readable columns.";

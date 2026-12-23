@@ -128,6 +128,11 @@ impl<R: Read> QuoteCheckedReader<R> {
         self
     }
 
+    pub(crate) fn with_record_limit(mut self, limit: usize) -> Self {
+        self.limit = limit;
+        self
+    }
+
     #[cfg(test)]
     fn with_limit(inner: R, separator: u8, job: Option<JobId>, limit: usize) -> Self {
         Self::with_positions_limit(inner, separator, job, limit, PhysicalPositions::default())

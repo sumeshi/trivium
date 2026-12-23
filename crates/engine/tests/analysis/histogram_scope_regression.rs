@@ -214,6 +214,74 @@ fn empty_and_missing_only_selections_keep_the_source_kind() {
 }
 
 #[test]
+fn stats_keep_the_source_kind_for_empty_and_all_blank_partial_selections() {
+    use trivium_engine::storage::save_setting_bytes;
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("blank-selection.jsonl");
+    fs::write(
+        &path,
+        [
+            json!({"time":"2026-11-14T00:00:00Z","n":1,"status":"keep"}),
+            json!({"time":"2026-11-14T00:00:01Z","n":2,"status":"keep"}),
+            json!({"time":"","n":"","status":"blank"}),
+            json!({"time":null,"n":null,"status":"blank"}),
+        ]
+        .iter()
+        .map(|record| format!("{record}\n"))
+        .collect::<String>(),
+    )
+    .unwrap();
+    let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
+    let id = common::import(&store, &path);
+    let columns = common::column_ids(&store, id);
+    let status = common::id(&columns, "/status");
+    let check = |profile_cleared: bool| {
+        for (search, expected_rows) in [("no-match", 0), ("blank", 2)] {
+            let mut params = json!({"projectId":id,"search":search,"searchColumns":[status]});
+            let query = ops::rows::query_project_rows(
+                &store,
+                serde_json::from_value(params.clone()).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(query.total_filtered_rows, expected_rows, "{search}");
+            for (name, kind) in [("/time", "datetime"), ("/n", "int")] {
+                params["column"] = json!(common::id(&columns, name));
+                let stats = ops::stats::column_stats(
+                    &store,
+                    serde_json::from_value(params.clone()).unwrap(),
+                )
+                .unwrap();
+                assert_eq!(
+                    stats.kind, kind,
+                    "{name} {search} cleared={profile_cleared}"
+                );
+                let histogram = ops::histogram::histogram(
+                    &store,
+                    serde_json::from_value(params.clone()).unwrap(),
+                )
+                .unwrap();
+                assert_eq!(
+                    histogram.kind, kind,
+                    "{name} {search} cleared={profile_cleared}"
+                );
+                if name == "/time" {
+                    let time = ops::time::time_analysis(
+                        &store,
+                        serde_json::from_value(params.clone()).unwrap(),
+                    )
+                    .unwrap();
+                    assert!(time.sessions.is_empty() && time.bursts.is_empty());
+                }
+            }
+        }
+    };
+    check(false);
+    save_setting_bytes(&store.project_dir(&id), "column_profile", b"{}").unwrap();
+    check(true);
+}
+
+#[test]
 fn stats_histogram_and_time_analysis_infer_types_from_the_same_filtered_rows() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("mixed.jsonl");

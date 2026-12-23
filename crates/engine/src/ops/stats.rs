@@ -71,7 +71,13 @@ fn column_stats_with_limits(
             |row| Ok(json_kind::Row::read(&source.meta, &batch.frame, row)?.get(field)),
         )?;
     }
-    let mut result = stats.finish(payload.rare_max, job)?;
+    let source_kind = if source.ids.len() != source.meta.total_records && stats.needs_source_kind()
+    {
+        Some(source.source_column_kind(&field.id, job)?)
+    } else {
+        None
+    };
+    let mut result = stats.finish_with_source_kind(payload.rare_max, job, source_kind)?;
     if source
         .meta
         .datetime_formats

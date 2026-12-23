@@ -239,15 +239,23 @@ impl AnalysisSource {
         {
             return Ok(inferred.finish());
         }
-        let name = column.series.name().as_str();
-        if let Ok(Some(kind)) = cached_column_kind(&self.path, name) {
+        self.source_column_kind(column.series.name().as_str(), job)
+    }
+
+    /// Whole-column kind used when a partial selection has no nonblank values.
+    /// Reuse the cached profile, or scan only this column if it is stale.
+    pub(super) fn source_column_kind(
+        &self,
+        column: &str,
+        job: &JobContext,
+    ) -> Result<ColumnKind, AppError> {
+        if let Ok(Some(kind)) = cached_column_kind(&self.path, column) {
             job.check_cancelled()?;
             return Ok(kind);
         }
-        // A stale/missing cache still keeps the old whole-column inference for
-        // an empty result. Scan only this column without retaining its batches.
-        let field = self.meta.require_column(name)?;
-        let projection = [name.to_owned()];
+        let mut inferred = KindFlags::default();
+        let field = self.meta.require_column(column)?;
+        let projection = [column.to_owned()];
         let mut reader = ProjectBatchReader::open(&self.path, &projection)?;
         while let Some(batch) = reader.next_with_job(job) {
             let batch = batch?;

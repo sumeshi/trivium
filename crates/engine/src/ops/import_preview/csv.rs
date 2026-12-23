@@ -5,8 +5,8 @@ use crate::{
     import::{
         csv::{
             check_annotation_headers, complete_prefix, flag_entry, strict_min_fields,
-            validate_recovery_record, validate_width, PhysicalPositions, QuoteCheckedReader,
-            MAX_CSV_COLUMNS,
+            unreadable_tail, validate_recovery_record, validate_width, PhysicalPositions,
+            QuoteCheckedReader, MAX_CSV_COLUMNS,
         },
         options::ImportOptions,
     },
@@ -17,6 +17,7 @@ fn reader(
     source: &[u8],
     separator: u8,
     flexible: bool,
+    record_limit: Option<usize>,
 ) -> (csv::Reader<impl std::io::Read>, PhysicalPositions) {
     // csv-core consumes one UTF-8 BOM. Supply a marker so a literal leading
     // U+FEFF in already-decoded source text remains evidence.
@@ -24,12 +25,15 @@ fn reader(
     bytes.extend_from_slice(b"\xef\xbb\xbf");
     bytes.extend_from_slice(source);
     let positions = PhysicalPositions::default();
-    let checked = QuoteCheckedReader::new(
+    let mut checked = QuoteCheckedReader::new(
         std::io::Cursor::new(bytes),
         separator,
         None,
         positions.clone(),
     );
+    if let Some(limit) = record_limit {
+        checked = checked.with_record_limit(limit);
+    }
     let reader = csv::ReaderBuilder::new()
         .has_headers(false)
         .flexible(flexible)
@@ -38,9 +42,14 @@ fn reader(
     (reader, positions)
 }
 
-fn candidate(source: &[u8], complete: bool, separator: u8) -> Option<usize> {
+fn candidate(
+    source: &[u8],
+    complete: bool,
+    separator: u8,
+    record_limit: Option<usize>,
+) -> Option<usize> {
     let prefix = complete_prefix(source, complete, separator);
-    let (mut reader, positions) = reader(prefix, separator, true);
+    let (mut reader, positions) = reader(prefix, separator, true, record_limit);
     let mut row = csv::StringRecord::new();
     let mut count = 0;
     let mut width = 0;
@@ -66,6 +75,29 @@ pub(super) fn preview(
     result: &mut ImportPreview,
     job: &JobContext,
 ) -> Result<(), AppError> {
+    preview_with_record_limit(
+        source,
+        complete,
+        delimiter,
+        options,
+        restore_annotations,
+        result,
+        job,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn preview_with_record_limit(
+    source: &[u8],
+    complete: bool,
+    delimiter: Option<&str>,
+    options: &ImportOptions,
+    restore_annotations: bool,
+    result: &mut ImportPreview,
+    job: &JobContext,
+    record_limit: Option<usize>,
+) -> Result<(), AppError> {
     let has_headers = options.has_headers;
     if restore_annotations && !has_headers {
         return Err(AppError::Message(
@@ -73,13 +105,13 @@ pub(super) fn preview(
         ));
     }
     let separator = crate::import::csv::build_delimiter(delimiter)?.unwrap_or(b',');
-    if !result.columns_only && candidate(source, complete, separator).is_none() {
+    if !result.columns_only && candidate(source, complete, separator, record_limit).is_none() {
         let candidates = b",\t;|"
             .iter()
             .copied()
             .filter(|candidate| *candidate != separator)
             .filter_map(|separator| {
-                candidate(source, complete, separator).map(|width| (separator, width))
+                candidate(source, complete, separator, record_limit).map(|width| (separator, width))
             })
             .collect::<Vec<_>>();
         if candidates.len() == 1 {
@@ -93,7 +125,12 @@ pub(super) fn preview(
     } else {
         complete_prefix(source, false, separator)
     };
-    let (mut reader, positions) = reader(prefix, separator, options.recover || restore_annotations);
+    let (mut reader, positions) = reader(
+        prefix,
+        separator,
+        options.recover || restore_annotations,
+        record_limit,
+    );
     let mut headers = Vec::new();
     let mut expected = 0;
     let mut annotation_width = 0;
@@ -150,11 +187,18 @@ pub(super) fn preview(
         job.check_cancelled()?;
         let raw = match record {
             Ok(raw) => raw,
-            Err(error) if matches!(error.kind(), csv::ErrorKind::Io(error) if error.kind() == std::io::ErrorKind::InvalidData) =>
-            {
-                return Err(positions.parse_error("CSV data", &error));
-            }
             Err(error) => {
+                // Recovery import keeps the readable prefix when an oversized
+                // record or unfinished quote makes only the tail unreadable.
+                if options.recover && unreadable_tail(&error).is_some() {
+                    result.warning(positions.error(&error));
+                    result.truncated = true;
+                    break;
+                }
+                if matches!(error.kind(), csv::ErrorKind::Io(error) if error.kind() == std::io::ErrorKind::InvalidData)
+                {
+                    return Err(positions.parse_error("CSV data", &error));
+                }
                 result.warning(positions.error(&error));
                 result.truncated = true;
                 break;
@@ -271,4 +315,104 @@ pub(super) fn preview(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::annotation_columns::MAX_LEADING_ANNOTATION_COLUMNS;
+    use std::collections::BTreeMap;
+
+    fn empty_preview() -> ImportPreview {
+        ImportPreview {
+            columns_only: false,
+            column_schema: String::new(),
+            column_sources: Vec::new(),
+            csv_header_width: None,
+            column_labels: BTreeMap::new(),
+            columns: Vec::new(),
+            rows: Vec::new(),
+            missing_columns: BTreeMap::new(),
+            encoding: "utf-8".into(),
+            bom: false,
+            truncated: false,
+            suggested_delimiter: None,
+            warnings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn recovery_preview_keeps_the_prefix_for_a_record_too_large_tail() {
+        let source =
+            b"name,value\nfirst,ok\nsecond,0123456789abcdefghijklmnopqrstuvwxyz\nlast,ok\n";
+        let mut recovered = empty_preview();
+        preview_with_record_limit(
+            source,
+            true,
+            None,
+            &ImportOptions {
+                recover: true,
+                ..Default::default()
+            },
+            false,
+            &mut recovered,
+            &JobContext::none(),
+            Some(32),
+        )
+        .unwrap();
+        assert_eq!(
+            recovered.rows,
+            [vec![Some("first".into()), Some("ok".into())]]
+        );
+        assert!(recovered.truncated);
+        assert!(
+            recovered
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("32 byte") && warning.contains("line 3")),
+            "{:?}",
+            recovered.warnings
+        );
+
+        let mut strict = empty_preview();
+        let error = preview_with_record_limit(
+            source,
+            true,
+            None,
+            &ImportOptions::default(),
+            false,
+            &mut strict,
+            &JobContext::none(),
+            Some(32),
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("32 byte") && error.to_string().contains("line 3"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn recovery_preview_keeps_an_oversized_column_count_fatal() {
+        let source = format!(
+            "id\n{}x\n",
+            "x,".repeat(MAX_CSV_COLUMNS + MAX_LEADING_ANNOTATION_COLUMNS + 1)
+        );
+        let mut result = empty_preview();
+        let error = preview_with_record_limit(
+            source.as_bytes(),
+            true,
+            None,
+            &ImportOptions {
+                recover: true,
+                ..Default::default()
+            },
+            false,
+            &mut result,
+            &JobContext::none(),
+            None,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("exceeds the limit"), "{error}");
+    }
 }

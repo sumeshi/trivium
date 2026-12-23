@@ -21,7 +21,7 @@ use crate::{
 mod positions;
 mod quotes;
 pub(crate) use positions::PhysicalPositions;
-pub(super) use quotes::unreadable_tail;
+pub(crate) use quotes::unreadable_tail;
 pub(crate) use quotes::{complete_prefix, QuoteCheckedReader};
 
 pub(super) struct Prepared {

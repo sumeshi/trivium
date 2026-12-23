@@ -178,6 +178,101 @@ fn view_state_round_trips_all_fields() {
 }
 
 #[test]
+fn saved_views_reject_format_definitions_that_cannot_be_applied() {
+    let (_root, store, id, _) = setup();
+    let format = |pattern: &str| {
+        json!({
+            "schemaVersion": 1,
+            "id": "test-format",
+            "name": "Test",
+            "pattern": pattern
+        })
+    };
+    let invalid = [
+        format(""),
+        format("(?<=x)y"),
+        json!({
+            "schemaVersion": 1, "id": "test-format", "name": "Test",
+            "pattern": "a", "valueGroup": "missing"
+        }),
+        format(&"a".repeat(32 * 1024 + 1)),
+        {
+            let mut definition = format("a");
+            definition["examples"] = json!((0..129)
+                .map(|_| json!({"text": "a", "values": ["a"]}))
+                .collect::<Vec<_>>());
+            definition
+        },
+        {
+            let mut definition = format("a");
+            definition["examples"] = json!([{"text": "a".repeat(32 * 1024 + 1), "values": ["a"]}]);
+            definition
+        },
+        {
+            let mut definition = format("a");
+            definition["examples"] = json!([{"text": "a", "values": vec!["a"; 129]}]);
+            definition
+        },
+        {
+            let mut definition = format("a");
+            definition["examples"] = json!([{"text": "a", "values": ["b"]}]);
+            definition
+        },
+    ];
+    let condition = |format: serde_json::Value| {
+        json!({
+            "type": "group",
+            "id": "root",
+            "kind": "and",
+            "collapsed": false,
+            "children": [{
+                "type": "format",
+                "id": "leaf",
+                "columns": ["c000001"],
+                "format": format,
+                "negated": false
+            }]
+        })
+    };
+    for definition in invalid {
+        let state = ViewState {
+            condition: Some(condition(definition.clone())),
+            ..Default::default()
+        };
+        assert!(
+            save_view_state(
+                &store,
+                SaveViewStatePayload {
+                    project_id: id,
+                    state,
+                    expected_revision: None,
+                },
+            )
+            .is_err(),
+            "invalid saved format was accepted: {}",
+            definition["id"]
+        );
+    }
+    assert!(load(&store, id).is_none());
+    let mut definition = format("a");
+    definition["examples"] = json!([{"text": "a", "values": ["a"]}]);
+    let valid = ViewState {
+        condition: Some(condition(definition)),
+        ..Default::default()
+    };
+    save_view_state(
+        &store,
+        SaveViewStatePayload {
+            project_id: id,
+            state: valid,
+            expected_revision: None,
+        },
+    )
+    .unwrap();
+    assert!(load(&store, id).is_some());
+}
+
+#[test]
 fn minimal_view_payload_saves_without_a_flag_filter_or_rules() {
     let (_root, store, id, _) = setup();
     let payload = serde_json::from_value(json!({

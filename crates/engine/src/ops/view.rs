@@ -133,7 +133,7 @@ fn valid_display_format(value: &str) -> bool {
 }
 
 fn valid_format(value: &Value) -> bool {
-    use crate::formats::FormatDefinition;
+    use crate::formats::{CompiledFormat, FormatDefinition};
     value.is_object()
         && value.get("examples").is_none_or(|v| {
             v.as_array()
@@ -142,9 +142,8 @@ fn valid_format(value: &Value) -> bool {
         && ["valueGroup", "validation"]
             .iter()
             .all(|key| value.get(key).is_none_or(|v| !v.is_null()))
-        && FormatDefinition::deserialize(value).is_ok_and(|f| {
-            f.schema_version == 1 && !f.id.trim().is_empty() && !f.name.trim().is_empty()
-        })
+        && FormatDefinition::deserialize(value)
+            .is_ok_and(|definition| CompiledFormat::new(&definition).is_ok())
 }
 
 fn normalize_map<T>(

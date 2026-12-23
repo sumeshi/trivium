@@ -92,6 +92,10 @@ pub(super) fn open_source_rows(
     description: String,
     job: &JobContext,
 ) -> Result<ProjectSummary, AppError> {
+    let result_columns = source.columns.len().checked_add(1).ok_or_else(|| {
+        AppError::InvalidImportSource("A generated result has too many columns.".into())
+    })?;
+    crate::import::check_generated_columns(result_columns)?;
     let mut remapped = HashMap::new();
     let input = store.row_origins(&source.id);
     let mut origins = Vec::new();
@@ -150,7 +154,6 @@ pub(super) fn open_source_rows(
             job,
             derived_csv::CsvOptions {
                 fields: &source_columns,
-                max_columns: source.columns.len() + 1,
                 allow_short_rows: true,
                 ..Default::default()
             },

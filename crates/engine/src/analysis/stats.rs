@@ -185,12 +185,30 @@ impl StatsAccumulator {
         job.check_cancelled()
     }
 
+    /// The selected values alone did not establish a kind. A partial selection
+    /// can then use the source column's whole-column kind.
+    pub(crate) fn needs_source_kind(&self) -> bool {
+        self.hinted.is_none() && self.flags.nonblank_kind() == ColumnKind::Null
+    }
+
     pub fn finish(self, rare_max: u64, job: &JobContext) -> Result<ColumnStats, AppError> {
+        self.finish_with_source_kind(rare_max, job, None)
+    }
+
+    pub(crate) fn finish_with_source_kind(
+        self,
+        rare_max: u64,
+        job: &JobContext,
+        source_kind: Option<ColumnKind>,
+    ) -> Result<ColumnStats, AppError> {
         if let Some(error) = &self.failure {
             return Err(AppError::Message(error.clone()));
         }
         self.check_budget(self.key_bytes, table_bytes(&self.counts))?;
-        let kind = self.hinted.unwrap_or_else(|| self.flags.finish());
+        let kind = self
+            .hinted
+            .or(source_kind)
+            .unwrap_or_else(|| self.flags.finish());
         let unique = self.counts.len() as u64;
         let mut top = Vec::with_capacity(TOP_VALUES);
         let mut rare = Vec::with_capacity(RARE_VALUES);
