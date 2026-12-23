@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     fs::{self, File},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -62,6 +62,41 @@ impl RowOrigins {
     }
 }
 
+fn not_ordinary_directory(path: &Path) -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::InvalidInput,
+        format!("Managed path is not an ordinary directory: {path:?}"),
+    )
+}
+
+/// Ensure a managed path is an ordinary directory, creating it when missing.
+/// Symlinks and non-directories are rejected instead of followed.
+pub fn ensure_ordinary_directory(path: &Path) -> std::io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_dir() => Ok(()),
+        Ok(_) => Err(not_ordinary_directory(path)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if let Some(parent) = path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    fs::create_dir_all(parent)?;
+                }
+            }
+            match fs::create_dir(path) {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    match fs::symlink_metadata(path) {
+                        Ok(metadata) if metadata.file_type().is_dir() => Ok(()),
+                        Ok(_) => Err(not_ordinary_directory(path)),
+                        Err(error) => Err(error),
+                    }
+                }
+                Err(error) => Err(error),
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// A workspace contains portable project directories. The SQLite metadata in
 /// each directory is authoritative; there is no second mutable registry or
 /// process-wide collection of open annotation DBs.
@@ -88,7 +123,7 @@ impl ProjectsStore {
     }
 
     pub fn new(root_dir: PathBuf) -> Result<Self> {
-        fs::create_dir_all(root_dir.join("projects"))?;
+        ensure_ordinary_directory(&root_dir.join("projects"))?;
         let store = Self {
             root_dir,
             preferences_root: None,

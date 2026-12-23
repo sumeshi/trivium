@@ -67,7 +67,13 @@ fn write(directory: &Path, key: Preference, text: &str) -> Result<(), AppError> 
         ));
     }
     if !ordinary_path_exists(directory, true)? {
-        fs::create_dir_all(directory).map_err(|error| AppError::Other(error.into()))?;
+        trivium_engine::store::ensure_ordinary_directory(directory).map_err(|error| {
+            if error.kind() == io::ErrorKind::InvalidInput {
+                AppError::Message("Unexpected file type in application preferences.".into())
+            } else {
+                AppError::Other(error.into())
+            }
+        })?;
     }
     let path = directory.join(key.filename());
     ordinary_path_exists(&path, false)?;
