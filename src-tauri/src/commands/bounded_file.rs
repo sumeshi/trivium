@@ -6,7 +6,10 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use tauri::Manager;
 use tauri_plugin_fs::FsExt;
-use trivium_engine::source_file::open_regular;
+use trivium_engine::{
+    limits::{MAX_FORMAT_BYTES, MAX_THEME_BYTES},
+    source_file::open_regular,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -18,8 +21,8 @@ pub enum ImportTextKind {
 impl ImportTextKind {
     fn limit(self) -> usize {
         match self {
-            Self::Theme => 65_536,
-            Self::Pattern => 1_048_576,
+            Self::Theme => MAX_THEME_BYTES,
+            Self::Pattern => MAX_FORMAT_BYTES,
         }
     }
 }
@@ -146,9 +149,29 @@ mod tests {
 
     #[test]
     fn json_limits_are_fixed_and_unknown_kinds_are_rejected() {
-        assert_eq!(ImportTextKind::Theme.limit(), 65_536);
-        assert_eq!(ImportTextKind::Pattern.limit(), 1_048_576);
+        assert_eq!(ImportTextKind::Theme.limit(), 64 * 1024);
+        assert_eq!(ImportTextKind::Pattern.limit(), 256 * 1024);
+        assert_eq!(ImportTextKind::Theme.limit(), MAX_THEME_BYTES);
+        assert_eq!(ImportTextKind::Pattern.limit(), MAX_FORMAT_BYTES);
         assert!(serde_json::from_str::<ImportTextKind>("\"other\"").is_err());
+    }
+
+    #[test]
+    fn pattern_import_accepts_the_exact_engine_limit_and_rejects_one_more_byte() {
+        let directory = Directory::new();
+        let path = directory.0.join("pattern.json");
+        let mut definition =
+            br#"{"schemaVersion":1,"id":"boundary","name":"Boundary","pattern":"alpha"}"#.to_vec();
+        definition.resize(MAX_FORMAT_BYTES, b' ');
+        fs::write(&path, &definition).unwrap();
+        assert_eq!(
+            read_text(&path, ImportTextKind::Pattern).unwrap().len(),
+            MAX_FORMAT_BYTES
+        );
+        definition.push(b' ');
+        fs::write(&path, &definition).unwrap();
+        let error = read_text(&path, ImportTextKind::Pattern).unwrap_err();
+        assert!(error.contains("256 KiB"), "{error}");
     }
 
     #[test]

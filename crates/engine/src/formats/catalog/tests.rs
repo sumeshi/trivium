@@ -359,12 +359,37 @@ fn malformed_and_oversized_custom_files_are_reported_without_modifying_them() {
         .to_string()
         .contains("Invalid custom format JSON"));
     assert_eq!(fs::read(&path).unwrap(), b"{");
-    fs::write(&path, vec![b' '; MAX_FORMAT_BYTES as usize + 1]).unwrap();
+    fs::write(&path, vec![b' '; MAX_FORMAT_BYTES + 1]).unwrap();
     assert!(list_formats(&directory.0)
         .unwrap_err()
         .to_string()
         .contains("256 KiB"));
-    assert_eq!(fs::metadata(&path).unwrap().len(), MAX_FORMAT_BYTES + 1);
+    assert_eq!(
+        fs::metadata(&path).unwrap().len(),
+        (MAX_FORMAT_BYTES + 1) as u64
+    );
+}
+
+#[test]
+fn custom_definition_size_limit_accepts_the_exact_boundary_and_rejects_larger_files() {
+    let directory = Directory::new();
+    fs::create_dir_all(&directory.0).unwrap();
+    let path = directory.0.join("boundary-limit.json");
+    let mut bytes = serde_json::to_vec(&custom("boundary-limit")).unwrap();
+    bytes.resize(MAX_FORMAT_BYTES, b' ');
+    fs::write(&path, &bytes).unwrap();
+    let entries = list_formats(&directory.0).unwrap();
+    assert!(entries
+        .iter()
+        .any(|entry| entry.definition.id == "boundary-limit"));
+    bytes.push(b' ');
+    fs::write(&path, &bytes).unwrap();
+    let error = list_formats(&directory.0).unwrap_err();
+    assert!(error.to_string().contains("256 KiB"), "{error}");
+    assert_eq!(
+        fs::metadata(&path).unwrap().len(),
+        (MAX_FORMAT_BYTES + 1) as u64
+    );
 }
 
 #[cfg(unix)]

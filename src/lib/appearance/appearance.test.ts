@@ -5,6 +5,7 @@ import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
 import { EDITABLE_THEME_COLORS, exportTheme, getUserTheme, parseSavedTheme, parseUserTheme,
   registerUserTheme, THEME_OPTIONS, themeBase, themeTokens } from "./themeModel.ts";
 import type { UserTheme } from "./themeModel.ts";
+import { MAX_THEME_BYTES, MAX_USER_THEMES } from "../generated/engine.ts";
 import { initTheme, importThemeFile, setTheme, theme } from "./theme.ts";
 import { clearWallpaper, importWallpaper, initWallpaper, setWallpaperSettings, wallpaper, wallpaperWarning } from "./appearance.ts";
 import { DEFAULT_WALLPAPER, parseWallpaperImage, parseWallpaperSettings, wallpaperVisible } from "./appearanceModel.ts";
@@ -38,15 +39,34 @@ test("theme templates round-trip all offered bases without exposing semantic or 
 test("theme validation rejects other profile kinds, CSS expressions, transparency and unsafe IDs", () => {
   for (const bad of [
     {}, { ...custom(), type: "trivium-view" }, { ...custom(), version: 2 }, { ...custom(), base: "user:any" },
-    { ...custom(), id: "../other" }, { ...custom(), id: "__proto__" }, { ...custom(), id: "CON" },
-    { ...custom(), id: "con" }, { ...custom(), id: "lpt1" }, { ...custom(), id: "MixedCase" }, { ...custom(), name: "" },
+    { ...custom(), id: "../other" }, { ...custom(), id: "__proto__" }, { ...custom(), id: "constructor" },
+    { ...custom(), id: "prototype" }, { ...custom(), id: "_hidden" }, { ...custom(), id: "CON" },
+    { ...custom(), id: "con" }, { ...custom(), id: "com1" },
+    { ...custom(), id: "lpt1" }, { ...custom(), id: "MixedCase" },
+    { ...custom(), id: "a".repeat(65) }, { ...custom(), name: "" },
     { ...custom(), wallpaper: "file:///source/image.jpg" }, { ...custom(), colors: { positive: "#fff" } },
     { ...custom(), colors: { "font-ui": "Arial" } }, { ...custom(), colors: { surface: "transparent" } },
     { ...custom(), colors: { surface: "#ffffff00" } }, { ...custom(), colors: { accent: "url(https://example.invalid)" } },
     { ...custom(), colors: { accent: "var(--fg)" } }, { ...custom(), colors: { accent: "red;display:none" } },
   ]) assert.throws(() => parseUserTheme(bad));
-  assert.throws(() => parseUserTheme(" ".repeat(65_537)), /64 KiB/);
+  assert.equal(parseUserTheme({ ...custom(), id: "0-theme" }).id, "0-theme");
+  assert.equal(parseUserTheme({ ...custom(), id: "a".repeat(64) }).id, "a".repeat(64));
+  assert.throws(() => parseUserTheme(" ".repeat(MAX_THEME_BYTES + 1)), /64 KiB/);
   assert.equal(parseUserTheme({ ...custom(), colors: { surface: "#ABC" } }).colors.surface, "#abc");
+});
+
+test("theme JSON size limit counts UTF-8 bytes rather than UTF-16 code units", () => {
+  const name = "紫".repeat(20);
+  const base = JSON.stringify({ ...custom("boundary-theme"), name });
+  const remaining = MAX_THEME_BYTES - new TextEncoder().encode(base).length;
+  const exact = base + " ".repeat(remaining);
+  assert.equal(new TextEncoder().encode(exact).length, MAX_THEME_BYTES);
+  assert.ok(exact.length < MAX_THEME_BYTES, "UTF-16 length is below the byte limit");
+  assert.equal(parseUserTheme(exact).name, name);
+  assert.throws(() => parseUserTheme(`${exact} `), /64 KiB/);
+  const multibyteOver = "紫".repeat(Math.ceil((MAX_THEME_BYTES + 1) / 3));
+  assert.ok(multibyteOver.length <= MAX_THEME_BYTES);
+  assert.throws(() => parseUserTheme(multibyteOver), /64 KiB/);
 });
 
 test("wallpaper defaults do not change paint, and invalid assets/preferences cannot enable it", () => {
@@ -501,13 +521,13 @@ test("late catalog startup reads cannot replace a newly imported definition with
 
 test("a full theme catalog rejects a new ID without changing the palette but permits confirmed replacement", async () => {
   await environment(async f => {
-    for (let index = 0; index < 128; index += 1) {
+    for (let index = 0; index < MAX_USER_THEMES; index += 1) {
       f.files.set(`/managed/themes/catalog-slot-${index}.json`, JSON.stringify(custom(`catalog-slot-${index}`)));
     }
     await setTheme("dark");
     const overflow = custom("catalog-overflow");
     f.files.set("/source/overflow.json", JSON.stringify(overflow));
-    await assert.rejects(importThemeFile("/source/overflow.json"), /already contains 128/);
+    await assert.rejects(importThemeFile("/source/overflow.json"), new RegExp(`already contains ${MAX_USER_THEMES}`));
     assert.equal(get(theme), "dark");
     assert.equal(getUserTheme("user:catalog-overflow"), null);
     assert.equal(f.files.has("/managed/themes/catalog-overflow.json"), false);
@@ -523,7 +543,7 @@ test("a full theme catalog rejects a new ID without changing the palette but per
     assert.equal(f.writes.length, writesBefore, "cancelling replacement must not write the managed file");
     assert.equal(await importThemeFile("/source/replacement.json", () => true), "user:catalog-slot-0");
     assert.equal(getUserTheme("user:catalog-slot-0")?.colors.accent, "#665544");
-    assert.equal([...f.files.keys()].filter(path => path.startsWith("/managed/themes/")).length, 128);
+    assert.equal([...f.files.keys()].filter(path => path.startsWith("/managed/themes/")).length, MAX_USER_THEMES);
   });
 });
 
@@ -553,7 +573,7 @@ test("an on-disk duplicate waits for the native replacement decision before writ
 
 test("concurrent unique theme imports cannot both take the last remaining catalog slot", async () => {
   await environment(async f => {
-    for (let index = 0; index < 127; index += 1) {
+    for (let index = 0; index < MAX_USER_THEMES - 1; index += 1) {
       f.files.set(`/managed/themes/concurrent-slot-${index}.json`, JSON.stringify(custom(`concurrent-slot-${index}`)));
     }
     f.files.set("/source/last-a.json", JSON.stringify(custom("last-slot-a")));
@@ -561,14 +581,14 @@ test("concurrent unique theme imports cannot both take the last remaining catalo
     const gate = deferred();
     f.holdWrite(gate.promise);
     const first = importThemeFile("/source/last-a.json");
-    const rejected = assert.rejects(importThemeFile("/source/last-b.json"), /already contains 128/);
+    const rejected = assert.rejects(importThemeFile("/source/last-b.json"), new RegExp(`already contains ${MAX_USER_THEMES}`));
     await turn();
     assert.deepEqual(f.writes.map(write => write.path), ["/managed/themes/last-slot-a.json"]);
     gate.resolve(); await Promise.all([first, rejected]);
     assert.equal(get(theme), "user:last-slot-a");
     assert.equal(f.files.has("/managed/themes/last-slot-b.json"), false);
     assert.equal(getUserTheme("user:last-slot-b"), null);
-    assert.equal([...f.files.keys()].filter(path => path.startsWith("/managed/themes/")).length, 128);
+    assert.equal([...f.files.keys()].filter(path => path.startsWith("/managed/themes/")).length, MAX_USER_THEMES);
     await flushAllSaves();
   });
 });
