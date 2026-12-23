@@ -116,7 +116,7 @@ pub fn open_logs_csv(
     let logs = payload.logs;
     let mut counts = Vec::new();
     let workspace = GeneratedWorkspace::new(store)?;
-    let mut events = ExternalSorter::new(&workspace.0.join("events"))?;
+    let mut events = ExternalSorter::new(&workspace.path.join("events"))?;
     let mut event_count = 0;
     let mut names = HashMap::new();
     let mut remaining = derived_csv::RESULT_BYTES;

@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    fs::{self, File},
+    fs::File,
     io::{BufWriter, Write},
     path::PathBuf,
 };
@@ -15,7 +15,7 @@ use crate::{
     jobs::JobContext,
     models::{ColumnMeta, ColumnOrigin, FlagEntry, JsonParent, ProjectMeta, ProjectSummary},
     storage::{save_flags, update_project_meta},
-    store::ProjectsStore,
+    store::{ProjectsStore, StagingLease},
 };
 
 use super::projects::{
@@ -39,23 +39,33 @@ pub(super) fn check_datetime_formats(
 }
 
 /// The importer retains its own copy of the generated input inside the case.
-pub(super) struct GeneratedWorkspace(pub(super) PathBuf);
+pub(super) struct GeneratedWorkspace {
+    pub(super) path: PathBuf,
+    lease: StagingLease,
+}
 
 impl GeneratedWorkspace {
     pub(super) fn new(store: &ProjectsStore) -> Result<Self, AppError> {
         crate::store::ensure_ordinary_directory(&store.staging_root())
             .context("failed to create result workspace")?;
-        let path = store
-            .staging_root()
-            .join(format!("derived-result-{}", Uuid::new_v4()));
-        crate::storage::create_private_dir(&path).context("failed to create result workspace")?;
-        Ok(Self(path))
+        let name = format!("derived-result-{}", Uuid::new_v4());
+        let path = store.staging_root().join(&name);
+        let mut lease = store.acquire_staging_lease(&name)?;
+        if let Err(error) =
+            crate::storage::create_private_dir(&path).context("failed to create result workspace")
+        {
+            lease.release();
+            return Err(error.into());
+        }
+        Ok(Self { path, lease })
     }
 }
 
 impl Drop for GeneratedWorkspace {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        if crate::store::remove_workspace_directory(&self.path, "generated result workspace") {
+            self.lease.release();
+        }
     }
 }
 
@@ -181,7 +191,7 @@ fn open_generated<'a>(
 ) -> Result<ProjectSummary, AppError> {
     job.check_cancelled()?;
     let workspace = GeneratedWorkspace::new(store)?;
-    let path = workspace.0.join(filename);
+    let path = workspace.path.join(filename);
     let file = File::create(&path).context("failed to create result source")?;
     let mut file = BufWriter::new(file);
     let columns = write_limited(&mut file, limit, result_too_large, write)?;
@@ -214,18 +224,24 @@ impl Drop for PendingResult<'_> {
         if self.ready {
             return;
         }
-        if delete_project(
+        if let Err(error) = delete_project(
             self.store,
             ProjectRequest {
                 project_id: self.id,
             },
-        )
-        .is_err()
-        {
+        ) {
+            eprintln!(
+                "[workspace] failed to delete temporary result {} through the deletion workspace: {error}; removing directly",
+                self.id
+            );
             // This newly generated directory is exclusively ours. A failed
             // annotation write may also leave its metadata unreadable.
-            let _ = std::fs::remove_dir_all(self.store.project_dir(&self.id));
+            crate::store::remove_workspace_directory(
+                &self.store.project_dir(&self.id),
+                "temporary result workspace",
+            );
         }
+        super::projects::release_temporary_lease(self.store, &self.id);
     }
 }
 
@@ -366,6 +382,8 @@ pub(super) fn safe_name(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     #[test]
@@ -410,6 +428,44 @@ mod tests {
         let path = project.meta.source_path.unwrap();
         assert_eq!(fs::read(path).unwrap(), expected);
         assert_eq!(store.staging_root().read_dir().unwrap().count(), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn pending_result_drop_releases_the_temporary_lease_when_deletion_fails() {
+        let root = std::env::temp_dir().join(format!("trivium-pending-drop-{}", Uuid::new_v4()));
+        let store = ProjectsStore::new(root.clone()).unwrap();
+        let job = JobContext::none();
+        let result = open_csv(
+            &store,
+            "result.csv",
+            "Result fixture".into(),
+            &job,
+            CsvOptions::default(),
+            |csv| {
+                csv.write_record(["Value"]).context("write header")?;
+                csv.write_record(["one"]).context("write row")?;
+                Ok(None)
+            },
+        )
+        .unwrap();
+        let id = result.meta.id;
+        let lease_path = store.temporary_leases_dir().join(id.to_string());
+        assert!(lease_path.is_file());
+        assert!(store.temporary_leases.lock().contains_key(&id));
+
+        // Force delete_project to fail before the publication rename.
+        fs::write(store.trash_root(), b"blocked deletion workspace").unwrap();
+        drop(PendingResult {
+            store: &store,
+            id,
+            ready: false,
+        });
+
+        assert!(!store.project_dir(&id).exists());
+        assert!(!lease_path.exists());
+        assert!(!store.temporary_leases.lock().contains_key(&id));
+        drop(store);
         fs::remove_dir_all(root).unwrap();
     }
 }

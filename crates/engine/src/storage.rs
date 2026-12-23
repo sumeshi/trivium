@@ -27,7 +27,13 @@ pub(crate) use sqlite::annotation_state;
 pub use sqlite::{annotation_version, project_database_path, AnnotationVersion, PROJECT_DATABASE};
 pub use undo::{apply_bulk_patch, undo_bulk_patch};
 
-use std::{collections::HashMap, fs, path::Path};
+use std::{
+    collections::HashMap,
+    fs::{self, File, OpenOptions},
+    io::Write,
+    path::Path,
+    time::{Duration, SystemTime},
+};
 
 use anyhow::{Context, Result};
 use polars::prelude::DataFrame;
@@ -66,29 +72,151 @@ pub fn lock_catalog(directory: &Path) -> Result<fs::File> {
     Ok(file)
 }
 
+const STALE_TEMPORARY_AGE: Duration = Duration::from_secs(60 * 60);
+
+fn create_private_file(path: &Path) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
+fn temporary_path(path: &Path) -> std::path::PathBuf {
+    path.with_extension(format!(
+        "tmp.{}.{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ))
+}
+
+fn cleanup_stale_temporary_files(path: &Path) {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+        return;
+    };
+    let prefix = format!("{stem}.tmp.");
+    let entries = match fs::read_dir(parent) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => {
+            eprintln!("[storage] failed to inspect temporary files in {parent:?}: {error}");
+            return;
+        }
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                eprintln!(
+                    "[storage] failed to inspect a temporary file entry in {parent:?}: {error}"
+                );
+                continue;
+            }
+        };
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let Some(suffix) = name.strip_prefix(&prefix) else {
+            continue;
+        };
+        let Some((pid, id)) = suffix.split_once('.') else {
+            continue;
+        };
+        if pid.is_empty()
+            || !pid.bytes().all(|byte| byte.is_ascii_digit())
+            || id.contains('.')
+            || uuid::Uuid::parse_str(id).is_err()
+        {
+            continue;
+        }
+        let temporary = entry.path();
+        let metadata = match fs::symlink_metadata(&temporary) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                eprintln!(
+                    "[storage] failed to inspect stale temporary file {temporary:?}: {error}"
+                );
+                continue;
+            }
+        };
+        if !metadata.file_type().is_file() {
+            continue;
+        }
+        let stale = metadata
+            .modified()
+            .ok()
+            .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+            .is_some_and(|elapsed| elapsed >= STALE_TEMPORARY_AGE);
+        if !stale {
+            continue;
+        }
+        if let Err(error) = fs::remove_file(&temporary) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("[storage] failed to remove stale temporary file {temporary:?}: {error}");
+            }
+        }
+    }
+}
+
+fn sync_parent_directory(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let directory = File::open(parent)
+            .with_context(|| format!("failed to open parent directory {parent:?} for sync"))?;
+        directory
+            .sync_all()
+            .with_context(|| format!("failed to sync parent directory {parent:?}"))?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
 /// External files (for example user-selected IOC exports) still use atomic IO.
 /// Project settings use their SQLite transaction instead.
 pub fn write_file_atomic(path: &Path, data: &[u8]) -> Result<()> {
-    write_file_atomic_with(path, data, |temporary, bytes| fs::write(temporary, bytes))
+    write_file_atomic_with(path, data, |file, bytes| file.write_all(bytes))
 }
 
 fn write_file_atomic_with(
     path: &Path,
     data: &[u8],
-    write: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>,
+    write: impl FnOnce(&mut File, &[u8]) -> std::io::Result<()>,
 ) -> Result<()> {
-    let temp = path.with_extension(format!(
-        "tmp.{}.{}",
-        std::process::id(),
-        uuid::Uuid::new_v4()
-    ));
-    let result = write(&temp, data)
-        .with_context(|| format!("failed to write temporary file {temp:?}"))
-        .and_then(|_| {
-            fs::rename(&temp, path).with_context(|| format!("failed to replace {path:?}"))
-        });
+    cleanup_stale_temporary_files(path);
+    let temp = temporary_path(path);
+    let result = (|| -> Result<()> {
+        let mut file = create_private_file(&temp)
+            .with_context(|| format!("failed to create temporary file {temp:?}"))?;
+        write(&mut file, data)
+            .with_context(|| format!("failed to write temporary file {temp:?}"))?;
+        file.sync_all()
+            .with_context(|| format!("failed to sync temporary file {temp:?}"))?;
+        drop(file);
+        fs::rename(&temp, path).with_context(|| format!("failed to replace {path:?}"))?;
+        sync_parent_directory(path)
+    })();
     if result.is_err() {
-        let _ = fs::remove_file(&temp);
+        if let Err(error) = fs::remove_file(&temp) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("[storage] failed to remove temporary file {temp:?}: {error}");
+            }
+        }
     }
     result
 }
