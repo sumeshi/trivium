@@ -12,6 +12,7 @@ import { createIocEditor } from "./annotations/iocEditor.ts";
 import { saveCustomFormat } from "./patterns/patternCatalog.ts";
 import { saveWorkspaceView } from "./workspace/session.ts";
 import { flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from "./workspace/saveDrain.ts";
+import { ERROR_MESSAGES } from "./errors.ts";
 
 function deferred() {
   let resolve!: () => void;
@@ -368,6 +369,57 @@ for (const conflict of [true, false]) {
       } else {
         await assert.rejects(flushAllSaves(), /save or export failed/);
       }
+      editor.dispose();
+    });
+  });
+}
+
+for (const [reason, visible] of [
+  ["Target changed; preview again.", "Target changed. Apply again."],
+  ["Annotations changed; preview again.", "Target changed. Apply again."],
+  [ERROR_MESSAGES.annotationsChanged, ERROR_MESSAGES.annotationsChanged],
+] as const) {
+  test(`a stale bulk apply during IOC Save keeps export, retry and close available: ${reason}`, async () => {
+    const projectId = "ioc-stale-apply";
+    const order: string[] = [];
+    let stale = true;
+    await withBackend(async command => {
+      order.push(command);
+      if (command === "save_iocs") return;
+      if (command === "bulk_preview") return { count: 1, previewToken: "checked" };
+      if (command === "bulk_update") {
+        if (stale) {
+          stale = false;
+          throw new Error(reason);
+        }
+        return { updated: 1 };
+      }
+      assert.equal(command, "export_project");
+      return { rows: 1 };
+    }, async backend => {
+      const project = { project: { meta: { id: projectId } }, columns: ["c1"] } as LoadProjectResponse;
+      const editor = createIocEditor({ backend: () => backend, project: () => project, saved() {} });
+      editor.initialize(projectId, []);
+      editor.addCell("c1", "selected evidence");
+      const applying = editor.save();
+      const exporting = backend.exportProject({ projectId, destination: "/synthetic/ioc-stale.csv" });
+      const [saved, exported] = await Promise.all([applying, exporting]);
+      assert.equal(saved, false);
+      assert.equal(exported.rows, 1);
+      assert.equal(get(editor.state).error, `Rules saved. Apply failed: ${visible}`);
+      assert.equal(get(editor.state).entries[0].pendingApply, true);
+      assert.equal(get(editor.state).applyId, null);
+      await flushAllSaves();
+
+      editor.selectForApply(get(editor.state).entries[0].id!, true);
+      assert.equal(await editor.save(), true);
+      await flushAllSaves();
+      assert.equal(get(editor.state).error, "");
+      assert.equal(get(editor.state).entries[0].pendingApply, undefined);
+      assert.deepEqual(order, [
+        "save_iocs", "bulk_preview", "bulk_update", "export_project",
+        "save_iocs", "bulk_preview", "bulk_update", "save_iocs",
+      ]);
       editor.dispose();
     });
   });

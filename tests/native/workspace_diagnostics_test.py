@@ -84,7 +84,6 @@ class WorkspaceDiagnosticsTests(unittest.TestCase):
             ("database table is locked: private-table", "locked"),
             ("The operation queue is full. Wait for an operation to finish.", "capacity"),
             ("The storage queue is full. Wait for a save to finish.", "capacity"),
-            ("Too many long-running operations. Wait for one to finish.", "capacity"),
             ("Cancelled.", "cancelled"),
             ("private unrecognized source error", "unknown"),
             ({"private": "error"}, "unknown"),

@@ -101,7 +101,6 @@ def _ipc_error_category(error: Any) -> str:
     if any(part in error for part in ("database is locked", "database table is locked")):
         return "locked"
     if error in {
-        "Too many long-running operations. Wait for one to finish.",
         "The operation queue is full. Wait for an operation to finish.",
         "The storage queue is full. Wait for a save to finish.",
     }:

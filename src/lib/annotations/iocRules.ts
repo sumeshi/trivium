@@ -170,7 +170,10 @@ export async function persistAndApplyIocRule(
     result = await api.bulkApply(bulkArgs, () => true);
     if (!result) throw new Error("The rule application did not complete.");
   } catch (error) {
-    throw new Error(`${saveDefinitions ? "Rules saved. " : ""}Apply failed: ${errorMessage(error)}`);
+    throw new Error(
+      `${saveDefinitions ? "Rules saved. " : ""}Apply failed: ${errorMessage(error)}`,
+      { cause: error },
+    );
   }
   const { updated } = result;
   progress("annotations-saved");

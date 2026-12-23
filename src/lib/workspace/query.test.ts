@@ -7,6 +7,7 @@ import { PAGE_SIZE } from "../table/state.ts";
 import { createWorkspaceController } from "./controller.ts";
 import { createWorkspaceQuery } from "./query.ts";
 import { createWorkspaceNavigation } from "./navigation.ts";
+import { ERROR_MESSAGES } from "../errors.ts";
 import { annotationChanges, annotationVersions, markAnnotationsChanged, forgetAnnotationVersion } from "../annotations/annotationVersions.ts";
 import { applyPresetView } from "../presets/presetView.ts";
 
@@ -704,6 +705,35 @@ test("an initial query failure has an unknown result count and a persistent reas
   assert.equal(get(workspace.appliedResultLoading), false);
   assert.deepEqual(notices, ["Could not read project data."]);
   workspace.dispose();
+});
+
+test("a full operation queue retries the same page with the current engine message", async () => {
+  const { workspace, queries, calls, notices } = queryStateSetup();
+  const callbacks: Array<() => void> = [];
+  const originalSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = ((callback: () => void) => {
+    callbacks.push(callback);
+    return 0;
+  }) as unknown as typeof setTimeout;
+  try {
+    const page = queries.requestPage(0);
+    await settle();
+    assert.equal(calls.length, 1);
+    calls[0].reject(ERROR_MESSAGES.operationQueueFull);
+    await settle();
+    assert.equal(callbacks.length, 1);
+    callbacks.shift()!();
+    await settle();
+    assert.equal(calls.length, 2);
+    calls[1].resolve(17);
+    await page;
+    assert.equal(get(workspace.totalFilteredRows), 17);
+    assert.equal(get(workspace.queryError), null);
+    assert.deepEqual(notices, []);
+  } finally {
+    globalThis.setTimeout = originalSetTimeout;
+    workspace.dispose();
+  }
 });
 
 test("Cancel retires the current search, keeps its scope and makes an explicit retry safe", async () => {
