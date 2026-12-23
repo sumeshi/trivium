@@ -57,6 +57,11 @@ def long_cell(index, slot, width=160):
     return (prefix + body)[:width]
 
 
+def subsecond_milliseconds(index):
+    """Deterministic nonzero millisecond fraction for every row."""
+    return 1 + (index * 137) % 999
+
+
 def format_ts(moment, index):
     """Alternate millisecond and nanosecond (9-digit) fractional seconds."""
     base = moment.strftime("%Y-%m-%dT%H:%M:%S")
@@ -80,7 +85,10 @@ def iter_rows(rows, seed, variant, shuffle_sort=False):
     for index in range(rows):
         if index in gap_positions:
             current += timedelta(minutes=37)
-        current += timedelta(seconds=rng.randint(1, 10))
+        current = current.replace(microsecond=0) + timedelta(
+            seconds=rng.randint(1, 10),
+            milliseconds=subsecond_milliseconds(index),
+        )
 
         event_id = rng.choices(EVENT_IDS, weights=EVENT_WEIGHTS, k=1)[0]
         host = rng.choice(HOSTS)

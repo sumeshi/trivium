@@ -354,7 +354,7 @@
     closePrepared = true;
   }
 
-  export function resumeAfterClose(): void {
+  function resumeAfterClose(): void {
     closePrepared = false;
     view.suspendPersistence(false);
     schedulePersist();

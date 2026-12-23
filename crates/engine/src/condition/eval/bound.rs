@@ -1,6 +1,8 @@
 use std::borrow::Cow;
 
-use super::{EvalError, GroupKind, PreparedCondition, PreparedFormat, PreparedNode, PreparedTag};
+#[cfg(feature = "test-support")]
+use super::EvalError;
+use super::{GroupKind, PreparedCondition, PreparedFormat, PreparedNode, PreparedTag};
 use crate::{error::AppError, formats::FormatRow};
 
 #[derive(Clone, Copy, Default)]
@@ -72,7 +74,7 @@ impl PreparedNode {
         }
     }
 
-    pub fn bind_columns(&self, resolve: &impl Fn(&str) -> usize) -> BoundNode<'_> {
+    fn bind_columns_inner(&self, resolve: &impl Fn(&str) -> usize) -> BoundNode<'_> {
         match self {
             Self::Condition(condition) => BoundNode::Condition {
                 slot: (!condition.column.is_empty()).then(|| resolve(&condition.column)),
@@ -92,50 +94,38 @@ impl PreparedNode {
                 children: group
                     .children
                     .iter()
-                    .map(|child| child.bind_columns(resolve))
+                    .map(|child| child.bind_columns_inner(resolve))
                     .collect(),
             },
         }
     }
+
+    /// Bind column names to slots for test-support scalar evaluation.
+    #[cfg(feature = "test-support")]
+    pub fn bind_columns(&self, resolve: &impl Fn(&str) -> usize) -> BoundNode<'_> {
+        self.bind_columns_inner(resolve)
+    }
+
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) fn bind_columns(&self, resolve: &impl Fn(&str) -> usize) -> BoundNode<'_> {
+        self.bind_columns_inner(resolve)
+    }
 }
 
 impl BoundNode<'_> {
+    /// Test-support entry point for scalar row evaluation without tags or row metadata.
+    #[cfg(feature = "test-support")]
     pub fn eval(
         &self,
         cells: &[Option<Cow<'_, str>>],
         joined: Option<&str>,
     ) -> Result<bool, EvalError> {
-        self.eval_with_tags(cells, joined, &[])
-    }
-
-    pub(crate) fn eval_with_tags(
-        &self,
-        cells: &[Option<Cow<'_, str>>],
-        joined: Option<&str>,
-        tags: &[String],
-    ) -> Result<bool, EvalError> {
-        self.eval_with_tags_and_check(cells, cells, joined, tags, &mut || Ok(()))
-            .map_err(|error| EvalError {
-                message: error.to_string(),
-            })
-    }
-
-    pub(crate) fn eval_with_tags_and_check(
-        &self,
-        cells: &[Option<Cow<'_, str>>],
-        unscoped_cells: &[Option<Cow<'_, str>>],
-        joined: Option<&str>,
-        tags: &[String],
-        check: &mut impl FnMut() -> Result<(), AppError>,
-    ) -> Result<bool, AppError> {
-        self.eval_with_source(
-            cells,
-            unscoped_cells,
-            joined,
-            tags,
-            RowSource::default(),
-            check,
-        )
+        self.eval_with_source(cells, cells, joined, &[], RowSource::default(), &mut || {
+            Ok(())
+        })
+        .map_err(|error| EvalError {
+            message: error.to_string(),
+        })
     }
 
     pub(crate) fn eval_with_source(
@@ -243,7 +233,7 @@ mod tests {
                 let bound = prepared.bind_columns(&|_| 0);
                 let mut checks = 0;
                 let error = bound
-                    .eval_with_tags_and_check(&cells, &cells, None, &[], &mut || {
+                    .eval_with_source(&cells, &cells, None, &[], RowSource::default(), &mut || {
                         checks += 1;
                         if checks == 2 {
                             Err(AppError::Message("Cancelled.".into()))
@@ -255,7 +245,16 @@ mod tests {
                 assert_eq!(error.to_string(), "Cancelled.");
                 assert_eq!(checks, 2);
                 assert_eq!(
-                    bound.eval(&cells, None).unwrap(),
+                    bound
+                        .eval_with_source(
+                            &cells,
+                            &cells,
+                            None,
+                            &[],
+                            RowSource::default(),
+                            &mut || Ok(()),
+                        )
+                        .unwrap(),
                     negated,
                     "uncancelled predicates keep their previous membership"
                 );

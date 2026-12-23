@@ -4,7 +4,7 @@ import { get } from 'svelte/store';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { createBackend, type Backend, type CreateProjectArgs } from '../backend.ts';
 import { createProjectController } from '../stores/projects.ts';
-import { defaultImportOptions, importNeedsAttention, importReportSummary } from './importOptions.ts';
+import { defaultImportOptions, delimiterLabel, importNeedsAttention, importReportSummary } from './importOptions.ts';
 import type { ImportOptions, ImportReport, LoadProjectResponse, ProjectListing, ProjectSummary } from '../types';
 import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 
@@ -28,6 +28,14 @@ function fixture(onCreate?: (args: CreateProjectArgs) => void) {
   } as Backend;
   return { controller: createProjectController(backend), calls, fail: (next: boolean) => { failure = next; } };
 }
+
+test('delimiter labels use one user-facing vocabulary for previews and reports', () => {
+  assert.equal(delimiterLabel(','), 'comma (,)');
+  assert.equal(delimiterLabel('\t'), 'tab');
+  assert.equal(delimiterLabel(';'), 'semicolon (;)');
+  assert.equal(delimiterLabel('|'), 'pipe (|)');
+  assert.equal(delimiterLabel('x'), '"x"');
+});
 
 test('recovery is explicitly selected, incompatible annotation restoration is cleared, and a new selection starts strict', async () => {
   const f = fixture();

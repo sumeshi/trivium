@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use std::{borrow::Cow, collections::HashMap};
 
 use serde_json::Value;
@@ -14,6 +12,8 @@ pub fn eval(node: &Node, row: &HashMap<String, Value>) -> Result<bool, EvalError
 
 // Adapt hand-written test rows to the same bound evaluator used in queries.
 // Fixture keys named "" supply joined text, never a source cell.
+// Integration tests enable the engine's `test-support` feature to use the
+// scalar evaluator; production rows use `eval_with_source`.
 pub fn eval_prepared(node: &PreparedNode, row: &HashMap<String, Value>) -> Result<bool, EvalError> {
     let (columns, cells): (Vec<_>, Vec<_>) = row
         .iter()

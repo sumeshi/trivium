@@ -2,7 +2,7 @@
 //! measure real heap allocations independently of timing and mocked counters.
 use trivium_engine::ops::rows::QueryFilters;
 #[path = "support/bound_eval.rs"]
-mod bound_eval;
+pub mod bound_eval;
 use bound_eval::{eval_prepared, search_to_node};
 
 use std::{

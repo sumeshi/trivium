@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy } from 'svelte';
   import type { ImportOptions } from '../../types';
-  import { columnLayout, importColumnCount, importFileName, isCsvSource, recheckedSelection, withImportColumns, type ImportColumns } from '../../imports/importOptions';
+  import { columnLayout, delimiterLabel, importColumnCount, importFileName, isCsvSource, recheckedSelection, withImportColumns, type ImportColumns } from '../../imports/importOptions';
   import type { createImportPreview } from '../../imports/importPreview';
   import { formatCount } from '../../utils/formatCount';
   import { displayString } from '../../ipcValues';
@@ -84,8 +84,6 @@
   }
   $: fileName = importFileName(path ?? '');
   $: suggestion = $state.result?.suggestedDelimiter;
-  const delimiterNames: Record<string, string> = { ',': 'comma', '\t': 'tab', ';': 'semicolon', '|': 'pipe' };
-  const delimiterName = (value: string) => delimiterNames[value] ?? value;
   const cellText = (value: string | null, column: number, missing?: number[], quoted?: number[]) => {
     if (value === null) return missing?.includes(column) ? 'missing' : 'null';
     return quoted?.includes(column) ? JSON.stringify(value) : displayString(value, 'missing');
@@ -117,7 +115,7 @@
         {#if suggestion !== null && suggestion !== undefined && suggestion !== (delimiter || ',')}
           <button type="button" class="delimiter-suggestion" disabled={disabled || matching}
             on:click={applySuggestion}>
-            Use {delimiterName(suggestion)} delimiter
+            Use {delimiterLabel(suggestion)} delimiter
           </button>
         {/if}
         {#if !choosing && selection && excluded.size === sources.length}

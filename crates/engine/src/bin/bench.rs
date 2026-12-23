@@ -42,6 +42,13 @@ mod support;
 
 use support::*;
 
+fn selected_row_indices(total_records: usize, limit: usize) -> Vec<usize> {
+    let count = limit.min(total_records);
+    (0..count)
+        .map(|index| index * total_records / count)
+        .collect()
+}
+
 fn run_fixture(fixture: &str) -> Result<(), AppError> {
     let root = std::env::temp_dir().join(format!("trivium-bench-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&root)
@@ -256,13 +263,20 @@ fn run_fixture(fixture: &str) -> Result<(), AppError> {
     export_filtered.report_low_trials();
     rss_line("rss_after_export");
 
-    let row_indices: Vec<usize> = (0..100)
-        .map(|index| (index * 1000) % meta.total_records.max(1))
-        .collect();
+    let row_indices = selected_row_indices(meta.total_records, 100);
+    assert_eq!(
+        row_indices
+            .iter()
+            .copied()
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        row_indices.len(),
+        "selected export row indices must be unique"
+    );
     let mut export_selected = Samples::new("export_selected");
     for _ in 0..EXPORT_RUNS {
         export_selected.record(|| {
-            export(
+            let result = export(
                 &store,
                 id,
                 &root.join("bench-selected.csv"),
@@ -270,7 +284,13 @@ fn run_fixture(fixture: &str) -> Result<(), AppError> {
                 QuerySpec::default(),
                 Some(row_indices.clone()),
                 &JobContext::none(),
-            )
+            )?;
+            assert_eq!(
+                result.rows,
+                row_indices.len(),
+                "selected export must write every requested row"
+            );
+            Ok(())
         })?;
     }
     export_selected.report_low_trials();
@@ -297,6 +317,7 @@ fn run_fixture(fixture: &str) -> Result<(), AppError> {
                 Some(row_indices.clone()),
                 context,
             )
+            .map(|_| ())
         })?;
     }
     cancel_export.report();
@@ -372,6 +393,25 @@ fn main() {
             });
         if !status.success() {
             std::process::exit(status.code().unwrap_or(1));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::selected_row_indices;
+    use std::collections::HashSet;
+
+    #[test]
+    fn selected_export_indices_are_unique_and_in_range() {
+        for total_records in [1usize, 7, 99, 100, 1000, 12_345] {
+            let indices = selected_row_indices(total_records, 100);
+            assert_eq!(indices.len(), total_records.min(100));
+            assert_eq!(
+                indices.iter().copied().collect::<HashSet<_>>().len(),
+                indices.len()
+            );
+            assert!(indices.iter().all(|&index| index < total_records));
         }
     }
 }
