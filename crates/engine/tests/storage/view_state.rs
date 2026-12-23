@@ -1,6 +1,6 @@
 //! Per-project view state: independent from annotations, atomic on disk.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use trivium_engine::annotation::AnnotationPatch;
@@ -71,7 +71,7 @@ fn save(store: &ProjectsStore, project_id: Uuid, state: &ViewState) {
 }
 
 fn sample_state() -> ViewState {
-    let mut widths = HashMap::new();
+    let mut widths = BTreeMap::new();
     widths.insert("c000001".to_string(), 176.0);
     widths.insert("c000002".to_string(), 324.5);
     ViewState {
@@ -104,7 +104,7 @@ fn sample_state() -> ViewState {
             "c000001".to_string(),
             "c000003".to_string(),
         ]),
-        column_formats: Some(HashMap::from([("c000003".to_string(), "iso".to_string())])),
+        column_formats: Some(BTreeMap::from([("c000003".to_string(), "iso".to_string())])),
         frozen_through: None,
         group_panel: Some(serde_json::from_value(json!({
             "open":true,"columns":["c000003"],"granularities":{"c000003":"exact"},
@@ -115,6 +115,54 @@ fn sample_state() -> ViewState {
         })).unwrap()),
         logical_row: 17,
     }
+}
+
+#[test]
+fn equivalent_views_keep_the_revision_but_a_real_change_retires_it() {
+    let (_root, store, project_id, _) = setup();
+    let mut state = sample_state();
+    let panel = state.group_panel.as_mut().unwrap();
+    panel.columns.push("c000001".into());
+    panel
+        .granularities
+        .insert("c000001".into(), panel.granularities["c000003"]);
+    state
+        .column_formats
+        .as_mut()
+        .unwrap()
+        .insert("c000002".into(), "+09:00".into());
+    let write = |state: &ViewState, expected: Option<&str>| {
+        save_view_state(
+            &store,
+            SaveViewStatePayload {
+                project_id,
+                state: state.clone(),
+                expected_revision: expected.map(str::to_owned),
+            },
+        )
+        .unwrap()
+    };
+    let initial = write(&state, None).unwrap();
+    let mut input = serde_json::to_value(&state).unwrap();
+    for path in [
+        "/condition",
+        "/condition/children/0",
+        "/columnWidths",
+        "/columnFormats",
+        "/groupPanel/granularities",
+    ] {
+        let fields = input.pointer_mut(path).unwrap().as_object_mut().unwrap();
+        let key = fields.keys().next().unwrap().clone();
+        let value = fields.remove(&key).unwrap();
+        fields.insert(key, value);
+    }
+    let mut reordered: ViewState = serde_json::from_value(input).unwrap();
+    assert_eq!(write(&reordered, Some(&initial)).as_ref(), Some(&initial));
+    reordered.search = "new search".into();
+    let changed = write(&reordered, Some(&initial)).unwrap();
+    assert_ne!(initial, changed);
+    assert_eq!(write(&state, Some(&initial)), None);
+    assert_eq!(load(&store, project_id), Some(reordered));
 }
 
 #[test]
@@ -309,12 +357,10 @@ fn atomic_save_replaces_the_sqlite_setting() {
 
     let project_dir = store.project_dir(&id);
     assert!(project_database_path(&project_dir).exists());
-    assert_eq!(
-        load_setting_bytes(&project_dir, "view_state")
-            .unwrap()
-            .unwrap(),
-        serde_json::to_vec(&first).unwrap()
-    );
+    let bytes = load_setting_bytes(&project_dir, "view_state")
+        .unwrap()
+        .unwrap();
+    assert_eq!(serde_json::from_slice::<ViewState>(&bytes).unwrap(), first);
 
     let mut second = sample_state();
     second.search = "second".to_string();
@@ -332,6 +378,9 @@ fn failed_save_keeps_existing_canonical_view_state() {
     original.search = "keep".to_string();
     save(&store, id, &original);
     let project_dir = store.project_dir(&id);
+    let before = load_setting_bytes(&project_dir, "view_state")
+        .unwrap()
+        .unwrap();
     let connection = rusqlite::Connection::open(project_database_path(&project_dir)).unwrap();
     connection
         .execute_batch(
@@ -359,7 +408,7 @@ fn failed_save_keeps_existing_canonical_view_state() {
         load_setting_bytes(&project_dir, "view_state")
             .unwrap()
             .unwrap(),
-        serde_json::to_vec(&original).unwrap()
+        before
     );
     drop(connection);
     drop(store);

@@ -148,7 +148,7 @@ pub struct ViewState {
     #[ts(optional)]
     pub frozen_through: Option<String>,
     #[serde(default, rename = "columnWidths")]
-    pub column_widths: HashMap<String, f64>,
+    pub column_widths: BTreeMap<String, f64>,
     #[serde(
         default,
         rename = "noteColumnWidth",
@@ -169,7 +169,7 @@ pub struct ViewState {
         skip_serializing_if = "Option::is_none"
     )]
     #[ts(optional)]
-    pub column_formats: Option<HashMap<String, String>>,
+    pub column_formats: Option<BTreeMap<String, String>>,
     /// Frontend grouping controls and the active drilldown's provenance.
     #[serde(
         default,
@@ -203,7 +203,7 @@ impl Default for ViewState {
             sort_direction: default_sort_direction(),
             hidden_columns: Vec::new(),
             frozen_through: None,
-            column_widths: HashMap::new(),
+            column_widths: BTreeMap::new(),
             note_column_width: None,
             column_order: None,
             column_formats: None,

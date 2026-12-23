@@ -118,9 +118,12 @@
       rememberedTools.analysis = 'groups';
     }
   }
-  $: groupOpen = activeTool === 'groups';
-  $: if (groupReady) dispatch('grouping', { open: groupOpen, columns: groupColumns, granularities: groupGranularities,
-    timeColumn: groupTimeColumn || undefined, sortBy: groupSortBy, sortDirection: groupSortDirection } satisfies GroupPanelSettings);
+  $: grouping = {
+    open: activeTool === 'groups', columns: groupColumns, granularities: groupGranularities,
+    ...(groupTimeColumn ? { timeColumn: groupTimeColumn } : {}),
+    sortBy: groupSortBy, sortDirection: groupSortDirection,
+  } satisfies GroupPanelSettings;
+  $: if (groupReady) dispatch('grouping', grouping);
   export function snapshotExtraction(): ExtractPanelState {
     return { open: activeTool === 'extract', selectedColumns: extractColumns === null ? null : [...extractColumns], scope: extractScope };
   }
@@ -132,9 +135,7 @@
       || searchControls?.blocksPatternNavigation() === true;
   }
   export function snapshotGrouping(): GroupPanelState {
-    return { open: activeTool === 'groups', columns: [...groupColumns], granularities: { ...groupGranularities },
-      ...(groupTimeColumn ? { timeColumn: groupTimeColumn } : {}),
-      sortBy: groupSortBy, sortDirection: groupSortDirection, filter: workspace.snapshotGroupFilter() };
+    return { ...structuredClone(grouping), filter: workspace.snapshotGroupFilter() };
   }
   $: activeGroup = tools.find((tool) => tool.id === activeTool)?.group;
   $: categoryTools = tools.filter((tool) => tool.group === activeGroup);

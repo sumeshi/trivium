@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -27,7 +27,7 @@ pub struct SavedGroupPanel {
     pub open: bool,
     pub columns: Vec<String>,
     #[ts(type = "Record<string, GroupGranularity>")]
-    pub granularities: HashMap<String, GroupGranularity>,
+    pub granularities: BTreeMap<String, GroupGranularity>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub time_column: Option<String>,

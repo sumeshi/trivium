@@ -79,6 +79,16 @@ test("workspace snapshots capture owned controls/history/IDs and flush a stable 
   assert.equal(view.snapshotSession(), null);
 });
 
+test("removing the last group level keeps the time column and sort preferences", async () => {
+  const panel = { open: false, columns: [], granularities: {}, filter: null,
+    timeColumn: "c1", sortBy: "name", sortDirection: "asc" } satisfies GroupPanelState;
+  const { view, workspace, writes } = setup({}, "no-levels", () => panel);
+  assert.deepEqual(view.snapshotSession()?.view.groupPanel, panel);
+  await view.flushPersist("no-levels");
+  assert.deepEqual(writes[0].groupPanel, panel);
+  workspace.dispose();
+});
+
 test("closed-tab group settings and exact ownership round-trip with the saved view", async () => {
   const source = setup({}, "group-view", () => ({ open: true, columns: ["c1"], granularities: { stale: "year" },
     sortBy: "name", sortDirection: "asc", filter: source.workspace.snapshotGroupFilter() }));

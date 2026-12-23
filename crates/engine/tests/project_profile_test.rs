@@ -263,7 +263,7 @@ fn stale_parser_profile_refreshes_once_without_changing_widths_or_investigation(
     let annotations = load_flags(&store.database_path(&meta.id)).unwrap();
     let view = trivium_engine::models::ViewState {
         search: "keep".into(),
-        column_widths: std::collections::HashMap::from([(timestamp.clone(), 321.0)]),
+        column_widths: std::collections::BTreeMap::from([(timestamp.clone(), 321.0)]),
         ..Default::default()
     };
     save_setting(&dir, "view_state", &serde_json::to_value(view).unwrap()).unwrap();

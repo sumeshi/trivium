@@ -57,12 +57,12 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
   const canSave = () => writable && writer.revision !== null;
   const buildViewState = (logicalRow = viewportSnapshot().logicalRow): ViewState => {
     const panel = options.groupPanel?.();
-    const groupPanel = panel && (panel.open || panel.columns.length > 0 || panel.filter) ? {
+    const groupPanel = panel && {
       ...panel,
       granularities: Object.fromEntries(panel.columns.filter(column => Object.hasOwn(panel.granularities, column))
         .map(column => [column, panel.granularities[column]])),
       filter: panel.filter ? { ids: panel.filter.ids, selection: panel.filter.selection } : null,
-    } : undefined;
+    };
     return {
       version: 1,
       search: get(workspace.search),

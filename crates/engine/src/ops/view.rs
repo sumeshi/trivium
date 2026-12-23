@@ -2,7 +2,7 @@ use anyhow::{bail, Context as _, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
 
 use crate::analysis::group::{MAX_GROUP_LEVELS, MAX_LABEL_BYTES};
@@ -148,7 +148,7 @@ fn valid_format(value: &Value) -> bool {
 }
 
 fn normalize_map<T>(
-    values: &mut HashMap<String, T>,
+    values: &mut BTreeMap<String, T>,
     known: &HashSet<&str>,
 ) -> Result<(), AppError> {
     if values
@@ -397,6 +397,10 @@ pub fn save_view_state(
         .map_err(AppError::from)?
         .ok_or_else(|| AppError::Message("Project not found.".into()))?;
     validate_view(&mut payload.state, &meta.columns)?;
+    // Revisions compare stored bytes. The editor tree is the only untyped map.
+    if let Some(condition) = &mut payload.state.condition {
+        condition.sort_all_objects();
+    }
     let bytes = serde_json::to_vec(&payload.state)
         .context("failed to serialize view state")
         .map_err(AppError::from)?;
