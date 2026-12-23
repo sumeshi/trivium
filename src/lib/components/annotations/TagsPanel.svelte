@@ -136,7 +136,7 @@
 <style>
   .tags-panel { min-width: 0; font-size: 11px; }
   p { margin: 0; color: var(--muted); }
-  p.panel-error { color: var(--critical); }
+  p.panel-error { color: var(--danger); }
   table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0 3px; }
   th, td { padding: 3px 6px; text-align: left; }
   th { color: var(--muted); }

@@ -29,13 +29,15 @@ tabs.$destroy();
 `));
 
 test('tab context actions target the clicked inactive tab without selecting it', () => runSvelteTest(tabsFixture + String.raw`
-for(const [action,name,detail] of [['close','close','b'],['others','closeOthers','b'],['right','closeRight','b'],['all','closeAll',null]]){
+for(const [action,name,detail] of [['close','keyboardClose','b'],['others','closeOthers','b'],['right','closeRight','b'],['all','closeAll',null]]){
  tabs.$capture_state().openMenu(pointer(),'b');
  assert.equal(tabs.$capture_state().selectedProjectId,'a');
  assert.deepEqual(emitted,[],'opening an inactive tab menu must not select or close a project');
  const state=tabs.$capture_state();
  assert.equal(state.menuState.projectId,'b');assert.equal(state.menuState.x,170);assert.equal(state.menuState.y,27);
+ const beforeFocus=focusCount;
  state.runMenuAction(action);
+ assert.equal(focusCount,beforeFocus+1,'the menu returns focus to its trigger before the action');
  assert.deepEqual(emitted,[[name,detail]]);
  assert.equal(tabs.$capture_state().selectedProjectId,'a');
  emitted.length=0;

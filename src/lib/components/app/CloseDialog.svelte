@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { createEventDispatcher, onMount } from 'svelte';
+  import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
+  import { isTabKey } from '../../utils/keyboard';
   import type { AppCloseState } from '../../workspace/appClose';
 
   export let phase: AppCloseState['phase'];
@@ -7,16 +8,79 @@
   export let startupError = false;
   const dispatch = createEventDispatcher<{ keepOpen: void; retry: void }>();
   let dialog: HTMLElement;
+  let previousFocus: HTMLElement | null = null;
+  let capturedFocus = false;
+  let mounted = false;
+  let focusRevision = 0;
 
-  onMount(() => (dialog.querySelector<HTMLButtonElement>('button') ?? dialog).focus());
+  const focusButtons = () => dialog
+    ? [...dialog.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
+    : [];
+  const captureFocus = () => {
+    if (capturedFocus) return;
+    capturedFocus = true;
+    const active = document.activeElement as HTMLElement | null;
+    if (active && active !== document.body && typeof active.focus === 'function') previousFocus = active;
+  };
+  const focusDialog = () => {
+    if (!dialog) return;
+    (focusButtons()[0] ?? dialog).focus({ preventScroll: true });
+  };
+  const syncFocus = async () => {
+    const revision = ++focusRevision;
+    await tick();
+    if (revision !== focusRevision || !dialog) return;
+    const buttons = focusButtons();
+    const active = document.activeElement;
+    if (!buttons.length) {
+      if (active !== dialog) dialog.focus({ preventScroll: true });
+    } else if (active === dialog || !dialog.contains(active)) {
+      buttons[0].focus({ preventScroll: true });
+    }
+  };
+  const restoreFocus = () => {
+    focusRevision += 1;
+    const target = previousFocus;
+    previousFocus = null;
+    if (!target?.isConnected || typeof target.focus !== 'function') return;
+    target.focus({ preventScroll: true });
+    if (document.activeElement !== target) {
+      // The workspace may still be leaving `inert` in this same update.
+      void tick().then(() => {
+        if (target.isConnected) target.focus({ preventScroll: true });
+      });
+    }
+  };
   const keyboard = (event: KeyboardEvent) => {
     event.stopPropagation();
-    if (event.key !== 'Tab') return;
-    const items = [...dialog.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
-    const first = items[0], last = items.at(-1);
-    if (event.shiftKey && document.activeElement === first && last) { event.preventDefault(); last.focus(); }
-    else if (!event.shiftKey && document.activeElement === last && first) { event.preventDefault(); first.focus(); }
+    if (!isTabKey(event) || event.altKey || event.ctrlKey || event.metaKey) return;
+    const items = focusButtons();
+    const active = document.activeElement;
+    if (!items.length) {
+      event.preventDefault();
+      dialog.focus({ preventScroll: true });
+      return;
+    }
+    const first = items[0], last = items.at(-1)!;
+    if (active === dialog || !items.includes(active as HTMLButtonElement)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus({ preventScroll: true });
+    } else if (event.shiftKey && active === first) {
+      event.preventDefault();
+      last.focus({ preventScroll: true });
+    } else if (!event.shiftKey && active === last) {
+      event.preventDefault();
+      first.focus({ preventScroll: true });
+    }
   };
+
+  onMount(() => {
+    captureFocus();
+    mounted = true;
+    focusDialog();
+  });
+  onDestroy(restoreFocus);
+  $: if (mounted && dialog && phase) void syncFocus();
 </script>
 
 <div class="dialog-backdrop close-backdrop">

@@ -231,3 +231,39 @@ try {
   assert.deepEqual(submitted.logs[1].fields,['t','client','msg','ip','id']);
 } finally {panel.$destroy();}
 `));
+
+test('row comparison keeps rendered rows while reloading after ignored-field changes', () => runSvelteTest(String.raw`
+let resolveRead;
+const requests=[];
+const backend={getComparisonRows(args){requests.push(args);return new Promise(resolve=>resolveRead=resolve);}};
+globalThis.__workspace={
+ rowSelection:writable({ids:new Set([0,1])}),resultToken:writable('token'),
+ appliedFilters:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
+ sortKey:writable(null),sortDirection:writable('asc'),
+ createReadScope:()=>({run:(_key,_backend,request)=>request('req'),dispose(){}})
+};
+globalThis.document={dispatchEvent:()=>true};
+const Comparison=await compileHeadless('investigation/RowComparison');
+const detail={project:{meta:{id:'case',name:'case',columns:[
+ {id:'a',label:'A',order:0,source:'a'},{id:'b',label:'B',order:1,source:'b'}]}},
+ columns:['a','b'],column_kinds:{},column_max_chars:{},iocs:[]};
+const view=await mountHeadless(Comparison,{projectDetail:detail,backend});
+const cell=text=>({text,kind:'string',truncated:false,length:text.length});
+const oldRows=[{index:0,cells:{a:cell('one')}},{index:1,cells:{a:cell('two')}}];
+const ignored=new Set(['b']);
+view.$inject_state({rows:oldRows,ignored,pendingIgnored:ignored,baselineRow:0});
+await tick();
+const next=new Set();
+view.$inject_state({pendingIgnored:next});
+view.$capture_state().applyIgnored(next);
+assert.equal(view.$capture_state().loading,true,'the ignored-field reload marks the table busy');
+assert.equal(requests.length,1);
+assert.deepEqual(requests[0].ignoredColumns,[]);
+assert.equal(view.$capture_state().rows,oldRows,'previous comparison rows stay rendered while the reload is pending');
+resolveRead([{index:0,cells:{a:cell('one'),b:cell('1')}},{index:1,cells:{a:cell('two'),b:cell('2')}}]);
+for(let step=0;step<3;step++){await tick();await Promise.resolve();}
+assert.equal(view.$capture_state().loading,false);
+assert.equal(view.$capture_state().rows.length,2);
+assert.ok('b' in view.$capture_state().rows[0].cells);
+view.$destroy();
+`));

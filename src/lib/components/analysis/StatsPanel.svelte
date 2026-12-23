@@ -232,5 +232,5 @@
   .column-histogram line { stroke: var(--border-strong); stroke-width: 1; }
   .histogram-boundaries { display: flex; justify-content: space-between; gap: 10px; font-family: var(--font-mono); font-size: 9px; color: var(--muted); }
   .histogram-boundaries span { max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .panel-error { color: var(--critical); font-size: 11px; margin: 0; }
+  .panel-error { color: var(--danger); font-size: 11px; margin: 0; }
 </style>

@@ -46,11 +46,11 @@
   };
 
   export function close(): void {
-    if (!blocksPatternNavigation()) scopeOpen = helpOpen = patternsOpen = false;
+    if (!blocksPatternNavigation() && !patternDirty) scopeOpen = helpOpen = patternsOpen = false;
   }
   export function dismissPopover(): boolean {
     if (!scopeOpen && !helpOpen && !patternsOpen) return false;
-    if (blocksPatternNavigation()) return true;
+    if (blocksPatternNavigation() || patternDirty) return true;
     const trigger = scopeOpen ? scopeTrigger : patternsOpen ? patternsTrigger : helpTrigger;
     close();
     trigger?.focus({ preventScroll: true });
@@ -75,7 +75,7 @@
       ? current.filter((item) => item !== column) : [...current, column]);
   };
   const openSearchPopover = (kind: 'scope' | 'help' | 'patterns') => {
-    if (blocksPatternNavigation()) return;
+    if (blocksPatternNavigation() || patternDirty) return;
     const next = kind === 'scope' ? !scopeOpen : kind === 'help' ? !helpOpen : !patternsOpen;
     scopeOpen = kind === 'scope' && next;
     helpOpen = kind === 'help' && next;

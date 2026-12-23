@@ -253,6 +253,6 @@
   .skipped-records pre { margin: 4px 0 0; padding: 5px 7px; border: 1px solid var(--border); border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   footer { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 12px; border-top: 1px solid var(--border); font-size: 11px; }
   footer p { margin: 0; }
-  .report-error { color: var(--critical); }
+  .report-error { color: var(--danger); }
   .report-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 </style>

@@ -15,7 +15,8 @@ test("existing and new stored theme names are validated without coercion", () =>
 // Measure the actual CSS tokens instead of a second palette kept only in tests.
 // Opaque row surfaces also prevent scrolling content from bleeding through a
 // pinned cell when the table uses these theme backgrounds.
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { createThemePreference, DEFAULT_THEME, parseSavedTheme, THEME_OPTIONS } from "./themeModel.ts";
 
 const stylesheet = readFileSync(new URL("./themeCatalog.generated.css", import.meta.url), "utf8")
@@ -225,4 +226,23 @@ test("Sumire is an offered light neutral with restrained silver surfaces and dar
   assert.ok(Math.max(...silver) - Math.min(...silver) < 12, "Sumire surfaces remain neutral silver");
   assert.ok(luminance(surface) > .7 && luminance(accent) < .04, "Sumire pairs light silver with near-black controls");
   assert.ok(Math.max(...dark) - Math.min(...dark) < 20, "Sumire accents avoid a strong colour cast");
+});
+
+test("every referenced CSS custom property is defined in source or inline styles", () => {
+  const root = fileURLToPath(new URL("../..", import.meta.url));
+  const definitions = new Set<string>(), uses = new Set<string>();
+  const scan = (directory: string) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const file = `${directory}/${entry.name}`;
+      if (entry.isDirectory()) { scan(file); continue; }
+      if (!/\.(?:css|svelte|ts)$/.test(entry.name) || entry.name.endsWith(".test.ts")) continue;
+      const text = readFileSync(file, "utf8");
+      for (const match of text.matchAll(/var\(\s*(--[\w-]+)/g)) uses.add(match[1]);
+      for (const match of text.matchAll(/(--[\w-]+)\s*:/g)) definitions.add(match[1]);
+      for (const match of text.matchAll(/style:(--[\w-]+)\s*=/g)) definitions.add(match[1]);
+      for (const match of text.matchAll(/setProperty\(\s*["'](--[\w-]+)/g)) definitions.add(match[1]);
+    }
+  };
+  scan(root);
+  assert.deepEqual([...uses].filter(name => !definitions.has(name)).sort(), []);
 });

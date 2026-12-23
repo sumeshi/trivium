@@ -47,11 +47,11 @@
   };
   const runMenuAction = (action: 'timeline' | 'close' | 'others' | 'right' | 'all') => {
     const target = menuState?.projectId;
-    closeMenu();
+    closeMenu(true);
     const index = projects.findIndex(project => project.meta.id === target);
     if (busy || !target || index < 0) return;
     if (action === 'timeline') dispatch('timeline', target);
-    else if (action === 'close') dispatch('close', target);
+    else if (action === 'close') dispatch('keyboardClose', target);
     else if (action === 'others' && projects.length > 1) dispatch('closeOthers', target);
     else if (action === 'right' && index < projects.length - 1) dispatch('closeRight', target);
     else if (action === 'all') dispatch('closeAll');

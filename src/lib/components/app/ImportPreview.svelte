@@ -167,7 +167,7 @@
   .placeholder { color: var(--muted); font-style: italic; }
   .preview-caption { margin-top: 4px; }
   .preview-error, .preview-warning { margin: 5px 0; font-size: 10px; line-height: 1.4; overflow-wrap: anywhere; }
-  .preview-error { color: var(--critical); }
+  .preview-error { color: var(--danger); }
   .preview-warning { color: var(--muted); }
   .delimiter-suggestion, .apply-columns { border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--fg); padding: 4px 7px; font-size: 10px; }
   .delimiter-suggestion { margin-bottom: 5px; }

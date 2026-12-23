@@ -238,7 +238,7 @@ The project stays in Recent either way.`,
   };
 
   function canLeaveView(mode: NavigationMode) {
-    return header?.canAutoNavigate() !== false && activeView?.canAutoNavigate(mode === 'automatic') !== false;
+    return header?.canAutoNavigate?.() !== false && activeView?.canAutoNavigate(mode === 'automatic') !== false;
   }
   const { extractions, pendingAnalysisTab, cancelAnalysisTab, startExtraction, startGroupResults, startNearbyResults, openLogResults } =
     createResultTabs(backend, projectController, {
@@ -505,6 +505,12 @@ The project stays in Recent either way.`,
     await tick();
   };
 
+  const restoreTabCloseFocus = async () => {
+    await tick();
+    if (!workspaceBlocked && !sidebarOpen && document.activeElement === document.body
+      && !projectTabs?.focusCurrentTab()) header?.focusProjectMenu();
+  };
+
   const handleCloseTab = async (projectId: string, restoreFocus = false) => {
     if (editsBlocked() || !canRetireTabs([projectId])) return;
     beginTabClose([projectId]);
@@ -517,14 +523,10 @@ The project stays in Recent either way.`,
     } catch (error) {
       showToast(errorMessage(error, 'Failed to load the next project.'), 'error');
     } finally { tabCloseBusy = false; }
-    if (restoreFocus) {
-      await tick();
-      if (!workspaceBlocked && !sidebarOpen && document.activeElement === document.body
-        && !projectTabs?.focusCurrentTab()) header?.focusProjectMenu();
-    }
+    if (restoreFocus) await restoreTabCloseFocus();
   };
 
-  const handleCloseTabs = async (keepProjectId: string | null, rightOnly = false) => {
+  const handleCloseTabs = async (keepProjectId: string | null, rightOnly = false, restoreFocus = false) => {
     if (editsBlocked() || keepProjectId && !$projectState.openProjectIds.includes(keepProjectId)) return;
     const targets = rightOnly
       ? keepProjectId ? $projectState.openProjectIds.slice($projectState.openProjectIds.indexOf(keepProjectId) + 1) : []
@@ -562,6 +564,7 @@ The project stays in Recent either way.`,
       });
     } catch (error) { showToast(errorMessage(error, 'Could not close the tabs.'), 'error'); }
     finally { tabCloseBusy = false; }
+    if (restoreFocus) await restoreTabCloseFocus();
   };
 
   const handleSummaryUpdate = (event: CustomEvent<{ projectId: string; flagged: number }>) => {
@@ -661,8 +664,8 @@ The project stays in Recent either way.`,
       on:timeline={() => activeView?.openTimeline()}
       on:select={(event) => handleSelectProject(event.detail)} on:close={(event) => handleCloseTab(event.detail)}
       on:keyboardClose={(event) => handleCloseTab(event.detail, true)}
-      on:closeOthers={(event) => void handleCloseTabs(event.detail)}
-      on:closeRight={(event) => void handleCloseTabs(event.detail, true)} on:closeAll={() => void handleCloseTabs(null)} />
+      on:closeOthers={(event) => void handleCloseTabs(event.detail, false, true)}
+      on:closeRight={(event) => void handleCloseTabs(event.detail, true, true)} on:closeAll={() => void handleCloseTabs(null, false, true)} />
 
     <main class="app-main">
       {#if $projectState.selectedProjectId}

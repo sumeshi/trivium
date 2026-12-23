@@ -9,6 +9,8 @@ export type FormatCatalogBackend = Pick<Backend, "listFormats" | "saveFormat" | 
 
 export const formats = writable<FormatCatalogEntry[]>([]);
 export const formatCatalogError = writable<string | null>(null);
+export const formatCatalogLoading = writable(false);
+export const formatCatalogLoaded = writable(false);
 let activeBackend: FormatCatalogBackend | null = null;
 let loaded = false;
 let revision = 0;
@@ -20,21 +22,25 @@ export function ensureFormatsLoaded(backend: FormatCatalogBackend, force = false
   if (activeBackend !== backend) {
     activeBackend = backend; loaded = false; loading = null; revision += 1;
     formats.set([]); formatCatalogError.set(null);
+    formatCatalogLoaded.set(false); formatCatalogLoading.set(false);
   }
   if (loading && !force) return loading;
   if (loaded && !force) return Promise.resolve();
   const generation = ++revision;
+  formatCatalogLoading.set(true);
   const operation = (async () => {
     try {
       const entries = await backend.listFormats();
       if (activeBackend !== backend || revision !== generation) return;
       formats.set(entries.map(entry => ({ ...entry, definition: structuredClone(entry.definition) })));
-      formatCatalogError.set(null); loaded = true;
+      formatCatalogError.set(null); loaded = true; formatCatalogLoaded.set(true);
     } catch (error) {
       if (activeBackend === backend && revision === generation) {
         formatCatalogError.set(errorMessage(error, "Could not load pattern definitions."));
       }
       throw error;
+    } finally {
+      if (activeBackend === backend && revision === generation) formatCatalogLoading.set(false);
     }
   })();
   loading = operation;

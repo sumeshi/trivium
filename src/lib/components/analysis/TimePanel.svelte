@@ -141,5 +141,5 @@
   .time-section { border-top: 1px solid var(--border); padding-top: 8px; }
   summary { cursor: pointer; font-size: 11px; color: var(--fg); }
   summary span { color: var(--muted); margin-left: 5px; font-variant-numeric: tabular-nums; }
-  .panel-error { margin: 0; font-size: 11px; color: var(--critical); }
+  .panel-error { margin: 0; font-size: 11px; color: var(--danger); }
 </style>
