@@ -92,6 +92,19 @@ fn damaged_or_missing_project_metadata_does_not_block_unrelated_outputs() {
         error.to_string().contains("original evidence file"),
         "{error}"
     );
+    // Unreadable columns must not leave the recorded source unprotected.
+    rusqlite::Connection::open(fixture.store.database_path(&project.meta.id))
+        .unwrap()
+        .execute(
+            "UPDATE project_state SET metadata=json_set(json_remove(metadata, '$.columns'), '$.id', ?1)",
+            [project.meta.id.simple().to_string()],
+        )
+        .unwrap();
+    assert!(fixture.store.try_find(&project.meta.id).is_err());
+    assert!(validate_destination(&source, &fixture.store, true)
+        .unwrap_err()
+        .to_string()
+        .contains("original evidence file"));
     fs::remove_file(&source).unwrap();
     assert_eq!(
         validate_destination(&source, &fixture.store, true).unwrap(),

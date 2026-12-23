@@ -173,9 +173,11 @@ impl ProjectsStore {
     pub(crate) fn original_source_paths(&self) -> Result<impl Iterator<Item = PathBuf>> {
         Ok(fs::read_dir(self.checked_projects_root()?)?
             .flatten()
-            .filter_map(|entry| read_saved_case(&entry).ok().flatten())
-            .filter_map(|meta| meta.source_path)
-            .map(PathBuf::from))
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .filter_map(|entry| {
+                let (id, path) = storage::read_project_source(&entry.path()).ok()??;
+                saved_id_matches(&entry, id).then(|| PathBuf::from(path))
+            }))
     }
 
     pub fn try_all(&self) -> Result<Vec<ProjectMeta>> {
@@ -277,6 +279,10 @@ impl ProjectsStore {
     }
 }
 
+fn saved_id_matches(entry: &fs::DirEntry, id: Uuid) -> bool {
+    entry.file_name().to_str() == Some(id.to_string().as_str())
+}
+
 fn read_saved_case(entry: &fs::DirEntry) -> Result<Option<ProjectMeta>> {
     if !entry.file_type()?.is_dir() {
         return Ok(None);
@@ -287,7 +293,7 @@ fn read_saved_case(entry: &fs::DirEntry) -> Result<Option<ProjectMeta>> {
     }
     let metadata = storage::read_project_meta(&directory)?;
     if let Some(meta) = &metadata {
-        if entry.file_name().to_str() != Some(meta.id.to_string().as_str()) {
+        if !saved_id_matches(entry, meta.id) {
             bail!("metadata ID does not match its directory");
         }
     } else if directory.try_exists()? && !storage::project_was_registered(&directory)? {
