@@ -273,21 +273,15 @@ pub fn export_project_with_job(
                 DataFrame::new_infer_height(output).context("failed to build export batch")?;
             let missing = preserve_missing.then_some(&mut missing);
             if let Some(sorter) = &mut sorter {
-                let mut sink = RecordSink::new(sorter, &batch_ranks, job);
-                let encoded = write_batch(
-                    &mut sink,
-                    &mut frame,
-                    missing,
-                    job,
-                    "failed to encode sorted CSV batch",
-                );
-                // Polars wraps errors from its writer, including native
-                // cancellation from the disk-backed sort sink.
-                job.check_cancelled()?;
-                encoded?;
-                if !sink.complete() {
-                    return Err(AppError::Message("Incomplete encoded CSV batch.".into()));
-                }
+                RecordSink::new(sorter, &batch_ranks, job).encode(|sink| {
+                    write_batch(
+                        sink,
+                        &mut frame,
+                        missing,
+                        job,
+                        "failed to encode sorted CSV batch",
+                    )
+                })?;
             } else {
                 write_batch(
                     &mut *writer,
@@ -307,17 +301,7 @@ pub fn export_project_with_job(
         }
         if let Some(sorter) = sorter {
             job.report_progress(2, Some(3), Some("Ordering CSV".into()));
-            let mut records = sorter.finish(job)?;
-            let mut expected = 0u64;
-            while let Some(rank) = records.write_next(writer, false, job)? {
-                if rank != expected {
-                    return Err(AppError::Message("Invalid export row order.".into()));
-                }
-                expected += 1;
-            }
-            if expected as usize != written {
-                return Err(AppError::Message("Missing sorted export rows.".into()));
-            }
+            sorter.finish(job)?.write_in_order(writer, written, job)?;
         }
         Ok(written)
     })?;

@@ -204,6 +204,24 @@ impl SortedRecords {
         }
         Ok(Some(key))
     }
+    pub fn write_in_order(
+        mut self,
+        mut output: &mut dyn Write,
+        rows: usize,
+        job: &JobContext,
+    ) -> Result<(), AppError> {
+        let mut expected = 0;
+        while let Some(rank) = self.write_next(&mut output, false, job)? {
+            if rank != expected {
+                return Err(AppError::Message("Invalid export row order.".into()));
+            }
+            expected += 1;
+        }
+        if expected as usize != rows {
+            return Err(AppError::Message("Missing sorted export rows.".into()));
+        }
+        Ok(())
+    }
     pub fn next_rank(&mut self, job: &JobContext) -> Result<Option<(usize, usize)>, AppError> {
         let mut bytes = Vec::with_capacity(8);
         let Some(key) = self.write_next(&mut bytes, false, job)? else {

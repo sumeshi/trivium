@@ -2,7 +2,6 @@
 use std::{
     collections::{BTreeMap, HashMap},
     io::Write,
-    path::Path,
     sync::Arc,
 };
 
@@ -13,12 +12,13 @@ use uuid::Uuid;
 
 use crate::{
     error::AppError,
-    export::headers::GeneratedHeaders,
+    export::{
+        headers::GeneratedHeaders, ranks::RowRanks, record_sink::RecordSink,
+        sorted_runs::ExternalSorter,
+    },
     jobs::JobContext,
     models::{ColumnMeta, FlagEntry, ProjectMeta, ProjectSummary},
-    project_io::{
-        read_page_rows_dataframe_with_job, ProjectBatch, ProjectBatchReader, INTERNAL_ORIGINAL,
-    },
+    project_io::{ProjectBatch, ProjectBatchReader, INTERNAL_ORIGINAL},
     store::{ProjectsStore, RowOrigins},
     value_utils::{anyvalue_text, json_kind},
 };
@@ -27,8 +27,6 @@ use super::{
     derived_csv,
     surround::{surrounding_indices, SurroundMode},
 };
-
-const OUTPUT_BATCH_ROWS: usize = 64;
 
 #[derive(Debug, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -94,7 +92,6 @@ pub(super) fn open_source_rows(
     description: String,
     job: &JobContext,
 ) -> Result<ProjectSummary, AppError> {
-    let path = store.project_dir(&source.id).join("data.parquet");
     let mut remapped = HashMap::new();
     let input = store.row_origins(&source.id);
     let mut origins = Vec::new();
@@ -121,22 +118,32 @@ pub(super) fn open_source_rows(
     let source_columns = std::iter::once(derived_csv::Field::Computed)
         .chain(source.columns.iter().map(derived_csv::Field::Original))
         .collect::<Vec<_>>();
+    let selected = SourceRows {
+        store,
+        source,
+        rows: &rows,
+        job,
+    };
     let result = if json {
         let columns = json_columns(source, &trace);
         let key =
             serde_json::to_string(&trace).context("failed to encode nearby source row label")?;
         derived_csv::open_jsonl(store, &filename, description, job, &columns, |output| {
-            for_nearby_rows(
-                &path,
+            selected.write(
+                output,
                 &[INTERNAL_ORIGINAL.to_owned()],
-                &rows,
-                job,
-                "Preparing result JSONL",
-                |frame, index, original| write_json_record(output, &key, frame, index, original),
+                |writer, batch, ranks| {
+                    for &rank in ranks {
+                        job.check_cancelled()?;
+                        let id = rows[rank];
+                        write_json_record(writer, &key, &batch.frame, id - batch.offset, id)?;
+                    }
+                    Ok(())
+                },
             )
         })?
     } else {
-        derived_csv::open_csv(
+        derived_csv::open_encoded_csv(
             store,
             &filename,
             description,
@@ -147,7 +154,7 @@ pub(super) fn open_source_rows(
                 allow_short_rows: true,
                 ..Default::default()
             },
-            |csv| write_csv_rows(csv, source, &trace, &path, &rows, job),
+            |output, builder| selected.write_csv(output, builder, &trace),
         )?
     };
     let result =
@@ -211,124 +218,131 @@ fn write_json_record(
     Ok(())
 }
 
-fn write_csv_rows(
-    csv: &mut csv::Writer<impl Write>,
-    source: &ProjectMeta,
-    trace: &str,
-    path: &Path,
-    rows: &[usize],
-    job: &JobContext,
-) -> Result<derived_csv::RowTypes, AppError> {
-    let headers =
-        std::iter::once(trace).chain(source.columns.iter().map(|column| column.source.as_str()));
-    csv.write_record(headers)
-        .context("failed to write nearby CSV headers")?;
-    let mut columns = source
-        .columns
-        .iter()
-        .map(|column| column.id.clone())
-        .collect::<Vec<_>>();
-    let mut types = json_kind::column(source).map(|column| {
-        columns.push(column.to_owned());
-        Vec::new()
-    });
-    let mut record = crate::export::CsvRecord::default();
-    for_nearby_rows(
-        path,
-        &columns,
-        rows,
-        job,
-        "Preparing nearby CSV",
-        |frame, index, original| {
-            if let Some(rows) = &mut types {
-                let mut tags = vec![json_kind::CSV];
-                tags.extend_from_slice(json_kind::stored(frame, index, source.columns.len())?);
-                rows.push(tags);
-            }
-            write_csv_record(csv, frame, &source.columns, index, original, &mut record)
-        },
-    )?;
-    Ok(types)
+struct SourceRows<'a> {
+    store: &'a ProjectsStore,
+    source: &'a ProjectMeta,
+    rows: &'a [usize],
+    job: &'a JobContext,
 }
 
-fn for_nearby_rows(
-    path: &Path,
-    columns: &[String],
-    rows: &[usize],
-    job: &JobContext,
-    progress: &str,
-    mut write: impl FnMut(&DataFrame, usize, usize) -> Result<(), AppError>,
-) -> Result<(), AppError> {
-    if rows.is_sorted() {
-        // Time-ordered logs are normally already in source order. Keep one
-        // projected reader rather than decoding their row groups per page.
-        let mut reader =
-            ProjectBatchReader::for_rows(path, columns, rows).map_err(AppError::from)?;
-        let mut pending = rows;
-        while let Some((batch, selected)) = reader.next_selected(&mut pending, job)? {
-            for &original in selected {
-                job.check_cancelled()?;
-                write(&batch.frame, original - batch.offset, original)?;
+impl SourceRows<'_> {
+    fn write_csv(
+        &self,
+        output: &mut dyn Write,
+        builder: &csv::WriterBuilder,
+        trace: &str,
+    ) -> Result<derived_csv::RowTypes, AppError> {
+        let source = self.source;
+        let mut header = builder.from_writer(&mut *output);
+        header
+            .write_record(
+                std::iter::once(trace).chain(source.columns.iter().map(|c| c.source.as_str())),
+            )
+            .context("failed to write nearby CSV headers")?;
+        header
+            .flush()
+            .context("failed to flush nearby CSV headers")?;
+        drop(header);
+        let mut columns = source.column_ids();
+        let mut types = json_kind::column(source).map(|column| {
+            columns.push(column.to_owned());
+            vec![Vec::new(); self.rows.len()]
+        });
+        let mut record = crate::export::CsvRecord::default();
+        self.write(output, &columns, |writer, batch, ranks| {
+            let mut csv = builder.from_writer(writer);
+            for &rank in ranks {
+                self.job.check_cancelled()?;
+                let original = self.rows[rank];
+                let index = original - batch.offset;
+                if let Some(rows) = &mut types {
+                    rows[rank].push(json_kind::CSV);
+                    rows[rank].extend_from_slice(json_kind::stored(
+                        &batch.frame,
+                        index,
+                        source.columns.len(),
+                    )?);
+                }
+                write_csv_record(
+                    &mut csv,
+                    &batch.frame,
+                    &source.columns,
+                    index,
+                    original,
+                    &mut record,
+                )?;
             }
+            csv.flush().context("failed to flush nearby CSV rows")?;
+            Ok(())
+        })?;
+        Ok(types)
+    }
+
+    fn write(
+        &self,
+        output: &mut dyn Write,
+        columns: &[String],
+        mut encode: impl FnMut(&mut dyn Write, &ProjectBatch, &[usize]) -> Result<(), AppError>,
+    ) -> Result<(), AppError> {
+        let rows = self.rows;
+        let job = self.job;
+        let path = self.store.project_dir(&self.source.id).join("data.parquet");
+        let mut reader = ProjectBatchReader::for_rows(&path, columns, rows)?;
+        let progress = |written: usize| {
             job.report_progress(
-                (rows.len() - pending.len()) as u64,
+                written as u64,
                 Some(rows.len() as u64),
-                Some(progress.into()),
+                Some("Preparing result rows".into()),
             );
-        }
-        return Ok(());
-    }
-    // The page path reads at least one batch per chunk. Keep a single cached
-    // batch when the actual output order can meet that budget, including logs
-    // with a few out-of-order events or equal-time rows near a batch boundary.
-    let chunk_count = rows.len().div_ceil(OUTPUT_BATCH_ROWS);
-    let cached_reader = if chunk_count > 1 {
-        let reader = ProjectBatchReader::for_rows(path, columns, rows).map_err(AppError::from)?;
-        reader
-            .batch_visits_at_most(rows, chunk_count, job)
-            .map_err(AppError::from)?
-            .then_some(reader)
-    } else {
-        None
-    };
-    if let Some(mut reader) = cached_reader {
-        let mut cached: Option<ProjectBatch> = None;
-        for (position, &original) in rows.iter().enumerate() {
-            job.check_cancelled()?;
-            if cached.as_ref().is_none_or(|batch| {
-                !(batch.offset..batch.offset + batch.frame.height()).contains(&original)
-            }) {
-                drop(cached.take());
-                cached = Some(reader.batch_at_row(original, job).map_err(AppError::from)?);
+        };
+        let mut positions = Vec::new();
+        let mut written = 0;
+        if rows.is_sorted() || reader.can_stream_in_order(rows, job)? {
+            while let Some(&first) = rows.get(written) {
+                let batch = reader.batch_at_row(first, job)?;
+                let range = batch.offset..batch.offset + batch.frame.height();
+                positions.clear();
+                while rows.get(written).is_some_and(|row| range.contains(row)) {
+                    positions.push(written);
+                    written += 1;
+                }
+                encode(output, &batch, &positions)?;
+                progress(written);
             }
-            let batch = cached.as_ref().expect("projected row batch");
-            write(&batch.frame, original - batch.offset, original)?;
-            let written = position + 1;
-            if written.is_multiple_of(OUTPUT_BATCH_ROWS) || written == rows.len() {
-                job.report_progress(
-                    written as u64,
-                    Some(rows.len() as u64),
-                    Some(progress.into()),
-                );
+            return Ok(());
+        }
+        // Interleaved timestamps would repeatedly decode the same batches.
+        // Encode in source order, then merge the records by their output positions.
+        let workspace = derived_csv::GeneratedWorkspace::new(self.store)?;
+        let mut ranks = RowRanks::new(reader.total_rows(), rows, &workspace.0.join("ranks"), job)?;
+        let mut sorter = ExternalSorter::new(&workspace.0.join("records"))?;
+        let mut remaining = derived_csv::RESULT_BYTES;
+        while let Some(batch) = reader.next_with_job(job) {
+            let batch = batch?;
+            positions.clear();
+            for id in batch.offset..batch.offset + batch.frame.height() {
+                if let Some(rank) = ranks.get(id, job)? {
+                    positions.push(rank);
+                }
             }
+            if positions.is_empty() {
+                continue;
+            }
+            let mut sink = RecordSink::new(&mut sorter, &positions, job);
+            if self.source.is_json() {
+                sink = sink.json_lines();
+            }
+            let bytes = sink.encode(|writer| encode(writer, &batch, &positions))?;
+            remaining = remaining
+                .checked_sub(bytes)
+                .ok_or_else(derived_csv::result_too_large)?;
+            written += positions.len();
+            progress(written);
         }
-        return Ok(());
+        drop(ranks);
+        drop(reader);
+        sorter.finish(job)?.write_in_order(output, rows.len(), job)
     }
-    for (batch_index, ids) in rows.chunks(OUTPUT_BATCH_ROWS).enumerate() {
-        job.check_cancelled()?;
-        let frame =
-            read_page_rows_dataframe_with_job(path, columns, ids, job).map_err(AppError::from)?;
-        for (index, original) in ids.iter().enumerate() {
-            job.check_cancelled()?;
-            write(&frame, index, *original)?;
-        }
-        job.report_progress(
-            (batch_index * OUTPUT_BATCH_ROWS + ids.len()) as u64,
-            Some(rows.len() as u64),
-            Some(progress.into()),
-        );
-    }
-    Ok(())
 }
 
 fn write_csv_record(

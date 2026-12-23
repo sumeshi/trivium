@@ -11,7 +11,7 @@ pub use destination::SelectedOutput;
 pub(crate) mod headers;
 pub(crate) mod limited;
 pub(crate) mod ranks;
-mod record_sink;
+pub(crate) mod record_sink;
 pub(crate) mod sorted_runs;
 
 /// Publish a portable definition selected in the desktop Save dialog with the

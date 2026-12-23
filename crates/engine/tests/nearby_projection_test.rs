@@ -13,8 +13,12 @@ use trivium_engine::{
 // These read counters are process-wide. Keep this measurement independent of
 // the Nearby integration cases that open other projects concurrently.
 #[test]
-fn nearly_ordered_nearby_reuses_projected_batches_and_keeps_source_order_for_ties() {
+fn nearby_reuses_projected_batches_and_keeps_source_order_for_ties() {
     let rows = PROJECT_BATCH_ROWS * 5;
+    let interleaved = (0..rows)
+        .map(|index| index % PROJECT_BATCH_ROWS)
+        .collect::<Vec<_>>();
+    check_batch_reads("interleaved batches", &interleaved);
     let tied = (0..rows)
         .map(|index| (rows - index) / 2)
         .collect::<Vec<_>>();

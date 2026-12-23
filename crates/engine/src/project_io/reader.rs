@@ -227,26 +227,34 @@ impl ProjectBatchReader {
             .context("Missing projected Parquet batch")
     }
 
-    /// Test whether one retained batch can serve the requested order within
-    /// the caller's read budget, without decoding or loading any column data.
-    pub(crate) fn batch_visits_at_most(
-        &self,
-        rows: &[usize],
-        limit: usize,
-        job: &JobContext,
-    ) -> Result<bool> {
+    /// Allow boundary swaps and timestamp ties in otherwise ordered logs.
+    pub(crate) fn can_stream_in_order(&self, rows: &[usize], job: &JobContext) -> Result<bool> {
+        let batches: usize = self
+            .groups
+            .iter()
+            .map(|group| group.decode.len().div_ceil(PROJECT_BATCH_ROWS))
+            .sum();
+        let mut batch_budget = batches.saturating_mul(3);
+        let mut group_budget = self.groups.len().saturating_mul(3);
+        let mut active = None;
         let mut range = 0..0;
-        let mut visits = 0;
         for (position, &row) in rows.iter().enumerate() {
             if position.is_multiple_of(1024) {
                 job.check_cancelled()?;
             }
             if !range.contains(&row) {
-                visits += 1;
-                if visits > limit {
+                if batch_budget == 0 {
                     return Ok(false);
                 }
-                (_, range) = self.batch_location(row)?;
+                batch_budget -= 1;
+                let (index, next) = self.batch_location(row)?;
+                if active.replace(index) != Some(index) {
+                    if group_budget == 0 {
+                        return Ok(false);
+                    }
+                    group_budget -= 1;
+                }
+                range = next;
             }
         }
         Ok(true)

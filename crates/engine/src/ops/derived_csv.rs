@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs::{self, File},
-    io::Write,
+    io::{BufWriter, Write},
     path::PathBuf,
 };
 
@@ -106,6 +106,29 @@ pub(super) fn open_csv(
     options: CsvOptions<'_>,
     write: impl FnOnce(&mut csv::Writer<&mut dyn Write>) -> Result<RowTypes, AppError>,
 ) -> Result<ProjectSummary, AppError> {
+    open_encoded_csv(
+        store,
+        filename,
+        description,
+        job,
+        options,
+        |output, builder| {
+            let mut csv = builder.from_writer(output);
+            let json_types = write(&mut csv)?;
+            csv.flush().context("failed to flush result CSV")?;
+            Ok(json_types)
+        },
+    )
+}
+
+pub(super) fn open_encoded_csv(
+    store: &ProjectsStore,
+    filename: &str,
+    description: String,
+    job: &JobContext,
+    options: CsvOptions<'_>,
+    write: impl FnOnce(&mut dyn Write, &csv::WriterBuilder) -> Result<RowTypes, AppError>,
+) -> Result<ProjectSummary, AppError> {
     open_generated(
         store,
         filename,
@@ -114,12 +137,11 @@ pub(super) fn open_csv(
         options.byte_limit,
         Some(","),
         |output| {
-            let mut csv = csv::WriterBuilder::new()
+            let mut builder = csv::WriterBuilder::new();
+            builder
                 .quote_style(options.quote_style)
-                .flexible(options.allow_short_rows)
-                .from_writer(output);
-            let json_types = write(&mut csv)?;
-            csv.flush().context("failed to flush result CSV")?;
+                .flexible(options.allow_short_rows);
+            let json_types = write(output, &builder)?;
             Ok(GeneratedColumns::Csv {
                 options,
                 json_types,
@@ -162,7 +184,8 @@ fn open_generated<'a>(
     job.check_cancelled()?;
     let workspace = GeneratedWorkspace::new(store)?;
     let path = workspace.0.join(filename);
-    let mut file = File::create(&path).context("failed to create result source")?;
+    let file = File::create(&path).context("failed to create result source")?;
+    let mut file = BufWriter::new(file);
     let columns = write_limited(&mut file, limit, result_too_large, write)?;
     file.flush().context("failed to flush result source")?;
     drop(file);
