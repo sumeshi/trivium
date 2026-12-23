@@ -294,15 +294,17 @@ def verify_wide_table(web, data, root: Path, evidence: Path, report: dict) -> No
         web.script("""
           document.querySelector('.virtual-viewport').addEventListener('wheel',()=>{
             const v=document.querySelector('.virtual-viewport');
-            window.__wideCrossAxis={before:{top:v.scrollTop,left:v.scrollLeft}};
+            window.__wideCrossAxis={top:v.scrollTop,left:v.scrollLeft};
             // Trigger the real First handler before this trusted wheel's rAF,
             // deterministically exercising both axes in one event task.
             document.querySelector('.row-jump [aria-label="First"]').click();
-            window.__wideCrossAxis.after={top:v.scrollTop,left:v.scrollLeft};
           },{once:true});
         """)
         _horizontal_wheel(web, 700)
-        cross_axis = web.script("return window.__wideCrossAxis;")
+        cross_axis = web.script("""
+          const v=document.querySelector('.virtual-viewport');
+          return {before:window.__wideCrossAxis,after:{top:v.scrollTop,left:v.scrollLeft}};
+        """)
         assert cross_axis["before"]["top"] > 0 and cross_axis["after"]["top"] == 0, cross_axis
         assert cross_axis["before"]["left"] == cross_axis["after"]["left"] == 700, cross_axis
         verify_recycled_inputs(web, project_id, report)
