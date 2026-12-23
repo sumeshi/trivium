@@ -1,46 +1,10 @@
 # Contributing
 
-Everyone is welcome to contribute. Small fixes and documentation improvements are a good place to start. For larger changes, please open an issue first to discuss the proposal.
+Everyone is welcome to contribute. Adding a [color theme](definitions/themes), fixing a bug, or improving the README is a good way to start.
 
-## Design principles
+For larger changes, please open an issue first so we can discuss the proposal.
 
-### Code and performance
-
-- Give each piece of state one owner. Derive values where possible and define shared rules, validation, and limits once.
-- Use abstractions only when they clarify responsibilities. Keep distinct behaviors separate. Remove obsolete code, dependencies, and compatibility workarounds.
-- Write code and comments in English. Use clear names and reserve comments for non-obvious decisions.
-- Avoid repeated work. Measure performance under realistic workloads before optimizing or imposing limits.
-
-### Data integrity
-
-- Preserve values and precision. Distinguish missing values from empty strings and literal text. Never silently drop data or show stale results.
-- Distinguish temporary data from saved work. Show what users are about to delete or replace before they confirm.
-
-### Interface
-
-- Fit features into existing workflows. Make each action's scope clear.
-- Reuse shared components so buttons, icons, menus, and dialogs look and behave consistently.
-- Assign colors by purpose across themes. Use consistent spacing and typography. Keep controls in place as selections change.
-- Use concise English. Describe empty states plainly and put optional help in tooltips.
-
-### Tests and review
-
-- Test observable behavior and important edge cases. Share cases for common rules. Avoid duplicate tests and assertions tied to implementation details.
-- When bugs recur, revisit the design. Fix the root cause, check other affected workflows, and add a regression test.
-- Support review findings with evidence and explain the impact.
-
-### Documentation
-
-Keep general user guidance in the [README](README.md) and contributor guidance here. Describe capabilities in plain English, with screenshots where helpful. Omit implementation details, development history, and obvious steps from the README.
-
-## Project specifics
-
-- Respect active filters, selections, and hidden columns when working with logs. **Select all** must include every matching row, even those outside the viewport.
-- Keep previews small. Check responsiveness with large logs, wide tables, and many open files.
-- Use the [shared components](src/lib/components), including column pickers, and follow the [color guidelines](src/app.css). Adding a [color theme](definitions/themes) is a welcome first contribution.
-- Document automation in [CLI.md](CLI.md).
-
-### Development
+## Development
 
 Start from `develop` and reopen the repository in the [Dev Container](.devcontainer/devcontainer.json). The container is configured for WSLg.
 
@@ -56,3 +20,14 @@ npm run tauri dev
 | [Interface](src) | Repository root | `npm run lint`, `npm run test:ui` |
 | Desktop integration | [src-tauri/](src-tauri) | `cargo check --locked` |
 | Log processing and CLI | [crates/engine/](crates/engine) | `cargo test --locked` |
+
+## Before opening a pull request
+
+Use the [design principles](DESIGN.md) to review your change and run the relevant checks above.
+
+- For log operations, check active filters, selections, and hidden columns. **Select all** must include every matching row, even those outside the viewport.
+- For performance changes, try large logs, wide tables, and many open files. Keep previews small.
+- For UI changes, reuse the [shared components](src/lib/components), including column pickers, and follow the [color guidelines](src/app.css).
+- Document desktop features in the [README](README.md) and automation in [CLI.md](CLI.md).
+
+Open your pull request against `develop` and briefly describe what changed and how you checked it.
