@@ -59,12 +59,13 @@ const tabSession=(id,view,writable=true)=>({projectId:id,view,rowSelection:{ids:
 
 test('a later file drop owns the import draft after the native picker replies', () => runSvelteTest(appFixture + String.raw`
 const {toast}=await import('./src/lib/utils/toast.ts');
-const choices=[];
-mockIPC(command=>{
+const choices=[],decisions=[];
+mockIPC((command,args)=>{
+ if(command==='resolve_file_drop') { decisions.push(args);return; }
  assert.equal(command,'plugin:dialog|open');
  return new Promise((resolve,reject)=>choices.push({resolve,reject}));
 });
-const drop=path=>state.fileDrop.handle({type:'drop',paths:[path],ignored:0});
+const drop=path=>state.fileDrop.handle({type:'drop',batch:path,paths:[path],ignored:0});
 const setDelimiter=path=>state.projectController.setPendingDelimiter(path,';');
 const assertDraft=(path,delimiters)=>{
  const draft=get(state.projectState);
@@ -96,6 +97,11 @@ const current=state.pickCsv();
 choices.shift().resolve(['/input/chosen.csv']);
 await current;
 assertDraft('/input/chosen.csv',[]);
+assert.deepEqual(decisions,[
+ {batch:'/input/newer.csv',accept:true},
+ {batch:'/input/another.csv',accept:true},
+ {batch:'/input/another.csv',accept:false}
+]);
 app.$destroy();clearMocks();
 `));
 
@@ -104,13 +110,14 @@ let resolveRead;
 mockIPC((command,args)=>{
  if(command==='load_project') return new Promise(resolve=>{resolveRead=resolve;});
  if(command==='plugin:dialog|open') return ['/input/new.csv'];
+ if(command==='resolve_file_drop') return;
  throw Error(command);
 });
 for(const id of ['a','b']){
  const selecting=state.handleSelectProject(id);
  await new Promise(resolve=>setImmediate(resolve));
  const before=app.$capture_state().importSelectionRevision;
- if(id==='a') state.fileDrop.handle({type:'drop',paths:['/input/new.csv'],ignored:0});
+ if(id==='a') state.fileDrop.handle({type:'drop',batch:'first',paths:['/input/new.csv'],ignored:0});
  else await state.pickCsv();
  resolveRead(detail(id));await selecting;
  assert.ok(app.$capture_state().importSelectionRevision>before);

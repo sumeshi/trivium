@@ -3,7 +3,7 @@ import { caseInsensitivePickerExtensions } from '../utils/pickerExtensions.ts';
 
 export type FileDropEvent =
   | { type: 'enter'; supported: number; ignored: number }
-  | { type: 'drop'; paths: string[]; ignored: number }
+  | { type: 'drop'; batch: string; paths: string[]; ignored: number }
   | { type: 'over' }
   | { type: 'leave' };
 export type FileDropState = { supported: number; ignored: number; blocked: string | null };
@@ -16,15 +16,21 @@ export const UNSUPPORTED_DROP = `Only ${DATA_FILE_TYPES} files are supported.`;
 export function createFileDrop(options: {
   blocked: () => string | null;
   select: (paths: string[]) => void;
+  resolve: (batch: string, accept: boolean) => void;
   notify: (message: string) => void;
 }) {
   const state = writable<FileDropState | null>(null);
   let hover: FileDropState | null = null;
+  let selected: string | null = null;
+  const release = () => {
+    if (selected) options.resolve(selected, false);
+    selected = null;
+  };
   let disposed = false;
   const clear = () => { if (hover) { hover = null; state.set(null); } };
   return {
     state: { subscribe: state.subscribe },
-    clear,
+    clear, release,
     handle(event: FileDropEvent) {
       if (disposed) return;
       if (event.type === 'leave') { clear(); return; }
@@ -43,13 +49,17 @@ export function createFileDrop(options: {
       }
       clear();
       const blocked = options.blocked();
+      const { batch, paths, ignored } = event;
+      if (paths.length) options.resolve(batch, !blocked);
       if (blocked) { options.notify(blocked); return; }
-      const { paths, ignored } = event;
-      if (paths.length) options.select(paths);
+      if (paths.length) {
+        selected = batch;
+        options.select(paths);
+      }
       if (ignored) options.notify(paths.length
         ? `${ignored} unsupported item${ignored === 1 ? '' : 's'} skipped. ${UNSUPPORTED_DROP}`
         : UNSUPPORTED_DROP);
     },
-    dispose() { clear(); disposed = true; },
+    dispose() { clear(); release(); disposed = true; },
   };
 }

@@ -133,6 +133,9 @@ The project stays in Recent either way.`,
     projectController.setPendingFiles(paths);
   };
   const fileDrop = createFileDrop({
+    resolve: (batch, accept) => {
+      void invoke('resolve_file_drop', { batch, accept }).catch(error => console.error(error));
+    },
     blocked: () => !closeReady ? 'Wait for the app to be ready.'
       : close.isBlocked() ? 'Finish the close request before adding files.'
       : tabCloseBusy ? 'Wait for tabs to close before adding files.'
@@ -290,7 +293,10 @@ The project stays in Recent either way.`,
         return;
       }
       const paths = Array.isArray(selected) ? selected : [selected];
-      if (paths.length) selectImportFiles(paths);
+      if (paths.length) {
+        fileDrop.release();
+        selectImportFiles(paths);
+      }
     } catch (error) {
       if (owner !== sidebarOwner || appDestroyed) return;
       console.error(error);
