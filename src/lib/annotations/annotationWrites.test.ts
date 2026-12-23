@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  forgetAnnotationWrites, hasPendingFilterWrites, queueAfterAnnotationWrites, queueAnnotationWrite, waitForAnnotationWrites,
+  awaitAnnotationWritesChecked, forgetAnnotationWrites, hasPendingFilterWrites, queueAfterAnnotationWrites,
+  queueAnnotationWrite, waitForAnnotationWrites,
 } from "./annotationWrites.ts";
 
 function deferred() {
@@ -130,4 +131,16 @@ test("successful case deletion releases remembered failures", async () => {
   await assert.rejects(queueAnnotationWrite(projectId, async () => { throw new Error("failed"); }));
   forgetAnnotationWrites(projectId);
   assert.equal(await queueAfterAnnotationWrites(projectId, async () => "new snapshot"), "new snapshot");
+});
+
+test("checked waits reject once for an unacknowledged annotation failure and allow a retry", async () => {
+  const projectId = "annotation-checked-wait";
+  await assert.rejects(queueAnnotationWrite(projectId, async () => { throw new Error("failed"); }));
+  await assert.rejects(awaitAnnotationWritesChecked([projectId], "Project"),
+    /Project stopped because an annotation could not be saved/);
+  await awaitAnnotationWritesChecked([projectId], "Project");
+  await assert.rejects(queueAnnotationWrite(projectId, async () => { throw new Error("failed again"); }));
+  await assert.rejects(awaitAnnotationWritesChecked([projectId], "Log results"),
+    /Log results stopped because an annotation could not be saved/);
+  await awaitAnnotationWritesChecked([projectId], "Project");
 });

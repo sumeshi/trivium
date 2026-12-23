@@ -546,6 +546,72 @@ test("a cancelled project load does not start after annotation writes drain", as
   });
 });
 
+for (const read of ["loadProject", "countLog"] as const) {
+  test(`a failed queued annotation write rejects ${read} without reading stale data and allows retry`, async () => {
+    const projectId = `checked-read-${read}`;
+    const started = deferred(), gate = deferred();
+    const commands: string[] = [];
+    await withBackend(async command => {
+      commands.push(command);
+      if (command === "update_flag") {
+        started.resolve();
+        await gate.promise;
+        throw new Error("disk full");
+      }
+      if (command === "load_project") return { project: { meta: { id: projectId } }, columns: [], column_kinds: {}, iocs: [] };
+      if (command === "count_log") return { expectedCount: 7 };
+      throw new Error(`Unexpected IPC ${command}`);
+    }, async backend => {
+      const editing = assert.rejects(backend.updateFlag({ projectId, rowIndex: 0, flag: "safe" }), /disk full/);
+      await started.promise;
+      const readProject = () => backend.loadProject(projectId, "load-request");
+      const readCount = () => backend.countLog({
+        projectId, requestId: "count-request", filters: {}, literal: "alice", time: null,
+      });
+      const reading = read === "loadProject" ? readProject() : readCount();
+      await turn();
+      assert.deepEqual(commands, ["update_flag"], "the read waits for the queued write");
+      gate.resolve();
+      await editing;
+      const failure = read === "loadProject" ? /Project stopped/ : /Log results stopped/;
+      await assert.rejects(reading, failure);
+      assert.deepEqual(commands, ["update_flag"], "the stale read never reaches storage");
+      if (read === "loadProject") assert.equal((await readProject()).project.meta.id, projectId);
+      else assert.equal((await readCount()).expectedCount, 7);
+      assert.deepEqual(commands, ["update_flag", read === "loadProject" ? "load_project" : "count_log"]);
+    });
+  });
+}
+
+test("project loads and log counts surface each distinct annotation failure once", async () => {
+  const projectId = "checked-read-repeated-failure";
+  const commands: string[] = [];
+  let failing = true;
+  await withBackend(command => {
+    commands.push(command);
+    if (command === "update_flag") {
+      if (failing) throw new Error("disk full");
+      return { entry: { flag: "safe", memo: "", tags: [], bookmarked: false }, revision: 1, flaggedRecords: 1 };
+    }
+    if (command === "load_project") return { project: { meta: { id: projectId } }, columns: [], column_kinds: {}, iocs: [] };
+    if (command === "count_log") return { expectedCount: 2 };
+    throw new Error(`Unexpected IPC ${command}`);
+  }, async backend => {
+    await assert.rejects(backend.updateFlag({ projectId, rowIndex: 0, flag: "safe" }), /disk full/);
+    await assert.rejects(backend.loadProject(projectId), /Project stopped because an annotation could not be saved/);
+    assert.equal((await backend.countLog({ projectId, requestId: "count", filters: {}, literal: "a", time: null })).expectedCount, 2);
+    await assert.rejects(backend.updateFlag({ projectId, rowIndex: 1, flag: "safe" }), /disk full/);
+    await assert.rejects(backend.countLog({ projectId, requestId: "count", filters: {}, literal: "a", time: null }),
+      /Log results stopped because an annotation could not be saved/);
+    assert.equal((await backend.loadProject(projectId)).project.meta.id, projectId);
+    failing = false;
+    assert.equal((await backend.updateFlag({ projectId, rowIndex: 2, flag: "safe" })).flaggedRecords, 1);
+    assert.deepEqual(commands, [
+      "update_flag", "count_log", "update_flag", "load_project", "update_flag",
+    ]);
+  });
+});
+
 test("ambiguous delete replies are reconciled against the same case before recording a save failure", async () => {
   const projectId = "delete-ack-case";
   for (const outcome of ["removed", "present", "check-failed", "native-rejection"]) {

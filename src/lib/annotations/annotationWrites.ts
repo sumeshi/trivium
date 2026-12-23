@@ -65,7 +65,17 @@ export function queueAfterAnnotationWrites<T>(projectId: string, read: () => Pro
     error => isJobCancelled(error) || isResultChanged(error));
 }
 
-export type AnnotationReadLabel = "Extraction" | "Grouping" | "Nearby events" | "Log results";
+export type AnnotationReadLabel = "Extraction" | "Grouping" | "Nearby events" | "Log results" | "Project" | "Bookmark jump";
+
+function checkAnnotationFailures(
+  sources: ReadonlyArray<{ queue: AnnotationQueue; acknowledgedFailures: number }>,
+  label: AnnotationReadLabel | "Export",
+): void {
+  const failed = sources.filter(({ queue, acknowledgedFailures }) => queue.failures > acknowledgedFailures);
+  if (!failed.length) return;
+  for (const { queue } of failed) queue.acknowledgedFailures = queue.failures;
+  throw new Error(`${label} stopped because an annotation could not be saved. Check the annotations before retrying the ${label.toLowerCase()}.`);
+}
 
 /** Reserve all sources together, after earlier saves and before later edits. */
 export async function queueAnnotationRead<T>(
@@ -85,11 +95,7 @@ export async function queueAnnotationRead<T>(
   try {
     await Promise.all(sources.map(source => source.tail));
     if (signal?.aborted) throw new Error(ERROR_MESSAGES.cancelled);
-    const failed = sources.filter(({ queue, acknowledgedFailures }) => queue.failures > acknowledgedFailures);
-    if (failed.length) {
-      for (const { queue } of failed) queue.acknowledgedFailures = queue.failures;
-      throw new Error(`${label} stopped because an annotation could not be saved. Check the annotations before retrying the ${label.toLowerCase()}.`);
-    }
+    checkAnnotationFailures(sources, label);
     return await read();
   } finally {
     signal?.removeEventListener("abort", release);
@@ -99,6 +105,20 @@ export async function queueAnnotationRead<T>(
 
 export function forgetAnnotationWrites(projectId: string): void {
   queues.delete(projectId);
+}
+
+/** Wait for writes and reject once if an annotation write failed since it was last acknowledged. */
+export async function awaitAnnotationWritesChecked(
+  projectIds: readonly string[], label: AnnotationReadLabel | "Export", signal?: AbortSignal,
+): Promise<void> {
+  const ids = [...new Set(projectIds)];
+  const sources = ids.map(id => {
+    const queue = queueFor(id);
+    return { id, queue, acknowledgedFailures: queue.acknowledgedFailures };
+  });
+  await Promise.all(sources.map(({ id }) => waitForAnnotationWrites(id)));
+  if (signal?.aborted) throw new Error(ERROR_MESSAGES.cancelled);
+  checkAnnotationFailures(sources, label);
 }
 
 /** Reopening needs committed edits. Deleting also waits for active snapshots. */

@@ -18,6 +18,7 @@
 
   let memoDraft = '';
   let memoSaving = false;
+  let alive = true;
   let memoError: string | null = null;
   let conflictMemo: string | null = null;
   let readingConflict = false;
@@ -134,16 +135,25 @@
     // dialog while the accepted save is pending instead of focusing the table.
     backdropEl?.focus();
 
+    const isAttached = () => alive && get(currentProjectId) === editor.projectId
+      && get(memoEditor) === editor;
+
     try {
-      const saved = await saveAnnotation(editor.projectId, row, patch);
-      if (!saved || get(currentProjectId) !== editor.projectId) return;
+      const saved = await saveAnnotation(editor.projectId, row, patch, {
+        detachedFailure: () => 'Failed to update note.',
+        isAttached,
+      });
+      if (!saved || !isAttached()) return;
 
       dispatch('notify', { message: 'Note updated.', tone: 'success' });
-      if (get(memoEditor) === editor) {
-        closeMemoEditor();
-      }
+      closeMemoEditor();
     } catch (error) {
-      if (get(currentProjectId) !== editor.projectId || get(memoEditor) !== editor) return;
+      if (!isAttached()) {
+        // The workspace reports detached failures itself; keep custom save
+        // rejections visible instead of swallowing them when the dialog closed.
+        dispatch('notify', { message: 'Failed to update note.', tone: 'error' });
+        return;
+      }
       if (isMemoConflict(error)) {
         readingConflict = true;
         try {
@@ -236,7 +246,10 @@
     }
   });
 
-  onDestroy(stopMemoEditorSubscription);
+  onDestroy(() => {
+    alive = false;
+    stopMemoEditorSubscription();
+  });
 </script>
 
 {#if $memoEditor}
