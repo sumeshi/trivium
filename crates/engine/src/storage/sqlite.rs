@@ -24,7 +24,7 @@ fn checked_database_path(project_dir: &Path) -> Result<PathBuf> {
         Ok(metadata) if !metadata.is_file() => {
             bail!("Expected a regular project database: {path:?}")
         }
-        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
         _ => Ok(path),
     }
 }
