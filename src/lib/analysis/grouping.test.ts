@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { groupDisplayValue, groupPathKey, groupRowsPage, selectedGroupGranularities, sortGroupTree } from "./grouping.ts";
+import { groupDisplayValue, groupRowsPage, selectedGroupGranularities, visibleGroups } from "./grouping.ts";
 import type { GroupTreeNode } from "../types";
 import type { EditorCondition, EditorGroup } from "../stores/condition";
 import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
@@ -10,7 +10,10 @@ import { createConditionState, presetCondition } from "../stores/condition.ts";
 const node = (label: string, children: GroupTreeNode[] = [], value: unknown = label): GroupTreeNode =>
   ({ label, children, value, count: 1 });
 
-test("group ordering sorts siblings by name or count without flattening or changing source values", () => {
+const ordered = (nodes: GroupTreeNode[], by: "name" | "count", dir: "asc" | "desc") =>
+  visibleGroups(nodes, new Set(), by, dir).map(row => row.node);
+
+test("group ordering sorts siblings by name or count without changing source values", () => {
   const nodes = [
     { ...node("beta", [{ ...node("z"), count: 3 }, node("a")]), count: 4 },
     { ...node("alpha", [node("9007199254740993", [], 9007199254740992)]), count: 2 },
@@ -18,16 +21,17 @@ test("group ordering sorts siblings by name or count without flattening or chang
   ];
   const original = structuredClone(nodes);
   const labels = (by: "name" | "count", direction: "asc" | "desc") =>
-    sortGroupTree(nodes, by, direction).map(part => part.label);
+    ordered(nodes, by, direction).map(part => part.label);
   assert.deepEqual(labels("name", "asc"), ["alpha", "beta", "gamma"]);
   assert.deepEqual(labels("name", "desc"), ["gamma", "beta", "alpha"]);
   assert.deepEqual(labels("count", "asc"), ["alpha", "gamma", "beta"]);
   assert.deepEqual(labels("count", "desc"), ["beta", "alpha", "gamma"]);
-  const sorted = sortGroupTree(nodes, "count", "desc");
-  assert.deepEqual(sorted[0].children.map(part => part.label), ["z", "a"]);
-  const originalPath = [nodes[1], nodes[1].children[0]];
-  const sortedPath = [sorted[1], sorted[1].children[0]];
-  assert.equal(groupPathKey(sortedPath), groupPathKey(originalPath));
+  const expanded = new Set(nodes);
+  const { rows } = groupRowsPage(visibleGroups(nodes, expanded, "count", "desc"), 0);
+  assert.deepEqual(rows.map(row => row.node.label), ["beta", "z", "a", "alpha", "9007199254740993", "gamma"]);
+  const sortedPath = rows[4].path;
+  assert.equal(sortedPath[0], nodes[1]);
+  assert.equal(sortedPath[1], nodes[1].children[0]);
   const state = createConditionState();
   state.filterByGroupPath(["parent", "large"], sortedPath);
   const filtered = get(state.conditionTree);
@@ -37,8 +41,7 @@ test("group ordering sorts siblings by name or count without flattening or chang
 
 test("equal text with different JSON types has distinct paths and restores the selected type", () => {
   const values = (["string", "int"] as const).map(valueKind => ({ ...node("9007199254740993"), valueKind, ...(valueKind === "string" && { quoted: true }) }));
-  assert.notEqual(groupPathKey([values[0]]), groupPathKey([values[1]]));
-  assert.deepEqual(sortGroupTree(values, "name", "asc").map(groupDisplayValue), ["9007199254740993", '"9007199254740993"']);
+  assert.deepEqual(ordered(values, "name", "asc").map(groupDisplayValue), ["9007199254740993", '"9007199254740993"']);
   const state = createConditionState();
   for (const value of values) {
     state.filterByGroupPath(["id"], [value]);
@@ -58,27 +61,25 @@ test("equal text with different JSON types has distinct paths and restores the s
 test("sorting retains null, empty and whitespace groups and exact calendar ranges", () => {
   const day = { ...node("2026-11-14"), range: { start: "2026-11-14T00:00:00Z", end: "2026-11-15T00:00:00Z" } };
   const nodes = [node("", [], null), day, node(""), node(" ")];
-  const sorted = sortGroupTree(nodes, "name", "asc");
+  const sorted = ordered(nodes, "name", "asc");
   assert.deepEqual(sorted.map(groupDisplayValue), ["(empty string)", "(missing / null)", '" "', "2026-11-14"]);
-  assert.equal(new Set(sorted.map(part => groupPathKey([part]))).size, 4);
   assert.deepEqual(sorted.at(-1)?.range, day.range);
-  assert.deepEqual(sortGroupTree(nodes, "name", "desc").map(groupDisplayValue), sorted.map(groupDisplayValue).reverse());
+  assert.deepEqual(ordered(nodes, "name", "desc").map(groupDisplayValue), sorted.map(groupDisplayValue).reverse());
 });
 
 test("sorting precedes pagination and preserves expanded paths across sibling reordering", () => {
   const root = node("parent", Array.from({ length: 205 }, (_, index) =>
     ({ ...node(`child-${String(index).padStart(3, "0")}`), count: index + 1 })));
-  const expanded = new Set([groupPathKey([root])]);
-  const sorted = sortGroupTree([root], "count", "desc");
-  const first = groupRowsPage(sorted, expanded, 0);
-  const second = groupRowsPage(sorted, expanded, 1);
-  const last = groupRowsPage(sorted, expanded, 2);
+  const sorted = visibleGroups([root], new Set([root]), "count", "desc");
+  const first = groupRowsPage(sorted, 0);
+  const second = groupRowsPage(sorted, 1);
+  const last = groupRowsPage(sorted, 2);
   assert.equal(first.rows[1].node.label, "child-204");
   assert.equal(second.rows[0].node.label, "child-105");
   assert.equal(last.rows.at(-1)?.node.label, "child-000");
   const rows = [first, second, last].flatMap(part => part.rows);
   assert.equal(rows.length, 206);
-  assert.equal(new Set(rows.map(part => part.key)).size, 206);
+  assert.equal(new Set(rows.map(part => part.node)).size, 206);
   assert.deepEqual(second.rows[0].path.map(part => part.label), ["parent", "child-105"]);
 });
 
@@ -91,10 +92,7 @@ test("group columns use exact defaults and retain explicit time granularity choi
   assert.deepEqual(selectedGroupGranularities([...columns].reverse(), settings), ["exact", "minute", "hour", "day"]);
 });
 
-test("group keys preserve null, empty, whitespace and embedded separators", () => {
-  const paths = [[node("", [], null)], [node("")], [node(" ")],
-    [node("a\u0001b")], [node("a"), node("b")]];
-  assert.equal(new Set(paths.map(groupPathKey)).size, paths.length);
+test("group labels preserve null, empty and whitespace values", () => {
   assert.equal(groupDisplayValue(node("", [], null)), "(missing / null)");
   assert.equal(groupDisplayValue(node("")), "(empty string)");
   assert.equal(groupDisplayValue(node("  ")), '"  "');
@@ -123,15 +121,17 @@ test("significant whitespace is visible without changing exact group predicates"
 });
 
 test("group pages include expanded ancestors only and clamp after collapse", () => {
-  const children = Array.from({ length: 205 }, (_, index) => node(`child-${index}`));
+  const children = Array.from({ length: 205 }, (_, index) => ({ ...node(`child-${index}`), count: 205 - index }));
   const root = node("parent", children);
-  const open = new Set([groupPathKey([root])]);
-  const page = groupRowsPage([root, node("other")], open, 1);
+  root.count = children.length;
+  const groups = [root, node("other")];
+  const open = visibleGroups(groups, new Set([root]), "count", "desc");
+  const page = groupRowsPage(open, 1);
   assert.equal(page.rows.length, 100);
   assert.equal(page.total, 207);
   assert.equal(page.rows[0].node.label, "child-99");
   assert.deepEqual(page.rows[0].path.map((part) => part.label), ["parent", "child-99"]);
-  const collapsed = groupRowsPage([root, node("other")], new Set(), 2);
+  const collapsed = groupRowsPage(visibleGroups(groups, new Set(), "count", "desc"), 2);
   assert.equal(collapsed.page, 0);
   assert.equal(collapsed.pages, 1);
   assert.deepEqual(collapsed.rows.map((row) => row.node.label), ["parent", "other"]);

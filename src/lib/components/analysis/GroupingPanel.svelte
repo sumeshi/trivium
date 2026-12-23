@@ -8,7 +8,7 @@
   import { datetimeAnalysisColumns } from "../../analysis/analysisColumns";
   import { formatDateTimeInColumn } from "../../analysis/dateDisplay";
   import { showToast } from "../../utils/toast";
-  import { GROUP_GRANULARITIES, GROUP_PAGE_SIZE, groupDisplayValue, groupRowsPage, isMissingGroup, MAX_GROUP_LEVELS, selectedGroupGranularities, sortGroupTree } from "../../analysis/grouping";
+  import { GROUP_GRANULARITIES, GROUP_PAGE_SIZE, groupDisplayValue, groupRowsPage, isMissingGroup, MAX_GROUP_LEVELS, selectedGroupGranularities, visibleGroups } from "../../analysis/grouping";
   import type { GroupGranularity, GroupSortDirection, GroupSortKey } from "../../analysis/grouping";
   import type { Backend, GroupTreeArgs, OpenGroupCsvArgs } from "../../backend";
   import type { GroupTreeNode, GroupTreeResponse, QueryFilters } from "../../types";
@@ -32,7 +32,7 @@
   let nextLevelSelect: HTMLSelectElement | undefined;
   let tree: GroupTreeResponse | null = null;
   let treeScope: GroupTreeArgs | null = null;
-  let expanded = new Set<string>();
+  let expanded = new Set<GroupTreeNode>();
   let page = 0;
   let error = "";
   let loading = false;
@@ -77,8 +77,7 @@
     reads.cancelAll();
     requests.invalidate();
     lastKey = "";
-    tree = null;
-    treeScope = null;
+    clearTree();
     loading = false;
     error = "";
   }
@@ -86,8 +85,8 @@
     lastKey = requestKey;
     void loadTree($backend, projectId, groupColumns, selectedGranularities, effectiveTimeColumn, $appliedFilters);
   }
-  $: sortedNodes = sortGroupTree(tree?.nodes ?? [], sortBy, sortDirection);
-  $: presentation = groupRowsPage(sortedNodes, expanded, page);
+  $: visible = visibleGroups(tree?.nodes ?? [], expanded, sortBy, sortDirection);
+  $: presentation = groupRowsPage(visible, page);
 
   export async function groupByColumn(columnId: string): Promise<void> {
     if (!columns.includes(columnId) || groupColumns.includes(columnId)) return;
@@ -179,23 +178,25 @@
     if (!loading && groupColumns.length > 0) refreshRevision += 1;
   }
 
-  function toggle(key: string) {
+  function toggle(node: GroupTreeNode) {
     const next = new Set(expanded);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
+    if (!next.delete(node)) next.add(node);
     expanded = next;
     page = 0;
+  }
+
+  function clearTree() {
+    tree = null;
+    treeScope = null;
+    page = 0;
+    expanded = new Set();
   }
 
   async function loadTree(
     api: Backend, activeProjectId: string, selected: string[], groupGranularities: GroupGranularity[], time: string, spec: QueryFilters,
   ) {
     reads.cancel("groups");
-    tree = null;
-    treeScope = null;
-    error = "";
-    page = 0;
-    expanded = new Set();
+    clearTree();
     const scope: GroupTreeArgs = structuredClone({
       projectId: activeProjectId, groupColumns: selected, groupGranularities,
       ...(time ? { timeColumn: time } : {}),
@@ -376,13 +377,13 @@
           {#if treeScope?.timeColumn}<div class="group-occurrences"><span>First</span><span>Last</span></div>{/if}
         </div>
       {/if}
-      {#each presentation.rows as row (row.key)}
+      {#each presentation.rows as row (row.node)}
         <div class="group-row" data-depth={row.depth} data-group-label={row.node.label} data-group-missing={isMissingGroup(row.node)} style={`--group-depth: ${row.depth}`}>
           {#if row.node.children.length > 0}
-            <button type="button" class="expand-group" on:click={() => toggle(row.key)}
-              aria-expanded={expanded.has(row.key)} aria-label={`${expanded.has(row.key) ? "Collapse" : "Expand"} group ${groupDisplayValue(row.node)}`}
-              title={expanded.has(row.key) ? "Collapse nested groups" : "Expand nested groups"}>
-              <Icon name={expanded.has(row.key) ? 'down' : 'next'} size={12} />
+            <button type="button" class="expand-group" on:click={() => toggle(row.node)}
+              aria-expanded={expanded.has(row.node)} aria-label={`${expanded.has(row.node) ? "Collapse" : "Expand"} group ${groupDisplayValue(row.node)}`}
+              title={expanded.has(row.node) ? "Collapse nested groups" : "Expand nested groups"}>
+              <Icon name={expanded.has(row.node) ? 'down' : 'next'} size={12} />
             </button>
           {:else}<span class="leaf-mark" aria-hidden="true"></span>{/if}
           <button type="button" class="analysis-row-action group-value" on:click={() => applyPath(row.path)}

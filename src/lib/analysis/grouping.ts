@@ -32,20 +32,10 @@ export function selectedGroupGranularities(
   return columns.map((column) => Object.hasOwn(settings, column) ? settings[column] : "exact");
 }
 
-export type GroupRow = {
-  node: GroupTreeNode;
-  depth: number;
-  path: GroupTreeNode[];
-  key: string;
-};
+type VisibleGroup = { node: GroupTreeNode; parents: GroupTreeNode[] };
 
 // JSON cannot encode NaN/infinity: those keep their nonempty source labels.
 export const isMissingGroup = (node: GroupTreeNode): boolean => node.value === null && node.label === "";
-
-/** JSON tuple keys retain separators, types, null and empty string distinctly. */
-export function groupPathKey(path: GroupTreeNode[]): string {
-  return JSON.stringify(path.map((node) => [isMissingGroup(node), node.label, node.valueKind]));
-}
 
 export function groupDisplayValue(node: GroupTreeNode): string {
   const missing = "(missing / null)";
@@ -53,10 +43,11 @@ export function groupDisplayValue(node: GroupTreeNode): string {
   return exactValueLabel(node.label, "(empty string)", missing, node);
 }
 
-/** Sort siblings before paging, retaining original values and path identities. */
-export function sortGroupTree(
-  nodes: readonly GroupTreeNode[], by: GroupSortKey, direction: GroupSortDirection,
-): GroupTreeNode[] {
+/** Node identity lasts for one result. Siblings share a single ancestor path. */
+export function visibleGroups(
+  nodes: readonly GroupTreeNode[], expanded: ReadonlySet<GroupTreeNode>,
+  by: GroupSortKey, direction: GroupSortDirection,
+): VisibleGroup[] {
   const compareText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
   const names = (left: GroupTreeNode, right: GroupTreeNode) =>
     compareText(left.label, right.label)
@@ -66,40 +57,26 @@ export function sortGroupTree(
   const compare = by === "count"
     ? (left: GroupTreeNode, right: GroupTreeNode) => sign * (left.count - right.count) || names(left, right)
     : (left: GroupTreeNode, right: GroupTreeNode) => sign * names(left, right);
-  const visit = (siblings: readonly GroupTreeNode[]): GroupTreeNode[] => siblings
-    .map(node => ({ ...node, children: visit(node.children) }))
-    .sort(compare);
-  return visit(nodes);
+  const visible: VisibleGroup[] = [];
+  function visit(siblings: readonly GroupTreeNode[], parents: GroupTreeNode[]) {
+    for (const node of [...siblings].sort(compare)) {
+      visible.push({ node, parents });
+      if (expanded.has(node)) visit(node.children, [...parents, node]);
+    }
+  }
+  visit(nodes, []);
+  return visible;
 }
 
-/** Walk only expanded branches, keeping at most one page of rendered rows. */
-export function groupRowsPage(
-  nodes: GroupTreeNode[],
-  expanded: ReadonlySet<string>,
-  requestedPage: number,
-  pageSize = GROUP_PAGE_SIZE,
-): { rows: GroupRow[]; total: number; page: number; pages: number } {
-  const size = Math.max(1, Math.floor(pageSize));
-  const requested = Math.max(0, Math.floor(requestedPage));
-  const rows: GroupRow[] = [];
-  let count = 0;
-  let finalRows: GroupRow[] = [];
-  const visit = (children: GroupTreeNode[], parents: GroupTreeNode[]) => {
-    for (const node of children) {
-      const path = [...parents, node];
-      const key = groupPathKey(path);
-      const row = { node, depth: parents.length, path, key };
-      if (count >= requested * size && rows.length < size) rows.push(row);
-      if (count % size === 0) finalRows = [];
-      finalRows.push(row);
-      count += 1;
-      if (expanded.has(key)) visit(node.children, path);
-    }
-  };
-  visit(nodes, []);
-  const pages = Math.max(1, Math.ceil(count / size));
-  const page = Math.min(requested, pages - 1);
-  return { rows: page === requested ? rows : finalRows, total: count, page, pages };
+export function groupRowsPage(visible: readonly VisibleGroup[], requestedPage: number) {
+  const total = visible.length;
+  const pages = Math.max(1, Math.ceil(total / GROUP_PAGE_SIZE));
+  const page = Math.max(0, Math.min(requestedPage, pages - 1));
+  const start = page * GROUP_PAGE_SIZE;
+  const rows = visible.slice(start, start + GROUP_PAGE_SIZE).map(({ node, parents }) => ({
+    node, depth: parents.length, path: [...parents, node],
+  }));
+  return { rows, total, page, pages };
 }
 
 /** Exact constraints for every selected level, retaining source text and bounds. */
