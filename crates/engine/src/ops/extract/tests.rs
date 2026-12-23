@@ -1,3 +1,4 @@
+use crate::analysis::AggregationLimits;
 use crate::annotation::AnnotationPatch;
 use std::{
     fs,
@@ -243,7 +244,7 @@ fn internal_missing_and_repeated_column_inputs_do_not_publish_partial_cases() {
     let error = scan::build(
         &case.store,
         case.payload(),
-        aggregate::Limits {
+        AggregationLimits {
             distinct: 1,
             bytes: 4096,
         },
@@ -271,7 +272,7 @@ fn cancelling_before_scan_or_during_csv_creation_leaves_no_case_or_generation_fi
     let table = scan::build(
         &case.store,
         case.payload(),
-        aggregate::Limits::default(),
+        AGGREGATION_LIMITS,
         &JobContext::none(),
     )
     .unwrap();
@@ -387,7 +388,7 @@ fn byte_and_value_limits_fail_without_truncating_or_publishing_a_case() {
     let error = scan::build(
         &case.store,
         case.payload(),
-        aggregate::Limits {
+        AggregationLimits {
             distinct: 100_000,
             bytes: 256,
         },

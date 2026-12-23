@@ -930,7 +930,7 @@ fn csv_export_warns_when_json_types_and_absence_are_lost() {
 }
 
 #[test]
-fn diff_distinct_limit_applies_across_both_projects_before_publishing() {
+fn diff_publishes_all_keys_across_large_overlapping_projects() {
     let root = tempfile::tempdir().unwrap();
     let mut cli = Session::start(&root.path().join("workspace"));
     let mut import = |start: u32| {
@@ -946,17 +946,22 @@ fn diff_distinct_limit_applies_across_both_projects_before_publishing() {
     let (a, b) = (import(0), import(50_000));
     let destination = root.path().join("result.csv");
     fs::write(&destination, "previous").unwrap();
-    let request = json!({"method":"diff","params":{
-        "projectIdA":a, "projectIdB":b, "keyColumns":["c000001"],
-        "destination":destination, "allowOverwrite":true
-    }});
-    let rejected = cli.raw(format!("{request}\n").as_bytes());
-    assert_eq!(rejected["error"]["code"], "operation_failed");
-    assert!(rejected["error"]["message"]
-        .as_str()
-        .unwrap()
-        .contains("distinct keys"));
-    assert_eq!(fs::read_to_string(destination).unwrap(), "previous");
+    let result = cli.call(
+        "diff",
+        json!({
+            "projectIdA":a, "projectIdB":b, "keyColumns":["c000001"],
+            "destination":destination, "allowOverwrite":true
+        }),
+    );
+    assert_eq!(
+        result["status_counts"],
+        json!({
+            "only_a": 50_000, "only_b": 50_000, "same": 1, "changed": 0
+        })
+    );
+    assert_eq!(result["entries"].as_array().unwrap().len(), 100_001);
+    let mut csv = csv::Reader::from_path(destination).unwrap();
+    assert_eq!(csv.records().map(Result::unwrap).count(), 100_001);
     cli.finish();
 }
 

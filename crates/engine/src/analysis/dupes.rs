@@ -1,12 +1,11 @@
 use std::{collections::HashMap, mem::size_of};
 
 use super::key_table::{reserve_entry, table_bytes, ALLOCATION_OVERHEAD};
+use super::AGGREGATION_LIMITS;
 use crate::{error::AppError, jobs::JobContext, value_utils::CellColumns};
 
-const MAX_INDEX_BYTES: usize = 64 * 1024 * 1024;
-
 fn limit_error() -> AppError {
-    AppError::Message("Exact duplicate index exceeds 64 MiB. Choose fewer or shorter key columns or use a smaller source. Paging only reduces the returned rows.".into())
+    AppError::Message(format!("Exact duplicate index exceeds {} MiB. Choose fewer or shorter key columns or use a smaller source.", AGGREGATION_LIMITS.bytes >> 20))
 }
 
 /// Keep one source ID per distinct key. The bitmap marks every occurrence, including the first.
@@ -20,7 +19,7 @@ pub(crate) struct DuplicateIndex {
 
 impl DuplicateIndex {
     pub(crate) fn new(rows: usize) -> Result<Self, AppError> {
-        Self::with_budget(rows, MAX_INDEX_BYTES)
+        Self::with_budget(rows, AGGREGATION_LIMITS.bytes)
     }
 
     fn with_budget(rows: usize, bytes: usize) -> Result<Self, AppError> {

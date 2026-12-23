@@ -39,8 +39,8 @@ struct Event {
     text: String,
 }
 
-const MAX_SPANS: usize = 10_000;
-const MAX_SPAN_BYTES: usize = 32 * 1024 * 1024;
+const MAX_SPANS: usize = super::MAX_PANEL_ITEMS;
+const MAX_SPAN_BYTES: usize = super::MAX_PANEL_LABEL_BYTES;
 
 #[derive(Default)]
 struct SpanBudget {

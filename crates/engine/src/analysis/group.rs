@@ -17,8 +17,8 @@ pub(crate) struct GroupValue {
 type Children = HashMap<(String, CellKind), PartialNode>;
 
 pub const MAX_GROUP_LEVELS: usize = 8;
-pub const MAX_GROUP_NODES: usize = 10_000;
-pub(crate) const MAX_LABEL_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_GROUP_NODES: usize = super::MAX_PANEL_ITEMS;
+pub(crate) const MAX_LABEL_BYTES: usize = super::MAX_PANEL_LABEL_BYTES;
 
 #[derive(Debug, Default)]
 struct PartialNode {
@@ -83,7 +83,7 @@ impl GroupTreeBuilder {
         &mut self,
         levels: &mut Vec<GroupValue>,
         observation: Option<Observation>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), String> {
         self.insert(levels, observation, MAX_GROUP_NODES, MAX_LABEL_BYTES)
     }
 
@@ -93,9 +93,11 @@ impl GroupTreeBuilder {
         observation: Option<Observation>,
         max_nodes: usize,
         max_bytes: usize,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), String> {
         if levels.len() > MAX_GROUP_LEVELS {
-            return Err("Grouping supports at most 8 matching column levels.");
+            return Err(format!(
+                "Grouping supports at most {MAX_GROUP_LEVELS} matching column levels."
+            ));
         }
         let mut node = &mut self.root;
         for GroupValue {
@@ -113,7 +115,7 @@ impl GroupTreeBuilder {
                 Entry::Vacant(entry) => {
                     if self.nodes >= max_nodes || bytes > max_bytes.saturating_sub(self.label_bytes)
                     {
-                        return Err("Too many group values (limit: 10,000 groups / 32 MiB labels). Add a filter or remove a grouping level.");
+                        return Err(format!("Too many group values (limit of {max_nodes} groups and {} MiB of labels). Add a filter or remove a grouping level.", max_bytes >> 20));
                     }
                     self.nodes += 1;
                     self.label_bytes += bytes;
@@ -170,7 +172,7 @@ mod tests {
     use serde_json::json;
 
     impl GroupTreeBuilder {
-        fn add_row(&mut self, labels: &[String], values: &[Value]) -> Result<(), &'static str> {
+        fn add_row(&mut self, labels: &[String], values: &[Value]) -> Result<(), String> {
             self.add_with_limits(labels, values, MAX_GROUP_NODES, MAX_LABEL_BYTES)
         }
 
@@ -180,7 +182,7 @@ mod tests {
             values: &[Value],
             max_nodes: usize,
             max_bytes: usize,
-        ) -> Result<(), &'static str> {
+        ) -> Result<(), String> {
             let mut levels = labels
                 .iter()
                 .zip(values)

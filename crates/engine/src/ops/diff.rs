@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::analysis::AGGREGATION_LIMITS;
 use crate::error::AppError;
 use crate::export::atomic::{validate_destination, write_atomically, PublishMode};
 use crate::export::write_checked_csv;
@@ -16,8 +17,6 @@ use crate::project_io::ProjectBatchReader;
 use crate::store::ProjectsStore;
 use crate::value_utils::{json_kind, CellColumns};
 
-const MAX_DISTINCT_KEYS: usize = 100_000;
-const MAX_AGGREGATION_BYTES: usize = 256 * 1024 * 1024;
 const DIFF_CSV_RESULT_COLUMNS: [&str; 3] = ["status", "count_a", "count_b"];
 
 #[derive(Debug, Deserialize)]
@@ -156,14 +155,14 @@ struct KeyAccum {
 }
 
 fn budget_error() -> AppError {
-    AppError::Message("Diff exceeds the 256 MiB aggregation budget. Choose fewer key columns or compare smaller projects.".into())
+    AppError::Message(format!("Diff exceeds the {} MiB aggregation budget. Choose fewer key columns or compare smaller projects.", AGGREGATION_LIMITS.bytes >> 20))
 }
 
 impl KeyAccum {
     fn new() -> Self {
         Self {
             keys: HashMap::new(),
-            remaining_bytes: MAX_AGGREGATION_BYTES,
+            remaining_bytes: AGGREGATION_LIMITS.bytes,
             typed: false,
         }
     }
@@ -179,9 +178,9 @@ impl KeyAccum {
             counts.totals[side] += 1;
             return Ok(());
         }
-        if self.keys.len() >= MAX_DISTINCT_KEYS {
+        if self.keys.len() >= AGGREGATION_LIMITS.distinct {
             return Err(AppError::Message(format!(
-                "Diff exceeds {MAX_DISTINCT_KEYS} distinct keys. Choose fewer key columns or compare smaller projects."
+                "Diff exceeds {} distinct keys. Choose fewer key columns or compare smaller projects.", AGGREGATION_LIMITS.distinct
             )));
         }
         let mut bytes = key.len().saturating_add(256).saturating_add(column_bytes);
@@ -243,7 +242,7 @@ fn count_keys(
             columns.row_key(
                 row,
                 &mut key,
-                MAX_AGGREGATION_BYTES,
+                AGGREGATION_LIMITS.bytes,
                 budget_error,
                 Some(&mut values),
             )?;

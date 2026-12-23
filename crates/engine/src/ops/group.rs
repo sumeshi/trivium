@@ -270,7 +270,7 @@ fn build_tree(
                 .and_then(|value| datetime_value_nanos(&value, time_format.as_ref()))
                 .map(|nanos| Observation { nanos, row_index });
             tree.add_levels(&mut path, observation)
-                .map_err(|message| AppError::Message(message.into()))?;
+                .map_err(AppError::Message)?;
             scanned += 1;
         }
         job.report_progress(

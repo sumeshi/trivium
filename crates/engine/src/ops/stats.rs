@@ -1,7 +1,8 @@
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::analysis::stats::{ColumnStats, StatsAccumulator, StatsLimits};
+use crate::analysis::stats::{ColumnStats, StatsAccumulator};
+use crate::analysis::{AggregationLimits, AGGREGATION_LIMITS};
 use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::store::ProjectsStore;
@@ -41,14 +42,14 @@ pub fn column_stats_with_job(
     payload: ColumnStatsPayload,
     job: &JobContext,
 ) -> Result<ColumnStats, AppError> {
-    column_stats_with_limits(store, payload, job, StatsLimits::default())
+    column_stats_with_limits(store, payload, job, AGGREGATION_LIMITS)
 }
 
 fn column_stats_with_limits(
     store: &ProjectsStore,
     payload: ColumnStatsPayload,
     job: &JobContext,
-    limits: StatsLimits,
+    limits: AggregationLimits,
 ) -> Result<ColumnStats, AppError> {
     let source = AnalysisSource::open(store, payload.project_id, &payload.spec, job)?;
     let field = source.meta.require_column(&payload.column)?;
@@ -133,7 +134,7 @@ mod tests {
                 ..Default::default()
             },
         };
-        let limits = StatsLimits {
+        let limits = AggregationLimits {
             distinct: 2,
             bytes: 4096,
         };

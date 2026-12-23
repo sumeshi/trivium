@@ -449,7 +449,7 @@ fn escaped_json_strings_respect_the_transient_budget_even_when_the_pattern_has_n
     let error = scan::build(
         &case.store,
         all_columns(&case, Some("not-present")),
-        aggregate::Limits {
+        AggregationLimits {
             distinct: 100,
             bytes: 128,
         },

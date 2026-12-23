@@ -4,6 +4,7 @@ use polars::prelude::{DataType, Series};
 use serde::Serialize;
 
 use super::key_table::{reserve_entry, table_bytes, ALLOCATION_OVERHEAD};
+use super::{AggregationLimits, AGGREGATION_LIMITS};
 use crate::analysis::infer::{dtype_kind, ColumnKind, KindFlags};
 use crate::error::AppError;
 use crate::jobs::JobContext;
@@ -16,23 +17,6 @@ mod tests;
 const TOP_VALUES: usize = 20;
 /// The rare list is bounded too: the UI must never receive every unique value.
 const RARE_VALUES: usize = 20;
-const MAX_DISTINCT_VALUES: usize = 100_000;
-const MAX_AGGREGATION_BYTES: usize = 32 * 1024 * 1024;
-
-#[derive(Clone, Copy)]
-pub(crate) struct StatsLimits {
-    pub(crate) distinct: usize,
-    pub(crate) bytes: usize,
-}
-
-impl Default for StatsLimits {
-    fn default() -> Self {
-        Self {
-            distinct: MAX_DISTINCT_VALUES,
-            bytes: MAX_AGGREGATION_BYTES,
-        }
-    }
-}
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, ts_rs::TS)]
 pub struct ValueCount {
@@ -80,17 +64,17 @@ pub(crate) struct StatsAccumulator {
     flags: KindFlags,
     counts: HashMap<(Cow<'static, str>, Option<CellKind>), Cell<u64>>,
     missing: u64,
-    limits: StatsLimits,
+    limits: AggregationLimits,
     key_bytes: usize,
     failure: Option<String>,
 }
 
 impl StatsAccumulator {
     pub fn new(column: &str, dtype: &DataType) -> Self {
-        Self::with_limits(column, dtype, StatsLimits::default())
+        Self::with_limits(column, dtype, AGGREGATION_LIMITS)
     }
 
-    pub(crate) fn with_limits(column: &str, dtype: &DataType, limits: StatsLimits) -> Self {
+    pub(crate) fn with_limits(column: &str, dtype: &DataType, limits: AggregationLimits) -> Self {
         Self {
             column: column.into(),
             hinted: dtype_kind(dtype),

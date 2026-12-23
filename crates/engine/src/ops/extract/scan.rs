@@ -16,9 +16,10 @@ use crate::{
 };
 
 use super::{
-    aggregate::{limit_error, Accumulator, ExtractValue, Limits},
+    aggregate::{limit_error, Accumulator, ExtractValue},
     ExtractPayload, ExtractScope,
 };
+use crate::analysis::AggregationLimits;
 
 const MAX_METADATA_BYTES: usize = 512 * 1024;
 const MAX_COLUMNS: usize = 4096;
@@ -39,7 +40,7 @@ struct ScanColumns<'a> {
 pub(super) fn build(
     store: &ProjectsStore,
     payload: ExtractPayload,
-    limits: Limits,
+    limits: AggregationLimits,
     job: &JobContext,
 ) -> Result<ExtractedTable, AppError> {
     job.check_cancelled()?;

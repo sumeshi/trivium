@@ -1,6 +1,8 @@
 use std::{collections::HashMap, mem::size_of};
 
-use crate::{error::AppError, formats::FormatOccurrence, jobs::JobContext};
+use crate::{
+    analysis::AggregationLimits, error::AppError, formats::FormatOccurrence, jobs::JobContext,
+};
 
 pub(super) struct ExtractValue {
     pub value: String,
@@ -9,23 +11,7 @@ pub(super) struct ExtractValue {
 }
 
 pub(super) const MAX_VALUE_BYTES: usize = 64 * 1024;
-pub(super) const MAX_DISTINCT: usize = 100_000;
-pub(super) const MAX_BYTES: usize = 32 * 1024 * 1024;
 const ALLOCATION_BYTES: usize = 32;
-
-#[derive(Clone, Copy)]
-pub(super) struct Limits {
-    pub distinct: usize,
-    pub bytes: usize,
-}
-impl Default for Limits {
-    fn default() -> Self {
-        Self {
-            distinct: MAX_DISTINCT,
-            bytes: MAX_BYTES,
-        }
-    }
-}
 
 struct Count {
     occurrences: u64,
@@ -38,7 +24,7 @@ struct Count {
 pub(super) struct Accumulator {
     counts: HashMap<String, Count>,
     bytes: usize,
-    limits: Limits,
+    limits: AggregationLimits,
 }
 
 pub(super) fn limit_error() -> AppError {
@@ -46,7 +32,7 @@ pub(super) fn limit_error() -> AppError {
 }
 
 impl Accumulator {
-    pub fn new(limits: Limits) -> Self {
+    pub fn new(limits: AggregationLimits) -> Self {
         Self {
             counts: HashMap::new(),
             bytes: 0,

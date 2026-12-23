@@ -171,17 +171,15 @@ fn nested_null_empty_whitespace_and_large_integer_text_drill_down_exactly() {
 }
 
 #[test]
-fn rejects_excessive_cardinality_depth_and_duplicate_grouping_columns() {
+fn accepts_many_values_but_rejects_excessive_depth_and_duplicate_grouping_columns() {
     let mut body = String::from("value\n");
     for row in 0..10_001 {
         body.push_str(&format!("item-{row}\n"));
     }
     let (root, store, id, columns) = setup(&body, "csv");
     assert_eq!(columns.len(), 1);
-    let error = ops::group::group_tree(&store, payload(id, &columns))
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("10,000"), "{error}");
+    let tree = ops::group::group_tree(&store, payload(id, &columns)).unwrap();
+    assert_eq!(tree.nodes.len(), 10_001);
     let repeated = vec![columns[0].clone(); 2];
     let error = ops::group::group_tree(&store, payload(id, &repeated))
         .unwrap_err()
