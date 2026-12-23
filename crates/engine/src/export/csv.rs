@@ -11,7 +11,7 @@ use super::{
 use crate::{
     annotation_columns::leading_annotation_width,
     error::AppError,
-    import::csv::{validate_width, MAX_CSV_COLUMNS},
+    import::csv::validate_width,
     jobs::JobContext,
     ops::{
         analysis_data::AnalysisSource,
@@ -152,7 +152,6 @@ pub fn export_project_with_job(
     validate_width(
         headers.len(),
         leading_annotation_width(headers.iter().map(String::as_str)),
-        MAX_CSV_COLUMNS,
         format_args!("Exported CSV header"),
     )
     .map_err(|error| {

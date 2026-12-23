@@ -8,7 +8,7 @@ use std::{
 
 use super::{
     check_annotation_headers, flag_entry, invalid_delimiter, valid_delimiter, BatchLimits,
-    ColumnOptions,
+    ColumnOptions, MAX_CSV_COLUMNS,
 };
 use crate::{
     annotation_columns::{leading_annotation_width, ANNOTATION_COLUMNS},
@@ -21,8 +21,7 @@ use crate::{
 mod positions;
 mod quotes;
 pub(crate) use positions::PhysicalPositions;
-pub(super) use quotes::unreadable_tail;
-pub(crate) use quotes::{complete_prefix, QuoteCheckedReader};
+pub(crate) use quotes::{complete_prefix, unreadable_tail, QuoteCheckedReader};
 
 pub(super) struct Prepared {
     pub reader: csv::Reader<Box<dyn Read>>,
@@ -39,13 +38,12 @@ pub(super) struct Prepared {
 pub(crate) fn validate_width(
     width: usize,
     annotations: usize,
-    max_columns: usize,
     location: std::fmt::Arguments<'_>,
 ) -> Result<(), AppError> {
     let source_columns = width.saturating_sub(annotations);
-    if source_columns > max_columns {
+    if source_columns > MAX_CSV_COLUMNS {
         return Err(AppError::InvalidImportSource(format!(
-            "{location} has {source_columns} data columns; the limit is {max_columns} (plus recognized leading Trivium annotation columns). No columns were discarded."
+            "{location} has {source_columns} data columns; the limit is {MAX_CSV_COLUMNS} (plus recognized leading Trivium annotation columns). No columns were discarded."
         )));
     }
     Ok(())
@@ -67,7 +65,6 @@ pub(crate) fn validate_recovery_record(
     line: usize,
     restore_annotations: bool,
     annotation_width: usize,
-    max_columns: usize,
 ) -> Result<Option<AppError>, AppError> {
     if let Some(error) = record
         .filter(|_| restore_annotations)
@@ -78,7 +75,6 @@ pub(crate) fn validate_recovery_record(
     validate_width(
         width,
         annotation_width,
-        max_columns,
         format_args!("CSV record at line {line}"),
     )?;
     Ok(None)
@@ -111,8 +107,7 @@ fn open_reader(
     let positions = PhysicalPositions::default();
     let input: Box<dyn Read> = Box::new(
         quotes::QuoteCheckedReader::new(input, separator, job.id(), positions.clone())
-            .with_previews(capture_previews)
-            .with_column_limit(columns.max_columns),
+            .with_previews(capture_previews),
     );
     let reader = csv::ReaderBuilder::new()
         .delimiter(separator)
@@ -137,7 +132,6 @@ pub(super) fn prepare(
     if !valid_delimiter(separator) {
         return Err(invalid_delimiter());
     }
-    let max_columns = columns.max_columns;
     let (mut reader, mut positions) =
         open_reader(path, separator, limits, options, job, false, columns)?;
     let first_kind = if options.has_headers {
@@ -177,7 +171,6 @@ pub(super) fn prepare(
         validate_width(
             original_width,
             annotations,
-            max_columns,
             format_args!("{first_kind} at line {line}"),
         )?;
     }
@@ -214,7 +207,6 @@ pub(super) fn prepare(
                 start.line,
                 restore_annotations,
                 annotations,
-                max_columns,
             )?
             .is_some()
             {

@@ -238,6 +238,40 @@ fn filtered_blank_text_stays_distinct_without_changing_the_chart_type() {
 }
 
 #[test]
+fn empty_and_null_only_stats_reuse_the_source_kind() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("selection.jsonl");
+    fs::write(
+        &path,
+        concat!(
+            r#"{"time":"2026-11-14T00:00:00Z","n":1}"#,
+            "\n",
+            r#"{"time":null,"n":null,"status":"missing"}"#,
+        ),
+    )
+    .unwrap();
+    let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
+    let id = common::import(&store, &path);
+    let columns = common::column_ids(&store, id);
+    for (search, missing) in [("no-match", 0), ("missing", 1)] {
+        for (name, kind) in [("/time", "datetime"), ("/n", "int")] {
+            let params =
+                json!({"projectId": id, "column": common::id(&columns, name), "search": search});
+            let stats =
+                ops::stats::column_stats(&store, serde_json::from_value(params.clone()).unwrap())
+                    .unwrap();
+            let histogram =
+                ops::histogram::histogram(&store, serde_json::from_value(params).unwrap()).unwrap();
+            assert_eq!(
+                (stats.kind.as_str(), stats.unique, stats.missing),
+                (kind, 0, missing)
+            );
+            assert_eq!(histogram.kind, kind);
+        }
+    }
+}
+
+#[test]
 fn stats_histogram_and_time_analysis_infer_types_from_the_same_filtered_rows() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("mixed.jsonl");

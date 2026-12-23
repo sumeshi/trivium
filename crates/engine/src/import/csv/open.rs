@@ -1,4 +1,4 @@
-use super::{reader, AppError, BatchLimits, CsvImporter, IssueSink, JobContext, MAX_CSV_COLUMNS};
+use super::{reader, AppError, BatchLimits, CsvImporter, IssueSink, JobContext};
 use std::path::Path;
 
 use crate::import::options::ImportOptions;
@@ -6,7 +6,6 @@ use crate::storage::COLUMN_WIDTH_SAMPLE_ROWS;
 
 #[derive(Clone, Copy)]
 pub(crate) struct ColumnOptions {
-    pub max_columns: usize,
     pub restore_annotations: bool,
     /// Generated CSV can encode trailing nulls as absent fields.
     pub allow_short_rows: bool,
@@ -35,7 +34,7 @@ impl CsvImporter {
         restore_annotations: bool,
         job: &JobContext,
     ) -> Result<Self, AppError> {
-        Self::open_with_column_limit(
+        Self::open_with_columns(
             path,
             delimiter,
             limits,
@@ -43,14 +42,13 @@ impl CsvImporter {
             job,
             None,
             ColumnOptions {
-                max_columns: MAX_CSV_COLUMNS,
                 restore_annotations,
                 allow_short_rows: false,
             },
         )
     }
 
-    pub(crate) fn open_with_column_limit(
+    pub(crate) fn open_with_columns(
         path: &Path,
         delimiter: Option<u8>,
         limits: BatchLimits,

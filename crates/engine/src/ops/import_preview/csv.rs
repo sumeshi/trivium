@@ -5,8 +5,8 @@ use crate::{
     import::{
         csv::{
             check_annotation_headers, complete_prefix, flag_entry, strict_min_fields,
-            validate_recovery_record, validate_width, PhysicalPositions, QuoteCheckedReader,
-            MAX_CSV_COLUMNS,
+            unreadable_tail, validate_recovery_record, validate_width, PhysicalPositions,
+            QuoteCheckedReader,
         },
         options::ImportOptions,
     },
@@ -115,7 +115,6 @@ pub(super) fn preview(
             validate_width(
                 expected,
                 annotation_width,
-                MAX_CSV_COLUMNS,
                 format_args!("CSV header at line {}", start.line),
             )?;
             restore = restore_annotations
@@ -150,7 +149,9 @@ pub(super) fn preview(
         job.check_cancelled()?;
         let raw = match record {
             Ok(raw) => raw,
-            Err(error) if matches!(error.kind(), csv::ErrorKind::Io(error) if error.kind() == std::io::ErrorKind::InvalidData) =>
+            Err(error)
+                if matches!(error.kind(), csv::ErrorKind::Io(error) if error.kind() == std::io::ErrorKind::InvalidData)
+                    && !(options.recover && unreadable_tail(&error).is_some()) =>
             {
                 return Err(positions.parse_error("CSV data", &error));
             }
@@ -175,7 +176,6 @@ pub(super) fn preview(
                 start.line,
                 restore,
                 annotation_width,
-                MAX_CSV_COLUMNS,
             )? {
                 result.warning(format!(
                     "CSV line {}: Invalid restored annotation: {error}",
@@ -227,7 +227,6 @@ pub(super) fn preview(
             validate_width(
                 record_width,
                 annotation_width,
-                MAX_CSV_COLUMNS,
                 format_args!("CSV record at line {}", start.line),
             )?;
         }
