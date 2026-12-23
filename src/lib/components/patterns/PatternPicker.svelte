@@ -204,7 +204,7 @@
   input, textarea { width: 100%; min-width: 0; padding: 5px 7px; color: var(--fg); background: var(--surface); border: 1px solid var(--border); border-radius: 4px; font: inherit; }
   textarea { font-family: var(--font-mono); resize: vertical; }
   .pattern-find { margin-bottom: 5px; }
-  .pattern-list { max-height: min(300px, 40vh); overflow: auto; }
+  .pattern-list { height: min(300px, 40vh); overflow: auto; }
   .pattern-row { display: flex; align-items: center; gap: 2px; border-bottom: 1px solid var(--border); }
   .pattern-select { min-width: 0; flex: 1; display: flex; flex-direction: column; align-items: start; gap: 2px; padding: 5px; text-align: left; border: 0; background: transparent; color: var(--fg); }
   .pattern-expression { display: block; width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: 400 10px/14px var(--font-mono); }

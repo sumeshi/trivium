@@ -184,15 +184,7 @@ def _verify_pattern_editor_focus(web) -> None:
 
 def _custom_pattern(web, name):
     web.named("Choose search patterns")
-    wait_for(lambda: web.script("""
-      const picker=document.querySelector('#search-pattern-menu .pattern-picker');
-      return !!picker&&!picker.textContent.includes('Loading patterns…');
-    """), bool, "pattern catalog finishes loading before pointer input")
-    web.async_script("const done=arguments[arguments.length-1];requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)));")
-    button = web.script("return [...document.querySelectorAll('#search-pattern-menu button')].find(e=>e.textContent.trim()==='New pattern');")
-    web.tap(button)
-    wait_for(lambda: web.script("return !!document.querySelector('#search-pattern-menu [aria-label=\"Pattern name\"]');"),
-             bool, "New pattern opens its editor without dismissing the picker")
+    web.named("New pattern", "#search-pattern-menu")
     web.write('[aria-label="Pattern name"]', name)
     web.write('[aria-label="Pattern expression"]', "TOKEN-[0-9]{2}")
     web.tap(web.element('.brand-name'))
@@ -234,7 +226,10 @@ def _custom_pattern(web, name):
     assert web.script("return [...document.querySelectorAll('.data-row:not(.loading)')].map(e=>Number(e.dataset.rowIndex));") == [2]
     frozen = web.query()
     web.named("Choose search patterns")
+    actions = web.node("#search-pattern-menu .pattern-actions")
+    top = web.script("return arguments[0].getBoundingClientRect().top;", actions)
     web.write('#search-pattern-menu [aria-label="Find a pattern"]', name)
+    assert web.script("return arguments[0].getBoundingClientRect().top;", actions) == top, "Pattern actions moved as results changed"
     button = web.script("return [...document.querySelectorAll('#search-pattern-menu button')].find(e=>e.getAttribute('aria-label')===arguments[0]);", f"Edit {name}")
     web.tap(button)
     wait_for(lambda: web.script("return !!document.querySelector('#search-pattern-menu [aria-label=\"Pattern definition JSON\"]');"),
