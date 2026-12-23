@@ -1,4 +1,4 @@
-import { get, writable } from "svelte/store";
+import { derived, get, writable } from "svelte/store";
 import type { AnnotationPatch, Backend, BulkAnnotateArgs } from "../backend";
 import type { BulkApplied, QueryFilters } from "../types";
 import { selectionTarget, type RowSelection } from "../table/selection.ts";
@@ -17,30 +17,56 @@ export interface BulkDraft {
   tagOperation: BulkTagOperation;
 }
 
-export const EMPTY_BULK_DRAFT: Readonly<BulkDraft> = {
+const EMPTY_BULK_DRAFT: Readonly<BulkDraft> = {
   target: "filtered", flag: "keep", memo: "", clearMemo: false, tag: "", tagOperation: "add",
 };
 
-/** A tab keeps its edit and pending operation across panel and view remounts. */
+type BulkOperation = "apply" | "undo";
+
+interface BulkEditorState {
+  form: BulkDraft;
+  applied: BulkDraft | null;
+  busy: boolean;
+}
+
+function sameEdit(form: BulkDraft, applied: BulkDraft | null): boolean {
+  return applied !== null && form.target === applied.target && form.flag === applied.flag
+    && form.memo === applied.memo && form.clearMemo === applied.clearMemo
+    && form.tag === applied.tag && form.tagOperation === applied.tagOperation;
+}
+
+/** Each tab owns its form. Reapplying a saved edit is optional. */
 export function createBulkEditor() {
-  const state = writable<{ draft: BulkDraft | null; busy: boolean }>({ draft: null, busy: false });
+  const empty: BulkEditorState = { form: EMPTY_BULK_DRAFT, applied: null, busy: false };
+  const state = writable(empty);
+  const editor = derived(state, ({ form, applied, busy }) => {
+    const patch = buildBulkPatch(form);
+    const hasPatch = Object.keys(patch).length > 0;
+    const dirty = hasPatch && !sameEdit(form, applied);
+    return { form, patch, hasPatch, draft: dirty ? form : null, busy };
+  });
   return {
-    subscribe: state.subscribe,
-    edit(draft: BulkDraft | null) {
-      if (!get(state).busy) state.set({ draft, busy: false });
-    },
-    async run(submitted: BulkDraft | null, write: () => Promise<BulkApplied | null>) {
+    subscribe: editor.subscribe,
+    edit(change: Partial<BulkDraft>) {
       const current = get(state);
-      if (current.busy) return;
-      let draft = submitted ?? current.draft;
-      state.set({ draft, busy: true });
+      if (!current.busy) state.set({ ...current, form: { ...current.form, ...change } });
+    },
+    discard() {
+      if (!get(state).busy) state.set(empty);
+    },
+    async run(operation: BulkOperation, write: () => Promise<BulkApplied | null>) {
+      const { form, applied, busy } = get(state);
+      if (busy) return;
+      // A repeat Apply can target different rows. Protect it until this write succeeds.
+      let baseline = operation === "apply" && sameEdit(form, applied) ? null : applied;
+      state.set({ form, applied: baseline, busy: true });
       try {
         const result = await write();
         if (!result) throw new Error("Target changed. Apply again.");
-        if (submitted) draft = null;
+        if (operation === "apply") baseline = form;
         return result;
       } finally {
-        state.set({ draft, busy: false });
+        state.set({ form, applied: baseline, busy: false });
       }
     },
   };

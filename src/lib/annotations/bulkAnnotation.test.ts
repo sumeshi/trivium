@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { get } from "svelte/store";
 import type { BulkAnnotateArgs } from "../backend";
 import type { BulkCount } from "../types";
-import { applyBulkAnnotation, buildBulkAnnotateArgs, buildBulkPatch } from "./bulkAnnotation.ts";
+import { applyBulkAnnotation, buildBulkAnnotateArgs, buildBulkPatch, createBulkEditor } from "./bulkAnnotation.ts";
 import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
 
 const filters = {
@@ -20,6 +21,28 @@ const deferred = <T>() => {
   const promise = new Promise<T>(done => { resolve = done; });
   return { promise, resolve };
 };
+
+test("a retained bulk edit is clean when its values and target return to the last successful apply", async () => {
+  const editor = createBulkEditor();
+  editor.edit({ memo: "reviewed" });
+  await editor.run("apply", async () => ({ updated: 2 }));
+  assert.equal(get(editor).hasPatch, true);
+  assert.equal(get(editor).draft, null);
+  editor.edit({ target: "all" });
+  assert.equal(get(editor).draft?.target, "all");
+  editor.edit({ target: "filtered" });
+  assert.equal(get(editor).draft, null);
+  editor.edit({ memo: "revised" });
+  await assert.rejects(editor.run("apply", async () => { throw new Error("write failed"); }), /write failed/);
+  await editor.run("undo", async () => ({ updated: 2 }));
+  assert.equal(get(editor).draft?.memo, "revised");
+  editor.edit({ memo: "reviewed" });
+  assert.equal(get(editor).draft, null);
+  await assert.rejects(editor.run("apply", async () => null), /Target changed/);
+  assert.equal(get(editor).draft?.memo, "reviewed", "a failed repeat apply is still pending");
+  editor.discard();
+  assert.equal(get(editor).hasPatch, false);
+});
 
 test("unselected flags and blank fields do not change any annotation", () => {
   assert.deepEqual(buildBulkPatch(blank), {});
@@ -276,7 +299,7 @@ for(const [target,changeProject,selectionOnly] of [
  workspace.appliedFilters.update(filters=>({...filters,search:'old search',searchColumns:['c1']}));
  workspace.backend.set(createBackend());
  const panel=await mountHeadless(Panel);
- panel.$inject_state({target});
+ workspace.bulkEditor.edit({target});await tick();
  panel.$capture_state().chooseFlag('critical');await tick();
  let enter,release;
  const started=new Promise(resolve=>{enter=resolve;});

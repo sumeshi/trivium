@@ -555,7 +555,7 @@ assert.deepEqual(get(state.projectState).openProjectIds,['a','b'],'discovery kee
 await state.handleSelectProject('a');
 await tick();
 assert.equal(get(app.$capture_state().failedEditor).draft.memo,'review');
-app.$capture_state().failedEditor.edit(null);
+app.$capture_state().failedEditor.discard();
 await state.handleSelectProject('b');
 await state.handleCloseTab('a');
 assert.deepEqual(get(state.projectState).openProjectIds,['b']);
@@ -571,7 +571,8 @@ await state.handleSelectProject('a');
 const editor=state.bulkEditorFor('a');
 for(const result of [null,{updated:1}]){
   let finish;
-  const applying=editor.run({memo:'review'},()=>acceptSave(()=>new Promise(resolve=>{finish=resolve;})));
+  editor.edit({memo:'review'});
+  const applying=editor.run('apply',()=>acceptSave(()=>new Promise(resolve=>{finish=resolve;})));
   const closing=state.close.request();
   assert.equal(get(state.closeState).phase,'waiting');
   finish(result);

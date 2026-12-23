@@ -4,8 +4,8 @@
   import { rawText } from "../../utils/textareaText";
   import { get } from "svelte/store";
   import { errorMessage, isResultChanged } from "../../errors";
-  import { buildBulkAnnotateArgs, buildBulkPatch, EMPTY_BULK_DRAFT } from "../../annotations/bulkAnnotation";
-  import type { BulkFlag, BulkTarget } from "../../annotations/bulkAnnotation";
+  import { buildBulkAnnotateArgs } from "../../annotations/bulkAnnotation";
+  import type { BulkDraft, BulkFlag, BulkTarget, BulkTagOperation } from "../../annotations/bulkAnnotation";
   import { showToast } from "../../utils/toast";
   import { FLAG_OPTIONS } from '../../table/state';
   import { useWorkspace } from "../../workspace/context";
@@ -13,7 +13,8 @@
   const workspace = useWorkspace();
   const { resultStatus, backend, projectDetail, rowSelection, selectedCount, selectionReady, totalFilteredRows } = workspace;
   const editor = workspace.bulkEditor;
-  let { target, flag, memo, clearMemo, tag: tagInput, tagOperation } = get(editor).draft ?? EMPTY_BULK_DRAFT;
+  if (!get(editor).draft) editor.discard();
+  $: ({ target, flag, memo, clearMemo, tag: tagInput, tagOperation } = $editor.form);
   let count: number | null = null;
   let resultKind: "applied" | "restored" = "applied";
   let error = "";
@@ -24,6 +25,11 @@
     generation += 1;
     error = "";
   };
+  function edit(change: Partial<BulkDraft>) {
+    editor.edit(change);
+    count = null;
+    invalidate();
+  }
   // Only results and selections depend on the current table view. A project
   // change invalidates every scope, including All rows.
   const subscriptions = [workspace.currentProjectId, workspace.appliedFilters,
@@ -51,21 +57,15 @@
   const targetReady = (scope: BulkTarget, filtered: boolean, selected: boolean) =>
     scope === "selection" ? selected : scope === "all" || filtered;
   $: targetEmpty = selectedTargetEmpty || (target === "filtered" && $totalFilteredRows === 0) || (target === "all" && allRowCount === 0);
-  $: edit = { flag, memo, clearMemo, tag: tagInput, tagOperation };
-  $: patch = buildBulkPatch(edit);
-  $: hasPatch = Object.keys(patch).length > 0;
-  $: patchDraft = hasPatch ? { target, ...edit } : null;
-  $: editor.edit(patchDraft);
   $: busy = $editor.busy;
 
   function discard() {
-    if (busy) return;
-    ({ target, flag, memo, clearMemo, tag: tagInput, tagOperation } = EMPTY_BULK_DRAFT);
+    editor.discard();
     count = null;
     invalidate();
   }
 
-  $: cannotApply = !hasPatch || targetEmpty || !targetReady(target, $resultStatus === "ready", $selectionReady);
+  $: cannotApply = !$editor.hasPatch || targetEmpty || !targetReady(target, $resultStatus === "ready", $selectionReady);
 
   const captureArgs = () => buildBulkAnnotateArgs({
     projectId: get(workspace.currentProjectId) ?? "", target,
@@ -73,12 +73,11 @@
     resultToken: get(workspace.resultToken),
     filters: get(workspace.appliedFilters), sortKey: get(workspace.sortKey),
     sortDirection: get(workspace.sortDirection),
-    patch,
+    patch: $editor.patch,
   });
 
   const chooseFlag = (value: BulkFlag) => {
-    flag = flag === value ? "keep" : value;
-    invalidate();
+    edit({ flag: flag === value ? "keep" : value });
   };
 
   const run = async (operation: "apply" | "undo") => {
@@ -99,9 +98,9 @@
     try {
       // Closing the panel preserves an accepted Apply. Changes that affect
       // the target while mounted cancel a pending preview.
-      const result = operation === "undo"
-        ? await editor.run(null, () => api.bulkUndo({ projectId: owner }))
-        : await editor.run(patchDraft, () => api.bulkApply(captureArgs(), () => generation === ticket && (!alive || current())));
+      const result = await editor.run(operation, () => operation === "undo"
+        ? api.bulkUndo({ projectId: owner })
+        : api.bulkApply(captureArgs(), () => generation === ticket && (!alive || current())));
       if (!result || !owned()) return;
       count = result.updated;
       resultKind = operation === "undo" ? "restored" : "applied";
@@ -119,7 +118,8 @@
 
 <div class="stats-panel bulk-form">
   <label class="bulk-field">Rows
-    <select bind:value={target} aria-label="Bulk target" disabled={busy} on:change={invalidate}>
+    <select value={target} aria-label="Bulk target" disabled={busy}
+      on:change={event => edit({ target: event.currentTarget.value as BulkTarget })}>
       <option value="selection" disabled={$selectedCount === 0}>Selected ({$selectedCount})</option>
       <option value="filtered">Current results ({$resultStatus === 'ready' ? $totalFilteredRows : $resultStatus === 'pending' ? '…' : 'unavailable'})</option>
       <option value="all">All rows ({allRowCount})</option>
@@ -143,11 +143,12 @@
   <div class="bulk-field">
     <label for="bulk-tag">Tag</label>
     <div class="bulk-tag">
-      <select bind:value={tagOperation} aria-label="Bulk tag action" disabled={busy} on:change={invalidate}>
+      <select value={tagOperation} aria-label="Bulk tag action" disabled={busy}
+        on:change={event => edit({ tagOperation: event.currentTarget.value as BulkTagOperation })}>
         <option value="add">Add</option><option value="remove">Remove</option><option value="clear">Clear tags</option>
       </select>
       <textarea id="bulk-tag" rows={/[\r\n]/.test(tagInput) ? 2 : 1} wrap="off" placeholder="Tag name" aria-label="Bulk tag"
-        use:rawText={{ value: tagInput, edit: text => { tagInput = text; invalidate(); } }}
+        use:rawText={{ value: tagInput, edit: tag => edit({ tag }) }}
         title={tagOperation === 'remove' ? 'Remove one exact tag name, including spaces.' : 'Add one tag name with surrounding spaces trimmed.'}
         disabled={busy || tagOperation === 'clear'}></textarea>
     </div>
@@ -155,17 +156,17 @@
   <div class="bulk-field">
     <label for="bulk-note">Note</label>
     <label class="bulk-clear" title="Remove notes from matching rows">
-      <input type="checkbox" bind:checked={clearMemo} disabled={busy} on:change={event => { if (event.currentTarget.checked) memo = ""; invalidate(); }} />
+      <input type="checkbox" checked={clearMemo} disabled={busy}
+        on:change={event => edit({ clearMemo: event.currentTarget.checked, memo: "" })} />
       Clear note
     </label>
     <textarea id="bulk-note" rows="3" placeholder="Add or replace note" aria-label="Bulk note"
-      use:rawText={{ value: memo, edit: text => { memo = text; invalidate(); } }}
+      use:rawText={{ value: memo, edit: memo => edit({ memo }) }}
       disabled={busy || clearMemo}></textarea>
   </div>
   <div class="bulk-actions">
-    {#if $editor.draft}
-      <button type="button" class="ghost compact-action" on:click={discard} disabled={busy} title="Discard this draft">Discard</button>
-    {/if}
+    <button type="button" class="ghost compact-action" on:click={discard} disabled={busy || !$editor.hasPatch}
+      title="Clear this form without changing saved annotations">Discard</button>
     <button type="button" class="ghost compact-action" on:click={() => void run("undo")} aria-disabled={busy} title="Undo the last bulk annotation">Undo</button>
     <button type="button" class="primary compact-action" on:click={() => void run("apply")}
       aria-disabled={busy || cannotApply}>Apply</button>

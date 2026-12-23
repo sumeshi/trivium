@@ -192,7 +192,7 @@ for(const selected of [false,true]){
  globalThis.__workspace=state().workspace;
  const panel=await mountHeadless(Panel);
  const apply=async(target='filtered')=>{
-  panel.$inject_state({target,memo:'reviewed'});await tick();
+  state().workspace.bulkEditor.edit({target,memo:'reviewed'});await tick();
   await panel.$capture_state().run('apply');
  };
  const saving=queueAnnotationWrite(id,async()=>{

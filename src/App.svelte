@@ -685,7 +685,7 @@ The project stays in Recent either way.`,
             {#if $failedEditor?.draft}
               {#if $failedEditor.draft.memo}<textarea readonly aria-label="Bulk note" value={$failedEditor.draft.memo}></textarea>{/if}
               {#if $failedEditor.draft.tag}<textarea readonly aria-label="Bulk tag" value={$failedEditor.draft.tag}></textarea>{/if}
-              <button type="button" disabled={$failedEditor.busy} on:click={() => failedEditor?.edit(null)}>Discard bulk edit</button>
+              <button type="button" disabled={$failedEditor.busy} on:click={() => failedEditor?.discard()}>Discard bulk edit</button>
             {/if}
           </div>
         {:else if $projectState.projectDetail}

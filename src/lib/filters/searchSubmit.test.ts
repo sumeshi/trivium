@@ -232,7 +232,7 @@ const extract=await mountHeadless(await compileHeadless('patterns/ExtractPanel')
 const edits=[],scans=[];
 backend.bulkApply=async args=>{edits.push(args);return {updated:0};};
 extract.$on('extract',event=>scans.push(event.detail.request));
-bulk.$inject_state({clearMemo:true});
+workspace.bulkEditor.edit({clearMemo:true});
 const runBoth=async()=>{
  await bulk.$capture_state().run('apply');
  extract.$capture_state().run({});
@@ -245,16 +245,16 @@ assert.equal(bulk.$capture_state().cannotApply,true);
 assert.equal(extract.$capture_state().cannotRun,true);
 await runBoth();
 assert.deepEqual([edits,scans],[[],[]]);
-bulk.$inject_state({target:'selection'});await tick();
+workspace.bulkEditor.edit({target:'selection'});await tick();
 assert.equal(get(workspace.selectedCount),1);
 assert.equal(bulk.$capture_state().cannotApply,true);
 await bulk.$capture_state().run('apply');
 assert.deepEqual(edits,[],'manual selection must wait for the same result as Select all');
 
-bulk.$inject_state({target:'all'});extract.$set({scope:'all'});await tick();
+workspace.bulkEditor.edit({target:'all'});extract.$set({scope:'all'});await tick();
 await runBoth();
 assert.equal(edits[0].target,'all');assert.equal(scans[0].scope,'all');
-bulk.$inject_state({target:'filtered'});extract.$set({scope:'filtered'});await tick();
+workspace.bulkEditor.edit({target:'filtered'});extract.$set({scope:'filtered'});await tick();
 const gate=Promise.withResolvers(),query=backend.queryProjectRows;
 backend.queryProjectRows=args=>gate.promise.then(()=>query(args));
 await project.$capture_state().submitSearch();await settle();

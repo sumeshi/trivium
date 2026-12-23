@@ -104,7 +104,7 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
           });
         """)
         assert actions == [{"height": "27px", "radius": "4px", "font": "11px",
-            "left": "9px", "right": "9px", "fits": True}] * 2, actions
+            "left": "9px", "right": "9px", "fits": True}] * 3, actions
         assert not web.script("return !!document.querySelector('[aria-label=\"Bulk flag\"] [aria-pressed=true]');")
         assert not web.script("return [...document.querySelectorAll('.bulk-form button')].some(e=>e.textContent.trim()==='Preview');")
         assert not web.script("return [...document.querySelectorAll('.bulk-form input')].some(e=>e.placeholder==='Keep');")
@@ -131,7 +131,13 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
         assert not web.script("return !!document.querySelector('[aria-label=\"Bulk flag\"] [aria-pressed=true]');"), "Clicking an active optional flag removes the requested flag change"
         assert web.script("return document.querySelector('.bulk-actions .primary').getAttribute('aria-disabled')==='true';")
         web.write('[aria-label="Bulk tag"]', "review, exact")
+        undo_point = web.script("""
+          const r = arguments[0].getBoundingClientRect();
+          return [r.left + r.width / 2, r.top + r.height / 2];
+        """, web.node(_UNDO))
         start = _bulk_action(web, "Apply", 2)
+        assert web.script("return document.elementFromPoint(...arguments[0])?.closest('button') === arguments[1];",
+                          undo_point, web.node(_UNDO)), "Apply must never move under the pointer resting on Undo"
         assert len(_calls(web, start, project_id, "bulk_preview")) == len(_calls(web, start, project_id, "bulk_update")) == 1
         tag_only = _rows(web, project_id)
         for index in [0, 2]:
