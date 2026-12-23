@@ -19,7 +19,7 @@ mod tags;
 mod text;
 pub use bound::BoundNode;
 pub(crate) use bound::RowSource;
-pub(crate) use budget::validate as validate_budget;
+pub(crate) use budget::{validate as validate_budget, validate_pair};
 pub use formats::PreparedFormat;
 use ordered::{ordered_matches, OrderedBound};
 pub use tags::TagFilter;

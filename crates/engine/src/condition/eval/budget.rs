@@ -8,8 +8,18 @@ const MAX_DEPTH: usize = 64;
 const MAX_PATTERNS: usize = 32;
 
 pub(crate) fn validate(root: &Node) -> Result<(), EvalError> {
-    let mut pending = vec![(root, 1usize)];
-    let mut nodes = 0usize;
+    validate_stack(vec![(root, 1usize)], 0)
+}
+
+/// Validate two trees combined under the implicit AND group used by queries.
+pub(crate) fn validate_pair(left: &Node, right: &Node) -> Result<(), EvalError> {
+    // The combined root is one group with two children, so both trees start
+    // one level deeper than independently prepared trees.
+    validate_stack(vec![(right, 2usize), (left, 2usize)], 1)
+}
+
+fn validate_stack(mut pending: Vec<(&Node, usize)>, initial_nodes: usize) -> Result<(), EvalError> {
+    let mut nodes = initial_nodes;
     let mut patterns = 0usize;
     while let Some((node, depth)) = pending.pop() {
         nodes += 1;

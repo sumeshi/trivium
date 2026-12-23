@@ -178,6 +178,15 @@ fn view_state_round_trips_all_fields() {
 }
 
 #[test]
+fn saved_view_search_uses_the_shared_search_trim_rule() {
+    let (_root, store, id, _) = setup();
+    let mut state = sample_state();
+    state.search = " \u{feff} ".into();
+    save(&store, id, &state);
+    assert_eq!(load(&store, id).unwrap().search, "");
+}
+
+#[test]
 fn minimal_view_payload_saves_without_a_flag_filter_or_rules() {
     let (_root, store, id, _) = setup();
     let payload = serde_json::from_value(json!({

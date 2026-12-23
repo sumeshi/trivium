@@ -5,6 +5,7 @@ use polars::prelude::*;
 use crate::error::AppError;
 use crate::flags::normalize_flag_value;
 use crate::models::{ColumnMeta, FlagEntry, ProjectMeta, ProjectRow};
+use crate::search::trim_search_text;
 use crate::store::{ProjectsStore, RowOrigins};
 use crate::value_utils::CellColumns;
 
@@ -72,7 +73,7 @@ pub(in crate::ops) fn is_unconditional_page(spec: &super::target::QuerySpec) -> 
     filters
         .search
         .as_deref()
-        .map(str::trim)
+        .map(trim_search_text)
         .is_none_or(str::is_empty)
         && spec
             .sort_key
@@ -168,4 +169,24 @@ pub(crate) fn materialize_row(
         tags: entry.map(|entry| entry.tags.clone()).unwrap_or_default(),
         bookmarked: entry.is_some_and(|entry| entry.bookmarked),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ops::query::{QueryFilters, QuerySpec};
+
+    #[test]
+    fn bom_only_search_is_unconditional_like_empty_search() {
+        let mut spec = QuerySpec {
+            filters: QueryFilters {
+                search: Some("\u{feff} \u{85}".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(is_unconditional_page(&spec));
+        spec.filters.search = Some("\u{feff}alpha".into());
+        assert!(!is_unconditional_page(&spec));
+    }
 }

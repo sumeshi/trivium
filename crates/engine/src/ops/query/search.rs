@@ -6,7 +6,10 @@ mod text;
 
 use polars::prelude::*;
 
-use crate::condition::{eval::TagPredicate, parse_resolved_search_node, Node, PreparedNode};
+use crate::condition::{
+    eval::{validate_pair, TagPredicate},
+    parse_resolved_search_node, Node, PreparedNode,
+};
 use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::models::FlagEntry;
@@ -32,8 +35,12 @@ impl PreparedQuery {
         search: Option<&str>,
         condition: Option<&Node>,
     ) -> Result<Self, AppError> {
-        let search_node = parse_resolved_search_node(search.unwrap_or_default())
-            .map_err(AppError::Message)?
+        let search_node =
+            parse_resolved_search_node(search.unwrap_or_default()).map_err(AppError::Message)?;
+        if let (Some(search_node), Some(condition)) = (&search_node, condition) {
+            validate_pair(search_node, condition).map_err(AppError::from)?;
+        }
+        let search_node = search_node
             .as_ref()
             .map(PreparedNode::prepare_search)
             .transpose()
@@ -435,6 +442,52 @@ mod refinement_tests {
         assert!(query.refine(&columns, Some(scope), 0, 1, 0, 1).unwrap());
         assert!(query.projection().is_empty());
         assert!(!query.reads_tags && !query.needs_joined_text);
+    }
+
+    #[test]
+    fn combined_search_and_condition_share_the_tree_budget() {
+        use crate::condition::{Condition, Group, GroupKind, Op};
+
+        let columns = ["value".to_string()];
+        let search = vec!["value:keep"; 64].join(" | ");
+        assert!(PreparedQuery::prepare(&columns, None, Some(&search), None).is_ok());
+
+        let leaf = Node::Condition(Condition {
+            column: "value".into(),
+            op: Op::Eq,
+            values: vec!["keep".into()],
+            negated: false,
+        });
+        let mut deep = leaf.clone();
+        for index in 0..63 {
+            deep = Node::Group(Group {
+                kind: if index % 2 == 0 {
+                    GroupKind::And
+                } else {
+                    GroupKind::Or
+                },
+                children: vec![deep],
+            });
+        }
+        assert!(PreparedNode::prepare(&deep).is_ok());
+        let error = PreparedQuery::prepare(&columns, None, Some(&search), Some(&deep))
+            .err()
+            .expect("combined depth must be rejected")
+            .to_string();
+        assert!(error.contains("64 nested levels"), "{error}");
+
+        let wide_search = vec!["value:keep"; 32].join(" | ");
+        assert!(PreparedQuery::prepare(&columns, None, Some(&wide_search), None).is_ok());
+        let wide = Node::Group(Group {
+            kind: GroupKind::And,
+            children: vec![leaf; 990],
+        });
+        assert!(PreparedNode::prepare(&wide).is_ok());
+        let error = PreparedQuery::prepare(&columns, None, Some(&wide_search), Some(&wide))
+            .err()
+            .expect("combined node count must be rejected")
+            .to_string();
+        assert!(error.contains("1024 nodes"), "{error}");
     }
 
     #[test]
