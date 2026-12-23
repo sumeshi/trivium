@@ -16,7 +16,7 @@ use super::{
 };
 
 /// Maximum retained serialized undo payload per project (one operation).
-pub const MAX_BULK_UNDO_BYTES: usize = 512 * 1024 * 1024;
+pub const MAX_BULK_UNDO_BYTES: usize = 2 * 1024 * 1024 * 1024;
 
 fn checkpoint(job: &JobContext, index: usize) -> Result<()> {
     if index.is_multiple_of(256) {

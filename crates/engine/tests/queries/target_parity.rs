@@ -250,6 +250,27 @@ fn filtered_exceptions_apply_by_original_id_to_both_export_and_bulk() {
 }
 
 #[test]
+fn unfiltered_exceptions_bind_the_preview_and_skip_each_excluded_row_once() {
+    let (_root, store, id, _) = setup();
+    let mut bulk = bulk_payload(id, QuerySpec::default());
+    bulk.target = "filteredExcept".into();
+    bulk.patch.flag = Some("critical".into());
+    bulk.row_indices = Some(vec![20]);
+    assert!(bulk_preview(&store, bulk.clone()).is_err());
+    bulk.row_indices = Some(vec![19, 1, 6, 0, 6]);
+    let preview = bulk_preview(&store, bulk.clone()).unwrap();
+    assert_eq!(preview.count, 16);
+    bulk.preview_token = Some(preview.preview_token);
+    bulk.row_indices = Some(vec![0, 1, 5, 19]);
+    assert!(bulk_update(&store, bulk.clone()).is_err());
+    bulk.row_indices = Some(vec![0, 1, 6, 19]);
+    assert_eq!(bulk_update(&store, bulk).unwrap().updated, 16);
+    let mut critical = QuerySpec::default();
+    critical.filters.flag_filter = Some("critical".into());
+    assert_eq!(query_ids(&store, id, critical), (2..19).collect::<Vec<_>>());
+}
+
+#[test]
 fn bulk_update_requires_the_preview_token_and_applies_only_that_target() {
     let (_root, store, id, ids) = setup();
 

@@ -51,21 +51,27 @@ pub struct BulkUndoPayload {
 }
 
 enum BulkRows {
-    All(usize),
+    Range { total: usize, excluded: Vec<usize> },
     Ids(Arc<Vec<usize>>),
 }
 
 impl BulkRows {
     fn len(&self) -> usize {
         match self {
-            Self::All(total) => *total,
+            Self::Range { total, excluded } => total - excluded.len(),
             Self::Ids(ids) => ids.len(),
         }
     }
 
     fn iter(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
-        (0..self.len()).map(|index| match self {
-            Self::All(_) => index,
+        let mut skipped = 0;
+        (0..self.len()).map(move |index| match self {
+            Self::Range { excluded, .. } => {
+                while excluded.get(skipped) == Some(&(index + skipped)) {
+                    skipped += 1;
+                }
+                index + skipped
+            }
             Self::Ids(ids) => ids[index],
         })
     }
@@ -94,27 +100,28 @@ fn resolve_bulk_target(
         Ok((meta.total_records, annotation_state(&db)?.version))
     };
     let scope = match payload.target.as_str() {
-        "filtered" if expected.is_none() && is_unconditional_page(&payload.spec) => "all",
+        "filtered" | "filteredExcept"
+            if expected.is_none() && is_unconditional_page(&payload.spec) =>
+        {
+            "all"
+        }
         other => other,
     };
     let (rows, version) = match scope {
-        "all" => {
-            let (total, version) = metadata(&payload.spec)?;
-            (BulkRows::All(total), version)
-        }
-        "selection" => {
-            let selection = if require_selection_in_result || expected.is_some() {
-                AnalysisSource::validate_selection(
-                    store,
-                    payload.project_id,
-                    payload.spec.clone(),
-                    &ids,
-                    expected,
-                    job,
-                )?
-            } else {
-                None
-            };
+        "all" | "selection" => {
+            let selection =
+                if scope == "selection" && (require_selection_in_result || expected.is_some()) {
+                    AnalysisSource::validate_selection(
+                        store,
+                        payload.project_id,
+                        payload.spec.clone(),
+                        &ids,
+                        expected,
+                        job,
+                    )?
+                } else {
+                    None
+                };
             let (total, version) = match selection {
                 Some(source) => (source.meta.total_records, source.annotation_version),
                 None => metadata(&payload.spec)?,
@@ -126,7 +133,15 @@ fn resolve_bulk_target(
                     "Row index out of range: {index}."
                 )));
             }
-            (BulkRows::Ids(Arc::new(ids)), version)
+            let rows = if scope == "selection" {
+                BulkRows::Ids(Arc::new(ids))
+            } else {
+                BulkRows::Range {
+                    total,
+                    excluded: ids,
+                }
+            };
+            (rows, version)
         }
         "filtered" | "filteredExcept" => {
             let mut resolved = AnalysisSource::open_matching(
@@ -154,10 +169,10 @@ fn resolve_bulk_target(
     .map_err(anyhow::Error::from)?;
     hash.update(version.to_bytes());
     let token = match &rows {
-        BulkRows::All(total) => {
+        BulkRows::Range { total, excluded } => {
             hash.update(b"all");
             hash.update((*total as u64).to_le_bytes());
-            format!("{:x}", hash.finalize())
+            hash_row_ids(hash, excluded, job)?
         }
         BulkRows::Ids(ids) => hash_row_ids(hash, ids, job)?,
     };
