@@ -29,6 +29,7 @@ struct DropBatch {
 struct DropGrants {
     offered: Option<DropBatch>,
     selected: Option<DropBatch>,
+    previous: Option<DropBatch>,
 }
 
 #[derive(Default)]
@@ -36,15 +37,29 @@ pub(crate) struct DroppedSources(Mutex<DropGrants>);
 
 impl DroppedSources {
     // A blocked drop must not revoke an import that may still be retried.
-    fn decide(&self, batch: Uuid, accept: bool) -> bool {
+    fn decide(&self, batch: Uuid, accept: bool, retain: Option<Uuid>) -> bool {
         let mut grants = self.0.lock();
+        let is_draft = |draft: &DropBatch| Some(draft.id) == retain;
         if let Some(offer) = grants.offered.take_if(|offer| offer.id == batch) {
             if accept {
-                grants.selected = Some(offer);
+                // Only the visible draft can be restored if the UI withdraws its approval.
+                grants.previous = grants
+                    .selected
+                    .replace(offer)
+                    .filter(is_draft)
+                    .or_else(|| grants.previous.take().filter(is_draft));
                 return true;
             }
         } else if !accept {
-            grants.selected.take_if(|selected| selected.id == batch);
+            if grants
+                .selected
+                .take_if(|selected| selected.id == batch)
+                .is_some()
+            {
+                grants.selected = grants.previous.take().filter(is_draft);
+            } else {
+                grants.previous.take_if(|prior| prior.id == batch);
+            }
         }
         false
     }
@@ -72,8 +87,9 @@ pub fn resolve_file_drop(
     drops: tauri::State<'_, DroppedSources>,
     batch: Uuid,
     accept: bool,
+    retain: Option<Uuid>,
 ) -> bool {
-    drops.decide(batch, accept)
+    drops.decide(batch, accept, retain)
 }
 
 #[derive(Clone, Serialize)]
@@ -236,7 +252,7 @@ mod tests {
         let canonical = file.canonicalize().unwrap();
         let original = file.to_str().unwrap();
         assert!(!drops.allows(original, &canonical));
-        assert!(drops.decide(batch, true));
+        assert!(drops.decide(batch, true, None));
         for (path, allowed) in [
             (&file, true),
             (&sibling, false),
@@ -264,29 +280,35 @@ mod tests {
             };
             batch
         };
-        drops.decide(offer(vec![sibling.clone()]), false);
+        drops.decide(offer(vec![sibling.clone()]), false, None);
         assert!(
             drops.allows(original, &canonical),
             "blocked drops preserve retries"
         );
         assert!(!drops.allows(other, &target));
+        let interrupted = offer(vec![sibling.clone()]);
+        assert!(drops.decide(interrupted, true, Some(batch)));
+        assert!(!drops.allows(original, &canonical));
+        drops.decide(interrupted, false, Some(batch));
+        assert!(drops.allows(original, &canonical));
+        assert!(!drops.allows(other, &target));
         let stale = offer(vec![file.clone()]);
         let replacement = offer(vec![sibling.clone()]);
-        assert!(!drops.decide(stale, true));
-        assert!(drops.decide(replacement, true));
+        assert!(!drops.decide(stale, true, Some(batch)));
+        assert!(drops.decide(replacement, true, Some(batch)));
         assert!(!drops.allows(original, &canonical));
-        drops.decide(batch, false);
+        drops.decide(batch, false, None);
         assert!(
             drops.allows(other, &target),
             "a stale release cannot revoke a newer drop"
         );
-        drops.decide(replacement, false);
+        drops.decide(replacement, false, None);
         assert!(
             !drops.allows(other, &target),
             "file picker replaces the drop"
         );
 
-        drops.decide(offer(vec![file.clone(), sibling.clone()]), true);
+        drops.decide(offer(vec![file.clone(), sibling.clone()]), true, None);
         drops.consume(original);
         assert!(!drops.allows(original, &canonical));
         assert!(

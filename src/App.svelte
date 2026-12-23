@@ -128,14 +128,13 @@ The project stays in Recent either way.`,
   };
   let importSelectionRevision = 0;
   const selectImportFiles = (paths: string[]) => {
-    claimSidebar();
     importSelectionRevision++;
     projectController.setPendingFiles(paths);
   };
   const fileDrop = createFileDrop({
-    resolve: (batch, accept) => {
+    resolve: (batch, accept, retain) => {
       if (accept) claimSidebar();
-      return invoke<boolean>('resolve_file_drop', { batch, accept }).catch(() => {
+      return invoke<boolean>('resolve_file_drop', { batch, accept, retain }).catch(() => {
         if (accept && !appDestroyed) showToast('Could not access dropped files.', 'error');
         return false;
       });
@@ -158,6 +157,7 @@ The project stays in Recent either way.`,
     notify: message => showToast(message, 'error'),
   });
   const fileDropState = fileDrop.state;
+  const pendingDrop = fileDrop.pending;
   const handleWindowKeydown = (event: KeyboardEvent) => {
     claimWorkspace();
     // A base-select picker dispatches keys from its focused option.
@@ -309,7 +309,7 @@ The project stays in Recent either way.`,
   };
 
   const createProject = async () => {
-    if (editsBlocked()) return;
+    if (editsBlocked() || $pendingDrop) return;
     const owner = sidebarOpen ? claimSidebar() : null;
     try {
       await acceptSave(async () => {
@@ -672,7 +672,7 @@ The project stays in Recent either way.`,
       pendingImportOptions={$projectState.pendingImportOptions}
       importProgress={$importProgress}
       importFailures={$projectState.importFailures}
-      canCreateProject={$canCreateProject}
+      canCreateProject={$canCreateProject && !$pendingDrop}
       on:descriptionChange={(e) => projectController.setPendingDescription(e.detail)}
       on:delimiterChange={(e) => projectController.setPendingDelimiter(e.detail.path, e.detail.delimiter)}
       on:columnsChange={(e) => projectController.setPendingColumns(e.detail.paths, e.detail.selection)}

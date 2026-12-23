@@ -1,4 +1,4 @@
-import { writable } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 import { caseInsensitivePickerExtensions } from '../utils/pickerExtensions.ts';
 
 export type FileDropEvent =
@@ -16,22 +16,23 @@ export const UNSUPPORTED_DROP = `Only ${DATA_FILE_TYPES} files are supported.`;
 export function createFileDrop(options: {
   blocked: () => string | null;
   select: (paths: string[]) => void;
-  resolve: (batch: string, accept: boolean) => Promise<boolean>;
+  resolve: (batch: string, accept: boolean, retain?: string) => Promise<boolean>;
   notify: (message: string) => void;
 }) {
   const state = writable<FileDropState | null>(null);
   let hover: FileDropState | null = null;
-  let selected: string | null = null;
-  let pending: string | null = null;
+  let selected: string | undefined;
+  const pending = writable<string | null>(null);
   const release = () => {
-    pending = null;
+    pending.set(null);
     if (selected) void options.resolve(selected, false);
-    selected = null;
+    selected = undefined;
   };
   let disposed = false;
   const clear = () => { if (hover) { hover = null; state.set(null); } };
   return {
     state: { subscribe: state.subscribe },
+    pending: { subscribe: pending.subscribe },
     clear, release,
     async handle(event: FileDropEvent) {
       if (disposed) return;
@@ -58,16 +59,21 @@ export function createFileDrop(options: {
         return;
       }
       if (paths.length) {
-        pending = batch;
-        const accepted = await options.resolve(batch, true);
-        if (pending !== batch) {
-          if (accepted) void options.resolve(batch, false);
-          return;
+        pending.set(batch);
+        try {
+          if (!await options.resolve(batch, true, selected)) return;
+          const unavailable = options.blocked();
+          if (get(pending) !== batch || unavailable) {
+            await options.resolve(batch, false, selected);
+            if (get(pending) === batch && unavailable) options.notify(unavailable);
+            return;
+          }
+          if (selected) void options.resolve(selected, false);
+          selected = batch;
+          options.select(paths);
+        } finally {
+          if (get(pending) === batch) pending.set(null);
         }
-        pending = null;
-        if (!accepted) return;
-        selected = batch;
-        options.select(paths);
       }
       if (ignored) options.notify(paths.length
         ? `${ignored} unsupported item${ignored === 1 ? '' : 's'} skipped. ${UNSUPPORTED_DROP}`

@@ -76,14 +76,27 @@ test('busy, closing or dialog state is checked again at drop time', async () => 
   assert.deepEqual(decisions, [['first', false], ['second', true], ['second', false]]);
 });
 
-test('a delayed drop approval cannot replace a newer selection or start its preview', async () => {
+test('a superseded approval cannot stage files or unlock a newer drop', async () => {
   const { drop, selected, decisions } = fixture();
-  const pending = drop.handle({ type: 'drop', batch: 'first', paths: ['old.csv'], ignored: 0 });
-  assert.deepEqual(selected, []);
-  drop.release();
-  await pending;
-  assert.deepEqual(selected, []);
-  assert.deepEqual(decisions, [['first', true], ['first', false]]);
+  const first = drop.handle({ type: 'drop', batch: 'first', paths: ['old.csv'], ignored: 0 });
+  const second = drop.handle({ type: 'drop', batch: 'second', paths: ['new.csv'], ignored: 0 });
+  assert.equal(get(drop.pending), 'second');
+  await Promise.all([first, second]);
+  assert.deepEqual(selected, [['new.csv']]);
+  assert.equal(get(drop.pending), null);
+  assert.deepEqual(decisions, [['first', true], ['second', true], ['first', false]]);
+});
+
+test('a delayed drop approval cannot replace a picker selection or outlive disposal', async () => {
+  for (const end of ['release', 'dispose'] as const) {
+    const { drop, selected, decisions } = fixture();
+    const pending = drop.handle({ type: 'drop', batch: 'first', paths: ['old.csv'], ignored: 0 });
+    drop[end]();
+    await pending;
+    assert.deepEqual(selected, []);
+    assert.equal(get(drop.pending), null);
+    assert.deepEqual(decisions, [['first', true], ['first', false]]);
+  }
 });
 
 test('over events neither activate an internal drag nor publish every mouse movement', () => {

@@ -57,7 +57,7 @@ const tabSession=(id,view,writable=true)=>({projectId:id,view,rowSelection:{ids:
  history:{entries:[],index:0},scrollLeft:0,writable});
 `;
 
-test('a later file drop owns the import draft after the native picker replies', () => runSvelteTest(appFixture + String.raw`
+test('the most recent file selection owns the draft regardless of response order', () => runSvelteTest(appFixture + String.raw`
 const {toast}=await import('./src/lib/utils/toast.ts');
 const choices=[],decisions=[];
 mockIPC((command,args)=>{
@@ -98,10 +98,47 @@ choices.shift().resolve(['/input/chosen.csv']);
 await current;
 assertDraft('/input/chosen.csv',[]);
 assert.deepEqual(decisions,[
- {batch:'/input/newer.csv',accept:true},
- {batch:'/input/another.csv',accept:true},
- {batch:'/input/another.csv',accept:false}
+ {batch:'/input/newer.csv',accept:true,retain:undefined},
+ {batch:'/input/another.csv',accept:true,retain:'/input/newer.csv'},
+ {batch:'/input/newer.csv',accept:false,retain:undefined},
+ {batch:'/input/another.csv',accept:false,retain:undefined}
 ]);
+
+const earlierDrop=drop('/input/dropped.csv');
+const laterPicker=state.pickCsv();
+await earlierDrop;
+choices.shift().resolve(['/input/latest.csv']);
+await laterPicker;
+assertDraft('/input/latest.csv',[]);
+app.$destroy();clearMocks();
+`));
+
+test('drop approval locks the old import and preserves its draft when a dialog opens', () => runSvelteTest(appFixture + String.raw`
+let approve;
+const imports=[],decisions=[];
+mockIPC((command,args)=>{
+ if(command==='resolve_file_drop') {
+   decisions.push(args);
+   if(args.batch==='next' && args.accept) return new Promise(resolve=>approve=resolve);
+   return args.accept;
+ }
+ if(command==='create_project') { imports.push(args.payload.path); throw Error('Read failed'); }
+ if(command==='list_projects') return {projects:[],warnings:[]};
+ throw Error(command);
+});
+const drop=batch=>state.fileDrop.handle({type:'drop',batch,paths:[batch+'.csv'],ignored:0});
+await drop('draft');
+const pending=drop('next');
+await state.createProject();
+assert.deepEqual(imports,[]);
+document.querySelector=()=>({});
+approve(true);
+await pending;
+assert.deepEqual(get(state.projectState).pendingFilePaths,['draft.csv']);
+assert.deepEqual(decisions.at(-1),{batch:'next',accept:false,retain:'draft'});
+document.querySelector=()=>null;
+await state.createProject();
+assert.deepEqual(imports,['draft.csv']);
 app.$destroy();clearMocks();
 `));
 
