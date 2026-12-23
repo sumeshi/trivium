@@ -15,11 +15,15 @@ npm ci
 npm run tauri dev
 ```
 
-| Area | Working directory | Checks |
-| --- | --- | --- |
-| [Interface](src) | Repository root | `npm run lint`, `npm run test:ui` |
-| Desktop integration | [src-tauri/](src-tauri) | `cargo check --locked` |
-| Log processing and CLI | [crates/engine/](crates/engine) | `cargo test --locked` |
+| Area | Checks (from repository root) |
+| --- | --- |
+| [Interface](src) | `npm run lint`, `npm run lint:test`, `npm run test:ui`, `npm run build` |
+| Contracts and themes | `npm run contracts:check`, `npm run definitions:check` |
+| Desktop integration | `cargo check --locked -p trivium-desktop` |
+| Log processing and CLI | `cargo fmt --all -- --check`, `cargo clippy --locked -p trivium-engine --all-targets -- -D warnings`, `cargo test --locked -p trivium-engine` |
+| Project and release metadata | `python3 tests/check_build_identity.py`, `python3 -m unittest discover -s tests -p '*_test.py'`, `python3 scripts/third_party_licenses.py --check`, `bash scripts/check_rust_size.sh` |
+
+After editing `definitions/themes/*.json`, run `npm run definitions:generate` and commit the generated catalog.
 
 ## Before opening a pull request
 

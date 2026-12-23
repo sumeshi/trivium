@@ -48,15 +48,19 @@ jobs:
 
       - name: Quality gates
         run: |
-          python3 tests/gen_fixture_test.py
+          python3 -m unittest discover -s tests -p '*_test.py'
+          python3 tests/check_build_identity.py
+          python3 scripts/third_party_licenses.py --check
           bash scripts/check_rust_size.sh
-          cargo clippy --locked -p trivium-engine --all-targets -- -D warnings
-          cargo test --locked -p trivium-engine
-          cargo run --locked -p trivium-engine --bin export_contracts -- --check
+          npm run definitions:check
           npm run lint
           npm run lint:test
           npm run test:ui
           npm run build
+          cargo fmt --all -- --check
+          cargo clippy --locked -p trivium-engine --all-targets -- -D warnings
+          cargo test --locked -p trivium-engine
+          cargo run --locked -p trivium-engine --bin export_contracts -- --check
 
       - name: Native type check
         run: cargo check --locked -p trivium-desktop
