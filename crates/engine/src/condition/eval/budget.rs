@@ -12,7 +12,7 @@ pub(crate) fn validate(root: &Node) -> Result<(), EvalError> {
 }
 
 /// Validate before flattening the implicit AND or compiling any patterns.
-pub(crate) fn validate_query(
+pub(super) fn validate_query(
     search: Option<&Node>,
     condition: Option<&Node>,
 ) -> Result<(), EvalError> {

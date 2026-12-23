@@ -6,7 +6,7 @@ mod text;
 
 use polars::prelude::*;
 
-use crate::condition::{eval::TagPredicate, parse_resolved_search_node, Node, PreparedNode};
+use crate::condition::{eval::TagPredicate, Node, PreparedNode};
 use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::models::FlagEntry;
@@ -32,9 +32,7 @@ impl PreparedQuery {
         search: Option<&str>,
         condition: Option<&Node>,
     ) -> Result<Self, AppError> {
-        let search_node =
-            parse_resolved_search_node(search.unwrap_or_default()).map_err(AppError::Message)?;
-        let mut node = PreparedNode::prepare_query(search_node.as_ref(), condition)?;
+        let mut node = PreparedNode::prepare_query(search, condition)?;
         let mut query = Self::from_compiled_nodes(column_names, requested_columns, node.iter())?;
         if let ([column], Some(node)) = (query.join_columns.as_slice(), node.as_mut()) {
             node.resolve_single_scope(column);
