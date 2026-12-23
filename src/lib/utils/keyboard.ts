@@ -7,6 +7,14 @@ export function isTabKey(event: Pick<KeyboardEvent, "key" | "code">): boolean {
   return event.key === "Tab" || (event.key === "Unidentified" && event.code === "Tab");
 }
 
+export function cycleFocus(stops: HTMLElement[], backwards: boolean): void {
+  if (!stops.length) return;
+  const current = stops.findIndex(node => node === document.activeElement);
+  const next = current < 0 ? (backwards ? stops.length - 1 : 0)
+    : (current + (backwards ? stops.length - 1 : 1)) % stops.length;
+  stops[next].focus();
+}
+
 /** Keep IME confirmation keys out of editor shortcuts, including WebKit's
  * compositionend-before-keydown ordering and its legacy keyCode 229. */
 export function createCompositionGuard() {

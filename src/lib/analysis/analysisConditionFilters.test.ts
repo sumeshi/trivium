@@ -138,6 +138,23 @@ test("root OR with an owned timeline range keeps ownership after adding a condit
   ] });
 });
 
+test("a nested range in only one OR branch stays a manual rule", () => {
+  const state = createConditionState();
+  state.filterByRange("Timestamp", "a", "b");
+  const owned = rangeGroup(state, 0);
+  const other: EditorCondition = {
+    type: "condition", id: "host", column: "Host", op: "eq", value: "WS01", exact: true, negated: false,
+  };
+  state.restoreViewConditions({
+    type: "group", id: "root", kind: "and", collapsed: false,
+    children: [{ type: "group", id: "branch", kind: "or", collapsed: false, children: [other, owned] }],
+  });
+  const before = get(state.conditionPayload);
+  assert.equal(state.activePeriod("timeline"), null);
+  state.clearTimelineRange();
+  assert.deepEqual(get(state.conditionPayload), before);
+});
+
 test("showing the full timeline period removes its range without losing earlier Rules or drilldowns", () => {
   for (const kind of ["and", "or"] as const) {
     const state = createConditionState();

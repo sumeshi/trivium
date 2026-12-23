@@ -368,12 +368,12 @@ test("choosing a bookmark clears only the bookmark filter and opens the row in c
   });
 
   let restoredTop = -1;
-  await navigation.jumpToBookmark(100, (top, page, expected) => {
+  await navigation.jumpToBookmark(100, (top, context) => {
     restoredTop = top;
     workspace.bookmarkedOnly.set(false);
     return queries.applyFilters({
       ...filters("needle"), flagFilter: "critical", searchColumns: ["c1"], condition: get(workspace.conditionPayload),
-    }, false, false, top, page, expected);
+    }, false, false, top, context);
   });
 
   const [{ requestId, ...lookup }] = lookups;
@@ -477,27 +477,24 @@ test("a supplied context page is reused only when it matches the applied request
     },
   });
   const fresh = () => ({ ...response(0, [row(0, "fresh")], 5199), result_token: "fresh" });
-  const expected = () => ({ querySignature: workspace.querySignature(filters()), resultToken: "fresh" });
-  const cases = [
-    ["offset", { ...fresh(), offset: 1 }, expected()],
-    ["limit", { ...fresh(), rows: Array.from({ length: PAGE_SIZE + 1 }, (_, index) => row(index)) }, expected()],
-    ["columns", { ...fresh(), rows: [{ ...row(0), cells: { ...row(0).cells, c2: row(0).cells.c1 } }] }, expected()],
-    ["result token", { ...fresh(), result_token: "stale" }, expected()],
-    ["query identity", fresh(), { querySignature: workspace.querySignature(filters("other")), resultToken: "fresh" }],
-  ] as const;
-  for (const [name, initial, expectation] of cases) {
+  const context = { position: 0, projectId: "a", querySignature: workspace.querySignature(filters()), resultToken: "fresh" };
+  for (const initial of [
+    { ...context, page: { ...fresh(), offset: PAGE_SIZE } },
+    { ...context, page: { ...fresh(), rows: Array.from({ length: PAGE_SIZE + 1 }, (_, index) => row(index)) } },
+    { ...context, page: { ...fresh(), rows: [{ ...row(0), cells: { ...row(0).cells, c2: row(0).cells.c1 } }] } },
+    { ...context, page: { ...fresh(), result_token: "stale" } },
+    { ...context, page: fresh(), querySignature: workspace.querySignature(filters("other")) },
+    { ...context, page: fresh(), projectId: "other" },
+  ]) {
     calls = 0;
-    await queries.applyFilters(filters(), false, true, 0, initial as QueryProjectRowsResponse, expectation);
-    assert.equal(calls, 1, `${name} mismatch must fall back to a normal page read`);
+    await queries.applyFilters(filters(), false, true, 0, initial);
+    assert.equal(calls, 1);
     assert.equal(get(workspace.rowsCache).get(0)?.cells.c1.text, "fresh");
     assert.equal(get(workspace.resultToken), "fresh");
   }
   calls = 0;
-  await queries.applyFilters(filters(), false, true, 0, fresh(), undefined);
-  assert.equal(calls, 1, "a token-bearing page without matching context cannot be trusted");
-  calls = 0;
   const reused = { ...response(0, [row(0, "reused")], 5199), result_token: "fresh" };
-  await queries.applyFilters(filters(), false, true, 0, reused, expected());
+  await queries.applyFilters(filters(), false, true, 0, { ...context, page: reused });
   assert.equal(calls, 0, "a matching context page needs no second read");
   assert.equal(get(workspace.rowsCache).get(0)?.cells.c1.text, "reused");
   workspace.dispose();
@@ -523,9 +520,9 @@ test("the destination page confirms a bookmark before leaving bookmarked rows, e
     const navigation = createWorkspaceNavigation(workspace, queries, {
       backend, isReady: () => true, isFilterPending: () => false, beforeScroll() {}, notify: message => errors.push(message),
     });
-    const moving = navigation.jumpToBookmark(500, (top, page, expected) => {
+    const moving = navigation.jumpToBookmark(500, (top, context) => {
       workspace.bookmarkedOnly.set(false);
-      return queries.applyFilters(filters(), false, false, top, page, expected);
+      return queries.applyFilters(filters(), false, false, top, context);
     });
     await settle();
     if (bookmarked) markAnnotationsChanged(id, { previousFlag: "", flag: "critical", bookmarked: false, bookmarkChanged: false, tagsChanged: false }, 2);

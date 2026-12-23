@@ -22,8 +22,6 @@ globalThis.document = { activeElement: previous, body };
 const Dialog = await compileHeadless('app/CloseDialog');
 const dialogComponent = await mountHeadless(Dialog, { phase: 'waiting', message: 'Saving changes before closing…' });
 dialogComponent.$inject_state({ dialog });
-dialogComponent.$capture_state().captureFocus();
-dialogComponent.$inject_state({ mounted: true });
 await tick(); await tick();
 assert.equal(document.activeElement, dialog, 'waiting dialog focuses its container when no buttons exist');
 const press = (key, { code = key, shiftKey = false } = {}) => {
@@ -62,5 +60,6 @@ for (let step = 0; step < 3; step++) { await tick(); await Promise.resolve(); }
 assert.equal(document.activeElement, dialog, 'a phase without buttons returns focus to the dialog container');
 
 dialogComponent.$destroy();
+await tick();
 assert.equal(document.activeElement, previous, 'closing restores the previously focused control');
 `));

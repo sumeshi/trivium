@@ -186,7 +186,7 @@ test("annotation refresh keeps only current result selections, including other p
   forgetAnnotationVersion("queue-test");
 });
 
-test("changing sort preserves manual row-ID selection and revalidates whole-result selection", async () => {
+test("changing sort revalidates manual and whole-result selections", async () => {
   const { workspace, queries, calls, finish } = setup();
   const initial = queries.requestPage(0);
   await settle();
@@ -200,13 +200,13 @@ test("changing sort preserves manual row-ID selection and revalidates whole-resu
   const sorted = queries.applyFilters(get(workspace.appliedFilters), false, true);
   await settle();
   assert.deepEqual([...get(workspace.rowSelection).ids], [PAGE_SIZE, 2 * PAGE_SIZE]);
-  assert.equal(get(workspace.selectionNeedsValidation), false);
+  assert.equal(get(workspace.selectionNeedsValidation), true);
   assert.equal(calls[1].args.sortKey, "c1");
   assert.equal(calls[1].args.sortDirection, "desc");
-  assert.equal(calls[1].args.selectedRowIds, undefined);
-  calls[1].resolve(undefined, "sorted");
+  assert.deepEqual(calls[1].args.selectedRowIds, [PAGE_SIZE, 2 * PAGE_SIZE]);
+  calls[1].resolve([PAGE_SIZE], "sorted");
   await sorted;
-  assert.deepEqual([...get(workspace.rowSelection).ids], [PAGE_SIZE, 2 * PAGE_SIZE]);
+  assert.deepEqual([...get(workspace.rowSelection).ids], [PAGE_SIZE]);
 
   workspace.selectAllRows(true);
   workspace.toggleRowSelection(7);

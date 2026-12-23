@@ -238,7 +238,7 @@ The project stays in Recent either way.`,
   };
 
   function canLeaveView(mode: NavigationMode) {
-    return header?.canAutoNavigate?.() !== false && activeView?.canAutoNavigate(mode === 'automatic') !== false;
+    return header?.canAutoNavigate() !== false && activeView?.canAutoNavigate(mode === 'automatic') !== false;
   }
   const { extractions, pendingAnalysisTab, cancelAnalysisTab, startExtraction, startGroupResults, startNearbyResults, openLogResults } =
     createResultTabs(backend, projectController, {
@@ -454,13 +454,10 @@ The project stays in Recent either way.`,
     if (editsBlocked() || closing || analysisBusy) return false;
     if (!$projectState.openProjectIds.includes(projectId)
       || $projectState.deletingProjectIds.includes(projectId)) return false;
-    if (projectId === $projectState.selectedProjectId) {
-      if (!activeView) return false;
-      if (typeof activeView.canOpenTimeline === 'function') return activeView.canOpenTimeline();
-      return activeView.canAutoNavigate?.() !== false;
-    }
-    if (!activeView || activeView.unsavedDraftMessage() || !canLeaveView('explicit')) return false;
-    return true;
+    if (!activeView) return false;
+    return projectId === $projectState.selectedProjectId
+      ? activeView.canOpenTimeline()
+      : !activeView.unsavedDraftMessage() && canLeaveView('explicit');
   };
 
   const handleOpenTimeline = async (projectId: string) => {

@@ -1138,7 +1138,7 @@ document.activeElement=document.body;
 let tabFocus=0,menuFocus=0;
 app.$inject_state({
  projectTabs:{focusCurrentTab(){tabFocus++;return true;}},
- header:{focusProjectMenu(){menuFocus++;}},
+ header:{canAutoNavigate:()=>true,focusProjectMenu(){menuFocus++;}},
 });
 await state.handleCloseTabs('a',false,true);
 assert.deepEqual(get(state.projectState).openProjectIds,['a']);

@@ -1,4 +1,4 @@
-import { get, writable } from "svelte/store";
+import { derived, get, writable } from "svelte/store";
 import type { Backend } from "../backend";
 import type { FormatCatalogEntry, FormatDefinition } from "./formats";
 import { formatDefinitionKey } from "./formats.ts";
@@ -9,42 +9,40 @@ export type FormatCatalogBackend = Pick<Backend, "listFormats" | "saveFormat" | 
 
 export const formats = writable<FormatCatalogEntry[]>([]);
 export const formatCatalogError = writable<string | null>(null);
-export const formatCatalogLoading = writable(false);
+const loading = writable<Promise<void> | null>(null);
+export const formatCatalogLoading = derived(loading, pending => !!pending);
 export const formatCatalogLoaded = writable(false);
 let activeBackend: FormatCatalogBackend | null = null;
-let loaded = false;
 let revision = 0;
-let loading: Promise<void> | null = null;
 let writes = Promise.resolve();
 
 /** One catalog per app backend; loading a picker never starts a data query. */
 export function ensureFormatsLoaded(backend: FormatCatalogBackend, force = false): Promise<void> {
   if (activeBackend !== backend) {
-    activeBackend = backend; loaded = false; loading = null; revision += 1;
+    activeBackend = backend; loading.set(null); revision += 1;
     formats.set([]); formatCatalogError.set(null);
-    formatCatalogLoaded.set(false); formatCatalogLoading.set(false);
+    formatCatalogLoaded.set(false);
   }
-  if (loading && !force) return loading;
-  if (loaded && !force) return Promise.resolve();
+  const pending = get(loading);
+  if (!force && pending) return pending;
+  if (!force && get(formatCatalogLoaded)) return Promise.resolve();
   const generation = ++revision;
-  formatCatalogLoading.set(true);
   const operation = (async () => {
     try {
       const entries = await backend.listFormats();
       if (activeBackend !== backend || revision !== generation) return;
       formats.set(entries.map(entry => ({ ...entry, definition: structuredClone(entry.definition) })));
-      formatCatalogError.set(null); loaded = true; formatCatalogLoaded.set(true);
+      formatCatalogError.set(null); formatCatalogLoaded.set(true);
     } catch (error) {
       if (activeBackend === backend && revision === generation) {
         formatCatalogError.set(errorMessage(error, "Could not load pattern definitions."));
       }
       throw error;
-    } finally {
-      if (activeBackend === backend && revision === generation) formatCatalogLoading.set(false);
     }
   })();
-  loading = operation;
-  void operation.finally(() => { if (loading === operation) loading = null; }).catch(() => {});
+  loading.set(operation);
+  const settled = () => { if (get(loading) === operation) loading.set(null); };
+  void operation.then(settled, settled);
   return operation;
 }
 

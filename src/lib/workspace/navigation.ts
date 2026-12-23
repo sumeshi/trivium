@@ -1,14 +1,14 @@
 import { get, writable } from "svelte/store";
-import type { Backend, QueryProjectRowsResponse } from "../backend";
+import type { Backend } from "../backend";
 import type { WorkspaceController } from "./controller";
-import type { InitialPageExpectation, WorkspaceQuery } from "./query";
+import type { ContextPage, WorkspaceQuery } from "./query";
 import { clampRow, logicalRowAt, scrollTopForRow } from "../table/virtualScroll.ts";
 import { errorMessage } from "../errors.ts";
 import { emptyFilters } from "../filters/searchScope.ts";
 import { waitForAnnotationWrites } from "../annotations/annotationWrites.ts";
 
 export type RowLocation = { rowIndex: number; bookmark: boolean };
-type ShowContext = (top: number, page: QueryProjectRowsResponse, expected: InitialPageExpectation) => Promise<void>;
+type ShowContext = (top: number, context: ContextPage) => Promise<void>;
 
 interface NavigationOptions {
   backend: Backend;
@@ -128,8 +128,8 @@ export function createWorkspaceNavigation(
             missingBookmark();
             return;
           }
-          reload = showContext(centeredTop(position), page, {
-            querySignature: contextSignature, resultToken: result.result_token,
+          reload = showContext(centeredTop(position), {
+            page, position, projectId, querySignature: contextSignature, resultToken: result.result_token,
           });
         } else if (!openContext && result && result.result_token !== get(workspace.resultToken)) {
           const top = position === null ? rowOffset() : centeredTop(position);

@@ -377,7 +377,7 @@ for (const conflict of [true, false]) {
 for (const [reason, visible] of [
   ["Target changed; preview again.", "Target changed. Apply again."],
   ["Annotations changed; preview again.", "Target changed. Apply again."],
-  [ERROR_MESSAGES.annotationsChanged, ERROR_MESSAGES.annotationsChanged],
+  [ERROR_MESSAGES.currentResultsChanged, ERROR_MESSAGES.currentResultsChanged],
 ] as const) {
   test(`a stale bulk apply during IOC Save keeps export, retry and close available: ${reason}`, async () => {
     const projectId = "ioc-stale-apply";

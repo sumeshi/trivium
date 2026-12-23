@@ -114,7 +114,7 @@ test("saved and applied IOC tags use the same Unicode padding rules", () => {
 test("a stale IOC Apply keeps its classification and cause beside the saved-rules message", async () => {
   for (const [cause, expected] of [
     [new BulkPreviewStaleError("Target changed. Apply again."), "Target changed. Apply again."],
-    [new Error(ERROR_MESSAGES.annotationsChanged), ERROR_MESSAGES.annotationsChanged],
+    [new Error(ERROR_MESSAGES.currentResultsChanged), ERROR_MESSAGES.currentResultsChanged],
   ] as const) {
     const args = { projectId: "case", entries: [rule], expected: [], index: 0, saveDefinitions: true };
     await assert.rejects(

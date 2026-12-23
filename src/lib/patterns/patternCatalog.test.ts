@@ -123,5 +123,6 @@ test("a reload started during a save cannot replace its committed catalog entry"
   saved.resolve({ ...entry, definition: { ...definition, name: "committed" } });
   await saving;
   reloaded.resolve([entry]); await reload;
+  assert.equal(get(formatCatalogLoading), false);
   assert.equal(get(formats)[0].definition.name, "committed");
 });

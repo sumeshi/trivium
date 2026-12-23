@@ -373,10 +373,10 @@
   }
   const jumpToEnteredRow = (number: number | undefined) => queueJump(() => navigation.jumpToEnteredRow(number));
   const jumpToGroupOccurrence = (rowIndex: number) => navigation.jumpToEnteredRow(rowIndex + 1);
-  const jumpToBookmark = (event: CustomEvent<number>) => navigation.jumpToBookmark(event.detail, (top, page, expected) => {
+  const jumpToBookmark = (event: CustomEvent<number>) => navigation.jumpToBookmark(event.detail, (top, context) => {
     lastBookmarkedOnly = false;
     bookmarkedOnly.set(false);
-    return applyFilters({ ...get(appliedFilters), bookmarkedOnly: false }, false, false, top, page, expected);
+    return applyFilters({ ...get(appliedFilters), bookmarkedOnly: false }, false, false, top, context);
   });
 
   const queueAnnotationRefresh = () => {

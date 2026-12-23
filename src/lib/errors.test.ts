@@ -53,7 +53,6 @@ test("bulk preview staleness and stale results match every current engine reject
 test("result changes include annotation, result-token and selection staleness", () => {
   for (const message of [
     ERROR_MESSAGES.currentResultsChanged,
-    ERROR_MESSAGES.annotationsChanged,
     ERROR_MESSAGES.selectionChanged,
     ERROR_MESSAGES.previewTargetChanged,
     ERROR_MESSAGES.previewAnnotationsChanged,

@@ -4,7 +4,6 @@ export const ERROR_MESSAGES = {
   previewTargetChanged: "Target changed; preview again.",
   previewAnnotationsChanged: "Annotations changed; preview again.",
   currentResultsChanged: "The current results changed. Refresh the table and try again.",
-  annotationsChanged: "Annotations changed. Refresh the results and try again.",
   selectionChanged: "Selected rows are no longer in the current result. Select again.",
   cancelled: "Cancelled.",
   operationQueueFull: "The operation queue is full. Wait for an operation to finish.",
@@ -17,7 +16,6 @@ const BULK_PREVIEW_STALE_MESSAGES = new Set<string>([
 ]);
 const RESULT_CHANGED_MESSAGES = new Set<string>([
   ERROR_MESSAGES.currentResultsChanged,
-  ERROR_MESSAGES.annotationsChanged,
   ERROR_MESSAGES.selectionChanged,
 ]);
 const JOB_LIMIT_MESSAGES = new Set<string>([

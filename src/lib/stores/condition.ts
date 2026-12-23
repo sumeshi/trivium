@@ -92,45 +92,47 @@ export function conditionValues(row: EditorCondition): string[] {
   return [row.value];
 }
 
-function normalizePeriods(root: EditorGroup, keepOwners: boolean): EditorGroup {
-  const ranges: { node: EditorGroup; hasAndAncestor: boolean }[] = [];
-  const collect = (group: EditorGroup, hasAndAncestor: boolean) => {
-    for (const child of group.children) {
-      if (child.type !== "group") continue;
-      if (child.period) ranges.push({ node: child, hasAndAncestor });
-      collect(child, hasAndAncestor || child.kind === "and");
-    }
+function mapNode(node: EditorNode, visit: (node: EditorNode) => EditorNode): EditorNode {
+  const next = visit(node);
+  if (next.type !== "group") {
+    return next;
+  }
+  return {
+    ...next,
+    children: next.children.map((child) => mapNode(child, visit)),
   };
-  collect(root, root.kind === "and");
-  if (!ranges.length) return root;
-  const active = new Set(ranges.filter(({ node, hasAndAncestor }) => {
-    if (!keepOwners || !hasAndAncestor || !node.period || node.snippets?.length) return false;
+}
+
+function normalizePeriods(root: EditorGroup, keepOwners: boolean): EditorGroup {
+  const owners = new Map<string, EditorGroup | null>();
+  const intact = (node: EditorGroup) => {
+    if (!node.period || node.snippets?.length || node.kind !== "and" || node.children.length !== 2) return false;
     const { owner, column, start, end } = node.period;
     if (owner !== "timeline" && owner !== "time-analysis") return false;
-    if (ranges.some(other => other.node !== node && other.node.period?.owner === owner)) return false;
     const hasBound = (op: "ge" | "le", value: string) => node.children.some(child =>
       child.type === "condition" && child.column === column && child.op === op && !child.negated
       && child.value === value && conditionValues(child).length === 1);
-    return node.kind === "and" && node.children.length === 2 && hasBound("ge", start) && hasBound("le", end);
-  }).map(({ node }) => node));
-  if (active.size === ranges.length) return root;
-  const clear = (group: EditorGroup): EditorGroup => {
-    let childrenChanged = false;
-    const nextChildren = group.children.map((child) => {
-      if (child.type !== "group") return child;
-      const next = clear(child);
-      if (next !== child) childrenChanged = true;
-      return next;
-    });
-    const dropPeriod = group !== root && group.period !== undefined && !active.has(group);
-    if (!childrenChanged && !dropPeriod) return group;
-    if (dropPeriod) {
-      const { period: _period, ...withoutPeriod } = group;
-      return { ...withoutPeriod, ...(childrenChanged ? { children: nextChildren } : {}) };
-    }
-    return { ...group, children: nextChildren };
+    return hasBound("ge", start) && hasBound("le", end);
   };
-  return clear(root);
+  const collect = (group: EditorGroup, required: boolean) => {
+    // A range in just one branch of an OR no longer constrains the whole result.
+    const allRequired = required && (group.kind === "and" || group.children.length === 1);
+    for (const child of group.children) {
+      if (child.type !== "group") continue;
+      if (child.period) {
+        const { owner } = child.period;
+        owners.set(owner, allRequired && !owners.has(owner) && intact(child) ? child : null);
+      }
+      collect(child, allRequired);
+    }
+  };
+  collect(root, keepOwners);
+  if (!root.period && ![...owners.values()].includes(null)) return root;
+  return mapNode(root, node => {
+    if (node.type !== "group" || !node.period || node === owners.get(node.period.owner)) return node;
+    const { period: _period, ...rule } = node;
+    return rule;
+  }) as EditorGroup;
 }
 
 const ROOT_ID = "root";
@@ -269,17 +271,13 @@ export function createConditionState(scope: {
   };
 
   function activePeriod(source: string, root = get(tree)): { id: string; column: string } | null {
-    const find = (group: EditorGroup): EditorGroup | null => {
-      for (const child of group.children) {
-        if (child.type !== "group") continue;
-        if (child.period?.owner === source) return child;
-        const nested = find(child);
-        if (nested) return nested;
-      }
-      return null;
-    };
-    const node = find(root);
-    return node?.period ? { id: node.id, column: node.period.column } : null;
+    for (const child of root.children) {
+      if (child.type !== "group") continue;
+      if (child.period?.owner === source) return { id: child.id, column: child.period.column };
+      const nested = activePeriod(source, child);
+      if (nested) return nested;
+    }
+    return null;
   }
 
   function leaf(column: string): EditorCondition {
@@ -300,17 +298,6 @@ export function createConditionState(scope: {
       kind: "and",
       collapsed: false,
       children: [],
-    };
-  }
-
-  function mapNode(node: EditorNode, visit: (node: EditorNode) => EditorNode): EditorNode {
-    const next = visit(node);
-    if (next.type !== "group") {
-      return next;
-    }
-    return {
-      ...next,
-      children: next.children.map((child) => mapNode(child, visit)),
     };
   }
 
