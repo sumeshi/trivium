@@ -18,7 +18,7 @@ use crate::store::ProjectsStore;
 use crate::value_utils::{analysis_value, anyvalue_to_search_string, exact::key_kind, json_kind};
 
 use super::analysis_data::{AnalysisSource, SelectedRows};
-use super::query::{QueryFilters, QuerySpec, ResultRequest};
+use super::query::{QuerySpec, ResultRequest};
 
 mod output;
 pub use output::{open_group_csv, OpenGroupCsvPayload};
@@ -29,7 +29,7 @@ pub struct GroupTreePayload {
     #[serde(rename = "projectId")]
     pub project_id: Uuid,
     #[serde(flatten)]
-    pub filters: QueryFilters,
+    pub spec: QuerySpec,
     #[serde(rename = "groupColumns")]
     pub group_columns: Vec<String>,
     #[serde(default, rename = "groupGranularities")]
@@ -89,19 +89,27 @@ pub fn group_tree(
     store: &ProjectsStore,
     payload: GroupTreePayload,
 ) -> Result<GroupTreeResponse, AppError> {
-    group_tree_with_job(store, payload, &JobContext::none())
+    group_tree_with_job(store, payload.into(), None, &JobContext::none())
 }
 
 pub fn group_tree_with_job(
     store: &ProjectsStore,
-    payload: GroupTreePayload,
+    request: ResultRequest<GroupTreePayload>,
+    exact_match: Option<crate::condition::Node>,
     job: &JobContext,
 ) -> Result<GroupTreeResponse, AppError> {
-    build_tree(store, payload.into(), BTreeMap::new(), job, Output::Preview).map(|(_, tree)| tree)
+    build_tree(
+        store,
+        request,
+        BTreeMap::new(),
+        job,
+        Output::Preview(exact_match),
+    )
+    .map(|(_, tree)| tree)
 }
 
 enum Output {
-    Preview,
+    Preview(Option<crate::condition::Node>),
     Csv,
 }
 
@@ -135,12 +143,19 @@ fn build_tree(
         ));
     }
 
-    let spec = QuerySpec {
-        filters: payload.filters,
-        ..Default::default()
+    let (exact_match, observation_format) = match output {
+        Output::Preview(predicate) => (predicate, SecondsFormat::AutoSi),
+        Output::Csv => (None, SecondsFormat::Nanos),
     };
-    let source = AnalysisSource::open(store, payload.project_id, &spec, job)?;
-    source.check_result(request.expected_result_token.as_deref())?;
+    let source = AnalysisSource::open_matching(
+        store,
+        payload.project_id,
+        payload.spec,
+        "",
+        exact_match,
+        request.expected_result_token.as_deref(),
+        job,
+    )?;
     super::derived_csv::check_datetime_formats(&source.meta, &expected_datetime_formats)?;
     let resolved = source.columns(&requested, "group columns")?;
     let unique: std::collections::HashSet<_> = resolved.iter().collect();
@@ -285,10 +300,6 @@ fn build_tree(
             "Group source rows changed while scanning.".into(),
         ));
     }
-    let observation_format = match output {
-        Output::Preview => SecondsFormat::AutoSi,
-        Output::Csv => SecondsFormat::Nanos,
-    };
     let nodes = tree
         .finish()
         .into_iter()

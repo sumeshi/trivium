@@ -45,7 +45,7 @@ pub struct ExportProjectPayload {
     #[serde(default)]
     pub scope: Option<String>,
     #[serde(flatten)]
-    pub spec: crate::ops::query::QuerySpec,
+    pub spec: QuerySpec,
     /// Output only these base columns (derived trivium columns are kept).
     #[serde(default)]
     pub columns: Option<Vec<String>>,
@@ -88,37 +88,24 @@ pub fn export_project_with_job(
     let scope = payload.scope.as_deref().unwrap_or("filtered");
     let expected = request.expected_result_token.as_deref();
     let rows = scope_rows(scope, payload.row_indices, expected)?;
-    let all_spec;
-    let spec = if scope == "all" {
-        all_spec = QuerySpec {
-            sort_key: payload.spec.sort_key.clone(),
-            sort_direction: payload.spec.sort_direction.clone(),
-            ..Default::default()
-        };
-        &all_spec
-    } else {
-        &payload.spec
-    };
     job.report_progress(0, Some(3), Some("Resolving export rows".into()));
-    let mut source = AnalysisSource::open(store, payload.project_id, spec, job)?;
-    source.check_result(expected)?;
-    match scope {
-        "all" | "filtered" => {}
-        "selected" | "filteredExcept" => {
-            if let Some(invalid) = rows.iter().find(|id| **id >= source.meta.total_records) {
-                return Err(AppError::Message(format!(
-                    "Selected row id {invalid} is out of range."
-                )));
+    let mut spec = payload.spec;
+    let mut source = match scope {
+        "selected" => {
+            AnalysisSource::open_selection(store, payload.project_id, spec, rows, expected, job)?
+        }
+        "all" | "filtered" | "filteredExcept" => {
+            if scope == "all" {
+                spec.filters = Default::default();
             }
-            let mode = if scope == "selected" {
-                SelectionMode::Include
-            } else {
-                SelectionMode::Exclude
-            };
-            source.select_rows(&rows, mode, job)?;
+            let mut source = AnalysisSource::open(store, payload.project_id, spec, expected, job)?;
+            if scope == "filteredExcept" {
+                source.select_rows(&rows, SelectionMode::Exclude, job)?;
+            }
+            source
         }
         other => return Err(AppError::Message(format!("Unknown export scope: {other}."))),
-    }
+    };
     let destination = PathBuf::from(&payload.destination);
     let validate = || validate_destination(&destination, store, payload.allow_overwrite);
     let (columns, data_headers): (Vec<_>, Vec<_>) =
@@ -174,12 +161,7 @@ pub fn export_project_with_job(
         ))
     })?;
     let mut projection = if columns.is_empty() {
-        vec![source
-            .meta
-            .columns
-            .first()
-            .map(|column| column.id.clone())
-            .unwrap_or_else(|| INTERNAL_ROW_ID.to_string())]
+        vec![INTERNAL_ROW_ID.to_owned()]
     } else {
         columns.clone()
     };

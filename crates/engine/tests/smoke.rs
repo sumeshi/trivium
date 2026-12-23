@@ -692,8 +692,11 @@ fn histogram_bucket_sum_matches_filtered_rows() {
             project_id: id,
             column: event_id.clone(),
             buckets: 4,
-            filters: QueryFilters {
-                condition,
+            spec: QuerySpec {
+                filters: QueryFilters {
+                    condition,
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             focus: false,
@@ -733,8 +736,11 @@ fn histogram_bucket_sum_matches_filtered_rows() {
             project_id: id,
             column: event_id.clone(),
             buckets: 4,
-            filters: QueryFilters {
-                search: Some("WS01".to_string()),
+            spec: QuerySpec {
+                filters: QueryFilters {
+                    search: Some("WS01".to_string()),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             focus: false,
@@ -764,7 +770,7 @@ fn histogram_bucket_sum_matches_filtered_rows() {
             project_id: id,
             column: user_id.clone(),
             buckets: 4,
-            filters: QueryFilters::default(),
+            spec: QuerySpec::default(),
             focus: false,
             range: None,
         },
@@ -789,7 +795,7 @@ fn histogram_places_values_in_equal_width_buckets() {
             project_id: id,
             column: n_id,
             buckets: 2,
-            filters: QueryFilters::default(),
+            spec: QuerySpec::default(),
             focus: false,
             range: None,
         },
@@ -812,7 +818,7 @@ fn histogram_places_values_in_equal_width_buckets() {
             project_id: id,
             column: x_id,
             buckets: 2,
-            filters: QueryFilters::default(),
+            spec: QuerySpec::default(),
             focus: false,
             range: None,
         },
@@ -837,7 +843,7 @@ fn histogram_range_counts_outside_values() {
             project_id: id,
             column: event_id.clone(),
             buckets: 2,
-            filters: QueryFilters::default(),
+            spec: QuerySpec::default(),
             focus: false,
             range: Some(HistogramRange {
                 min: "4624".to_string(),
@@ -860,7 +866,7 @@ fn histogram_range_counts_outside_values() {
             project_id: id,
             column: ts_id.clone(),
             buckets: 2,
-            filters: QueryFilters::default(),
+            spec: QuerySpec::default(),
             focus: false,
             range: Some(HistogramRange {
                 min: "2024-01-01T00:00:01".to_string(),
@@ -895,7 +901,7 @@ fn histogram_range_counts_outside_values() {
             project_id: id,
             column: ts_id.clone(),
             buckets: 2,
-            filters: QueryFilters::default(),
+            spec: QuerySpec::default(),
             focus: false,
             range: Some(HistogramRange {
                 min: "not-a-date".to_string(),
@@ -913,7 +919,7 @@ fn histogram_range_counts_outside_values() {
             project_id: id,
             column: event_id.clone(),
             buckets: 2,
-            filters: QueryFilters::default(),
+            spec: QuerySpec::default(),
             focus: false,
             range: Some(HistogramRange {
                 min: "4625".to_string(),
@@ -992,7 +998,7 @@ fn time_analysis_finds_fixture_gaps() {
             session_minutes: 1,
             burst_window_seconds: 60,
             burst_min: 10,
-            filters: QueryFilters::default(),
+            spec: QuerySpec::default(),
         },
     )
     .expect("time analysis");
@@ -1034,7 +1040,7 @@ fn time_analysis_gap_range_matches_bounds() {
             session_minutes: 1,
             burst_window_seconds: 10,
             burst_min: 2,
-            filters: QueryFilters::default(),
+            spec: QuerySpec::default(),
         },
     )
     .expect("time analysis");
@@ -1584,7 +1590,7 @@ fn grouping_counts_match_the_query_path() {
         &store,
         GroupTreePayload {
             project_id: id,
-            filters: QueryFilters::default(),
+            spec: QuerySpec::default(),
             group_columns: vec![common::id(&ids, "EventID")],
             group_granularities: Vec::new(),
             time_column: None,

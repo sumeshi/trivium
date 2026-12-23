@@ -9,7 +9,7 @@ use std::{
     sync::Arc,
 };
 
-use super::analysis_data::AnalysisSource;
+use super::analysis_data::{result_changed, AnalysisSource};
 use super::query::{scope_rows, QuerySpec, SelectionMode};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -214,49 +214,50 @@ pub fn get_comparison_rows(
     job: &JobContext,
 ) -> Result<Vec<ComparedRow>, AppError> {
     job.check_cancelled()?;
-    let changed = || {
-        AppError::Message("The current results changed. Refresh the table and try again.".into())
+    let check_count = |count| {
+        if !(1..=MAX_COMPARE_ROWS).contains(&count) {
+            return Err(AppError::Message(format!(
+                "Choose 1 to {MAX_COMPARE_ROWS} rows to compare."
+            )));
+        }
+        Ok(())
     };
     let expected = payload.expected_result_token.as_deref();
     let rows = scope_rows(&payload.scope, payload.row_indices, expected)?;
     let (meta, order) = match payload.scope.as_str() {
         "selected" => {
-            let meta = match AnalysisSource::validate_selection(
+            check_count(rows.len())?;
+            let meta = AnalysisSource::open_selection(
                 store,
                 payload.project_id,
                 payload.spec,
-                &rows,
+                rows.clone(),
                 expected,
                 job,
-            )? {
-                Some(source) => source.meta,
-                None => project_meta(store, payload.project_id)?,
-            };
+            )?
+            .meta;
             (meta, Arc::new(rows))
         }
         "filtered" | "filteredExcept" => {
-            let mut source = AnalysisSource::open(store, payload.project_id, &payload.spec, job)?;
+            let mut source =
+                AnalysisSource::open(store, payload.project_id, payload.spec, expected, job)?;
             if Some(source.ids.len()) != payload.total
                 || source.result_token != payload.expected_result_token
             {
-                return Err(changed());
+                return Err(result_changed());
             }
             if payload.scope == "filteredExcept" {
                 source.select_rows(&rows, SelectionMode::Exclude, job)?;
             }
+            check_count(source.ids.len())?;
             (source.meta, source.ids)
         }
         _ => return Err(AppError::Message("Unknown comparison scope.".into())),
     };
-    if order.is_empty() || order.len() > MAX_COMPARE_ROWS {
-        return Err(AppError::Message(format!(
-            "Choose 1 to {MAX_COMPARE_ROWS} rows to compare."
-        )));
-    }
     let mut ids = order.to_vec();
     ids.sort_unstable();
     if ids.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err(changed());
+        return Err(result_changed());
     }
     if ids.last().is_some_and(|&id| id >= meta.total_records) {
         return Err(AppError::Message("Row not found.".into()));
@@ -306,7 +307,7 @@ pub fn get_comparison_rows(
     }
     order
         .iter()
-        .map(|index| result.remove(index).ok_or_else(changed))
+        .map(|index| result.remove(index).ok_or_else(result_changed))
         .collect()
 }
 

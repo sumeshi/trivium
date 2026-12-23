@@ -231,7 +231,7 @@ globalThis.__annotations=writable({});
 globalThis.__workspace={backend:writable({groupTree:()=>new Promise((resolve,reject)=>pending.push({resolve,reject}))}),columnFormats:writable({}),
  projectDetail:writable({project:{meta:{id:'case'}},columns:['timestamp'],column_kinds:{timestamp:'datetime'}}),
  columnLabels:writable(new Map()),conditionTree:writable({type:'group',id:'root',kind:'and',children:[]}),
- appliedFilters:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
+ analysisQuery:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
  groupSelection:writable(null),filterByGroupPath(){},clearGroupFilter(){},
  createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){},cancelAll(){},dispose(){}})};
 const Panel=await compileHeadless('analysis/GroupingPanel');
@@ -260,7 +260,8 @@ test("group result tabs reuse the displayed scope, datetime column and sibling s
 const flush=async()=>{for(let i=0;i<5;i++){await Promise.resolve();await tick();}};
 const calls=[];
 const condition={column:'',op:'contains',values:['keep'],negated:false};
-const filters=writable({search:'',searchColumns:['message'],flagFilter:'all',bookmarkedOnly:false,condition});
+const filters=writable({search:'',searchColumns:['message'],flagFilter:'all',bookmarkedOnly:false,condition,
+ sortKey:'message',sortDirection:'desc',expectedResultToken:'displayed'});
 const occurrence={timestamp:'2026-12-02T00:00:00.000000001Z',rowIndex:42};
 let pending=false;
 globalThis.__annotations=writable({});
@@ -269,7 +270,7 @@ globalThis.__workspace={
  backend:writable({groupTree:async request=>{calls.push(request);return {columns:request.groupColumns,
   resultToken:'displayed',datetimeFormats:{timestamp:null},
   nodes:[{label:'alpha',value:'alpha',count:2,children:[],first:occurrence,last:occurrence}],total:2};}}),
- columnFormats:writable({}),columnLabels:writable(new Map()),appliedFilters:filters,
+ columnFormats:writable({}),columnLabels:writable(new Map()),analysisQuery:filters,
  projectDetail:writable({project:{meta:{id:'case'}},columns:['host','timestamp','message'],column_kinds:{timestamp:'datetime'}}),
  groupSelection:writable(null),filterByGroupPath(){},clearGroupFilter(){},
  createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){},cancelAll(){},dispose(){}})};
@@ -282,6 +283,8 @@ try{
  await flush();
  assert.equal(calls.length,1);
  assert.equal(calls[0].timeColumn,'timestamp');
+ assert.equal(calls[0].sortKey,'message');assert.equal(calls[0].sortDirection,'desc');
+ assert.equal(calls[0].expectedResultToken,'displayed');
  assert.equal(panel.$capture_state().tree.nodes[0].first.rowIndex,42);
  panel.$capture_state().openResults();
  const {requestId,...scope}=calls[0];
@@ -569,7 +572,7 @@ const flush=async()=>{for(let i=0;i<8;i++){await Promise.resolve();await tick();
 globalThis.__annotations=writable({});
 globalThis.__workspace={...conditions,backend:writable({groupTree:async request=>({columns:request.groupColumns,nodes:[],total:1})}),columnFormats:writable({}),
  projectDetail:writable({project:{meta:{id:'case'}},columns,column_kinds:{host:'string',user:'string',event:'int'}}),
- columnLabels:writable(new Map()),appliedFilters:derived(conditions.conditionPayload,condition=>({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition})),
+ columnLabels:writable(new Map()),analysisQuery:derived(conditions.conditionPayload,condition=>({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition})),
  createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){},cancelAll(){},dispose(){}})};
 const Panel=await compileHeadless('analysis/GroupingPanel');
 const panel=await mountHeadless(Panel,{groupColumns:[...columns]});
@@ -628,7 +631,7 @@ const flush=async()=>{for(let i=0;i<8;i++){await Promise.resolve();await tick();
 globalThis.__annotations=writable({});
 globalThis.__workspace={...conditions,backend:writable({groupTree:async request=>({columns:request.groupColumns,nodes:[],total:1})}),columnFormats:writable({}),
  projectDetail:writable({project:{meta:{id:'case'}},columns:[...columns,'gate','tenant'],column_kinds:{host:'string',user:'string',event:'int'}}),
- columnLabels:writable(new Map()),appliedFilters:derived(conditions.conditionPayload,condition=>({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition})),
+ columnLabels:writable(new Map()),analysisQuery:derived(conditions.conditionPayload,condition=>({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition})),
  createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){},cancelAll(){},dispose(){}})};
 const Panel=await compileHeadless('analysis/GroupingPanel');let panel=await mountHeadless(Panel,{groupColumns:[...columns]});
 try{
@@ -713,7 +716,7 @@ const flush=async()=>{for(let i=0;i<8;i++){await Promise.resolve();await tick();
 globalThis.__annotations=writable({});
 globalThis.__workspace={...conditions,backend:writable({groupTree:async request=>{requests.push(request);return {columns:request.groupColumns,nodes:path,total:1};}}),columnFormats:writable({}),
  projectDetail:writable({project:{meta:{id:'case'}},columns:['host','time'],column_kinds:{host:'string',time:'datetime'}}),
- columnLabels:writable(new Map()),appliedFilters:derived(conditions.conditionPayload,condition=>({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition})),
+ columnLabels:writable(new Map()),analysisQuery:derived(conditions.conditionPayload,condition=>({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition})),
  goBack(){},canGoBack:writable(false),
  createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){},cancelAll(){},dispose(){}})};
 const Panel=await compileHeadless('analysis/GroupingPanel');
@@ -747,7 +750,7 @@ globalThis.__workspace = {
   }}),
   projectDetail: writable({project: {meta: {id: 'case'}}, columns, column_kinds: {event: 'string', timestamp: 'string'}}),
   columnFormats: writable({}), columnLabels: writable(new Map()), groupSelection: writable(null),
-  appliedFilters: writable({search: 'keep', searchColumns: ['event'], flagFilter: 'all', bookmarkedOnly: false, condition: null}),
+  analysisQuery: writable({search: 'keep', searchColumns: ['event'], flagFilter: 'all', bookmarkedOnly: false, condition: null}),
   createReadScope: () => ({run: (_key, _api, request) => request('read'), cancel(){}, cancelAll(){}, dispose(){}}),
 };
 const panel = await mountHeadless(await compileHeadless('analysis/GroupingPanel'), {groupColumns: columns});
@@ -787,7 +790,7 @@ globalThis.document={body:{},activeElement:null};
 globalThis.__annotations=writable({});
 globalThis.__workspace={backend:writable(null),columnFormats:writable({}),columnLabels:writable(new Map()),
  projectDetail:writable({project:{meta:{id:'case'}},columns}),groupSelection:writable(null),clearGroupFilter(){},
- appliedFilters:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
+ analysisQuery:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
  createReadScope:()=>({cancelAll(){},dispose(){}})};
 const Panel=await compileHeadless('analysis/GroupingPanel');
 const cases=[

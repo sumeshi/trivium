@@ -4,6 +4,7 @@
   import { formatDateTimeInColumn } from '../../analysis/dateDisplay';
   import { createPanelRequest } from '../../panelRequest';
   import { exactMatch } from '../../filters/conditionFilters';
+  import type { AnalysisQuery } from '../../backend';
   import type { CellKind, ConditionNode, GroupTreeNode } from '../../types';
   import { useWorkspace } from '../../workspace/context';
   import TimeColumnSelect from '../analysis/TimeColumnSelect.svelte';
@@ -14,7 +15,7 @@
   export let value: string;
   export let kind: CellKind | undefined = undefined;
 
-  const { backend, appliedFilters, columnFormats, createReadScope } = useWorkspace();
+  const { backend, analysisQuery, requestAnnotationRefresh, columnFormats, createReadScope } = useWorkspace();
   const reads = createReadScope();
   const dispatch = createEventDispatcher<{ select: number }>();
   let timeColumn: string | null = null;
@@ -24,10 +25,10 @@
   const requests = createPanelRequest((busy, message) => {
     loading = busy;
     error = message;
-  });
+  }, requestAnnotationRefresh);
   onDestroy(() => { requests.dispose(); reads.dispose(); });
 
-  function lookup(time: string | null, projectId: string, column: string, match: ConditionNode) {
+  function lookup(query: AnalysisQuery, time: string | null, projectId: string, column: string, match: ConditionNode) {
     requests.invalidate();
     reads.cancelAll();
     result = undefined;
@@ -35,17 +36,15 @@
     error = '';
     const api = get(backend);
     if (!api || !time) return;
-    const filters = get(appliedFilters);
     void requests.run(
       () => reads.run('observations', api, requestId => api.groupTree({
-        ...filters, projectId, requestId, groupColumns: [column], timeColumn: time,
-        condition: filters.condition ? { kind: 'and', children: [filters.condition, match] } : match,
+        ...query, projectId, requestId, groupColumns: [column], timeColumn: time, exactMatch: match,
       })),
       tree => { result = tree.nodes[0]; },
     );
   }
 
-  $: if (resultKey) lookup(timeColumn, projectId, column, exactMatch(column, value, kind));
+  $: if (resultKey) lookup($analysisQuery, timeColumn, projectId, column, exactMatch(column, value, kind));
 </script>
 
 <div class="time-source">

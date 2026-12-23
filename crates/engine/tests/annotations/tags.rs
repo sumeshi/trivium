@@ -251,7 +251,7 @@ fn bookmarked_only_filters_query_but_not_other_analyses() {
         &store,
         GroupTreePayload {
             project_id: id,
-            filters: QueryFilters::default(),
+            spec: QuerySpec::default(),
             group_columns: vec![event_id.clone()],
             group_granularities: Vec::new(),
             time_column: None,
@@ -268,7 +268,7 @@ fn bookmarked_only_filters_query_but_not_other_analyses() {
             project_id: id,
             column: event_id,
             buckets: 4,
-            filters: QueryFilters::default(),
+            spec: QuerySpec::default(),
             focus: false,
             range: None,
         },
@@ -293,7 +293,7 @@ fn bookmarked_only_filters_query_but_not_other_analyses() {
             session_minutes: 30,
             burst_window_seconds: 60,
             burst_min: 10,
-            filters: QueryFilters::default(),
+            spec: QuerySpec::default(),
         },
     )
     .expect("time analysis failed");

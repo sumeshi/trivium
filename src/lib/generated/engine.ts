@@ -333,14 +333,14 @@ export type HistogramPayload = { projectId: string, column: string,
 /**
  * Interpret the chosen column as datetime without changing source values.
  */
-asDatetime?: boolean, buckets?: number, range?: HistogramRange | null, focus?: boolean, tagBreakdown?: boolean, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
+asDatetime?: boolean, buckets?: number, range?: HistogramRange | null, focus?: boolean, tagBreakdown?: boolean, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
 export type HistogramRange = { min: string, max: string, };
 export type TimeAnalysisPayload = { projectId: string, column: string,
 /**
  * Interpret the chosen column as datetime without changing source values.
  */
-asDatetime?: boolean, gapSeconds?: number, sessionMinutes?: number, burstWindowSeconds?: number, burstMin?: number, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
-export type GroupTreePayload = { projectId: string, groupColumns: Array<string>, groupGranularities?: Array<GroupGranularity>, timeColumn?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
+asDatetime?: boolean, gapSeconds?: number, sessionMinutes?: number, burstWindowSeconds?: number, burstMin?: number, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
+export type GroupTreePayload = { projectId: string, groupColumns: Array<string>, groupGranularities?: Array<GroupGranularity>, timeColumn?: string | null, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
 export type TagCount = { tag: string, count: number, };
 export type TagInventory = { tags: Array<TagCount>, total: number, offset: number, pageSize: number, };
 export type ExtractScope = "all" | "filtered";

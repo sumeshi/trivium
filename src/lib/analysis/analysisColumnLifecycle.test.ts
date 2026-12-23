@@ -13,7 +13,7 @@ for(const name of ['TimePanel','TimelinePanel']){
  globalThis.__workspace={backend:writable(api),
   projectDetail:writable({project:{meta:{id:'case'}},columns:['timestamp']}),
   columnLabels:writable(new Map()),
-  appliedFilters:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
+  analysisQuery:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
   filterByRange(){throw Error('Retiring analysis must not change filters.');},
   createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){cancelled++;},cancelAll(){cancelled++;},dispose(){}})};
  const Panel=await compileHeadless('analysis/'+name);
@@ -80,6 +80,7 @@ workspace.projectDetail.set({project:{meta:{id:'case'}},columns:['timestamp','ot
 const condition={column:'other',op:'ge',values:['2026-11-19T00:00:00Z'],negated:false};
 workspace.appliedFilters.set({search:'keep',searchColumns:['other'],flagFilter:'all',bookmarkedOnly:false,condition});
 workspace.currentProjectId.set('case');
+workspace.sortKey.set('other');workspace.sortDirection.set('desc');workspace.resultToken.set('displayed');
 globalThis.__workspace=workspace;
 const {annotationVersions,markAnnotationsChanged}=await import('./src/lib/annotations/annotationVersions.ts');
 globalThis.__annotations=annotationVersions;
@@ -103,6 +104,10 @@ try {
  for(const [index,name] of names.entries())panels.push(await mountHeadless(await compileHeadless('analysis/'+name),{resultReady:true,...props[index]}));
  await flush();await runTimers();
  assert.equal(reads.length,5);
+ for(const {args} of reads){
+  assert.equal(args.sortKey,'other');assert.equal(args.sortDirection,'desc');
+  assert.equal(args.expectedResultToken,'displayed');
+ }
  const stale=reads.slice();
  workspace.projectDetail.update(detail=>({...detail,project:{meta:{id:'case',datetime_formats:{other:'%d/%m/%Y'}}}}));
  await flush();
@@ -168,6 +173,24 @@ try {
  assert.equal(stats.$capture_state().histogram,null);
  assert.equal(timeline.$capture_state().histogram,null);
  assert.equal(groups.$capture_state().treeReady,false);
+ workspace.resultToken.set(undefined);await flush();
+ workspace.resultToken.set('displayed');
+ for(const panel of panels)panel.$set({resultReady:true});
+ await flush();await runTimers();
+ assert.equal(reads.length,0,'a transient pending state preserves completed analysis for the same result');
+ assert.equal(stats.$capture_state().stats.missing,1);
+ assert.equal(stats.$capture_state().histogram.missing,1);
+ assert.equal(time.$capture_state().analysis.missing,1);
+ assert.equal(timeline.$capture_state().histogram.missing,1);
+ assert.equal(groups.$capture_state().treeReady,true);
+ workspace.resultToken.set('different');
+ await flush();
+ assert.equal(timeline.$capture_state().histogram,null,'a replacement result retires the old graph before a queued scan');
+ await runTimers();
+ assert.deepEqual(reads.map(read=>read.kind).sort(),['groups','histogram','stats','time','timeline']);
+ assert.ok(reads.every(read=>read.args.expectedResultToken==='different'));
+ await finishReads();
+ for(const panel of panels)panel.$set({resultReady:false});
  workspace.appliedFilters.update(filters=>({...filters,bookmarkedOnly:true}));
  await flush();await runTimers();
  assert.equal(reads.length,0,'a pending or failed query cannot feed analysis');
@@ -254,7 +277,7 @@ for(const settled of [true,false]){
  globalThis.__workspace={backend:writable(api),
   projectDetail:writable({project:{meta:{id:'case'}},columns:['amount','message'],column_kinds:{amount:'int',message:'string'}}),
   columnLabels:writable(new Map()),
-  appliedFilters:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
+  analysisQuery:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
   createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){cancelled++;},cancelAll(){cancelled++;},dispose(){}})};
  const Panel=await compileHeadless('analysis/StatsPanel');
  const panel=await mountHeadless(Panel,{resultReady:true,column:'amount',rareMax:2,bucketCount:3});
@@ -299,7 +322,7 @@ const api = {
   histogram: async ({search}) => { histogramRequests.push(search); return result(search); },
 };
 globalThis.__annotations = writable({});
-globalThis.__workspace = {backend:writable(api), appliedFilters, columnLabels:writable(new Map()),
+globalThis.__workspace = {backend:writable(api), analysisQuery:appliedFilters, columnLabels:writable(new Map()),
   projectDetail:writable({project:{meta:{id:'case'}}, columns:['score'], column_kinds:{score:'int'}}),
   createReadScope: () => ({run: (_key, _api, work) => work('request'),cancel(){},cancelAll(){},dispose(){}})};
 const panel = await mountHeadless(await compileHeadless('analysis/StatsPanel'), {resultReady:true,column:'score'});
@@ -315,7 +338,7 @@ assert.equal(state.numeric, true);
 assert.deepEqual(state.histogram, result('keep'));
 assert.equal(state.histogramTotal, 0);
 assert.equal(state.missingNote, '');
-assert.deepEqual(histogramRequests, [undefined, 'keep']);
+assert.deepEqual(histogramRequests, ['', 'keep']);
 panel.$destroy();
 `));
 

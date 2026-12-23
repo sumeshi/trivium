@@ -1,6 +1,6 @@
 //! Exact grouping identities, drill-down and bounded result construction.
 use std::fs;
-use trivium_engine::ops::rows::QueryFilters;
+use trivium_engine::ops::rows::QuerySpec;
 
 use serde_json::{json, Value};
 use trivium_engine::{
@@ -35,7 +35,7 @@ fn setup(body: &str, extension: &str) -> (tempfile::TempDir, ProjectsStore, Uuid
 fn payload(id: Uuid, columns: &[String]) -> GroupTreePayload {
     GroupTreePayload {
         project_id: id,
-        filters: QueryFilters::default(),
+        spec: QuerySpec::default(),
         group_columns: columns.to_vec(),
         group_granularities: Vec::new(),
         time_column: None,
@@ -110,7 +110,7 @@ fn nested_null_empty_whitespace_and_large_integer_text_drill_down_exactly() {
             predicates.push(condition(&columns[1], Op::Eq, &child.label));
         }
         let mut query = payload(id, &columns);
-        query.filters.condition = Some(Node::Group(Group {
+        query.spec.filters.condition = Some(Node::Group(Group {
             kind: GroupKind::And,
             children: predicates,
         }));
@@ -122,7 +122,7 @@ fn nested_null_empty_whitespace_and_large_integer_text_drill_down_exactly() {
     let empty_text = condition(&columns[1], Op::Regex, "\\A\\z");
     let nonempty_or_missing = condition(&columns[1], Op::Ne, "");
     let mut query = payload(id, &columns);
-    query.filters.condition = Some(empty_text.clone());
+    query.spec.filters.condition = Some(empty_text.clone());
     assert_eq!(
         grouped(&store, query).total,
         1,
@@ -133,7 +133,7 @@ fn nested_null_empty_whitespace_and_large_integer_text_drill_down_exactly() {
     // match, either in the same group or through an associative nested AND.
     let other = condition(&columns[0], Op::Eq, "p");
     let mut query = payload(id, &columns);
-    query.filters.condition = Some(Node::Group(Group {
+    query.spec.filters.condition = Some(Node::Group(Group {
         kind: GroupKind::And,
         children: vec![
             empty_text.clone(),
@@ -144,7 +144,7 @@ fn nested_null_empty_whitespace_and_large_integer_text_drill_down_exactly() {
     assert_eq!(grouped(&store, query).total, 0);
 
     let mut query = payload(id, &columns);
-    query.filters.condition = Some(Node::Group(Group {
+    query.spec.filters.condition = Some(Node::Group(Group {
         kind: GroupKind::And,
         children: vec![
             empty_text.clone(),
@@ -157,7 +157,7 @@ fn nested_null_empty_whitespace_and_large_integer_text_drill_down_exactly() {
     assert_eq!(grouped(&store, query).total, 0);
 
     let mut query = payload(id, &columns);
-    query.filters.condition = Some(Node::Group(Group {
+    query.spec.filters.condition = Some(Node::Group(Group {
         kind: GroupKind::Or,
         children: vec![empty_text.clone(), nonempty_or_missing],
     }));
@@ -168,7 +168,7 @@ fn nested_null_empty_whitespace_and_large_integer_text_drill_down_exactly() {
     );
 
     let mut query = payload(id, &columns);
-    query.filters.condition = Some(Node::Group(Group {
+    query.spec.filters.condition = Some(Node::Group(Group {
         kind: GroupKind::And,
         children: vec![empty_text, condition(&columns[0], Op::Ne, "")],
     }));

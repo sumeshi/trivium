@@ -67,7 +67,7 @@ impl LogQuery {
     }
 
     fn resolve(&self, store: &ProjectsStore, job: &JobContext) -> Result<AnalysisSource, AppError> {
-        let mut spec = QuerySpec {
+        let spec = QuerySpec {
             filters: self.filters.clone(),
             ..Default::default()
         };
@@ -83,9 +83,10 @@ impl LogQuery {
         AnalysisSource::open_matching(
             store,
             self.project_id,
-            &mut spec,
+            spec,
             &self.literal,
             valid_time,
+            None,
             job,
         )
     }
@@ -132,7 +133,10 @@ pub fn open_logs_csv(
             ));
         }
         check_datetime_formats(&source.meta, &log.count.expected_datetime_formats)?;
-        source.check_result(log.count.expected_result_token.as_deref())?;
+        super::analysis_data::check_result(
+            source.result_token.as_deref(),
+            log.count.expected_result_token.as_deref(),
+        )?;
         if source.ids.len() != log.count.expected_count {
             return Err(AppError::Message(
                 "The matches changed. Run the search again.".into(),

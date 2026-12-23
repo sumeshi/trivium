@@ -59,50 +59,75 @@ impl AnalysisColumn<'_> {
     }
 }
 
+pub(super) fn result_changed() -> AppError {
+    AppError::Message("The current results changed. Refresh the table and try again.".into())
+}
+
+pub(super) fn check_result(actual: Option<&str>, expected: Option<&str>) -> Result<(), AppError> {
+    if expected.is_some() && actual != expected {
+        return Err(result_changed());
+    }
+    Ok(())
+}
+
 impl AnalysisSource {
-    // The result token covers order. Membership alone needs no sort.
-    pub(super) fn validate_selection(
+    /// Resolve only the requested IDs when the table is in source order with no filters.
+    pub fn open_selection(
         store: &ProjectsStore,
         project_id: Uuid,
         mut spec: QuerySpec,
-        rows: &[usize],
+        rows: Vec<usize>,
         expected: Option<&str>,
         job: &JobContext,
-    ) -> Result<Option<Self>, AppError> {
-        if expected.is_none() {
-            spec.sort_key = None;
-            if query::is_unconditional_page(&spec) {
-                return Ok(None);
-            }
+    ) -> Result<Self, AppError> {
+        job.check_cancelled()?;
+        if expected.is_none() && query::is_unconditional_page(&spec) {
+            let (meta, _, db) = store.open_project_data(&project_id)?;
+            spec.resolve_search_labels(&meta.columns)?;
+            let rows = query::source_rows(rows, meta.total_records)?;
+            return Ok(Self {
+                meta,
+                path: store.project_dir(&project_id).join("data.parquet"),
+                ids: Arc::new(rows),
+                annotation_version: storage::annotation_state(&db)?.version,
+                result_token: None,
+                flags: None,
+            });
         }
-        let source = Self::open_matching(store, project_id, &mut spec, "", None, job)?;
-        source.check_result(expected)?;
-        query::visit_result_rows(rows, &source.ids, SelectionMode::Include, job, |_| {})?;
-        Ok(Some(source))
+        let mut source = Self::open(store, project_id, spec, expected, job)?;
+        source.select_rows(&rows, SelectionMode::Include, job)?;
+        Ok(source)
     }
 
     pub fn open(
         store: &ProjectsStore,
         project_id: Uuid,
-        spec: &QuerySpec,
+        spec: QuerySpec,
+        expected: Option<&str>,
         job: &JobContext,
     ) -> Result<Self, AppError> {
-        Self::open_matching(store, project_id, &mut spec.clone(), "", None, job)
+        Self::open_matching(store, project_id, spec, "", None, expected, job)
     }
 
     pub(super) fn open_matching(
         store: &ProjectsStore,
         project_id: Uuid,
-        spec: &mut QuerySpec,
+        mut spec: QuerySpec,
         literal: &str,
         extra: Option<crate::condition::Node>,
+        expected: Option<&str>,
         job: &JobContext,
     ) -> Result<Self, AppError> {
         job.check_cancelled()?;
         let (meta, _, db) = store.open_project_data(&project_id)?;
         spec.resolve_search_labels(&meta.columns)?;
         // Keep internal predicates outside the user's condition budget.
-        let extra = if spec.filters.condition.is_none() {
+        if extra.as_ref().is_some_and(|node| node.reads_tags()) {
+            return Err(AppError::Message(
+                "A cell match cannot refer to tags.".into(),
+            ));
+        }
+        let extra = if expected.is_none() && spec.filters.condition.is_none() {
             spec.filters.condition = extra;
             None
         } else {
@@ -128,7 +153,9 @@ impl AnalysisSource {
         let matches = (!literal.is_empty())
             .then(|| filter(QuerySpec::literal(literal), None))
             .transpose()?;
-        let ordered = query::ordered_rows(store, &meta, spec, db, matches.as_ref(), job)?;
+        let ordered = query::ordered_rows(store, &meta, &spec, db, matches.as_ref(), job)?;
+        // Check the table before narrowing it to a single observed value.
+        check_result(ordered.result.result_token.as_deref(), expected)?;
         let result = match extra {
             Some(node) => filter(QuerySpec::condition(node), Some(&ordered.result))?,
             None => ordered.result,
@@ -141,15 +168,6 @@ impl AnalysisSource {
             annotation_version: ordered.version,
             flags: ordered.flags,
         })
-    }
-
-    pub fn check_result(&self, expected: Option<&str>) -> Result<(), AppError> {
-        if expected.is_some() && self.result_token.as_deref() != expected {
-            return Err(AppError::Message(
-                "The current results changed. Refresh the table and try again.".into(),
-            ));
-        }
-        Ok(())
     }
 
     pub fn select_rows(
@@ -296,9 +314,7 @@ pub(super) fn selected_annotations(
     let tx = db.transaction().map_err(anyhow::Error::from)?;
     let version = storage::annotation_state(&tx)?.version;
     if expected.is_some_and(|expected| expected != version) {
-        return Err(AppError::Message(
-            "Annotations changed. Refresh the results and try again.".into(),
-        ));
+        return Err(result_changed());
     }
     scoped_annotations(&tx, meta.total_records, Some(ids), job)
 }

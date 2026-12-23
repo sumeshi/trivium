@@ -567,8 +567,11 @@ fn tag_result_scope_is_shared_by_group_stats_export_and_bulk_preview() {
         &f.store,
         GroupTreePayload {
             project_id: f.id,
-            filters: QueryFilters {
-                search: Some(search.into()),
+            spec: QuerySpec {
+                filters: QueryFilters {
+                    search: Some(search.into()),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             group_columns: vec![f.columns["kind"].clone()],

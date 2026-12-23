@@ -425,17 +425,6 @@ pub(crate) fn select_result_rows(
         _ => selected.len().min(result.len()),
     };
     let mut rows = Vec::with_capacity(count);
-    visit_result_rows(selected, result, mode, job, |id| rows.push(id))?;
-    Ok(rows)
-}
-
-pub(super) fn visit_result_rows(
-    selected: &[usize],
-    result: &[usize],
-    mode: SelectionMode,
-    job: &JobContext,
-    mut visit: impl FnMut(usize),
-) -> Result<(), AppError> {
     let exclude = matches!(mode, SelectionMode::Exclude);
     let mut unchecked: std::collections::HashSet<_> = selected.iter().copied().collect();
     for (position, &id) in result.iter().enumerate() {
@@ -446,7 +435,7 @@ pub(super) fn visit_result_rows(
             job.check_cancelled()?;
         }
         if unchecked.remove(&id) != exclude {
-            visit(id);
+            rows.push(id);
         }
     }
     if !unchecked.is_empty() && !matches!(mode, SelectionMode::Reconcile) {
@@ -454,5 +443,16 @@ pub(super) fn visit_result_rows(
             "Selected rows are no longer in the current result. Select again.".into(),
         ));
     }
-    Ok(())
+    Ok(rows)
+}
+
+pub(super) fn source_rows(mut rows: Vec<usize>, total: usize) -> Result<Vec<usize>, AppError> {
+    rows.sort_unstable();
+    rows.dedup();
+    if let Some(index) = rows.last().filter(|&&index| index >= total) {
+        return Err(AppError::Message(format!(
+            "Row index out of range: {index}."
+        )));
+    }
+    Ok(rows)
 }

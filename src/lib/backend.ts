@@ -176,13 +176,14 @@ export interface LoadPresetArgs {
   source: string;
 }
 
-export type ColumnStatsArgs = Omit<Wire.ColumnStatsPayload, keyof QuerySpec> & QuerySpec & RequestOwned;
+export type AnalysisQuery = QuerySpec & { expectedResultToken?: string };
+export type ColumnStatsArgs = Omit<Wire.ColumnStatsPayload, keyof QuerySpec> & AnalysisQuery & RequestOwned;
 
-type FilteredRequest<T> = Omit<T, keyof QueryFilters> & Partial<QueryFilters> & RequestOwned;
+type AnalysisRequest<T> = Omit<T, keyof QuerySpec> & Partial<AnalysisQuery> & RequestOwned;
 
-export type HistogramArgs = FilteredRequest<Wire.HistogramPayload>;
+export type HistogramArgs = AnalysisRequest<Wire.HistogramPayload>;
 
-export type TimeAnalysisArgs = FilteredRequest<Wire.TimeAnalysisPayload>;
+export type TimeAnalysisArgs = AnalysisRequest<Wire.TimeAnalysisPayload>;
 
 export interface QueryProjectRowsArgs extends QuerySpec, RequestOwned {
   projectId: string;
@@ -218,10 +219,10 @@ type ComparisonRows = RequestOwned & QuerySpec & {
 };
 export type GetRowCellsResult = Record<string, GetCellResult>;
 
-export type GroupTreeArgs = FilteredRequest<Wire.GroupTreePayload>;
+type GroupRequest = AnalysisRequest<Wire.GroupTreePayload>;
+export type GroupTreeArgs = GroupRequest & { exactMatch?: Wire.Node };
 
-export interface OpenGroupCsvArgs extends GroupTreeArgs {
-  expectedResultToken?: string;
+export interface OpenGroupCsvArgs extends GroupRequest {
   expectedDatetimeFormats?: Wire.GroupTreeResponse["datetimeFormats"];
   groupSortBy: "name" | "count";
   groupSortDirection: "asc" | "desc";

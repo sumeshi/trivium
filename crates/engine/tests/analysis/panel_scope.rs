@@ -45,13 +45,17 @@ fn setup() -> (
 }
 
 fn bookmark(store: &ProjectsStore, id: Uuid, row_index: usize) {
+    set_bookmark(store, id, row_index, true);
+}
+
+fn set_bookmark(store: &ProjectsStore, id: Uuid, row_index: usize, value: bool) {
     update_annotation(
         store,
         UpdateAnnotationPayload {
             project_id: id,
             row_index,
             patch: AnnotationPatch {
-                bookmarked: Some(true),
+                bookmarked: Some(value),
                 ..Default::default()
             },
         },
@@ -129,6 +133,78 @@ fn comparison_resolves_selection_in_display_order_and_rejects_stale_results() {
 }
 
 #[test]
+fn panels_check_the_ordered_table_before_narrowing_to_an_observation() {
+    use ops::rows::ResultRequest;
+    use serde_json::{from_value, json};
+    let (_root, store, id, ids) = setup();
+    let job = JobContext::none();
+    bookmark(&store, id, 0);
+    bookmark(&store, id, 2);
+    let mut args = json!({
+        "projectId":id, "column":ids["ts"], "timeColumn":ids["ts"], "groupColumns":[ids["group"]],
+        "bookmarkedOnly":true, "sortKey":ids["id"], "sortDirection":"desc",
+        "condition":{"kind":"and","children":vec![json!({"column":ids["id"],"op":"ne","values":["absent"]});1023]}
+    });
+    let page = ops::rows::query_project_rows(&store, from_value(args.clone()).unwrap()).unwrap();
+    assert_eq!(page.rows[0].row_index, 2);
+    args["expectedResultToken"] = json!(page.result_token.unwrap());
+    let groups = || {
+        ops::group::group_tree_with_job(
+            &store,
+            from_value(args.clone()).unwrap(),
+            Some(from_value(json!({"column":ids["group"],"op":"eq","values":["alpha"]})).unwrap()),
+            &job,
+        )
+    };
+    let stats = || {
+        ops::stats::column_stats_with_job(
+            &store,
+            from_value::<ResultRequest<ColumnStatsPayload>>(args.clone()).unwrap(),
+            &job,
+        )
+    };
+    let histogram = || {
+        ops::histogram::histogram_with_job(
+            &store,
+            from_value::<ResultRequest<HistogramPayload>>(args.clone()).unwrap(),
+            &job,
+        )
+    };
+    let time = || {
+        ops::time::time_analysis_with_job(
+            &store,
+            from_value::<ResultRequest<TimeAnalysisPayload>>(args.clone()).unwrap(),
+            &job,
+        )
+    };
+    let group_csv = || ops::group::open_group_csv(&store, from_value(args.clone()).unwrap(), &job);
+    assert_eq!(
+        groups().unwrap().nodes[0].first.as_ref().unwrap().row_index,
+        0
+    );
+    assert_eq!(stats().unwrap().unique, 2);
+    histogram().unwrap();
+    time().unwrap();
+    group_csv().unwrap();
+
+    // Membership changed, but the count and the observed value's rows did not.
+    set_bookmark(&store, id, 2, false);
+    bookmark(&store, id, 3);
+    for error in [
+        groups().unwrap_err(),
+        stats().unwrap_err(),
+        histogram().unwrap_err(),
+        time().unwrap_err(),
+        group_csv().unwrap_err(),
+    ] {
+        assert!(
+            error.to_string().contains("current results changed"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn stats_histogram_and_time_follow_bookmark_and_search_scope() {
     let (_root, store, id, ids) = setup();
     let id_column = common::id(&ids, "id");
@@ -165,8 +241,11 @@ fn stats_histogram_and_time_follow_bookmark_and_search_scope() {
             project_id: id,
             column: ts_column.clone(),
             buckets: 6,
-            filters: QueryFilters {
-                bookmarked_only: Some(true),
+            spec: QuerySpec {
+                filters: QueryFilters {
+                    bookmarked_only: Some(true),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             focus: false,
@@ -194,8 +273,11 @@ fn stats_histogram_and_time_follow_bookmark_and_search_scope() {
             session_minutes: 30,
             burst_window_seconds: 60,
             burst_min: 10,
-            filters: QueryFilters {
-                bookmarked_only: Some(true),
+            spec: QuerySpec {
+                filters: QueryFilters {
+                    bookmarked_only: Some(true),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
         },

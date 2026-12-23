@@ -585,12 +585,14 @@ test("paging after an external bookmark change refreshes positions and selected 
   const membershipCheck = calls.at(-1)!;
   assert.equal(membershipCheck.args.offset, 2 * PAGE_SIZE);
   assert.deepEqual(membershipCheck.args.selectedRowIds, [0, 501]);
+  assert.equal(get(workspace.resultStatus), "pending", "analysis cannot use the old rows for the new revision");
   assert.equal(get(workspace.selectionNeedsValidation), true);
   workspace.toggleRowSelection(250);
   assert.deepEqual([...get(workspace.rowSelection).ids], [0, 501]);
   membershipCheck.resolve(501, 9, 1, [501]);
   await changedPage;
   assert.equal(get(workspace.resultToken), "rows-9");
+  assert.equal(get(workspace.resultStatus), "ready");
 
   assert.deepEqual([...get(workspace.rowSelection).ids], [501]);
   assert.equal(get(workspace.selectionNeedsValidation), false);

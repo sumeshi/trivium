@@ -15,7 +15,8 @@ use crate::{
 
 use super::analysis_data::AnalysisSource;
 use super::query::{
-    hash_row_ids, is_unconditional_page, scope_rows, QuerySpec, ResultRequest, SelectionMode,
+    hash_row_ids, is_unconditional_page, scope_rows, source_rows, QuerySpec, ResultRequest,
+    SelectionMode,
 };
 
 #[derive(Debug, Clone, Deserialize)]
@@ -86,19 +87,13 @@ struct BulkTarget {
 fn resolve_bulk_target(
     store: &ProjectsStore,
     request: &mut ResultRequest<BulkAnnotatePayload>,
-    require_selection_in_result: bool,
     job: &JobContext,
 ) -> Result<BulkTarget, AppError> {
     job.check_cancelled()?;
     let payload = &mut request.action;
     payload.patch.validate()?;
     let expected = request.expected_result_token.as_deref();
-    let mut ids = scope_rows(&payload.target, payload.row_indices.take(), expected)?;
-    let metadata = |spec: &QuerySpec| -> Result<_, AppError> {
-        spec.validate_filter()?;
-        let (meta, _, db) = store.open_project_data(&payload.project_id)?;
-        Ok((meta.total_records, annotation_state(&db)?.version))
-    };
+    let ids = scope_rows(&payload.target, payload.row_indices.take(), expected)?;
     let scope = match payload.target.as_str() {
         "filtered" | "filteredExcept"
             if expected.is_none() && is_unconditional_page(&payload.spec) =>
@@ -107,59 +102,6 @@ fn resolve_bulk_target(
         }
         other => other,
     };
-    let (rows, version) = match scope {
-        "all" | "selection" => {
-            let selection =
-                if scope == "selection" && (require_selection_in_result || expected.is_some()) {
-                    AnalysisSource::validate_selection(
-                        store,
-                        payload.project_id,
-                        payload.spec.clone(),
-                        &ids,
-                        expected,
-                        job,
-                    )?
-                } else {
-                    None
-                };
-            let (total, version) = match selection {
-                Some(source) => (source.meta.total_records, source.annotation_version),
-                None => metadata(&payload.spec)?,
-            };
-            ids.sort_unstable();
-            ids.dedup();
-            if let Some(index) = ids.last().filter(|&&index| index >= total) {
-                return Err(AppError::Message(format!(
-                    "Row index out of range: {index}."
-                )));
-            }
-            let rows = if scope == "selection" {
-                BulkRows::Ids(Arc::new(ids))
-            } else {
-                BulkRows::Range {
-                    total,
-                    excluded: ids,
-                }
-            };
-            (rows, version)
-        }
-        "filtered" | "filteredExcept" => {
-            let mut resolved = AnalysisSource::open_matching(
-                store,
-                payload.project_id,
-                &mut payload.spec,
-                "",
-                None,
-                job,
-            )?;
-            resolved.check_result(expected)?;
-            if scope == "filteredExcept" {
-                resolved.select_rows(&ids, SelectionMode::Exclude, job)?;
-            }
-            (BulkRows::Ids(resolved.ids), resolved.annotation_version)
-        }
-        _ => return Err(AppError::Message("Unknown bulk target.".into())),
-    };
     let mut hash = Sha256::new();
     hash.update(payload.project_id.as_bytes());
     serde_json::to_writer(
@@ -167,6 +109,45 @@ fn resolve_bulk_target(
         &(&payload.target, &payload.spec, expected, &payload.patch),
     )
     .map_err(anyhow::Error::from)?;
+    let (rows, version) = match scope {
+        "all" => {
+            payload.spec.validate_filter()?;
+            let (meta, _, db) = store.open_project_data(&payload.project_id)?;
+            let total = meta.total_records;
+            (
+                BulkRows::Range {
+                    total,
+                    excluded: source_rows(ids, total)?,
+                },
+                annotation_state(&db)?.version,
+            )
+        }
+        "selection" => {
+            let source = AnalysisSource::open_selection(
+                store,
+                payload.project_id,
+                std::mem::take(&mut payload.spec),
+                ids,
+                expected,
+                job,
+            )?;
+            (BulkRows::Ids(source.ids), source.annotation_version)
+        }
+        "filtered" | "filteredExcept" => {
+            let mut resolved = AnalysisSource::open(
+                store,
+                payload.project_id,
+                std::mem::take(&mut payload.spec),
+                expected,
+                job,
+            )?;
+            if scope == "filteredExcept" {
+                resolved.select_rows(&ids, SelectionMode::Exclude, job)?;
+            }
+            (BulkRows::Ids(resolved.ids), resolved.annotation_version)
+        }
+        _ => return Err(AppError::Message("Unknown bulk target.".into())),
+    };
     hash.update(version.to_bytes());
     let token = match &rows {
         BulkRows::Range { total, excluded } => {
@@ -195,25 +176,8 @@ pub fn bulk_preview_with_job(
     payload: impl Into<ResultRequest<BulkAnnotatePayload>>,
     job: &JobContext,
 ) -> Result<BulkCount, AppError> {
-    preview(store, payload.into(), false, job)
-}
-
-/// Preview a GUI selection against its current filtered result.
-pub fn bulk_preview_in_result(
-    store: &ProjectsStore,
-    payload: impl Into<ResultRequest<BulkAnnotatePayload>>,
-    job: &JobContext,
-) -> Result<BulkCount, AppError> {
-    preview(store, payload.into(), true, job)
-}
-
-fn preview(
-    store: &ProjectsStore,
-    mut request: ResultRequest<BulkAnnotatePayload>,
-    require_selection_in_result: bool,
-    job: &JobContext,
-) -> Result<BulkCount, AppError> {
-    let target = resolve_bulk_target(store, &mut request, require_selection_in_result, job)?;
+    let mut request = payload.into();
+    let target = resolve_bulk_target(store, &mut request, job)?;
     Ok(BulkCount {
         count: target.rows.len(),
         preview_token: target.token,
@@ -232,25 +196,8 @@ pub fn bulk_update_with_job(
     payload: impl Into<ResultRequest<BulkAnnotatePayload>>,
     job: &JobContext,
 ) -> Result<BulkApplied, AppError> {
-    update(store, payload.into(), false, job)
-}
-
-/// Require a GUI selection to belong to the same result at update time.
-pub fn bulk_update_in_result(
-    store: &ProjectsStore,
-    payload: impl Into<ResultRequest<BulkAnnotatePayload>>,
-    job: &JobContext,
-) -> Result<BulkApplied, AppError> {
-    update(store, payload.into(), true, job)
-}
-
-fn update(
-    store: &ProjectsStore,
-    mut request: ResultRequest<BulkAnnotatePayload>,
-    require_selection_in_result: bool,
-    job: &JobContext,
-) -> Result<BulkApplied, AppError> {
-    let target = resolve_bulk_target(store, &mut request, require_selection_in_result, job)?;
+    let mut request = payload.into();
+    let target = resolve_bulk_target(store, &mut request, job)?;
     let payload = request.action;
     if payload.preview_token.as_deref() != Some(target.token.as_str()) {
         return Err(AppError::Message("Target changed; preview again.".into()));

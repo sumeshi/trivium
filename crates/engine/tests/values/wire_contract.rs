@@ -35,15 +35,15 @@ fn query_and_analysis_filters_keep_flat_wire_fields() {
     let query: QuerySpec = serde_json::from_value(sorted_query.clone()).unwrap();
     assert_eq!(serde_json::to_value(query).unwrap(), sorted_query);
 
-    let mut analysis = filters.clone();
+    let mut analysis = sorted_query.clone();
     analysis["projectId"] = json!("00000000-0000-0000-0000-000000000001");
     analysis["column"] = json!("status");
     analysis["groupColumns"] = json!(["status"]);
     let histogram: HistogramPayload = serde_json::from_value(analysis.clone()).unwrap();
     let time: TimeAnalysisPayload = serde_json::from_value(analysis.clone()).unwrap();
     let groups: GroupTreePayload = serde_json::from_value(analysis).unwrap();
-    for parsed in [histogram.filters, time.filters, groups.filters] {
-        assert_eq!(serde_json::to_value(parsed).unwrap(), filters);
+    for parsed in [histogram.spec, time.spec, groups.spec] {
+        assert_eq!(serde_json::to_value(parsed).unwrap(), sorted_query);
     }
 }
 

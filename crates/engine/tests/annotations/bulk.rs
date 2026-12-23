@@ -12,7 +12,7 @@ use trivium_engine::jobs::JobContext;
 use trivium_engine::models::IocEntry;
 use trivium_engine::ops;
 use trivium_engine::ops::bulk::{
-    bulk_preview, bulk_preview_in_result, bulk_undo, bulk_update, bulk_update_in_result,
+    bulk_preview, bulk_preview_with_job, bulk_undo, bulk_update, bulk_update_with_job,
     BulkAnnotatePayload, BulkUndoPayload,
 };
 use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
@@ -403,20 +403,20 @@ fn bulk_selection_dedupes_and_rejects_out_of_range() {
 }
 
 #[test]
-fn table_bulk_selection_rechecks_current_membership_without_restricting_cli_row_ids() {
+fn bulk_selection_respects_supplied_filters_even_without_a_result_token() {
     let (_root, store, id, _ids) = setup(false);
     let job = JobContext::none();
     update_single(&store, id, 0, Some("critical"), None, None, None);
     let mut selected = payload(id, "selection", None, Some(vec![0]), "safe", None);
     selected.spec.filters.flag_filter = Some("critical".into());
-    let preview = bulk_preview_in_result(&store, selected.clone(), &job).unwrap();
+    let preview = bulk_preview_with_job(&store, selected.clone(), &job).unwrap();
     assert_eq!(preview.count, 1);
     selected.preview_token = Some(preview.preview_token);
 
     update_single(&store, id, 0, Some(""), None, None, None);
     for error in [
-        bulk_preview_in_result(&store, selected.clone(), &job).unwrap_err(),
-        bulk_update_in_result(&store, selected.clone(), &job).unwrap_err(),
+        bulk_preview_with_job(&store, selected.clone(), &job).unwrap_err(),
+        bulk_update_with_job(&store, selected.clone(), &job).unwrap_err(),
     ] {
         assert!(error
             .to_string()
@@ -424,7 +424,15 @@ fn table_bulk_selection_rechecks_current_membership_without_restricting_cli_row_
     }
     assert_eq!(query_flags(&store, id)[0].0, "");
 
-    // The CLI's explicitly supplied source row ID remains valid.
+    selected.spec.filters = QueryFilters {
+        search: Some("bob".into()),
+        ..Default::default()
+    };
+    assert!(bulk_preview(&store, selected.clone())
+        .unwrap_err()
+        .to_string()
+        .contains("no longer in the current result"));
+    selected.spec.filters = QueryFilters::default();
     selected.preview_token = Some(
         bulk_preview(&store, selected.clone())
             .unwrap()

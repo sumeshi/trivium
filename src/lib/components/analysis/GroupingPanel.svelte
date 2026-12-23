@@ -10,15 +10,15 @@
   import { showToast } from "../../utils/toast";
   import { GROUP_GRANULARITIES, GROUP_PAGE_SIZE, groupDisplayValue, groupRowsPage, isMissingGroup, MAX_GROUP_LEVELS, pruneGroupGranularities, selectedGroupGranularities, visibleGroups } from "../../analysis/grouping";
   import type { GroupGranularity, GroupSortDirection, GroupSortKey } from "../../analysis/grouping";
-  import type { Backend, GroupTreeArgs, OpenGroupCsvArgs } from "../../backend";
-  import type { GroupTreeNode, GroupTreeResponse, QueryFilters } from "../../types";
+  import type { AnalysisQuery, Backend, GroupTreeArgs, OpenGroupCsvArgs } from "../../backend";
+  import type { GroupTreeNode, GroupTreeResponse } from "../../types";
   import { useWorkspace } from "../../workspace/context";
 
-  const { backend, columnFormats, columnLabels, projectDetail, appliedFilters, resultAnnotationVersion, filterByGroupPath, clearGroupFilter, groupSelection, createReadScope, annotationResultPending } = useWorkspace();
+  const { backend, columnFormats, columnLabels, projectDetail, analysisQuery, requestAnnotationRefresh, resultAnnotationVersion, filterByGroupPath, clearGroupFilter, groupSelection, createReadScope, annotationResultPending } = useWorkspace();
   const reads = createReadScope();
   const requests = createPanelRequest((busy, message) => {
     loading = busy; error = message;
-  });
+  }, requestAnnotationRefresh);
   const dispatch = createEventDispatcher<{ openResults: OpenGroupCsvArgs; jumpOccurrence: number; submit: void }>();
   export let groupColumns: string[] = [];
   export let granularities: Record<string, GroupGranularity> = {};
@@ -65,10 +65,10 @@
     previousGranularities = [...selectedGranularities];
   }
   $: requestKey = JSON.stringify([
-    projectId, groupColumns, selectedGranularities, effectiveTimeColumn, $resultAnnotationVersion, $appliedFilters, refreshRevision,
+    projectId, groupColumns, selectedGranularities, effectiveTimeColumn, $resultAnnotationVersion, $analysisQuery, refreshRevision,
     $projectDetail?.project.meta.datetime_formats ?? {},
   ]);
-  $: if (!$backend || !projectId || groupColumns.length === 0 || (!resultReady && lastKey !== requestKey)) {
+  $: if (!$backend || !projectId || groupColumns.length === 0 || (!resultReady && loading)) {
     reads.cancelAll();
     requests.invalidate();
     lastKey = "";
@@ -77,7 +77,7 @@
     error = "";
   } else if (resultReady && !changingPath && requestKey !== lastKey) {
     lastKey = requestKey;
-    void loadTree($backend, projectId, groupColumns, selectedGranularities, effectiveTimeColumn, $appliedFilters);
+    void loadTree($backend, projectId, groupColumns, selectedGranularities, effectiveTimeColumn, $analysisQuery);
   }
   $: visible = visibleGroups(tree?.nodes ?? [], expanded, sortBy, sortDirection);
   $: presentation = groupRowsPage(visible, page);
@@ -188,14 +188,14 @@
   }
 
   async function loadTree(
-    api: Backend, activeProjectId: string, selected: string[], groupGranularities: GroupGranularity[], time: string, spec: QueryFilters,
+    api: Backend, activeProjectId: string, selected: string[], groupGranularities: GroupGranularity[], time: string, spec: AnalysisQuery,
   ) {
     reads.cancel("groups");
     clearTree();
     const scope: GroupTreeArgs = structuredClone({
       projectId: activeProjectId, groupColumns: selected, groupGranularities,
       ...(time ? { timeColumn: time } : {}),
-      ...spec, search: spec.search.trim() || undefined,
+      ...spec,
     });
     await requests.run(
       () => reads.run("groups", api, (requestId) => api.groupTree({ ...scope, requestId })),

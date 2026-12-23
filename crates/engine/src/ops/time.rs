@@ -7,7 +7,7 @@ use crate::jobs::JobContext;
 use crate::store::ProjectsStore;
 
 use super::analysis_data::AnalysisSource;
-use super::query::{QueryFilters, QuerySpec};
+use super::query::{QuerySpec, ResultRequest};
 
 #[derive(Debug, Deserialize, ts_rs::TS)]
 pub struct TimeAnalysisPayload {
@@ -31,7 +31,7 @@ pub struct TimeAnalysisPayload {
     #[ts(as = "Option<f64>", optional)]
     pub burst_min: u64,
     #[serde(flatten)]
-    pub filters: QueryFilters,
+    pub spec: QuerySpec,
 }
 
 fn default_gap_seconds() -> u64 {
@@ -60,14 +60,18 @@ pub fn time_analysis(
 
 pub fn time_analysis_with_job(
     store: &ProjectsStore,
-    payload: TimeAnalysisPayload,
+    request: impl Into<ResultRequest<TimeAnalysisPayload>>,
     job: &JobContext,
 ) -> Result<TimeAnalysis, AppError> {
-    let spec = QuerySpec {
-        filters: payload.filters,
-        ..Default::default()
-    };
-    let source = AnalysisSource::open(store, payload.project_id, &spec, job)?;
+    let request = request.into();
+    let payload = request.action;
+    let source = AnalysisSource::open(
+        store,
+        payload.project_id,
+        payload.spec,
+        request.expected_result_token.as_deref(),
+        job,
+    )?;
     let projection = source.columns(std::slice::from_ref(&payload.column), "time analysis")?;
     let column = source.read_column(&projection[0], job)?;
     let kind = source.column_kind(&column, payload.as_datetime, job)?;

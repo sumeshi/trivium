@@ -59,7 +59,7 @@ fn payload(
 ) -> GroupTreePayload {
     GroupTreePayload {
         project_id: id,
-        filters: QueryFilters::default(),
+        spec: QuerySpec::default(),
         group_columns: columns,
         group_granularities: granularities,
         time_column: None,
@@ -250,11 +250,11 @@ fn hour_groups_respect_search_flag_bookmark_and_condition_together() {
         .unwrap();
     }
     let mut request = payload(id, vec![timestamp.clone()], vec![GroupGranularity::Hour]);
-    request.filters.search = Some("alpha".into());
-    request.filters.search_columns = Some(vec![parent]);
-    request.filters.flag_filter = Some("critical".into());
-    request.filters.bookmarked_only = Some(true);
-    request.filters.condition = Some(predicate(&timestamp, Op::Regex, "\\S"));
+    request.spec.filters.search = Some("alpha".into());
+    request.spec.filters.search_columns = Some(vec![parent]);
+    request.spec.filters.flag_filter = Some("critical".into());
+    request.spec.filters.bookmarked_only = Some(true);
+    request.spec.filters.condition = Some(predicate(&timestamp, Op::Regex, "\\S"));
     let grouped = ops::group::group_tree(&store, request).unwrap();
     assert_eq!(grouped.total, 1);
     assert_eq!(grouped.nodes.len(), 1);
@@ -293,7 +293,7 @@ fn invalid_times_are_reported_and_existing_filters_can_exclude_them() {
         "do not dump source values into diagnostics"
     );
     let mut filtered = payload(id, vec![timestamp.clone()], vec![GroupGranularity::Day]);
-    filtered.filters.condition = Some(predicate(&timestamp, Op::Ne, "not-a-date"));
+    filtered.spec.filters.condition = Some(predicate(&timestamp, Op::Ne, "not-a-date"));
     let response = ops::group::group_tree(&store, filtered).unwrap();
     assert_eq!(response.total, 1);
     assert_eq!(response.nodes[0].label, "2026-11-14");
@@ -333,8 +333,8 @@ fn observed_first_and_last_break_timestamp_ties_by_source_row() {
     ]);
     let mut request = payload(id, vec![common::id(&ids, "/host")], vec![]);
     request.time_column = Some(common::id(&ids, "/ts"));
-    request.filters.search = Some("keep".into());
-    request.filters.search_columns = Some(vec![common::id(&ids, "/scope")]);
+    request.spec.filters.search = Some("keep".into());
+    request.spec.filters.search_columns = Some(vec![common::id(&ids, "/scope")]);
 
     let response = ops::group::group_tree(&store, request).unwrap();
     assert_eq!(response.total, 4);
@@ -367,8 +367,8 @@ fn observed_endpoints_use_filtered_rows_and_exact_instants_at_every_level() {
         vec![common::id(&ids, "/provider"), common::id(&ids, "/channel")],
         vec![],
     );
-    request.filters.search = Some("keep".into());
-    request.filters.search_columns = Some(vec![common::id(&ids, "/scope")]);
+    request.spec.filters.search = Some("keep".into());
+    request.spec.filters.search_columns = Some(vec![common::id(&ids, "/scope")]);
     request.time_column = Some(timestamp);
     let response = ops::group::group_tree(&store, request).unwrap();
     assert_eq!(response.total, 7);

@@ -96,6 +96,12 @@ try{
  assert.deepEqual(get(workspace.conditionPayload),manual);
  assert.equal(requests.at(-1).focus,false);
  assert.equal(state().histogram.buckets[0].start,oldStart);
+ state().zoom(.8);await settle();
+ const zoomed=requests.at(-1).range;
+ assert.ok(zoomed);
+ workspace.sortKey.set('Host');workspace.resultToken.set('sorted');await settle();
+ assert.equal(requests.at(-1).expectedResultToken,'sorted');
+ assert.deepEqual(requests.at(-1).range,zoomed,'sorting the table preserves the timeline zoom');
  // Changing columns retires a pending older request and resets its view intent.
  const heldZoom=holdRequest();state().zoom(.8);
  const releaseZoom=await heldZoom;

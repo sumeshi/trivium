@@ -1,14 +1,14 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import type { Backend } from "../../backend";
-  import type { ColumnStats, Histogram, QueryFilters } from "../../types";
+  import type { AnalysisQuery, Backend } from "../../backend";
+  import type { ColumnStats, Histogram } from "../../types";
   import { DEFAULT_COLUMN_STATS_INPUTS } from "../../analysis/analysisInputs";
   import type { ColumnStatsInputs } from "../../analysis/analysisInputs";
   import { createPanelRequest } from "../../panelRequest";
   import { shortTimelineLabel } from "../../analysis/timelineRange";
   import ValueCountList from "./ValueCountList.svelte";
   import { useWorkspace } from "../../workspace/context";
-  const { appliedFilters, resultAnnotationVersion, backend, columnLabels, projectDetail, createReadScope } = useWorkspace();
+  const { analysisQuery, requestAnnotationRefresh, resultAnnotationVersion, backend, columnLabels, projectDetail, createReadScope } = useWorkspace();
   const reads = createReadScope();
 
   export let resultReady: boolean;
@@ -18,8 +18,10 @@
   export let bucketCount = DEFAULT_COLUMN_STATS_INPUTS.bucketCount;
   export let histogramMode: ColumnStatsInputs["histogramMode"] = DEFAULT_COLUMN_STATS_INPUTS.histogramMode;
   let modeColumn = "";
-  let stats: ColumnStats | null = null;
-  let histogram: Histogram | null = null;
+  let loadedStats: ColumnStats | null = null;
+  let loadedHistogram: Histogram | null = null;
+  $: stats = resultReady ? loadedStats : null;
+  $: histogram = resultReady ? loadedHistogram : null;
   let error = "";
   let histogramError = "";
   let statsLoading = false;
@@ -28,10 +30,10 @@
   let lastHistogramKey = "";
   const statsRequests = createPanelRequest((busy, message) => {
     statsLoading = busy; error = message;
-  });
+  }, requestAnnotationRefresh);
   const histogramRequests = createPanelRequest((busy, message) => {
     histogramLoading = busy; histogramError = message;
-  });
+  }, requestAnnotationRefresh);
 
   onDestroy(() => {
     reads.dispose();
@@ -42,8 +44,8 @@
   $: columns = $projectDetail?.columns ?? [];
   $: projectId = $projectDetail?.project.meta.id ?? "";
   $: scope = { projectId, annotationRevision: $resultAnnotationVersion, datetimeFormats: $projectDetail?.project.meta.datetime_formats ?? {} };
-  $: kind = statsKey === lastStatsKey && stats?.column === column && stats.kind !== "null"
-    ? stats.kind
+  $: kind = statsKey === lastStatsKey && loadedStats?.column === column && loadedStats.kind !== "null"
+    ? loadedStats.kind
     : $projectDetail?.column_kinds?.[column] ?? "";
   $: numeric = histogramMode === "datetime" || kind === "int" || kind === "float" || kind === "datetime";
   $: {
@@ -56,13 +58,13 @@
   }
   const loadStats = async (
     api: Backend,
-    activeScope: { projectId: string; annotationRevision: number },
+    activeProjectId: string,
     activeColumn: string,
     activeRareMax: number | null,
-    spec: QueryFilters
+    spec: AnalysisQuery
   ) => {
     reads.cancel("stats");
-    stats = null;
+    loadedStats = null;
     if (activeRareMax === null || !Number.isSafeInteger(activeRareMax) || activeRareMax < 1) {
       statsRequests.invalidate();
       statsLoading = false;
@@ -72,29 +74,25 @@
     await statsRequests.run(
       () => reads.run("stats", api, (requestId) => api.columnStats({
         requestId,
-        projectId: activeScope.projectId,
+        projectId: activeProjectId,
         column: activeColumn,
         rareMax: activeRareMax,
         ...spec,
-        search: spec.search.trim(),
-        searchColumns: [...spec.searchColumns],
-        sortKey: null,
-        sortDirection: "asc",
       })),
-      next => { stats = next; },
+      next => { loadedStats = next; },
     );
   };
 
   const loadHistogram = async (
     api: Backend,
-    activeScope: { projectId: string; annotationRevision: number },
+    activeProjectId: string,
     activeColumn: string,
     activeBuckets: number | null,
     activeMode: "auto" | "datetime",
-    spec: QueryFilters
+    spec: AnalysisQuery
   ) => {
     reads.cancel("histogram");
-    histogram = null;
+    loadedHistogram = null;
     if (activeBuckets === null || !Number.isInteger(activeBuckets) || activeBuckets < 1 || activeBuckets > 200) {
       histogramRequests.invalidate();
       histogramLoading = false;
@@ -104,43 +102,41 @@
     await histogramRequests.run(
       () => reads.run("histogram", api, (requestId) => api.histogram({
         requestId,
-        projectId: activeScope.projectId,
+        projectId: activeProjectId,
         column: activeColumn,
         buckets: activeBuckets,
         asDatetime: activeMode === "datetime",
         ...spec,
-        search: spec.search.trim() || undefined,
-        searchColumns: [...spec.searchColumns],
       })),
-      next => { histogram = next; },
+      next => { loadedHistogram = next; },
     );
   };
 
-  $: api = resultReady && projectId && column ? $backend : null;
-  $: statsKey = JSON.stringify([scope, column, rareMax, $appliedFilters]);
-  $: histogramKey = JSON.stringify([scope, column, bucketCount, histogramMode, $appliedFilters]);
-  $: if (!api) {
+  $: api = projectId && column ? $backend : null;
+  $: statsKey = JSON.stringify([scope, column, rareMax, $analysisQuery]);
+  $: histogramKey = JSON.stringify([scope, column, bucketCount, histogramMode, $analysisQuery]);
+  $: if (!api || (!resultReady && statsLoading)) {
     reads.cancel("stats");
     statsRequests.invalidate();
-    stats = null;
+    loadedStats = null;
     error = "";
     statsLoading = false;
     lastStatsKey = "";
-  } else if (statsKey !== lastStatsKey) {
+  } else if (resultReady && statsKey !== lastStatsKey) {
     lastStatsKey = statsKey;
-    void loadStats(api, scope, column, rareMax, $appliedFilters);
+    void loadStats(api, projectId, column, rareMax, $analysisQuery);
   }
 
-  $: if (!api || !numeric) {
+  $: if (!api || (!resultReady && histogramLoading) || (resultReady && !numeric)) {
     reads.cancel("histogram");
     histogramRequests.invalidate();
-    histogram = null;
+    loadedHistogram = null;
     histogramError = "";
     histogramLoading = false;
     lastHistogramKey = "";
-  } else if (histogramKey !== lastHistogramKey) {
+  } else if (resultReady && histogramKey !== lastHistogramKey) {
     lastHistogramKey = histogramKey;
-    void loadHistogram(api, scope, column, bucketCount, histogramMode, $appliedFilters);
+    void loadHistogram(api, projectId, column, bucketCount, histogramMode, $analysisQuery);
   }
   $: histogramMaximum = Math.max(1, ...(histogram?.buckets ?? []).map(bucket => bucket.count));
   $: histogramTotal = (histogram?.buckets ?? []).reduce((sum, bucket) => sum + bucket.count, 0);
@@ -163,7 +159,7 @@
       <option value="datetime">Datetime</option>
     </select>
   </div>
-  {#if error}
+  {#if resultReady && error}
     <p class="panel-error" role="alert">{error}</p>
   {:else if statsLoading}
     <p class="condition-count" role="status">Loading column stats…</p>
@@ -187,7 +183,7 @@
         <h3>Histogram</h3>
         <label>Buckets <input type="number" min="1" max="200" step="1" bind:value={bucketCount} aria-label="Histogram buckets" /></label>
       </div>
-      {#if histogramError}
+      {#if resultReady && histogramError}
         <p class="panel-error" role="alert">{histogramError}</p>
       {:else if histogramLoading}
         <p class="condition-count" role="status">Loading histogram…</p>

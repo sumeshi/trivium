@@ -3,6 +3,7 @@ use std::fs;
 use std::sync::Mutex;
 use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::ops::rows::QueryFilters;
+use trivium_engine::ops::rows::QuerySpec;
 
 use polars::prelude::*;
 
@@ -317,10 +318,13 @@ fn operation_respects_search_multiselect_and_bookmark_scope_in_one_source_read()
             project_id: id,
             column: common::id(&ids, "ts"),
             buckets: 2,
-            filters: QueryFilters {
-                search: Some("keep".into()),
-                flag_filter: Some("safe|critical".into()),
-                bookmarked_only: Some(true),
+            spec: QuerySpec {
+                filters: QueryFilters {
+                    search: Some("keep".into()),
+                    flag_filter: Some("safe|critical".into()),
+                    bookmarked_only: Some(true),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             range: None,
@@ -514,9 +518,12 @@ fn tag_counts_follow_the_same_filtered_nanosecond_intervals_as_total_events() {
             project_id,
             column: common::id(&ids, "ts"),
             buckets: 2,
-            filters: QueryFilters {
-                search: Some("keep".into()),
-                search_columns: Some(vec![common::id(&ids, "cohort")]),
+            spec: QuerySpec {
+                filters: QueryFilters {
+                    search: Some("keep".into()),
+                    search_columns: Some(vec![common::id(&ids, "cohort")]),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             range: Some(HistogramRange {

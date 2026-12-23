@@ -50,8 +50,11 @@ fn setup() -> (
 fn payload(id: Uuid, group_columns: Vec<&str>, search: Option<&str>) -> GroupTreePayload {
     GroupTreePayload {
         project_id: id,
-        filters: QueryFilters {
-            search: search.map(|value| value.to_string()),
+        spec: QuerySpec {
+            filters: QueryFilters {
+                search: search.map(|value| value.to_string()),
+                ..Default::default()
+            },
             ..Default::default()
         },
         group_columns: group_columns

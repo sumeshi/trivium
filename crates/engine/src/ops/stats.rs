@@ -9,7 +9,7 @@ use crate::store::ProjectsStore;
 use crate::value_utils::{json_kind, CellColumns};
 
 use super::analysis_data::{analysis_values, AnalysisSource, SelectedRows};
-use super::query::QuerySpec;
+use super::query::{QuerySpec, ResultRequest};
 
 #[derive(Debug, Deserialize, ts_rs::TS)]
 pub struct ColumnStatsPayload {
@@ -39,19 +39,27 @@ pub fn column_stats(
 
 pub fn column_stats_with_job(
     store: &ProjectsStore,
-    payload: ColumnStatsPayload,
+    request: impl Into<ResultRequest<ColumnStatsPayload>>,
     job: &JobContext,
 ) -> Result<ColumnStats, AppError> {
-    column_stats_with_limits(store, payload, job, AGGREGATION_LIMITS)
+    column_stats_with_limits(store, request, job, AGGREGATION_LIMITS)
 }
 
 fn column_stats_with_limits(
     store: &ProjectsStore,
-    payload: ColumnStatsPayload,
+    request: impl Into<ResultRequest<ColumnStatsPayload>>,
     job: &JobContext,
     limits: AggregationLimits,
 ) -> Result<ColumnStats, AppError> {
-    let source = AnalysisSource::open(store, payload.project_id, &payload.spec, job)?;
+    let request = request.into();
+    let payload = request.action;
+    let source = AnalysisSource::open(
+        store,
+        payload.project_id,
+        payload.spec,
+        request.expected_result_token.as_deref(),
+        job,
+    )?;
     let field = source.meta.require_column(&payload.column)?;
     let mut reader = source.selected_reader(&CellColumns::projection(&source.meta, [field]))?;
     let empty = reader.empty_frame().map_err(AppError::from)?;

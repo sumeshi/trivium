@@ -1,7 +1,10 @@
-import { errorMessage } from "./errors.ts";
+import { errorMessage, isResultChanged } from "./errors.ts";
 import { createLatestRequest } from "./utils/latestRequest.ts";
 
-export function createPanelRequest(setStatus: (loading: boolean, error: string) => void) {
+export function createPanelRequest(
+  setStatus: (loading: boolean, error: string) => void,
+  refreshResult?: () => void,
+) {
   const latest = createLatestRequest();
   return {
     invalidate: latest.invalidate,
@@ -14,7 +17,10 @@ export function createPanelRequest(setStatus: (loading: boolean, error: string) 
         const result = await load(current);
         if (current()) apply(result);
       } catch (error) {
-        if (current()) setStatus(false, errorMessage(error));
+        if (current()) {
+          setStatus(false, errorMessage(error));
+          if (isResultChanged(error)) refreshResult?.();
+        }
         return;
       }
       if (current()) setStatus(false, "");

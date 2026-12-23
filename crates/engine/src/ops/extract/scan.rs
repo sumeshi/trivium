@@ -58,8 +58,7 @@ pub(super) fn build(
         ExtractScope::All => (QuerySpec::default(), None),
         ExtractScope::Filtered => (payload.spec, payload.expected_result_token),
     };
-    let source = AnalysisSource::open(store, payload.project_id, &spec, job)?;
-    source.check_result(expected.as_deref())?;
+    let source = AnalysisSource::open(store, payload.project_id, spec, expected.as_deref(), job)?;
     let mut columns = source.columns(&payload.columns, "extraction columns")?;
     let mut unique = std::collections::HashSet::new();
     if columns.iter().any(|column| !unique.insert(column)) {

@@ -1,19 +1,20 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import type { Backend } from "../../backend";
-  import type { QueryFilters, TimeAnalysis } from "../../types";
+  import type { AnalysisQuery, Backend } from "../../backend";
+  import type { TimeAnalysis } from "../../types";
   import { DEFAULT_TIME_ANALYSIS_INPUTS } from "../../analysis/analysisInputs";
   import type { TimeAnalysisInputs } from "../../analysis/analysisInputs";
   import { createPanelRequest } from "../../panelRequest";
   import TimeColumnSelect from "./TimeColumnSelect.svelte";
   import TimeSpanList from "./TimeSpanList.svelte";
   import { useWorkspace } from "../../workspace/context";
-  const { appliedFilters, resultAnnotationVersion, backend, columnLabels, projectDetail, createReadScope } = useWorkspace();
+  const { analysisQuery, requestAnnotationRefresh, resultAnnotationVersion, backend, columnLabels, projectDetail, createReadScope } = useWorkspace();
   const reads = createReadScope();
 
   export let resultReady: boolean;
   export let inputs: TimeAnalysisInputs = { ...DEFAULT_TIME_ANALYSIS_INPUTS };
-  let analysis: TimeAnalysis | null = null;
+  let loadedAnalysis: TimeAnalysis | null = null;
+  $: analysis = resultReady ? loadedAnalysis : null;
   let error = "";
   let loading = false;
   let gapsOpen = true;
@@ -22,7 +23,7 @@
   let lastAnalysisKey = "";
   const requests = createPanelRequest((busy, message) => {
     loading = busy; error = message;
-  });
+  }, requestAnnotationRefresh);
 
   onDestroy(() => {
     reads.dispose();
@@ -39,14 +40,14 @@
 
   const loadAnalysis = async (
     api: Backend,
-    activeScope: { projectId: string; annotationRevision: number },
+    activeProjectId: string,
     activeInputs: TimeAnalysisInputs,
-    spec: QueryFilters
+    spec: AnalysisQuery
   ) => {
     const { column, gapSeconds, sessionMinutes, burstWindowSeconds, burstMin } = activeInputs;
     if (column === null) return;
     reads.cancelAll();
-    analysis = null;
+    loadedAnalysis = null;
     if (!ready(gapSeconds) || !ready(sessionMinutes) || !ready(burstWindowSeconds) || !ready(burstMin)) {
       requests.invalidate();
       loading = false;
@@ -56,7 +57,7 @@
     await requests.run(
       () => reads.run("analysis", api, (requestId) => api.timeAnalysis({
         requestId,
-        projectId: activeScope.projectId,
+        projectId: activeProjectId,
         column,
         asDatetime: true,
         gapSeconds,
@@ -64,25 +65,23 @@
         burstWindowSeconds,
         burstMin,
         ...spec,
-        search: spec.search.trim() || undefined,
-        searchColumns: [...spec.searchColumns],
       })),
-      next => { analysis = next; },
+      next => { loadedAnalysis = next; },
     );
   };
 
-  $: analysisKey = JSON.stringify([scope, inputs, $appliedFilters]);
-  $: if (!resultReady || !$backend || !projectId || !column) {
+  $: analysisKey = JSON.stringify([scope, inputs, $analysisQuery]);
+  $: if (!$backend || !projectId || !column || (!resultReady && loading)) {
     reads.cancelAll();
     // Ignore any response that was already in flight.
     requests.invalidate();
-    analysis = null;
+    loadedAnalysis = null;
     error = "";
     loading = false;
     lastAnalysisKey = "";
-  } else if (analysisKey !== lastAnalysisKey) {
+  } else if (resultReady && analysisKey !== lastAnalysisKey) {
     lastAnalysisKey = analysisKey;
-    void loadAnalysis($backend, scope, inputs, $appliedFilters);
+    void loadAnalysis($backend, projectId, inputs, $analysisQuery);
   }
 </script>
 
@@ -107,7 +106,7 @@
         <input type="number" min="0" step="1" bind:value={inputs.burstMin} aria-label="Burst minimum count" />
       </label>
     </div>
-    {#if error}
+    {#if resultReady && error}
       <p class="panel-error" role="alert">{error}</p>
     {:else if loading}
       <p class="condition-count" role="status">Analyzing time…</p>

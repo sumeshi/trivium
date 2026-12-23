@@ -9,7 +9,7 @@ use crate::jobs::JobContext;
 use crate::store::ProjectsStore;
 
 use super::analysis_data::AnalysisSource;
-use super::query::{QueryFilters, QuerySpec};
+use super::query::{QuerySpec, ResultRequest};
 
 #[derive(Debug, Deserialize, ts_rs::TS)]
 #[ts(optional_fields = nullable)]
@@ -25,7 +25,7 @@ pub struct HistogramPayload {
     #[ts(as = "Option<u32>", optional)]
     pub buckets: u32,
     #[serde(flatten)]
-    pub filters: QueryFilters,
+    pub spec: QuerySpec,
     #[serde(default)]
     pub range: Option<HistogramRange>,
     #[serde(default)]
@@ -54,20 +54,24 @@ pub fn histogram(store: &ProjectsStore, payload: HistogramPayload) -> Result<His
 
 pub fn histogram_with_job(
     store: &ProjectsStore,
-    payload: HistogramPayload,
+    request: impl Into<ResultRequest<HistogramPayload>>,
     job: &JobContext,
 ) -> Result<Histogram, AppError> {
+    let request = request.into();
+    let payload = request.action;
     let bucket_count = if payload.buckets == 0 {
         DEFAULT_BUCKETS
     } else {
         payload.buckets as usize
     };
     validate_bucket_count(bucket_count).map_err(AppError::Message)?;
-    let spec = QuerySpec {
-        filters: payload.filters,
-        ..Default::default()
-    };
-    let mut source = AnalysisSource::open(store, payload.project_id, &spec, job)?;
+    let mut source = AnalysisSource::open(
+        store,
+        payload.project_id,
+        payload.spec,
+        request.expected_result_token.as_deref(),
+        job,
+    )?;
     let projection = source.columns(std::slice::from_ref(&payload.column), "histogram")?;
     let flags = source.take_annotations(store, job)?;
     let column = source.read_column(&projection[0], job)?;

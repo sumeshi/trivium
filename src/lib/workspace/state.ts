@@ -145,6 +145,10 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     ([pending, loading, known]) => pending || loading ? "pending" : known ? "ready" : "unavailable",
   );
   const resultToken = writable<string | undefined>();
+  const analysisQuery = derived(
+    [appliedFilters, sortKey, sortDirection, resultToken],
+    ([filters, sortKey, sortDirection, expectedResultToken]) => ({ ...filters, sortKey, sortDirection, expectedResultToken }),
+  );
   // Refreshing a query temporarily clears the token, even for identical results.
   const confirmedRows = derived([resultStatus, resultToken, totalFilteredRows], ([status, token, total], set) => {
     if (status === "ready") set(JSON.stringify([token, total]));
@@ -612,6 +616,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     flagFilter,
     bookmarkedOnly,
     appliedFilters,
+    analysisQuery,
     scopedFilters,
     querySignature,
     sortKey,
@@ -662,6 +667,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     resultAnnotationVersion: { subscribe: resultAnnotationVersion.subscribe },
     externalAnnotationRevision: { subscribe: externalAnnotationRevision.subscribe },
     annotationRefreshRequested,
+    requestAnnotationRefresh,
     updateCachedRow,
     viewportHeight,
     scrollTop,

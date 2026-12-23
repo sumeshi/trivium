@@ -224,7 +224,9 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                   void applyFilters(filters, false, true);
                   return true;
                 }
-                // A column change can discard the pages without discarding the selection.
+                // The old result is no longer valid while we verify membership and restore the viewport.
+                workspace.appliedResultLoading.set(true);
+                workspace.queryCountKnown.set(false);
                 requireSelectionCheck();
               }
               const needsMembershipCheck = () => {

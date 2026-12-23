@@ -2,8 +2,8 @@
   import Icon from "../Icon.svelte";
   import { isHistoryShortcut } from '../../utils/keyboard';
   import { onDestroy, onMount, tick } from "svelte";
-  import type { Backend } from "../../backend";
-  import type { Histogram, HistogramBucket, QueryFilters } from "../../types";
+  import type { AnalysisQuery, Backend } from "../../backend";
+  import type { Histogram, HistogramBucket } from "../../types";
   import {
     formatTimelineNanos, panTimelineRange, parseTimelineNanos, zoomTimelineRange,
   } from "../../analysis/timelineRange";
@@ -19,7 +19,7 @@
   import { annotationVersions } from '../../annotations/annotationVersions';
   import { useWorkspace } from "../../workspace/context";
   const {
-    appliedFilters, resultAnnotationVersion, backend, columnLabels, projectDetail, filterByRange, clearTimelineRange, createReadScope,
+    appliedFilters, analysisQuery, requestAnnotationRefresh, resultAnnotationVersion, backend, columnLabels, projectDetail, filterByRange, clearTimelineRange, createReadScope,
   } = useWorkspace();
 
   const reads = createReadScope();
@@ -42,7 +42,8 @@
   export let column: string | null = null;
   export let fullPeriodScope: string | null = null;
   let zoomRange: { min: string; max: string } | null = null;
-  let histogram: Histogram | null = null;
+  let loadedHistogram: Histogram | null = null;
+  $: histogram = resultReady ? loadedHistogram : null;
   let autoFocus = true;
   let loading = false;
   let lastRequestKey = "";
@@ -54,12 +55,13 @@
   const requests = createPanelRequest((busy, message) => {
     if (!busy) pauseGesture();
     loading = busy; error = message;
-  });
+  }, requestAnnotationRefresh);
   let dragging = false;
   let dragStart: number | null = null;
   let dragEnd: number | null = null;
   let svgEl: SVGSVGElement | null = null;
   let lastResetKey = "";
+  let lastResultToken: string | undefined;
   let inspectedIndex: number | null = null;
   let panLeftButton: HTMLButtonElement;
   let panRightButton: HTMLButtonElement;
@@ -229,7 +231,7 @@
     activeProjectId: string,
     activeColumn: string,
     activeRange: { min: string; max: string } | null,
-    spec: QueryFilters,
+    spec: AnalysisQuery,
     focus: boolean,
     mode: typeof view
   ) => {
@@ -246,15 +248,13 @@
           range: activeRange,
           focus,
           ...spec,
-          search: spec.search.trim() || undefined,
-          searchColumns: [...spec.searchColumns],
         }))),
       next => {
         if (!next) return;
         const nextBuckets = timelinePlotBuckets(next.buckets);
         const inspected = inspectedIndex === null ? null : buckets[inspectedIndex];
         const replacement = inspectedIndex === null ? null : nextBuckets[inspectedIndex];
-        histogram = next;
+        loadedHistogram = next;
         if (!inspected || !replacement || inspected.start !== replacement.start || inspected.end !== replacement.end) {
           const taggedIndex = next.tags?.series[0]?.counts.findIndex(count => count > 0) ?? -1;
           inspectedIndex = taggedIndex >= 0 && taggedIndex < nextBuckets.length ? taggedIndex : initialTimelineBucket(nextBuckets);
@@ -303,29 +303,36 @@
   $: periodScope = JSON.stringify([projectId, column]);
   $: if (fullPeriodScope !== null && fullPeriodScope !== periodScope) fullPeriodScope = null;
   $: resetKey = JSON.stringify([periodScope, $appliedFilters, $projectDetail?.project.meta.datetime_formats ?? {}]);
-  $: if (resetKey !== lastResetKey) {
-    lastResetKey = resetKey;
-    zoomRange = null;
-    histogram = null;
+  $: if (resultReady && (resetKey !== lastResetKey || $analysisQuery.expectedResultToken !== lastResultToken)) {
+    if (resetKey !== lastResetKey) {
+      lastResetKey = resetKey;
+      zoomRange = null;
+      autoFocus = fullPeriodScope !== periodScope;
+    }
+    lastResultToken = $analysisQuery.expectedResultToken;
+    loadedHistogram = null;
     inspectedIndex = null;
-    autoFocus = fullPeriodScope !== periodScope;
     cancelHistogram();
     error = "";
     pauseGesture();
   }
 
-  $: requestKey = `${resetKey}::${JSON.stringify(zoomRange)}::${autoFocus}::${view}::${$resultAnnotationVersion}::${$annotationVersions[projectId]?.[view] ?? 0}`;
-  $: if (!resultReady || !$backend || !projectId || !column) {
+  $: requestKey = JSON.stringify([
+    resetKey, $analysisQuery.sortKey, $analysisQuery.sortDirection, $analysisQuery.expectedResultToken,
+    zoomRange, autoFocus, view, $resultAnnotationVersion, $annotationVersions[projectId]?.[view] ?? 0,
+  ]);
+  $: if (!resultReady) pauseGesture();
+  $: if (!$backend || !projectId || !column || (!resultReady && loading)) {
     // Ignore any response that was already in flight.
     cancelHistogram();
-    histogram = null;
+    loadedHistogram = null;
     inspectedIndex = null;
     lastRequestKey = "";
     pauseGesture();
     error = "";
-  } else if (requestKey !== lastRequestKey) {
+  } else if (resultReady && requestKey !== lastRequestKey) {
     lastRequestKey = requestKey;
-    scheduleHistogram($backend, projectId, column, zoomRange, $appliedFilters, autoFocus, view);
+    scheduleHistogram($backend, projectId, column, zoomRange, $analysisQuery, autoFocus, view);
   }
 
   $: buckets = timelinePlotBuckets(histogram?.buckets ?? []);
