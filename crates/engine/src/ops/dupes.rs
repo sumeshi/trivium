@@ -64,24 +64,33 @@ pub fn duplicate_rows_page(
         .filter(|field| selected.contains(field.id.as_str()))
         .collect();
     let projection = CellColumns::projection(&meta, fields.iter().copied());
-    let mut keys = ProjectBatchReader::open(&parquet_path, &projection).map_err(AppError::from)?;
-    let mut index = DuplicateIndex::new(keys.total_rows())?;
-    while let Some(batch) = keys.next_with_job(job) {
-        let batch = batch.map_err(AppError::from)?;
-        let columns = CellColumns::with_types(
-            &batch.frame,
-            fields.iter().copied(),
-            json_kind::typed_width(&meta),
-        );
-        index.push_batch(&columns, batch.frame.height(), batch.offset, job)?;
-        job.report_progress(
-            (batch.offset + batch.frame.height()) as u64,
-            Some(keys.total_rows() as u64),
-            Some("Finding duplicate keys".into()),
-        );
-    }
-    drop(keys);
-    job.check_cancelled()?;
-    let (total, indices) = index.finish(payload.mode == DupeMode::Duplicates);
-    page.read(store, &meta, total, indices, job)
+    page.read(
+        store,
+        &meta,
+        &("dupes", payload.mode, &projection),
+        job,
+        || {
+            let mut keys =
+                ProjectBatchReader::open(&parquet_path, &projection).map_err(AppError::from)?;
+            let mut index = DuplicateIndex::new(keys.total_rows())?;
+            while let Some(batch) = keys.next_with_job(job) {
+                let batch = batch.map_err(AppError::from)?;
+                let columns = CellColumns::with_types(
+                    &batch.frame,
+                    fields.iter().copied(),
+                    json_kind::typed_width(&meta),
+                );
+                index.push_batch(&columns, batch.frame.height(), batch.offset, job)?;
+                job.report_progress(
+                    (batch.offset + batch.frame.height()) as u64,
+                    Some(keys.total_rows() as u64),
+                    Some("Finding duplicate keys".into()),
+                );
+            }
+            drop(keys);
+            job.check_cancelled()?;
+            let (total, selected) = index.finish(payload.mode == DupeMode::Duplicates);
+            Ok((total, selected.take(total)))
+        },
+    )
 }

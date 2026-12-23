@@ -1,4 +1,4 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::analysis::temporal::datetime_value_nanos;
@@ -17,7 +17,7 @@ use super::{
 
 /// `neighbors` takes `count` parsed rows before and after the anchor in time order.
 /// `window` takes parsed rows within `count` seconds of the anchor, inclusive.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SurroundMode {
     Neighbors,
@@ -63,16 +63,25 @@ pub fn surrounding_rows_page(
     job.check_cancelled()?;
     let (meta, _) = store.project_data(&payload.project_id)?;
     let field = meta.require_column(&payload.column)?;
-    let rows = surrounding_indices(
-        store,
-        &meta,
-        field,
+    let key = (
+        "surround",
         payload.row_index,
+        &field.id,
         payload.mode,
         payload.count,
-        job,
-    )?;
-    page.read(store, &meta, rows.len(), rows.into_iter(), job)
+    );
+    page.read(store, &meta, &key, job, || {
+        let rows = surrounding_indices(
+            store,
+            &meta,
+            field,
+            payload.row_index,
+            payload.mode,
+            payload.count,
+            job,
+        )?;
+        Ok((rows.len(), rows.into_iter()))
+    })
 }
 
 pub(super) fn surrounding_indices(

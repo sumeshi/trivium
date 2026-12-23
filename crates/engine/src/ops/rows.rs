@@ -16,10 +16,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     error::AppError,
+    flags::normalize_flag_value,
     jobs::JobContext,
     models::{ColumnMeta, FlagEntry, ProjectMeta, ProjectRow},
-    project_io::{ProjectBatchReader, INTERNAL_ROW_ID},
-    storage::{existing_annotation_connection, load_page_flag_snapshot_on},
+    project_io::ProjectBatchReader,
+    storage::{existing_annotation_connection, visit_page_flags_on},
     store::ProjectsStore,
     value_utils::CellColumns,
 };
@@ -64,13 +65,13 @@ const MAX_PAGE_BYTES: usize = 32 * 1024 * 1024;
 const PAGE_TOO_LARGE: &str = "Page exceeds 100,000 rows plus cells or 32 MiB of text. Use offset and limit or reduce pageColumns.";
 
 impl AnalysisPage {
-    pub(super) fn read(
+    pub(super) fn read<I: Iterator<Item = usize>>(
         self,
         store: &ProjectsStore,
         meta: &ProjectMeta,
-        total: usize,
-        selected: impl Iterator<Item = usize>,
+        selection: &impl Serialize,
         job: &JobContext,
+        resolve: impl FnOnce() -> Result<(usize, I), AppError>,
     ) -> Result<AnalysisRowsResponse, AppError> {
         job.check_cancelled()?;
         let page = RowPage::new(
@@ -80,32 +81,28 @@ impl AnalysisPage {
             self.limit,
             PageMode::Bounded,
         )?;
-        let offset = page.offset;
-        let range = page.range(total)?;
-        if range.is_empty() {
-            return Ok(AnalysisRowsResponse {
-                rows: Vec::new(),
-                offset,
-                total,
-            });
-        }
-        let ids: Vec<_> = selected.skip(range.start).take(range.len()).collect();
-        if ids.len() != range.len() {
-            return Err(AppError::Message(
-                "Analysis page does not match the selected row count.".into(),
-            ));
-        }
-        let (flags, _, _) = load_page_flag_snapshot_on(
-            &existing_annotation_connection(&store.database_path(&meta.id))?
-                .transaction()
-                .map_err(anyhow::Error::from)?,
-            &ids,
-            page.text_budget(),
-        )?;
-        let rows = page.read_response(store, meta, &ids, &flags, job)?;
+        let (total, ids) =
+            super::query::analysis_page_ids(store, meta, selection, &page, job, resolve)?;
+        job.check_cancelled()?;
+        let rows = if ids.is_empty() {
+            Vec::new()
+        } else {
+            let prepared = page.prepare(
+                store,
+                meta,
+                &ids,
+                PageAnnotations::Stored(
+                    &existing_annotation_connection(&store.database_path(&meta.id))?
+                        .transaction()
+                        .map_err(anyhow::Error::from)?,
+                ),
+                job,
+            )?;
+            page.read_response(store, meta, &ids, prepared, job)?
+        };
         Ok(AnalysisRowsResponse {
             rows,
-            offset,
+            offset: page.offset,
             total,
         })
     }
@@ -153,10 +150,7 @@ impl RowPage {
         limit: Option<usize>,
         mode: PageMode,
     ) -> Result<Self, AppError> {
-        let (visible, mut projection) = super::query::page_projection(meta, page_columns)?;
-        if projection.is_empty() || matches!(mode, PageMode::Table) {
-            projection.push(INTERNAL_ROW_ID.to_owned());
-        }
+        let (visible, projection) = super::query::page_projection(meta, page_columns)?;
         Ok(Self {
             visible,
             projection,
@@ -174,17 +168,62 @@ impl RowPage {
         Ok(start..start + count)
     }
 
-    pub fn text_budget(&self) -> impl FnMut(usize) -> anyhow::Result<()> {
-        let mut remaining = match self.mode {
-            PageMode::Bounded => MAX_PAGE_BYTES,
-            PageMode::Table => usize::MAX,
+    pub fn prepare(
+        &self,
+        store: &ProjectsStore,
+        meta: &ProjectMeta,
+        ids: &[usize],
+        annotations: PageAnnotations<'_>,
+        job: &JobContext,
+    ) -> Result<PageRows, AppError> {
+        let origins = store.row_origins(&meta.id);
+        let mut page = PageRows {
+            rows: Vec::with_capacity(ids.len()),
+            bytes: 0,
+            max_bytes: match self.mode {
+                PageMode::Bounded => MAX_PAGE_BYTES,
+                PageMode::Table => usize::MAX,
+            },
+            automatic: self.limit.is_none(),
         };
-        move |size| {
-            remaining = remaining
-                .checked_sub(size)
-                .ok_or_else(|| anyhow::anyhow!(PAGE_TOO_LARGE))?;
-            Ok(())
+        let mut append = |id, entry: Option<FlagEntry>| -> anyhow::Result<bool> {
+            if page.rows.len().is_multiple_of(1024) {
+                job.check_cancelled()?;
+            }
+            let (flag, memo, tags, bookmarked) = entry
+                .map(|entry| {
+                    (
+                        normalize_flag_value(&entry.flag),
+                        entry.memo.filter(|text| !text.is_empty()),
+                        entry.tags,
+                        entry.bookmarked,
+                    )
+                })
+                .unwrap_or_default();
+            let row = ProjectRow {
+                row_index: id,
+                origin: origins.as_ref().map(|input| input.get(id)).transpose()?,
+                cells: HashMap::new(),
+                flag,
+                memo,
+                tags,
+                bookmarked,
+            };
+            page.bytes += text_bytes(&row);
+            page.rows.push(row);
+            page.fit()
+        };
+        match annotations {
+            PageAnnotations::Stored(tx) => visit_page_flags_on(tx, ids, append)?,
+            PageAnnotations::Snapshot(flags) => {
+                for &id in ids {
+                    if !append(id, flags.get(&id).cloned())? {
+                        break;
+                    }
+                }
+            }
         }
+        Ok(page)
     }
 
     pub fn read_response(
@@ -192,27 +231,34 @@ impl RowPage {
         store: &ProjectsStore,
         meta: &ProjectMeta,
         ids: &[usize],
-        flags: &HashMap<usize, FlagEntry>,
+        mut page: PageRows,
         job: &JobContext,
     ) -> Result<Vec<ProjectRow>, AppError> {
-        let count = ids.len();
-        if count == 0 {
-            return Ok(Vec::new());
+        if page.rows.is_empty() || self.visible.is_empty() {
+            return Ok(page.rows);
         }
-        // Filtered queries can supply an existing annotation snapshot without a page read.
-        let mut charge = self.text_budget();
-        for column in &self.visible {
-            charge(column.id.len().saturating_mul(count))?;
-        }
-        // Read each source batch once, placing its previews directly in the requested order.
-        let mut positions: Vec<_> = (0..count).collect();
-        positions.sort_unstable_by_key(|&position| ids[position]);
+        // The reader and display mapping share one source-order permutation.
+        let ids = &ids[..page.rows.len()];
+        let mut positions: Vec<_> = (0..ids.len()).collect();
+        let sorted;
+        let source_ids = if ids.is_sorted() {
+            ids
+        } else {
+            positions.sort_unstable_by_key(|&position| ids[position]);
+            sorted = positions
+                .iter()
+                .map(|&position| ids[position])
+                .collect::<Vec<_>>();
+            sorted.as_slice()
+        };
         let path = store.project_dir(&meta.id).join("data.parquet");
-        let mut reader = ProjectBatchReader::for_rows(&path, &self.projection, ids)?;
-        let origins = store.row_origins(&meta.id);
-        let mut rows = vec![None; count];
+        let mut reader = ProjectBatchReader::for_rows(&path, &self.projection, source_ids)?;
         let mut pending = positions.as_slice();
-        while let Some(&first) = pending.first() {
+        while let Some((&first, rest)) = pending.split_first() {
+            if first >= page.rows.len() {
+                pending = rest;
+                continue;
+            }
             let batch = reader.batch_at_row(ids[first], job)?;
             let end = batch.offset + batch.frame.height();
             let columns = CellColumns::for_project(&batch.frame, &self.visible, meta)?;
@@ -221,36 +267,59 @@ impl RowPage {
                 if position.is_multiple_of(1024) {
                     job.check_cancelled()?;
                 }
-                let id = ids[position];
-                let row = super::query::materialize_row(
-                    &columns,
-                    id - batch.offset,
-                    id,
-                    flags.get(&id),
-                    origins.as_deref(),
-                )?;
-                charge(row.flag.len())?;
-                if let Some(memo) = &row.memo {
-                    charge(memo.len())?;
-                }
-                for tag in &row.tags {
-                    charge(tag.len())?;
-                }
-                for cell in row.cells.values() {
-                    if let Some(text) = &cell.text {
-                        charge(text.len())?;
-                    }
-                }
-                rows[position] = Some(row);
+                let Some(row) = page.rows.get_mut(position) else {
+                    continue;
+                };
+                row.cells = columns.build_row(row.row_index - batch.offset)?;
+                page.bytes += cell_bytes(row);
+                page.fit()?;
             }
             pending = &pending[length..];
         }
         job.check_cancelled()?;
-        Ok(rows
-            .into_iter()
-            .map(|row| row.expect("every requested row was visited"))
-            .collect())
+        Ok(page.rows)
     }
+}
+
+pub(super) enum PageAnnotations<'a> {
+    Stored(&'a rusqlite::Transaction<'a>),
+    Snapshot(&'a HashMap<usize, FlagEntry>),
+}
+
+pub(super) struct PageRows {
+    pub rows: Vec<ProjectRow>,
+    bytes: usize,
+    max_bytes: usize,
+    automatic: bool,
+}
+
+impl PageRows {
+    // Evidence is decoded in source order. Trim only the display-order suffix
+    // so the next offset always follows the last returned record.
+    fn fit(&mut self) -> anyhow::Result<bool> {
+        if self.bytes <= self.max_bytes {
+            return Ok(true);
+        }
+        while self.bytes > self.max_bytes {
+            anyhow::ensure!(self.automatic && self.rows.len() > 1, PAGE_TOO_LARGE);
+            self.bytes -= text_bytes(&self.rows.pop().unwrap());
+        }
+        Ok(false)
+    }
+}
+
+fn cell_bytes(row: &ProjectRow) -> usize {
+    row.cells
+        .iter()
+        .map(|(id, cell)| id.len() + cell.text.as_ref().map_or(0, String::len))
+        .sum()
+}
+
+fn text_bytes(row: &ProjectRow) -> usize {
+    row.flag.len()
+        + row.memo.as_ref().map_or(0, String::len)
+        + row.tags.iter().map(String::len).sum::<usize>()
+        + cell_bytes(row)
 }
 
 #[test]
@@ -260,4 +329,43 @@ fn wide_columns_reduce_only_the_default_response_size() {
     assert_eq!(page.count(1, None, 250).unwrap(), 250);
     assert!(page.count(1024, Some(98), 250).is_err());
     assert_eq!(PageMode::Table.count(1024, None, 250).unwrap(), 250);
+}
+
+#[test]
+fn text_budget_keeps_a_display_prefix_even_when_decoding_in_reverse_order() {
+    use polars::prelude::AnyValue;
+    let row = |row_index| ProjectRow {
+        row_index,
+        origin: None,
+        cells: HashMap::new(),
+        flag: String::new(),
+        memo: Some("\\".into()),
+        tags: vec!["雪".into()],
+        bookmarked: false,
+    };
+    let rows: Vec<_> = (0..3).rev().map(row).collect();
+    let mut page = PageRows {
+        bytes: rows.iter().map(text_bytes).sum(),
+        rows,
+        max_bytes: 16,
+        automatic: true,
+    };
+    assert_eq!(page.bytes, 12);
+    for index in (0..3).rev() {
+        let cell = crate::value_utils::build_cell(&AnyValue::String("全"), None, "x");
+        let row = &mut page.rows[index];
+        row.cells.insert("x".into(), cell);
+        page.bytes += cell_bytes(row);
+        page.fit().unwrap();
+    }
+    assert_eq!(page.bytes, 16);
+    assert_eq!(page.rows.len(), 2);
+    assert_eq!(page.rows[0].row_index, 2);
+    assert_eq!(page.rows[1].row_index, 1);
+    page.automatic = false;
+    page.max_bytes = 15;
+    assert!(page.fit().is_err());
+    page.automatic = true;
+    page.max_bytes = 7;
+    assert!(page.fit().is_err());
 }

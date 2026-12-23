@@ -8,7 +8,7 @@ use std::{collections::BTreeMap, fs, mem::size_of, path::Path, sync::OnceLock, t
 
 use crate::{
     condition::eval::TagPredicate,
-    models::AnnotationChange,
+    models::{AnnotationChange, ProjectMeta},
     storage::{AnnotationVersion, CommittedAnnotation},
 };
 use parking_lot::Mutex;
@@ -360,13 +360,33 @@ pub(crate) fn spec_depends_on_annotations(spec: &QuerySpec) -> bool {
 pub(crate) fn query_cache_key(
     project_id: Uuid,
     spec: &QuerySpec,
+    path: &Path,
+    formats: Option<&BTreeMap<String, String>>,
+    annotation_token: Option<AnnotationVersion>,
+) -> Option<QueryCacheKey> {
+    let clauses = Clauses::new(spec)?;
+    cache_key(project_id, clauses, path, formats, annotation_token)
+}
+
+pub(super) fn analysis_cache_key(
+    meta: &ProjectMeta,
+    path: &Path,
+    selection: &impl serde::Serialize,
+) -> Option<QueryCacheKey> {
+    let clauses = Clauses::analysis(selection)?;
+    cache_key(meta.id, clauses, path, meta.datetime_formats.as_ref(), None)
+}
+
+fn cache_key(
+    project_id: Uuid,
+    spec: Clauses,
     parquet_path: &Path,
     datetime_formats: Option<&BTreeMap<String, String>>,
     annotation_token: Option<AnnotationVersion>,
 ) -> Option<QueryCacheKey> {
     Some(QueryCacheKey {
         project_id,
-        spec: Clauses::new(spec)?.into(),
+        spec: spec.into(),
         within: None,
         data_revision: data_revision(parquet_path)?,
         datetime_formats: datetime_formats

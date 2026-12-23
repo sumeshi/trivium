@@ -17,7 +17,7 @@ use trivium_engine::{
     },
     project_io::{
         last_column_read_projection, last_page_projection, project_full_reads, project_read_stats,
-        reset_project_read_counters, INTERNAL_ROW_ID,
+        reset_project_read_counters,
     },
     store::ProjectsStore,
 };
@@ -149,7 +149,8 @@ fn an_empty_bookmark_page_projection_keeps_source_ids_and_notes_without_reading_
         assert_eq!(row.memo.as_deref(), Some(memo));
         assert_eq!(row.flag, "critical");
         assert_eq!(row.tags, ["triage"]);
-        assert_eq!(last_page_projection(), [INTERNAL_ROW_ID]);
+        assert!(last_page_projection().is_empty());
+        assert_eq!(project_read_stats().decoded_rows, 0);
     }
     assert!(last_column_read_projection().is_empty());
 }

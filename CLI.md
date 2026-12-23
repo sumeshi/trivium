@@ -81,7 +81,7 @@ Each request supplies its own filters. The CLI does not inherit desktop filters 
 
 - **Filters** — `search`, `searchColumns` (column IDs), `condition`, `flagFilter`, `bookmarkedOnly`. All supplied filters must match. For `flagFilter`, use `all` or join flags in the order `safe|suspicious|critical|none`, skipping unwanted flags. Use `none` for unflagged rows and `empty` to match no rows.
 - **Sort** — `sortKey` (column ID) and `sortDirection` (`asc` or `desc`).
-- **Page** — `offset`, `limit`, `pageColumns` (column IDs). Pages default to 250 rows or fewer for wide results. A zero limit requests one row. If a page is too large, reduce `limit` or select fewer columns. `pageColumns:[]` returns IDs and annotations only. Use `searchColumns` to restrict matching.
+- **Page** — `offset`, `limit`, `pageColumns` (column IDs). Without `limit`, pages return up to 250 rows and may be smaller for wide results or long text. A zero limit requests one row. If a page is too large, reduce `limit` or select fewer columns. `pageColumns:[]` returns IDs and annotations only. Use `searchColumns` to restrict matching.
 
 Start at offset 0 and advance by the number of rows returned until you reach `total_filtered_rows` for `query` or `total` for `dupes` and `surround`.
 

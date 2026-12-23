@@ -15,7 +15,7 @@ pub(super) use labels::{rewrite_search_scopes, ColumnIndex};
 pub use locate::{
     locate_project_row, locate_project_row_with_job, LocateRowPayload, LocateRowResponse,
 };
-pub(crate) use page::{materialize_row, page_projection};
+pub(crate) use page::page_projection;
 pub(super) use project_target::{hash_row_ids, ordered_rows, resolve_population, QueryScope};
 #[cfg(feature = "test-support")]
 pub use project_target::{resolve_project_target, ResolvedProjectTarget};
@@ -26,26 +26,24 @@ pub use target::{QueryFilters, QuerySpec};
 #[cfg(feature = "test-support")]
 pub use test_support::{reset_resolve_count, resolve_count, resolve_target, ResolvedTarget};
 
-use std::collections::HashMap;
-
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
     error::AppError,
     jobs::JobContext,
-    models::{FlagEntry, ProjectRow},
+    models::ProjectRow,
     project_io::{
         is_internal_column, read_page_dataframe_with_job, read_page_rows_dataframe_with_job,
     },
-    storage::{annotation_state, count_matching_flags_on, load_flags_on, load_page_flags_on},
+    storage::{annotation_state, count_matching_flags_on, load_flags_on},
     store::ProjectsStore,
 };
 
-pub(super) use self::page::is_unconditional_page;
+pub(super) use self::page::{analysis_page_ids, is_unconditional_page};
 use super::{
     analysis_data::SelectedRows,
-    rows::{PageMode, RowPage},
+    rows::{PageAnnotations, PageMode, PageRows, RowPage},
 };
 
 /// QuerySpec fields (shared contract) plus project selection and paging.
@@ -196,10 +194,11 @@ fn query_rows(
     let offset = page.offset;
 
     let unconditional = is_unconditional_page(&payload.spec);
-    let read_page = |ids: &[usize], flags: &HashMap<usize, FlagEntry>| {
+    let read_page = |ids: &[usize], mut prepared: PageRows| {
         job.report_progress(1, Some(3), Some("Reading page".into()));
         let rows = match mode {
-            PageMode::Bounded => page.read_response(store, &meta, ids, flags, job)?,
+            PageMode::Bounded => page.read_response(store, &meta, ids, prepared, job)?,
+            PageMode::Table if page.visible.is_empty() => prepared.rows,
             PageMode::Table => {
                 let frame = if unconditional {
                     read_page_dataframe_with_job(
@@ -214,7 +213,8 @@ fn query_rows(
                 };
                 job.check_cancelled()?;
                 job.report_progress(2, Some(3), Some("Building page".into()));
-                page::materialize_page_rows(store, &frame, ids, &page.visible, flags, &meta)?
+                page::fill_page_rows(&frame, &mut prepared.rows, &page.visible, &meta)?;
+                prepared.rows
             }
         };
         if !store
@@ -274,12 +274,12 @@ fn query_rows(
     if unconditional {
         job.check_cancelled()?;
         let row_ids: Vec<_> = page.range(total_rows)?.collect();
-        let page_flags = load_page_flags_on(&tx, &row_ids, page.text_budget())?;
+        let prepared = page.prepare(store, &meta, &row_ids, PageAnnotations::Stored(&tx), job)?;
         // Close SQLite before decoding evidence. An open handle can block a
         // concurrent case directory rename on Windows even after commit.
         drop(tx);
         drop(db);
-        let rows = read_page(&row_ids, &page_flags)?;
+        let rows = read_page(&row_ids, prepared)?;
         return Ok(QueryRowsResponse {
             rows,
             reads_tags,
@@ -303,7 +303,7 @@ fn query_rows(
     if let Some((cache_key, cached)) = resolved {
         job.check_cancelled()?;
         let row_ids = &cached.ids[page.range(cached.ids.len())?];
-        let page_flags = load_page_flags_on(&tx, row_ids, page.text_budget())?;
+        let prepared = page.prepare(store, &meta, row_ids, PageAnnotations::Stored(&tx), job)?;
         let annotated_filtered = cached.filtered_flag_count(
             cache_key.as_ref(),
             version,
@@ -316,7 +316,7 @@ fn query_rows(
         )?;
         tx.commit().map_err(anyhow::Error::from)?;
         drop(db);
-        let rows = read_page(row_ids, &page_flags)?;
+        let rows = read_page(row_ids, prepared)?;
         return Ok(QueryRowsResponse {
             rows,
             reads_tags,
@@ -351,7 +351,14 @@ fn query_rows(
     let annotated_total = target.annotated_total;
 
     let row_ids = &filtered_ids[page.range(filtered_ids.len())?];
-    let rows = read_page(row_ids, &target.flags)?;
+    let prepared = page.prepare(
+        store,
+        &meta,
+        row_ids,
+        PageAnnotations::Snapshot(&target.flags),
+        job,
+    )?;
+    let rows = read_page(row_ids, prepared)?;
 
     Ok(QueryRowsResponse {
         rows,

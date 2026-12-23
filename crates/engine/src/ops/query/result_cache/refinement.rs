@@ -35,6 +35,14 @@ impl Clauses {
             ..Default::default()
         }
     }
+
+    pub(super) fn analysis(selection: &impl serde::Serialize) -> Option<Self> {
+        Some(Self {
+            options: format!("analysis:{}", serde_json::to_string(selection).ok()?),
+            ..Default::default()
+        })
+    }
+
     pub(super) fn new(spec: &QuerySpec) -> Option<Self> {
         let filters = &spec.filters;
         let search =

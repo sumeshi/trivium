@@ -55,6 +55,10 @@ fn analysis_pages_preserve_source_ids_annotations_and_projected_json_kinds() {
     assert_eq!(all["total"], 4);
     assert_eq!(ids(&all), [1, 3, 2, 0]);
     assert_eq!(all["rows"][1]["cells"][&value]["kind"], "string");
+    cli.call(
+        "update_flag",
+        json!({"projectId":id,"row_index":2,"memo":"revised","tags":["kept"]}),
+    );
     surround["offset"] = json!(2);
     surround["limit"] = json!(0);
     surround["pageColumns"] = json!([]);
@@ -63,6 +67,7 @@ fn analysis_pages_preserve_source_ids_annotations_and_projected_json_kinds() {
     assert_eq!(ids(&page), [2]);
     assert_eq!(page["rows"][0]["cells"], json!({}));
     assert_eq!(page["rows"][0]["tags"], json!(["kept"]));
+    assert_eq!(page["rows"][0]["memo"], "revised");
     surround["offset"] = json!(99);
     assert_eq!(
         cli.call("surround", surround.clone()),

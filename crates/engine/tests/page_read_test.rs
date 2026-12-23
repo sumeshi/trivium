@@ -162,7 +162,7 @@ fn unconditional_page_moves_read_pages_not_the_whole_frame() {
         !projection.iter().any(|column| column == "__original"),
         "a CSV page must not carry the full original record: {projection:?}"
     );
-    assert!(projection.iter().any(|column| column == "__rowid"));
+    assert!(!projection.iter().any(|column| column == "__rowid"));
 }
 
 #[test]
@@ -322,4 +322,69 @@ fn sorted_pages_keep_the_requested_order_without_a_full_frame() {
     );
     assert_eq!(project_full_reads(), 0);
     assert!(project_page_reads() >= 2);
+}
+
+#[test]
+fn analysis_pages_reuse_only_the_row_ids_across_annotation_edits() {
+    use serde_json::{from_value, json};
+    use trivium_engine::{
+        annotation::AnnotationPatch,
+        ops::{
+            dupes::duplicate_rows_page,
+            flags::{update_annotation, UpdateAnnotationPayload},
+            surround::surrounding_rows_page,
+        },
+        project_io::project_read_stats,
+    };
+
+    let _guard = page_test_guard();
+    let (root, store) = common::workspace();
+    let csv = root.path().join("events.csv");
+    fs::write(
+        &csv,
+        "time,key\n2025-04-15T00:00:02Z,A\n2025-04-15T00:00:01Z,A\n2025-04-15T00:00:03Z,B\n",
+    )
+    .unwrap();
+    let project_id = common::import(&store, &csv);
+    let columns = common::column_ids(&store, project_id);
+    let job = JobContext::none();
+    let dupes = |offset: usize, mode: &str| {
+        let request = json!({
+            "projectId": project_id, "mode": mode, "columns": [columns["key"]],
+            "offset": offset, "limit": 1, "pageColumns": []
+        });
+        duplicate_rows_page(&store, from_value(request).unwrap(), &job).unwrap()
+    };
+    let nearby = |offset: usize, count: u64| {
+        let request = json!({
+            "projectId": project_id, "mode": "neighbors", "count": count,
+            "column": columns["time"], "rowIndex": 0, "offset": offset, "limit": 1, "pageColumns": []
+        });
+        surrounding_rows_page(&store, from_value(request).unwrap(), &job).unwrap()
+    };
+    assert_eq!(dupes(0, "duplicates").rows[0].row_index, 0);
+    assert_eq!(nearby(0, 1).rows[0].row_index, 1);
+    for row_index in [0, 1] {
+        update_annotation(
+            &store,
+            UpdateAnnotationPayload {
+                project_id,
+                row_index,
+                patch: AnnotationPatch {
+                    memo: Some(Some(format!("note {row_index}"))),
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+    }
+    reset_project_read_counters();
+    assert_eq!(
+        dupes(1, "duplicates").rows[0].memo.as_deref(),
+        Some("note 1")
+    );
+    assert_eq!(nearby(1, 1).rows[0].memo.as_deref(), Some("note 0"));
+    assert_eq!(project_read_stats().decoded_rows, 0);
+    assert_eq!(dupes(0, "unique").rows[0].row_index, 2);
+    assert_eq!(nearby(0, 0).rows[0].row_index, 0);
 }

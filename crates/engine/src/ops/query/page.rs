@@ -1,11 +1,13 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use polars::prelude::*;
 
+use super::result_cache;
 use crate::error::AppError;
-use crate::flags::normalize_flag_value;
-use crate::models::{ColumnMeta, FlagEntry, ProjectMeta, ProjectRow};
-use crate::store::{ProjectsStore, RowOrigins};
+use crate::jobs::JobContext;
+use crate::models::{ColumnMeta, ProjectMeta, ProjectRow};
+use crate::ops::rows::RowPage;
+use crate::store::ProjectsStore;
 use crate::value_utils::CellColumns;
 
 /// Parse once per query population, rather than splitting a combination for
@@ -117,55 +119,59 @@ pub(crate) fn page_projection(
     Ok((visible, projection))
 }
 
-/// Materializes a page from an already page-sized frame in display order.
-///
-/// `row_ids[position]` is the original row id for `df`'s row `position`.
-pub fn materialize_page_rows(
+pub(in crate::ops) fn analysis_page_ids<I: Iterator<Item = usize>>(
     store: &ProjectsStore,
-    df: &DataFrame,
-    row_ids: &[usize],
-    columns: &[ColumnMeta],
-    flags: &HashMap<usize, FlagEntry>,
     meta: &ProjectMeta,
-) -> Result<Vec<ProjectRow>, AppError> {
-    if df.height() != row_ids.len() {
+    selection: &impl serde::Serialize,
+    page: &RowPage,
+    job: &JobContext,
+    resolve: impl FnOnce() -> Result<(usize, I), AppError>,
+) -> Result<(usize, Vec<usize>), AppError> {
+    let path = store.project_dir(&meta.id).join("data.parquet");
+    let key = result_cache::analysis_cache_key(meta, &path, selection);
+    if let Some(cached) = key.as_ref().and_then(result_cache::cache_lookup) {
+        let total = cached.ids.len();
+        return Ok((total, cached.ids[page.range(total)?].to_vec()));
+    }
+    let (total, selected) = resolve()?;
+    job.check_cancelled()?;
+    let range = page.range(total)?;
+    let mismatch =
+        || AppError::Message("Analysis page does not match the selected row count.".into());
+    // Keep oversized duplicate selections streaming from their compact bitmap.
+    let Some(key) = key.filter(|_| total < result_cache::MAX_RESULT_BYTES / size_of::<usize>())
+    else {
+        let ids: Vec<_> = selected.skip(range.start).take(range.len()).collect();
+        if ids.len() != range.len() {
+            return Err(mismatch());
+        }
+        return Ok((total, ids));
+    };
+    let mut ids: Vec<_> = selected.collect();
+    job.check_cancelled()?;
+    if ids.len() != total {
+        return Err(mismatch());
+    }
+    ids.shrink_to_fit();
+    let requested = ids[range].to_vec();
+    result_cache::cache_store(key, result_cache::CachedResult::new(ids, 0, None));
+    Ok((total, requested))
+}
+
+pub(super) fn fill_page_rows(
+    df: &DataFrame,
+    rows: &mut [ProjectRow],
+    columns: &[ColumnMeta],
+    meta: &ProjectMeta,
+) -> Result<(), AppError> {
+    if df.height() != rows.len() {
         return Err(AppError::Message(
             "Page row count does not match the selected row ids.".into(),
         ));
     }
-    let cell_columns = CellColumns::for_project(df, columns, meta)?;
-    let origins = store.row_origins(&meta.id);
-    let mut rows = Vec::with_capacity(row_ids.len());
-    for (position, &row_idx) in row_ids.iter().enumerate() {
-        rows.push(materialize_row(
-            &cell_columns,
-            position,
-            row_idx,
-            flags.get(&row_idx),
-            origins.as_deref(),
-        )?);
+    let bindings = CellColumns::for_project(df, columns, meta)?;
+    for (position, row) in rows.iter_mut().enumerate() {
+        row.cells = bindings.build_row(position)?;
     }
-    Ok(rows)
-}
-
-pub(crate) fn materialize_row(
-    columns: &CellColumns,
-    position: usize,
-    row_idx: usize,
-    entry: Option<&FlagEntry>,
-    origins: Option<&RowOrigins>,
-) -> Result<ProjectRow, AppError> {
-    Ok(ProjectRow {
-        row_index: row_idx,
-        origin: origins.map(|input| input.get(row_idx)).transpose()?,
-        cells: columns.build_row(position)?,
-        flag: entry
-            .map(|entry| normalize_flag_value(&entry.flag))
-            .unwrap_or_default(),
-        memo: entry
-            .and_then(|entry| entry.memo.clone())
-            .filter(|memo| !memo.is_empty()),
-        tags: entry.map(|entry| entry.tags.clone()).unwrap_or_default(),
-        bookmarked: entry.is_some_and(|entry| entry.bookmarked),
-    })
+    Ok(())
 }
