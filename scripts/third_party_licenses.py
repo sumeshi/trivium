@@ -7,12 +7,14 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import tomllib
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / 'THIRD_PARTY_LICENSES.txt'
 SYSTEM_MARKER = '\n=== Linux distribution components ===\n'
 RUST_TARGETS = ('x86_64-unknown-linux-gnu', 'x86_64-pc-windows-msvc', 'aarch64-apple-darwin', 'x86_64-apple-darwin')
+PACKAGE_OVERRIDE_KEY = re.compile(r'^(?:@[^/@\s]+/)?[^/@\s]+@[^/@\s]+$')
 
 
 class LicenseHTML(HTMLParser):
@@ -59,6 +61,27 @@ def cargo_packages():
         packages.update({package['id']: package for package in metadata['packages']
                          if package['id'] in seen and package['source']})
     return sorted(packages.values(), key=lambda package: (package['name'], package['version']))
+
+
+def locked_package_versions(cargo_lock=None, package_lock=None):
+    cargo_lock = Path(cargo_lock) if cargo_lock else ROOT / 'Cargo.lock'
+    package_lock = Path(package_lock) if package_lock else ROOT / 'package-lock.json'
+    cargo = tomllib.loads(cargo_lock.read_text(encoding='utf-8'))
+    packages = {f"{package['name']}@{package['version']}" for package in cargo.get('package', [])}
+    lock = json.loads(package_lock.read_text(encoding='utf-8'))
+    for path, record in lock.get('packages', {}).items():
+        if not path or 'version' not in record:
+            continue
+        name = path.rsplit('node_modules/', 1)[-1] if 'node_modules/' in path else record.get('name', path)
+        packages.add(f"{name}@{record['version']}")
+    return packages
+
+
+def stale_overrides(overrides, locked=None):
+    if locked is None:
+        locked = locked_package_versions()
+    return sorted(name for name in overrides
+                  if PACKAGE_OVERRIDE_KEY.fullmatch(name) and name not in locked)
 
 
 def generate():
@@ -152,6 +175,9 @@ def main():
     if args.check:
         if not OUTPUT.is_file() or dependency_header() not in OUTPUT.read_text(encoding='utf-8'):
             parser.error('Dependency notices are missing or stale; run npm ci, cargo fetch, and python scripts/third_party_licenses.py')
+        overrides = json.loads((ROOT / 'scripts/license_overrides.json').read_text(encoding='utf-8'))
+        if stale := stale_overrides(overrides):
+            parser.error('Stale license overrides for packages absent from the lockfiles: ' + ', '.join(stale))
     elif args.include_system:
         include_system()
     else:
