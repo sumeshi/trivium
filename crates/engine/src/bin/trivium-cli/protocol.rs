@@ -38,6 +38,16 @@ impl Failure {
     }
 }
 
+pub(super) mod codes {
+    pub const INVALID_JSON: &str = "invalid_json";
+    pub const INVALID_REQUEST: &str = "invalid_request";
+    pub const UNSUPPORTED_VERSION: &str = "unsupported_version";
+    pub const UNKNOWN_METHOD: &str = "unknown_method";
+    pub const INVALID_PARAMS: &str = "invalid_params";
+    pub const REQUEST_TOO_LARGE: &str = "request_too_large";
+    pub const ENCODING_FAILED: &str = "encoding_failed";
+}
+
 #[derive(Serialize)]
 #[serde(untagged)]
 pub(super) enum Response {
@@ -64,31 +74,37 @@ pub(super) fn respond(store: &ProjectsStore, line: &[u8]) -> Response {
         Ok(request) if line.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'{') => {
             request
         }
-        Ok(_) => return error(None, "invalid_request", "Request must be a JSON object."),
+        Ok(_) => {
+            return error(
+                None,
+                codes::INVALID_REQUEST,
+                "Request must be a JSON object.",
+            )
+        }
         Err(failure) => {
             // Recover the identifier only for well-formed JSON, without
             // using the untyped value to dispatch a request.
             return match serde_json::from_slice::<Value>(line) {
                 Ok(value) => error(
                     value.get("id").cloned(),
-                    "invalid_request",
+                    codes::INVALID_REQUEST,
                     &failure.to_string(),
                 ),
-                Err(syntax) => error(None, "invalid_json", &syntax.to_string()),
+                Err(syntax) => error(None, codes::INVALID_JSON, &syntax.to_string()),
             };
         }
     };
     if request.version != 1 {
         return error(
             request.id,
-            "unsupported_version",
+            codes::UNSUPPORTED_VERSION,
             "Only protocol version 1 is supported.",
         );
     }
     if !request.params.get().trim_start().starts_with('{') {
         return error(
             request.id,
-            "invalid_params",
+            codes::INVALID_PARAMS,
             "params must be a JSON object.",
         );
     }
@@ -99,7 +115,7 @@ pub(super) fn respond(store: &ProjectsStore, line: &[u8]) -> Response {
     {
         return error(
             None,
-            "invalid_request",
+            codes::INVALID_REQUEST,
             "id must be a string, number, or null.",
         );
     }
@@ -107,7 +123,7 @@ pub(super) fn respond(store: &ProjectsStore, line: &[u8]) -> Response {
     // duplicate keys at any depth are rejected before an operation can run.
     let params = match parse_json_value(request.params.get().as_bytes()) {
         Ok(params) => params,
-        Err(failure) => return error(request.id, "invalid_params", &failure.to_string()),
+        Err(failure) => return error(request.id, codes::INVALID_PARAMS, &failure.to_string()),
     };
     match dispatch::dispatch(store, &request.method, params) {
         Ok(output) => Response::Success {

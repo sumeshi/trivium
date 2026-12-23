@@ -82,7 +82,7 @@ pub(super) fn get_cell_with_meta(
     let mut cells = read_cell_row(store, meta, row_index, &[column], job)?;
     cells
         .remove(&column.id)
-        .ok_or_else(|| AppError::Message("Column not found.".into()))
+        .ok_or_else(|| AppError::NotFound("Column not found.".into()))
 }
 
 pub fn get_row_cells(
@@ -105,7 +105,7 @@ pub fn get_row_cells_with_job(
         .as_ref()
         .map(|ids| meta.column_set(ids))
         .transpose()
-        .map_err(|_| AppError::Message("Choose valid data columns for the row.".into()))?;
+        .map_err(|_| AppError::NotFound("Choose valid data columns for the row.".into()))?;
     let columns: Vec<_> = meta
         .columns
         .iter()
@@ -117,7 +117,7 @@ pub fn get_row_cells_with_job(
         })
         .collect();
     if requested.is_some() && columns.is_empty() {
-        return Err(AppError::Message(
+        return Err(AppError::NotFound(
             "Choose valid data columns for the row.".into(),
         ));
     }
@@ -216,7 +216,7 @@ pub fn get_comparison_rows(
     job.check_cancelled()?;
     let check_count = |count| {
         if !(1..=MAX_COMPARE_ROWS).contains(&count) {
-            return Err(AppError::Message(format!(
+            return Err(AppError::InvalidInput(format!(
                 "Choose 1 to {MAX_COMPARE_ROWS} rows to compare."
             )));
         }
@@ -252,7 +252,7 @@ pub fn get_comparison_rows(
             check_count(source.ids.len())?;
             (source.meta, source.ids)
         }
-        _ => return Err(AppError::Message("Unknown comparison scope.".into())),
+        _ => return Err(AppError::InvalidInput("Unknown comparison scope.".into())),
     };
     let mut ids = order.to_vec();
     ids.sort_unstable();
@@ -260,7 +260,7 @@ pub fn get_comparison_rows(
         return Err(result_changed());
     }
     if ids.last().is_some_and(|&id| id >= meta.total_records) {
-        return Err(AppError::Message("Row not found.".into()));
+        return Err(AppError::NotFound("Row not found.".into()));
     }
     let ignored = meta.column_set(&payload.ignored_columns)?;
     let fields: Vec<_> = meta
@@ -278,7 +278,7 @@ pub fn get_comparison_rows(
             .collect());
     }
     let too_large = || {
-        AppError::Message(
+        AppError::InvalidInput(
             "Selection too large to compare. Ignore large fields or select fewer rows.".into(),
         )
     };
@@ -324,13 +324,13 @@ fn read_cell_row(
 ) -> Result<GetRowCellsResponse, AppError> {
     let parquet_path = store.project_dir(&meta.id).join("data.parquet");
     if row_index >= meta.total_records {
-        return Err(AppError::Message("Row not found.".into()));
+        return Err(AppError::NotFound("Row not found.".into()));
     }
     let projection = CellColumns::projection(meta, columns.iter().copied());
     let row = read_page_rows_dataframe_with_job(&parquet_path, &projection, &[row_index], job)
         .map_err(AppError::from)?;
     if row.height() != 1 {
-        return Err(AppError::Message("Row not found.".into()));
+        return Err(AppError::NotFound("Row not found.".into()));
     }
     let cells =
         CellColumns::for_project(&row, columns.iter().copied(), meta)?.row_cells(0, None)?;

@@ -73,11 +73,13 @@ pub fn diff_projects_with_job(
         .filter(|name| !name.is_empty() && seen.insert(name.to_lowercase()))
         .collect();
     if requested.is_empty() {
-        return Err(AppError::Message("Key columns must not be empty.".into()));
+        return Err(AppError::InvalidInput(
+            "Key columns must not be empty.".into(),
+        ));
     }
     let max_csv_keys = MAX_CSV_COLUMNS - DIFF_CSV_RESULT_COLUMNS.len();
     if payload.destination.is_some() && requested.len() > max_csv_keys {
-        return Err(AppError::Message(format!(
+        return Err(AppError::InvalidInput(format!(
             "Diff CSV supports at most {max_csv_keys} key columns plus its three result columns. Choose fewer keys or omit the CSV destination."
         )));
     }
@@ -155,7 +157,7 @@ struct KeyAccum {
 }
 
 fn budget_error() -> AppError {
-    AppError::Message(format!("Diff exceeds the {} MiB aggregation budget. Choose fewer key columns or compare smaller projects.", AGGREGATION_LIMITS.bytes >> 20))
+    AppError::InvalidInput(format!("Diff exceeds the {} MiB aggregation budget. Choose fewer key columns or compare smaller projects.", AGGREGATION_LIMITS.bytes >> 20))
 }
 
 impl KeyAccum {
@@ -179,7 +181,7 @@ impl KeyAccum {
             return Ok(());
         }
         if self.keys.len() >= AGGREGATION_LIMITS.distinct {
-            return Err(AppError::Message(format!(
+            return Err(AppError::InvalidInput(format!(
                 "Diff exceeds {} distinct keys. Choose fewer key columns or compare smaller projects.", AGGREGATION_LIMITS.distinct
             )));
         }

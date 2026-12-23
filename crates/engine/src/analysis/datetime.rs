@@ -31,7 +31,7 @@ pub(crate) struct DateTimeFormat(Regex);
 
 impl DateTimeFormat {
     pub(crate) fn compile(pattern: &str) -> Result<Self, AppError> {
-        let invalid = || AppError::Message("Enter a valid date/time format.".into());
+        let invalid = || AppError::InvalidInput("Enter a valid date/time format.".into());
         if pattern.is_empty() || pattern.len() > MAX_TIMESTAMP_BYTES || pattern.trim() != pattern {
             return Err(invalid());
         }
@@ -67,14 +67,14 @@ impl DateTimeFormat {
                 ('S', 1..=9) => ("fraction", true),
                 ('Z', 1) => ("zone", false),
                 _ => {
-                    return Err(AppError::Message(format!(
+                    return Err(AppError::InvalidInput(format!(
                         "Unknown format token: {}.",
                         &rest[..width]
                     )))
                 }
             };
             if !fields.insert(field) {
-                return Err(AppError::Message(format!(
+                return Err(AppError::InvalidInput(format!(
                     "The format repeats the {field} field."
                 )));
             }
@@ -86,7 +86,7 @@ impl DateTimeFormat {
             rest = &rest[width..];
         }
         if quoted {
-            return Err(AppError::Message(
+            return Err(AppError::InvalidInput(
                 "Close the quoted literal with a single quote.".into(),
             ));
         }
@@ -94,7 +94,7 @@ impl DateTimeFormat {
             .iter()
             .all(|field| fields.contains(field))
         {
-            return Err(AppError::Message(
+            return Err(AppError::InvalidInput(
                 "Include yyyy, MM, and dd in the format.".into(),
             ));
         }
@@ -102,7 +102,7 @@ impl DateTimeFormat {
             || (fields.contains("second") && !fields.contains("hour"))
             || (fields.contains("fraction") && !fields.contains("second"))
         {
-            return Err(AppError::Message(
+            return Err(AppError::InvalidInput(
                 "Include HH and mm together, and include ss before using fractional seconds."
                     .into(),
             ));

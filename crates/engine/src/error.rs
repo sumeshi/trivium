@@ -9,10 +9,52 @@ pub enum BulkUndoRejection {
     AnnotationChanged,
 }
 
+/// Stable machine-readable error categories for engine operations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorCode {
+    InvalidInput,
+    NotFound,
+    StaleResult,
+    StalePreview,
+    Conflict,
+    MemoConflict,
+    OverwriteRequired,
+    JobLimit,
+    Cancelled,
+    OperationFailed,
+}
+
+impl ErrorCode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::InvalidInput => "invalid_input",
+            Self::NotFound => "not_found",
+            Self::StaleResult => "stale_result",
+            Self::StalePreview => "stale_preview",
+            Self::Conflict => "conflict",
+            Self::MemoConflict => "memo_conflict",
+            Self::OverwriteRequired => "overwrite_required",
+            Self::JobLimit => "job_limit",
+            Self::Cancelled => "cancelled",
+            Self::OperationFailed => "operation_failed",
+        }
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum AppError {
     #[error("{0}")]
     Message(String),
+    #[error("{0}")]
+    InvalidInput(String),
+    #[error("{0}")]
+    NotFound(String),
+    #[error("{0}")]
+    StaleResult(&'static str),
+    #[error("{0}")]
+    StalePreview(&'static str),
+    #[error("{0}")]
+    Conflict(String),
     #[error("{0}")]
     InvalidImportSource(String),
     #[error("{0}")]
@@ -21,10 +63,45 @@ pub enum AppError {
     CatalogRejected(String),
     #[error("The saved note changed. Review it before saving again.")]
     MemoConflict,
+    #[error("{0}")]
+    OverwriteRequired(String),
+    #[error("{0}")]
+    JobLimit(String),
+    #[error("{}", messages::CANCELLED)]
+    Cancelled,
     #[error(transparent)]
     BulkUndoRejected(#[from] BulkUndoRejection),
     #[error(transparent)]
-    Other(#[from] Error),
+    Other(Error),
+}
+
+impl AppError {
+    pub fn code(&self) -> ErrorCode {
+        match self {
+            Self::InvalidInput(_)
+            | Self::InvalidImportSource(_)
+            | Self::InvalidIocRules(_)
+            | Self::CatalogRejected(_) => ErrorCode::InvalidInput,
+            Self::NotFound(_) => ErrorCode::NotFound,
+            Self::StaleResult(_) => ErrorCode::StaleResult,
+            Self::StalePreview(_) => ErrorCode::StalePreview,
+            Self::Conflict(_) | Self::BulkUndoRejected(_) => ErrorCode::Conflict,
+            Self::MemoConflict => ErrorCode::MemoConflict,
+            Self::OverwriteRequired(_) => ErrorCode::OverwriteRequired,
+            Self::JobLimit(_) => ErrorCode::JobLimit,
+            Self::Cancelled => ErrorCode::Cancelled,
+            Self::Message(_) | Self::Other(_) => ErrorCode::OperationFailed,
+        }
+    }
+}
+
+impl From<Error> for AppError {
+    fn from(error: Error) -> Self {
+        match error.downcast::<AppError>() {
+            Ok(error) => error,
+            Err(error) => Self::Other(error),
+        }
+    }
 }
 
 impl From<AppError> for String {
@@ -45,4 +122,61 @@ pub mod messages {
     pub const OPERATION_QUEUE_FULL: &str =
         "The operation queue is full. Wait for an operation to finish.";
     pub const STORAGE_QUEUE_FULL: &str = "The storage queue is full. Wait for a save to finish.";
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stable_codes_cover_each_error_category() {
+        let cases = [
+            (AppError::InvalidInput("bad".into()), "invalid_input"),
+            (AppError::NotFound("missing".into()), "not_found"),
+            (
+                AppError::StaleResult(messages::CURRENT_RESULTS_CHANGED),
+                "stale_result",
+            ),
+            (
+                AppError::StalePreview(messages::PREVIEW_TARGET_CHANGED),
+                "stale_preview",
+            ),
+            (AppError::Conflict("changed".into()), "conflict"),
+            (AppError::MemoConflict, "memo_conflict"),
+            (
+                AppError::OverwriteRequired("exists".into()),
+                "overwrite_required",
+            ),
+            (
+                AppError::JobLimit(messages::OPERATION_QUEUE_FULL.into()),
+                "job_limit",
+            ),
+            (AppError::Cancelled, "cancelled"),
+            (AppError::Message("failed".into()), "operation_failed"),
+        ];
+        for (error, expected) in cases {
+            assert_eq!(error.code().as_str(), expected, "{error}");
+        }
+        assert_eq!(
+            AppError::InvalidImportSource("bad import".into())
+                .code()
+                .as_str(),
+            "invalid_input"
+        );
+        assert_eq!(
+            AppError::BulkUndoRejected(BulkUndoRejection::AnnotationChanged)
+                .code()
+                .as_str(),
+            "conflict"
+        );
+    }
+
+    #[test]
+    fn anyhow_wrapping_a_typed_error_keeps_its_category() {
+        let wrapped: anyhow::Error =
+            AppError::StalePreview(messages::PREVIEW_ANNOTATIONS_CHANGED).into();
+        let error = AppError::from(wrapped);
+        assert_eq!(error.code(), ErrorCode::StalePreview);
+        assert_eq!(error.to_string(), messages::PREVIEW_ANNOTATIONS_CHANGED);
+    }
 }

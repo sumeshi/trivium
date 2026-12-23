@@ -46,13 +46,13 @@ pub(crate) fn data_headers<'a>(
     ids.iter()
         .map(|id| {
             let entry = by_id.get_mut(&id.to_ascii_lowercase()).ok_or_else(|| {
-                AppError::Message(format!(
+                AppError::NotFound(format!(
                     "Unknown export column '{id}'. Choose columns from the current project."
                 ))
             })?;
             entry
                 .take()
-                .ok_or_else(|| AppError::Message(format!("Duplicate export column '{id}'.")))
+                .ok_or_else(|| AppError::InvalidInput(format!("Duplicate export column '{id}'.")))
         })
         .collect()
 }

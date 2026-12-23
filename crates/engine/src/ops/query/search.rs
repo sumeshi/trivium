@@ -308,7 +308,7 @@ impl PreparedQuery {
             .map(|name| {
                 df.column(name.as_str())
                     .map(|column| (name.as_str(), column.as_materialized_series()))
-                    .map_err(|_| AppError::Message(format!("Unknown column: {}", name)))
+                    .map_err(|_| AppError::NotFound(format!("Unknown column: {}", name)))
             })
             .collect()
     }
@@ -349,7 +349,7 @@ fn resolve_columns(column_names: &[String], requested: &[String]) -> Result<Vec<
 fn resolve_column<'a>(column_names: &'a [String], column: &str) -> Result<&'a str, AppError> {
     crate::import::columns::column_by_id(column_names, column, String::as_str)
         .map(String::as_str)
-        .ok_or_else(|| AppError::Message(format!("Unknown column: {}", column)))
+        .ok_or_else(|| AppError::NotFound(format!("Unknown column: {}", column)))
 }
 
 #[cfg(test)]

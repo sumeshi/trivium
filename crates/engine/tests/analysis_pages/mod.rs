@@ -118,7 +118,7 @@ fn row_methods_share_defaults_and_check_the_actual_page_after_projection() {
         assert_eq!(ids(&first).len(), 250);
         params["limit"] = json!(10_002);
         let response = cli.request(method, params.clone());
-        assert_eq!(response["error"]["code"], "operation_failed");
+        assert_eq!(response["error"]["code"], "invalid_input");
         assert!(response["error"]["message"]
             .as_str()
             .unwrap()

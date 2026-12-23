@@ -1,4 +1,4 @@
-use anyhow::{bail, Context as _, Result};
+use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -91,7 +91,7 @@ pub fn load_view_state(
     let meta = store
         .try_find(&request.project_id)
         .map_err(AppError::from)?
-        .ok_or_else(|| AppError::Message("Project not found.".into()))?;
+        .ok_or_else(|| AppError::NotFound("Project not found.".into()))?;
     let path = store.project_dir(&request.project_id);
     let Some(data) =
         crate::storage::load_setting_bytes(&path, VIEW_STATE_KEY).map_err(AppError::from)?
@@ -157,12 +157,12 @@ fn normalize_map<T>(
         for (mut id, value) in std::mem::take(values) {
             id.make_ascii_lowercase();
             if values.insert(id, value).is_some() {
-                return Err(AppError::Message("Duplicate view column.".into()));
+                return Err(AppError::InvalidInput("Duplicate view column.".into()));
             }
         }
     }
     if let Some(id) = values.keys().find(|id| !known.contains(id.as_str())) {
-        return Err(AppError::Message(format!("Unknown view column: {id:?}.")));
+        return Err(AppError::NotFound(format!("Unknown view column: {id:?}.")));
     }
     Ok(())
 }
@@ -313,10 +313,12 @@ fn normalize_group_panel(panel: &mut SavedGroupPanel, known: &HashSet<&str>) -> 
 fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), AppError> {
     state.search = crate::search::trim_search_text(&state.search).to_owned();
     if state.version != VIEW_STATE_VERSION {
-        return Err(AppError::Message("Unsupported view state version.".into()));
+        return Err(AppError::InvalidInput(
+            "Unsupported view state version.".into(),
+        ));
     }
     if state.logical_row as u64 > MAX_SAFE_INTEGER {
-        return Err(AppError::Message(
+        return Err(AppError::InvalidInput(
             "View row is outside the supported range.".into(),
         ));
     }
@@ -326,7 +328,7 @@ fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), Ap
         .chain(state.note_column_width.iter())
         .any(|width| !width.is_finite() || *width <= 0.0)
     {
-        return Err(AppError::Message(
+        return Err(AppError::InvalidInput(
             "View column widths must be positive.".into(),
         ));
     }
@@ -335,7 +337,7 @@ fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), Ap
         .as_ref()
         .is_some_and(|formats| formats.values().any(|value| !valid_display_format(value)))
     {
-        return Err(AppError::Message(
+        return Err(AppError::InvalidInput(
             "Invalid column format. Use iso or a UTC offset from -12:00 to +14:00.".into(),
         ));
     }
@@ -350,7 +352,7 @@ fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), Ap
     {
         key.make_ascii_lowercase();
         if !known.contains(key.as_str()) {
-            return Err(AppError::Message(format!("Unknown view column: {key:?}.")));
+            return Err(AppError::NotFound(format!("Unknown view column: {key:?}.")));
         }
     }
     normalize_map(&mut state.column_widths, &known)?;
@@ -362,7 +364,7 @@ fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), Ap
         .as_mut()
         .is_some_and(|panel| !normalize_group_panel(panel, &known))
     {
-        return Err(AppError::Message(
+        return Err(AppError::InvalidInput(
             "Invalid grouping settings or unknown grouping column.".into(),
         ));
     }
@@ -371,7 +373,7 @@ fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), Ap
             || root["id"] != "root"
             || !valid_editor_node(root, &mut HashSet::new(), &known)
     }) {
-        return Err(AppError::Message(
+        return Err(AppError::InvalidInput(
             "View condition must be a GUI editor group or null.".into(),
         ));
     }
@@ -394,7 +396,7 @@ pub fn save_view_state(
     let meta = store
         .try_find(&payload.project_id)
         .map_err(AppError::from)?
-        .ok_or_else(|| AppError::Message("Project not found.".into()))?;
+        .ok_or_else(|| AppError::NotFound("Project not found.".into()))?;
     validate_view(&mut payload.state, &meta.columns)?;
     // Revisions compare stored bytes. The editor tree is the only untyped map.
     if let Some(condition) = &mut payload.state.condition {
@@ -418,10 +420,18 @@ pub fn save_view_state(
             if let Some(existing) = existing {
                 match decode_view(existing, &meta.columns) {
                     Ok(_) => {}
-                    Err(ViewError::Unsupported(version)) => bail!(
-                        "Existing view state uses an unsupported version ({version}); not overwriting."
-                    ),
-                    Err(ViewError::Unreadable) => bail!("Existing view state is unreadable; not overwriting."),
+                    Err(ViewError::Unsupported(version)) => {
+                        return Err(AppError::Conflict(format!(
+                            "Existing view state uses an unsupported version ({version}); not overwriting."
+                        ))
+                        .into());
+                    }
+                    Err(ViewError::Unreadable) => {
+                        return Err(AppError::Conflict(
+                            "Existing view state is unreadable; not overwriting.".into(),
+                        )
+                        .into());
+                    }
                 }
             }
             Ok(true)

@@ -53,7 +53,7 @@ pub fn duplicate_rows_page(
     } = request;
     job.check_cancelled()?;
     if payload.columns.is_empty() {
-        return Err(AppError::Message("Column not found.".into()));
+        return Err(AppError::InvalidInput("Column not found.".into()));
     }
     let (meta, _) = store.project_data(&payload.project_id)?;
     let parquet_path = store.project_dir(&meta.id).join("data.parquet");

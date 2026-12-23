@@ -124,17 +124,17 @@ pub(crate) struct PreparedTagFilter {
 impl TagFilter {
     /// Validate and prepare the persisted predicate before applying an edit.
     pub(crate) fn prepare(self) -> Result<PreparedTagFilter, AppError> {
-        crate::search::validate_search_query(&self.search).map_err(AppError::Message)?;
+        crate::search::validate_search_query(&self.search).map_err(AppError::InvalidInput)?;
         let search = if self.search.contains('@') {
             let node = crate::condition::parse_resolved_search_node(&self.search)
-                .map_err(AppError::Message)?
+                .map_err(AppError::InvalidInput)?
                 .ok_or_else(|| {
-                    AppError::Message(
+                    AppError::InvalidInput(
                         "Invalid search query: enter at least one search term.".into(),
                     )
                 })?;
             let node = PreparedNode::prepare_search(&node)
-                .map_err(|error| AppError::Message(error.to_string()))?;
+                .map_err(|error| AppError::InvalidInput(error.to_string()))?;
             Some(TagPredicate::project(&node))
         } else {
             None
