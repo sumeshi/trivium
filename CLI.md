@@ -143,8 +143,8 @@ Supply at least one column ID. The format may also specify `valueGroup`, `valida
 - `rare` includes values that occur at most `rareMax` times in the current result (default `1`).
 - Histogram `range` takes string bounds, e.g. `{"min":"0","max":"100"}`. In time analysis, gap counts are seconds. Session and burst counts are events.
 - For `surround`, the anchor must have a valid timestamp. Rows with missing or invalid timestamps are skipped. `neighbors` counts events on each side and `window` counts seconds on each side. Both include the anchor.
-- Exact groups, `dupes` and `diff` preserve types and whitespace. Missing fields and nulls share a bucket. For groups or stats with `valueKind`, combine `eq` on the original text (`label` or `value`) with `kind` on `valueKind`.
-- For `dupes`, choose `duplicates` or `unique`. For `diff`, verify the same IDs identify the intended columns in both cases. A `changed` key has different occurrence counts. `key_kinds` lists non-string fields. The diff CSV uses JSON literals for keys when comparing JSON or when a key contains a missing field.
+- Exact groups, `dupes` and `diff` preserve types and whitespace. Only groups combine missing fields and nulls. For groups or stats with `valueKind`, combine `eq` on the original text (`label` or `value`) with `kind` on `valueKind`.
+- For `dupes`, choose `duplicates` or `unique`. For `diff`, verify the same IDs identify the intended columns in both cases. A `changed` key has different occurrence counts. `key_kinds` lists non-string fields. For typed keys, the diff CSV uses JSON literals and leaves missing fields blank.
 
 ### Export and edits
 

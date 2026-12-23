@@ -93,7 +93,7 @@ Right-click a tab and choose **Unified timeline** to combine logs in chronologic
 
 Trivium automatically saves imported logs, filters, and annotations in local projects. Select multiple projects in **Recent** to open or delete them together. Closing a temporary tab discards its results and annotations.
 
-Export all rows, filtered results, or a selection to CSV, with or without annotations. Trivium protects the original log files in your workspace from being overwritten. Exported CSVs retain sensitive source values.
+Export all rows, filtered results, or a selection to CSV, with or without annotations. Trivium blocks overwrites of source files recorded in your workspace. Exported CSVs retain sensitive source values.
 
 ## Appearance
 

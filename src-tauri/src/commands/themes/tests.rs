@@ -105,8 +105,7 @@ fn theme_size_limit_counts_utf8_bytes_at_the_exact_boundary() {
     assert!(text.chars().count() < MAX_THEME_BYTES);
     save_profile(&directory.0, "boundary-theme", &text, None).unwrap();
     let stored = fs::read(directory.0.join("boundary-theme.json")).unwrap();
-    let mut oversized = text;
-    oversized.push(' ');
+    let oversized = format!("{text} ");
     let error = save_profile(&directory.0, "boundary-theme", &oversized, Some(&text)).unwrap_err();
     assert!(error.to_string().contains("64 KiB"), "{error}");
     assert_eq!(
