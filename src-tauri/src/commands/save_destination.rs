@@ -6,7 +6,10 @@ use parking_lot::Mutex;
 use serde::Deserialize;
 use tauri::{State, Window};
 use tauri_plugin_dialog::DialogExt;
-use trivium_engine::export::SelectedOutput;
+use trivium_engine::{
+    export::SelectedOutput,
+    limits::{MAX_FORMAT_BYTES, MAX_THEME_BYTES},
+};
 use uuid::Uuid;
 
 use crate::state::AppState;
@@ -165,6 +168,18 @@ pub async fn choose_save_destination(
     Ok(Some(destination))
 }
 
+fn validate_definition_export(kind: SaveKind, contents: &str) -> Result<(), String> {
+    let limit = match kind {
+        SaveKind::Theme => MAX_THEME_BYTES,
+        SaveKind::Pattern => MAX_FORMAT_BYTES,
+        _ => return Err("Choose a theme or pattern to export.".into()),
+    };
+    if contents.len() > limit {
+        return Err("The definition exceeds the import size limit.".into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn export_definition_file(
     state: State<'_, AppState>,
@@ -172,15 +187,8 @@ pub async fn export_definition_file(
     destination: String,
     contents: String,
 ) -> Result<(), String> {
-    let limit = match kind {
-        SaveKind::Theme => 65_536,
-        SaveKind::Pattern => 1_048_576,
-        _ => return Err("Choose a theme or pattern to export.".into()),
-    };
     let selection = state.save_destinations.take(kind, None, &destination)?;
-    if contents.len() > limit {
-        return Err("The definition exceeds the import size limit.".into());
-    }
+    validate_definition_export(kind, &contents)?;
     let store = state.projects.clone().with_selected_output(selection);
     super::storage_worker::run_storage(Uuid::nil(), move || {
         trivium_engine::export::write_export_file(
@@ -230,6 +238,20 @@ mod tests {
             assert_eq!(default_name(name, "csv"), "trivium-export.csv");
         }
         assert_eq!(default_name("データ.csv", "csv"), "データ.csv");
+    }
+
+    #[test]
+    fn definition_exports_use_the_engine_size_limits() {
+        for (kind, limit) in [
+            (SaveKind::Theme, MAX_THEME_BYTES),
+            (SaveKind::Pattern, MAX_FORMAT_BYTES),
+        ] {
+            let exact = " ".repeat(limit);
+            assert!(validate_definition_export(kind, &exact).is_ok());
+            let error = validate_definition_export(kind, &format!("{exact} ")).unwrap_err();
+            assert!(error.contains("import size limit"), "{error}");
+        }
+        assert!(validate_definition_export(SaveKind::Project, "").is_err());
     }
 
     #[test]

@@ -3,7 +3,7 @@ use std::{env, fs, path::PathBuf};
 use trivium_engine::{
     analysis, annotation, condition, formats,
     import::{diagnostics, options},
-    jobs, models, ops,
+    jobs, limits, models, ops,
 };
 use ts_rs::TS;
 
@@ -128,6 +128,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     out.push_str(&format!(
         "\nexport const MAX_GROUP_LEVELS = {};\n",
         analysis::group::MAX_GROUP_LEVELS
+    ));
+    out.push_str(&format!(
+        "\nexport const MAX_FORMAT_BYTES = {};\n",
+        limits::MAX_FORMAT_BYTES
+    ));
+    out.push_str(&format!(
+        "\nexport const MAX_THEME_BYTES = {};\n",
+        limits::MAX_THEME_BYTES
+    ));
+    out.push_str(&format!(
+        "\nexport const MAX_USER_THEMES = {};\n",
+        limits::MAX_USER_THEMES
     ));
     // Use the same omitted-field defaults as native and CLI requests.
     let input = serde_json::json!({"projectId": uuid::Uuid::nil(), "column": ""});

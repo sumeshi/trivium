@@ -51,6 +51,7 @@ fn invalid_ids_documents_and_oversized_json_never_change_existing_profiles() {
     let directory = Directory::new();
     let original = profile("saved");
     save_profile(&directory.0, "saved", &original, None).unwrap();
+    let overlong = "a".repeat(65);
     for id in [
         "",
         "../saved",
@@ -61,14 +62,19 @@ fn invalid_ids_documents_and_oversized_json_never_change_existing_profiles() {
         "con",
         "com1",
         "lpt9",
+        "__proto__",
         "constructor",
         "prototype",
+        overlong.as_str(),
     ] {
         assert!(
             save_profile(&directory.0, id, &profile(id), None).is_err(),
             "{id}"
         );
     }
+    let boundary = "a".repeat(64);
+    save_profile(&directory.0, &boundary, &profile(&boundary), None).unwrap();
+    fs::remove_file(directory.0.join(format!("{boundary}.json"))).unwrap();
     for text in [
         "null".to_owned(),
         "{}".to_owned(),
@@ -83,6 +89,30 @@ fn invalid_ids_documents_and_oversized_json_never_change_existing_profiles() {
         );
     }
     assert_eq!(profiles(&directory.0), 1);
+}
+
+#[test]
+fn theme_size_limit_counts_utf8_bytes_at_the_exact_boundary() {
+    let directory = Directory::new();
+    let base = profile("boundary-theme").replace(
+        "\"name\":\"紫\"",
+        &format!("\"name\":\"{}\"", "紫".repeat(20)),
+    );
+    let padding = MAX_THEME_BYTES - base.len();
+    let mut text = base;
+    text.push_str(&" ".repeat(padding));
+    assert_eq!(text.len(), MAX_THEME_BYTES);
+    assert!(text.chars().count() < MAX_THEME_BYTES);
+    save_profile(&directory.0, "boundary-theme", &text, None).unwrap();
+    let stored = fs::read(directory.0.join("boundary-theme.json")).unwrap();
+    let mut oversized = text;
+    oversized.push(' ');
+    let error = save_profile(&directory.0, "boundary-theme", &oversized, Some(&text)).unwrap_err();
+    assert!(error.to_string().contains("64 KiB"), "{error}");
+    assert_eq!(
+        fs::read(directory.0.join("boundary-theme.json")).unwrap(),
+        stored
+    );
 }
 
 #[test]

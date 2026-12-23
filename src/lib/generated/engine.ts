@@ -418,6 +418,12 @@ export const MAX_COMPARE_ROWS = 100;
 
 export const MAX_GROUP_LEVELS = 8;
 
+export const MAX_FORMAT_BYTES = 262144;
+
+export const MAX_THEME_BYTES = 65536;
+
+export const MAX_USER_THEMES = 128;
+
 export const analysisDefaults = {
   "time": {
     "gapSeconds": 60,

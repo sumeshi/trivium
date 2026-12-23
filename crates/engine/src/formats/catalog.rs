@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     error::AppError,
+    limits::MAX_FORMAT_BYTES,
     storage::{lock_catalog, write_file_atomic},
 };
 
@@ -18,7 +19,6 @@ use super::{CompiledFormat, FormatDefinition};
 
 include!(concat!(env!("OUT_DIR"), "/builtin_formats.rs"));
 
-const MAX_FORMAT_BYTES: u64 = 256 * 1024;
 const MAX_CUSTOM_FORMATS: usize = 128;
 
 #[derive(Clone, Debug, Serialize, ts_rs::TS)]
@@ -119,7 +119,9 @@ fn custom_paths(root: &Path) -> Result<Vec<PathBuf>, AppError> {
             ordinary_file(&path)?;
             paths.push(path);
             if paths.len() > MAX_CUSTOM_FORMATS {
-                return Err(error("Too many custom formats (limit: 128)."));
+                return Err(error(format!(
+                    "Too many custom formats (limit: {MAX_CUSTOM_FORMATS})."
+                )));
             }
         }
     }
@@ -145,11 +147,14 @@ fn custom_definition(path: &Path) -> Result<FormatDefinition, AppError> {
     let mut bytes = Vec::new();
     crate::source_file::open_regular(path)
         .map_err(|error| AppError::Other(error.into()))?
-        .take(MAX_FORMAT_BYTES + 1)
+        .take((MAX_FORMAT_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|error| AppError::Other(error.into()))?;
-    if bytes.len() as u64 > MAX_FORMAT_BYTES {
-        return Err(error("Custom format definition exceeds 256 KiB."));
+    if bytes.len() > MAX_FORMAT_BYTES {
+        return Err(error(format!(
+            "Custom format definition exceeds {} KiB.",
+            MAX_FORMAT_BYTES / 1024
+        )));
     }
     let definition: FormatDefinition = serde_json::from_slice(&bytes)
         .map_err(|error| self::error(format!("Invalid custom format JSON: {error}")))?;
@@ -231,10 +236,11 @@ pub fn save_format(
     }
     let bytes =
         serde_json::to_vec_pretty(definition).map_err(|error| AppError::Other(error.into()))?;
-    if bytes.len() as u64 > MAX_FORMAT_BYTES {
-        return Err(AppError::CatalogRejected(
-            "Custom format definition exceeds 256 KiB.".into(),
-        ));
+    if bytes.len() > MAX_FORMAT_BYTES {
+        return Err(AppError::CatalogRejected(format!(
+            "Custom format definition exceeds {} KiB.",
+            MAX_FORMAT_BYTES / 1024
+        )));
     }
     directory(root, true)?;
     let _lock = lock_catalog(root)?;
@@ -245,7 +251,9 @@ pub fn save_format(
             return Err(pattern_changed());
         }
         if current.is_none() && custom_paths(root)?.len() >= MAX_CUSTOM_FORMATS {
-            return Err(self::error("Too many custom formats (limit: 128)."));
+            return Err(self::error(format!(
+                "Too many custom formats (limit: {MAX_CUSTOM_FORMATS})."
+            )));
         }
         write_file_atomic(&path, &bytes)?;
     }

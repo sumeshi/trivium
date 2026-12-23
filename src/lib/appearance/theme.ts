@@ -9,9 +9,9 @@ import type { Theme, UserTheme } from "./themeModel";
 import { acceptSave, acceptSavePreparation, trackAcceptedSave } from "../workspace/saveDrain.ts";
 import { CatalogRejectedError, rethrowCatalogError } from "../errors.ts";
 import { readImportText } from "../utils/boundedText.ts";
+import { MAX_USER_THEMES } from "../generated/engine.ts";
 
 const THEME_KEY = "trivium:theme";
-const MAX_USER_THEMES = 128;
 let themeRevision = 0;
 let explicitSelectionRevision = 0;
 let previewOwner: number | null = null;
