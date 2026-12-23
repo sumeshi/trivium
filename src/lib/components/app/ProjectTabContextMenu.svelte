@@ -11,6 +11,7 @@
   export let canCloseRight = false;
   export let disabled = false;
   export let analysisBusy = false;
+  export let timelineDisabled = false;
 
   const dispatch = createEventDispatcher<{
     close: { restoreFocus: boolean };
@@ -27,7 +28,8 @@
     close(true);
   };
   const choose = (action: 'timeline' | 'close' | 'others' | 'right' | 'all') => {
-    if (disabled || action === 'others' && !canCloseOthers || action === 'right' && !canCloseRight) return;
+    if (disabled || action === 'timeline' && (analysisBusy || timelineDisabled)
+      || action === 'others' && !canCloseOthers || action === 'right' && !canCloseRight) return;
     dispatch('action', action);
   };
   const outside = (event: MouseEvent) => {
@@ -81,7 +83,7 @@
   <button type="button" role="menuitem" disabled={disabled || !canCloseOthers} title="Close other tabs. Saved projects remain in Recent. Temporary views are discarded." on:click={() => choose('others')}>Close others</button>
   <button type="button" role="menuitem" disabled={disabled || !canCloseRight} title="Close tabs to the right. Saved projects remain in Recent. Temporary views are discarded." on:click={() => choose('right')}>Close tabs to the right</button>
   <button type="button" role="menuitem" disabled={disabled} title="Close all tabs. Saved projects remain in Recent. Temporary views are discarded." on:click={() => choose('all')}>Close all</button>
-  <button type="button" role="menuitem" aria-haspopup="dialog" disabled={disabled || analysisBusy} on:click={() => choose('timeline')}>Unified timeline…</button>
+  <button type="button" role="menuitem" aria-haspopup="dialog" disabled={disabled || analysisBusy || timelineDisabled} on:click={() => choose('timeline')}>Unified timeline…</button>
 </div>
 
 <style>

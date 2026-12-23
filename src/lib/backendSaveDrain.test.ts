@@ -465,6 +465,35 @@ test("native deletion waits for queued teardown views and annotations in that ca
   });
 });
 
+test("a cancelled project load does not start after annotation writes drain", async () => {
+  const started = deferred(), gate = deferred();
+  const commands: string[] = [];
+  let loads = 0;
+  await withBackend(async (command) => {
+    commands.push(command);
+    if (command === "update_flag") {
+      started.resolve();
+      await gate.promise;
+      return { entry: { flag: "safe", memo: null, tags: [], bookmarked: false }, revision: 1, flaggedRecords: 1 };
+    }
+    if (command === "cancel_request_jobs") return 1;
+    if (command === "load_project") { loads++; throw new Error("A cancelled load must not start."); }
+    throw new Error(`Unexpected IPC ${command}`);
+  }, async backend => {
+    const projectId = "cancelled-load";
+    const editing = backend.updateFlag({ projectId, rowIndex: 0, flag: "safe" });
+    await started.promise;
+    const loading = backend.loadProject(projectId, "load-request");
+    await turn();
+    await backend.cancelRequest("load-request");
+    gate.resolve();
+    await editing;
+    await assert.rejects(loading, /Cancelled/);
+    assert.equal(loads, 0);
+    assert.deepEqual(commands, ["update_flag", "cancel_request_jobs"]);
+  });
+});
+
 test("ambiguous delete replies are reconciled against the same case before recording a save failure", async () => {
   const projectId = "delete-ack-case";
   for (const outcome of ["removed", "present", "check-failed", "native-rejection"]) {

@@ -1,14 +1,14 @@
 import { get, writable } from "svelte/store";
 import type { Backend, QueryProjectRowsResponse } from "../backend";
 import type { WorkspaceController } from "./controller";
-import type { WorkspaceQuery } from "./query";
+import type { InitialPageExpectation, WorkspaceQuery } from "./query";
 import { clampRow, logicalRowAt, scrollTopForRow } from "../table/virtualScroll.ts";
 import { errorMessage } from "../errors.ts";
 import { emptyFilters } from "../filters/searchScope.ts";
 import { waitForAnnotationWrites } from "../annotations/annotationWrites.ts";
 
 export type RowLocation = { rowIndex: number; bookmark: boolean };
-type ShowContext = (top: number, page: QueryProjectRowsResponse) => Promise<void>;
+type ShowContext = (top: number, page: QueryProjectRowsResponse, expected: InitialPageExpectation) => Promise<void>;
 
 interface NavigationOptions {
   backend: Backend;
@@ -83,6 +83,7 @@ export function createWorkspaceNavigation(
     const rowIndex = number - 1;
     const missingBookmark = () => options.notify(`Row ${number.toLocaleString()} is no longer bookmarked.`);
     const contextQuery = showContext ? { ...query, bookmarkedOnly: false } : query;
+    const contextSignature = showContext ? workspace.querySignature(contextQuery) : "";
     const readsAnnotations = !!showContext || workspace.resultDependsOnAnnotations();
     let liveScope = "";
     const unsubscribe = inputScope.subscribe(value => { liveScope = value; });
@@ -127,7 +128,9 @@ export function createWorkspaceNavigation(
             missingBookmark();
             return;
           }
-          reload = showContext(centeredTop(position), page);
+          reload = showContext(centeredTop(position), page, {
+            querySignature: contextSignature, resultToken: result.result_token,
+          });
         } else if (!openContext && result && result.result_token !== get(workspace.resultToken)) {
           const top = position === null ? rowOffset() : centeredTop(position);
           reload = queries.applyFilters(get(workspace.appliedFilters), false, true, top);

@@ -49,8 +49,14 @@
   export let canSearchLogs = true;
   export let getOpenLogs: () => OpenLog[] = () => [];
 
-  export function openTimeline() {
-    if (!closing && !analysisBusy && canAutoNavigate()) investigation = { mode: 'timeline' };
+  export function canOpenTimeline(): boolean {
+    return !closing && !analysisBusy && canAutoNavigate();
+  }
+
+  export function openTimeline(): boolean {
+    if (!canOpenTimeline()) return false;
+    investigation = { mode: 'timeline' };
+    return true;
   }
 
   export let jumpToSource: (target: RowTarget) => void = () => {};
@@ -366,10 +372,10 @@
   }
   const jumpToEnteredRow = (number: number | undefined) => queueJump(() => navigation.jumpToEnteredRow(number));
   const jumpToGroupOccurrence = (rowIndex: number) => navigation.jumpToEnteredRow(rowIndex + 1);
-  const jumpToBookmark = (event: CustomEvent<number>) => navigation.jumpToBookmark(event.detail, (top, page) => {
+  const jumpToBookmark = (event: CustomEvent<number>) => navigation.jumpToBookmark(event.detail, (top, page, expected) => {
     lastBookmarkedOnly = false;
     bookmarkedOnly.set(false);
-    return applyFilters({ ...get(appliedFilters), bookmarkedOnly: false }, false, false, top, page);
+    return applyFilters({ ...get(appliedFilters), bookmarkedOnly: false }, false, false, top, page, expected);
   });
 
   const queueAnnotationRefresh = () => {

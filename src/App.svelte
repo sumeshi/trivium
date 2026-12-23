@@ -450,6 +450,32 @@ The project stays in Recent either way.`,
     }
   };
 
+  const canOpenTimelineFor = (projectId: string) => {
+    if (editsBlocked() || closing || analysisBusy) return false;
+    if (!$projectState.openProjectIds.includes(projectId)
+      || $projectState.deletingProjectIds.includes(projectId)) return false;
+    if (projectId === $projectState.selectedProjectId) {
+      if (!activeView) return false;
+      if (typeof activeView.canOpenTimeline === 'function') return activeView.canOpenTimeline();
+      return activeView.canAutoNavigate?.() !== false;
+    }
+    if (!activeView || activeView.unsavedDraftMessage() || !canLeaveView('explicit')) return false;
+    return true;
+  };
+
+  const handleOpenTimeline = async (projectId: string) => {
+    if (!canOpenTimelineFor(projectId)) return;
+    if (projectId !== $projectState.selectedProjectId) {
+      if (!await handleSelectProject(projectId)) return;
+      await tick();
+      if ($projectState.selectedProjectId !== projectId || !canOpenTimelineFor(projectId)) return;
+    }
+    if (!activeView) return;
+    if (activeView.openTimeline() === false) {
+      showToast('Could not open the unified timeline right now.', 'error');
+    }
+  };
+
   const saveInactiveTabView = async (session: WorkspaceSession) => {
     if (!session.writable) return;
     const previous = tabViewSaves.get(session);
@@ -657,8 +683,8 @@ The project stays in Recent either way.`,
       on:menuClick={() => { if (!editsBlocked()) sidebarOpen = true; }} on:refreshClick={handleRefreshRequest}
       on:descriptionSaved={event => projectController.updateSummary(event.detail)} />
     <ProjectTabs bind:this={projectTabs} projects={openProjects} {tabLabels} selectedProjectId={$projectState.selectedProjectId}
-      busy={tabCloseBusy} {analysisBusy}
-      on:timeline={() => activeView?.openTimeline()}
+      busy={tabCloseBusy} {analysisBusy} canOpenTimeline={canOpenTimelineFor}
+      on:timeline={(event) => void handleOpenTimeline(event.detail)}
       on:select={(event) => handleSelectProject(event.detail)} on:close={(event) => handleCloseTab(event.detail)}
       on:keyboardClose={(event) => handleCloseTab(event.detail, true)}
       on:closeOthers={(event) => void handleCloseTabs(event.detail)}

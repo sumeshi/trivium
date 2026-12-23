@@ -1088,6 +1088,37 @@ app.$destroy();
 clearMocks();
 `));
 
+test('opening the unified timeline for an inactive tab activates that tab first', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('b');
+await state.handleSelectProject('a');
+const events=[];
+let available=true;
+app.$inject_state({activeView:{
+ unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,canOpenTimeline:()=>available,snapshotSession:()=>null,
+ openTimeline(){events.push(get(state.projectState).selectedProjectId);return true;},
+}});
+assert.equal(state.canOpenTimelineFor('b'),true);
+await state.handleOpenTimeline('b');
+assert.equal(get(state.projectState).selectedProjectId,'b');
+assert.deepEqual(events,['b'],'the timeline opens on the clicked tab after activating it');
+assert.deepEqual(loaded,['b','a','b']);
+
+available=false;
+assert.equal(state.canOpenTimelineFor('b'),false);
+await state.handleOpenTimeline('b');
+assert.equal(get(state.projectState).selectedProjectId,'b','a blocked active timeline does not leave the tab');
+assert.deepEqual(events,['b']);
+available=true;
+app.$inject_state({activeView:{unsavedDraftMessage:()=> 'Save your note.',canAutoNavigate:()=>false,
+ canOpenTimeline:()=>false,snapshotSession:()=>null,openTimeline(){events.push('blocked');return true;}}});
+assert.equal(state.canOpenTimelineFor('b'),false);
+assert.equal(state.canOpenTimelineFor('a'),false);
+await state.handleOpenTimeline('a');
+assert.equal(get(state.projectState).selectedProjectId,'b');
+assert.deepEqual(events,['b']);
+app.$destroy();clearMocks();
+`));
+
 test('Close others keeps the target workspace and never deletes saved cases or loads closing tabs', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');await state.handleSelectProject('b');
 await state.projectController.adoptTemporaryProject(summary('temporary'),false);
