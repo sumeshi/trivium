@@ -21,22 +21,18 @@
   let previousPage: HTMLButtonElement;
   let nextPage: HTMLButtonElement;
   let panelEl: HTMLElement;
-  let retryFocus: HTMLElement | null = null;
 
   $: if ($backend && $currentProjectId) {
-    reload($backend, $currentProjectId, offset, $annotationVersions[$currentProjectId]?.tags ?? 0);
+    void reload($backend, $currentProjectId, offset, $annotationVersions[$currentProjectId]?.tags ?? 0);
   }
 
   const pageKey = (projectId: string, offset: number, revision: number) => `${projectId}:${offset}:${revision}`;
   let lastKey = '';
-  function reload(api: Backend, projectId: string, requestedOffset: number, revision: number) {
+  async function reload(api: Backend, projectId: string, requestedOffset: number, revision: number, retrying = false) {
     const key = pageKey(projectId, requestedOffset, revision);
-    if (key === lastKey) return;
+    if (!retrying && key === lastKey) return;
     lastKey = key;
-    void load(api, projectId, requestedOffset, revision);
-  }
-
-  async function load(api: Backend, projectId: string, requestedOffset: number, revision: number) {
+    const retryTarget = retrying ? document.activeElement : null;
     reads.cancel('tags');
     const ticket = requests.next();
     const isCurrent = () => requests.isCurrent(ticket) && offset === requestedOffset
@@ -47,8 +43,6 @@
       const result = await reads.run('tags', api, requestId =>
         api.listProjectTags({ projectId, offset: requestedOffset, requestId }));
       if (!isCurrent()) return;
-      const retryTarget = retryFocus;
-      retryFocus = null;
       inventory = result;
       loading = false;
       // The response already contains the page the engine clamped to.
@@ -73,17 +67,13 @@
     const api = get(backend);
     const projectId = get(currentProjectId);
     if (!api || !projectId || loading) return;
-    retryFocus = typeof document !== 'undefined'
-      ? document.activeElement as HTMLElement | null : null;
-    lastKey = '';
-    error = '';
-    reload(api, projectId, offset, get(annotationVersions)[projectId]?.tags ?? 0);
+    void reload(api, projectId, offset, get(annotationVersions)[projectId]?.tags ?? 0, true);
   }
 
-  async function restoreRetryFocus(trigger: HTMLElement | null, page: TagInventory) {
+  async function restoreRetryFocus(trigger: Element, page: TagInventory) {
     await tick();
     if (inventory !== page) return;
-    if (trigger && trigger !== document.body && trigger.isConnected && document.activeElement === trigger) return;
+    if (trigger !== document.body && trigger.isConnected && document.activeElement === trigger) return;
     if (document.activeElement && document.activeElement !== document.body
       && document.activeElement !== trigger) return;
     const target = previousPage?.isConnected ? previousPage

@@ -67,7 +67,7 @@ assert.equal(state().loading, false);
 panel.$destroy();
 `));
 
-test('tag loading errors retain the last page and Retry clears the failed key', () => runSvelteTest(String.raw`
+test('tag loading errors retain the last page and retry focus belongs to one request', () => runSvelteTest(String.raw`
 const pending = [];
 const backend = {
   listProjectTags: ({ offset }) => new Promise((resolve, reject) => pending.push({ offset, resolve, reject })),
@@ -137,5 +137,19 @@ pending[4].resolve(page(0, 3));
 await flush();
 assert.equal(freshState().inventory.tags.length, 3);
 assert.equal(bodyFallbackFocused, true, 'Retry recovers focus even when the button click left focus on body');
+bodyFallbackFocused = false;
+globalThis.__annotations.set({ case: { tags: 1 } });
+await flush();
+pending[5].reject(new Error('Unavailable'));
+await flush();
+freshState().retry();
+pending[6].reject(new Error('Still unavailable'));
+await flush();
+globalThis.__annotations.set({ case: { tags: 2 } });
+await flush();
+pending[7].resolve(page(0, 4));
+await flush();
+assert.equal(freshState().inventory.tags.length, 4);
+assert.equal(bodyFallbackFocused, false, 'A background refresh cannot inherit focus from a failed retry');
 fresh.$destroy();
 `));

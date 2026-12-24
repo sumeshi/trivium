@@ -717,8 +717,9 @@ export function createProjectController(
 
   async function saveDateTimeFormat(edit: DateTimeFormatEdit) {
     const generation = detailGeneration;
+    const isCurrent = () => !disposed && generation === detailGeneration && get(state).selectedProjectId === edit.projectId;
     const { datetimeFormats, columnKinds } = await backend.saveDateTimeFormat(edit);
-    if (disposed || generation !== detailGeneration || get(state).selectedProjectId !== edit.projectId) return;
+    if (!isCurrent()) return;
     let kinds = columnKinds;
     if (!kinds) {
       const currentKinds = get(state).projectDetail?.column_kinds ?? {};
@@ -728,11 +729,13 @@ export function createProjectController(
         try {
           kinds = await backend.loadColumnKinds(edit.projectId);
         } catch {
-          // Keep the last known kind rather than dropping an inferred datetime
-          // while the profile refresh is temporarily unavailable.
-          kinds = { ...currentKinds };
+          // Only an explicit override hides the column's inferred kind.
+          if (edit.expected !== null) {
+            kinds = { ...currentKinds };
+            delete kinds[edit.columnId];
+          }
         }
-        if (generation !== detailGeneration) return;
+        if (!isCurrent()) return;
       }
     }
     patchActiveProject(edit.projectId, { datetime_formats: datetimeFormats ?? undefined }, kinds);

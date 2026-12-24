@@ -289,20 +289,25 @@ test("datetime format saves keep column kinds current without a cached profile",
   assert.deepEqual(get(controller.state).projectDetail?.column_kinds, { c1: "datetime", c2: "int" });
 
   backend.saveDateTimeFormat = async () => ({ datetimeFormats: {}, columnKinds: undefined });
-  await controller.saveDateTimeFormat({ projectId: "a", columnId: "c1", pattern: null, expected: null });
+  await controller.saveDateTimeFormat({ projectId: "a", columnId: "c1", pattern: null, expected: "yyyyMMdd" });
   assert.deepEqual(get(controller.state).projectDetail?.column_kinds, { c1: "string", c2: "int" });
   controller.dispose();
 });
 
-test("a failed datetime kind refresh preserves the last known kind", async () => {
+test("a failed datetime reset refresh preserves inferred kinds and drops only the removed override", async () => {
   const { controller } = fixture({
     loadProject: async id => ({ ...detail(id), columns: ["c1", "c2"], column_kinds: { c1: "datetime", c2: "int" } }),
-    saveDateTimeFormat: async () => ({ datetimeFormats: {}, columnKinds: undefined }),
+    saveDateTimeFormat: async ({ columnId, pattern }) => ({ datetimeFormats: pattern ? { [columnId]: pattern } : null }),
     loadColumnKinds: async () => { throw new Error("Job queue full."); },
   });
   await controller.selectProject("a");
   await controller.saveDateTimeFormat({ projectId: "a", columnId: "c1", pattern: null, expected: null });
   assert.deepEqual(get(controller.state).projectDetail?.column_kinds, { c1: "datetime", c2: "int" });
+  await controller.saveDateTimeFormat({ projectId: "a", columnId: "c2", pattern: "yyyyMMdd", expected: null });
+  assert.equal(get(controller.state).projectDetail?.column_kinds.c2, "datetime");
+  await controller.saveDateTimeFormat({ projectId: "a", columnId: "c2", pattern: null, expected: "yyyyMMdd" });
+  assert.deepEqual(get(controller.state).projectDetail?.column_kinds, { c1: "datetime" });
+  assert.equal(get(controller.state).projectDetail?.project.meta.datetime_formats, undefined);
   controller.dispose();
 });
 
