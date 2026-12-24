@@ -453,3 +453,25 @@ assert.equal(state().patternsOpen, false, 'a clean picker closes normally');
 assert.equal(focused, 1);
 search.$destroy();
 `));
+
+test("mounting the pattern picker loads the shared catalog", () => runSvelteTest(String.raw`
+const { mockIPC, clearMocks } = await import('@tauri-apps/api/mocks');
+const { createBackend } = await import('./src/lib/backend.ts');
+const { createWorkspaceController } = await import('./src/lib/workspace/controller.ts');
+globalThis.window = {};
+const calls = [];
+mockIPC(command => {
+  assert.equal(command, 'list_formats');
+  calls.push(command);
+  return [{ builtin: true, definition: { schemaVersion: 1, id: 'ipv4', name: 'IPv4', pattern: '[0-9.]+' } }];
+});
+const workspace = createWorkspaceController();
+workspace.backend.set(createBackend());
+globalThis.__workspace = workspace;
+const Picker = await compileHeadless('patterns/PatternPicker');
+const picker = await mountHeadless(Picker);
+await new Promise(resolve => setImmediate(resolve)); await tick();
+assert.deepEqual(calls, ['list_formats']);
+assert.equal(picker.$capture_state().loading, false);
+picker.$destroy(); workspace.dispose(); clearMocks();
+`));

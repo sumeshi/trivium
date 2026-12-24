@@ -21,7 +21,8 @@ const dialog=await mountHeadless(Dialog,{...props,initialPattern:null});
 let closed=0;
 dialog.$on('close',()=>closed++);
 assert.equal(dialog.$capture_state().mode,'auto');
-dialog.$inject_state({active:true});await tick();runPreview();
+assert.equal(dialog.$capture_state().active,true,'mount activates preview work');
+await tick();runPreview();
 assert.deepEqual(previews[0].args,[projectId,columnId,null]);
 
 dialog.$inject_state({mode:'custom',pattern:'dd/'});await tick();
@@ -51,7 +52,7 @@ const saved=await mountHeadless(Dialog,{...props,initialPattern:pattern});
 saved.$on('close',()=>closed++);
 assert.equal(saved.$capture_state().mode,'custom');
 assert.equal(saved.$capture_state().pattern,pattern);
-saved.$inject_state({active:true,mode:'auto'});await tick();runPreview();
+saved.$inject_state({mode:'auto'});await tick();runPreview();
 assert.deepEqual(previews[2].args,[projectId,columnId,null]);
 await saved.$capture_state().submit();
 assert.equal(saves.length,1,'Apply stays disabled while Auto preview is pending');

@@ -44,7 +44,7 @@ mockIPC((command,args)=>{
 });
 globalThis.__annotations=(await import('./src/lib/annotations/annotationVersions.ts')).annotationVersions;
 const App=await compileHeadless('../../App');
-const app=await mountHeadless(App);
+const app=await mountHeadless(App, {}, {onMount:false});
 app.$inject_state({closeReady:true});
 reopenSaveAdmission();
 await tick();
