@@ -23,6 +23,7 @@ pub(super) struct SourceSnapshot {
     pub(super) canonical_path: PathBuf,
     identity: Handle,
     metadata: fs::Metadata,
+    stamp: [u8; 32],
 }
 
 fn open_source(path: &Path) -> std::io::Result<Handle> {
@@ -47,29 +48,26 @@ impl SourceSnapshot {
             .as_file()
             .metadata()
             .map_err(|e| AppError::Message(format!("Failed to read file metadata: {e}")))?;
+        let stamp = crate::source_identity::metadata_stamp(identity.as_file(), &metadata)
+            .map_err(|e| AppError::Message(format!("Failed to inspect file metadata: {e}")))?;
         Ok(Self {
             canonical_path,
             identity,
             metadata,
+            stamp,
         })
     }
 
     pub(super) fn verify(&self) -> Result<(), AppError> {
         let current = open_source(&self.canonical_path).map_err(|_| source_changed())?;
         let after = current.as_file().metadata().map_err(|_| source_changed())?;
-        let before = &self.metadata;
+        let current_stamp = crate::source_identity::metadata_stamp(current.as_file(), &after)
+            .map_err(|_| source_changed())?;
         if current != self.identity
-            || before.len() != after.len()
-            || before.modified().ok() != after.modified().ok()
+            || self.metadata.len() != after.len()
+            || self.stamp != current_stamp
         {
             return Err(source_changed());
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            if (before.ctime(), before.ctime_nsec()) != (after.ctime(), after.ctime_nsec()) {
-                return Err(source_changed());
-            }
         }
         Ok(())
     }
@@ -91,18 +89,12 @@ pub(super) fn copy(
 ) -> Result<CopiedSource, AppError> {
     job.check_cancelled()?;
     let snapshot = SourceSnapshot::capture(source)?;
-    if let Some(expected) = preview_token {
-        let actual = crate::source_identity::fingerprint(snapshot.identity.as_file())
-            .map_err(|_| preview_changed())?;
-        if actual != expected {
-            return Err(preview_changed());
-        }
-    }
     let mut input = snapshot.identity.as_file();
     let destination = staging.join("source");
     let mut output = File::create_new(&destination)
         .map_err(|e| AppError::Message(format!("Failed to create temporary import file: {}", e)))?;
     let mut hasher = Sha256::new();
+    let mut preview_hash = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
     let mut size = 0u64;
     loop {
@@ -117,6 +109,12 @@ pub(super) fn copy(
             AppError::Message(format!("Failed to write temporary import file: {}", e))
         })?;
         hasher.update(&buffer[..read]);
+        crate::source_identity::update_content_hash(
+            &mut preview_hash,
+            snapshot.metadata.len(),
+            size,
+            &buffer[..read],
+        );
         size += read as u64;
         job.report_progress(
             size,
@@ -130,6 +128,12 @@ pub(super) fn copy(
     snapshot.verify()?;
     if size != snapshot.metadata.len() {
         return Err(source_changed());
+    }
+    if let Some(expected) = preview_token {
+        let actual = crate::source_identity::fingerprint_token(&snapshot.stamp, preview_hash);
+        if actual != expected {
+            return Err(preview_changed());
+        }
     }
 
     Ok(CopiedSource {

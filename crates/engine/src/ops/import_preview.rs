@@ -192,6 +192,15 @@ pub fn preview_import_from_path_with_job(
     }
     let complete = bytes.len() <= MAX_PREVIEW_BYTES;
     bytes.truncate(MAX_PREVIEW_BYTES);
+    // The sample must describe the same source snapshot the token represents,
+    // even if the file changed while it was being read.
+    let current_token = crate::source_identity::fingerprint(&input)
+        .map_err(|error| AppError::Message(format!("Failed to inspect preview source: {error}")))?;
+    if current_token != preview_token {
+        return Err(AppError::InvalidImportSource(
+            "Source file changed while previewing. Preview the file again.".into(),
+        ));
+    }
     let mut result = ImportPreview {
         columns_only,
         column_schema: String::new(),
