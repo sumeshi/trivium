@@ -76,7 +76,7 @@ fn setup() -> (tempfile::TempDir, ProjectsStore, uuid::Uuid) {
         &store,
         SaveIocsPayload {
             project_id: id,
-            expected: vec![],
+            expected: vec![].into(),
             entries: vec![IocEntry {
                 flag: "critical".to_string(),
                 tag: "logon-fail".to_string(),

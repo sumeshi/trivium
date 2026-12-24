@@ -133,13 +133,13 @@ export interface ExportProjectArgs extends Partial<QuerySpec>, RequestOwned {
 export type ExportResult = Wire.ExportResult;
 
 export interface SaveIocsArgs {
-  expected: IocEntry[];
+  expected: Wire.ExpectedIocs;
   projectId: string;
   entries: IocEntry[];
 }
 
 export interface ImportIocsArgs {
-  expected: IocEntry[];
+  expected: Wire.ExpectedIocs;
   projectId: string;
   path: string;
 }

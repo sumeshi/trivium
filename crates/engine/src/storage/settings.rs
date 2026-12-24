@@ -3,8 +3,16 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use super::sqlite::connect_existing;
+
+pub(crate) fn setting_revision(bytes: Option<&[u8]>) -> String {
+    bytes.map_or_else(
+        || "missing".into(),
+        |data| format!("{:x}", Sha256::digest(data)),
+    )
+}
 
 pub fn load_setting_bytes(project_dir: &Path, key: &str) -> Result<Option<Vec<u8>>> {
     load_setting_bytes_on(&connect_existing(project_dir)?, key)

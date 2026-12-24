@@ -8,8 +8,9 @@ use crate::error::AppError;
 use crate::export::limited::write_limited;
 use crate::flags::normalize_flag_value;
 use crate::import::csv::{PhysicalPositions, QuoteCheckedReader};
-use crate::models::{CellKind, IocCellMatch, IocEntry};
+use crate::models::{CellKind, ExpectedIocs, IocCellMatch, IocEntry, IocLoadError};
 use crate::search::trim_search_text;
+use crate::storage::setting_revision;
 
 pub const MAX_IOC_CELL_VALUE_BYTES: usize = 64 * 1024;
 const MAX_IOC_CSV_BYTES: u64 = 4 * 1024 * 1024;
@@ -17,44 +18,60 @@ const IOC_SIZE_MESSAGE: &str = "IOC CSV must be 4 MiB or smaller.";
 const MAX_IOC_RULES: usize = 10_000;
 const IOC_CSV_HEADERS: [&str; 6] = ["flag", "tag", "query", "column", "value", "kind"];
 
-pub fn load_ioc_entries(project_dir: &Path) -> Result<Vec<IocEntry>> {
+pub(crate) fn read_ioc_rules(project_dir: &Path) -> Result<(Vec<IocEntry>, Option<IocLoadError>)> {
     let Some(data) = crate::storage::load_setting_bytes(project_dir, "iocs")? else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), None));
     };
-    // Preserve corrupt values for correction instead of silently changing
-    // their severity or discarding their original text during a read.
-    serde_json::from_slice(&data).context("failed to parse saved IOC definitions")
+    Ok(match serde_json::from_slice(&data) {
+        Ok(rules) => (rules, None),
+        Err(_) => (
+            Vec::new(),
+            Some(IocLoadError {
+                message: "Saved IOC rules are invalid. Import or save new rules to replace them."
+                    .into(),
+                revision: setting_revision(Some(&data)),
+            }),
+        ),
+    })
+}
+
+pub fn load_ioc_entries(project_dir: &Path) -> Result<Vec<IocEntry>> {
+    let (entries, error) = read_ioc_rules(project_dir)?;
+    if let Some(error) = error {
+        bail!(error.message);
+    }
+    Ok(entries)
 }
 
 pub fn save_ioc_entries(
     project_dir: &Path,
     entries: &[IocEntry],
-    expected: &[IocEntry],
+    expected: ExpectedIocs,
 ) -> Result<(), AppError> {
     // Validate the entire replacement before writing any project setting.
     // Clone one definition at a time, never the entire unbounded input slice.
     let entries = prepare_ioc_iter(entries.iter().cloned(), |_, _| Ok(()))?;
-    save_prepared_ioc_entries(project_dir, &entries, expected)
+    save_prepared_ioc_entries(project_dir, &entries, &expected)
 }
 
 pub(crate) fn save_prepared_ioc_entries(
     project_dir: &Path,
     entries: &[IocEntry],
-    expected: &[IocEntry],
+    expected: &ExpectedIocs,
 ) -> Result<(), AppError> {
     check_ioc_rule_count(entries.len())?;
     let data = serde_json::to_vec(entries).context("failed to serialize ioc entries")?;
     let saved = crate::storage::save_setting_bytes_checked(project_dir, "iocs", &data, |old| {
-        let matches = match old {
-            None => expected.is_empty() || entries.is_empty(),
-            Some(bytes) => match serde_json::from_slice::<Vec<IocEntry>>(bytes) {
-                Ok(current) => current == expected || current == entries,
-                // A failed load exposes no saved rules; a validating replacement
-                // can recover the damaged setting.
-                Err(_) => expected.is_empty(),
+        Ok(match expected {
+            ExpectedIocs::Unreadable(revision) => {
+                old.is_some() && setting_revision(old) == *revision
+            }
+            ExpectedIocs::Rules(baseline) => match old {
+                None => baseline.is_empty() || entries.is_empty(),
+                Some(bytes) => serde_json::from_slice::<Vec<IocEntry>>(bytes)
+                    .is_ok_and(|current| current == *baseline || current == entries),
             },
-        };
-        Ok(matches)
+        })
     })?;
     if !saved {
         return Err(AppError::InvalidIocRules(

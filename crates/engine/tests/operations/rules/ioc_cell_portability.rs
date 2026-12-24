@@ -48,7 +48,7 @@ impl Fixture {
             &self.store,
             SaveIocsPayload {
                 project_id: meta.id,
-                expected: vec![],
+                expected: vec![].into(),
                 entries: vec![IocEntry {
                     flag: "safe".into(),
                     tag: "kept".into(),
@@ -82,7 +82,8 @@ impl Fixture {
             ImportIocsPayload {
                 project_id: id,
                 expected: trivium_engine::ioc::load_ioc_entries(&self.store.project_dir(&id))
-                    .unwrap(),
+                    .unwrap()
+                    .into(),
                 path: path.to_string_lossy().into(),
             },
         )
@@ -743,7 +744,8 @@ fn quoted_generated_labels_do_not_make_unnamed_columns_portable() {
             expected: trivium_engine::ioc::load_ioc_entries(
                 &fixture.store.project_dir(&unnamed.id),
             )
-            .unwrap(),
+            .unwrap()
+            .into(),
             entries: vec![query_rule(query)],
         },
     )

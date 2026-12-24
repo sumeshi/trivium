@@ -1072,7 +1072,7 @@ fn saving_iocs_does_not_flag_rows() {
         &store,
         SaveIocsPayload {
             project_id: id,
-            expected: vec![],
+            expected: vec![].into(),
             entries: vec![IocEntry {
                 flag: "critical".to_string(),
                 tag: "logon-fail".to_string(),
@@ -1128,7 +1128,7 @@ fn export_and_reimport_roundtrip() {
         &store,
         SaveIocsPayload {
             project_id: id,
-            expected: vec![],
+            expected: vec![].into(),
             entries: vec![IocEntry {
                 flag: "critical".to_string(),
                 tag: "logon-fail".to_string(),

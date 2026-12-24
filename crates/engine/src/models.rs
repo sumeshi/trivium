@@ -293,6 +293,25 @@ pub struct IocEntry {
     pub pending_apply: bool,
 }
 
+#[derive(Debug, Deserialize, ts_rs::TS)]
+#[serde(untagged)]
+pub enum ExpectedIocs {
+    Rules(Vec<IocEntry>),
+    Unreadable(String),
+}
+
+impl From<Vec<IocEntry>> for ExpectedIocs {
+    fn from(entries: Vec<IocEntry>) -> Self {
+        Self::Rules(entries)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+pub struct IocLoadError {
+    pub message: String,
+    pub revision: String,
+}
+
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
 pub struct LoadProjectResponse {
     pub project: ProjectSummary,
@@ -317,7 +336,7 @@ pub struct LoadProjectResponse {
     /// Set when saved IOC rules are unreadable; the rest of the project still opens.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub ioc_error: Option<String>,
+    pub ioc_error: Option<IocLoadError>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, ts_rs::TS)]

@@ -231,6 +231,8 @@ export type IocEntry = { flag: string, tag: string, query: string, cell?: IocCel
  * The rule still needs to be applied to the project rows.
  */
 pendingApply?: boolean, };
+export type ExpectedIocs = Array<IocEntry> | string;
+export type IocLoadError = { message: string, revision: string, };
 export type LoadProjectResponse = { project: ProjectSummary,
 /**
  * Data column ids in source order.
@@ -255,7 +257,7 @@ inferred_column_kinds?: { [key in string]?: string }, iocs: Array<IocEntry>,
 /**
  * Set when saved IOC rules are unreadable; the rest of the project still opens.
  */
-ioc_error?: string, };
+ioc_error?: IocLoadError, };
 export type DateTimeFormatRequest = { projectId: string, columnId: string, pattern: string | null, };
 export type DateTimeFormatSample = { text: string, iso: string | null, };
 export type DateTimeFormatPreview = { samples: Array<DateTimeFormatSample>, };

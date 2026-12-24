@@ -39,6 +39,16 @@ function fixture(overrides: Partial<Backend> = {}, entries: IocEntry[] = [stored
     } };
 }
 
+test('only the first IOC write replaces the damaged revision', async () => {
+  const f = fixture({}, []);
+  f.project.ioc_error = { message: 'Invalid rules', revision: 'damaged' };
+  f.editor.addCell('c1', 'alpha', 'string');
+  assert.equal(await f.editor.save(), true);
+  const saves = f.calls.filter(call => call.name === 'save').map(call => call.args as { expected: unknown; entries: IocEntry[] });
+  assert.equal(saves[0].expected, 'damaged');
+  assert.deepEqual(saves[1].expected, saves[0].entries);
+});
+
 test('typed IOC drafts keep the type through edits, saving and bulk application', async () => {
   const f = fixture();
   const id = f.editor.addCell('c000001', '1', 'int');

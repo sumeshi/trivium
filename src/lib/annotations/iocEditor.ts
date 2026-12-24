@@ -29,6 +29,7 @@ export function createIocEditor(options: EditorOptions) {
   let generation = 0;
   let disposed = false;
   let baseline: IocEntry[] = [];
+  const expectedRules = () => options.project()?.ioc_error?.revision ?? baseline;
   const definitions = (entries: readonly IocEntry[]) => entries.map(({ id: _, ...entry }) => structuredClone(entry));
   const withIds = (entries: readonly IocEntry[]) => definitions(entries).map(entry => ({ ...entry, id: crypto.randomUUID() }));
   const publishEntries = (entries: IocEntry[], draftId = get(state).draftId, applyId = get(state).applyId) =>
@@ -176,11 +177,11 @@ export function createIocEditor(options: EditorOptions) {
       }
       return run(async (api, projectId, current) => {
         if (index < 0) {
-          await api.saveIocs({ projectId, entries, expected: baseline });
+          await api.saveIocs({ projectId, entries, expected: expectedRules() });
           if (current()) { replaceSaved(entries); notice('Rules saved.'); }
           return;
         }
-        const result = await api.applyIocRule({ projectId, entries, expected: baseline, index, saveDefinitions }, step => {
+        const result = await api.applyIocRule({ projectId, entries, expected: expectedRules(), index, saveDefinitions }, step => {
           if (!current()) return;
           if (step === 'definitions-saved') replaceSaved(entries);
           else {
@@ -201,7 +202,7 @@ export function createIocEditor(options: EditorOptions) {
     },
     importFile(path: string): Promise<boolean> {
       return run(async (api, projectId, current) => {
-        const entries = await api.importIocs({ projectId, path, expected: baseline });
+        const entries = await api.importIocs({ projectId, path, expected: expectedRules() });
         if (current()) { replaceSaved(entries); notice('Rules imported.'); }
       });
     },

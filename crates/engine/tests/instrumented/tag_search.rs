@@ -505,7 +505,7 @@ fn tag_cache_membership_changes_after_single_bulk_undo_and_ioc_application() {
         &f.store,
         SaveIocsPayload {
             project_id: f.id,
-            expected: vec![],
+            expected: vec![].into(),
             entries: vec![IocEntry {
                 flag: "critical".into(),
                 tag: "ioc".into(),

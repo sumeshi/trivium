@@ -65,6 +65,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         models::ProjectRow,
         models::IocCellMatch,
         models::IocEntry,
+        models::ExpectedIocs,
+        models::IocLoadError,
         models::LoadProjectResponse,
         ops::projects::datetime_format::DateTimeFormatRequest,
         ops::projects::datetime_format::DateTimeFormatSample,

@@ -1,7 +1,6 @@
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
 
@@ -9,6 +8,7 @@ use crate::analysis::group::{MAX_GROUP_LEVELS, MAX_LABEL_BYTES};
 use crate::error::AppError;
 use crate::models::{CellKind, ColumnMeta, SavedGroupPanel, ViewState};
 use crate::ops::query::{QueryFilters, QuerySpec};
+use crate::storage::setting_revision;
 use crate::store::ProjectsStore;
 
 /// Result of reading a project's view state.
@@ -65,13 +65,6 @@ pub struct SaveViewStatePayload {
     pub expected_revision: Option<String>,
 }
 
-fn revision(bytes: Option<&[u8]>) -> String {
-    bytes.map_or_else(
-        || "missing".into(),
-        |data| format!("{:x}", Sha256::digest(data)),
-    )
-}
-
 fn decode_view(data: &[u8], columns: &[ColumnMeta]) -> Option<ViewState> {
     if !data.trim_ascii_start().starts_with(b"{") {
         return None;
@@ -101,7 +94,7 @@ pub fn load_view_state(
         return Ok(ViewStateLoad {
             state: None,
             status: ViewStateStatus::Missing,
-            revision: revision(None),
+            revision: setting_revision(None),
         });
     };
 
@@ -112,7 +105,7 @@ pub fn load_view_state(
     Ok(ViewStateLoad {
         state,
         status,
-        revision: revision(Some(&data)),
+        revision: setting_revision(Some(&data)),
     })
 }
 
@@ -411,7 +404,7 @@ pub fn save_view_state(
             if payload
                 .expected_revision
                 .as_deref()
-                .is_some_and(|expected| expected != revision(existing))
+                .is_some_and(|expected| expected != setting_revision(existing))
             {
                 return Ok(false);
             }
@@ -424,7 +417,7 @@ pub fn save_view_state(
             Ok(true)
         },
     )?;
-    Ok(saved.then(|| revision(Some(&bytes))))
+    Ok(saved.then(|| setting_revision(Some(&bytes))))
 }
 
 #[cfg(test)]

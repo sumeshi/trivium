@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::{
     error::AppError,
-    ioc::load_ioc_entries,
+    ioc::read_ioc_rules,
     jobs::JobContext,
     models::{LoadProjectResponse, ProjectSummary},
     store::ProjectsStore,
@@ -46,22 +46,7 @@ pub fn load_project_with_job(
     let dir = store.project_dir(&meta.id);
     let profile = load_profile(&dir, &meta, &schema, job)?;
     job.check_cancelled()?;
-    let (iocs, ioc_error) = match load_ioc_entries(&dir) {
-        Ok(iocs) => (iocs, None),
-        Err(error) => {
-            eprintln!(
-                "[projects] failed to load saved IOC rules for {}: {error}",
-                meta.id
-            );
-            (
-                Vec::new(),
-                Some(
-                    "Saved IOC rules could not be loaded. Import or save new rules to replace them."
-                        .into(),
-                ),
-            )
-        }
-    };
+    let (iocs, ioc_error) = read_ioc_rules(&dir)?;
     job.check_cancelled()?;
     let annotations = crate::annotation_columns::annotation_sources(&meta);
     let inferred_column_kinds = meta

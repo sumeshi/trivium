@@ -120,7 +120,7 @@
         try {
           if (operation === 'import') {
             const changed = iocEditor.hasUnsavedChanges();
-            if (changed || get(editorState).entries.length) {
+            if (changed || get(editorState).entries.length || $projectDetail?.ioc_error) {
               const message = changed ? 'Discard unsaved IOC rule changes and replace the saved rules with this CSV?'
                 : 'Replace the saved IOC rules with this CSV?';
               const replace = await confirm(message, {
@@ -159,10 +159,10 @@
     <PanelAction icon="save" label="Export IOC rules" title="Export these rules to CSV"
       on:click={() => void pick('export')} disabled={busy} />
   </div>
+  {#if $projectDetail?.ioc_error}
+    <p class="ioc-load-error" role="alert">{$projectDetail.ioc_error.message}</p>
+  {/if}
   <div class="ioc-content">
-    {#if $projectDetail?.ioc_error}
-      <p class="ioc-load-error" role="alert">{$projectDetail.ioc_error}</p>
-    {/if}
     {#if activeEntry}
       {@const entry = activeEntry}
       {@const id = entry.id ?? ''}

@@ -64,7 +64,7 @@ fn setup(
             &store,
             SaveIocsPayload {
                 project_id: id,
-                expected: vec![],
+                expected: vec![].into(),
                 entries: vec![IocEntry {
                     flag: "critical".to_string(),
                     tag: "logon-fail".to_string(),
@@ -798,7 +798,7 @@ fn saved_ioc_rule_uses_preview_apply_and_durable_undo_without_overwriting_other_
         &store,
         SaveIocsPayload {
             project_id: id,
-            expected: vec![],
+            expected: vec![].into(),
             entries: vec![rule],
         },
     )

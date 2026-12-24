@@ -13,7 +13,7 @@ use crate::{
         write_ioc_csv_to_writer,
     },
     jobs::JobContext,
-    models::{ColumnMeta, IocEntry, ProjectMeta},
+    models::{ColumnMeta, ExpectedIocs, IocEntry, ProjectMeta},
     search::{fold_case, is_tag_scope, search_scopes, validate_search_query, MAX_QUERY_BYTES},
     store::ProjectsStore,
 };
@@ -23,7 +23,7 @@ pub struct SaveIocsPayload {
     #[serde(rename = "projectId")]
     pub project_id: Uuid,
     pub entries: Vec<IocEntry>,
-    pub expected: Vec<IocEntry>,
+    pub expected: ExpectedIocs,
 }
 
 #[derive(Debug, Deserialize)]
@@ -31,7 +31,7 @@ pub struct ImportIocsPayload {
     #[serde(rename = "projectId")]
     pub project_id: Uuid,
     pub path: String,
-    pub expected: Vec<IocEntry>,
+    pub expected: ExpectedIocs,
 }
 
 #[derive(Debug, Deserialize)]
@@ -73,7 +73,7 @@ pub fn import_iocs(
 /// A validated import can be committed without consulting the source again.
 pub struct PreparedIocImport {
     project_dir: PathBuf,
-    expected: Vec<IocEntry>,
+    expected: ExpectedIocs,
     entries: Vec<IocEntry>,
 }
 

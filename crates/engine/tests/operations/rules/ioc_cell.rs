@@ -5,7 +5,7 @@ use serde_json::Value;
 use trivium_engine::{
     error::AppError,
     ioc::{load_ioc_entries, read_ioc_csv},
-    models::{IocCellMatch, IocEntry},
+    models::{ExpectedIocs, IocCellMatch, IocEntry},
     ops::{
         flags::{update_annotation, UpdateAnnotationPayload},
         iocs::{
@@ -103,7 +103,8 @@ impl Fixture {
             SaveIocsPayload {
                 project_id: self.id,
                 expected: trivium_engine::ioc::load_ioc_entries(&self.store.project_dir(&self.id))
-                    .unwrap(),
+                    .unwrap()
+                    .into(),
                 entries,
             },
         )
@@ -115,7 +116,8 @@ impl Fixture {
             ImportIocsPayload {
                 project_id: self.id,
                 expected: trivium_engine::ioc::load_ioc_entries(&self.store.project_dir(&self.id))
-                    .unwrap(),
+                    .unwrap()
+                    .into(),
                 path: path.to_string_lossy().into(),
             },
         )
@@ -347,25 +349,31 @@ fn unreadable_saved_ioc_rules_do_not_block_project_load_and_can_be_replaced() {
 
     let loaded = trivium_engine::ops::projects::load_project(&f.store, request()).unwrap();
     assert!(loaded.iocs.is_empty());
-    assert!(loaded
-        .ioc_error
-        .as_deref()
-        .is_some_and(|message| message.contains("Import or save new rules")));
-    assert_eq!(
-        load_setting_bytes(&dir, "iocs").unwrap().unwrap(),
-        b"{not json"
-    );
-
-    let save_rule = query_rule("recovered-save");
-    save_iocs(
-        &f.store,
-        SaveIocsPayload {
-            project_id: f.id,
-            expected: vec![],
-            entries: vec![save_rule],
-        },
-    )
-    .unwrap();
+    let error = loaded.ioc_error.unwrap();
+    assert!(error.message.contains("Import or save new rules"));
+    let save = |expected| {
+        save_iocs(
+            &f.store,
+            SaveIocsPayload {
+                project_id: f.id,
+                expected,
+                entries: vec![query_rule("recovered-save")],
+            },
+        )
+    };
+    assert!(save(ExpectedIocs::Rules(vec![])).is_err());
+    assert_eq!(f.rules_bytes(), b"{not json");
+    save_setting_bytes(&dir, "iocs", b"another broken value").unwrap();
+    assert!(save(ExpectedIocs::Unreadable(error.revision)).is_err());
+    assert_eq!(f.rules_bytes(), b"another broken value");
+    let revision = || {
+        trivium_engine::ops::projects::load_project(&f.store, request())
+            .unwrap()
+            .ioc_error
+            .unwrap()
+            .revision
+    };
+    save(ExpectedIocs::Unreadable(revision())).unwrap();
     let loaded = trivium_engine::ops::projects::load_project(&f.store, request()).unwrap();
     assert_eq!(loaded.iocs.len(), 1);
     assert!(loaded.ioc_error.is_none());
@@ -381,7 +389,7 @@ fn unreadable_saved_ioc_rules_do_not_block_project_load_and_can_be_replaced() {
         &f.store,
         ImportIocsPayload {
             project_id: f.id,
-            expected: vec![],
+            expected: ExpectedIocs::Unreadable(revision()),
             path: source.to_string_lossy().into(),
         },
     )
