@@ -105,6 +105,7 @@ fn patch(flag: &str) -> AnnotationPatch {
 }
 
 mod atomic_files;
+mod bulk_undo;
 mod current_format;
 mod mutations;
 
