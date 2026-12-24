@@ -96,6 +96,7 @@ pub fn diff_projects_with_job(
     count_keys(store, &payload.project_id_b, &requested, 1, &mut accum, job)?;
 
     let mut typed = accum.typed;
+    let remaining_bytes = accum.remaining_bytes;
     let mut pending = Vec::with_capacity(accum.keys.len());
     let mut status_counts: HashMap<String, usize> = ["only_a", "only_b", "changed", "same"]
         .into_iter()
@@ -128,7 +129,7 @@ pub fn diff_projects_with_job(
             status,
         });
     }
-    sort_pending_entries(&mut pending, job)?;
+    sort_pending_entries(&mut pending, remaining_bytes, job)?;
     job.check_cancelled()?;
     let mut entries = Vec::with_capacity(pending.len());
     for (index, pending) in pending.into_iter().enumerate() {
@@ -383,7 +384,7 @@ mod tests {
             pending(b"\x07int-2", "2", CellKind::Int, "only_a"),
             pending(b"\x08other", "z", CellKind::String, "only_b"),
         ];
-        sort_pending_entries(&mut entries, &JobContext::none()).unwrap();
+        sort_pending_entries(&mut entries, AGGREGATION_LIMITS.bytes, &JobContext::none()).unwrap();
         let ordered: Vec<_> = entries
             .iter()
             .map(|entry| {
@@ -408,7 +409,11 @@ mod tests {
         let guard = crate::jobs::queue_job(crate::jobs::JobKind::Analysis, None).unwrap();
         crate::jobs::request_cancel(guard.id());
         let job = JobContext::with_job(guard, None);
-        let error = sort_pending_entries(&mut entries, &job).expect_err("cancelled diff sort");
+        let error = sort_pending_entries(&mut entries, AGGREGATION_LIMITS.bytes, &job)
+            .expect_err("cancelled diff sort");
         assert_eq!(error.to_string(), "Cancelled.");
+        let error = sort_pending_entries(&mut entries, 1, &JobContext::none())
+            .expect_err("diff sort scratch must obey the remaining budget");
+        assert!(error.to_string().contains("aggregation budget"));
     }
 }

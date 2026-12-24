@@ -210,6 +210,40 @@ fn bounded_duplicate_scan_preserves_ids_and_hidden_cells_across_batches() {
 }
 
 #[test]
+fn non_paged_analysis_helpers_apply_a_total_result_budget() {
+    let _lock = LOCK.lock().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("wide.csv");
+    let extra_columns = 98;
+    let rows = 2001;
+    let mut header = vec!["key".to_owned()];
+    header.extend((0..extra_columns).map(|index| format!("c{index}")));
+    let mut csv = header.join(",");
+    csv.push('\n');
+    for _ in 0..rows {
+        csv.push_str("same");
+        for _ in 0..extra_columns {
+            csv.push_str(",x");
+        }
+        csv.push('\n');
+    }
+    fs::write(&source, csv).unwrap();
+    let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
+    let id = common::import(&store, &source);
+    let key = common::id(&common::column_ids(&store, id), "key");
+    let error = ops::dupes::duplicate_rows(
+        &store,
+        DupesPayload {
+            project_id: id,
+            columns: vec![key],
+            mode: DupeMode::Duplicates,
+        },
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("Result exceeds"), "{error}");
+}
+
+#[test]
 fn non_paged_analysis_helpers_return_results_above_one_page_cap() {
     let _lock = LOCK.lock().unwrap();
     let root = tempfile::tempdir().unwrap();

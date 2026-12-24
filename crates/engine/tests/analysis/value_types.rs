@@ -83,3 +83,48 @@ fn mixed_json_numbers_and_strings_keep_their_types_in_stats_and_histograms() {
         "{error}"
     );
 }
+
+#[test]
+fn tagged_json_integers_beyond_i128_stay_string_in_analysis() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("bigint.jsonl");
+    fs::write(
+        &source,
+        "{\"big\":170141183460469231731687303715884105728,\"fits\":170141183460469231731687303715884105727}\n",
+    )
+    .unwrap();
+    let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
+    let project_id = common::import(&store, &source);
+    let ids = common::column_ids(&store, project_id);
+    let loaded =
+        ops::projects::load_project(&store, ops::projects::ProjectRequest { project_id }).unwrap();
+    assert_eq!(loaded.column_kinds[&ids["/big"]], "string");
+    assert_eq!(loaded.column_kinds[&ids["/fits"]], "int");
+
+    let payload = json!({"projectId": project_id, "column": ids["/big"]});
+    let stats =
+        ops::stats::column_stats(&store, serde_json::from_value(payload.clone()).unwrap()).unwrap();
+    assert_eq!(stats.kind, "string");
+    assert_eq!(stats.missing, 0);
+    assert_eq!(stats.unique, 1);
+    let error =
+        ops::histogram::histogram(&store, serde_json::from_value(payload).unwrap()).unwrap_err();
+    assert!(
+        error.to_string().contains("not numeric or datetime"),
+        "{error}"
+    );
+
+    let fits = json!({"projectId": project_id, "column": ids["/fits"]});
+    let histogram =
+        ops::histogram::histogram(&store, serde_json::from_value(fits).unwrap()).unwrap();
+    assert_eq!(histogram.kind, "int");
+    assert_eq!(histogram.missing, 0);
+    assert_eq!(
+        histogram
+            .buckets
+            .iter()
+            .map(|bucket| bucket.count)
+            .sum::<u64>(),
+        1
+    );
+}

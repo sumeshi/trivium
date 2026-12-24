@@ -88,7 +88,17 @@ fn decode_view(data: &[u8], columns: &[ColumnMeta]) -> Result<ViewState, ViewErr
             Err(ViewError::Unsupported(state.version))
         }
         Ok(mut state) => {
-            validate_view(&mut state, columns).map_err(|_| ViewError::Unreadable)?;
+            // Older builds saved raw, incomplete search text. Keep every other
+            // validated setting, but recover by clearing only an invalid search
+            // instead of making the whole view permanently unreadable.
+            let saved_search = std::mem::take(&mut state.search);
+            if validate_view(&mut state, columns).is_err() {
+                return Err(ViewError::Unreadable);
+            }
+            state.search = saved_search;
+            if validate_view(&mut state, columns).is_err() {
+                state.search.clear();
+            }
             Ok(state)
         }
         Err(_) => {

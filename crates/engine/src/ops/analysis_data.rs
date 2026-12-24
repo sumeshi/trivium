@@ -242,7 +242,7 @@ impl AnalysisSource {
             (frame, Cow::Owned((0..ids.len()).collect()), Some(ids))
         };
         let series = analysis_values(&frame, field)?.clone();
-        let tags = json_kind::frame_tags(&self.meta, &frame, field)?;
+        let tags = json_kind::frame_tags(&self.meta, &frame, field, job)?;
         job.check_cancelled()?;
         Ok(AnalysisColumn {
             series,
@@ -296,7 +296,7 @@ impl AnalysisSource {
         while let Some(batch) = reader.next_with_job(job) {
             let batch = batch?;
             let series = analysis_values(&batch.frame, field)?;
-            if let Some(tags) = json_kind::frame_tags(&self.meta, &batch.frame, field)? {
+            if let Some(tags) = json_kind::frame_tags(&self.meta, &batch.frame, field, job)? {
                 inferred.observe_rows_tagged(series, &tags, 0..series.len(), job)?;
             } else {
                 inferred.observe_rows(series, 0..series.len(), job)?;

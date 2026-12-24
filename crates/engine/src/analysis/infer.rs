@@ -196,7 +196,14 @@ fn classify_tagged(tag: u8, value: &AnyValue) -> Result<Option<ColumnKind>, AppE
 fn classify_cell(cell: CellKind, value: &AnyValue) -> Option<ColumnKind> {
     match cell {
         CellKind::Missing | CellKind::Null => None,
-        CellKind::Int => Some(ColumnKind::Int),
+        CellKind::Int => Some(
+            if anyvalue_text(value).is_some_and(|text| parse_canonical_i128(text.trim()).is_some())
+            {
+                ColumnKind::Int
+            } else {
+                ColumnKind::String
+            },
+        ),
         CellKind::Float => Some(ColumnKind::Float),
         CellKind::String => {
             let datetime = anyvalue_text(value).is_some_and(|text| {

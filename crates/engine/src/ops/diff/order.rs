@@ -1,4 +1,4 @@
-use std::{borrow::Cow, cmp::Ordering};
+use std::{borrow::Cow, cmp::Ordering, mem::size_of};
 
 use super::PendingEntry;
 use crate::{
@@ -134,7 +134,8 @@ fn compare_typed_keys(left: &[TypedKey<'_>], right: &[TypedKey<'_>]) -> Ordering
 }
 
 pub(super) fn sort_pending_entries(
-    entries: &mut Vec<PendingEntry>,
+    entries: &mut [PendingEntry],
+    remaining_bytes: usize,
     job: &JobContext,
 ) -> Result<(), AppError> {
     if entries.is_empty() {
@@ -142,6 +143,22 @@ pub(super) fn sort_pending_entries(
         return Ok(());
     }
     let width = entries[0].values.len();
+    // Account for the order buffer and every materialized comparison key
+    // before allocating them. The raw key budget already owns the input
+    // values, so the sort scratch must fit the remaining aggregation budget.
+    let order_bytes = entries
+        .len()
+        .saturating_mul(size_of::<usize>())
+        .saturating_mul(2);
+    let mut key_bytes = order_bytes;
+    for entry in entries.iter() {
+        for (value, kind) in &entry.values {
+            key_bytes = key_bytes.saturating_add(estimated_key_bytes(value, *kind));
+        }
+    }
+    if key_bytes > remaining_bytes {
+        return Err(super::budget_error());
+    }
     let mut keys = Vec::with_capacity(entries.len().saturating_mul(width));
     for (index, entry) in entries.iter().enumerate() {
         if index % 1024 == 0 {
@@ -173,9 +190,31 @@ pub(super) fn sort_pending_entries(
         cancellable_order(entries.len(), compare, || job.check_cancelled())?
     };
     drop(keys);
-    let items = std::mem::take(entries);
-    *entries = apply_order(items, order);
+    job.check_cancelled()?;
+    apply_order(entries, order);
     Ok(())
+}
+
+fn estimated_key_bytes(value: &Value, kind: CellKind) -> usize {
+    let raw = match value {
+        Value::String(text) => text.len(),
+        Value::Null => 0,
+        Value::Bool(_) => 5,
+        Value::Number(number) => number.to_string().len(),
+        Value::Array(_) | Value::Object(_) => value.to_string().len(),
+    };
+    // TypedKey itself, a potentially owned raw text copy, and the parsed
+    // exact-number digits are all live at the same time.
+    let copies = if matches!(kind, CellKind::Int | CellKind::Float) {
+        3
+    } else if matches!(value, Value::String(_)) {
+        1
+    } else {
+        2
+    };
+    size_of::<TypedKey<'static>>()
+        .saturating_add(raw.saturating_mul(copies))
+        .saturating_add(64)
 }
 
 fn status_rank(status: &str) -> usize {

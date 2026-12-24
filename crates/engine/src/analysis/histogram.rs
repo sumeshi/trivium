@@ -174,12 +174,11 @@ pub(crate) fn histogram_series_ranged_kind(
             job,
         ),
         ColumnKind::Int => {
-            let points = integer_points(series, row_indices, tags, job)?;
             let bounds = match range {
                 Some((min, max)) => Some((parse_int_bound(min)?, parse_int_bound(max)?)),
                 None => None,
             };
-            histogram_i128(column, &points, buckets, bounds, job)
+            integer_histogram(column, series, row_indices, buckets, bounds, tags, job)
         }
         ColumnKind::Datetime => {
             let mut result = annotated::datetime_histogram(
@@ -228,36 +227,24 @@ fn check_point(job: &JobContext, position: usize) -> Result<(), String> {
     Ok(())
 }
 
-fn integer_points(
-    series: &Series,
-    row_indices: &[usize],
-    tags: RowTags<'_>,
-    job: &JobContext,
-) -> Result<Vec<Option<i128>>, String> {
-    row_indices
-        .iter()
-        .enumerate()
-        .map(|(position, idx)| {
-            check_point(job, position)?;
-            Ok(int_point(series, *idx, tags.get(*idx)))
-        })
-        .collect()
-}
-
-fn histogram_i128(
+fn integer_histogram(
     column: &str,
-    points: &[Option<i128>],
+    series: &Series,
+    rows: &[usize],
     buckets: usize,
     mut range: Option<(i128, i128)>,
+    tags: RowTags<'_>,
     job: &JobContext,
 ) -> Result<Histogram, String> {
     if range.is_some_and(|(min, max)| min > max) {
         return Err("Invalid range: min is greater than max.".into());
     }
+    // Find bounds in a streaming pass so a large integer selection never
+    // allocates one optional point per row.
     if range.is_none() {
-        for (position, point) in points.iter().enumerate() {
+        for (position, &row) in rows.iter().enumerate() {
             check_point(job, position)?;
-            if let Some(value) = *point {
+            if let Some(value) = int_point(series, row, tags.get(row)) {
                 range = Some(match range {
                     Some((min, max)) => (min.min(value), max.max(value)),
                     None => (value, value),
@@ -270,11 +257,11 @@ fn histogram_i128(
     let buckets = if let Some((min, max)) = range {
         let bins = IntegerBins::new(min, max, buckets);
         let mut counts = vec![0; buckets];
-        for (position, point) in points.iter().enumerate() {
+        for (position, &row) in rows.iter().enumerate() {
             check_point(job, position)?;
-            match point {
+            match int_point(series, row, tags.get(row)) {
                 None => missing += 1,
-                Some(value) => match bins.index(*value) {
+                Some(value) => match bins.index(value) {
                     Some(index) => counts[index] += 1,
                     None => outside += 1,
                 },
@@ -292,7 +279,7 @@ fn histogram_i128(
             |index| bins.end_inclusive(index),
         )
     } else {
-        missing = points.len() as u64;
+        missing = rows.len() as u64;
         empty_buckets(buckets)
     };
     job.check_cancelled().map_err(|error| error.to_string())?;
@@ -348,16 +335,18 @@ fn empty_buckets(buckets: usize) -> Vec<HistogramBucket> {
 mod tests {
     use super::*;
     use crate::jobs::{queue_job, request_cancel, JobKind};
+    use polars::prelude::NamedFrom;
 
     #[test]
     fn integer_histogram_loops_observe_cancellation() {
         let guard = queue_job(JobKind::Analysis, None).unwrap();
         request_cancel(guard.id());
         let job = JobContext::with_job(guard, None);
-        let points = vec![Some(1_i128); 2048];
+        let series = Series::new("n".into(), (0..2048).collect::<Vec<i64>>());
+        let rows: Vec<usize> = (0..series.len()).collect();
         for range in [None, Some((1, 2))] {
             assert_eq!(
-                histogram_i128("n", &points, 2, range, &job).unwrap_err(),
+                integer_histogram("n", &series, &rows, 2, range, RowTags::CSV, &job).unwrap_err(),
                 "Cancelled."
             );
         }

@@ -28,6 +28,7 @@ pub(crate) struct TemporaryLease {
 /// Index by import order, independent of displayed columns, sorting and tab names.
 pub(crate) struct RowOrigins {
     pub names: HashMap<Uuid, String>,
+    labels: Option<Vec<String>>,
     rows: OriginRows,
 }
 
@@ -41,15 +42,34 @@ impl RowOrigins {
         let name = source.source_file_name.as_ref().unwrap_or(&source.name);
         Self {
             names: HashMap::from([(source.id, name.clone())]),
+            labels: None,
             rows: OriginRows::Selection(source.id, rows),
         }
     }
 
-    pub fn mapped(rows: Vec<RowTarget>, names: HashMap<Uuid, String>) -> Self {
+    pub fn mapped_labeled(
+        rows: Vec<RowTarget>,
+        names: HashMap<Uuid, String>,
+        labels: Vec<String>,
+    ) -> Self {
+        debug_assert_eq!(rows.len(), labels.len());
         Self {
             rows: OriginRows::Mapped(rows),
             names,
+            labels: Some(labels),
         }
+    }
+
+    pub fn source_name(&self, index: usize) -> Result<String> {
+        let target = self.get(index)?;
+        if let Some(label) = self.labels.as_ref().and_then(|labels| labels.get(index)) {
+            return Ok(label.clone());
+        }
+        Ok(self
+            .names
+            .get(&target.project_id)
+            .cloned()
+            .unwrap_or_else(|| target.project_id.to_string()))
     }
 
     pub fn get(&self, index: usize) -> Result<RowTarget> {

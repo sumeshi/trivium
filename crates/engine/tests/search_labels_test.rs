@@ -162,12 +162,14 @@ fn quoted_columns_bind_values_without_matching_unrelated_cells() {
 fn qualified_search_budgets_the_original_bytes_across_query_endpoints() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     const LIMIT: usize = 64 * 1024;
-    let value = "a".repeat(LIMIT - "x:".len());
+    let column = "x_column";
+    let prefix = format!("{column}:");
+    let value = "a".repeat(LIMIT - prefix.len());
     let fixture = Fixture::new(
         "scope-byte-limit.csv",
-        &format!("x,ranking_label\n{value},1\nnone,3\n{value},2\n"),
+        &format!("{column},ranking_label\n{value},1\nnone,3\n{value},2\n"),
     );
-    let search = format!("x:{value}");
+    let search = format!("{prefix}{value}");
     let sort_key = common::id(&fixture.columns, "ranking_label");
 
     // Locate first, before any cached results for the sorted query exist.
@@ -199,7 +201,7 @@ fn qualified_search_budgets_the_original_bytes_across_query_endpoints() {
     .unwrap();
     assert_eq!(preview.count, 2);
     assert_eq!(fixture.search(&search), [0, 2]);
-    let quoted_prefix = "\"x\":";
+    let quoted_prefix = format!("\"{column}\":");
     let quoted = format!("{quoted_prefix}{}", "a".repeat(LIMIT - quoted_prefix.len()));
     assert_eq!(fixture.search(&quoted), [0, 2]);
 
@@ -221,6 +223,21 @@ fn qualified_search_budgets_the_original_bytes_across_query_endpoints() {
     )
     .unwrap_err();
     assert!(error.to_string().contains("exceeds the 64 KiB limit"));
+}
+
+#[test]
+fn label_expansion_cannot_exceed_query_byte_limit() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let fixture = Fixture::new("label-limit.csv", "x,value\na,1\n");
+    const LIMIT: usize = 64 * 1024;
+    let search = format!("x:{}", "a".repeat(LIMIT - "x:".len()));
+    assert_eq!(search.len(), LIMIT);
+    let error =
+        query_project_rows(&fixture.store, fixture.payload(json!({"search": search}))).unwrap_err();
+    assert!(
+        error.to_string().contains("64 KiB limit"),
+        "internal ID expansion must be revalidated: {error}"
+    );
 }
 
 #[test]

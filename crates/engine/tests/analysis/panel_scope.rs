@@ -450,6 +450,92 @@ fn timeline_fields_excluding_the_time_column_accept_csv_and_json_requests() {
 }
 
 #[test]
+fn timeline_keeps_distinct_source_labels_for_repeated_project_logs() {
+    let (root, store) = common::workspace();
+    let path = root.path().join("repeat.csv");
+    fs::write(
+        &path,
+        "time,msg\n2024-01-01T00:00:00Z,alpha\n2024-01-01T00:00:01Z,beta\n",
+    )
+    .unwrap();
+    let project_id = common::import(&store, &path);
+    let ids = common::column_ids(&store, project_id);
+    let job = JobContext::none();
+    let query = |literal: &str| LogQuery {
+        project_id,
+        time: Some(ids["time"].clone()),
+        literal: literal.into(),
+        filters: QueryFilters::default(),
+    };
+    for (first, second) in [("alpha log", "beta log"), ("events", "events")] {
+        let logs = [("alpha", first), ("beta", second)]
+            .into_iter()
+            .map(|(literal, name)| LogInput {
+                count: count_log(&store, query(literal), &job).unwrap(),
+                query: query(literal),
+                name: name.into(),
+                fields: vec![ids["msg"].clone()],
+            })
+            .collect();
+        let result = open_logs_csv(&store, OpenLogsPayload { project_id, logs }, &job).unwrap();
+        let columns = common::column_ids(&store, result.meta.id);
+        let rows = common::rows(&store, result.meta.id);
+        let labels: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                common::cell_text(row, &columns["Source"])
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(labels.len(), 2);
+        assert_ne!(
+            labels[0], labels[1],
+            "same project logs need unique sources: {labels:?}"
+        );
+    }
+}
+
+#[test]
+fn timeline_includes_a_json_parent_containing_the_time_field() {
+    let (root, store) = common::workspace();
+    let path = root.path().join("nested-time.jsonl");
+    fs::write(
+        &path,
+        "{\"event\":{\"time\":\"2024-01-01T00:00:00Z\",\"msg\":\"hello\"}}\n{\"event\":\"ping\"}\n",
+    )
+    .unwrap();
+    let project_id = common::import(&store, &path);
+    let ids = common::column_ids(&store, project_id);
+    let query = || LogQuery {
+        project_id,
+        time: Some(ids["/event/time"].clone()),
+        literal: String::new(),
+        filters: QueryFilters::default(),
+    };
+    let job = JobContext::none();
+    let count = count_log(&store, query(), &job).unwrap();
+    let payload = timeline_input(
+        query(),
+        count,
+        vec![
+            ids["/event/time"].clone(),
+            ids["/event/msg"].clone(),
+            ids["/event"].clone(),
+        ],
+    );
+    let result = open_logs_csv(&store, payload, &job).unwrap();
+    let columns = common::column_ids(&store, result.meta.id);
+    let rows = common::rows(&store, result.meta.id);
+    let event = common::cell_text(&rows[0], &columns["Event"]).unwrap();
+    assert!(event.contains("event/msg=hello"), "{event}");
+    assert!(
+        event.contains("event={"),
+        "complete parent object must render: {event}"
+    );
+}
+
+#[test]
 fn timeline_orders_pre_epoch_events_and_preserves_origins_at_equal_times() {
     let (root, store) = common::workspace();
     let job = JobContext::none();

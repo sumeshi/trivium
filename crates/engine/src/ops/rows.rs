@@ -34,15 +34,6 @@ pub struct AnalysisRequest<T> {
     pub page: AnalysisPage,
 }
 
-impl<T> From<T> for AnalysisRequest<T> {
-    fn from(selection: T) -> Self {
-        Self {
-            selection,
-            page: AnalysisPage::default(),
-        }
-    }
-}
-
 #[derive(Debug, Default, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
@@ -62,6 +53,9 @@ pub struct AnalysisRowsResponse {
 const MAX_PAGE_ITEMS: usize = 100_000;
 const MAX_PAGE_BYTES: usize = 32 * 1024 * 1024;
 const PAGE_TOO_LARGE: &str = "Page exceeds 100,000 rows plus cells or 32 MiB of text. Use offset and limit or reduce pageColumns.";
+const MAX_ALL_ITEMS: usize = 200_000;
+const MAX_ALL_BYTES: usize = 64 * 1024 * 1024;
+const ALL_TOO_LARGE: &str = "Result exceeds 200,000 rows plus cells or 64 MiB of text. Use offset and limit or reduce pageColumns.";
 
 impl AnalysisPage {
     pub(super) fn read<I: Iterator<Item = usize>>(
@@ -102,8 +96,13 @@ impl AnalysisPage {
         job.check_cancelled()?;
         let ids = super::query::analysis_all_ids(store, meta, selection, job, resolve)?;
         let total = ids.len();
+        if total > MAX_ALL_ITEMS {
+            return Err(AppError::InvalidInput(ALL_TOO_LARGE.into()));
+        }
         let mut rows = Vec::new();
         let mut offset = 0;
+        let mut items = 0usize;
+        let mut bytes = 0usize;
         let mut page = RowPage::new(
             meta,
             self.page_columns.as_deref(),
@@ -111,14 +110,30 @@ impl AnalysisPage {
             None,
             PageMode::Bounded,
         )?;
+        let mut db = existing_annotation_connection(&store.database_path(&meta.id))?;
+        let tx = db.transaction().map_err(anyhow::Error::from)?;
         while offset < total {
             job.check_cancelled()?;
             page.offset = offset;
             let range = page.range(total)?;
             if range.is_empty() {
-                return Err(AppError::Message(PAGE_TOO_LARGE.into()));
+                return Err(AppError::InvalidInput(PAGE_TOO_LARGE.into()));
             }
-            let page_rows = read_page_rows(store, meta, &page, &ids[range.clone()], job)?;
+            let page_rows = read_page_rows_with(
+                store,
+                meta,
+                &page,
+                &ids[range.clone()],
+                PageAnnotations::Stored(&tx),
+                job,
+            )?;
+            for row in &page_rows {
+                items = items.saturating_add(1 + row.cells.len());
+                bytes = bytes.saturating_add(text_bytes(row));
+                if items > MAX_ALL_ITEMS || bytes > MAX_ALL_BYTES {
+                    return Err(AppError::InvalidInput(ALL_TOO_LARGE.into()));
+                }
+            }
             offset = range.start + page_rows.len();
             rows.extend(page_rows);
         }
@@ -140,17 +155,23 @@ fn read_page_rows(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let prepared = page.prepare(
-        store,
-        meta,
-        ids,
-        PageAnnotations::Stored(
-            &existing_annotation_connection(&store.database_path(&meta.id))?
-                .transaction()
-                .map_err(anyhow::Error::from)?,
-        ),
-        job,
-    )?;
+    let mut db = existing_annotation_connection(&store.database_path(&meta.id))?;
+    let tx = db.transaction().map_err(anyhow::Error::from)?;
+    read_page_rows_with(store, meta, page, ids, PageAnnotations::Stored(&tx), job)
+}
+
+fn read_page_rows_with(
+    store: &ProjectsStore,
+    meta: &ProjectMeta,
+    page: &RowPage,
+    ids: &[usize],
+    annotations: PageAnnotations<'_>,
+    job: &JobContext,
+) -> Result<Vec<ProjectRow>, AppError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let prepared = page.prepare(store, meta, ids, annotations, job)?;
     page.read_response(store, meta, ids, prepared, job)
 }
 
