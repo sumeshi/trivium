@@ -181,7 +181,12 @@
           await forgetSaveDestination('pattern', destination);
           return;
         }
-        await exportDefinitionFile('pattern', destination, JSON.stringify(snapshot, null, 2) + '\n');
+        try {
+          await exportDefinitionFile('pattern', destination, JSON.stringify(snapshot, null, 2) + '\n');
+        } catch (error) {
+          await forgetSaveDestination('pattern', destination);
+          throw error;
+        }
       });
     } catch (reason) { if (!destroyed) error = errorMessage(reason, 'Could not export pattern.'); }
     finally { if (!destroyed) busy = false; }

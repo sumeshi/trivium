@@ -390,6 +390,7 @@ let choose, rejectWrite, startWrite;
 const writing=new Promise(resolve=>{startWrite=resolve;});
 mockIPC(command=>{
  if(command==='choose_save_destination') return new Promise(resolve=>{choose=resolve;});
+ if(command==='forget_save_destination') return;
  if(command==='export_definition_file') return new Promise((_resolve,reject)=>{rejectWrite=reject;startWrite();});
  throw new Error('Unexpected IPC '+command);
 });

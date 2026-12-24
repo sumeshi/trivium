@@ -116,10 +116,16 @@
           await forgetImportFile('preset', source);
           return;
         }
-        const preset = await service.loadPreset({
-          projectId,
-          source,
-        });
+        let preset;
+        try {
+          preset = await service.loadPreset({
+            projectId,
+            source,
+          });
+        } catch (error) {
+          await forgetImportFile('preset', source);
+          throw error;
+        }
         if (!isCurrent()) return;
         if (preset.unknown_columns.length > 0) {
           error = `Unknown columns: ${preset.unknown_columns.join(', ')}`;

@@ -1,6 +1,6 @@
 <script lang="ts">
   import PanelHeader from '../PanelHeader.svelte';
-  import { chooseSaveDestination, exportDefinitionFile } from '../../saveDestination';
+  import { chooseSaveDestination, exportDefinitionFile, forgetSaveDestination } from '../../saveDestination';
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import { confirm } from '@tauri-apps/plugin-dialog';
   import { beginThemePreview, theme, themeOptions, setTheme, importThemeFile, themeCatalogWarning } from '../../appearance/theme';
@@ -32,6 +32,7 @@
   let initialDraft: UserTheme | null = null;
   let paintedDraft: UserTheme | null = null;
   let preview: ReturnType<typeof beginThemePreview> | null = null;
+  let destroyed = false;
   const composition = createCompositionGuard();
   $: validDraft = draft ? validThemeDraft(draft) : null;
   $: contrastWarning = paintedDraft ? themeContrastWarning(paintedDraft) : '';
@@ -143,8 +144,17 @@
     const definition = exportTheme($theme, `${themeBase($theme)}-copy-${crypto.randomUUID().slice(0, 8)}`);
     const selected = await chooseSaveDestination('theme', `trivium-theme-${definition.id}.json`);
     if (!selected) return;
-    await exportDefinitionFile('theme', selected, JSON.stringify(definition, null, 2));
-    message = 'Theme JSON exported.';
+    if (destroyed) {
+      await forgetSaveDestination('theme', selected);
+      return;
+    }
+    try {
+      await exportDefinitionFile('theme', selected, JSON.stringify(definition, null, 2));
+      message = 'Theme JSON exported.';
+    } catch (error) {
+      await forgetSaveDestination('theme', selected);
+      throw error;
+    }
   }));
   const chooseWallpaper = () => run(() => acceptSavePreparation(async () => {
     const selected = await chooseImportFile('wallpaper');
@@ -177,7 +187,10 @@
     else if (!event.shiftKey && (active === last || active === dialog)) { event.preventDefault(); first?.focus(); }
   };
   onMount(() => { dialog?.querySelector<HTMLElement>('button')?.focus(); });
-  onDestroy(cancelEditing);
+  onDestroy(() => {
+    destroyed = true;
+    cancelEditing();
+  });
 </script>
 
 <div class="dialog-backdrop appearance-backdrop" role="presentation">

@@ -100,24 +100,37 @@ pub(crate) enum PickerKind {
 const DATA_EXTENSIONS: &[&str] = &["csv", "json", "jsonl", "ndjson"];
 
 impl PickerKind {
-    fn dialog(self) -> (&'static str, &'static str, &'static [&'static str], bool) {
+    fn extensions(self) -> &'static [&'static str] {
+        match self {
+            Self::Data => DATA_EXTENSIONS,
+            Self::Theme | Self::Pattern | Self::Preset => &["json"],
+            Self::Iocs => &["csv"],
+            Self::Wallpaper => &["png", "jpg", "jpeg", "webp"],
+        }
+    }
+
+    fn accepts(self, path: &Path) -> bool {
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                self.extensions()
+                    .iter()
+                    .any(|allowed| extension.eq_ignore_ascii_case(allowed))
+            })
+    }
+
+    fn dialog(self) -> (&'static str, &'static str, bool) {
         match self {
             Self::Data => (
                 "Choose data files",
                 "Data files (CSV / JSON / JSONL / NDJSON)",
-                DATA_EXTENSIONS,
                 true,
             ),
-            Self::Theme => ("Choose theme file", "Trivium theme JSON", &["json"], false),
-            Self::Pattern => ("Choose pattern file", "Trivium pattern", &["json"], false),
-            Self::Preset => ("Load preset file", "Trivium preset", &["json"], false),
-            Self::Iocs => ("Import IOC rules", "IOC rules", &["csv"], false),
-            Self::Wallpaper => (
-                "Choose background image",
-                "Background image",
-                &["png", "jpg", "jpeg", "webp"],
-                false,
-            ),
+            Self::Theme => ("Choose theme file", "Trivium theme JSON", false),
+            Self::Pattern => ("Choose pattern file", "Trivium pattern", false),
+            Self::Preset => ("Load preset file", "Trivium preset", false),
+            Self::Iocs => ("Import IOC rules", "IOC rules", false),
+            Self::Wallpaper => ("Choose background image", "Background image", false),
         }
     }
 }
@@ -250,8 +263,9 @@ pub async fn choose_import_files(
     grants: tauri::State<'_, PickerGrants>,
     kind: PickerKind,
 ) -> Result<Option<Vec<String>>, String> {
-    let (title, filter, extensions, multiple) = kind.dialog();
-    let extensions: Vec<String> = extensions
+    let (title, filter, multiple) = kind.dialog();
+    let extensions: Vec<String> = kind
+        .extensions()
         .iter()
         .flat_map(|extension| case_variants(extension))
         .collect();
@@ -286,11 +300,14 @@ pub async fn choose_import_files(
             .simplified()
             .into_path()
             .map_err(|_| "Choose a local file.".to_owned())?;
+        if !kind.accepts(&path) {
+            return Err("Choose a supported file type.".into());
+        }
         let canonical = path
             .canonicalize()
             .map_err(|_| "Choose an existing file.".to_owned())?;
-        if !canonical.is_file() {
-            return Err("Choose a regular file.".into());
+        if !canonical.is_file() || !kind.accepts(&canonical) {
+            return Err("Choose a regular file of the supported type.".into());
         }
         let original = path
             .to_str()
