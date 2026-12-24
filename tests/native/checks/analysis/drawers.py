@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from row_navigation import wait_for
+from runtime import IPC_COMMAND_JS
 
 if TYPE_CHECKING:
     from workspace_ui import WorkspaceView
@@ -13,18 +14,44 @@ if TYPE_CHECKING:
 HEAVY = {"column_stats", "histogram", "time_analysis", "group_tree", "open_group_csv", "open_nearby_csv", "open_logs_csv", "extract_values"}
 
 
+def _retry_column(web: WorkspaceView, label: str, column: str, command: str) -> int:
+    """Fail one read, then retry the unchanged inputs against the real backend."""
+    web.script("""
+        const command=arguments[0], previous=window.fetch;
+        window.__restoreAnalysisFetch=()=>{window.fetch=previous;delete window.__restoreAnalysisFetch;};
+        window.fetch=(input,options,...rest)=>{
+    """ + IPC_COMMAND_JS + """
+          if(name!==command)return previous(input,options,...rest);
+          window.fetch=previous;
+          return Promise.resolve(new Response(JSON.stringify('Temporary '+name+' failure'),
+            {headers:{'Content-Type':'application/json','Tauri-Response':'error'}}));
+        };
+    """, command)
+    try:
+        web.choose(f'select[aria-label="{label}"]', column)
+        wait_for(lambda: web.script("return document.querySelector('.panel-error [role=alert]')?.textContent;"),
+                 lambda text: bool(text and command in text), f"{command} failure")
+    finally:
+        web.script("window.__restoreAnalysisFetch();")
+    before = web.checkpoint()
+    web.named("Retry", ".panel-error")
+    return before
+
+
 def verify_analysis(web: WorkspaceView, data: dict[str, Any], evidence: Path, report: dict[str, Any]) -> None:
     web.drawer("Column stats")
     web.choose('select[aria-label="Stats column"]', data["columns"]["cohort"])
     values = wait_for(lambda: web.script("return [...document.querySelectorAll('[aria-label=\"Most frequent values\"] .value-count-row')].map(e=>({value:e.querySelector('.value-label').textContent,count:Number(e.querySelector('.value-count').textContent.replaceAll(',',''))}));"), lambda value: len(value) == 2, "compact top values")
     assert sum(value["count"] for value in values) == data["total"], values
     assert web.script("return !document.querySelector('.rare-section').open;")
-    web.choose('select[aria-label="Stats column"]', data["columns"]["score"])
+    _retry_column(web, "Stats column", data["columns"]["score"], "column_stats")
+    wait_for(lambda: web.script("return !!document.querySelector('.stats-panel .value-count-row');"), bool, "retried statistics")
     wait_for(lambda: web.script("return document.querySelectorAll('.column-histogram rect').length;"), lambda value: value > 0, "numeric SVG histogram")
     web.choose('select[aria-label="Stats column"]', data["columns"]["cohort"])
     wait_for(lambda: web.script("return !document.querySelector('.column-histogram');"), bool, "text column retires the numeric histogram")
-    web.choose('select[aria-label="Stats column"]', data["columns"]["score"])
+    retry = _retry_column(web, "Stats column", data["columns"]["score"], "histogram")
     wait_for(lambda: web.script("return document.querySelectorAll('.column-histogram rect').length;"), lambda value: value > 0, "returning to the numeric column restores its histogram")
+    assert not any(entry["name"] == "column_stats" for entry in web.trace(after=retry)), "Retrying a histogram must not repeat column stats"
     web.drawer("Time analysis")
     wait_for(lambda: web.script("return !!document.querySelector('.time-panel .time-section');"), bool, "time gaps/sessions/bursts")
     assert web.script("return document.querySelector('select[aria-label=\"Sort gaps\"]').value;") == "duration"
@@ -35,7 +62,7 @@ def verify_analysis(web: WorkspaceView, data: dict[str, Any], evidence: Path, re
     wait_for(lambda: web.script("return !document.querySelector('.time-panel .time-section,.time-panel [role=status]');"),
              bool, "clearing the time column removes its previous results and loading state")
     assert not any(entry["name"] == "time_analysis" for entry in web.trace(after=time_reads)), "Clearing the column must not scan another one"
-    web.choose('select[aria-label="Time column"]', data["columns"]["timestamp"])
+    _retry_column(web, "Time column", data["columns"]["timestamp"], "time_analysis")
     wait_for(lambda: web.script("return !!document.querySelector('.time-panel .time-section');"), bool, "reselecting the same time column loads its analysis again")
     assert any(entry["name"] == "time_analysis" for entry in web.trace(after=time_reads))
     web.drawer("Timeline")
@@ -50,7 +77,7 @@ def verify_analysis(web: WorkspaceView, data: dict[str, Any], evidence: Path, re
     wait_for(lambda: web.script("return !document.querySelector('.timeline-svg,.timeline-chart');"),
              bool, "clearing the timeline column removes its previous chart")
     assert not any(entry["name"] == "histogram" for entry in web.trace(after=histogram_reads))
-    web.choose('select[aria-label="Timeline column"]', data["columns"]["timestamp"])
+    _retry_column(web, "Timeline column", data["columns"]["timestamp"], "histogram")
     wait_for(lambda: web.script("return !!document.querySelector('.timeline-chart');"), bool, "reselecting the same timeline column loads a fresh chart")
     assert any(entry["name"] == "histogram" for entry in web.trace(after=histogram_reads))
     web.named("Show all events", "#analysis-drawer")
