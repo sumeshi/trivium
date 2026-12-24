@@ -965,6 +965,47 @@ assert.equal(finished,1);
 app.$destroy();clearMocks();
 `));
 
+test('close waits for description writes and preserves the draft after a rejection or failure', () => runSvelteTest(appFixture + String.raw`
+const Description = await compileHeadless('app/DescriptionDialog');
+const Header = await compileHeadless('app/Header');
+const dialog = await mountHeadless(Description, { backend: state.backend, projectId: 'a', description: 'before' });
+const header = await mountHeadless(Header, { projectDetail: detail('a'), backend: state.backend });
+app.$inject_state({ header });
+header.$inject_state({ descriptionDialog: dialog });
+dialog.$inject_state({ draft: 'after', field: { focus() {} } });
+await tick();
+let write;
+mockIPC((command, args) => {
+  if (command === 'save_project_description') {
+    assert.deepEqual(args, { projectId: 'a', expected: 'before', description: 'after' });
+    return write.promise;
+  }
+  if (command === 'finish_app_close') { finished++; return; }
+  if (command === 'cancel_app_close') return;
+  throw new Error('Unexpected IPC ' + command);
+});
+for (const failure of [{ rejection: 'Description changed' }, Error('Disk full'), null]) {
+  assert.match(header.unsavedDraftMessage(), /description/);
+  write = Promise.withResolvers();
+  const saving = dialog.$capture_state().save();
+  const closing = state.close.request();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(get(state.closeState).phase, 'waiting');
+  assert.equal(finished, 0);
+  if (failure) write.reject(failure);
+  else write.resolve();
+  await Promise.all([saving, closing]);
+  if (failure) {
+    assert.equal(get(state.closeState).phase, 'failed');
+    await state.close.keepOpen();
+    assert.equal(dialog.$capture_state().draft, 'after');
+    assert.equal(dialog.$capture_state().error, failure.rejection ?? failure.message);
+  }
+}
+assert.equal(finished, 1);
+dialog.$destroy();header.$destroy();app.$destroy();clearMocks();
+`));
+
 test('window close protects date/time drafts and Keep open restores a failed Apply', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
 window.dispatchEvent=()=>true;

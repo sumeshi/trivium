@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
 import { get } from "svelte/store";
 import { createAppClose, installAppCloseListener } from "./appClose.ts";
 import type { AppCloseOperations } from "./appClose.ts";
@@ -152,35 +151,3 @@ test("an unmounted startup owner removes its listener without opening admission"
   await turn(); current = false; pending.resolve(true); await ready;
   assert.deepEqual(calls, ["stop"]);
 });
-
-test("an accepted description save can drain during close and failure restores the unsaved guard", () => runSvelteTest(String.raw`
-const Description = await compileHeadless('app/DescriptionDialog');
-const Header = await compileHeadless('app/Header');
-let resolveSave, rejectSave;
-const backend = { saveProjectDescription: async (projectId, expected, description) => {
-  assert.equal(projectId, 'case-a');
-  assert.equal(expected, 'before');
-  assert.equal(description, 'after');
-  return new Promise((resolve, reject) => { resolveSave = resolve; rejectSave = reject; });
-} };
-const dialog = await mountHeadless(Description, { backend, projectId: 'case-a', description: 'before' });
-await tick();
-assert.equal(dialog.hasChanges(), false);
-dialog.$inject_state({ draft: 'after', field: { focus() {} } }); await tick();
-assert.equal(dialog.hasChanges(), true);
-const header = await mountHeadless(Header, {
-  projectDetail: { project: { meta: { id: 'case-a', description: 'before' } } }, backend,
-});
-header.$inject_state({ descriptionDialog: dialog });
-assert.match(header.unsavedDraftMessage(), /description/);
-const saving = dialog.$capture_state().save();
-assert.equal(dialog.hasChanges(), false, 'an accepted save drains instead of blocking close');
-assert.equal(header.unsavedDraftMessage(), null);
-await new Promise(resolve => setImmediate(resolve));
-rejectSave(new Error('Disk full'));
-await saving; await tick();
-assert.equal(dialog.hasChanges(), true, 'a failed save restores the unsaved guard');
-assert.match(header.unsavedDraftMessage(), /description/);
-assert.match(dialog.$capture_state().error, /Disk full/);
-dialog.$destroy(); header.$destroy();
-`));
