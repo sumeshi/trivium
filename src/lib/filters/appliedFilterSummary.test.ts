@@ -6,7 +6,7 @@ import { describeCondition, describeAppliedFilters, clearFilterInputs, appendEmp
 import { createWorkspaceController } from "../workspace/controller.ts";
 import { normalizeRow } from "../table/state.ts";
 import type { ConditionNode, QueryFilters } from "../types.ts";
-import type { EditorGroup } from "../stores/condition.ts";
+import type { EditorCondition, EditorGroup } from "../stores/condition.ts";
 
 const labels = new Map([["c1", "Host"], ["c2", "Timestamp"], ["c3", "Message"]]);
 const base = (): QueryFilters => ({ search: "", flagFilter: "all", bookmarkedOnly: false, searchColumns: [], condition: null });
@@ -163,4 +163,15 @@ test("header-created rules preserve the old OR subtree, immutable source and uni
   const next = added.tree.children[1];
   assert.deepEqual(next, { type: "condition", id: added.ruleId, column: "c3", op: "contains", value: "", negated: false });
   assert.equal(new Set([added.tree.id, previous.id, "a", "b", next.id]).size, 5);
+});
+test("header-created rules expand a collapsed AND root so the new rule is visible and focusable", () => {
+  const existing: EditorCondition = { type: "condition", id: "existing", column: "c1", op: "eq", value: "a", negated: false };
+  const tree: EditorGroup = { type: "group", id: "root", kind: "and", collapsed: true, children: [existing] };
+  const added = appendEmptyColumnRule(tree, "c2");
+  assert.equal(tree.collapsed, true, "the previous editor tree is not mutated");
+  assert.equal(added.tree.kind, "and");
+  assert.equal(added.tree.collapsed, false);
+  assert.deepEqual(added.tree.children[1], {
+    type: "condition", id: added.ruleId, column: "c2", op: "contains", value: "", negated: false,
+  });
 });

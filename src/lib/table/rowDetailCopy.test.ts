@@ -281,3 +281,54 @@ try {
   assert.equal(notices.length,3);
 } finally {dialog.$destroy();}
 `));
+test('row detail retry and focus containment keep focus inside the dialog', () => runSvelteTest(fixture + String.raw`
+const dialog=await open();
+try {
+  const {handleDialogKey,keepDialogFocus,retryField}=dialog.$capture_state();
+  const retry={isConnected:true,focus(){document.activeElement=this;}};
+  const first={isConnected:true,focus(){document.activeElement=this;}};
+  const middle={isConnected:true,focus(){document.activeElement=this;}};
+  const last={isConnected:true,focus(){document.activeElement=this;}};
+  const items=[first,middle,last];
+  const field={dataset:{columnId:'focus'},querySelector(selector){
+    return selector==='button[aria-label^="Retry "]'?retry:null;
+  }};
+  const dialogEl={isConnected:true,
+    querySelectorAll(selector){return selector==='.row-detail-field'?[field]:items;},
+    contains(node){return [first,middle,last,retry,field,dialogEl].includes(node);},
+    focus(){document.activeElement=this;}};
+  const scrollEl={isConnected:true,focus(){document.activeElement=this;}};
+  dialog.$inject_state({dialogEl,scrollEl});
+  const key=(value,shiftKey=false,code=value)=>{
+    return {key:value,code,shiftKey,prevented:false,stopPropagation(){},preventDefault(){this.prevented=true;}};
+  };
+  document.activeElement=document.body;
+  let event=key('Tab');
+  handleDialogKey(event);
+  assert.equal(document.activeElement,first,'Tab from outside the dialog enters at the first stop');
+  assert.equal(event.prevented,true);
+  document.activeElement=last;
+  event=key('Tab');
+  handleDialogKey(event);
+  assert.equal(document.activeElement,first,'Tab wraps from the last stop');
+  document.activeElement=first;
+  event=key('Unidentified',true,'Tab');
+  handleDialogKey(event);
+  assert.equal(document.activeElement,last,'WebKit Shift+Tab wraps from the first stop');
+  document.activeElement=middle;
+  event=key('Tab');
+  handleDialogKey(event);
+  assert.equal(event.prevented,false,'middle Tab keeps native traversal');
+  assert.equal(document.activeElement,middle);
+  document.activeElement=document.body;
+  keepDialogFocus({target:{}});
+  assert.equal(document.activeElement,scrollEl,'focus outside the modal returns to its scroll region');
+  document.activeElement=document.body;
+  await retryField('focus');
+  assert.equal(document.activeElement,retry,'re-rendered Retry receives focus');
+  field.querySelector=()=>null;
+  document.activeElement=document.body;
+  await retryField('focus');
+  assert.equal(document.activeElement,scrollEl,'missing operation falls back to the dialog scroll region');
+} finally {dialog.$destroy();}
+`));

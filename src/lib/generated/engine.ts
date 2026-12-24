@@ -243,7 +243,15 @@ annotation_source_columns?: Array<string>,
 /**
  * Ambiguous CSV headers to review before sharing, never automatically excluded.
  */
-possible_annotation_columns?: Array<string>, column_max_chars: { [key in string]?: number }, column_kinds: { [key in string]?: string }, iocs: Array<IocEntry>, };
+possible_annotation_columns?: Array<string>, column_max_chars: { [key in string]?: number },
+/**
+ * Effective kinds after applying explicit datetime formats.
+ */
+column_kinds: { [key in string]?: string },
+/**
+ * Profile-inferred kinds before explicit datetime formats are applied.
+ */
+inferred_column_kinds?: { [key in string]?: string }, iocs: Array<IocEntry>, };
 export type DateTimeFormatRequest = { projectId: string, columnId: string, pattern: string | null, };
 export type DateTimeFormatSample = { text: string, iso: string | null, };
 export type DateTimeFormatPreview = { samples: Array<DateTimeFormatSample>, };

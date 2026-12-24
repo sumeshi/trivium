@@ -20,6 +20,7 @@
   let error = '';
   let previousPage: HTMLButtonElement;
   let nextPage: HTMLButtonElement;
+  let retryButton: HTMLButtonElement;
   let panelEl: HTMLElement;
 
   $: if ($backend && $currentProjectId) {
@@ -51,7 +52,10 @@
       void keepPageFocus(result);
       if (retryTarget) void restoreRetryFocus(retryTarget, result);
     } catch (cause) {
-      if (isCurrent()) error = errorMessage(cause, 'Could not load tags.');
+      if (isCurrent()) {
+        error = errorMessage(cause, 'Could not load tags.');
+        if (retryTarget) void restoreRetryFailureFocus(retryTarget, isCurrent);
+      }
     } finally {
       if (requests.isCurrent(ticket)) loading = false;
     }
@@ -70,14 +74,30 @@
     void reload(api, projectId, offset, get(annotationVersions)[projectId]?.tags ?? 0, true);
   }
 
+  const connected = (node: Element | null | undefined): node is Element =>
+    Boolean(node && node.isConnected !== false);
+
+  function ownsFocus(trigger: Element): boolean {
+    if (trigger !== document.body && connected(trigger) && document.activeElement === trigger) return true;
+    return Boolean(document.activeElement && document.activeElement !== document.body
+      && document.activeElement !== trigger);
+  }
+
   async function restoreRetryFocus(trigger: Element, page: TagInventory) {
     await tick();
-    if (inventory !== page) return;
-    if (trigger !== document.body && trigger.isConnected && document.activeElement === trigger) return;
-    if (document.activeElement && document.activeElement !== document.body
-      && document.activeElement !== trigger) return;
-    const target = previousPage?.isConnected ? previousPage
-      : nextPage?.isConnected ? nextPage : panelEl;
+    if (inventory !== page || ownsFocus(trigger)) return;
+    const previousAvailable = page.offset > 0 && connected(previousPage);
+    const nextAvailable = page.offset + page.tags.length < page.total && connected(nextPage);
+    const target = previousAvailable ? previousPage
+      : nextAvailable ? nextPage
+      : panelEl ?? null;
+    target?.focus({ preventScroll: true });
+  }
+
+  async function restoreRetryFailureFocus(trigger: Element, isCurrent: () => boolean) {
+    await tick();
+    if (!isCurrent() || !error || ownsFocus(trigger)) return;
+    const target = connected(retryButton) ? retryButton : panelEl ?? null;
     target?.focus({ preventScroll: true });
   }
 
@@ -146,13 +166,13 @@
     {#if error}
       <div class="tag-error" role="group" aria-label="Tag loading error">
         <p class="panel-error" role="alert">{error}</p>
-        <button type="button" class="ghost compact-action" on:click={retry} disabled={loading}>Retry</button>
+        <button type="button" class="ghost compact-action" bind:this={retryButton} on:click={retry} disabled={loading}>Retry</button>
       </div>
     {/if}
   {:else if error}
     <div class="tag-error" role="group" aria-label="Tag loading error">
       <p class="panel-error" role="alert">{error}</p>
-      <button type="button" class="ghost compact-action" on:click={retry} disabled={loading}>Retry</button>
+      <button type="button" class="ghost compact-action" bind:this={retryButton} on:click={retry} disabled={loading}>Retry</button>
     </div>
   {:else}
     <p>No tags in this case.</p>
