@@ -158,3 +158,32 @@ fn theme_symlinks_and_redirected_catalogs_cannot_overwrite_external_files() {
     assert_eq!(fs::read_to_string(external).unwrap(), "private original");
     assert!(!themes.join("other.json").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn created_theme_directories_and_profiles_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = Directory::new();
+    let themes = directory.0.join("themes");
+    save_profile(&themes, "saved", &profile("saved"), None).unwrap();
+    assert_eq!(
+        fs::metadata(&themes).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::metadata(themes.join("saved.json"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    assert_eq!(
+        fs::metadata(themes.join(".trivium.lock"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+}

@@ -128,22 +128,52 @@ impl SaveDestinations {
     }
 }
 
+fn is_windows_reserved_name(name: &str) -> bool {
+    let base = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
+    let upper = base.to_ascii_uppercase();
+    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ["COM", "LPT"].iter().any(|prefix| {
+            upper.strip_prefix(prefix).is_some_and(|suffix| {
+                suffix.len() == 1 && matches!(suffix.as_bytes()[0], b'1'..=b'9')
+            })
+        })
+}
+
 fn default_name(name: &str, extension: &str) -> String {
+    let fallback = || format!("trivium-export.{extension}");
     if name.is_empty()
         || name.len() > 255
         || matches!(name, "." | "..")
-        || name.chars().any(|c| c.is_control() || "/\\:".contains(c))
+        || name
+            .chars()
+            .any(|character| character.is_control() || matches!(character, '/' | '\\'))
     {
-        format!("trivium-export.{extension}")
-    } else {
-        name.to_owned()
+        return fallback();
     }
+    let sanitized: String = name
+        .chars()
+        .map(|character| {
+            if matches!(character, '<' | '>' | ':' | '"' | '|' | '?' | '*') {
+                '_'
+            } else {
+                character
+            }
+        })
+        .collect();
+    let trimmed = sanitized.trim_end_matches(|character| matches!(character, ' ' | '.'));
+    if trimmed.is_empty() || trimmed.len() > 255 || is_windows_reserved_name(trimmed) {
+        return fallback();
+    }
+    trimmed.to_owned()
 }
 
 fn validate_output_path(kind: SaveKind, path: &Path) -> Result<String, String> {
     if !path.is_absolute() || path.file_name().is_none() {
         return Err("Choose an absolute output file path.".into());
     }
+    let destination = path
+        .to_str()
+        .ok_or_else(|| "Choose a UTF-8 output path.".to_owned())?;
     // Keep exported project files eligible for the native data drop grant.
     if kind == SaveKind::Project
         && !path
@@ -153,9 +183,7 @@ fn validate_output_path(kind: SaveKind, path: &Path) -> Result<String, String> {
     {
         return Err("Choose a filename with a .csv extension to export these rows.".into());
     }
-    path.to_str()
-        .map(str::to_owned)
-        .ok_or_else(|| "Choose a UTF-8 output path.".to_owned())
+    Ok(destination.to_owned())
 }
 
 #[tauri::command]
@@ -297,6 +325,40 @@ mod tests {
             assert_eq!(default_name(name, "csv"), "trivium-export.csv");
         }
         assert_eq!(default_name("データ.csv", "csv"), "データ.csv");
+    }
+
+    #[test]
+    fn save_dialog_sanitizes_windows_invalid_reserved_and_trailing_names() {
+        for (name, expected) in [
+            ("report<1>.csv", "report_1_.csv"),
+            ("name:with*chars?.csv", "name_with_chars_.csv"),
+            ("trailing.csv... ", "trailing.csv"),
+            ("trailing.csv   ", "trailing.csv"),
+            ("CON.csv", "trivium-export.csv"),
+            ("nul", "trivium-export.csv"),
+            ("COM1.csv", "trivium-export.csv"),
+            ("lpt9.txt", "trivium-export.csv"),
+            ("COM10.csv", "COM10.csv"),
+            ("console.csv", "console.csv"),
+        ] {
+            assert_eq!(default_name(name, "csv"), expected, "{name}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_output_paths_are_rejected_with_an_explicit_error() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+
+        let root = std::env::temp_dir();
+        for kind in [SaveKind::Project, SaveKind::Pattern] {
+            for name in [b"result-\xff.csv".to_vec(), b"result-\xff".to_vec()] {
+                let path = root.join(OsString::from_vec(name));
+                let error = validate_output_path(kind, &path).unwrap_err();
+                assert!(error.contains("UTF-8"), "{error}");
+            }
+        }
     }
 
     #[test]

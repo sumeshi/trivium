@@ -88,7 +88,8 @@ pub(crate) fn validate_destination(
 }
 
 /// Managed case and configuration trees are not export directories. Desktop
-/// preference paths are configured explicitly; a CLI store's parent stays usable.
+/// preference paths are configured explicitly or detected from the desktop
+/// workspace layout; an ordinary CLI store's parent stays usable.
 fn existing_output(destination: &Path, store: &ProjectsStore) -> Result<bool, AppError> {
     let (directories, files) = store.managed_output_paths();
     let destination_path = canonical_path(destination).context("failed to resolve output path")?;
