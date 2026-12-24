@@ -52,7 +52,7 @@ async function environment(run: (f: {
         writes.push(destination); await gate;
         if (typeof fail === "function" ? fail(destination) : fail) throw new Error("Theme disk failure");
         if (command === "save_theme_profile" && profile.expected !== (files.get(destination) ?? null)) {
-          throw { catalogError: "This theme changed." };
+          throw { rejection: "This theme changed." };
         }
         files.set(destination, profile.text); return;
       }

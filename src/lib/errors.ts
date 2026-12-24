@@ -17,11 +17,8 @@ const JOB_LIMIT_MESSAGES = new Set<string>([
 /** One error-normalization rule for Tauri's string rejections and JS errors. */
 function rejectionMessage(error: unknown): string | null {
   if (typeof error !== "object" || error === null) return null;
-  for (const key of ["rejection", "catalogError"] as const) {
-    const value = (error as Record<string, unknown>)[key];
-    if (typeof value === "string" && value.trim().length > 0) return value;
-  }
-  return null;
+  const value = "rejection" in error ? error.rejection : null;
+  return typeof value === "string" && value.trim().length > 0 ? value : null;
 }
 
 export function errorMessage(error: unknown, fallback = "Operation failed."): string {
@@ -45,16 +42,6 @@ function matchesError(error: unknown, predicate: (error: unknown, message: strin
       : undefined;
   }
   return false;
-}
-
-export class CatalogRejectedError extends Error {}
-
-export function rethrowCatalogError(error: unknown): never {
-  if (typeof error === "object" && error !== null && "catalogError" in error
-    && typeof error.catalogError === "string") {
-    throw new CatalogRejectedError(error.catalogError);
-  }
-  throw error;
 }
 
 export class StorageRejectedError extends Error {}

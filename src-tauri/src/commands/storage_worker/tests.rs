@@ -4,8 +4,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn receive<T: std::fmt::Debug>(receiver: &mut Receiver<Result<T, String>>) -> Result<T, String> {
-    receive_value(receiver)
+fn receive<T>(receiver: &mut StorageReply<T>) -> Result<T, String> {
+    receive_value(receiver).map_err(StorageWriteFailure::into_message)
 }
 
 fn receive_value<T>(receiver: &mut Receiver<T>) -> T {
@@ -93,7 +93,10 @@ fn expected_rejections_do_not_poison_the_save_failure_ledger() {
         let mut reply = pool
             .submit::<(), _>(Uuid::new_v4(), move || Err(rejection))
             .unwrap();
-        assert!(receive(&mut reply).is_err());
+        assert!(matches!(
+            receive_value(&mut reply),
+            Err(StorageWriteFailure::Rejected { .. })
+        ));
     }
     let mut drained = pool.seal_and_drain().unwrap();
     assert!(receive_value(&mut drained).result.is_ok());

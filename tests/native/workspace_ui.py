@@ -258,7 +258,7 @@ class WorkspaceView(WebView):
             message:String(e.reason),name:e.reason?.name,rejection:true}));
           const original=window.fetch;
           const failed=(entry,error)=>{
-            const detail=error?.sourceError??error?.deleteError??error?.rejection??error?.catalogError;
+            const detail=error?.sourceError??error?.deleteError??error?.rejection;
             entry.error=typeof detail==='string'?detail:String(error);
             if(typeof error?.rejection==='string')entry.rejected=true;
             // Record the matching cancellation before the bounded trace evicts it.

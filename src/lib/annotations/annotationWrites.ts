@@ -65,7 +65,7 @@ export function queueAnnotationWrite<T>(
 }
 
 export function queueAfterAnnotationWrites<T>(projectId: string, read: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-  return acceptSave(() => queueAnnotationRead([projectId], read, "Export", signal), error =>
+  return acceptSave(() => reserveAnnotationRead([projectId], read, "Export", signal, false), error =>
     error instanceof AnnotationSaveBlockedError || isJobCancelled(error) || isResultChanged(error));
 }
 
@@ -82,8 +82,15 @@ function checkAnnotationFailures(
 }
 
 /** Reserve all sources together, after earlier saves and before later edits. */
-export async function queueAnnotationRead<T>(
-  projectIds: readonly string[], read: () => Promise<T>, label: AnnotationReadLabel | "Export", signal?: AbortSignal,
+export function queueAnnotationRead<T>(
+  projectIds: readonly string[], read: () => Promise<T>, label: AnnotationReadLabel, signal?: AbortSignal,
+): Promise<T> {
+  return reserveAnnotationRead(projectIds, read, label, signal, true);
+}
+
+async function reserveAnnotationRead<T>(
+  projectIds: readonly string[], read: () => Promise<T>, label: AnnotationReadLabel | "Export",
+  signal: AbortSignal | undefined, releaseOnCancel: boolean,
 ): Promise<T> {
   let release!: () => void;
   const done = new Promise<void>(resolve => { release = () => resolve(); });
@@ -95,7 +102,7 @@ export async function queueAnnotationRead<T>(
   });
   // A cancelled analysis may still return a temporary file for its owner to discard.
   // Only exports must keep their reservation through the actual file write.
-  if (label !== "Export") signal?.addEventListener("abort", release, { once: true });
+  if (releaseOnCancel) signal?.addEventListener("abort", release, { once: true });
   try {
     await Promise.all(sources.map(source => source.tail));
     if (signal?.aborted) throw new Error(ERROR_MESSAGES.cancelled);
@@ -113,7 +120,7 @@ export function forgetAnnotationWrites(projectId: string): void {
 
 /** Wait for writes and reject once if an annotation write failed since it was last acknowledged. */
 export async function awaitAnnotationWritesChecked(
-  projectIds: readonly string[], label: AnnotationReadLabel | "Export", signal?: AbortSignal,
+  projectIds: readonly string[], label: AnnotationReadLabel, signal?: AbortSignal,
   isActive?: () => boolean,
 ): Promise<void> {
   const ids = [...new Set(projectIds)];
@@ -121,7 +128,7 @@ export async function awaitAnnotationWritesChecked(
     const queue = queues.get(id);
     return queue ? [{ id, queue, acknowledgedFailures: queue.acknowledgedFailures }] : [];
   });
-  await Promise.all(sources.map(({ id }) => waitForAnnotationWrites(id)));
+  await Promise.all(sources.map(({ id }) => waitForQueue(id, "lastWrite")));
   if (signal?.aborted) throw new Error(ERROR_MESSAGES.cancelled);
   if (isActive && !isActive()) return;
   for (const { id, queue } of sources) {
@@ -130,9 +137,12 @@ export async function awaitAnnotationWritesChecked(
   checkAnnotationFailures(sources, label);
 }
 
-/** Reopening needs committed edits. Deleting also waits for active snapshots. */
-export async function waitForAnnotationWrites(projectId: string, { includeReads = false } = {}): Promise<void> {
-  const key = includeReads ? "tail" : "lastWrite";
+/** Deletion also waits for active snapshots, without acknowledging prior failures. */
+export function drainAnnotationsForDeletion(projectId: string): Promise<void> {
+  return waitForQueue(projectId, "tail");
+}
+
+async function waitForQueue(projectId: string, key: "tail" | "lastWrite"): Promise<void> {
   let pending = queues.get(projectId)?.[key];
   while (pending) {
     await pending;

@@ -3,7 +3,7 @@ import type { Backend } from "../backend";
 import type { ViewState } from "../types";
 import type { History } from "./viewState";
 import { acceptSave } from "./saveDrain.ts";
-import { errorMessage, isStorageRejected } from "../errors.ts";
+import { errorMessage, isJobLimitError, isStorageRejected } from "../errors.ts";
 import type { ExtractPanelState } from "../patterns/extractTypes";
 import type { AnalysisInputs } from "../analysis/analysisInputs";
 
@@ -86,7 +86,7 @@ export function saveWorkspaceView(
     }).catch(() => {});
     return next;
   }).catch(error => {
-    if (!notify || !isStorageRejected(error)) throw error;
+    if (!notify || isJobLimitError(error) || !isStorageRejected(error)) throw error;
     // An incomplete query can be edited again, but cannot be flushed by retrying close.
     notify(errorMessage(error, "View settings were not saved."));
   });

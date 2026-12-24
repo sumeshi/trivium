@@ -1,6 +1,6 @@
 import type * as Wire from "./generated/engine";
 import { invoke } from "@tauri-apps/api/core";
-import { awaitAnnotationWritesChecked, forgetAnnotationWrites, queueAfterAnnotationWrites, queueAnnotationRead, queueAnnotationWrite, waitForAnnotationWrites } from "./annotations/annotationWrites.ts";
+import { awaitAnnotationWritesChecked, forgetAnnotationWrites, queueAfterAnnotationWrites, queueAnnotationRead, queueAnnotationWrite, drainAnnotationsForDeletion } from "./annotations/annotationWrites.ts";
 import type { AnnotationReadLabel } from "./annotations/annotationWrites";
 import type { FormatDefinition, FormatCatalog, FormatCatalogEntry } from "./patterns/formats";
 import type { ExtractBackend, ExtractPayload } from "./patterns/extractTypes";
@@ -10,7 +10,7 @@ import { conditionTags, markAnnotationsChanged, markBulkAnnotationsChanged, forg
 import { acceptSave, trackAcceptedSave } from "./workspace/saveDrain.ts";
 import { waitForWorkspaceSave } from "./workspace/session.ts";
 import { applyBulkAnnotation } from "./annotations/bulkAnnotation.ts";
-import { CatalogRejectedError, rethrowCatalogError, BulkUndoRejectedError, importSourceErrorMessage, isBulkUndoRejected, isJobCancelled, isMemoConflict, isResultChanged, rethrowStorageRejection } from "./errors.ts";
+import { BulkUndoRejectedError, importSourceErrorMessage, isBulkUndoRejected, isJobCancelled, isMemoConflict, isResultChanged, rethrowStorageRejection } from "./errors.ts";
 import { IocRuleSourceError, isIocRuleSourceError, persistAndApplyIocRule, type ApplyIocRuleArgs, type IocApplyProgress, type IocApplyResult } from "./annotations/iocRules.ts";
 import type {
   IocEntry,
@@ -395,14 +395,12 @@ class NativeBackend implements Backend {
   listFormats(): Promise<FormatCatalog> { return invoke("list_formats"); }
   saveFormat(definition: FormatDefinition, expected: FormatDefinition | null): Promise<FormatCatalogEntry> {
     return acceptSave(
-      () => invoke<FormatCatalogEntry>("save_format", { payload: { definition, expected } }).catch(rethrowCatalogError),
-      error => error instanceof CatalogRejectedError,
+      () => invoke<FormatCatalogEntry>("save_format", { payload: { definition, expected } }).catch(rethrowStorageRejection),
     );
   }
   deleteFormat(expected: FormatDefinition): Promise<void> {
     return acceptSave(
-      () => invoke<void>("delete_format", { payload: { expected } }).catch(rethrowCatalogError),
-      error => error instanceof CatalogRejectedError,
+      () => invoke<void>("delete_format", { payload: { expected } }).catch(rethrowStorageRejection),
     );
   }
 
@@ -475,7 +473,7 @@ class NativeBackend implements Backend {
   deleteProject(projectId: string): Promise<void> {
     return acceptSave(async () => {
       // A closed tab can still own accepted writes, including its teardown view.
-      await Promise.all([waitForWorkspaceSave(projectId), waitForAnnotationWrites(projectId, { includeReads: true })]);
+      await Promise.all([waitForWorkspaceSave(projectId), drainAnnotationsForDeletion(projectId)]);
       const request = { projectId };
       try {
         await invoke("delete_project", { request });

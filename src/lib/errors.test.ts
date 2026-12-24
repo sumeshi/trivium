@@ -4,7 +4,6 @@ import { test } from "node:test";
 import {
   BulkPreviewStaleError,
   BulkUndoRejectedError,
-  CatalogRejectedError,
   ERROR_MESSAGES,
   StorageRejectedError,
   errorMessage,
@@ -16,7 +15,6 @@ import {
   isMemoConflict,
   isResultChanged,
   isStorageRejected,
-  rethrowCatalogError,
   rethrowStorageRejection,
 } from "./errors.ts";
 
@@ -104,14 +102,6 @@ test("envelope classifications preserve their dedicated error types and messages
   assert.equal(isBulkUndoRejected(wrapped(undo)), true);
   assert.equal(isBulkUndoRejected("No bulk operation to undo."), false);
 
-  assert.throws(
-    () => rethrowCatalogError({ catalogError: "This pattern changed. Reload patterns before editing it again." }),
-    error => error instanceof CatalogRejectedError
-      && error.message === "This pattern changed. Reload patterns before editing it again.",
-  );
-  const plain = new Error("Catalog write failed.");
-  assert.throws(() => rethrowCatalogError(plain), error => error === plain);
-
   assert.equal(importSourceErrorMessage({ sourceError: "IOC CSV line 3: invalid flag" }), "IOC CSV line 3: invalid flag");
   for (const error of [null, undefined, "Import failed.", new Error("Import failed."), { sourceError: 1 }]) {
     assert.equal(importSourceErrorMessage(error), null);
@@ -133,7 +123,6 @@ test("storage rejections preserve their message and classify expected failures",
   assert.equal(isStorageRejected(wrapped(rejection)), true);
   assert.equal(isStorageRejected("Unknown format token: q."), false);
   assert.equal(isStorageRejected("Invalid preset search columns."), false);
-  assert.equal(isStorageRejected({ catalogError: "Unknown view column: c9." }), true);
   assert.equal(isStorageRejected("Disk full."), false);
   assert.equal(errorMessage({ rejection: "Enter a valid date/time format." }), "Enter a valid date/time format.");
   assert.equal(isStorageRejected({ rejection: "Enter a valid date/time format." }), true);

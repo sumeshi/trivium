@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   awaitAnnotationWritesChecked, forgetAnnotationWrites, hasPendingFilterWrites, queueAfterAnnotationWrites,
-  queueAnnotationWrite, waitForAnnotationWrites,
+  queueAnnotationWrite, drainAnnotationsForDeletion,
 } from "./annotationWrites.ts";
 
 function deferred() {
@@ -23,13 +23,13 @@ test("closing and reopening waits for the old annotation commit while another ca
     return { flag, count };
   });
   const readAfterReopen = async (projectId: string) => {
-    await waitForAnnotationWrites(projectId);
+    await awaitAnnotationWritesChecked([projectId], "Project");
     reopened = true;
     return { flag, count };
   };
   const reopening = readAfterReopen("annotation-reopen-a");
   let independent = false;
-  await waitForAnnotationWrites("annotation-reopen-b").then(() => { independent = true; });
+  await awaitAnnotationWritesChecked(["annotation-reopen-b"], "Project").then(() => { independent = true; });
   await turn();
   assert.equal(independent, true);
   assert.equal(reopened, false);
@@ -44,7 +44,7 @@ test("same-case mutations keep order across tab instances and a reopen includes 
   const changes: string[] = [];
   const old = queueAnnotationWrite("annotation-order-a", async () => { await first.promise; changes.push("flag"); });
   let ready = false;
-  const reopen = waitForAnnotationWrites("annotation-order-a").then(() => { ready = true; });
+  const reopen = awaitAnnotationWritesChecked(["annotation-order-a"], "Project").then(() => { ready = true; });
   const bulk = queueAnnotationWrite("annotation-order-a", async () => { await second.promise; changes.push("bulk"); });
   await queueAnnotationWrite("annotation-order-b", async () => { changes.push("other case"); });
   first.resolve(); await turn();
@@ -58,18 +58,18 @@ test("same-case mutations keep order across tab instances and a reopen includes 
   assert.equal(ready, true);
 });
 
-test("a failed edit remains rejected to its caller and cannot block the next edit or a reopened case", async () => {
+test("a failed edit rejects a pending reopen without blocking the next edit or a fresh retry", async () => {
   const held = deferred();
   const failed = queueAnnotationWrite("annotation-failure", () => held.promise);
   const rejected = assert.rejects(failed, /storage failed/);
   let saved = false;
   const next = queueAnnotationWrite("annotation-failure", async () => { saved = true; return "saved"; });
-  const reopened = waitForAnnotationWrites("annotation-failure");
+  const reopened = assert.rejects(awaitAnnotationWritesChecked(["annotation-failure"], "Project"), /annotation could not be saved/);
   held.reject(new Error("storage failed"));
   await Promise.all([rejected, next, reopened]);
   assert.equal(saved, true);
   assert.equal(hasPendingFilterWrites("annotation-failure"), false);
-  await waitForAnnotationWrites("annotation-failure");
+  await awaitAnnotationWritesChecked(["annotation-failure"], "Project");
 });
 
 test("an export snapshot follows earlier writes and prevents later writes from overtaking it", async () => {
@@ -105,10 +105,10 @@ test("all exports requested before a save failure is acknowledged stop; a fresh 
   assert.equal(await exportSnapshot(), 1);
 });
 
-test("a settled failed save survives lenient reopen waiting and an intervening successful write", async () => {
+test("a settled failed save survives an abandoned deletion and an intervening successful write", async () => {
   const projectId = "annotation-export-settled-failure";
   await assert.rejects(queueAnnotationWrite(projectId, async () => { throw new Error("failed"); }));
-  await waitForAnnotationWrites(projectId);
+  await drainAnnotationsForDeletion(projectId);
   await queueAnnotationWrite(projectId, async () => "saved");
   await assert.rejects(queueAfterAnnotationWrites(projectId, async () => assert.fail("must not export")),
     /Check the annotations before retrying the export/);

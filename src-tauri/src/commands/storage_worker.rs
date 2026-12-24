@@ -14,6 +14,8 @@ use uuid::Uuid;
 const WORKERS: usize = 2;
 const MAX_PENDING: usize = 128;
 
+type StorageReply<T> = Receiver<Result<T, StorageWriteFailure>>;
+
 struct Task {
     project: Uuid,
     work: Box<dyn FnOnce() -> Option<String> + Send>,
@@ -69,11 +71,7 @@ impl StorageWorker {
         Ok(pool)
     }
 
-    pub(super) fn submit<T, F>(
-        &self,
-        project: Uuid,
-        work: F,
-    ) -> Result<Receiver<Result<T, String>>, String>
+    pub(super) fn submit<T, F>(&self, project: Uuid, work: F) -> Result<StorageReply<T>, String>
     where
         T: Send + 'static,
         F: FnOnce() -> Result<T, AppError> + Send + 'static,
@@ -86,7 +84,7 @@ impl StorageWorker {
         project: Uuid,
         writes: bool,
         work: F,
-    ) -> Result<Receiver<Result<T, String>>, String>
+    ) -> Result<StorageReply<T>, String>
     where
         T: Send + 'static,
         F: FnOnce() -> Result<T, AppError> + Send + 'static,
@@ -102,19 +100,16 @@ impl StorageWorker {
         queue.tasks.push_back(Task {
             project,
             work: Box::new(move || {
-                let (result, failure): (Result<T, String>, Option<String>) =
-                    match catch_unwind(AssertUnwindSafe(work)) {
-                        Ok(Ok(value)) => (Ok(value), None),
-                        Ok(Err(error)) => {
-                            let failed = writes && !error.is_rejection();
-                            let message = error.to_string();
-                            (Err(message.clone()), failed.then_some(message))
-                        }
-                        Err(_) => {
-                            let message = "Storage operation panicked.".to_string();
-                            (Err(message.clone()), writes.then_some(message))
-                        }
-                    };
+                let result = match catch_unwind(AssertUnwindSafe(work)) {
+                    Ok(result) => result.map_err(StorageWriteFailure::from_app_error),
+                    Err(_) => Err(StorageWriteFailure::Other(
+                        "Storage operation panicked.".into(),
+                    )),
+                };
+                let failure = match &result {
+                    Err(StorageWriteFailure::Other(message)) if writes => Some(message.clone()),
+                    _ => None,
+                };
                 // Closing a tab drops its reply, never an accepted save.
                 let _ = sender.blocking_send(result);
                 failure
@@ -229,7 +224,10 @@ pub(super) fn storage_worker() -> Result<&'static StorageWorker, String> {
         .map_err(Clone::clone)
 }
 
-pub(crate) async fn run_storage<T, F>(project: Uuid, work: F) -> Result<T, String>
+pub(super) async fn run_storage_write<T, F>(
+    project: Uuid,
+    work: F,
+) -> Result<T, StorageWriteFailure>
 where
     T: Send + 'static,
     F: FnOnce() -> Result<T, AppError> + Send + 'static,
@@ -242,7 +240,7 @@ where
         .ok_or_else(|| "Storage worker stopped before returning a result.".to_string())?
 }
 
-#[derive(serde::Serialize)]
+#[derive(Debug, serde::Serialize)]
 #[serde(untagged)]
 pub enum StorageWriteFailure {
     Rejected {
@@ -280,48 +278,14 @@ impl From<String> for StorageWriteFailure {
     }
 }
 
-pub(super) async fn run_storage_write<T, F>(
-    project: Uuid,
-    work: F,
-) -> Result<T, StorageWriteFailure>
+pub(crate) async fn run_storage<T, F>(project: Uuid, work: F) -> Result<T, String>
 where
     T: Send + 'static,
     F: FnOnce() -> Result<T, AppError> + Send + 'static,
 {
-    run_storage(project, move || match work() {
-        Ok(value) => Ok(Ok(value)),
-        Err(error) if error.is_rejection() => Ok(Err(StorageWriteFailure::Rejected {
-            message: error.to_string(),
-        })),
-        Err(error) => Err(error),
-    })
-    .await
-    .map_err(StorageWriteFailure::Other)?
-}
-
-#[derive(serde::Serialize)]
-#[serde(untagged)]
-pub enum CatalogWriteFailure {
-    Rejected {
-        #[serde(rename = "catalogError")]
-        message: String,
-    },
-    Other(String),
-}
-
-pub(super) async fn run_catalog_write<T, F>(work: F) -> Result<T, CatalogWriteFailure>
-where
-    T: Send + 'static,
-    F: FnOnce() -> Result<T, AppError> + Send + 'static,
-{
-    run_storage(Uuid::nil(), move || match work() {
-        Err(error) if error.is_rejection() => Ok(Err(CatalogWriteFailure::Rejected {
-            message: error.to_string(),
-        })),
-        result => result.map(Ok),
-    })
-    .await
-    .map_err(CatalogWriteFailure::Other)?
+    run_storage_write(project, work)
+        .await
+        .map_err(StorageWriteFailure::into_message)
 }
 
 pub(crate) async fn run_storage_read<T, F>(project: Uuid, work: F) -> Result<T, String>
@@ -334,6 +298,7 @@ where
         .recv()
         .await
         .ok_or_else(|| "Storage worker stopped before returning a result.".to_string())?
+        .map_err(StorageWriteFailure::into_message)
 }
 
 #[cfg(test)]

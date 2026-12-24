@@ -7,6 +7,7 @@ import { createWorkspaceController } from "./controller.ts";
 import { createWorkspaceView } from "./view.ts";
 import { copyWorkspaceSession } from "./session.ts";
 import { normalizeRow } from "../table/state.ts";
+import { ERROR_MESSAGES } from "../errors.ts";
 import { flushAllSaves } from "./saveDrain.ts";
 import type { GroupPanelState } from "../analysis/grouping.ts";
 
@@ -430,6 +431,22 @@ test("an incomplete query keeps the saved revision without blocking close or lat
   workspace.search.set("login | logout");
   await view.flushPersist(id, false, true);
   assert.deepEqual(attempts, ["login |", "login | logout"]);
+  workspace.dispose();
+});
+
+test("a busy storage queue leaves the same view eligible for retry without recording a failed write", async () => {
+  const id = "busy-view";
+  const attempts: string[] = [];
+  const { workspace, view } = setup({ saveViewState: async ({ state }) => {
+    attempts.push(state.search);
+    if (attempts.length === 1) throw { rejection: ERROR_MESSAGES.storageQueueFull };
+    return "saved";
+  } }, id);
+  workspace.search.set("login");
+  await assert.rejects(view.flushPersist(id, false, true), { rejection: ERROR_MESSAGES.storageQueueFull });
+  await flushAllSaves();
+  await view.flushPersist(id, false, true);
+  assert.deepEqual(attempts, ["login", "login"]);
   workspace.dispose();
 });
 

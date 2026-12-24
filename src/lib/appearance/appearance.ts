@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
-import { readPreference, writePreference } from "../preferences.ts";
+import { readPreference, saveLivePreference, writePreference } from "../preferences.ts";
 import { get, writable } from "svelte/store";
-import { acceptSave, trackAcceptedSave } from "../workspace/saveDrain.ts";
+import { acceptSave } from "../workspace/saveDrain.ts";
 import { DEFAULT_WALLPAPER, parseWallpaperImage, parseWallpaperSettings } from "./appearanceModel.ts";
 import type { WallpaperImage, WallpaperSettings } from "./appearanceModel";
 
@@ -70,7 +70,7 @@ function persist(settings: WallpaperSettings, coalesce = false) {
     operation = pendingWrite.then(async () => {
       await ready;
       if (scheduled === entry) scheduled = null;
-      await writeSettings(entry.settings);
+      await saveLivePreference("appearance.json", JSON.stringify(entry.settings, null, 2));
     });
     entry.operation = operation; scheduled = entry;
   } else {
@@ -83,7 +83,6 @@ function persist(settings: WallpaperSettings, coalesce = false) {
     }
     operation = pendingWrite.then(() => writeSettings(settings));
   }
-  trackAcceptedSave(operation);
   pendingWrite = operation.catch(() => {});
   return operation;
 }

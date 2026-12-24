@@ -18,6 +18,11 @@ export function writePreference(key: Preference, text: string): Promise<void> {
   return invoke<void>("write_preference", { key, text }).catch(rethrowStorageRejection);
 }
 
-export function reportPreferenceRejection(error: unknown): void {
-  if (isExpectedStorageFailure(error)) showToast(errorMessage(error, "Could not save this setting."), "error");
+/** Live preferences can outlast their dialog. Report each refused write once. */
+export async function saveLivePreference(key: Preference, text: string): Promise<void> {
+  try { await writePreference(key, text); }
+  catch (error) {
+    if (!isExpectedStorageFailure(error)) throw error;
+    showToast(errorMessage(error, "Could not save this setting."), "error");
+  }
 }

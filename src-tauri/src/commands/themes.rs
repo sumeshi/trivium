@@ -8,10 +8,11 @@ use trivium_engine::{
     storage::{lock_catalog, write_file_atomic},
     store::ensure_ordinary_directory,
 };
+use uuid::Uuid;
 
 use super::{
     bounded_file::{read_text, ImportTextKind},
-    storage_worker::{run_catalog_write, CatalogWriteFailure},
+    storage_worker::{run_storage_write, StorageWriteFailure},
 };
 
 include!(concat!(env!("OUT_DIR"), "/builtin_themes.rs"));
@@ -125,7 +126,7 @@ fn save_profile(
     validate_profile(id, text)?;
     ensure_ordinary_directory(directory).map_err(|failure| {
         if failure.kind() == std::io::ErrorKind::InvalidInput {
-            error("The theme folder must be an ordinary directory.")
+            rejected("The theme folder must be an ordinary directory.")
         } else {
             AppError::Other(failure.into())
         }
@@ -180,15 +181,18 @@ pub async fn save_theme_profile(
     id: String,
     text: String,
     expected: Option<String>,
-) -> Result<(), CatalogWriteFailure> {
+) -> Result<(), StorageWriteFailure> {
     let directory = app
         .path()
         .app_local_data_dir()
         .map_err(|error| {
-            CatalogWriteFailure::Other(format!("Could not locate theme storage: {error}"))
+            StorageWriteFailure::Other(format!("Could not locate theme storage: {error}"))
         })?
         .join("themes");
-    run_catalog_write(move || save_profile(&directory, &id, &text, expected.as_deref())).await
+    run_storage_write(Uuid::nil(), move || {
+        save_profile(&directory, &id, &text, expected.as_deref())
+    })
+    .await
 }
 
 #[cfg(test)]

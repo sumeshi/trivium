@@ -1,5 +1,5 @@
 import { mkdir, readDir } from "@tauri-apps/plugin-fs";
-import { cachedPreference, readPreference, reportPreferenceRejection, writePreference } from "../preferences.ts";
+import { cachedPreference, readPreference, saveLivePreference, writePreference } from "../preferences.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { appLocalDataDir, join } from "@tauri-apps/api/path";
 import { get, writable } from "svelte/store";
@@ -8,7 +8,7 @@ import { createCachedTheme, createThemePreference, DEFAULT_THEME, EDITABLE_THEME
   THEME_STORAGE_KEY, themeBase } from "./themeModel.ts";
 import type { Theme, UserTheme } from "./themeModel.ts";
 import { acceptSave, acceptSavePreparation, trackAcceptedSave } from "../workspace/saveDrain.ts";
-import { CatalogRejectedError, rethrowCatalogError } from "../errors.ts";
+import { rethrowStorageRejection } from "../errors.ts";
 import { readImportText } from "../utils/boundedText.ts";
 import { formatCount } from "../utils/formatCount.ts";
 import { MAX_USER_THEMES } from "../generated/engine.ts";
@@ -59,8 +59,12 @@ function queueWrite(work: () => Promise<void>, expectedFailure?: (error: unknown
   pendingWrite = write.catch(() => {});
   return write;
 }
-async function themeDirectory() {
-  return join(await appLocalDataDir(), "themes");
+async function themeFiles() {
+  const directory = await join(await appLocalDataDir(), "themes");
+  await mkdir(directory, { recursive: true });
+  const names = (await readDir(directory))
+    .filter(entry => entry.isFile && entry.name.endsWith(".json")).map(entry => entry.name);
+  return { directory, names };
 }
 function cacheThemePreference(theme: Theme, preference: string) {
   try { localStorage.setItem(THEME_KEY, preference); } catch {}
@@ -83,23 +87,27 @@ export async function initTheme() {
   const invalid: string[] = [];
   let catalogFailed = false;
   try {
-    const directory = await themeDirectory();
-    await mkdir(directory, { recursive: true });
-    const files = (await readDir(directory)).filter(entry => entry.isFile && entry.name.endsWith(".json")).sort((a, b) => a.name.localeCompare(b.name));
-    const bounded = files.slice(0, MAX_USER_THEMES);
-    const skipped = files.length - bounded.length;
-    if (skipped && selectedFile) {
-      const selected = files.findIndex(entry => entry.name === selectedFile);
-      if (selected >= MAX_USER_THEMES) bounded[MAX_USER_THEMES - 1] = files[selected];
-    }
-    for (const entry of bounded) {
+    const { directory, names } = await themeFiles();
+    names.sort((a, b) => a.localeCompare(b));
+    const loadProfile = async (name: string) => {
       try {
-        const text = await readImportText(await join(directory, entry.name), "theme");
+        const text = await readImportText(await join(directory, name), "theme");
         const definition = parseUserTheme(text);
+        if (name !== `${definition.id}.json`) throw new Error("Theme ID does not match its filename.");
         if (load === catalogLoad) addCatalogTheme(definition, text, readAt);
+        return true;
+      } catch {
+        invalid.push(name);
+        return false;
       }
-      catch { invalid.push(entry.name); }
+    };
+    const bounded = names.slice(0, MAX_USER_THEMES);
+    let skipped = names.length - bounded.length;
+    if (selectedFile && names.indexOf(selectedFile) >= MAX_USER_THEMES) {
+      if (await loadProfile(selectedFile)) bounded.pop();
+      else skipped--;
     }
+    for (const name of bounded) await loadProfile(name);
     if (load === catalogLoad) {
       const warnings = [];
       if (invalid.length) warnings.push(`Could not load themes: ${invalid.join(", ")}`);
@@ -125,9 +133,9 @@ export async function initTheme() {
 function persistTheme(next: Theme) {
   const preference = JSON.stringify(createThemePreference(next), null, 2);
   cacheThemePreference(next, preference);
-  const write = queueWrite(() => writePreference("theme.json", preference));
+  const write = queueWrite(() => saveLivePreference("theme.json", preference));
   // Browser fallback remains usable; the raw failure stays in the close drain.
-  return write.catch(reportPreferenceRejection);
+  return write.catch(() => {});
 }
 export function setTheme(next: Theme): Promise<void> {
   const selected = parseTheme(next);
@@ -161,25 +169,19 @@ async function storeUserTheme(
   let writingProfile = false;
   const maySelect = () => selectionRevision === explicitSelectionRevision && intent >= lastSelectedWrite;
   await queueWrite(async () => {
-    const directory = await themeDirectory();
-    await mkdir(directory, { recursive: true });
-    const filename = `${definition.id}.json`;
-    const files = (await readDir(directory)).filter(entry => entry.isFile && entry.name.endsWith(".json"));
-    const exists = files.some(entry => entry.name === filename);
     let expected: string | null;
     if ("confirmReplace" in target) {
+      const { directory, names } = await themeFiles();
+      const filename = `${definition.id}.json`;
       const current = getUserTheme(value);
-      expected = exists ? await readImportText(await join(directory, filename), "theme") : null;
-      if ((exists || current) && !await target.confirmReplace(current?.name ?? filename)) return;
+      expected = names.includes(filename) ? await readImportText(await join(directory, filename), "theme") : null;
+      if ((expected !== null || current) && !await target.confirmReplace(current?.name ?? filename)) return;
     } else {
       expected = target.id === definition.id ? target.text ?? null : null;
     }
-    if (!exists && files.length >= MAX_USER_THEMES) {
-      throw new Error(`The theme folder already contains ${MAX_USER_THEMES} theme files. Replace an existing theme to import another.`);
-    }
     writingProfile = true;
     const text = JSON.stringify(definition, null, 2);
-    await invoke("save_theme_profile", { id: definition.id, text, expected }).catch(rethrowCatalogError);
+    await invoke("save_theme_profile", { id: definition.id, text, expected }).catch(rethrowStorageRejection);
     saved = true;
     // The profile is committed even if storing its selection later fails.
     addCatalogTheme(definition, text);
@@ -198,7 +200,7 @@ async function storeUserTheme(
       }
       selected = maySelect();
     }
-  }, error => !writingProfile || error instanceof CatalogRejectedError);
+  }, () => !writingProfile);
   if (selected && maySelect()) {
     lastSelectedWrite = intent;
     selectTheme(value);

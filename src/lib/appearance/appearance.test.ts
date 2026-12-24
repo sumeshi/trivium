@@ -578,6 +578,26 @@ assert.equal(state().message,'');
 dialog.$destroy();clearMocks();
 `));
 
+test("a refused wallpaper write reports once after the dialog closes", () => runSvelteTest(String.raw`
+globalThis.window={};
+const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
+const {flushAllSaves}=await import('./src/lib/workspace/saveDrain.ts');
+const {toast}=await import('./src/lib/utils/toast.ts');
+const messages=[];
+const unsubscribe=toast.subscribe(entry=>{if(entry)messages.push(entry.message);});
+mockIPC(command=>{
+ assert.equal(command,'write_preference');
+ throw {rejection:'Unexpected file type in application preferences.'};
+});
+const dialog=await mountHeadless(await compileHeadless('app/AppearanceDialog'));
+dialog.$on('close',()=>dialog.$destroy());
+for(const strength of [20,35,40])dialog.$capture_state().changeWallpaper({strength});
+dialog.$capture_state().requestClose();
+await flushAllSaves();
+assert.deepEqual(messages,['Unexpected file type in application preferences.']);
+unsubscribe();clearMocks();
+`));
+
 test("wallpaper slider coalesces file writes and normal close drains the last accepted setting", async () => {
   await environment(async f => {
     await initWallpaper();
@@ -744,15 +764,31 @@ test("an oversized theme folder includes the saved selection within the read lim
   });
 });
 
-test("a full theme catalog rejects a new ID without changing the palette but permits confirmed replacement", async () => {
+test("a mismatched managed theme cannot shadow another ID or displace the last valid theme", async () => {
   await environment(async f => {
     for (let index = 0; index < MAX_USER_THEMES; index += 1) {
-      f.files.set(`/managed/themes/catalog-slot-${index}.json`, JSON.stringify(custom(`catalog-slot-${index}`)));
+      const id = `regular-${String(index).padStart(3, "0")}`;
+      f.files.set(`/managed/themes/${id}.json`, JSON.stringify(custom(id)));
     }
+    f.files.set("/managed/themes/zz-mismatch.json", JSON.stringify(custom("foreign-id")));
+    f.files.set("/managed/theme.json", JSON.stringify({ theme: "user:zz-mismatch" }));
+    await initTheme();
+    assert.equal(getUserTheme("user:foreign-id"), null);
+    assert.equal(getUserTheme(`user:regular-${MAX_USER_THEMES - 1}`)?.name, "Custom test");
+    assert.equal(get(theme), DEFAULT_THEME);
+    assert.match(get(themeCatalogWarning), /zz-mismatch.json/);
+  });
+});
+
+test("a rejected native theme addition keeps the palette and permits confirmed replacement", async () => {
+  await environment(async f => {
+    f.files.set("/managed/themes/catalog-slot-0.json", JSON.stringify(custom("catalog-slot-0")));
     await setTheme("dark");
     const overflow = custom("catalog-overflow");
     f.files.set("/source/overflow.json", JSON.stringify(overflow));
-    await assert.rejects(importThemeFile("/source/overflow.json"), new RegExp(`already contains ${MAX_USER_THEMES}`));
+    f.holdWrite(Promise.reject({ rejection: "Theme catalog is full." }));
+    await assert.rejects(importThemeFile("/source/overflow.json"), /Theme catalog is full/);
+    f.holdWrite(null);
     assert.equal(get(theme), "dark");
     assert.equal(getUserTheme("user:catalog-overflow"), null);
     assert.equal(f.files.has("/managed/themes/catalog-overflow.json"), false);
@@ -768,7 +804,7 @@ test("a full theme catalog rejects a new ID without changing the palette but per
     assert.equal(f.writes.length, writesBefore, "cancelling replacement must not write the managed file");
     assert.equal(await importThemeFile("/source/replacement.json", () => true), "user:catalog-slot-0");
     assert.equal(getUserTheme("user:catalog-slot-0")?.colors.accent, "#aaccee");
-    assert.equal([...f.files.keys()].filter(path => path.startsWith("/managed/themes/")).length, MAX_USER_THEMES);
+    assert.equal([...f.files.keys()].filter(path => path.startsWith("/managed/themes/")).length, 1);
   });
 });
 
@@ -796,27 +832,6 @@ test("an on-disk duplicate waits for the native replacement decision before writ
   });
 });
 
-test("concurrent unique theme imports cannot both take the last remaining catalog slot", async () => {
-  await environment(async f => {
-    for (let index = 0; index < MAX_USER_THEMES - 1; index += 1) {
-      f.files.set(`/managed/themes/concurrent-slot-${index}.json`, JSON.stringify(custom(`concurrent-slot-${index}`)));
-    }
-    f.files.set("/source/last-a.json", JSON.stringify(custom("last-slot-a")));
-    f.files.set("/source/last-b.json", JSON.stringify(custom("last-slot-b")));
-    const gate = deferred();
-    f.holdWrite(gate.promise);
-    const first = importThemeFile("/source/last-a.json");
-    const rejected = assert.rejects(importThemeFile("/source/last-b.json"), new RegExp(`already contains ${MAX_USER_THEMES}`));
-    await turn();
-    assert.deepEqual(f.writes.map(write => write.path), ["/managed/themes/last-slot-a.json"]);
-    gate.resolve(); await Promise.all([first, rejected]);
-    assert.equal(get(theme), "user:last-slot-a");
-    assert.equal(f.files.has("/managed/themes/last-slot-b.json"), false);
-    assert.equal(getUserTheme("user:last-slot-b"), null);
-    assert.equal([...f.files.keys()].filter(path => path.startsWith("/managed/themes/")).length, MAX_USER_THEMES);
-    await flushAllSaves();
-  });
-});
 test("a denied wallpaper picker source does not block close", async () => {
   await environment(async f => {
     f.imageHandler(async command => {
