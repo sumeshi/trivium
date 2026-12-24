@@ -63,7 +63,7 @@ globalThis.__workspace=workspace;
 const preset={version:'0.7.0',condition:null,hiddenColumns:[],sortKey:null,sortDirection:'asc',unknown_columns:[],
  filters:{search:'loaded',searchColumns:[],flagFilter:'all',bookmarkedOnly:false}};
 mockIPC((command,args)=>{
- if(command==='plugin:dialog|open') return '/chosen/preset.json';
+ if(command==='choose_import_files') return '/chosen/preset.json';
  if(command==='load_preset') return preset;
  throw new Error('Unexpected IPC '+command);
 });

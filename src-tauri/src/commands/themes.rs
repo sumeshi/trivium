@@ -6,7 +6,7 @@ use trivium_engine::{
     error::AppError,
     limits::{MAX_THEME_BYTES, MAX_USER_THEMES},
     storage::{lock_catalog, write_file_atomic},
-    store::{ensure_ordinary_directory, set_private_file_permissions},
+    store::ensure_ordinary_directory,
 };
 
 use super::{
@@ -133,9 +133,7 @@ fn save_profile(
             AppError::Other(failure.into())
         }
     })?;
-    let lock_path = directory.join(".trivium.lock");
     let _lock = lock_catalog(directory)?;
-    set_private_file_permissions(&lock_path).map_err(|error| AppError::Other(error.into()))?;
     let destination = directory.join(format!("{id}.json"));
     let current = match fs::symlink_metadata(&destination) {
         Ok(metadata) if metadata.file_type().is_file() => {
@@ -176,8 +174,7 @@ fn save_profile(
         }
     }
     // Preserve the validated JSON bytes; only publish after its temporary write succeeds.
-    write_file_atomic(&destination, text.as_bytes()).map_err(AppError::Other)?;
-    set_private_file_permissions(&destination).map_err(|error| AppError::Other(error.into()))
+    write_file_atomic(&destination, text.as_bytes()).map_err(AppError::Other)
 }
 
 #[tauri::command]

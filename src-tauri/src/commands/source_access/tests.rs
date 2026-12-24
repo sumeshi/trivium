@@ -188,14 +188,22 @@ fn picker_grants_are_purpose_scoped_consumed_replaced_and_expiring() {
 
 #[test]
 fn picker_filters_cover_mixed_case_spellings() {
-    let variants = case_variants("json");
-    assert_eq!(variants.len(), 16);
-    assert!(variants.contains(&"JSON".to_owned()));
-    assert!(variants.contains(&"JsOn".to_owned()));
-    assert!(variants
+    for extension in DATA_EXTENSIONS
         .iter()
-        .all(|variant| variant.eq_ignore_ascii_case("json")));
+        .copied()
+        .chain(["png", "jpg", "jpeg", "webp"])
+    {
+        let variants = case_variants(extension);
+        assert_eq!(
+            variants.iter().collect::<HashSet<_>>().len(),
+            1 << extension.len()
+        );
+        assert!(variants
+            .iter()
+            .all(|variant| variant.eq_ignore_ascii_case(extension)));
+    }
 }
+
 #[cfg(unix)]
 #[test]
 fn non_utf8_dropped_paths_are_reported_instead_of_counted_as_unsupported() {

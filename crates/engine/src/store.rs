@@ -98,21 +98,6 @@ pub fn ensure_ordinary_directory(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Restrict a managed file to its owner on Unix. Atomic replacement writes the
-/// temporary file with the process default mode before publication.
-pub fn set_private_file_permissions(path: &Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        Ok(())
-    }
-}
-
 const DESKTOP_PREFERENCE_ENTRIES: [&str; 5] = [
     "theme.json",
     "appearance.json",
