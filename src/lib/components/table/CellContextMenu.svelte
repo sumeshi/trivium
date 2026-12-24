@@ -3,6 +3,7 @@
   import type { Cell } from '../../types';
 
   import { cellLiteral, copyText, exactKind, type CellLiteral } from '../../ipcValues';
+  import { menuItemIndex } from '../../utils/keyboard';
   import { writeClipboard } from '../../utils/clipboard';
   import { fitsSearchLimit, normalizeSearchText } from '../../filters/searchScope';
   import { useWorkspace } from "../../workspace/context";
@@ -93,11 +94,8 @@
     }
     if (!inside || event.altKey || event.ctrlKey || event.metaKey) return;
     const buttons = [...menuEl.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
-    if (!buttons.length) return;
     const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-    const next = event.key === 'ArrowDown' ? (index + 1) % buttons.length
-      : event.key === 'ArrowUp' ? (index > 0 ? index - 1 : buttons.length - 1)
-      : event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : null;
+    const next = menuItemIndex(event.key, index, buttons.length);
     if (next === null) return;
     event.preventDefault();
     buttons[next].focus();

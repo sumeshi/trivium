@@ -7,6 +7,17 @@ export function isTabKey(event: Pick<KeyboardEvent, "key" | "code">): boolean {
   return event.key === "Tab" || (event.key === "Unidentified" && event.code === "Tab");
 }
 
+export function menuItemIndex(key: string, current: number, count: number): number | null {
+  if (!count) return null;
+  switch (key) {
+    case "ArrowDown": return (current + 1) % count;
+    case "ArrowUp": return current > 0 ? current - 1 : count - 1;
+    case "Home": return 0;
+    case "End": return count - 1;
+    default: return null;
+  }
+}
+
 export function cycleFocus(stops: HTMLElement[], backwards: boolean): void {
   if (!stops.length) return;
   const current = stops.findIndex(node => node === document.activeElement);

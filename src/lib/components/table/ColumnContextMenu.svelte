@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isHistoryShortcut } from '../../utils/keyboard';
+  import { isHistoryShortcut, menuItemIndex } from '../../utils/keyboard';
   import { createEventDispatcher, onMount, tick } from 'svelte';
   import type { ColumnKind } from '../../types';
   import { columnKindLabel } from '../../columns/columnTypes';
@@ -85,9 +85,9 @@
         : event.key === 'ArrowLeft' ? at - (column > 0 ? 1 : 0) : null;
       if (next !== null && (next < 1 || next >= buttons.length)) next = at;
     } else {
-      next = event.key === 'ArrowDown' || (showingOffsets && event.key === 'ArrowRight') ? (at + 1) % buttons.length
-        : event.key === 'ArrowUp' || (showingOffsets && event.key === 'ArrowLeft') ? (at > 0 ? at - 1 : buttons.length - 1)
-        : event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : null;
+      const key = showingOffsets && event.key === 'ArrowRight' ? 'ArrowDown'
+        : showingOffsets && event.key === 'ArrowLeft' ? 'ArrowUp' : event.key;
+      next = menuItemIndex(key, at, buttons.length);
     }
     if (next === null) return;
     event.preventDefault();

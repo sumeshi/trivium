@@ -2,7 +2,7 @@
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import PanelAction from '../PanelAction.svelte';
   import { copyWithFeedback } from '../../utils/clipboard';
-  import { isTabKey } from '../../utils/keyboard';
+  import { isTabKey, menuItemIndex } from '../../utils/keyboard';
 
   export let label: string;
   export let sourcePath: string | null = null;
@@ -47,11 +47,8 @@
       return;
     }
     const buttons = [...menu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
-    if (!buttons.length) return;
     const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
-    const next = event.key === 'ArrowDown' ? (at + 1) % buttons.length
-      : event.key === 'ArrowUp' ? (at > 0 ? at - 1 : buttons.length - 1)
-      : event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : null;
+    const next = menuItemIndex(event.key, at, buttons.length);
     if (next === null) return;
     event.preventDefault();
     event.stopPropagation();

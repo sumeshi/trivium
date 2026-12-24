@@ -5,6 +5,7 @@
   import { DEFAULT_TIME_ANALYSIS_INPUTS } from "../../analysis/analysisInputs";
   import type { TimeAnalysisInputs } from "../../analysis/analysisInputs";
   import { createPanelRequest } from "../../panelRequest";
+  import PanelError from "./PanelError.svelte";
   import TimeColumnSelect from "./TimeColumnSelect.svelte";
   import TimeSpanList from "./TimeSpanList.svelte";
   import { useWorkspace } from "../../workspace/context";
@@ -21,8 +22,7 @@
   let sessionsOpen = false;
   let burstsOpen = false;
   let lastAnalysisKey = "";
-  let refreshRevision = 0;
-  const retryAnalysis = () => { refreshRevision += 1; };
+  const retryAnalysis = () => { lastAnalysisKey = ""; };
   const requests = createPanelRequest((busy, message) => {
     loading = busy; error = message;
   }, requestAnnotationRefresh);
@@ -40,17 +40,22 @@
   const ready = (value: number | null): value is number =>
     typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
+  const validSettings = ({ gapSeconds, sessionMinutes, burstWindowSeconds, burstMin }: TimeAnalysisInputs) =>
+    ready(gapSeconds) && ready(sessionMinutes) && ready(burstWindowSeconds) && ready(burstMin)
+      ? { gapSeconds, sessionMinutes, burstWindowSeconds, burstMin } : null;
+
   const loadAnalysis = async (
     api: Backend,
     activeProjectId: string,
     activeInputs: TimeAnalysisInputs,
     spec: AnalysisQuery
   ) => {
-    const { column, gapSeconds, sessionMinutes, burstWindowSeconds, burstMin } = activeInputs;
+    const { column } = activeInputs;
     if (column === null) return;
     reads.cancelAll();
     loadedAnalysis = null;
-    if (!ready(gapSeconds) || !ready(sessionMinutes) || !ready(burstWindowSeconds) || !ready(burstMin)) {
+    const settings = validSettings(activeInputs);
+    if (!settings) {
       requests.invalidate();
       loading = false;
       error = "Time analysis settings must be non-negative whole numbers.";
@@ -62,17 +67,14 @@
         projectId: activeProjectId,
         column,
         asDatetime: true,
-        gapSeconds,
-        sessionMinutes,
-        burstWindowSeconds,
-        burstMin,
+        ...settings,
         ...spec,
       })),
       next => { loadedAnalysis = next; },
     );
   };
 
-  $: analysisKey = JSON.stringify([scope, inputs, $analysisQuery, refreshRevision]);
+  $: analysisKey = JSON.stringify([scope, inputs, $analysisQuery]);
   $: if (!$backend || !projectId || !column || (!resultReady && loading)) {
     reads.cancelAll();
     // Ignore any response that was already in flight.
@@ -109,7 +111,7 @@
       </label>
     </div>
     {#if resultReady && error}
-      <div class="panel-error" role="alert"><span>{error}</span><button type="button" class="ghost compact-action" on:click={retryAnalysis}>Retry</button></div>
+      <PanelError message={error} retry={validSettings(inputs) ? retryAnalysis : undefined} />
     {:else if loading}
       <p class="condition-count" role="status">Analyzing time…</p>
     {:else if analysis}
@@ -142,6 +144,4 @@
   .time-section { border-top: 1px solid var(--border); padding-top: 8px; }
   summary { cursor: pointer; font-size: 11px; color: var(--fg); }
   summary span { color: var(--muted); margin-left: 5px; font-variant-numeric: tabular-nums; }
-  .panel-error { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 11px; color: var(--danger); }
-  .panel-error span { min-width: 0; }
 </style>

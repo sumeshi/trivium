@@ -7,12 +7,12 @@ globalThis.__annotations=writable({});
 const queries=writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null});
 const scope=()=>({run:(_key,_api,work)=>work('request'),cancel(){},cancelAll(){},dispose(){}});
 
-let failStats=true;
-const statsCalls=[];
+const statsCalls=[],histogramCalls=[];
 const statsApi={
- columnStats:async args=>{statsCalls.push(args);if(failStats){failStats=false;throw Error('Temporary stats failure');}
+ columnStats:async args=>{statsCalls.push(args);if(statsCalls.length===1)throw Error('Temporary stats failure');
   return {column:'score',kind:'int',missing:0,top:[],rare:[]};},
- histogram:async()=>({column:'score',kind:'int',buckets:[],missing:0,invalid:0,outside:0,full_range:null,auto_focused:false}),
+ histogram:async args=>{histogramCalls.push(args);if(histogramCalls.length===1)throw Error('Temporary histogram failure');
+  return {column:'score',kind:'int',buckets:[],missing:0,invalid:0,outside:0,full_range:null,auto_focused:false};},
 };
 globalThis.__workspace={backend:writable(statsApi),
  projectDetail:writable({project:{meta:{id:'case'}},columns:['score'],column_kinds:{score:'int'}}),
@@ -26,6 +26,14 @@ await flush();
 assert.equal(statsCalls.length,2);
 assert.equal(stats.$capture_state().error,'');
 assert.equal(stats.$capture_state().stats?.column,'score');
+assert.equal(histogramCalls.length,1);
+assert.equal(stats.$capture_state().histogramError,'Temporary histogram failure');
+stats.$capture_state().retryHistogram();
+await flush();
+assert.equal(statsCalls.length,2);
+assert.equal(histogramCalls.length,2);
+assert.equal(stats.$capture_state().histogramError,'');
+assert.equal(stats.$capture_state().histogram?.column,'score');
 stats.$destroy();
 
 let failTime=true;

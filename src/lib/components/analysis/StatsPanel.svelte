@@ -6,6 +6,7 @@
   import { DEFAULT_COLUMN_STATS_INPUTS } from "../../analysis/analysisInputs";
   import type { ColumnStatsInputs } from "../../analysis/analysisInputs";
   import { createPanelRequest } from "../../panelRequest";
+  import PanelError from "./PanelError.svelte";
   import { shortTimelineLabel } from "../../analysis/timelineRange";
   import ValueCountList from "./ValueCountList.svelte";
   import { useWorkspace } from "../../workspace/context";
@@ -29,10 +30,8 @@
   let histogramLoading = false;
   let lastStatsKey = "";
   let lastHistogramKey = "";
-  let statsRevision = 0;
-  let histogramRevision = 0;
-  const retryStats = () => { statsRevision += 1; };
-  const retryHistogram = () => { histogramRevision += 1; };
+  const retryStats = () => { lastStatsKey = ""; };
+  const retryHistogram = () => { lastHistogramKey = ""; };
   const statsRequests = createPanelRequest((busy, message) => {
     statsLoading = busy; error = message;
   }, requestAnnotationRefresh);
@@ -61,6 +60,11 @@
   $: if (projectId && !columns.includes(column)) {
     column = columns[0] ?? "";
   }
+  const validRareMax = (value: number | null): value is number =>
+    value !== null && Number.isSafeInteger(value) && value >= MIN_RARE_MAX;
+  const validBuckets = (value: number | null): value is number =>
+    value !== null && Number.isInteger(value) && value >= MIN_HISTOGRAM_BUCKETS && value <= MAX_HISTOGRAM_BUCKETS;
+
   const loadStats = async (
     api: Backend,
     activeProjectId: string,
@@ -70,7 +74,7 @@
   ) => {
     reads.cancel("stats");
     loadedStats = null;
-    if (activeRareMax === null || !Number.isSafeInteger(activeRareMax) || activeRareMax < MIN_RARE_MAX) {
+    if (!validRareMax(activeRareMax)) {
       statsRequests.invalidate();
       statsLoading = false;
       error = "Rare frequency must be a non-negative whole number.";
@@ -98,7 +102,7 @@
   ) => {
     reads.cancel("histogram");
     loadedHistogram = null;
-    if (activeBuckets === null || !Number.isInteger(activeBuckets) || activeBuckets < MIN_HISTOGRAM_BUCKETS || activeBuckets > MAX_HISTOGRAM_BUCKETS) {
+    if (!validBuckets(activeBuckets)) {
       histogramRequests.invalidate();
       histogramLoading = false;
       histogramError = `Choose between ${MIN_HISTOGRAM_BUCKETS} and ${MAX_HISTOGRAM_BUCKETS} histogram buckets.`;
@@ -118,8 +122,8 @@
   };
 
   $: api = projectId && column ? $backend : null;
-  $: statsKey = JSON.stringify([scope, column, rareMax, $analysisQuery, statsRevision]);
-  $: histogramKey = JSON.stringify([scope, column, bucketCount, histogramMode, $analysisQuery, histogramRevision]);
+  $: statsKey = JSON.stringify([scope, column, rareMax, $analysisQuery]);
+  $: histogramKey = JSON.stringify([scope, column, bucketCount, histogramMode, $analysisQuery]);
   $: if (!api || (!resultReady && statsLoading)) {
     reads.cancel("stats");
     statsRequests.invalidate();
@@ -165,7 +169,7 @@
     </select>
   </div>
   {#if resultReady && error}
-    <div class="panel-error" role="alert"><span>{error}</span><button type="button" class="ghost compact-action" on:click={retryStats}>Retry</button></div>
+    <PanelError message={error} retry={validRareMax(rareMax) ? retryStats : undefined} />
   {:else if statsLoading}
     <p class="condition-count" role="status">Loading column stats…</p>
   {:else if stats}
@@ -189,7 +193,7 @@
         <label>Buckets <input type="number" min={MIN_HISTOGRAM_BUCKETS} max={MAX_HISTOGRAM_BUCKETS} step="1" bind:value={bucketCount} aria-label="Histogram buckets" /></label>
       </div>
       {#if resultReady && histogramError}
-        <div class="panel-error" role="alert"><span>{histogramError}</span><button type="button" class="ghost compact-action" on:click={retryHistogram}>Retry</button></div>
+        <PanelError message={histogramError} retry={validBuckets(bucketCount) ? retryHistogram : undefined} />
       {:else if histogramLoading}
         <p class="condition-count" role="status">Loading histogram…</p>
       {:else if histogram && histogram.buckets.length > 0}
@@ -233,6 +237,4 @@
   .column-histogram line { stroke: var(--border-strong); stroke-width: 1; }
   .histogram-boundaries { display: flex; justify-content: space-between; gap: 10px; font-family: var(--font-mono); font-size: 9px; color: var(--muted); }
   .histogram-boundaries span { max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .panel-error { display: flex; align-items: center; gap: 8px; color: var(--danger); font-size: 11px; margin: 0; }
-  .panel-error span { min-width: 0; }
 </style>

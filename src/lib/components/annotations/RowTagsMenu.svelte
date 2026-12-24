@@ -2,7 +2,7 @@
   import Icon from '../Icon.svelte';
   import PanelAction from '../PanelAction.svelte';
   import { createEventDispatcher, onMount, tick } from 'svelte';
-  import { isTabKey } from '../../utils/keyboard';
+  import { isTabKey, menuItemIndex } from '../../utils/keyboard';
   import { protectRecycledActivation } from '../../table/recycledActivation';
   import { tagLabel, tagSearch } from '../../filters/tagSearch';
 
@@ -37,9 +37,7 @@
     }
     const buttons = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
     const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-    const next = event.key === 'ArrowDown' ? (index + 1) % buttons.length
-      : event.key === 'ArrowUp' ? (index > 0 ? index - 1 : buttons.length - 1)
-      : event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : null;
+    const next = menuItemIndex(event.key, index, buttons.length);
     if (next === null) return;
     event.preventDefault(); buttons[next]?.focus();
   };
