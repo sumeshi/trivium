@@ -30,6 +30,7 @@ fn raw_text<'a>(value: &'a Value) -> Cow<'a, str> {
     match value {
         Value::String(text) => Cow::Borrowed(text.as_str()),
         Value::Null => Cow::Borrowed(""),
+        Value::Number(number) => Cow::Borrowed(number.as_str()),
         _ => Cow::Owned(value.to_string()),
     }
 }
@@ -151,7 +152,10 @@ pub(super) fn sort_pending_entries(
         .saturating_mul(size_of::<usize>())
         .saturating_mul(2);
     let mut key_bytes = order_bytes;
-    for entry in entries.iter() {
+    for (index, entry) in entries.iter().enumerate() {
+        if index % 1024 == 0 {
+            job.check_cancelled()?;
+        }
         for (value, kind) in &entry.values {
             key_bytes = key_bytes.saturating_add(estimated_key_bytes(value, *kind));
         }
@@ -200,7 +204,7 @@ fn estimated_key_bytes(value: &Value, kind: CellKind) -> usize {
         Value::String(text) => text.len(),
         Value::Null => 0,
         Value::Bool(_) => 5,
-        Value::Number(number) => number.to_string().len(),
+        Value::Number(number) => number.as_str().len(),
         Value::Array(_) | Value::Object(_) => value.to_string().len(),
     };
     // TypedKey itself, a potentially owned raw text copy, and the parsed

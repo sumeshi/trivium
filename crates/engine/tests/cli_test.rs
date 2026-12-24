@@ -644,6 +644,8 @@ fn protocol_errors_are_structured_and_do_not_desynchronize_following_requests() 
     let mut cli = Session::start(&root.path().join("workspace"));
     for (request, code, id) in [
         ("broken\n", "invalid_json", Value::Null),
+        ("[7]\n", "invalid_request", Value::Null),
+        ("{\"id\":null,\"id\":1}\n", "invalid_request", Value::Null),
         ("[1,7,\"hello\",{}]\n", "invalid_request", Value::Null),
         (
             "{\"id\":7,\"method\":\"hello\",\"method\":\"list\"}\n",
