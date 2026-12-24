@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
-use crate::jobs::JobContext;
+use crate::{jobs::JobContext, models::FlagEntry};
 
-use super::{HistogramTagBreakdown, HistogramTagSeries};
+use super::{check_point, HistogramTagBreakdown, HistogramTagSeries};
 
 const VISIBLE_TAGS: usize = 6;
 const MAX_DISTINCT_TAGS: usize = 16_384;
@@ -53,10 +53,9 @@ impl<'a> TagCounts<'a> {
 
     pub(super) fn finish(
         self,
-        mut count_series: impl FnMut(
-            &HashMap<&'a str, usize>,
-            &mut [HistogramTagSeries],
-        ) -> Result<(), String>,
+        rows: &[usize],
+        flags: impl Fn(usize) -> Option<&'a FlagEntry>,
+        bucket_at: impl Fn(usize, usize) -> Option<usize>,
         job: &JobContext,
     ) -> Result<HistogramTagBreakdown, String> {
         let mut ranked: Vec<_> = self.ranks.into_iter().collect();
@@ -81,7 +80,24 @@ impl<'a> TagCounts<'a> {
             })
             .collect();
         if !series.is_empty() {
-            count_series(&lookup, &mut series)?;
+            for (position, &row) in rows.iter().enumerate() {
+                check_point(job, position)?;
+                let Some(entry) = flags(row).filter(|entry| !entry.tags.is_empty()) else {
+                    continue;
+                };
+                let Some(bucket) = bucket_at(position, row) else {
+                    continue;
+                };
+                let mut seen = [false; VISIBLE_TAGS];
+                for tag in &entry.tags {
+                    if let Some(&index) = lookup.get(tag.as_str()) {
+                        if !seen[index] {
+                            series[index].counts[bucket] += 1;
+                            seen[index] = true;
+                        }
+                    }
+                }
+            }
         }
         job.check_cancelled().map_err(|error| error.to_string())?;
         Ok(HistogramTagBreakdown {
@@ -92,34 +108,14 @@ impl<'a> TagCounts<'a> {
     }
 }
 
-pub(super) fn add_series_counts(
-    lookup: &HashMap<&str, usize>,
-    series: &mut [HistogramTagSeries],
-    bucket: usize,
-    tags: &[String],
-) {
-    let mut seen = [false; VISIBLE_TAGS];
-    for tag in tags {
-        if let Some(&index) = lookup.get(tag.as_str()) {
-            if !seen[index] {
-                series[index].counts[bucket] += 1;
-                seen[index] = true;
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::FlagEntry;
-
-    use crate::analysis::histogram::integer::IntegerBins;
 
     #[test]
     fn limited_ranking_breaks_ties_by_exact_tag_name() {
         let mut flags = HashMap::new();
-        let points = [(1, 0), (2, 1)];
+        let rows = [0, 1];
         flags.insert(
             0,
             FlagEntry {
@@ -141,23 +137,14 @@ mod tests {
             },
         );
         let mut counts = TagCounts::new(2);
-        for index in 0..points.len() {
+        for index in rows {
             counts.record(index, index, &flags[&index].tags).unwrap();
         }
-        let bins = IntegerBins::new(1, 2, 2);
         let result = counts
             .finish(
-                |lookup, series| {
-                    for &(point, row) in &points {
-                        let Some(bucket) = bins.index(i128::from(point)) else {
-                            continue;
-                        };
-                        if let Some(entry) = flags.get(&row) {
-                            add_series_counts(lookup, series, bucket, &entry.tags);
-                        }
-                    }
-                    Ok(())
-                },
+                &rows,
+                |row| flags.get(&row),
+                |position, _| Some(position),
                 &JobContext::none(),
             )
             .unwrap();

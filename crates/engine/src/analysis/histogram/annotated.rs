@@ -10,12 +10,12 @@ use crate::analysis::{
 use crate::models::FlagEntry;
 
 use super::integer::IntegerBins;
-use super::tags::{add_series_counts, TagCounts};
+use super::tags::TagCounts;
 use super::values::{format_nanos, int_point};
 use super::{Histogram, HistogramBucket, HistogramFlags, HistogramRangeInfo, RowTags};
 
 /// Shared histogram with manual flag counts. Initial timeline focus uses a
-/// bounded deterministic sample; timestamps are parsed once and never rounded.
+/// bounded deterministic sample and preserves nanosecond precision.
 pub fn histogram_series_annotated(
     column: &str,
     series: &Series,
@@ -149,35 +149,16 @@ fn output_buckets(buckets: usize, bins: Option<&IntegerBins>) -> Vec<HistogramBu
         .collect()
 }
 
-fn visit_datetime_points(
-    series: &Series,
-    rows: &[usize],
-    format: Option<&DateTimeFormat>,
-    job: &crate::jobs::JobContext,
-    mut visit: impl FnMut(usize, usize, i64) -> Result<(), String>,
-) -> Result<(u64, u64), String> {
-    let mut missing = 0;
-    let mut invalid = 0;
-    for (position, &row) in rows.iter().enumerate() {
-        if position.is_multiple_of(1024) {
-            job.check_cancelled().map_err(|error| error.to_string())?;
-        }
-        let cell = series.get(row).ok();
-        let Some(nanos) = cell
-            .as_ref()
-            .and_then(|value| datetime_value_nanos(value, format))
-        else {
-            if cell.as_ref().is_some_and(datetime_value_present) {
-                invalid += 1;
-            } else {
-                missing += 1;
-            }
-            continue;
-        };
-        visit(position, row, nanos)?;
-    }
-    Ok((missing, invalid))
+#[derive(Clone, Copy)]
+enum Timestamp {
+    Missing,
+    Invalid,
+    Value(i64),
 }
+
+// Reuse parsed timestamps across automatic bounds and counting without
+// retaining an unbounded point vector for large selections.
+const CACHED_TIMESTAMPS: usize = 8 * 1024 * 1024 / size_of::<Timestamp>();
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn datetime_histogram<'a>(
@@ -205,124 +186,113 @@ pub(super) fn datetime_histogram<'a>(
     if explicit.is_some_and(|(min, max)| min > max) {
         return Err("Invalid range: min is greater than max.".into());
     }
-    let auto_focus = focus && range.is_none();
-    let mut sample = Vec::new();
-    let mut random = 0x4d595df4d0f33173u64;
-    let missing: u64;
-    let invalid: u64;
+    let read = |row| {
+        let cell = series.get(row).ok();
+        match cell
+            .as_ref()
+            .and_then(|value| datetime_value_nanos(value, format))
+        {
+            Some(nanos) => Timestamp::Value(nanos),
+            None if cell.as_ref().is_some_and(datetime_value_present) => Timestamp::Invalid,
+            None => Timestamp::Missing,
+        }
+    };
     let mut full_min = i128::MAX;
     let mut full_max = i128::MIN;
-    let mut valid_count = 0usize;
-    let mut outside = 0u64;
-    let mut auto_focused = false;
-    let mut tags = tag_breakdown.then(|| TagCounts::new(buckets));
-    let bins: Option<IntegerBins>;
-    let mut output: Vec<HistogramBucket>;
-
-    if let Some((min, max)) = explicit {
-        let explicit_bins = IntegerBins::new(min, max, buckets);
-        output = output_buckets(buckets, Some(&explicit_bins));
-        let (counted_missing, counted_invalid) =
-            visit_datetime_points(series, rows, format, job, |position, row, nanos| {
-                let value = i128::from(nanos);
-                full_min = full_min.min(value);
-                full_max = full_max.max(value);
-                valid_count += 1;
-                if let Some(index) = explicit_bins.index(value) {
-                    let entry = flags(row);
-                    output[index].count += 1;
-                    add_flag(&mut output[index].flags, entry);
-                    if let Some(tags) = &mut tags {
-                        tags.record(
-                            index,
-                            position,
-                            entry.map_or(&[], |entry| entry.tags.as_slice()),
-                        )?;
-                    }
-                } else {
-                    outside += 1;
+    let mut cached = Vec::new();
+    let mut suggested = None;
+    let mut bounds = explicit;
+    if explicit.is_none() {
+        cached.reserve_exact(rows.len().min(CACHED_TIMESTAMPS));
+        let mut sample = Vec::new();
+        let mut random = 0x4d595df4d0f33173u64;
+        let mut valid = 0;
+        for (position, &row) in rows.iter().enumerate() {
+            super::check_point(job, position)?;
+            let point = read(row);
+            if position < CACHED_TIMESTAMPS {
+                cached.push(point);
+            }
+            let Timestamp::Value(nanos) = point else {
+                continue;
+            };
+            let value = i128::from(nanos);
+            full_min = full_min.min(value);
+            full_max = full_max.max(value);
+            valid += 1;
+            if !focus {
+                continue;
+            }
+            if sample.len() < 4096 {
+                sample.push(value);
+            } else {
+                random ^= random << 13;
+                random ^= random >> 7;
+                random ^= random << 17;
+                let slot = random as usize % valid;
+                if slot < sample.len() {
+                    sample[slot] = value;
                 }
-                Ok(())
-            })?;
-        missing = counted_missing;
-        invalid = counted_invalid;
-        bins = Some(explicit_bins);
-    } else {
-        let (counted_missing, counted_invalid) =
-            visit_datetime_points(series, rows, format, job, |_, _, nanos| {
-                let value = i128::from(nanos);
-                full_min = full_min.min(value);
-                full_max = full_max.max(value);
-                valid_count += 1;
-                if auto_focus {
-                    if sample.len() < 4096 {
-                        sample.push(value);
-                    } else {
-                        random ^= random << 13;
-                        random ^= random >> 7;
-                        random ^= random << 17;
-                        let slot = random as usize % valid_count;
-                        if slot < sample.len() {
-                            sample[slot] = value;
-                        }
-                    }
-                }
-                Ok(())
-            })?;
-        missing = counted_missing;
-        invalid = counted_invalid;
-        let suggested = (auto_focus && valid_count > 0)
-            .then(|| dense_window(&mut sample, full_min, full_max))
-            .flatten();
-        auto_focused = suggested.is_some();
-        let (min, max) = suggested.unwrap_or((full_min, full_max));
-        let integer_bins = (valid_count > 0).then(|| IntegerBins::new(min, max, buckets));
-        output = output_buckets(buckets, integer_bins.as_ref());
-        if let Some(integer_bins) = integer_bins.as_ref() {
-            visit_datetime_points(series, rows, format, job, |position, row, nanos| {
-                let value = i128::from(nanos);
-                if let Some(index) = integer_bins.index(value) {
-                    let entry = flags(row);
-                    output[index].count += 1;
-                    add_flag(&mut output[index].flags, entry);
-                    if let Some(tags) = &mut tags {
-                        tags.record(
-                            index,
-                            position,
-                            entry.map_or(&[], |entry| entry.tags.as_slice()),
-                        )?;
-                    }
-                } else {
-                    outside += 1;
-                }
-                Ok(())
-            })?;
+            }
         }
-        bins = integer_bins;
+        if valid > 0 {
+            suggested = dense_window(&mut sample, full_min, full_max);
+            bounds = suggested.or(Some((full_min, full_max)));
+        }
     }
 
-    let full_range = (valid_count > 0).then(|| HistogramRangeInfo {
+    let point_at =
+        |position: usize, row| cached.get(position).copied().unwrap_or_else(|| read(row));
+    let bins = bounds.map(|(min, max)| IntegerBins::new(min, max, buckets));
+    let mut output = output_buckets(buckets, bins.as_ref());
+    let mut tags = tag_breakdown.then(|| TagCounts::new(buckets));
+    let (mut missing, mut invalid, mut outside) = (0, 0, 0);
+    for (position, &row) in rows.iter().enumerate() {
+        super::check_point(job, position)?;
+        let value = match point_at(position, row) {
+            Timestamp::Missing => {
+                missing += 1;
+                continue;
+            }
+            Timestamp::Invalid => {
+                invalid += 1;
+                continue;
+            }
+            Timestamp::Value(nanos) => i128::from(nanos),
+        };
+        if explicit.is_some() {
+            full_min = full_min.min(value);
+            full_max = full_max.max(value);
+        }
+        let Some(index) = bins.as_ref().and_then(|bins| bins.index(value)) else {
+            outside += 1;
+            continue;
+        };
+        let entry = flags(row);
+        output[index].count += 1;
+        add_flag(&mut output[index].flags, entry);
+        if let Some(tags) = &mut tags {
+            tags.record(
+                index,
+                position,
+                entry.map_or(&[], |entry| entry.tags.as_slice()),
+            )?;
+        }
+    }
+    let full_range = (full_min <= full_max).then(|| HistogramRangeInfo {
         min: format_nanos(full_min),
         max: format_nanos(full_max),
     });
     let tags = tags
         .map(|tags| {
             tags.finish(
-                |lookup, tag_series| {
-                    let Some(bins) = bins.as_ref() else {
-                        return Ok(());
+                rows,
+                &flags,
+                |position, row| {
+                    let Timestamp::Value(nanos) = point_at(position, row) else {
+                        return None;
                     };
-                    visit_datetime_points(series, rows, format, job, |_, row, nanos| {
-                        let Some(entry) = flags(row) else {
-                            return Ok(());
-                        };
-                        let Some(bucket) = bins.index(i128::from(nanos)) else {
-                            return Ok(());
-                        };
-                        add_series_counts(lookup, tag_series, bucket, &entry.tags);
-                        Ok(())
-                    })?;
-                    Ok(())
+                    bins.as_ref()?.index(i128::from(nanos))
                 },
                 job,
             )
@@ -336,7 +306,7 @@ pub(super) fn datetime_histogram<'a>(
         invalid,
         outside,
         full_range,
-        auto_focused,
+        auto_focused: suggested.is_some(),
         tags,
     })
 }
@@ -359,4 +329,54 @@ fn dense_window(sample: &mut [i128], full_min: i128, full_max: i128) -> Option<(
     let start = (start - padding).max(full_min);
     let end = (end + padding).min(full_max);
     (start > full_min || end < full_max).then_some((start, end))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use polars::prelude::{DataType, NamedFrom, TimeUnit};
+
+    #[test]
+    fn focused_tags_count_both_sides_of_the_timestamp_cache_and_exclude_outliers() {
+        let mut times = vec![Some(100_i64); CACHED_TIMESTAMPS + 1];
+        times.extend([Some(10_000), None]);
+        let series = Series::new("ts".into(), times)
+            .cast(&DataType::Datetime(TimeUnit::Nanoseconds, None))
+            .unwrap();
+        let rows: Vec<_> = (0..series.len()).rev().collect();
+        let entry = FlagEntry {
+            flag: "safe".into(),
+            tags: vec!["inside".into()],
+            memo: None,
+            bookmarked: false,
+        };
+        let excluded = FlagEntry {
+            tags: vec!["excluded".into()],
+            ..entry.clone()
+        };
+        let result = datetime_histogram(
+            "ts",
+            &series,
+            &rows,
+            2,
+            None,
+            |row| match row {
+                0 | CACHED_TIMESTAMPS => Some(&entry),
+                _ if row > CACHED_TIMESTAMPS => Some(&excluded),
+                _ => None,
+            },
+            true,
+            true,
+            None,
+            &crate::jobs::JobContext::none(),
+        )
+        .unwrap();
+        assert!(result.auto_focused);
+        assert_eq!((result.outside, result.missing, result.invalid), (1, 1, 0));
+        assert_eq!(result.buckets[0].flags.safe, 2);
+        let tags = result.tags.unwrap();
+        assert_eq!(tags.series.len(), 1);
+        assert_eq!(tags.series[0].tag, "inside");
+        assert_eq!(tags.series[0].counts, [2, 0]);
+    }
 }
