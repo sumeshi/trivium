@@ -20,26 +20,91 @@ const PROFILE_KEY: &str = "column_profile";
 // Increment when a parser change can alter column classification.
 const INFERENCE_VERSION: u32 = 4;
 
+// Platform identity and change time distinguish a replacement that keeps the
+// old size and modification time.
+#[cfg(unix)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct FileIdentity {
+    device: u64,
+    inode: u64,
+    changed_seconds: i64,
+    changed_nanos: i64,
+}
+
+#[cfg(unix)]
+impl FileIdentity {
+    fn read(metadata: &fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            changed_seconds: metadata.ctime(),
+            changed_nanos: metadata.ctime_nsec(),
+        }
+    }
+}
+
+#[cfg(windows)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct FileIdentity {
+    volume: Option<u32>,
+    index: Option<u64>,
+    changed: Option<u64>,
+}
+
+#[cfg(windows)]
+impl FileIdentity {
+    fn read(metadata: &fs::Metadata) -> Self {
+        use std::os::windows::fs::MetadataExt;
+        Self {
+            volume: metadata.volume_serial_number(),
+            index: metadata.file_index(),
+            changed: metadata.change_time(),
+        }
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct FileIdentity {}
+
+#[cfg(not(any(unix, windows)))]
+impl FileIdentity {
+    fn read(_metadata: &fs::Metadata) -> Self {
+        Self {}
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Signature {
     bytes: u64,
     modified_nanos: String,
+    created_nanos: Option<String>,
+    identity: FileIdentity,
     rows: usize,
     schema: Vec<String>,
+}
+
+fn epoch_nanos(time: std::time::SystemTime, label: &str) -> Result<String, AppError> {
+    time.duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos().to_string())
+        .map_err(|error| AppError::Message(format!("Invalid data {label} time: {error}")))
 }
 
 impl Signature {
     fn read(path: &Path, rows: usize, schema: &[String]) -> Result<Self, AppError> {
         let metadata = fs::metadata(path).map_err(anyhow::Error::from)?;
         let modified = metadata.modified().map_err(anyhow::Error::from)?;
-        let nanos = modified
-            .duration_since(UNIX_EPOCH)
-            .map_err(|error| AppError::Message(format!("Invalid data modification time: {error}")))?
-            .as_nanos()
-            .to_string();
+        let created_nanos = metadata
+            .created()
+            .ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map(|duration| duration.as_nanos().to_string());
         Ok(Self {
             bytes: metadata.len(),
-            modified_nanos: nanos,
+            modified_nanos: epoch_nanos(modified, "modification")?,
+            created_nanos,
+            identity: FileIdentity::read(&metadata),
             rows,
             schema: schema.to_vec(),
         })
@@ -104,6 +169,27 @@ fn read_matching_profile(
         .filter(|profile| &profile.signature == signature))
 }
 
+fn profile_matches_columns(meta: &ProjectMeta, profile: &ColumnProfile) -> bool {
+    meta.columns
+        .iter()
+        .all(|c| profile.kinds.contains_key(&c.id) && profile.widths.contains_key(&c.id))
+}
+
+/// Return a cached profile for the current data file without rebuilding it.
+pub(super) fn cached_profile(
+    project_dir: &Path,
+    meta: &ProjectMeta,
+    schema: &[String],
+) -> Result<Option<ColumnProfile>, AppError> {
+    let path = project_dir.join("data.parquet");
+    let signature = Signature::read(&path, meta.total_records, schema)?;
+    Ok(
+        read_matching_profile(project_dir, &signature)?.filter(|profile| {
+            profile.inference_version == INFERENCE_VERSION && profile_matches_columns(meta, profile)
+        }),
+    )
+}
+
 /// An analysis only needs the whole-column hint when its own selection has no
 /// present values. Reuse the profile without triggering a full profile rebuild.
 pub(in crate::ops) fn cached_column_kind(
@@ -152,11 +238,9 @@ pub(super) fn load_profile(
     let rows = meta.total_records;
     let signature = Signature::read(&path, rows, schema)?;
     let mut matching_widths = None;
-    if let Some(profile) = read_matching_profile(project_dir, &signature)?.filter(|profile| {
-        meta.columns
-            .iter()
-            .all(|c| profile.kinds.contains_key(&c.id) && profile.widths.contains_key(&c.id))
-    }) {
+    if let Some(profile) = read_matching_profile(project_dir, &signature)?
+        .filter(|profile| profile_matches_columns(meta, profile))
+    {
         if profile.inference_version == INFERENCE_VERSION {
             return Ok(profile);
         }

@@ -13,9 +13,13 @@ use trivium_engine::{
     jobs::JobContext,
     models::ProjectMeta,
     ops::projects::{
-        create_project, load_column_kinds_with_job, load_project_with_job, ProjectRequest,
+        create_project,
+        datetime_format::{save_datetime_format, DateTimeFormatRequest},
+        load_column_kinds_with_job, load_project_with_job, ProjectRequest,
     },
-    project_io::{project_full_reads, project_read_stats, reset_project_read_counters},
+    project_io::{
+        project_full_reads, project_read_stats, reset_project_read_counters, PROJECT_BATCH_ROWS,
+    },
     storage::{
         load_flags, load_setting, load_setting_bytes, remove_setting, save_setting,
         save_setting_bytes,
@@ -310,6 +314,148 @@ fn stale_parser_profile_refreshes_once_without_changing_widths_or_investigation(
     assert_eq!(cached.column_max_chars, refreshed.column_max_chars);
     assert_eq!(project_read_stats().decoded_rows, 0);
     assert_eq!(project_full_reads(), 0);
+}
+
+#[test]
+fn saving_datetime_format_never_rebuilds_the_profile() {
+    let _guard = guard();
+    let rows = 2 * PROJECT_BATCH_ROWS + 1;
+    for stale in [false, true] {
+        let (fixture, store) = common::workspace();
+        let path = fixture.path().join("formats.csv");
+        let mut source = String::from("time,value\n");
+        for row in 0..rows {
+            source.push_str(&format!("2026-01-01,{row}\n"));
+        }
+        fs::write(&path, source).unwrap();
+        let meta = import(&store, &path);
+        let dir = store.project_dir(&meta.id);
+        let column = meta.columns[0].id.clone();
+        if stale {
+            let mut profile = load_setting(&dir, "column_profile").unwrap().unwrap();
+            profile["inference_version"] = serde_json::json!(999);
+            save_setting(&dir, "column_profile", &profile).unwrap();
+        } else {
+            remove_setting(&dir, "column_profile").unwrap();
+        }
+
+        reset_project_read_counters();
+        let saved = save_datetime_format(
+            &store,
+            DateTimeFormatRequest {
+                project_id: meta.id,
+                column_id: column.clone(),
+                pattern: Some("yyyy-MM-dd".into()),
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            saved.datetime_formats.as_ref().unwrap()[&column],
+            "yyyy-MM-dd"
+        );
+        assert!(
+            saved.column_kinds.is_none(),
+            "an unavailable profile must not be rebuilt or reported"
+        );
+        let stats = project_read_stats();
+        assert_eq!(stats.decoded_rows, 0, "{stats:?}");
+        assert_eq!(stats.max_batch_rows, 0, "{stats:?}");
+        assert_eq!(project_full_reads(), 0);
+        let persisted = load_setting(&dir, "column_profile").unwrap();
+        if stale {
+            assert_eq!(
+                persisted.unwrap()["inference_version"],
+                serde_json::json!(999),
+                "save must leave the stale cache for a heavy reload to replace"
+            );
+        } else {
+            assert!(
+                persisted.is_none(),
+                "save must not create a profile on the storage worker"
+            );
+        }
+        let saved_meta = trivium_engine::storage::read_project_meta(&dir)
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved_meta.datetime_formats.unwrap()[&column], "yyyy-MM-dd");
+    }
+}
+
+#[test]
+fn same_size_same_mtime_replacement_invalidates_cached_profile() {
+    let _guard = guard();
+    let (fixture, store) = common::workspace();
+    let path = fixture.path().join("replace.csv");
+    fs::write(&path, "value\n1\n2\n3\n").unwrap();
+    let meta = import(&store, &path);
+    let dir = store.project_dir(&meta.id);
+    let column = meta.columns[0].id.clone();
+
+    let mut profile = load_setting(&dir, "column_profile").unwrap().unwrap();
+    profile["widths"][&column] = serde_json::json!(999);
+    save_setting(&dir, "column_profile", &profile).unwrap();
+
+    let data_path = dir.join("data.parquet");
+    let before = fs::metadata(&data_path).unwrap();
+    let replacement_path = dir.join("replacement.parquet");
+    let values = ["a", "b", "c"];
+    let originals: Vec<String> = values
+        .iter()
+        .map(|value| serde_json::json!([value]).to_string())
+        .collect();
+    let replacement = DataFrame::new_infer_height(vec![
+        Series::new(column.as_str().into(), values).into(),
+        Series::new("__original".into(), originals).into(),
+        Series::new("__rowid".into(), [0_i64, 1, 2]).into(),
+        Series::new("__trivium_source_record".into(), [2_i64, 3, 4]).into(),
+    ])
+    .unwrap();
+    let mut writer = trivium_engine::project_io::BatchDataWriter::create(
+        &replacement_path,
+        &meta.columns,
+        meta.id,
+        false,
+    )
+    .unwrap();
+    writer.write_batch(&replacement).unwrap();
+    writer.finish().unwrap();
+    assert_eq!(fs::metadata(&replacement_path).unwrap().len(), before.len());
+    File::options()
+        .write(true)
+        .open(&replacement_path)
+        .unwrap()
+        .set_modified(before.modified().unwrap())
+        .unwrap();
+    fs::rename(&replacement_path, &data_path).unwrap();
+    let after = fs::metadata(&data_path).unwrap();
+    assert_eq!(after.len(), before.len());
+    assert_eq!(after.modified().unwrap(), before.modified().unwrap());
+
+    reset_project_read_counters();
+    let refreshed = load_project_with_job(
+        &store,
+        ProjectRequest {
+            project_id: meta.id,
+        },
+        &JobContext::none(),
+    )
+    .unwrap();
+    assert_eq!(refreshed.column_kinds[&column], "string");
+    assert_eq!(refreshed.column_max_chars[&column], column.chars().count());
+    assert_eq!(project_read_stats().decoded_rows, 3);
+    reset_project_read_counters();
+    let cached = load_project_with_job(
+        &store,
+        ProjectRequest {
+            project_id: meta.id,
+        },
+        &JobContext::none(),
+    )
+    .unwrap();
+    assert_eq!(cached.column_kinds, refreshed.column_kinds);
+    assert_eq!(cached.column_max_chars, refreshed.column_max_chars);
+    assert_eq!(project_read_stats().decoded_rows, 0);
 }
 
 mod common;
