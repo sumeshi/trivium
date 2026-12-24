@@ -856,6 +856,7 @@ fn timeline_reuses_sparse_matches_and_isolates_equal_size_searches() {
     assert_eq!(second.expected_count, 1);
     assert_ne!(first.expected_result_token, second.expected_result_token);
     assert_eq!(timed("").expected_count, 20_002);
+    let _other_workspace = common::workspace();
     reset_project_read_counters();
     assert_eq!(
         timed("artex").expected_result_token,

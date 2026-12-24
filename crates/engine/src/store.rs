@@ -167,7 +167,6 @@ impl ProjectsStore {
         };
         // Checked listing validates saved cases when requested. The desktop
         // runs that scan off its window thread; do not repeat it during setup.
-        crate::ops::query::clear_result_cache();
         store.cleanup_staging_workspaces();
         Ok(store)
     }
