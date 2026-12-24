@@ -160,7 +160,7 @@ pub(crate) fn analyze_series_with_job(
             }
         }
     }
-    let events = sorted_events(events, job)?;
+    let events = sorted_events(events, series, job)?;
     job.check_cancelled().map_err(|e| e.to_string())?;
     let mut budget = SpanBudget::default();
     let result = TimeAnalysis {
@@ -184,15 +184,19 @@ pub(crate) fn analyze_series_with_job(
 
 fn sorted_events(
     mut events: Vec<Event>,
+    series: &Series,
     job: &crate::jobs::JobContext,
 ) -> Result<Vec<Event>, String> {
     let order = crate::ops::query::cancellable_order(
         events.len(),
         |left, right| {
-            events[left]
-                .nanos
-                .cmp(&events[right].nanos)
-                .then_with(|| events[left].row.cmp(&events[right].row))
+            let left = &events[left];
+            let right = &events[right];
+            left.nanos.cmp(&right.nanos).then_with(|| {
+                event_label(series, left)
+                    .unwrap_or_default()
+                    .cmp(&event_label(series, right).unwrap_or_default())
+            })
         },
         || job.check_cancelled(),
     )

@@ -3,6 +3,7 @@ use polars::prelude::NamedFrom;
 
 #[test]
 fn event_order_is_stable_and_observes_job_cancellation() {
+    let series = Series::new("time".into(), &["second", "first", "later"]);
     let events = || {
         vec![
             Event { nanos: 2, row: 2 },
@@ -10,14 +11,14 @@ fn event_order_is_stable_and_observes_job_cancellation() {
             Event { nanos: 1, row: 0 },
         ]
     };
-    let sorted = sorted_events(events(), &crate::jobs::JobContext::none()).unwrap();
+    let sorted = sorted_events(events(), &series, &crate::jobs::JobContext::none()).unwrap();
     let rows: Vec<_> = sorted.iter().map(|event| event.row).collect();
-    assert_eq!(rows, [0, 1, 2]);
+    assert_eq!(rows, [1, 0, 2]);
 
     let guard = crate::jobs::queue_job(crate::jobs::JobKind::Analysis, None).unwrap();
     crate::jobs::request_cancel(guard.id());
     let job = crate::jobs::JobContext::with_job(guard, None);
-    let error = sorted_events(events(), &job)
+    let error = sorted_events(events(), &series, &job)
         .err()
         .expect("cancelled event sort");
     assert_eq!(error, "Cancelled.");
