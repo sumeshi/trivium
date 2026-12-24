@@ -98,8 +98,8 @@ mod tests {
         .expect_err("an oversized export must be rejected");
         assert!(matches!(outcome, ImportFailure::Source { .. }));
         assert_eq!(
-            serde_json::to_value(outcome).unwrap()["sourceError"],
-            "IOC CSV must be 4 MiB or smaller."
+            serde_json::to_value(outcome).unwrap()["sourceError"].as_str(),
+            Some("IOC CSV must be 4 MiB or smaller.")
         );
     }
 }
