@@ -420,6 +420,26 @@ test("pausing closes the debounce window while a strict close flush saves the la
   workspace.dispose();
 });
 
+test("an incomplete query keeps the saved revision without blocking close or later edits", async () => {
+  const id = "incomplete-query";
+  const attempts: string[] = [];
+  const { workspace, view, notices } = setup({ saveViewState: async ({ state, expectedRevision }) => {
+    attempts.push(state.search);
+    if (state.search.endsWith("|")) throw { rejection: "Invalid search query" };
+    assert.equal(expectedRevision, "missing");
+    return "saved";
+  } }, id);
+  workspace.search.set("login |");
+  await view.flushPersist(id);
+  await view.flushPersist(id, false, true);
+  await flushAllSaves();
+  assert.deepEqual(notices, ["Invalid search query"]);
+  workspace.search.set("login | logout");
+  await view.flushPersist(id, false, true);
+  assert.deepEqual(attempts, ["login |", "login | logout"]);
+  workspace.dispose();
+});
+
 test("a strict close retries failed changes but accepts a revert to the last confirmed view", async () => {
   let fail = true;
   const writes: ViewState[] = [];

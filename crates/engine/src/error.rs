@@ -90,7 +90,9 @@ impl AppError {
             Self::OverwriteRequired(_) => ErrorCode::OverwriteRequired,
             Self::JobLimit(_) => ErrorCode::JobLimit,
             Self::Cancelled => ErrorCode::Cancelled,
-            Self::Other(error) => error.downcast_ref::<Self>().map_or(ErrorCode::OperationFailed, Self::code),
+            Self::Other(error) => error
+                .downcast_ref::<Self>()
+                .map_or(ErrorCode::OperationFailed, Self::code),
             Self::Message(_) => ErrorCode::OperationFailed,
         }
     }

@@ -196,6 +196,7 @@ fn saved_views_validate_search_syntax_and_size_before_replacing_the_view() {
 
     for (search, expected) in [
         ("|".to_string(), "Invalid search query"),
+        ("missing:login".to_string(), "Unknown search column"),
         ("powershell |".to_string(), "Invalid search query"),
         ("a".repeat(64 * 1024 + 1), "64 KiB"),
     ] {

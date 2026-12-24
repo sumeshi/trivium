@@ -487,7 +487,7 @@ The project stays in Recent either way.`,
     if (!session.writable) return;
     const previous = tabViewSaves.get(session);
     if (previous && await previous.then(() => true, () => false)) return;
-    const saving = saveWorkspaceView(backend, session.projectId, session.view, session.writer);
+    const saving = saveWorkspaceView(backend, session.projectId, session.view, session.writer, message => showToast(message, 'error'));
     tabViewSaves.set(session, saving);
     await saving;
     reportViewConflict(session.writer, message => showToast(message, 'error'));

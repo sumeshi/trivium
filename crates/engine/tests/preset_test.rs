@@ -1119,14 +1119,14 @@ fn qualified_search_is_checked_before_replacing_the_preset_file_or_view() {
             bookmarked_only: false,
         });
         assert!(String::from(save_preset(&store, payload).unwrap_err())
-            .contains("Unknown preset search column: missing"));
+            .contains("Unknown search column: missing"));
         assert_eq!(fs::read(&destination).unwrap(), original);
     }
     let input = root.path().join("missing-qualified-column.csv");
     fs::write(&input, "proc\npowershell\n").unwrap();
     let missing = common::import(&store, &input);
     let error = load_preset(&store, load_payload(Some(missing), &destination)).unwrap_err();
-    assert!(String::from(error).contains("Unknown preset search column: host"));
+    assert!(String::from(error).contains("Unknown search column: host"));
     let input = root.path().join("ambiguous-qualified-column.csv");
     fs::write(&input, "host,host\nleft,right\n").unwrap();
     let ambiguous = common::import(&store, &input);

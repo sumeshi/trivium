@@ -421,14 +421,24 @@ export type CreateProjectPayload = { path: string, description?: string | null, 
  * Only an explicit Trivium export re-import lifts `trivium-*` columns into
  * annotations. The columns themselves stay in the data either way.
  */
-restore_annotations?: boolean | null, importOptions?: ImportOptions | null, };
+restore_annotations?: boolean | null, importOptions?: ImportOptions | null,
+/**
+ * Optional snapshot token from `preview_import`; when supplied, a file
+ * changed since that preview is rejected before import.
+ */
+previewToken?: string | null, };
 export type Selection = { schema: string, exclude?: Array<number>, };
 export type ImportRequest = { columnSelection?: Selection | null, path: string, description?: string | null, delimiter?: string | null,
 /**
  * Only an explicit Trivium export re-import lifts `trivium-*` columns into
  * annotations. The columns themselves stay in the data either way.
  */
-restore_annotations?: boolean | null, importOptions?: ImportOptions | null, };
+restore_annotations?: boolean | null, importOptions?: ImportOptions | null,
+/**
+ * Optional snapshot token from `preview_import`; when supplied, a file
+ * changed since that preview is rejected before import.
+ */
+previewToken?: string | null, };
 export type ProjectRequest = { projectId: string, };
 export type UpdateAnnotationPayload = { projectId: string, row_index: number,
 /**

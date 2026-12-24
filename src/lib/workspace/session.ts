@@ -3,7 +3,7 @@ import type { Backend } from "../backend";
 import type { ViewState } from "../types";
 import type { History } from "./viewState";
 import { acceptSave } from "./saveDrain.ts";
-import { isStorageRejected } from "../errors.ts";
+import { errorMessage, isStorageRejected } from "../errors.ts";
 import type { ExtractPanelState } from "../patterns/extractTypes";
 import type { AnalysisInputs } from "../analysis/analysisInputs";
 
@@ -71,6 +71,7 @@ export function saveWorkspaceView(
   projectId: string,
   state: ViewState,
   writer: ViewWriter = { revision: "missing" },
+  notify?: (message: string) => void,
 ): Promise<void> {
   return acceptSave(() => {
     const snapshot = structuredClone(state);
@@ -84,7 +85,11 @@ export function saveWorkspaceView(
       if (pendingSaves.get(projectId) === next) pendingSaves.delete(projectId);
     }).catch(() => {});
     return next;
-  }, isStorageRejected);
+  }, isStorageRejected).catch(error => {
+    if (!notify || !isStorageRejected(error)) throw error;
+    // An incomplete query can be edited again, but cannot be flushed by retrying close.
+    notify(errorMessage(error, "View settings were not saved."));
+  });
 }
 
 /** A just-closed tab must not reload a file before its last save completes. */

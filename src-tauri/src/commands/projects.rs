@@ -47,8 +47,10 @@ pub async fn create_project(
             result
         });
         match imported {
-            Err(AppError::InvalidImportSource(message)) => {
-                Ok(Err(ImportFailure::Source { message }))
+            Err(error) if error.is_rejection() && !matches!(error, AppError::Cancelled) => {
+                Ok(Err(ImportFailure::Source {
+                    message: error.to_string(),
+                }))
             }
             result => result.map(Ok),
         }

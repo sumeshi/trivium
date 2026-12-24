@@ -134,7 +134,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       // An unchanged tab must wait for its own write without overwriting a
       // newer view saved by another process.
       await (saves.latest?.signature === signature ? saves.latest.saving
-        : rememberSave(signature, saveWorkspaceView(options.backend, projectId, state, owner)));
+        : rememberSave(signature, saveWorkspaceView(options.backend, projectId, state, owner, notify)));
       if (!disposed && owner === writer) reportViewConflict(owner, notify);
     } catch (error) {
       console.error("[view] failed to save view state:", error);

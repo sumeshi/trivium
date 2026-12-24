@@ -110,7 +110,7 @@ pub fn insert_project_meta(project_dir: &Path, meta: &ProjectMeta) -> Result<()>
 
 fn metadata_for_edit(db: &Connection, project_id: uuid::Uuid) -> Result<ProjectMeta> {
     let Some(meta) = read_metadata(db)? else {
-        return Err(anyhow::Error::new(AppError::Conflict(
+        return Err(anyhow::Error::new(AppError::NotFound(
             "Project not found.".into(),
         )));
     };
