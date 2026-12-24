@@ -21,7 +21,7 @@
   let saving = false;
   let error = '';
 
-  export function hasChanges() { return draft !== (original ?? ''); }
+  export function hasChanges() { return !saving && draft !== (original ?? ''); }
   export function focusDraft() { field.focus(); }
 
   $: if (dialog) {
