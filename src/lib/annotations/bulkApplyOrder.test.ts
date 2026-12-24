@@ -35,7 +35,7 @@ test("stale bulk and export targets trigger a refresh and leave the save queue u
     const { payload } = args as { payload: Record<string, unknown> };
     if (payload.expectedResultToken === "old") throw new Error(stale);
     assert.equal(payload.expectedResultToken, "fresh");
-    return { rows: 1, columns: [], warnings: [] };
+    return { rows: 1, columns: [], columnIds: [], warnings: [] };
   }, async api => {
     const target = { projectId, expectedResultToken: "old", flagFilter: "critical" as const };
     const output = { ...target, destination: "/synthetic/result.csv" };
@@ -59,7 +59,7 @@ test("a stale bulk preview refreshes the results without blocking a retry, expor
         return { updated: 1 };
       }
       assert.equal(command, "export_project");
-      return { rows: 1, columns: [], warnings: [] };
+      return { rows: 1, columns: [], columnIds: [], warnings: [] };
     }, async api => {
       const apply = () => api.bulkApply({ projectId, target: "filtered", memo: "note" }, () => true);
       await assert.rejects(apply(), /Target changed. Apply again/);
@@ -96,7 +96,7 @@ test("the whole Apply follows earlier edits and precedes export and later edits,
     assert.equal(command, "export_project");
     assert.equal(flag, "critical", "Export must include the earlier accepted Apply");
     order.push("export"); await output.promise;
-    return { rows: 1, columns: [], warnings: [] };
+    return { rows: 1, columns: [], columnIds: [], warnings: [] };
   }, async api => {
     const before = api.updateFlag({ projectId: "whole-apply-order", rowIndex: 0, flag: "safe" });
     const apply = api.bulkApply({ projectId: "whole-apply-order", target: "all", flag: "critical" }, () => true);
@@ -148,7 +148,7 @@ test("a stale queued Apply skips both native stages and does not block a subsequ
   await withBackend(async command => {
     calls.push(command);
     if (command === "update_flag") { await held.promise; return { entry: { flag: "safe" }, revision: 1, flaggedRecords: 1 }; }
-    assert.equal(command, "export_project"); return { rows: 1, columns: [], warnings: [] };
+    assert.equal(command, "export_project"); return { rows: 1, columns: [], columnIds: [], warnings: [] };
   }, async api => {
     const before = api.updateFlag({ projectId: "stale-whole-apply", rowIndex: 0, flag: "safe" });
     const applying = api.bulkApply({ projectId: "stale-whole-apply", target: "all", flag: "critical" }, () => current);
@@ -164,7 +164,7 @@ test("a zero-row Apply retains the existing annotations and Undo before the next
   await withBackend(command => {
     calls.push(command);
     if (command === "bulk_preview") return { count: 0, previewToken: "empty" };
-    assert.equal(command, "export_project"); return { rows: 0, columns: [], warnings: [] };
+    assert.equal(command, "export_project"); return { rows: 0, columns: [], columnIds: [], warnings: [] };
   }, async api => {
     assert.deepEqual(await api.bulkApply({ projectId: "empty-whole-apply", target: "filtered", flag: "critical" }, () => true), { updated: 0 });
     await api.exportProject({ projectId: "empty-whole-apply", destination: "/synthetic/empty.csv" });
@@ -176,7 +176,7 @@ test("a failed accepted Apply stops the already queued export before it can writ
   let exports = 0;
   await withBackend(command => {
     if (command === "bulk_preview") throw new Error("Could not evaluate the selected rows.");
-    if (command === "export_project") { exports++; return { rows: 1, columns: [], warnings: [] }; }
+    if (command === "export_project") { exports++; return { rows: 1, columns: [], columnIds: [], warnings: [] }; }
     throw new Error(`Unexpected ${command}`);
   }, async api => {
     const applying = api.bulkApply({ projectId: "failed-whole-apply", target: "all", flag: "critical" }, () => true);

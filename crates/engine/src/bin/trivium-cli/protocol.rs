@@ -67,6 +67,10 @@ pub(super) fn error(id: Option<Value>, code: &str, message: &str) -> Response {
     )
 }
 
+fn valid_id(id: &Value) -> bool {
+    id.is_null() || id.is_string() || id.is_number()
+}
+
 pub(super) fn respond(store: &ProjectsStore, line: &[u8]) -> Response {
     // Deserialize the envelope directly so duplicate fields cannot be
     // collapsed into one key before serde validates the request structure.
@@ -86,7 +90,7 @@ pub(super) fn respond(store: &ProjectsStore, line: &[u8]) -> Response {
             // using the untyped value to dispatch a request.
             return match serde_json::from_slice::<Value>(line) {
                 Ok(value) => error(
-                    value.get("id").cloned(),
+                    value.get("id").filter(|id| valid_id(id)).cloned(),
                     codes::INVALID_REQUEST,
                     &failure.to_string(),
                 ),
@@ -94,6 +98,13 @@ pub(super) fn respond(store: &ProjectsStore, line: &[u8]) -> Response {
             };
         }
     };
+    if request.id.as_ref().is_some_and(|id| !valid_id(id)) {
+        return error(
+            None,
+            codes::INVALID_REQUEST,
+            "id must be a string, number, or null.",
+        );
+    }
     if request.version != 1 {
         return error(
             request.id,
@@ -106,17 +117,6 @@ pub(super) fn respond(store: &ProjectsStore, line: &[u8]) -> Response {
             request.id,
             codes::INVALID_PARAMS,
             "params must be a JSON object.",
-        );
-    }
-    if request
-        .id
-        .as_ref()
-        .is_some_and(|id| !id.is_null() && !id.is_string() && !id.is_number())
-    {
-        return error(
-            None,
-            codes::INVALID_REQUEST,
-            "id must be a string, number, or null.",
         );
     }
     // Preserve the original parameter text through envelope validation so

@@ -95,7 +95,7 @@ test('canceling a queued extraction leaves an unseen save failure for the next e
     if (command === 'update_flag') { await saving.promise; throw new Error('save failed'); }
     assert.equal(command, 'export_project');
     exports++;
-    return { rows: 0, columns: [], warnings: [] };
+    return { rows: 0, columns: [], columnIds: [], warnings: [] };
   }, async backend => {
     const writing = assert.rejects(backend.updateFlag({ projectId, rowIndex: 0, flag: 'safe' }), /save failed/);
     const scanning = assert.rejects(backend.extractValues({ ...request(projectId), requestId: 'cancelled' }), /Cancelled/);

@@ -34,8 +34,7 @@ pub struct BulkAnnotatePayload {
     pub spec: QuerySpec,
     #[serde(flatten)]
     pub patch: AnnotationPatch,
-    /// Required by bulk_update. The CLI rejects a missing or empty value as
-    /// invalid_params before calling the engine.
+    /// Required by bulk_update.
     #[serde(default, rename = "previewToken")]
     pub preview_token: Option<String>,
 }

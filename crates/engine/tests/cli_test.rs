@@ -694,6 +694,31 @@ fn protocol_errors_are_structured_and_do_not_desynchronize_following_requests() 
             "invalid_request",
             Value::Null,
         ),
+        (
+            "{\"id\":[],\"version\":2,\"method\":\"hello\"}\n",
+            "invalid_request",
+            Value::Null,
+        ),
+        (
+            "{\"id\":{},\"method\":\"hello\",\"params\":[]}\n",
+            "invalid_request",
+            Value::Null,
+        ),
+        (
+            "{\"id\":true,\"version\":2,\"method\":\"hello\",\"params\":[]}\n",
+            "invalid_request",
+            Value::Null,
+        ),
+        (
+            "{\"id\":[],\"version\":\"2\",\"method\":\"hello\"}\n",
+            "invalid_request",
+            Value::Null,
+        ),
+        (
+            "{\"id\":[],\"method\":\"hello\",\"extra\":true}\n",
+            "invalid_request",
+            Value::Null,
+        ),
     ] {
         let error = cli.raw(request.as_bytes());
         assert_eq!(error["ok"], false);
@@ -702,7 +727,9 @@ fn protocol_errors_are_structured_and_do_not_desynchronize_following_requests() 
     }
     let mut oversized = vec![b'x'; 8 * 1024 * 1024 + 1];
     oversized.push(b'\n');
-    assert_eq!(cli.raw(&oversized)["error"]["code"], "request_too_large");
+    let oversized_response = cli.raw(&oversized);
+    assert_eq!(oversized_response["id"], Value::Null);
+    assert_eq!(oversized_response["error"]["code"], "request_too_large");
     assert_eq!(cli.call("hello", json!({}))["protocolVersion"], 1);
     // A final JSON value without a newline is still processed at EOF.
     cli.input
@@ -714,6 +741,62 @@ fn protocol_errors_are_structured_and_do_not_desynchronize_following_requests() 
     assert_eq!(cli.receive()["id"], "eof");
     cli.finish();
     root.close().unwrap();
+}
+
+#[test]
+fn option_like_workspace_arguments_fail_before_opening_the_workspace() {
+    let root = tempfile::tempdir().unwrap();
+    for args in [
+        vec!["--workspace", "--help"],
+        vec!["--workspace", "-h"],
+        vec!["--workspace", "--version"],
+        vec!["--workspace", "--workspace", "nested"],
+        vec!["--workspace", "-data"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_trivium-cli"))
+            .args(&args)
+            .current_dir(root.path())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains("--workspace"), "{args:?}: {stderr}");
+        assert!(stderr.contains("option"), "{args:?}: {stderr}");
+        assert_eq!(
+            fs::read_dir(root.path()).unwrap().count(),
+            0,
+            "{args:?} created files"
+        );
+    }
+    let help = Command::new(env!("CARGO_BIN_EXE_trivium-cli"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert_eq!(help.status.code(), Some(0));
+    assert!(String::from_utf8(help.stdout).unwrap().contains("Usage:"));
+    let version = Command::new(env!("CARGO_BIN_EXE_trivium-cli"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert_eq!(version.status.code(), Some(0));
+    assert!(String::from_utf8(version.stdout)
+        .unwrap()
+        .contains("protocol 1"));
+    let allowed = Command::new(env!("CARGO_BIN_EXE_trivium-cli"))
+        .args(["--workspace", "./--help"])
+        .current_dir(root.path())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(
+        allowed.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&allowed.stderr)
+    );
+    assert!(root.path().join("--help/projects").is_dir());
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
 }
 
 #[test]
@@ -1015,17 +1098,22 @@ fn csv_export_warns_when_json_types_and_absence_are_lost() {
         fs::write(&source, content).unwrap();
         let imported = cli.call("import", json!({"path":source}));
         let output = root.path().join(format!("{extension}.csv"));
-        let result = cli.call(
+        let response = cli.request(
             "export",
             json!({
                 "projectId":imported["meta"]["id"], "destination":output, "includeAnnotations":false
             }),
         );
-        assert_eq!(result["rows"], 3);
+        assert_eq!(response["ok"], true, "{response}");
+        assert!(response["result"].get("warnings").is_none(), "{response}");
+        assert_eq!(response["result"]["rows"], 3);
         if extension == "csv" {
-            assert_eq!(result["warnings"], json!([]));
+            assert!(response.get("warnings").is_none(), "{response}");
         } else {
-            let warning = result["warnings"][0].as_str().unwrap();
+            let warnings = response["warnings"].as_array().unwrap();
+            assert_eq!(warnings.len(), 1, "{response}");
+            assert_eq!(warnings[0]["project_id"], Value::Null);
+            let warning = warnings[0]["message"].as_str().unwrap();
             assert!(warning.contains("JSON types") && warning.contains("missing fields"));
             let mut csv = csv::Reader::from_path(output).unwrap();
             assert_eq!(
@@ -1036,6 +1124,79 @@ fn csv_export_warns_when_json_types_and_absence_are_lost() {
             );
         }
     }
+    cli.finish();
+}
+
+#[test]
+fn preview_and_export_warnings_are_top_level_and_export_separates_labels_from_ids() {
+    let root = tempfile::tempdir().unwrap();
+    let mut cli = Session::start(&root.path().join("workspace"));
+    let empty = root.path().join("empty.csv");
+    fs::write(&empty, "").unwrap();
+    let preview = cli.request("preview_import", json!({"path":empty}));
+    assert_eq!(preview["ok"], true, "{preview}");
+    assert!(preview["result"].get("warnings").is_none(), "{preview}");
+    let warnings = preview["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{preview}");
+    assert_eq!(warnings[0]["project_id"], Value::Null);
+    assert!(warnings[0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("no readable columns"));
+
+    let source = root.path().join("events.csv");
+    fs::write(&source, "user,event\nalice,login\n").unwrap();
+    let imported = cli.call("import", json!({"path": source}));
+    let id = imported["meta"]["id"].clone();
+    let destination = root.path().join("out.csv");
+    let exported = cli.request("export", json!({"projectId":id,"destination":destination}));
+    assert_eq!(exported["ok"], true, "{exported}");
+    assert!(exported["result"].get("warnings").is_none(), "{exported}");
+    assert_eq!(
+        exported["result"]["columns"],
+        json!([
+            "trivium-safe",
+            "trivium-suspicious",
+            "trivium-critical",
+            "trivium-memo",
+            "trivium-tags-json",
+            "trivium-bookmarked",
+            "user",
+            "event"
+        ])
+    );
+    assert_eq!(
+        exported["result"]["columnIds"],
+        json!(["c000001", "c000002"])
+    );
+
+    let bad_destination = root.path().join("labels.csv");
+    let rejected = cli.request(
+        "export",
+        json!({
+            "projectId":id,
+            "destination":bad_destination,
+            "columns":exported["result"]["columns"],
+        }),
+    );
+    assert_eq!(rejected["ok"], false, "{rejected}");
+    assert!(!bad_destination.exists());
+
+    let roundtrip = cli.request(
+        "export",
+        json!({
+            "projectId":id,
+            "destination":bad_destination,
+            "columns":exported["result"]["columnIds"],
+            "includeAnnotations":false,
+        }),
+    );
+    assert_eq!(roundtrip["ok"], true, "{roundtrip}");
+    assert_eq!(roundtrip["result"]["columns"], json!(["user", "event"]));
+    assert_eq!(
+        roundtrip["result"]["columnIds"],
+        json!(["c000001", "c000002"])
+    );
     cli.finish();
 }
 
@@ -1920,4 +2081,32 @@ fn automate_example_imports_and_searches_through_the_cli() {
     assert_eq!(rows[0]["row_index"], 0);
     assert_eq!(rows[1]["row_index"], 2);
     assert_eq!(rows[0]["cells"]["c000002"]["text"], "login");
+}
+
+#[test]
+fn automate_example_surfaces_top_level_warnings() {
+    let root = tempfile::tempdir().unwrap();
+    let workspace = root.path().join("workspace");
+    fs::create_dir_all(workspace.join("projects").join(Uuid::new_v4().to_string())).unwrap();
+    let output = Command::new(python_executable())
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/automate.py"))
+        .arg("--cli")
+        .arg(env!("CARGO_BIN_EXE_trivium-cli"))
+        .arg("--workspace")
+        .arg(&workspace)
+        .output()
+        .expect("failed to run examples/automate.py");
+    assert!(
+        output.status.success(),
+        "examples/automate.py failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("trivium warning"), "{stderr}");
+    assert!(stderr.contains("Cannot read saved case"), "{stderr}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("No saved cases"),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
 }
