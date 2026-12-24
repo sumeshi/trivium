@@ -44,7 +44,7 @@ export type DateTimeFormatPreview = Wire.DateTimeFormatPreview;
 export type DateTimeFormatEdit = Wire.DateTimeFormatRequest & { expected: string | null };
 export type SaveDateTimeFormat = (edit: DateTimeFormatEdit) => Promise<void>;
 export type DateTimeFormatSetting = Omit<Wire.DateTimeFormatSetting, "columnKinds"> & {
-  columnKinds: LoadProjectResponse["column_kinds"];
+  columnKinds?: LoadProjectResponse["column_kinds"];
 };
 
 /** Transport ownership never participates in query/result identity. */

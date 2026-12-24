@@ -245,7 +245,12 @@ possible_annotation_columns?: Array<string>, column_max_chars: { [key in string]
 export type DateTimeFormatRequest = { projectId: string, columnId: string, pattern: string | null, };
 export type DateTimeFormatSample = { text: string, iso: string | null, };
 export type DateTimeFormatPreview = { samples: Array<DateTimeFormatSample>, };
-export type DateTimeFormatSetting = { datetimeFormats: { [key in string]?: string } | null, columnKinds: { [key in string]?: string }, };
+export type DateTimeFormatSetting = { datetimeFormats: { [key in string]?: string } | null,
+/**
+ * Present only when a matching cached profile already holds the kinds;
+ * saving never rebuilds the profile on the storage worker.
+ */
+columnKinds?: { [key in string]?: string }, };
 export type FlagEntry = { flag: string, memo: string | null,
 /**
  * User-defined tags.

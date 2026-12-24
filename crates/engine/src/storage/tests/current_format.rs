@@ -235,14 +235,16 @@ fn datetime_edits_check_only_the_edited_column_and_refresh_all_kinds() {
     assert!(edit(0, None, Some("MM/dd/yyyy")).is_err());
     edit(0, None, pattern).unwrap();
     let both = edit(1, None, pattern).unwrap();
+    let both_kinds = both.column_kinds.expect("cached profile kinds");
     for column in &columns {
-        assert_eq!(both.column_kinds[&column.id], "datetime");
+        assert_eq!(both_kinds[&column.id], "datetime");
     }
     edit(0, pattern, None).unwrap();
     assert!(edit(0, pattern, Some("MM/dd/yyyy")).is_err());
     let latest = edit(1, pattern, pattern).unwrap();
-    assert_eq!(latest.column_kinds[&columns[0].id], "string");
-    assert_eq!(latest.column_kinds[&columns[1].id], "datetime");
+    let latest_kinds = latest.column_kinds.expect("cached profile kinds");
+    assert_eq!(latest_kinds[&columns[0].id], "string");
+    assert_eq!(latest_kinds[&columns[1].id], "datetime");
     assert_eq!(latest.datetime_formats.unwrap().len(), 1);
 }
 

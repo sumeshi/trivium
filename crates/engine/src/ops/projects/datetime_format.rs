@@ -17,7 +17,7 @@ use crate::{
     value_utils::anyvalue_text,
 };
 
-use super::{load::effective_kinds, profile::load_profile};
+use super::{load::effective_kinds, profile::cached_profile};
 
 #[derive(Debug, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -42,7 +42,11 @@ pub struct DateTimeFormatPreview {
 #[serde(rename_all = "camelCase")]
 pub struct DateTimeFormatSetting {
     pub datetime_formats: Option<BTreeMap<String, String>>,
-    pub column_kinds: HashMap<String, String>,
+    /// Present only when a matching cached profile already holds the kinds;
+    /// saving never rebuilds the profile on the storage worker.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub column_kinds: Option<HashMap<String, String>>,
 }
 
 const SAMPLE_LIMIT: usize = 8;
@@ -107,11 +111,11 @@ pub fn save_datetime_format(
     if let Some(pattern) = &request.pattern {
         DateTimeFormat::compile(pattern)?;
     }
-    let profile = load_profile(&dir, &meta, &schema, &JobContext::none())?;
+    let profile = cached_profile(&dir, &meta, &schema)?;
     let updated =
         update_datetime_format(&dir, meta.id, field.id.clone(), expected, request.pattern)?;
     Ok(DateTimeFormatSetting {
-        column_kinds: effective_kinds(&updated, profile.kinds),
+        column_kinds: profile.map(|profile| effective_kinds(&updated, profile.kinds)),
         datetime_formats: updated.datetime_formats,
     })
 }
