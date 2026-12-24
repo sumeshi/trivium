@@ -25,7 +25,8 @@ test('adding one JSON registers its ID, label, order and stylesheet without a ma
     generateThemes({ ...options, check: true });
     writeFileSync(path.join(directory, 'future.json'), JSON.stringify({ ...future, name: 'Changed' }));
     assert.throws(() => generateThemes({ ...options, check: true }), /stale/);
-    writeFileSync(path.join(directory, 'duplicate.json'), JSON.stringify(light));
-    assert.throws(() => generateThemes(options), /Duplicate/);
+    writeFileSync(path.join(directory, 'future.json'), JSON.stringify({ ...future, id: 'mismatch' }));
+    assert.throws(() => generateThemes(options), /ID must match its filename/);
+    writeFileSync(path.join(directory, 'future.json'), JSON.stringify(future));
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

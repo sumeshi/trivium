@@ -93,6 +93,8 @@ test("six theme controls retain inherited colors without changing built-in or se
   assert.match(themeContrastWarning({ ...draft, colors: { ...draft.colors, muted: draft.colors["surface-weak"] } }), /Secondary text.*low contrast/);
   assert.match(themeContrastWarning({ ...draft, colors: { ...draft.colors, accent: draft.colors.bg } }), /Accent has low contrast/);
   assert.match(themeContrastWarning({ ...draft, colors: { ...draft.colors, "accent-contrast": draft.colors.accent } }), /Accent text.*low contrast/);
+  assert.match(themeContrastWarning({ ...draft, colors: { ...draft.colors, "accent-border": draft.colors.surface } }), /Focus indicator.*low contrast/);
+  assert.match(themeContrastWarning({ ...draft, colors: { ...draft.colors, "border-strong": draft.colors.surface } }), /Control border.*low contrast/);
 });
 
 test("low-contrast drafts and imports are rejected before writing", async () => {

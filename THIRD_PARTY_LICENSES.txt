@@ -7,7 +7,7 @@ package.json SHA256: aaa3f8ce6a3fac882391b9e8aca695d33bd2be38aaed16550c75567994f
 rust-toolchain.toml SHA256: 07edf4c8bead04c6e46f3241bd1bfcf111a599e1000c1df3f75993944287aece
 scripts/license_overrides.json SHA256: 0696a94fdaaf75bdbbcb87927cab538cba628f372a3b86afece4c7a9dc88cbbf
 scripts/third_party_licenses.py SHA256: 18bf39c5d82f67b65f913cfc8082875389854acbeaca0bb6079d2e5ee980660b
-src-tauri/Cargo.toml SHA256: dc8db4954dbd3a7f8d9bed2218795e3b21521165733050d2ece9296314a5bdba
+src-tauri/Cargo.toml SHA256: 45dc0498d715ce259457aed04bd3ac81c522231d4354a26eebf97fef435d02ae
 Rust targets: x86_64-unknown-linux-gnu, x86_64-pc-windows-msvc, aarch64-apple-darwin, x86_64-apple-darwin
 Body SHA256: d1f753ddd9e325cac1fe311422cd25d0a5b1ebe17a894d1f6e95e24360e56d44
 Includes Rust dependencies (including build tools) and npm production dependencies.

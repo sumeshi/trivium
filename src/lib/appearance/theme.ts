@@ -89,17 +89,27 @@ export async function initTheme() {
     if (load === catalogLoad) themeCatalogWarning.set(error instanceof Error ? error.message : "Could not load custom themes.");
   }
   let saved: Theme | null = null;
+  let unresolvedPreference = false;
   try {
     await pendingWrite;
-    saved = parseSavedTheme(await readPreference("theme.json"));
+    const raw = await readPreference("theme.json");
+    saved = parseSavedTheme(raw);
+    unresolvedPreference = raw !== null && saved === null;
   } catch {}
   if (revision !== themeRevision) return;
   let cached: Theme | null = null;
+  let unresolvedCache = false;
   if (!saved) {
-    try { cached = parseSavedTheme(localStorage.getItem(THEME_KEY)); } catch {}
+    try {
+      const raw = localStorage.getItem(THEME_KEY);
+      cached = parseSavedTheme(raw);
+      unresolvedCache = raw !== null && cached === null;
+    } catch {}
   }
   const next = saved ?? cached ?? DEFAULT_THEME;
-  cacheThemePreference(next, JSON.stringify(createThemePreference(next)));
+  if (!unresolvedPreference && !unresolvedCache) {
+    cacheThemePreference(next, JSON.stringify(createThemePreference(next)));
+  }
   if (previewOwner === null) applyThemeAttr(next);
   theme.set(next);
 }
@@ -136,7 +146,7 @@ async function storeUserTheme(
   target: { id?: string; text?: string } | { confirmReplace: ConfirmThemeReplacement },
 ): Promise<boolean> {
   const value = `user:${definition.id}` as Theme;
-  const preference = JSON.stringify(createThemePreference(value), null, 2);
+  const preference = JSON.stringify(createThemePreference(value, definition), null, 2);
   let saved = false;
   let selected = false;
   let writingProfile = false;

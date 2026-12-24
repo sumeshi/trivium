@@ -27,6 +27,7 @@ export interface CachedTheme {
   theme: Theme;
   base: BuiltinTheme;
   colors: Partial<Record<ThemeColor, string>>;
+  revision?: string;
 }
 export function normalizeThemeHex(value: string): string | null {
   if (!/^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(value)) return null;
@@ -36,6 +37,7 @@ export function normalizeThemeHex(value: string): string | null {
 const userThemes = new Map<string, UserTheme>();
 const own = (value: object, key: string) => Object.prototype.hasOwnProperty.call(value, key);
 const utf8 = new TextEncoder();
+const THEME_REVISION_PATTERN = /^[\da-f]{16}$/;
 
 function validThemeId(id: string): boolean {
   return /^[a-z0-9][a-z0-9_-]{0,63}$/.test(id)
@@ -106,20 +108,55 @@ export function exportTheme(value: Theme, id: string): UserTheme {
   return parseUserTheme({ type: "trivium-theme", version: 1, id, name: `${definition.name} copy`, base: definition.id, colors });
 }
 
-export interface ThemePreference { version: typeof THEME_PREFERENCE_VERSION; theme: Theme; }
-export function parseSavedTheme(value: unknown): Theme | null {
+export interface ThemePreference { version: typeof THEME_PREFERENCE_VERSION; theme: Theme; revision?: string; }
+
+function themeDefinitionRevision(definition: UserTheme): string {
+  const colors = Object.entries(definition.colors).sort(([left], [right]) => left.localeCompare(right));
+  const content = JSON.stringify([definition.type, definition.version, definition.id, definition.name,
+    definition.base, colors]);
+  let first = 0x811c9dc5, second = 0x9e3779b9;
+  for (let index = 0; index < content.length; index++) {
+    const code = content.charCodeAt(index);
+    first = Math.imul(first ^ code, 0x01000193) >>> 0;
+    second = Math.imul(second ^ code, 0x85ebca6b) >>> 0;
+  }
+  return first.toString(16).padStart(8, "0") + second.toString(16).padStart(8, "0");
+}
+function parsePreferenceRecord(value: unknown): Record<string, unknown> | null {
   let record = value;
   if (typeof record === "string") { try { record = JSON.parse(record); } catch { return null; } }
   if (!record || typeof record !== "object" || Array.isArray(record)) return null;
-  return own(record, "version") && (record as ThemePreference).version === THEME_PREFERENCE_VERSION
-    ? parseTheme((record as ThemePreference).theme) : null;
+  const candidate = record as Record<string, unknown>;
+  if (!own(candidate, "version") || candidate.version !== THEME_PREFERENCE_VERSION
+    || !own(candidate, "theme") || typeof candidate.theme !== "string") return null;
+  if (candidate.revision !== undefined
+    && (typeof candidate.revision !== "string" || !THEME_REVISION_PATTERN.test(candidate.revision))) return null;
+  return candidate;
 }
-export function createThemePreference(value: Theme): ThemePreference { return { version: THEME_PREFERENCE_VERSION, theme: value }; }
+export function parseSavedTheme(value: unknown): Theme | null {
+  const candidate = parsePreferenceRecord(value);
+  return candidate ? parseTheme(candidate.theme) : null;
+}
+export function parseSavedThemeReference(value: unknown): Theme | null {
+  const candidate = parsePreferenceRecord(value);
+  if (!candidate) return null;
+  const theme = candidate.theme as string;
+  if (parseBuiltinTheme(theme)) return theme as Theme;
+  return theme.startsWith("user:") && validThemeId(theme.slice(5)) ? theme as Theme : null;
+}
+export function createThemePreference(value: Theme, definition?: UserTheme): ThemePreference {
+  const source = value.startsWith("user:") ? definition ?? getUserTheme(value) : null;
+  return source
+    ? { version: THEME_PREFERENCE_VERSION, theme: value, revision: themeDefinitionRevision(source) }
+    : { version: THEME_PREFERENCE_VERSION, theme: value };
+}
 
 export function createCachedTheme(value: Theme): CachedTheme {
   const definition = getUserTheme(value);
   const base = definition?.base ?? parseBuiltinTheme(value) ?? DEFAULT_THEME;
-  return { version: 1, theme: value, base, colors: definition ? { ...definition.colors } : {} };
+  return definition
+    ? { version: 1, theme: value, base, colors: { ...definition.colors }, revision: themeDefinitionRevision(definition) }
+    : { version: 1, theme: value, base, colors: {} };
 }
 export function parseCachedTheme(value: unknown): CachedTheme | null {
   let record = value;
@@ -130,6 +167,8 @@ export function parseCachedTheme(value: unknown): CachedTheme | null {
     || !own(candidate, "theme") || typeof candidate.theme !== "string"
     || !own(candidate, "base") || typeof candidate.base !== "string"
     || !own(candidate, "colors") || !candidate.colors || typeof candidate.colors !== "object" || Array.isArray(candidate.colors)) return null;
+  if (candidate.revision !== undefined
+    && (typeof candidate.revision !== "string" || !THEME_REVISION_PATTERN.test(candidate.revision))) return null;
   const base = parseBuiltinTheme(candidate.base);
   if (!base) return null;
   const theme = candidate.theme;
@@ -142,14 +181,14 @@ export function parseCachedTheme(value: unknown): CachedTheme | null {
     colors[key as ThemeColor] = color.toLowerCase();
   }
   if (builtin && Object.keys(colors).length > 0) return null;
-  return { version: 1, theme: theme as Theme, base, colors };
+  const paint: CachedTheme = { version: 1, theme: theme as Theme, base, colors };
+  if (candidate.revision !== undefined) paint.revision = candidate.revision as string;
+  return paint;
 }
 export function parseCachedThemePaint(preference: unknown, cached: unknown): CachedTheme | null {
-  let record = preference;
-  if (typeof record === "string") { try { record = JSON.parse(record); } catch { return null; } }
-  if (!record || typeof record !== "object" || Array.isArray(record)
-    || !own(record, "version") || (record as { version?: unknown }).version !== THEME_PREFERENCE_VERSION
-    || !own(record, "theme") || typeof (record as { theme?: unknown }).theme !== "string") return null;
+  const candidate = parsePreferenceRecord(preference);
+  if (!candidate) return null;
   const paint = parseCachedTheme(cached);
-  return paint && paint.theme === (record as ThemePreference).theme ? paint : null;
+  if (!paint || paint.theme !== candidate.theme) return null;
+  return candidate.revision === paint.revision ? paint : null;
 }

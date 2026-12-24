@@ -19,6 +19,9 @@ export function generateThemes({ check = false, directory = path.join(root, 'def
       || typeof definition.pastel !== 'boolean' || !definition.tokens || Array.isArray(definition.tokens)) {
       throw new Error(`Invalid theme definition: ${name}`);
     }
+    if (definition.id !== name.slice(0, -'.json'.length)) {
+      throw new Error(`Theme definition ID must match its filename: ${name}`);
+    }
     for (const [key, value] of Object.entries(definition.tokens)) {
       if (!paletteKeys.has(key)
         || typeof value !== 'string' || value.length > 180 || /[;{}]|url\s*\(|expression\s*\(/i.test(value)) {
