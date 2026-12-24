@@ -86,7 +86,7 @@
       if (next !== null && (next < 1 || next >= buttons.length)) next = at;
     } else {
       next = event.key === 'ArrowDown' || (showingOffsets && event.key === 'ArrowRight') ? (at + 1) % buttons.length
-        : event.key === 'ArrowUp' || (showingOffsets && event.key === 'ArrowLeft') ? (at - 1 + buttons.length) % buttons.length
+        : event.key === 'ArrowUp' || (showingOffsets && event.key === 'ArrowLeft') ? (at > 0 ? at - 1 : buttons.length - 1)
         : event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : null;
     }
     if (next === null) return;

@@ -112,7 +112,7 @@
   };
   const handleWindowResize = () => close();
 
-  const readValue = async () => {
+  const readValue = async (keyboard: boolean) => {
     const owner = { projectId, rowIndex, columnId };
     const current = () => alive && !closed && projectId === owner.projectId
       && rowIndex === owner.rowIndex && columnId === owner.columnId
@@ -133,14 +133,14 @@
       if (!current()) return;
       console.error(error);
       dispatch('notify', { message: 'Failed to load the full cell value.', tone: 'error' });
-      close();
+      close(shouldRestoreFocus(keyboard));
     }
   };
 
   const copyValue = async (event: MouseEvent) => {
     if (kind === 'missing') return;
     const keyboard = event.detail === 0;
-    const cell = await readValue();
+    const cell = await readValue(keyboard);
     if (!cell?.current()) return;
     try {
       await writeClipboard(cell.value);
@@ -157,7 +157,7 @@
   const withFullValue = async (event: MouseEvent | undefined, use: (literal: CellLiteral) => void) => {
     if (!filterable) return;
     const keyboard = event?.detail === 0;
-    const cell = await readValue();
+    const cell = await readValue(keyboard);
     if (!cell?.current()) return;
     const literal = cellLiteral(projectId, columnId, cell.value, cell.kind);
     close(shouldRestoreFocus(keyboard));

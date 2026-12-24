@@ -21,6 +21,8 @@
   let sessionsOpen = false;
   let burstsOpen = false;
   let lastAnalysisKey = "";
+  let refreshRevision = 0;
+  const retryAnalysis = () => { refreshRevision += 1; };
   const requests = createPanelRequest((busy, message) => {
     loading = busy; error = message;
   }, requestAnnotationRefresh);
@@ -70,7 +72,7 @@
     );
   };
 
-  $: analysisKey = JSON.stringify([scope, inputs, $analysisQuery]);
+  $: analysisKey = JSON.stringify([scope, inputs, $analysisQuery, refreshRevision]);
   $: if (!$backend || !projectId || !column || (!resultReady && loading)) {
     reads.cancelAll();
     // Ignore any response that was already in flight.
@@ -107,7 +109,7 @@
       </label>
     </div>
     {#if resultReady && error}
-      <p class="panel-error" role="alert">{error}</p>
+      <div class="panel-error" role="alert"><span>{error}</span><button type="button" class="ghost compact-action" on:click={retryAnalysis}>Retry</button></div>
     {:else if loading}
       <p class="condition-count" role="status">Analyzing time…</p>
     {:else if analysis}
@@ -140,5 +142,6 @@
   .time-section { border-top: 1px solid var(--border); padding-top: 8px; }
   summary { cursor: pointer; font-size: 11px; color: var(--fg); }
   summary span { color: var(--muted); margin-left: 5px; font-variant-numeric: tabular-nums; }
-  .panel-error { margin: 0; font-size: 11px; color: var(--danger); }
+  .panel-error { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 11px; color: var(--danger); }
+  .panel-error span { min-width: 0; }
 </style>

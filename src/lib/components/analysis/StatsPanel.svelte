@@ -29,6 +29,10 @@
   let histogramLoading = false;
   let lastStatsKey = "";
   let lastHistogramKey = "";
+  let statsRevision = 0;
+  let histogramRevision = 0;
+  const retryStats = () => { statsRevision += 1; };
+  const retryHistogram = () => { histogramRevision += 1; };
   const statsRequests = createPanelRequest((busy, message) => {
     statsLoading = busy; error = message;
   }, requestAnnotationRefresh);
@@ -114,8 +118,8 @@
   };
 
   $: api = projectId && column ? $backend : null;
-  $: statsKey = JSON.stringify([scope, column, rareMax, $analysisQuery]);
-  $: histogramKey = JSON.stringify([scope, column, bucketCount, histogramMode, $analysisQuery]);
+  $: statsKey = JSON.stringify([scope, column, rareMax, $analysisQuery, statsRevision]);
+  $: histogramKey = JSON.stringify([scope, column, bucketCount, histogramMode, $analysisQuery, histogramRevision]);
   $: if (!api || (!resultReady && statsLoading)) {
     reads.cancel("stats");
     statsRequests.invalidate();
@@ -161,7 +165,7 @@
     </select>
   </div>
   {#if resultReady && error}
-    <p class="panel-error" role="alert">{error}</p>
+    <div class="panel-error" role="alert"><span>{error}</span><button type="button" class="ghost compact-action" on:click={retryStats}>Retry</button></div>
   {:else if statsLoading}
     <p class="condition-count" role="status">Loading column stats…</p>
   {:else if stats}
@@ -185,7 +189,7 @@
         <label>Buckets <input type="number" min={MIN_HISTOGRAM_BUCKETS} max={MAX_HISTOGRAM_BUCKETS} step="1" bind:value={bucketCount} aria-label="Histogram buckets" /></label>
       </div>
       {#if resultReady && histogramError}
-        <p class="panel-error" role="alert">{histogramError}</p>
+        <div class="panel-error" role="alert"><span>{histogramError}</span><button type="button" class="ghost compact-action" on:click={retryHistogram}>Retry</button></div>
       {:else if histogramLoading}
         <p class="condition-count" role="status">Loading histogram…</p>
       {:else if histogram && histogram.buckets.length > 0}
@@ -229,5 +233,6 @@
   .column-histogram line { stroke: var(--border-strong); stroke-width: 1; }
   .histogram-boundaries { display: flex; justify-content: space-between; gap: 10px; font-family: var(--font-mono); font-size: 9px; color: var(--muted); }
   .histogram-boundaries span { max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .panel-error { color: var(--danger); font-size: 11px; margin: 0; }
+  .panel-error { display: flex; align-items: center; gap: 8px; color: var(--danger); font-size: 11px; margin: 0; }
+  .panel-error span { min-width: 0; }
 </style>

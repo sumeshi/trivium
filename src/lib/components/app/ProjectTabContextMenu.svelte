@@ -50,7 +50,7 @@
     if (!buttons.length) return;
     const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
     const next = event.key === 'ArrowDown' ? (at + 1) % buttons.length
-      : event.key === 'ArrowUp' ? (at - 1 + buttons.length) % buttons.length
+      : event.key === 'ArrowUp' ? (at > 0 ? at - 1 : buttons.length - 1)
       : event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : null;
     if (next === null) return;
     event.preventDefault();

@@ -300,13 +300,12 @@
     if (event.key !== 'Escape' || event.defaultPrevented) return;
     if (bookmarkMenuOpen) {
       closeBookmarks();
-      return;
-    }
-    if (flagMenuOpen) {
+    } else if (flagMenuOpen) {
       flagMenuOpen = false;
       flagPickerEl?.querySelector('button')?.focus({ preventScroll: true });
     } else if (!searchControls?.dismissPopover()) {
-      if (!activeTool || closeTool()) return;
+      if (!activeTool) return;
+      closeTool();
     }
     event.preventDefault();
     event.stopPropagation();
