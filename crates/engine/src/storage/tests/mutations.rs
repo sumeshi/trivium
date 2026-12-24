@@ -454,6 +454,28 @@ fn mixed_bulk_only_counts_and_retains_changed_rows_in_its_undo_budget() {
 }
 
 #[test]
+fn replacing_all_flags_clears_bulk_undo_even_when_values_match() {
+    let fixture = Fixture::registered();
+    let version = load_flag_snapshot(&fixture.flags()).unwrap().1;
+    let flags = HashMap::from([(1, entry("critical")), (2, entry("safe"))]);
+    apply_bulk_patch(
+        &fixture.flags(),
+        [1],
+        &patch("critical"),
+        version,
+        &JobContext::none(),
+    )
+    .unwrap();
+    save_flags(&fixture.flags(), &flags).unwrap();
+    let error = undo_bulk_patch(&fixture.flags(), &JobContext::none()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        crate::error::BulkUndoRejection::NoOperation.to_string()
+    );
+    assert_eq!(load_flags(&fixture.flags()).unwrap(), flags);
+}
+
+#[test]
 fn cancelling_an_unchanged_bulk_scan_preserves_the_old_undo() {
     let fixture = Fixture::registered();
     let rows = 0..800;
