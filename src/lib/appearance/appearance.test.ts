@@ -182,6 +182,28 @@ test("a failed custom theme catalog load preserves the cached preference and pai
   });
 });
 
+test("catalog errors cannot preserve an unrelated theme or stale paint revision", async () => {
+  const selected = { theme: "user:unavailable", revision: "0123456789abcdef" };
+  for (const { broken, cached } of [
+    { broken: "other", cached: selected },
+    { broken: "unavailable", cached: { theme: "dark" } },
+    { broken: "unavailable", cached: { ...selected, revision: "fedcba9876543210" } },
+  ]) {
+    await environment(async f => {
+      f.files.set("/managed/theme.json", JSON.stringify(selected));
+      f.files.set(`/managed/themes/${broken}.json`, "{");
+      f.cache.set("trivium:theme", JSON.stringify(cached));
+      f.cache.set("trivium:theme-paint", JSON.stringify({ ...cached, base: "dark", colors: {} }));
+      await initTheme();
+      assert.equal(get(theme), DEFAULT_THEME);
+      assert.match(get(themeSelectionWarning), /selected theme/);
+      assert.ok(get(themeCatalogWarning).includes(`${broken}.json`));
+      assert.equal(parseCachedThemePaint(f.cache.get("trivium:theme"), f.cache.get("trivium:theme-paint"))?.theme, DEFAULT_THEME);
+      assert.equal(f.writes.length, 0);
+    });
+  }
+});
+
 test("cached custom theme paint restores base and colors synchronously before startup", async () => {
   await environment(async f => {
     const definition = custom("cached-paint");

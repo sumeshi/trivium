@@ -1,9 +1,9 @@
 import { mkdir, readDir } from "@tauri-apps/plugin-fs";
-import { readPreferenceState, writePreference } from "../preferences.ts";
+import { cachedPreference, readPreference, writePreference } from "../preferences.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { appLocalDataDir, join } from "@tauri-apps/api/path";
 import { get, writable } from "svelte/store";
-import { createCachedTheme, createThemePreference, DEFAULT_THEME, EDITABLE_THEME_COLORS, getUserTheme, parseSavedTheme,
+import { createCachedTheme, createThemePreference, DEFAULT_THEME, EDITABLE_THEME_COLORS, getUserTheme, parseCachedThemePaint,
   parseSavedThemeReference, parseTheme, parseUserTheme, registerUserTheme, THEME_OPTIONS, THEME_PAINT_STORAGE_KEY,
   THEME_STORAGE_KEY, themeBase } from "./themeModel.ts";
 import type { Theme, UserTheme } from "./themeModel.ts";
@@ -65,18 +65,23 @@ function cacheThemePreference(theme: Theme, preference: string) {
   try { localStorage.setItem(THEME_KEY, preference); } catch {}
   try { localStorage.setItem(THEME_PAINT_KEY, JSON.stringify(createCachedTheme(theme))); } catch {}
 }
+function hasMatchingCachedPaint(preference: string | null): boolean {
+  const paint = parseCachedThemePaint(cachedPreference(THEME_KEY), cachedPreference(THEME_PAINT_KEY));
+  return paint !== null && parseCachedThemePaint(preference, paint) !== null;
+}
 
 export async function initTheme() {
   const revision = ++themeRevision;
   explicitSelectionRevision += 1;
   previewOwner = null;
   const load = ++catalogLoad, readAt = catalogRevision;
+  const invalid: string[] = [];
+  let catalogFailed = false;
   try {
     const directory = await themeDirectory();
     await mkdir(directory, { recursive: true });
     const files = (await readDir(directory)).filter(entry => entry.isFile && entry.name.endsWith(".json")).sort((a, b) => a.name.localeCompare(b.name));
     if (files.length > MAX_USER_THEMES) throw new Error(`The theme folder contains more than ${MAX_USER_THEMES} theme files.`);
-    const invalid: string[] = [];
     for (const entry of files) {
       try {
         const text = await readImportText(await join(directory, entry.name), "theme");
@@ -87,31 +92,22 @@ export async function initTheme() {
     }
     if (load === catalogLoad) themeCatalogWarning.set(invalid.length ? `Could not load themes: ${invalid.join(", ")}` : "");
   } catch (error) {
+    catalogFailed = true;
     if (load === catalogLoad) themeCatalogWarning.set(error instanceof Error ? error.message : "Could not load custom themes.");
   }
   await pendingWrite;
-  const read = await readPreferenceState("theme.json", THEME_KEY);
+  const raw = await readPreference("theme.json", THEME_KEY);
   if (revision !== themeRevision) return;
-  const raw = read.text;
-  const saved = parseSavedTheme(raw);
+  const reference = parseSavedThemeReference(raw);
+  const saved = parseTheme(reference);
   const next = saved ?? DEFAULT_THEME;
-  const catalogWarning = get(themeCatalogWarning);
-  const reference = raw === null ? null : parseSavedThemeReference(raw);
-  if (saved || raw === null) {
+  // Keep matching paint for a custom theme whose file could not be checked.
+  const unavailable = !saved && reference?.startsWith("user:")
+    && (catalogFailed || invalid.includes(`${reference.slice(5)}.json`));
+  if (!unavailable || !hasMatchingCachedPaint(raw)) {
     cacheThemePreference(next, JSON.stringify(createThemePreference(next)));
-    themeSelectionWarning.set("");
-  } else if (reference === null) {
-    // A malformed or unknown saved preference must replace stale browser cache.
-    cacheThemePreference(next, JSON.stringify(createThemePreference(next)));
-    themeSelectionWarning.set("Could not load the selected theme. Using the default theme.");
-  } else {
-    // A valid reference to an unavailable user theme may still load after the
-    // catalog recovers; preserve cached paint only while catalog loading failed.
-    if (!catalogWarning) {
-      cacheThemePreference(next, JSON.stringify(createThemePreference(next)));
-    }
-    themeSelectionWarning.set("Could not load the selected theme. Using the default theme.");
   }
+  themeSelectionWarning.set(raw !== null && !saved ? "Could not load the selected theme. Using the default theme." : "");
   if (previewOwner === null) applyThemeAttr(next);
   theme.set(next);
 }
