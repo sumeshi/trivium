@@ -21,6 +21,7 @@ trivium-engine = { path = "../crates/engine" }
 webkit2gtk = "2"
 
 [build-dependencies]
+serde_json.workspace = true
 tauri-build = { version = "2", features = [] }
 
 # Release settings live in the workspace root Cargo.toml. Keeping a second

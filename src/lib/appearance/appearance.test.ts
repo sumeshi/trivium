@@ -162,6 +162,26 @@ test("custom theme import saves an owned copy before registering and restores it
   });
 });
 
+test("a failed custom theme catalog load preserves the cached preference and paint", async () => {
+  await environment(async f => {
+    const definition = custom("unresolved-theme");
+    const preference = JSON.stringify({ version: 2, theme: "user:unresolved-theme" });
+    const paint = JSON.stringify({ version: 1, theme: "user:unresolved-theme", base: "dark", colors: definition.colors });
+    f.files.set("/managed/theme.json", preference);
+    f.files.set("/managed/themes/unresolved-theme.json", JSON.stringify(definition));
+    f.cache.set("trivium:theme", preference);
+    f.cache.set("trivium:theme-paint", paint);
+    f.readHandler(async path => {
+      if (path === "/managed/themes/unresolved-theme.json") throw new Error("Catalog unavailable");
+      return [...new TextEncoder().encode(f.files.get(path) ?? "")];
+    });
+    await initTheme();
+    assert.equal(get(theme), "light");
+    assert.equal(f.cache.get("trivium:theme"), preference);
+    assert.equal(f.cache.get("trivium:theme-paint"), paint);
+  });
+});
+
 test("cached custom theme paint restores base and colors synchronously before startup", async () => {
   await environment(async f => {
     const definition = custom("cached-paint");

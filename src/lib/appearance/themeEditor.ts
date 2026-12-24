@@ -19,6 +19,10 @@ const CONTRAST_FOREGROUNDS = [
   ["muted", "Secondary text"],
   ["accent", "Accent"],
 ] as const;
+const CONTRAST_BOUNDARIES = [
+  ["accent-border", "Focus indicator"],
+  ["border-strong", "Control border"],
+] as const;
 
 /** Resolve inherited colors once; the draft never changes its base profile. */
 export function createThemeDraft(source: Theme, newId: string): UserTheme {
@@ -56,6 +60,17 @@ export function themeContrastWarning(definition: UserTheme): string {
   const accent = luminance(tokens.accent);
   if (accentText !== null && accent !== null && contrast(accentText, accent) < 4.5) {
     return "Accent text has low contrast against the accent background.";
+  }
+  for (const [boundaryKey, label] of CONTRAST_BOUNDARIES) {
+    const boundary = luminance(tokens[boundaryKey]);
+    if (boundary === null) continue;
+    const surfaces = boundaryKey === "accent-border" ? OPAQUE_SURFACES : [["surface", "the table background"]] as const;
+    for (const [backgroundKey, backgroundLabel] of surfaces) {
+      const background = luminance(tokens[backgroundKey]);
+      if (background !== null && contrast(boundary, background) < 3) {
+        return `${label} has low contrast against ${backgroundLabel}.`;
+      }
+    }
   }
   return "";
 }
