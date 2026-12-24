@@ -134,12 +134,12 @@ fn picker_grants_are_purpose_scoped_consumed_replaced_and_expiring() {
         [(first_text.clone(), first_canonical.clone())],
         now,
     );
-    assert!(grants.allows(PickerKind::Theme, &first_canonical, now));
-    assert!(!grants.allows(PickerKind::Pattern, &first_canonical, now));
-    assert!(!grants.allows(PickerKind::Wallpaper, &first_canonical, now));
-    assert!(!grants.allows(PickerKind::Data, &first_canonical, now));
-    assert!(grants.take(PickerKind::Theme, &first_canonical, now));
-    assert!(!grants.allows(PickerKind::Theme, &first_canonical, now));
+    assert!(grants.allows(PickerKind::Theme, &first_text, &first_canonical, now));
+    assert!(!grants.allows(PickerKind::Pattern, &first_text, &first_canonical, now));
+    assert!(!grants.allows(PickerKind::Wallpaper, &first_text, &first_canonical, now));
+    assert!(!grants.allows(PickerKind::Data, &first_text, &first_canonical, now));
+    assert!(grants.take(PickerKind::Theme, &first_text, &first_canonical, now));
+    assert!(!grants.allows(PickerKind::Theme, &first_text, &first_canonical, now));
 
     grants.replace(
         PickerKind::Theme,
@@ -151,10 +151,10 @@ fn picker_grants_are_purpose_scoped_consumed_replaced_and_expiring() {
         [(second_text.clone(), second_canonical.clone())],
         now,
     );
-    assert!(!grants.allows(PickerKind::Theme, &first_canonical, now));
-    assert!(grants.allows(PickerKind::Theme, &second_canonical, now));
+    assert!(!grants.allows(PickerKind::Theme, &first_text, &first_canonical, now));
+    assert!(grants.allows(PickerKind::Theme, &second_text, &second_canonical, now));
     grants.forget(PickerKind::Theme, &second_text, now);
-    assert!(!grants.allows(PickerKind::Theme, &second_canonical, now));
+    assert!(!grants.allows(PickerKind::Theme, &second_text, &second_canonical, now));
 
     grants.replace(
         PickerKind::Data,
@@ -166,11 +166,11 @@ fn picker_grants_are_purpose_scoped_consumed_replaced_and_expiring() {
         [(second_text.clone(), second_canonical.clone())],
         now,
     );
-    assert!(grants.allows(PickerKind::Data, &first_canonical, now));
-    assert!(grants.allows(PickerKind::Data, &second_canonical, now));
-    assert!(grants.take(PickerKind::Data, &first_canonical, now));
-    assert!(!grants.allows(PickerKind::Data, &first_canonical, now));
-    assert!(grants.allows(PickerKind::Data, &second_canonical, now));
+    assert!(grants.allows(PickerKind::Data, &first_text, &first_canonical, now));
+    assert!(grants.allows(PickerKind::Data, &second_text, &second_canonical, now));
+    assert!(grants.take(PickerKind::Data, &first_text, &first_canonical, now));
+    assert!(!grants.allows(PickerKind::Data, &first_text, &first_canonical, now));
+    assert!(grants.allows(PickerKind::Data, &second_text, &second_canonical, now));
 
     grants.replace(
         PickerKind::Preset,
@@ -179,11 +179,43 @@ fn picker_grants_are_purpose_scoped_consumed_replaced_and_expiring() {
     );
     assert!(grants.allows(
         PickerKind::Preset,
+        &second_text,
         &second_canonical,
         now + PICK_GRANT_TTL - Duration::from_millis(1)
     ));
-    assert!(!grants.allows(PickerKind::Preset, &second_canonical, now + PICK_GRANT_TTL));
+    assert!(!grants.allows(
+        PickerKind::Preset,
+        &second_text,
+        &second_canonical,
+        now + PICK_GRANT_TTL
+    ));
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn data_grants_survive_long_imports_and_consume_each_selected_alias_independently() {
+    let grants = PickerGrants::default();
+    let now = Instant::now();
+    let target = PathBuf::from("target.csv");
+    grants.replace(
+        PickerKind::Data,
+        [
+            ("first.csv".into(), target.clone()),
+            ("second.csv".into(), target.clone()),
+        ],
+        now,
+    );
+    let later = now + PICK_GRANT_TTL + Duration::from_secs(1);
+    assert!(!grants.take(PickerKind::Data, "other.csv", &target, later));
+    assert!(!grants.take(
+        PickerKind::Data,
+        "first.csv",
+        Path::new("changed.csv"),
+        later
+    ));
+    assert!(grants.take(PickerKind::Data, "first.csv", &target, later));
+    assert!(!grants.allows(PickerKind::Data, "first.csv", &target, later));
+    assert!(grants.take(PickerKind::Data, "second.csv", &target, later));
 }
 
 #[test]
@@ -195,10 +227,10 @@ fn picker_bounds_abandoned_dialogs_without_losing_files_from_a_large_selection()
         grants.replace(PickerKind::Data, [entry(i)], now);
     }
     grants.replace(PickerKind::Data, (100..1100).map(entry), now);
-    assert!(!grants.allows(PickerKind::Data, Path::new("0"), now));
-    assert!(grants.allows(PickerKind::Data, Path::new("1"), now));
-    for (_, path) in (100..1100).map(entry) {
-        assert!(grants.take(PickerKind::Data, &path, now));
+    assert!(!grants.allows(PickerKind::Data, "0", Path::new("0"), now));
+    assert!(grants.allows(PickerKind::Data, "1", Path::new("1"), now));
+    for (original, path) in (100..1100).map(entry) {
+        assert!(grants.take(PickerKind::Data, &original, &path, now));
     }
 }
 
