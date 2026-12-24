@@ -139,16 +139,20 @@ def _verify_toolbar_popup_escape(web) -> None:
         if popup == "#search-pattern-menu":
             web.named("New pattern", popup)
             web.write('[aria-label="Pattern name"]', "Keep this draft")
+            web.press("\ue00c")
+            _settle(web)
+            assert web.script("""
+              const field=document.querySelector('#search-pattern-menu [aria-label="Pattern name"]');
+              return field?.getClientRects().length>0 && document.activeElement===field
+                && field.value==='Keep this draft'
+                && document.querySelector('#tool-tab-groups')?.getAttribute('aria-selected')==='true';
+            """), "Escape keeps the unsaved pattern visible and focused above Groups"
+            web.named("Cancel", popup)
         web.press("\ue00c")
         wait_for(lambda: web.script("""
           return !document.querySelector(arguments[0])?.getClientRects().length&&document.activeElement===arguments[1]
             &&document.querySelector('#tool-tab-groups')?.getAttribute('aria-selected')==='true';
         """, popup, trigger), bool, f"Escape dismisses {popup} without closing Groups")
-        if popup == "#search-pattern-menu":
-            web.press("\ue007")
-            assert web.script("return document.querySelector('[aria-label=\"Pattern name\"]').value;") == "Keep this draft"
-            web.named("Cancel", popup)
-            web.press("\ue00c")
     assert all(style == menus["#visible-column-menu"] for style in menus.values()), menus
     web.press("\ue00c")
     wait_for(lambda: web.script("return !document.querySelector('#analysis-drawer');"), bool, "a second Escape closes Groups")

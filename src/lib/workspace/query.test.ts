@@ -67,6 +67,8 @@ test("whole-result selection survives a refresh but never expands to changed res
   await settle();
   calls[0].resolve(undefined, "initial");
   await first;
+  const confirmed: number[] = [];
+  const unsubscribe = workspace.confirmedRows.subscribe(() => confirmed.push(get(workspace.totalFilteredRows)));
   workspace.selectAllRows(true);
   workspace.toggleRowSelection(PAGE_SIZE);
   for (const token of ["initial", "changed"]) {
@@ -79,6 +81,9 @@ test("whole-result selection survives a refresh but never expands to changed res
     assert.equal(get(workspace.selectionNeedsValidation), false);
     assert.equal(get(workspace.selectedCount), token === "initial" ? TOTAL - 1 : 0);
   }
+  unsubscribe();
+  assert.deepEqual(confirmed, [TOTAL, TOTAL],
+    "a refresh never publishes the empty loading placeholder as a confirmed result");
   await finish();
 });
 

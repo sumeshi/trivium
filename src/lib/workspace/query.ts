@@ -113,11 +113,15 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     failedPages.clear();
     publishError();
   };
+  const clearResultCount = () => {
+    // Synchronous subscribers must not see the loading placeholder as a confirmed result.
+    workspace.queryCountKnown.set(false);
+    workspace.totalFilteredRows.set(0);
+  };
   const resetCache = () => {
     clearPages();
+    clearResultCount();
     workspace.totalRows.set(get(workspace.projectDetail)?.project.meta.total_records ?? 0);
-    workspace.totalFilteredRows.set(0);
-    workspace.queryCountKnown.set(false);
     workspace.resultToken.set(undefined);
     workspace.flaggedCount.set(0);
     workspace.filteredFlaggedCount.set(0);
@@ -255,8 +259,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                   }
                   // The old result is no longer valid while we verify membership and restore the viewport.
                   workspace.appliedResultLoading.set(true);
-                  workspace.queryCountKnown.set(false);
-                  workspace.totalFilteredRows.set(0);
+                  clearResultCount();
                   requireSelectionCheck();
                 }
                 const needsMembershipCheck = () => {

@@ -35,16 +35,16 @@ def _calls(web, start: int, project_id: str, name: str) -> list[dict]:
     return [entry for entry in web.trace(after=start) if entry["name"] == name and entry["request"].get("projectId") == project_id]
 
 
-def _bulk_keyboard_action(web, owner: str, action: str, count: int, *, enabled_after: bool = True) -> None:
+def _bulk_keyboard_action(web, owner: str, action: str, *, remaining: int) -> None:
     button = web.node('.bulk-actions .primary' if action == 'Apply' else _UNDO)
     command = 'bulk_update' if action == 'Apply' else 'bulk_undo'
-    expected = _bulk_status(action, count)
     assert web.script("return document.activeElement===arguments[0];", button)
     start = web.checkpoint()
     web.script("window.__workspaceHold={name:arguments[0],projectId:arguments[1],ready:false};", command, owner)
     try:
         web.press("\ue007")
         wait_for(lambda: web.script("return !!window.__workspaceHold?.ready;"), bool, "real bulk response is held")
+        assert web.script("return window.__workspaceHold.result.updated;") == 1
         assert web.script("""
           return document.activeElement===arguments[0]&&arguments[0].getAttribute('aria-disabled')==='true';
         """, button), "the pending operation keeps its focused button"
@@ -54,12 +54,13 @@ def _bulk_keyboard_action(web, owner: str, action: str, count: int, *, enabled_a
             assert len(_calls(web, start, owner, 'bulk_preview')) == 1, "Enter while busy must not start another preview"
     finally:
         web.script("window.__workspaceHold?.release?.();delete window.__workspaceHold;")
-    wait_for(lambda: web.script("""
-      return document.querySelector('.bulk-form [role=status]')?.textContent===arguments[0]
-        &&document.activeElement===arguments[1]&&arguments[1].getAttribute('aria-disabled')===arguments[2];
-    """, expected, button, "false" if enabled_after else "true"), bool, "bulk result retains the focused action")
-    if count:
-        web.refreshed(start)
+    # Changing the flag changes membership, so the previous target's status must disappear.
+    web.refreshed(start)
+    web.results(remaining)
+    assert web.script("""
+      return !document.querySelector('.bulk-form [role=status]')
+        && document.activeElement===arguments[0] && arguments[0].getAttribute('aria-disabled')===arguments[1];
+    """, button, "true" if action == "Apply" else "false"), "the refreshed result keeps the action focused"
 
 
 def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> None:
@@ -263,12 +264,9 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
         assert web.script("return document.querySelector('#bulk-tag').value;") == "stale target"
         web.named("Set bulk flag Safe", ".bulk-form")
         web.script("document.querySelector('.bulk-actions .primary').focus();")
-        _bulk_keyboard_action(web, project_id, "Apply", 1, enabled_after=False)
-        web.results(0)
-        assert web.script("return document.activeElement===document.querySelector('.bulk-actions .primary');")
+        _bulk_keyboard_action(web, project_id, "Apply", remaining=0)
         web.press("\ue004", modifier="shift")
-        _bulk_keyboard_action(web, project_id, "Undo", 1)
-        web.results(1)
+        _bulk_keyboard_action(web, project_id, "Undo", remaining=1)
         assert _rows(web, project_id) == original
         web.screenshot(evidence / "bulk-direct-apply.png")
         report["bulk_form"] = {"direct_apply": True, "default_flag_kept": True, "single_exact_tag": "review, exact",
