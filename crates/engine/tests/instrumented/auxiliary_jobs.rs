@@ -77,6 +77,15 @@ fn assert_cancelled_after_one_batch(error: impl std::fmt::Display) {
     assert_eq!(project_full_reads(), 0);
 }
 
+fn assert_surround_cancelled_after_one_batch(error: impl std::fmt::Display) {
+    assert_eq!(error.to_string(), "Cancelled.");
+    let io = project_read_stats();
+    // The anchor timestamp is read as a single row before the bounded scan.
+    assert_eq!(io.decoded_rows, PROJECT_BATCH_ROWS as u64 + 1);
+    assert_eq!(io.max_batch_rows, PROJECT_BATCH_ROWS as u64);
+    assert_eq!(project_full_reads(), 0);
+}
+
 #[test]
 fn duplicate_scan_cancels_at_batch_boundary_before_full_row_payloads() {
     let _guard = common::serial();
@@ -143,7 +152,7 @@ fn surrounding_scan_cancels_before_sort_or_wide_row_reads() {
         &context,
     )
     .unwrap_err();
-    assert_cancelled_after_one_batch(error);
+    assert_surround_cancelled_after_one_batch(error);
 }
 
 #[test]

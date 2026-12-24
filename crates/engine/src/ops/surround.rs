@@ -1,3 +1,5 @@
+use std::{cmp::Reverse, collections::BinaryHeap};
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -136,20 +138,20 @@ pub(super) fn surrounding_indices(
     let invalid_anchor =
         || AppError::InvalidInput("This row has no valid datetime in the chosen column.".into());
     let format = meta.datetime_format(&field.id)?;
-    let window = match mode {
-        SurroundMode::Neighbors => None,
-        SurroundMode::Window => {
-            let anchor = get_cell_with_meta(store, meta, row_index, &field.id, job)?
-                .datetime_nanos
-                .and_then(|value| value.parse::<i64>().ok())
-                .ok_or_else(invalid_anchor)?;
-            Some((anchor, count.saturating_mul(1_000_000_000)))
-        }
-    };
+    let anchor = get_cell_with_meta(store, meta, row_index, &field.id, job)?
+        .datetime_nanos
+        .and_then(|value| value.parse::<i64>().ok())
+        .ok_or_else(invalid_anchor)?;
+    let window =
+        matches!(mode, SurroundMode::Window).then(|| (anchor, count.saturating_mul(1_000_000_000)));
+    let limit = usize::try_from(count).unwrap_or(usize::MAX);
+    let anchor_key = (anchor, row_index);
+    let mut before = BinaryHeap::<Reverse<(i64, usize)>>::new();
+    let mut after = BinaryHeap::<(i64, usize)>::new();
+    let mut matches = Vec::new();
     let path = store.project_dir(&meta.id).join("data.parquet");
     let mut reader =
         ProjectBatchReader::open(&path, std::slice::from_ref(&field.id)).map_err(AppError::from)?;
-    let mut matches = Vec::new();
     while let Some(batch) = reader.next_with_job(job) {
         let batch = batch.map_err(AppError::from)?;
         let series = analysis_values(&batch.frame, field)?;
@@ -159,8 +161,18 @@ pub(super) fn surrounding_indices(
             }
             let value = series.get(index).context("failed to read timestamp")?;
             if let Some(time) = datetime_value_nanos(&value, format.as_ref()) {
-                if window.is_none_or(|(anchor, radius)| time.abs_diff(anchor) <= radius) {
-                    matches.push((time, batch.offset + index));
+                let row = batch.offset + index;
+                if let Some((anchor_time, radius)) = window {
+                    if time.abs_diff(anchor_time) <= radius {
+                        matches.push((time, row));
+                    }
+                } else if row != row_index {
+                    let key = (time, row);
+                    if key < anchor_key {
+                        keep_largest(&mut before, key, limit);
+                    } else {
+                        keep_smallest(&mut after, key, limit);
+                    }
                 }
             }
         }
@@ -170,22 +182,75 @@ pub(super) fn surrounding_indices(
             Some("Finding nearby events".into()),
         );
     }
-    let mut order = cancellable_order(
-        matches.len(),
-        |a, b| matches[a].cmp(&matches[b]),
-        || job.check_cancelled(),
-    )?;
-    if let SurroundMode::Neighbors = mode {
-        let anchor = order
-            .iter()
-            .position(|&i| matches[i].1 == row_index)
-            .ok_or_else(invalid_anchor)?;
-        let count = usize::try_from(count).unwrap_or(usize::MAX);
-        order.truncate(anchor.saturating_add(count).saturating_add(1));
-        order.drain(..anchor.saturating_sub(count));
+    if window.is_some() {
+        let mut order = cancellable_order(
+            matches.len(),
+            |a, b| matches[a].cmp(&matches[b]),
+            || job.check_cancelled(),
+        )?;
+        for i in &mut order {
+            *i = matches[*i].1;
+        }
+        return Ok(order);
     }
-    for i in &mut order {
-        *i = matches[*i].1;
+    let mut rows: Vec<_> = before.into_iter().map(|Reverse(key)| key).collect();
+    rows.sort_unstable();
+    rows.push(anchor_key);
+    let mut tail: Vec<_> = after.into_iter().collect();
+    tail.sort_unstable();
+    rows.extend(tail);
+    Ok(rows.into_iter().map(|(_, row)| row).collect())
+}
+
+fn keep_largest(heap: &mut BinaryHeap<Reverse<(i64, usize)>>, key: (i64, usize), limit: usize) {
+    if limit == 0 {
+        return;
     }
-    Ok(order)
+    if heap.len() < limit {
+        heap.push(Reverse(key));
+    } else if let Some(&Reverse(smallest)) = heap.peek() {
+        if key > smallest {
+            heap.pop();
+            heap.push(Reverse(key));
+        }
+    }
+}
+
+fn keep_smallest(heap: &mut BinaryHeap<(i64, usize)>, key: (i64, usize), limit: usize) {
+    if limit == 0 {
+        return;
+    }
+    if heap.len() < limit {
+        heap.push(key);
+    } else if let Some(&largest) = heap.peek() {
+        if key < largest {
+            heap.pop();
+            heap.push(key);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn neighbor_buffers_keep_only_the_requested_count() {
+        let mut before = BinaryHeap::<Reverse<(i64, usize)>>::new();
+        let mut after = BinaryHeap::<(i64, usize)>::new();
+        for row in (0..100).rev() {
+            keep_largest(&mut before, (row as i64, row), 2);
+        }
+        for row in 100..200 {
+            keep_smallest(&mut after, (row as i64, row), 2);
+        }
+        assert_eq!(before.len(), 2);
+        assert_eq!(after.len(), 2);
+        let mut before: Vec<_> = before.into_iter().map(|Reverse(key)| key).collect();
+        before.sort_unstable();
+        assert_eq!(before, [(98, 98), (99, 99)]);
+        let mut after: Vec<_> = after.into_iter().collect();
+        after.sort_unstable();
+        assert_eq!(after, [(100, 100), (101, 101)]);
+    }
 }

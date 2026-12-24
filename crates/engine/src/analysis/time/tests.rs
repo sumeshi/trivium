@@ -5,23 +5,14 @@ use polars::prelude::NamedFrom;
 fn event_order_is_stable_and_observes_job_cancellation() {
     let events = || {
         vec![
-            Event {
-                nanos: 2,
-                text: "later".into(),
-            },
-            Event {
-                nanos: 1,
-                text: "first".into(),
-            },
-            Event {
-                nanos: 1,
-                text: "second".into(),
-            },
+            Event { nanos: 2, row: 2 },
+            Event { nanos: 1, row: 1 },
+            Event { nanos: 1, row: 0 },
         ]
     };
     let sorted = sorted_events(events(), &crate::jobs::JobContext::none()).unwrap();
-    let labels: Vec<_> = sorted.iter().map(|event| event.text.as_str()).collect();
-    assert_eq!(labels, ["first", "second", "later"]);
+    let rows: Vec<_> = sorted.iter().map(|event| event.row).collect();
+    assert_eq!(rows, [0, 1, 2]);
 
     let guard = crate::jobs::queue_job(crate::jobs::JobKind::Analysis, None).unwrap();
     crate::jobs::request_cancel(guard.id());
@@ -71,16 +62,8 @@ fn timestamp_labels_are_budgeted_before_cloning() {
         bytes: MAX_SPAN_BYTES - 4,
     };
     let mut spans = Vec::new();
-    let start = Event {
-        nanos: 0,
-        text: "start".into(),
-    };
-    let end = Event {
-        nanos: 1,
-        text: "end".into(),
-    };
     assert!(budget
-        .push(&mut spans, &start, &end, 1)
+        .push(&mut spans, "start", "end", 0, 1, 1)
         .unwrap_err()
         .contains("interval limit"));
     assert!(spans.is_empty());
@@ -90,21 +73,13 @@ fn timestamp_labels_are_budgeted_before_cloning() {
 #[test]
 fn burst_windows_cannot_build_an_unbounded_intermediate_list() {
     let job = crate::jobs::JobContext::none();
-    let events = [
-        Event {
-            nanos: 0,
-            text: "first".into(),
-        },
-        Event {
-            nanos: 1,
-            text: "second".into(),
-        },
-    ];
+    let events = [Event { nanos: 0, row: 0 }, Event { nanos: 1, row: 1 }];
+    let series = Series::new("time".into(), &["first", "second"]);
     let mut budget = SpanBudget {
         count: MAX_SPANS - 1,
         bytes: 0,
     };
-    assert!(bursts(&events, 0, 0, &job, &mut budget)
+    assert!(bursts(&events, &series, 0, 0, &job, &mut budget)
         .unwrap_err()
         .contains("interval limit"));
 }
