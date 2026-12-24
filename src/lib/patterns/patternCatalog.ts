@@ -9,6 +9,7 @@ export type FormatCatalogBackend = Pick<Backend, "listFormats" | "saveFormat" | 
 
 export const formats = writable<FormatCatalogEntry[]>([]);
 export const formatCatalogError = writable<string | null>(null);
+export const formatCatalogWarnings = writable<string[]>([]);
 const loading = writable<Promise<void> | null>(null);
 export const formatCatalogLoading = derived(loading, pending => !!pending);
 export const formatCatalogLoaded = writable(false);
@@ -20,7 +21,7 @@ let writes = Promise.resolve();
 export function ensureFormatsLoaded(backend: FormatCatalogBackend, force = false): Promise<void> {
   if (activeBackend !== backend) {
     activeBackend = backend; loading.set(null); revision += 1;
-    formats.set([]); formatCatalogError.set(null);
+    formats.set([]); formatCatalogError.set(null); formatCatalogWarnings.set([]);
     formatCatalogLoaded.set(false);
   }
   const pending = get(loading);
@@ -32,8 +33,8 @@ export function ensureFormatsLoaded(backend: FormatCatalogBackend, force = false
       const { entries, warnings } = await backend.listFormats();
       if (activeBackend !== backend || revision !== generation) return;
       formats.set(entries.map(entry => ({ ...entry, definition: structuredClone(entry.definition) })));
-      const more = warnings.length > 1 ? " (+" + (warnings.length - 1) + " more)" : "";
-      formatCatalogError.set(warnings.length ? warnings[0] + more : null);
+      formatCatalogWarnings.set(warnings);
+      formatCatalogError.set(null);
       formatCatalogLoaded.set(true);
     } catch (error) {
       if (activeBackend === backend && revision === generation) {

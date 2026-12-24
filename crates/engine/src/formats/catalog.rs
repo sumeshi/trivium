@@ -126,17 +126,24 @@ fn custom_paths(root: &Path) -> Result<Vec<PathBuf>, AppError> {
             .extension()
             .is_some_and(|extension| extension == "json")
         {
-            ordinary_file(&path)?;
             paths.push(path);
-            if paths.len() > MAX_CUSTOM_FORMATS {
-                return Err(rejected(format!(
-                    "Too many custom formats (limit: {MAX_CUSTOM_FORMATS})."
-                )));
-            }
         }
     }
     paths.sort();
     Ok(paths)
+}
+
+fn ordinary_custom_count(root: &Path) -> Result<usize, AppError> {
+    Ok(custom_paths(root)?
+        .into_iter()
+        .filter(|path| ordinary_file(path).is_ok())
+        .count())
+}
+
+fn file_label(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
 fn ordinary_file(path: &Path) -> Result<(), AppError> {
@@ -192,7 +199,21 @@ pub fn list_formats(root: &Path) -> Result<FormatCatalog, AppError> {
         .map(|entry| entry.definition.id.clone())
         .collect();
     let mut warnings = Vec::new();
+    let mut paths = Vec::new();
     for path in custom_paths(root)? {
+        match ordinary_file(&path) {
+            Ok(()) => paths.push(path),
+            Err(error) => warnings.push(format!("{}: {error}", file_label(&path))),
+        }
+    }
+    if paths.len() > MAX_CUSTOM_FORMATS {
+        let skipped = paths.len() - MAX_CUSTOM_FORMATS;
+        warnings.push(format!(
+            "Too many custom formats (limit: {MAX_CUSTOM_FORMATS}); skipped {skipped} files."
+        ));
+        paths.truncate(MAX_CUSTOM_FORMATS);
+    }
+    for path in paths {
         match custom_definition(&path) {
             Ok(definition) if ids.insert(definition.id.clone()) => {
                 entries.push(FormatCatalogEntry {
@@ -204,10 +225,7 @@ pub fn list_formats(root: &Path) -> Result<FormatCatalog, AppError> {
                 "Custom format cannot replace a built-in format: {}",
                 definition.id
             )),
-            Err(error) => warnings.push(format!(
-                "{}: {error}",
-                path.file_name().unwrap().to_string_lossy()
-            )),
+            Err(error) => warnings.push(format!("{}: {error}", file_label(&path))),
         }
     }
     Ok(FormatCatalog { entries, warnings })
@@ -265,7 +283,7 @@ pub fn save_format(
         if current.as_ref() != expected {
             return Err(pattern_changed());
         }
-        if current.is_none() && custom_paths(root)?.len() >= MAX_CUSTOM_FORMATS {
+        if current.is_none() && ordinary_custom_count(root)? >= MAX_CUSTOM_FORMATS {
             return Err(AppError::CatalogRejected(format!(
                 "Too many custom formats (limit: {MAX_CUSTOM_FORMATS})."
             )));

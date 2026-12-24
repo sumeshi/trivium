@@ -5,7 +5,7 @@
   import { get } from 'svelte/store';
   import { confirm } from '@tauri-apps/plugin-dialog';
   import { useWorkspace } from '../../workspace/context';
-  import { formats, formatCatalogError, ensureFormatsLoaded, saveCustomFormat, deleteCustomFormat } from '../../patterns/patternCatalog';
+  import { formats, formatCatalogError, formatCatalogWarnings, ensureFormatsLoaded, saveCustomFormat, deleteCustomFormat } from '../../patterns/patternCatalog';
   import { formatFileName, parseFormatDefinition } from '../../patterns/formats';
   import type { FormatCatalogEntry, FormatDefinition } from '../../patterns/formats';
   import { acceptSavePreparation } from '../../workspace/saveDrain';
@@ -238,6 +238,7 @@
     </div>
   {/if}
   {#if error || $formatCatalogError}<p class="pattern-error" role="alert">{error || $formatCatalogError}</p>{/if}
+  {#if $formatCatalogWarnings.length}<p class="pattern-warning" role="status" title={$formatCatalogWarnings.join('\n')}>{$formatCatalogWarnings[0]}{#if $formatCatalogWarnings.length > 1} (+{$formatCatalogWarnings.length - 1} more){/if}</p>{/if}
 </div>
 
 <style>
@@ -255,6 +256,7 @@
   label { display: grid; gap: 3px; color: var(--muted); }
   p { margin: 5px 0; color: var(--muted); }
   .pattern-error { color: var(--danger); overflow-wrap: anywhere; white-space: pre-wrap; }
+  .pattern-warning { color: var(--warning); overflow-wrap: anywhere; white-space: pre-wrap; }
   button:disabled { opacity: .5; cursor: default; }
   button:focus-visible, input:focus-visible, textarea:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 </style>
