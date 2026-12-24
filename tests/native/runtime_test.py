@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 
 from row_navigation import WebView
 from native_file_picker import _OwnedDialog, _confirm_gtk, _windows_save_action
-from runtime import ApplicationSession, isolated_environment, debuggable_webview, emit_failure_annotation, _select_windows_main_window, _cleanup_workspace, native_workspace, PickerStep, PickerTimeout, native_app_data_root, resolve_app_data_directory, APP_DATA_ROOT_ENV, NATIVE_WORKSPACE_MARKER, NATIVE_WORKSPACE_MARKER_TEXT, mark_native_workspace, validate_native_app_data_root
+from runtime import ApplicationSession, isolated_environment, debuggable_webview, emit_failure_annotation, _select_windows_main_window, _cleanup_workspace, native_workspace, PickerStep, PickerTimeout, native_app_data_root, resolve_app_data_directory, APP_DATA_ROOT_ENV, NATIVE_WORKSPACE_MARKER, NATIVE_WORKSPACE_MARKER_BYTES, mark_native_workspace, validate_native_app_data_root
 
 
 class Process:
@@ -113,7 +113,7 @@ class RuntimeTests(unittest.TestCase):
             self.assertTrue(expected.is_relative_to(root.resolve()))
             self.assertTrue(expected.is_dir())
             marker = root.resolve() / NATIVE_WORKSPACE_MARKER
-            self.assertEqual(marker.read_text(encoding="utf-8"), NATIVE_WORKSPACE_MARKER_TEXT)
+            self.assertEqual(marker.read_bytes(), NATIVE_WORKSPACE_MARKER_BYTES)
 
     def test_resolved_app_data_directory_must_stay_inside_the_workspace_root(self):
         class FakeWeb:
@@ -145,10 +145,11 @@ class RuntimeTests(unittest.TestCase):
                 native_app_data_root(Path(workspace.anchor))
 
             marker = workspace.resolve() / NATIVE_WORKSPACE_MARKER
-            marker.write_text("not-the-test-marker", encoding="utf-8")
-            with self.assertRaisesRegex(AssertionError, "marker"):
-                native_app_data_root(workspace)
-            marker.write_text(NATIVE_WORKSPACE_MARKER_TEXT, encoding="utf-8")
+            for invalid in (b"not-the-test-marker", b"trivium-native-workspace\r\n"):
+                marker.write_bytes(invalid)
+                with self.assertRaisesRegex(AssertionError, "marker"):
+                    native_app_data_root(workspace)
+            marker.write_bytes(NATIVE_WORKSPACE_MARKER_BYTES)
 
             data = workspace / "data"
             data.write_text("not a directory", encoding="utf-8")
@@ -180,7 +181,7 @@ class RuntimeTests(unittest.TestCase):
                 mark_native_workspace(alias)
 
             marker_target = external / "marker"
-            marker_target.write_text(NATIVE_WORKSPACE_MARKER_TEXT, encoding="utf-8")
+            marker_target.write_bytes(NATIVE_WORKSPACE_MARKER_BYTES)
             marker_workspace = base / "marker-workspace"
             marker_workspace.mkdir()
             (marker_workspace / NATIVE_WORKSPACE_MARKER).symlink_to(marker_target)

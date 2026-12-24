@@ -22,7 +22,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 NATIVE_TEST_IDENTIFIER = "com.trivium.native-tests"
 APP_DATA_ROOT_ENV = "TRIVIUM_NATIVE_APP_DATA_ROOT"
 NATIVE_WORKSPACE_MARKER = ".trivium-native-workspace"
-NATIVE_WORKSPACE_MARKER_TEXT = "trivium-native-workspace\n"
+NATIVE_WORKSPACE_MARKER_BYTES = b"trivium-native-workspace\n"
 
 # The CDP server belongs to this test and listens on loopback.
 open_loopback = build_opener(ProxyHandler({})).open
@@ -302,7 +302,7 @@ def _require_native_workspace_marker(workspace: Path) -> None:
     marker = workspace / NATIVE_WORKSPACE_MARKER
     assert not marker.is_symlink(), "Native workspace marker must not be a symlink"
     assert marker.is_file(), "Native app-data root requires the owned test workspace marker"
-    assert marker.read_text(encoding="utf-8") == NATIVE_WORKSPACE_MARKER_TEXT, "Native workspace marker is invalid"
+    assert marker.read_bytes() == NATIVE_WORKSPACE_MARKER_BYTES, "Native workspace marker is invalid"
 
 
 def _check_native_directory(path: Path, label: str, *, required: bool) -> None:
@@ -321,7 +321,7 @@ def mark_native_workspace(root: Path) -> Path:
     if marker.exists():
         _require_native_workspace_marker(workspace)
     else:
-        marker.write_text(NATIVE_WORKSPACE_MARKER_TEXT, encoding="utf-8")
+        marker.write_bytes(NATIVE_WORKSPACE_MARKER_BYTES)
     return workspace
 
 

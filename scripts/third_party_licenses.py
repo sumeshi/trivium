@@ -95,9 +95,15 @@ def refresh_body_digest(content):
 
 
 def license_files(directory):
-    return sorted(path for path in directory.rglob('*') if path.is_file()
+    files = (path for path in directory.rglob('*') if path.is_file()
                   and re.match(r'^(?:licen[cs]e|copying|copyright|notice|unlicense)(?:[._-]|$)|^third[-_ ]?party[-_ ]?(?:notices?|licen[cs]es?)', path.name, re.I)
                   and path.suffix != '.rs' and 'node_modules' not in path.relative_to(directory).parts)
+    return sorted(files, key=lambda path: path.relative_to(directory).parts)
+
+
+def license_notice(directory, file):
+    name = file.relative_to(directory).as_posix()
+    return f'\n--- {name} ---\n' + file.read_text(encoding='utf-8', errors='replace')
 
 
 def cargo_packages():
@@ -105,7 +111,7 @@ def cargo_packages():
     for target in RUST_TARGETS:
         metadata = json.loads(subprocess.check_output([
             'cargo', 'metadata', '--locked', '--offline', '--format-version', '1',
-            '--filter-platform', target], cwd=ROOT, text=True))
+            '--filter-platform', target], cwd=ROOT, encoding='utf-8'))
         nodes = {node['id']: node for node in metadata['resolve']['nodes']}
         pending = list(metadata['workspace_members'])
         seen = set()
@@ -145,7 +151,7 @@ def stale_overrides(overrides, locked=None):
 def render():
     overrides = json.loads((ROOT / 'scripts/license_overrides.json').read_text(encoding='utf-8'))
     sections = [BODY_INTRO]
-    sysroot = Path(subprocess.check_output(['rustc', '--print', 'sysroot'], text=True).strip())
+    sysroot = Path(subprocess.check_output(['rustc', '--print', 'sysroot'], encoding='utf-8').strip())
     rust_notice = sysroot / 'share/doc/rust/COPYRIGHT-library.html'
     if not rust_notice.is_file():
         raise RuntimeError('Install the rust-docs component to collect Rust standard library licenses')
@@ -160,7 +166,7 @@ def render():
         text = f"\n=== Rust: {name} ===\nLicense: {package['license']}\nSource: https://crates.io/crates/{package['name']}/{package['version']}\n"
         if files:
             for file in files:
-                text += f'\n--- {file.relative_to(directory)} ---\n' + file.read_text(encoding='utf-8', errors='replace') + '\n'
+                text += license_notice(directory, file) + '\n'
         elif notice := overrides.get(name):
             text += f"\nUpstream license: {notice['source']}\n\n{notice['text']}\n"
         elif (notice := overrides.get(package['repository'])) and notice['license'] in (package['license'] or '').split(' OR '):
@@ -171,12 +177,12 @@ def render():
         sections.append(text)
     for source, terms in shared.items():
         sections.append(f'\n=== Shared Rust license: {source} ===\n\n{terms}\n')
-    lock = json.loads((ROOT / 'package-lock.json').read_text())
+    lock = json.loads((ROOT / 'package-lock.json').read_text(encoding='utf-8'))
     for path, record in sorted(lock['packages'].items()):
         if not path or record.get('dev') or record.get('optional'):
             continue
         directory = ROOT / path
-        package = json.loads((directory / 'package.json').read_text())
+        package = json.loads((directory / 'package.json').read_text(encoding='utf-8'))
         files = license_files(directory)
         sections.append(f"\n=== npm: {package['name']}@{package['version']} ===\nLicense: {package.get('license', 'See license text')}\n")
         if not any(file.suffix != '.spdx' for file in files):
@@ -185,7 +191,7 @@ def render():
                 raise RuntimeError(f'Missing npm license text: {path}')
             sections.append(f"\nUpstream license: {notice['source']}\n\n{notice['text']}\n")
         for file in files:
-            sections.append(f'\n--- {file.relative_to(directory)} ---\n' + file.read_text(encoding='utf-8', errors='replace'))
+            sections.append(license_notice(directory, file))
     return output_for_body('\n'.join(sections) + '\n')
 
 
