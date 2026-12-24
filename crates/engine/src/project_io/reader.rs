@@ -166,7 +166,7 @@ impl ProjectBatchReader {
         columns: &[String],
         mut plan: impl FnMut(Range<usize>) -> Batches,
     ) -> Result<Self> {
-        let mut file = TrackedFile(File::open(path)?);
+        let mut file = TrackedFile(super::open_data_file(path)?);
         let metadata = read_metadata(&mut file).context("failed to read Parquet footer")?;
         let full_schema = infer_schema(&metadata).context("failed to infer Parquet schema")?;
         let schema = columns

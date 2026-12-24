@@ -706,6 +706,20 @@ test("late catalog startup reads cannot replace a newly imported definition with
   });
 });
 
+test("an oversized theme folder keeps loading the bounded set and warns", async () => {
+  await environment(async f => {
+    for (let index = 0; index < MAX_USER_THEMES; index += 1) {
+      const id = `bounded-theme-${String(index).padStart(3, "0")}`;
+      f.files.set(`/managed/themes/${id}.json`, JSON.stringify(custom(id)));
+    }
+    f.files.set("/managed/themes/zz-broken.json", "{");
+    await initTheme();
+    assert.equal(getUserTheme("user:bounded-theme-000")?.name, "Custom test");
+    assert.equal(getUserTheme("user:bounded-theme-127")?.name, "Custom test");
+    assert.match(get(themeCatalogWarning), /skipped 1 files/);
+  });
+});
+
 test("a full theme catalog rejects a new ID without changing the palette but permits confirmed replacement", async () => {
   await environment(async f => {
     for (let index = 0; index < MAX_USER_THEMES; index += 1) {

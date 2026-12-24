@@ -203,6 +203,68 @@ impl ProjectsStore {
         }
     }
 
+    pub(crate) fn cleanup_temporary_leases(&self) {
+        let lease_directory = self.temporary_leases_dir();
+        if !ordinary_directory_exists(&lease_directory).unwrap_or(false) {
+            return;
+        }
+        let entries = match fs::read_dir(&lease_directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => {
+                eprintln!(
+                    "[workspace] failed to list temporary leases at {lease_directory:?}: {error}"
+                );
+                return;
+            }
+        };
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    eprintln!("[workspace] failed to read a temporary lease entry: {error}");
+                    continue;
+                }
+            };
+            let Some(id) = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| Uuid::parse_str(name).ok())
+            else {
+                continue;
+            };
+            let lease_path = entry.path();
+            match fs::symlink_metadata(&lease_path) {
+                Ok(metadata) if metadata.file_type().is_file() => {}
+                Ok(_) => continue,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    eprintln!(
+                        "[workspace] failed to inspect temporary lease {lease_path:?}: {error}"
+                    );
+                    continue;
+                }
+            }
+            match fs::symlink_metadata(self.project_dir(&id)) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                _ => continue,
+            }
+            let Some(lease) = try_lock_lease(&lease_path) else {
+                continue;
+            };
+            match fs::symlink_metadata(self.project_dir(&id)) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                _ => continue,
+            }
+            drop(lease);
+            if let Err(error) = fs::remove_file(&lease_path) {
+                eprintln!(
+                    "[workspace] failed to remove orphaned temporary lease {lease_path:?}: {error}"
+                );
+            }
+        }
+    }
+
     fn cleanup_leased_staging_workspace(&self, path: &Path, lease_path: &Path) {
         let Some(lease) = try_lock_lease(lease_path) else {
             return;

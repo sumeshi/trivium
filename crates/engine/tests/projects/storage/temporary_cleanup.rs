@@ -15,6 +15,32 @@ fn import_source(store: &ProjectsStore, source: &Path) -> Uuid {
     crate::common::import(store, source)
 }
 
+#[test]
+fn orphaned_temporary_leases_without_cases_are_swept_while_locked_markers_remain() {
+    let root = tempfile::tempdir().unwrap();
+    let workspace = root.path().join("workspace");
+    let leases = workspace.join(".temporary-leases");
+    fs::create_dir_all(&leases).unwrap();
+    let orphan = leases.join(Uuid::new_v4().to_string());
+    let active = leases.join(Uuid::new_v4().to_string());
+    fs::write(&orphan, b"lease").unwrap();
+    fs::write(&active, b"lease").unwrap();
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&active)
+        .unwrap();
+    lock.lock().unwrap();
+
+    let store = ProjectsStore::new(workspace).unwrap();
+    assert!(!orphan.exists());
+    assert!(active.is_file(), "an active lease marker must be preserved");
+
+    drop(lock);
+    list_projects(&store).unwrap();
+    assert!(!active.exists());
+}
+
 fn open_result(store: &ProjectsStore, source: Uuid) -> Uuid {
     let meta = store.try_find(&source).unwrap().unwrap();
     let payload = serde_json::from_value(serde_json::json!({

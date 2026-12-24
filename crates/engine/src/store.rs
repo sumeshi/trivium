@@ -189,6 +189,7 @@ impl ProjectsStore {
         // Checked listing validates saved cases when requested. The desktop
         // runs that scan off its window thread; do not repeat it during setup.
         store.cleanup_staging_workspaces();
+        store.cleanup_temporary_leases();
         Ok(store)
     }
 
@@ -235,16 +236,17 @@ impl ProjectsStore {
         Ok(path)
     }
 
-    /// Original evidence files recorded by readable saved cases, including
-    /// temporary results. Damaged case metadata is skipped so it cannot block
-    /// unrelated exports.
+    /// Original evidence files recorded by saved cases, including damaged
+    /// metadata or mismatched case IDs whenever the source path is readable.
     pub(crate) fn original_source_paths(&self) -> Result<impl Iterator<Item = PathBuf>> {
         Ok(fs::read_dir(self.checked_projects_root()?)?
             .flatten()
             .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
             .filter_map(|entry| {
-                let (id, path) = storage::read_project_source(&entry.path()).ok()??;
-                saved_id_matches(&entry, id).then(|| PathBuf::from(path))
+                storage::read_project_source(&entry.path())
+                    .ok()
+                    .flatten()
+                    .map(PathBuf::from)
             }))
     }
 
@@ -258,6 +260,7 @@ impl ProjectsStore {
 
     pub(crate) fn scan_projects(&self) -> Result<(Vec<ProjectMeta>, Vec<ProjectWarning>)> {
         self.cleanup_staging_workspaces();
+        self.cleanup_temporary_leases();
         let mut projects = Vec::new();
         let mut warnings = Vec::new();
         for entry in fs::read_dir(self.checked_projects_root()?)? {

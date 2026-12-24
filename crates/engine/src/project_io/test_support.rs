@@ -5,7 +5,7 @@ use serde_json::Value;
 
 pub fn read_project_dataframe(path: &Path) -> Result<DataFrame> {
     read_stats::record_full_read();
-    ParquetReader::new(File::open(path)?)
+    ParquetReader::new(open_data_file(path)?)
         .finish()
         .context("failed to read parquet file")
 }

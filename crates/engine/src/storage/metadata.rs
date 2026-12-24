@@ -22,21 +22,18 @@ pub(crate) fn open_project_meta(project_dir: &Path) -> Result<Option<(ProjectMet
     Ok(read_metadata(&db)?.map(|meta| (meta, db)))
 }
 
-/// Export guards only need the original path, even when the saved schema is unreadable.
-pub(crate) fn read_project_source(project_dir: &Path) -> Result<Option<(uuid::Uuid, String)>> {
+/// Export guards only need the original path, even when the saved schema or ID is unreadable.
+pub(crate) fn read_project_source(project_dir: &Path) -> Result<Option<String>> {
     let db = connect_existing(project_dir)?;
     let source = db
         .query_row(
-            "SELECT json_extract(metadata, '$.id'), json_extract(metadata, '$.source_path')
+            "SELECT json_extract(metadata, '$.source_path')
              FROM project_state WHERE singleton=1 AND deleted=0 AND metadata IS NOT NULL",
             [],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+            |row| row.get::<_, Option<String>>(0),
         )
         .optional()?;
-    match source {
-        Some((id, Some(path))) => Ok(Some((id.parse()?, path))),
-        _ => Ok(None),
-    }
+    Ok(source.flatten())
 }
 
 fn read_metadata(db: &Connection) -> Result<Option<ProjectMeta>> {

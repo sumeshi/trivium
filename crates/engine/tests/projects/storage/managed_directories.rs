@@ -2,7 +2,7 @@
 use std::fs;
 
 use trivium_engine::{
-    ops::projects::{create_project, delete_project, ProjectRequest},
+    ops::projects::{create_project, delete_project, list_projects, load_project, ProjectRequest},
     store::ProjectsStore,
 };
 
@@ -38,6 +38,66 @@ fn normal_workspace_creates_and_reuses_managed_directories() {
         .is_dir());
     assert!(fs::read_dir(store.trash_root()).unwrap().next().is_none());
     assert_eq!(fs::read(&source).unwrap(), b"id,value\n1,keep\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn non_regular_project_data_is_rejected_without_blocking() {
+    use std::{process::Command, sync::mpsc, time::Duration};
+
+    let root = tempfile::tempdir().unwrap();
+    let workspace = root.path().join("workspace");
+    let source = root.path().join("events.csv");
+    fs::write(&source, b"id,value\n1,keep\n").unwrap();
+    let store = ProjectsStore::new(workspace).unwrap();
+    let project = create_project(&store, crate::common::import_payload(&source)).unwrap();
+    let data = store.project_dir(&project.meta.id).join("data.parquet");
+    let backup = root.path().join("data.parquet");
+    fs::rename(&data, &backup).unwrap();
+    assert!(Command::new("mkfifo")
+        .arg(&data)
+        .status()
+        .unwrap()
+        .success());
+
+    let (sender, receiver) = mpsc::channel();
+    let listing_store = store.clone();
+    let listing = std::thread::spawn(move || {
+        let _ = sender.send(list_projects(&listing_store).map(|listing| listing.projects.len()));
+    });
+    assert_eq!(
+        receiver
+            .recv_timeout(Duration::from_secs(2))
+            .expect("listing a FIFO project data file must not block")
+            .unwrap(),
+        0
+    );
+    listing.join().unwrap();
+    let listing = list_projects(&store).unwrap();
+    assert_eq!(listing.projects.len(), 0);
+    assert!(listing
+        .warnings
+        .iter()
+        .any(|warning| warning.message.contains("ordinary file")));
+    let error = load_project(
+        &store,
+        ProjectRequest {
+            project_id: project.meta.id,
+        },
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("ordinary file"), "{error}");
+
+    fs::remove_file(&data).unwrap();
+    std::os::unix::fs::symlink(&backup, &data).unwrap();
+    assert!(list_projects(&store).unwrap().projects.is_empty());
+    assert!(load_project(
+        &store,
+        ProjectRequest {
+            project_id: project.meta.id,
+        },
+    )
+    .is_err());
 }
 
 #[test]
