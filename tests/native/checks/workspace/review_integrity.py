@@ -68,7 +68,5 @@ def verify_review_integrity(web, data: dict, root: Path, evidence: Path, report:
         for item in web.saved_projects():
             meta = item["meta"]
             if meta.get("source_file_name") == source.name:
-                if web.script("return !!document.querySelector(arguments[0]);", f'#project-tab-{meta["id"]}'):
-                    web.named(f"Close {source.name}")
-                delete_fixture_project(web, meta["id"])
+                delete_fixture_project(web, meta["id"], close_tab=True)
         source.unlink(missing_ok=True)

@@ -283,8 +283,6 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
         saved = [item["meta"] for item in web.saved_projects()
                  if item["meta"].get("source_file_name") in {path.name for path in paths}]
         for meta in saved:
-            if web.script("return !!document.querySelector(arguments[0]);", f'#project-tab-{meta["id"]}'):
-                web.named(f'Close {meta["source_file_name"]}')
-            delete_fixture_project(web, meta["id"])
+            delete_fixture_project(web, meta["id"], close_tab=True)
         for path in paths + [exported]:
             path.unlink(missing_ok=True)

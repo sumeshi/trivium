@@ -299,7 +299,5 @@ def verify_table_text(app, data, root: Path, evidence: Path, report: dict) -> No
         web.close_drawer()
         _size(web, None if web.script("return document.querySelector('[aria-label=\"Reset table text size\"]').disabled;") else "Reset", 100)
         open_project(web, data["name"])
-        for path, project in [(source, owner), (other, second["meta"]["id"])]:
-            if web.script("return !![...document.querySelectorAll('.tab-close')].find(e=>e.getAttribute('aria-label')===arguments[0]);", f"Close {path.name}"):
-                web.named(f"Close {path.name}")
-            delete_fixture_project(web, project)
+        for project in (owner, second["meta"]["id"]):
+            delete_fixture_project(web, project, close_tab=True)

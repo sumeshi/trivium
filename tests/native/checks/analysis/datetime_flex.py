@@ -209,9 +209,7 @@ def verify_datetime_flex(web, data: dict, root: Path, evidence: Path, report: di
         for item in web.saved_projects():
             meta = item["meta"]
             if meta.get("source_file_name") == source.name:
-                if web.script("return !!document.querySelector(arguments[0]);", f'#project-tab-{meta["id"]}'):
-                    web.named(f'Close {source.name}')
-                delete_fixture_project(web, meta["id"])
+                delete_fixture_project(web, meta["id"], close_tab=True)
         source.unlink(missing_ok=True)
     _verify_custom_datetime_format(web, root)
     report["custom_datetime"] = {"source_preview": True, "unmatched_value": True, "apply_and_reset": True,

@@ -20,13 +20,23 @@ def wait_for_tab_closed(web, project_id: str) -> None:
     """, f"#project-tab-{project_id}"), bool, "the tab closes and the workspace is interactive again")
 
 
-def delete_fixture_project(web, project_id: str):
+def delete_fixture_project(web, project_id: str, *, close_tab: bool = False):
     """Finish tab teardown and its real IPC responses before deleting its data.
 
     This is test cleanup's direct native invocation, outside the application's
     normal delete action. Completed errors remain in the trace for the final
     strict validation; they are neither hidden nor accepted by this barrier.
     """
+    if close_tab:
+        # Teardown targets a project even if its tab is offscreen or shares a filename.
+        wait_for(lambda: web.script("""
+          const tab=document.getElementById(arguments[0]);
+          if(!tab) return true;
+          const close=tab.closest('.project-tab').querySelector('.tab-close');
+          if(close.disabled || close.closest('[inert]')) return false;
+          close.click();
+          return true;
+        """, f"project-tab-{project_id}"), bool, "request fixture tab close")
     wait_for_tab_closed(web, project_id)
     web.async_script("const done=arguments[arguments.length-1];requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)));")
 

@@ -480,9 +480,7 @@ def _mixed_nearby_from_row(web, root: Path) -> None:
     finally:
         if generated:
             _close_generated(web, generated)
-        if web.script("return !!document.getElementById(arguments[0]);", f"project-tab-{project_id}"):
-            web.named(f"Close {source.name}")
-        delete_fixture_project(web, project_id)
+        delete_fixture_project(web, project_id, close_tab=True)
 
 
 def verify_observed_events(web, data, root: Path, evidence: Path, report: dict) -> None:
@@ -531,6 +529,4 @@ def verify_observed_events(web, data, root: Path, evidence: Path, report: dict) 
         open_project(web, data["name"])
         web.applied(**outer_query)
         web.results(outer_total)
-        if web.script("return !!document.getElementById(arguments[0]);", f"project-tab-{project_id}"):
-            web.named(f"Close {source.name}")
-        delete_fixture_project(web, project_id)
+        delete_fixture_project(web, project_id, close_tab=True)

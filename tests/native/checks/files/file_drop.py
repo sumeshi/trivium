@@ -469,6 +469,4 @@ def verify_file_drop(web, data, root: Path, evidence: Path, report: dict) -> Non
             web.tab(data["id"])
             web.results(data["total"])
             for meta in created:
-                if web.script("return !!document.querySelector(arguments[0]);", f'#project-tab-{meta["id"]}'):
-                    web.named(f'Close {meta["source_file_name"]}')
-                delete_fixture_project(web, meta["id"])
+                delete_fixture_project(web, meta["id"], close_tab=True)

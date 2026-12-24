@@ -264,9 +264,7 @@ def verify_memo_ime(app, data: dict, root: Path, evidence: Path, report: dict) -
         open_project(web, data["name"])
         web.applied(**outer_query)
         web.results(outer_total)
-        if web.script("return !!document.querySelector(arguments[0]);", f'#project-tab-{owner}'):
-            web.named(f"Close {source.name}")
-        delete_fixture_project(web, owner)
+        delete_fixture_project(web, owner, close_tab=True)
 
 
 def main() -> None:

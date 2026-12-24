@@ -623,9 +623,7 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
             # Earlier scenarios intentionally save nonempty filters. Restoring
             # the original case must preserve them, including a valid 0 rows.
             web.applied(projectId=data["id"])
-            if web.script("return !!document.getElementById(arguments[0]);", f"project-tab-{project_id}"):
-                web.named(f"Close {source.name}")
-            delete_fixture_project(web, project_id)
+            delete_fixture_project(web, project_id, close_tab=True)
             if custom_id:
                 definition = next(entry["definition"] for entry in web.command("list_formats")
                                   if entry["definition"]["id"] == custom_id)

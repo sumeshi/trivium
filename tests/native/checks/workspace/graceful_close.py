@@ -25,11 +25,10 @@ from checks.workspace.storage_responsiveness import _case_database
 NOTE = "Pending close: <alice@example.org> <CommandLine>whoami</CommandLine>"
 
 
-def _new_case(web, root: Path, label: str) -> tuple[dict, Path]:
+def _new_case(web, root: Path, label: str) -> dict:
     source = root / f"close-{label}-{uuid.uuid4().hex[:8]}.csv"
     source.write_text(f"source_id,message\nr-0000000,synthetic close {label}\n", encoding="utf-8")
-    case = web.command("create_project", {"path": str(source)})
-    return case, source
+    return web.command("create_project", {"path": str(source)})
 
 
 def _open_case(web, case: dict) -> None:
@@ -220,16 +219,16 @@ def _disappeared_import_source(app, root: Path, report: dict) -> None:
         "process_exited_on_first_close": True, "no_project_written": True}
 
 
-def _pending_tabs(app, data: dict, root: Path, report: dict) -> list[tuple[dict, Path]]:
+def _pending_tabs(app, data: dict, root: Path, report: dict) -> list[str]:
     web = app.web
-    first, first_source = _new_case(web, root, "inactive")
-    second, second_source = _new_case(web, root, "note")
+    first = _new_case(web, root, "inactive")
+    second = _new_case(web, root, "note")
     a, b = first["meta"]["id"], second["meta"]["id"]
     _open_case(web, first)
     _install_transport(web, [("update_flag", a), ("update_flag", b)])
     web.named("Safe", ".data-row"); _held(web, a, checkpoint="inactive flag")
     web.named("Critical", ".data-row")
-    web.named(f"Close {first_source.name}")
+    web.named(f"Close {first['meta']['source_file_name']}")
     wait_for_tab_closed(web, a)
     _open_case(web, second)
     web.named("Suspicious", ".data-row"); _held(web, b, checkpoint="active flag")
@@ -250,12 +249,12 @@ def _pending_tabs(app, data: dict, root: Path, report: dict) -> list[tuple[dict,
     assert entry["flag"] == "suspicious" and entry["memo"] == NOTE and entry["tags"] == ["close-review"], entry
     report["normal_close_pending_tabs"] = {"closed_tab_saved": True, "active_flag_and_submitted_note_saved": True,
         "process_exited_normally": True, "same_profile_restart_verified": True}
-    return [(first, first_source), (second, second_source)]
+    return [a, b]
 
 
-def _cancelled_export(app, data: dict, root: Path, report: dict) -> tuple[dict, Path]:
+def _cancelled_export(app, data: dict, root: Path, report: dict) -> str:
     web = app.web
-    case, source = _new_case(web, root, "cancel-export")
+    case = _new_case(web, root, "cancel-export")
     owner = case["meta"]["id"]
     _open_case(web, case)
     destination = root / "cancelled-export-existing.csv"
@@ -298,12 +297,12 @@ def _cancelled_export(app, data: dict, root: Path, report: dict) -> tuple[dict, 
     assert _rows(web, owner)[0]["flag"] == "critical"
     report["cancelled_project_export"] = {"cancelled_from_another_tab": True, "preserved_destination": True,
         "released_later_annotation": True, "process_exited_normally": True}
-    return case, source
+    return owner
 
 
-def _pending_export(app, root: Path, report: dict) -> tuple[dict, Path]:
+def _pending_export(app, root: Path, report: dict) -> str:
     web = app.web
-    case, source = _new_case(web, root, "export")
+    case = _new_case(web, root, "export")
     owner = case["meta"]["id"]
     _open_case(web, case)
     destination = root / "normal-close-export.csv"
@@ -330,12 +329,12 @@ def _pending_export(app, root: Path, report: dict) -> tuple[dict, Path]:
     report["normal_close_pending_export"] = {"export_finished_before_later_saves": True,
         "export_keeps_its_ordered_snapshot": True, "later_flag_and_note_persisted": True,
         "process_exited_normally": True, "same_profile_restart_verified": True}
-    return case, source
+    return owner
 
 
-def _pending_picker(app, root: Path, report: dict) -> tuple[dict, Path]:
+def _pending_picker(app, root: Path, report: dict) -> str:
     web = app.web
-    case, source = _new_case(web, root, "picker")
+    case = _new_case(web, root, "picker")
     owner = case["meta"]["id"]
     _open_case(web, case)
     destination = root / "normal-close-picker.csv"
@@ -359,12 +358,12 @@ def _pending_picker(app, root: Path, report: dict) -> tuple[dict, Path]:
     report["normal_close_pending_picker"] = {"accepted_export_picker_waited_before_backend_enqueue": True,
         "real_csv_written_after_picker_release": True, "process_exited_normally": True,
         "same_profile_restart_verified": True}
-    return case, source
+    return owner
 
 
-def _failed_save(app, root: Path, report: dict, *, sqlite_failure=False) -> tuple[dict, Path]:
+def _failed_save(app, root: Path, report: dict, *, sqlite_failure=False) -> str:
     web = app.web
-    case, source = _new_case(web, root, "sqlite-failure" if sqlite_failure else "failure")
+    case = _new_case(web, root, "sqlite-failure" if sqlite_failure else "failure")
     owner = case["meta"]["id"]
     web.command("update_flag", {"projectId": owner, "row_index": 0, "flag": "critical"})
     _open_case(web, case)
@@ -426,7 +425,7 @@ def _failed_save(app, root: Path, report: dict, *, sqlite_failure=False) -> tupl
         "failed_save_keeps_window_open": True, "confirmed_flag_preserved": True,
         "unsubmitted_note_blocks_close_without_autosave": not sqlite_failure, "one_explicit_close_retry_succeeds": True,
         "failure_mode": "real SQLite busy timeout" if sqlite_failure else "one rejected annotation IPC response"}
-    return case, source
+    return owner
 
 
 def verify_graceful_close(app, data: dict, root: Path, evidence: Path, report: dict) -> None:
@@ -458,8 +457,5 @@ def verify_graceful_close(app, data: dict, root: Path, evidence: Path, report: d
             web.close_drawer()
             open_project(web, data["name"])
             web.applied(**outer_query); web.results(outer_total)
-            for case, source in created:
-                owner = case["meta"]["id"]
-                if web.script("return !!document.querySelector(arguments[0]);", f"#project-tab-{owner}"):
-                    web.named(f"Close {source.name}")
-                delete_fixture_project(web, owner)
+            for owner in created:
+                delete_fixture_project(web, owner, close_tab=True)

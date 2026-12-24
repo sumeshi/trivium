@@ -258,8 +258,9 @@ class WorkspaceView(WebView):
             message:String(e.reason),name:e.reason?.name,rejection:true}));
           const original=window.fetch;
           const failed=(entry,error)=>{
-            const detail=error?.sourceError??error?.deleteError;
+            const detail=error?.sourceError??error?.deleteError??error?.rejection??error?.catalogError;
             entry.error=typeof detail==='string'?detail:String(error);
+            if(typeof error?.rejection==='string')entry.rejected=true;
             const errors=window.__workspaceIpcErrors;
             if(errors.has(entry.sequence)||errors.size<2000)errors.set(entry.sequence,entry);
             else window.__workspaceIpcLostErrors++;

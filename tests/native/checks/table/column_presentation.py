@@ -354,9 +354,7 @@ def _hidden_columns_reopen(web, data: dict, root: Path, evidence: Path) -> dict:
             web.named("Close workspace menu", ".workspace-drawer")
         web.tab(data["id"])
         web.results(data["total"])
-        if web.script("return !!document.getElementById('project-tab-'+arguments[0]);", project_id):
-            web.named(f"Close {source.name}")
-        delete_fixture_project(web, project_id)
+        delete_fixture_project(web, project_id, close_tab=True)
 
 
 def verify_column_presentation(web, data, root: Path, evidence: Path, report: dict) -> None:
@@ -503,6 +501,4 @@ def verify_column_presentation(web, data, root: Path, evidence: Path, report: di
         web.close_drawer()
         web.tab(data["id"])
         web.results(data["total"])
-        if web.script("return !!document.querySelector(arguments[0]);", f"#project-tab-{project_id}"):
-            web.named(f"Close {source.name}")
-        delete_fixture_project(web, project_id)
+        delete_fixture_project(web, project_id, close_tab=True)

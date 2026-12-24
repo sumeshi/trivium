@@ -337,6 +337,4 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
         web.close_drawer()
         web.tab(data["id"])
         web.results(data["total"])
-        if web.script("return !!document.getElementById(arguments[0]);", f"project-tab-{project_id}"):
-            web.named(f"Close {source.name}")
-        delete_fixture_project(web, project_id)
+        delete_fixture_project(web, project_id, close_tab=True)

@@ -83,6 +83,4 @@ def verify_table_wallpaper(web, data: dict, root: Path, evidence: Path, report: 
     finally:
         open_project(web, data["name"])
         web.applied(projectId=data["id"])
-        if web.script("return !!document.getElementById(arguments[0]);", f"project-tab-{project_id}"):
-            web.named(f"Close {source.name}")
-        delete_fixture_project(web, project_id)
+        delete_fixture_project(web, project_id, close_tab=True)

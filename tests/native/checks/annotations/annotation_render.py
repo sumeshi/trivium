@@ -119,6 +119,4 @@ def verify_annotation_rendering(web, data: dict, root: Path, report: dict) -> No
     finally:
         web.script("delete window.__annotationRows;")
         web.tab(data["id"])
-        if web.script("return !!document.getElementById(arguments[0]);", f"project-tab-{project_id}"):
-            web.named(f"Close {source.name}")
-        delete_fixture_project(web, project_id)
+        delete_fixture_project(web, project_id, close_tab=True)

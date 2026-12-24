@@ -235,6 +235,4 @@ def verify_boundary_integrity(web, data: dict, root: Path, evidence: Path, repor
         open_project(web, data["name"])
         web.applied(**outer_query)
         web.results(outer_total)
-        if web.script("return !!document.querySelector(arguments[0]);", f"#project-tab-{owner}"):
-            web.named(f"Close {source.name}")
-        delete_fixture_project(web, owner)
+        delete_fixture_project(web, owner, close_tab=True)

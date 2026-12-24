@@ -216,6 +216,4 @@ def verify_investigation_filters(web, data: dict, root: Path, evidence: Path, re
         open_project(web, data["name"])
         web.applied(**outer_query)
         web.results(outer_total)
-        if web.script("return !!document.querySelector(arguments[0]);", f"#project-tab-{project_id}"):
-            web.named(f"Close {source.name}")
-        delete_fixture_project(web, project_id)
+        delete_fixture_project(web, project_id, close_tab=True)

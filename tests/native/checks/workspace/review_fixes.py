@@ -25,6 +25,8 @@ def _search(web, query: str, expected: list[int]) -> None:
 
 
 def _query_failure(web, project_id: str, report: dict) -> None:
+    previous = web.query()["search"]
+    _saved(web, project_id, lambda state: state["search"] == previous, "last valid search is saved")
     checkpoint = web.checkpoint()
     web.write('[aria-label="Search rows"]', "|")
     web.press("\ue007")
@@ -59,9 +61,17 @@ def _query_failure(web, project_id: str, report: dict) -> None:
         and entry["request"].get("projectId") == project_id and entry["request"].get("search") == "|"
         and "error" in entry]
     assert len(errors) >= 2 and all("Invalid search query" in entry["error"] for entry in errors), errors
+    assert web.command("load_view_state", {"projectId": project_id}, request=True)["state"]["search"] == previous
+    corrected = '-"powershell -enc"'
+    _search(web, corrected, [1, 3, 4, 5, 7])
+    _saved(web, project_id, lambda state: state["search"] == corrected, "autosave resumes after correction")
+    # The debounce may fire while the invalid search is still on screen.
+    saves = [entry for entry in web.trace(after=checkpoint) if entry["name"] == "save_view_state"
+             and entry["request"].get("projectId") == project_id
+             and entry["request"]["state"]["search"] == "|"]
+    assert all(entry.get("rejected") and entry["error"] == errors[0]["error"] for entry in saves), saves
     report.setdefault("boundary_expected_errors", []).extend(
-        {key: entry[key] for key in ("name", "request", "error")} for entry in errors)
-    _search(web, '-"powershell -enc"', [1, 3, 4, 5, 7])
+        {key: entry[key] for key in ("name", "request", "error")} for entry in errors + saves)
     assert not web.script("return !!document.querySelector('.table-query-state[role=alert]');")
     report["review_query_failure"] = {"explicit_failure": True, "same_query_retry": True,
         "no_false_zero_or_stale_rows": True, "recovered": True}
@@ -249,6 +259,4 @@ def verify_review_fixes(web, data, root: Path, evidence: Path, report: dict) -> 
         web.close_drawer()
         web.tab(data["id"])
         web.results(data["total"])
-        if web.script("return !!document.querySelector(arguments[0]);", f"#project-tab-{project_id}"):
-            web.named(f"Close {source.name}")
-        delete_fixture_project(web, project_id)
+        delete_fixture_project(web, project_id, close_tab=True)

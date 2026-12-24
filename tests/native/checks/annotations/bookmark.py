@@ -129,6 +129,4 @@ def verify_bookmarks(web, data: dict, root: Path, report: dict) -> None:
             "adjacent_visible": [182, 178], "scope_preserved": True, "escape_and_outside_dismissal": True}
     finally:
         web.tab(data["id"])
-        if web.script("return !!document.getElementById(arguments[0]);", f"project-tab-{key}"):
-            web.named(f"Close {source.name}")
-        delete_fixture_project(web, key)
+        delete_fixture_project(web, key, close_tab=True)
