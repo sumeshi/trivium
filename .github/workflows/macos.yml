@@ -69,6 +69,7 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           key: ${{ matrix.os }}-${{ matrix.arch }}
+          cache-on-failure: true
 
       - name: Check build environment
         shell: bash
@@ -121,10 +122,11 @@ jobs:
           open -n "$app"
           "$RUNNER_TEMP/check-window" "$app"
 
-      - name: Test desktop and CLI
-        run: |
-          cargo test --locked -p trivium-desktop --features custom-protocol
-          cargo test --locked --workspace --features trivium-desktop/custom-protocol --test cli_test
+      - name: Test desktop
+        run: bash scripts/rust_gate.sh tests cargo test --locked -p trivium-desktop --features custom-protocol
+
+      - name: Test CLI
+        run: bash scripts/rust_gate.sh tests cargo test --locked --workspace --features trivium-desktop/custom-protocol --test cli_test
 
       - name: Build and verify standalone CLI
         run: |

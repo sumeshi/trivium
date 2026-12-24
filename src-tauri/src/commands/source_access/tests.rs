@@ -278,7 +278,6 @@ fn non_utf8_dropped_paths_are_reported_instead_of_counted_as_unsupported() {
     let valid = root.join("valid.csv");
     std::fs::write(&valid, "id\n1\n").unwrap();
     let invalid = root.join(OsString::from_vec(b"bad-\xff.csv".to_vec()));
-    std::fs::write(&invalid, "id\n2\n").unwrap();
     let drops = DroppedSources::default();
     let position = tauri::PhysicalPosition::new(0., 0.);
     let hover = drops.event(&DragDropEvent::Enter {
