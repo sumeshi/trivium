@@ -321,7 +321,7 @@ fn failed_metadata_update_does_not_change_saved_state() {
 #[test]
 fn failed_delete_keeps_the_project_and_its_directory() {
     use trivium_engine::ops::projects::{
-        arm_delete_fault, clear_delete_faults, delete_project, DeleteFault, ProjectRequest,
+        arm_delete_fault, delete_project, DeleteFault, ProjectRequest,
     };
 
     let (directory, store) = crate::common::workspace();
@@ -330,14 +330,13 @@ fn failed_delete_keeps_the_project_and_its_directory() {
     let summary =
         create_project(&store, crate::common::import_payload(&path)).expect("create failed");
     let project_dir = store.project_dir(&summary.meta.id);
-    arm_delete_fault(&store.trash_root(), DeleteFault::Rename);
+    let _guard = arm_delete_fault(&store.trash_root(), DeleteFault::Rename);
     let result = delete_project(
         &store,
         ProjectRequest {
             project_id: summary.meta.id,
         },
     );
-    clear_delete_faults();
     let error =
         result.expect_err("delete must fail if the original case cannot be renamed to trash");
     assert!(

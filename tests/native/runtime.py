@@ -21,6 +21,8 @@ from startup_diagnostics import startup_diagnostics
 REPO_ROOT = Path(__file__).resolve().parents[2]
 NATIVE_TEST_IDENTIFIER = "com.trivium.native-tests"
 APP_DATA_ROOT_ENV = "TRIVIUM_NATIVE_APP_DATA_ROOT"
+NATIVE_WORKSPACE_MARKER = ".trivium-native-workspace"
+NATIVE_WORKSPACE_MARKER_TEXT = "trivium-native-workspace\n"
 
 # The CDP server belongs to this test and listens on loopback.
 open_loopback = build_opener(ProxyHandler({})).open
@@ -286,11 +288,74 @@ def native_driver_default() -> str:
     return os.environ.get("TRIVIUM_NATIVE_DRIVER") or shutil.which(name) or name
 
 
+def _native_workspace_root(root: Path) -> Path:
+    workspace = Path(root)
+    assert workspace.is_absolute(), "Native workspace root must be absolute"
+    assert ".." not in workspace.parts, "Native workspace root must be normalized"
+    assert workspace.parent != workspace, "Native workspace root must not be a filesystem root"
+    assert not workspace.is_symlink(), "Native workspace root must not be a symlink"
+    assert workspace.is_dir(), "Native workspace root must be a directory"
+    return workspace.resolve()
+
+
+def _require_native_workspace_marker(workspace: Path) -> None:
+    marker = workspace / NATIVE_WORKSPACE_MARKER
+    assert not marker.is_symlink(), "Native workspace marker must not be a symlink"
+    assert marker.is_file(), "Native app-data root requires the owned test workspace marker"
+    assert marker.read_text(encoding="utf-8") == NATIVE_WORKSPACE_MARKER_TEXT, "Native workspace marker is invalid"
+
+
+def _check_native_directory(path: Path, label: str, *, required: bool) -> None:
+    assert not path.is_symlink(), f"{label} must not be a symlink"
+    if path.exists():
+        assert path.is_dir(), f"{label} must be a directory"
+    else:
+        assert not required, f"{label} is missing"
+
+
+def mark_native_workspace(root: Path) -> Path:
+    workspace = _native_workspace_root(root)
+    marker = workspace / NATIVE_WORKSPACE_MARKER
+    if marker.is_symlink():
+        raise AssertionError("Native workspace marker must not be a symlink")
+    if marker.exists():
+        _require_native_workspace_marker(workspace)
+    else:
+        marker.write_text(NATIVE_WORKSPACE_MARKER_TEXT, encoding="utf-8")
+    return workspace
+
+
 def native_app_data_root(root: Path) -> Path:
-    root = root.resolve()
-    path = (root / "data" / NATIVE_TEST_IDENTIFIER).resolve()
-    assert path.is_relative_to(root), "App data root must stay inside the isolated test workspace"
+    workspace = _native_workspace_root(root)
+    _require_native_workspace_marker(workspace)
+    data = workspace / "data"
+    path = data / NATIVE_TEST_IDENTIFIER
+    _check_native_directory(data, "Native workspace data directory", required=False)
+    _check_native_directory(path, "Native app-data root", required=False)
+    assert path.parent == data and path.name == NATIVE_TEST_IDENTIFIER
+    assert path.resolve() == path, "App data root must stay inside the isolated test workspace"
     return path
+
+
+def validate_native_app_data_root(root: Path) -> Path:
+    path = Path(root)
+    assert path.is_absolute(), "Native app-data root must be absolute"
+    assert ".." not in path.parts, "Native app-data root must be normalized"
+    assert path.name == NATIVE_TEST_IDENTIFIER, "Native app-data root must use the isolated native-test identifier"
+    assert path.parent.name == "data", "Native app-data root must stay under a workspace data directory"
+    workspace = path.parent.parent
+    assert workspace.parent != workspace, "Native app-data root must stay inside a workspace, not a filesystem root"
+    assert not workspace.is_symlink(), "Native workspace root must not be a symlink"
+    assert workspace.is_dir(), "Native workspace root must be a directory"
+    resolved_workspace = workspace.resolve()
+    _require_native_workspace_marker(resolved_workspace)
+    data = resolved_workspace / "data"
+    expected = data / NATIVE_TEST_IDENTIFIER
+    _check_native_directory(data, "Native workspace data directory", required=True)
+    _check_native_directory(expected, "Native app-data root", required=True)
+    resolved = path.resolve(strict=True)
+    assert resolved == expected, "Native app-data root must stay inside the isolated test workspace"
+    return resolved
 
 
 def resolve_app_data_directory(web, root: Path) -> Path:
@@ -308,14 +373,18 @@ def resolve_app_data_directory(web, root: Path) -> Path:
 
 
 def isolated_environment(root: Path) -> dict[str, str]:
-    directories = {name: root / name for name in ("data", "config", "cache")}
-    for directory in directories.values():
+    workspace = mark_native_workspace(root)
+    directories = {name: workspace / name for name in ("data", "config", "cache")}
+    for name, directory in directories.items():
+        assert not directory.is_symlink(), f"Native workspace {name} directory must not be a symlink"
+        assert not directory.exists() or directory.is_dir(), f"Native workspace {name} path must be a directory"
         directory.mkdir(parents=True, exist_ok=True)
-    app_data = native_app_data_root(root)
+    app_data = native_app_data_root(workspace)
+    _check_native_directory(app_data, "Native app-data root", required=False)
     app_data.mkdir(parents=True, exist_ok=True)
     return dict(os.environ, XDG_DATA_HOME=str(directories["data"]),
                 XDG_CONFIG_HOME=str(directories["config"]), XDG_CACHE_HOME=str(directories["cache"]),
-                XDG_RUNTIME_DIR=str(root), APPDATA=str(directories["config"]),
+                XDG_RUNTIME_DIR=str(workspace), APPDATA=str(directories["config"]),
                 LOCALAPPDATA=str(directories["data"]),
                 **{APP_DATA_ROOT_ENV: str(app_data)},
                 GSETTINGS_BACKEND="memory", NO_AT_BRIDGE="1")
@@ -421,8 +490,13 @@ class ApplicationSession:
             return
         if binary.parent.name.casefold() != "debug":
             raise AssertionError("Windows native checks require a dedicated cargo debug test binary, not a production executable")
-        if not Path(environment.get(APP_DATA_ROOT_ENV, "")).is_absolute():
+        app_data_root = environment.get(APP_DATA_ROOT_ENV, "")
+        if not Path(app_data_root).is_absolute():
             raise AssertionError("Windows native checks require an absolute TRIVIUM_NATIVE_APP_DATA_ROOT before launch")
+        try:
+            validate_native_app_data_root(Path(app_data_root))
+        except AssertionError as error:
+            raise AssertionError(f"Windows native checks require an isolated TRIVIUM_NATIVE_APP_DATA_ROOT before launch: {error}") from error
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]

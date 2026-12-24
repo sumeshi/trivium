@@ -29,7 +29,7 @@ pub(super) use profile::cached_column_kind;
 use profile::save_import_profile;
 pub use temporary::is_temporary_project;
 #[cfg(feature = "test-support")]
-pub use test_support::{arm_delete_fault, clear_delete_faults, DeleteFault};
+pub use test_support::{arm_delete_fault, DeleteFault, DeleteFaultGuard};
 
 pub(super) fn release_temporary_lease(store: &ProjectsStore, id: &Uuid) {
     temporary::release(store, id);
