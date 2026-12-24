@@ -82,7 +82,8 @@ def verify_theme_editor(web, definition: dict, managed: Path, directory: Path,
     assert _read(managed) == original, "Preview must not overwrite the saved theme"
     web.write('[aria-label="Accent color code"]', "#ab")
     assert web.script("return document.querySelector('[aria-label=\"Accent color code\"]').getAttribute('aria-invalid');") == "true"
-    assert web.script("return [...document.querySelectorAll('.theme-editor button')].find(e=>e.textContent.trim()==='Save theme').disabled;")
+    save_disabled = "return [...document.querySelectorAll('.theme-editor button')].find(e=>e.textContent.trim()==='Save theme').disabled;"
+    assert web.script(save_disabled)
     assert _accent(web) == "#88bbcc", "Partial hex input keeps the last valid preview"
     web.named("Reset colors", ".theme-editor")
     wait_for(lambda: _accent(web), lambda value: value == original["colors"]["accent"], "reset restores the initial draft palette")
@@ -107,11 +108,14 @@ def verify_theme_editor(web, definition: dict, managed: Path, directory: Path,
     web.named("Edit colors", ".appearance-dialog")
     web.write('[aria-label="Accent color code"]', "#bbaadd")
     web.write('[aria-label="Table background color code"]', "#263443")
+    assert web.script(save_disabled)
+    assert "Control border" in web.script("return document.querySelector('.theme-editor .contrast-warning')?.textContent ?? '';")
+    web.write('[aria-label="Table background color code"]', "#202c39")
     web.named("Save theme", ".theme-editor")
     wait_for(lambda: web.script("return !document.querySelector('.theme-editor')&&!document.querySelector('[aria-label=\"Appearance theme\"]').disabled;"),
              bool, "edited theme is durably saved before the editor closes")
     edited = wait_for(lambda: _read(managed),
-        lambda value: value and value["colors"].get("accent") == "#bbaadd" and value["colors"].get("surface") == "#263443",
+        lambda value: value and value["colors"].get("accent") == "#bbaadd" and value["colors"].get("surface") == "#202c39",
         "hex colors reach the actual managed profile")
     assert edited["id"] == original["id"] and edited["base"] == original["base"]
     assert edited["colors"]["bg"] == original["colors"]["bg"]
