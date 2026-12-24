@@ -53,10 +53,8 @@ fn saved_conditions_preserve_editor_fields_through_validation() {
             .as_bool()
             .unwrap();
         let root = fixture_root(&mut case);
-        let mut state: ViewState = serde_json::from_value(
-            serde_json::json!({"version": VIEW_STATE_VERSION, "condition": root}),
-        )
-        .unwrap();
+        let mut state: ViewState =
+            serde_json::from_value(serde_json::json!({"condition": root})).unwrap();
         let accepted = validate_view(&mut state, &columns).is_ok();
         assert_eq!(accepted, valid, "{root}");
         if !valid {

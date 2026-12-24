@@ -217,7 +217,7 @@ globalThis.clearTimeout=id=>timers.delete(id);
 const rules=[
  {type:'condition',id:'edited',column:'c1',op:'eq',value:'edited',exact:true,negated:false},
 ];
-const state={version:1,search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,
+const state={search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,
  sortKey:null,sortDirection:'asc',hiddenColumns:[],columnWidths:{},logicalRow:0,
  condition:{type:'group',id:'root',kind:'and',collapsed:false,children:rules},
  groupPanel:{open:true,columns:['c1'],granularities:{},sortBy:'name',sortDirection:'asc',
@@ -298,7 +298,7 @@ const {tabViewSaves}=await import('./src/lib/workspace/session.ts');
 for(const mode of ['missing','restored','clamped']){
 const detail={project:{meta:{id:'external-view-'+mode,total_records:50}},columns:['c1','c2'],
  column_kinds:{},column_max_chars:{},iocs:[]};
-const initial={version:1,search:'restored',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,
+const initial={search:'restored',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,
  sortKey:null,sortDirection:'asc',hiddenColumns:[],columnWidths:{},logicalRow:mode==='clamped'?45:0,
  condition:{type:'group',id:'root',kind:'and',collapsed:false,children:[]}};
 let disk=mode==='missing'?null:initial,release;
@@ -344,7 +344,7 @@ for(const action of ['toggle','show-all','save-failure']){
  const entered=new Promise(resolve=>{observeSave=resolve;});
  const saving=new Promise((resolve,reject)=>{finishSave=resolve;failSave=reject;});
  const requests=[];
- const saved={version:1,search:'',searchColumns:[],condition:{type:'group',id:'root',kind:'and',collapsed:false,children:[]},
+ const saved={search:'',searchColumns:[],condition:{type:'group',id:'root',kind:'and',collapsed:false,children:[]},
   flagFilter:'all',bookmarkedOnly:false,hiddenColumns:['c2'],sortKey:null,sortDirection:'asc',columnWidths:{},logicalRow:0};
  const api={loadViewState:async()=>({status:'ok',state:saved}),cancelRequest:async()=>0,
   saveViewState:async ({state})=>{if(holdSave){observeSave(state);await saving;}},

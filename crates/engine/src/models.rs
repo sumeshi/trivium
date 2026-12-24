@@ -45,11 +45,9 @@ pub struct ProjectMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub import_report: Option<crate::import::options::ImportReport>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub created_with_version: Option<String>,
-    /// Version 3 also binds the Parquet footer to the case ID.
-    pub storage_version: u32,
+    pub created_with_version: String,
+    /// Generated CSV views can carry JSON cell types alongside ordinary strings.
+    pub has_json_types: bool,
     pub columns: Vec<ColumnMeta>,
     /// Materialized JSON parents and retained children, deepest first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -62,10 +60,7 @@ pub struct ProjectMeta {
 
 impl ProjectMeta {
     pub(crate) fn creator_hint(&self) -> String {
-        self.created_with_version
-            .as_deref()
-            .map(|version| format!(" Created with Trivium {version}."))
-            .unwrap_or_default()
+        format!(" Created with Trivium {}.", self.created_with_version)
     }
 
     pub(crate) fn datetime_patterns<'a>(
@@ -109,19 +104,15 @@ pub struct ProjectListing {
     pub warnings: Vec<ProjectWarning>,
 }
 
-/// Current on-disk version of the per-project view state.
-pub const VIEW_STATE_VERSION: u32 = 1;
-
 /// Rebuildable view settings for one project.
 ///
-/// This setting is independent from annotations: a missing, broken, or newer
+/// This setting is independent from annotations: a missing or broken
 /// view state must never prevent the evidence or annotations from loading.
 /// `condition` keeps the frontend editor tree as-is; the engine does not
 /// interpret it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, ts_rs::TS)]
 #[serde(deny_unknown_fields)]
 pub struct ViewState {
-    pub version: u32,
     #[serde(default)]
     pub search: String,
     #[serde(default, rename = "searchColumns")]
@@ -193,7 +184,6 @@ fn default_sort_direction() -> String {
 impl Default for ViewState {
     fn default() -> Self {
         Self {
-            version: VIEW_STATE_VERSION,
             search: String::new(),
             search_columns: Vec::new(),
             condition: None,

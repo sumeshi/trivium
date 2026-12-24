@@ -12,7 +12,7 @@ import { formatDefinitionKey, isFormatDefinition, parseFormatDefinition } from "
 import { createWorkspaceController } from "../workspace/controller.ts";
 import type { LoadProjectResponse } from "../types.ts";
 
-const ipv4: FormatDefinition = { schemaVersion: 1, id: "ipv4", name: "IPv4", pattern: "(?P<value>[0-9]+(?:\\.[0-9]+){3})", valueGroup: "value" };
+const ipv4: FormatDefinition = { id: "ipv4", name: "IPv4", pattern: "(?P<value>[0-9]+(?:\\.[0-9]+){3})", valueGroup: "value" };
 
 test("clean pattern file operations retain the owning popover and tab through the picker and transfer", () => runSvelteTest(String.raw`
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
@@ -32,7 +32,7 @@ search.$inject_state({patternPicker:pattern,searchToolsEl:{
  getBoundingClientRect:()=>({top:70,bottom:106,right:620,height:36}),closest:()=>null,
 }});
 filters.$inject_state({searchControls:search});
-const definition={schemaVersion:1,id:'audit-pattern',name:'Audit pattern',pattern:'[0-9]+'};
+const definition={id:'audit-pattern',name:'Audit pattern',pattern:'[0-9]+'};
 for (const [operation,chooser,transfer] of [
  ['exportPattern','choose_save_destination','export_definition_file'],
  ['importPattern','choose_import_files','read_import_text'],
@@ -88,7 +88,7 @@ for(const valid of [true,false]){
  const nativeEntered=new Promise(resolve=>{started=resolve;});
  const nativeReply=new Promise(resolve=>{release=resolve;});
  mockIPC(async(command,args)=>{
-  if(command==='list_formats')return [];
+  if(command==='list_formats')return {entries:[],warnings:[]};
   assert.equal(command,'save_format');
   started();
   await nativeReply;
@@ -141,12 +141,12 @@ const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
 const {get}=await import('svelte/store');
 const {createBackend}=await import('./src/lib/backend.ts');
 const {formats}=await import('./src/lib/patterns/patternCatalog.ts');
-const alpha={schemaVersion:1,id:'alpha',name:'Alpha rule',pattern:'alpha'};
-const beta={schemaVersion:1,id:'beta',name:'Beta rule',pattern:'beta'};
+const alpha={id:'alpha',name:'Alpha rule',pattern:'alpha'};
+const beta={id:'beta',name:'Beta rule',pattern:'beta'};
 let confirmReply='Delete pattern';
 const messages=[],deleted=[];
 mockIPC((command,args)=>{
- if(command==='list_formats')return [{definition:alpha,builtin:false},{definition:beta,builtin:false}];
+ if(command==='list_formats')return {entries:[{definition:alpha,builtin:false},{definition:beta,builtin:false}],warnings:[]};
  if(command==='plugin:dialog|message'){messages.push(args);return confirmReply;}
  if(command==='delete_format'){deleted.push(args.payload.expected.id);return;}
  throw Error('Unexpected IPC '+command);
@@ -197,11 +197,11 @@ globalThis.document={body,activeElement:body};
 globalThis.CSS={escape:id=>id};
 const control=()=>({isConnected:true,focus(){document.activeElement=this;}});
 const importButton=control(), saveButton=control(), editor=control(), editButton=control(), other=control();
-const definition={schemaVersion:1,id:'imported-pattern',name:'Imported pattern',pattern:'[0-9]+'};
+const definition={id:'imported-pattern',name:'Imported pattern',pattern:'[0-9]+'};
 let started, resolveCall, rejectCall;
 mockIPC((command,args)=>{
  if(command==='read_import_text')return JSON.stringify(definition);
- if(command==='list_formats')return [];
+ if(command==='list_formats')return {entries:[],warnings:[]};
  assert.ok(command==='choose_import_files'||command==='save_format');
  return new Promise((resolve,reject)=>{
   resolveCall=value=>resolve(command==='save_format'?{definition:args.payload.definition,builtin:false}:value);
@@ -239,7 +239,7 @@ for(const success of [false,true]){
 }
 panel.$destroy();clearMocks();
 `));
-const email: FormatDefinition = { schemaVersion: 1, id: "email", name: "Email", pattern: "[a-z]+@[a-z]+" };
+const email: FormatDefinition = { id: "email", name: "Email", pattern: "[a-z]+@[a-z]+" };
 const ordinary = { column: "host", op: "eq" as const, values: ["WS01"], negated: false };
 
 test("pattern identity and saved snapshots include their optional validation", () => {
@@ -253,7 +253,7 @@ test("pattern identity and saved snapshots include their optional validation", (
   state.addPatternSnippet(checked);
   assert.equal(get(state.patternSnippets).length, 2);
   const tree = get(state.conditionTree);
-  const saved = restoreView(JSON.parse(JSON.stringify({ version: 1, condition: tree, search: "", searchColumns: [],
+  const saved = restoreView(JSON.parse(JSON.stringify({ condition: tree, search: "", searchColumns: [],
     flagFilter: "all", bookmarkedOnly: false, sortKey: null, sortDirection: "asc", hiddenColumns: [], columnWidths: {}, logicalRow: 0 })), ["host", "command", "hidden"]);
   assert.ok(saved);
   assert.deepEqual(saved.condition.snippets, tree.snippets);
@@ -297,7 +297,7 @@ test("snapshot mutation, duplicate selection and removing one pattern preserve t
   state.addPatternSnippet(input);
   input.pattern = "changed";
   state.addPatternSnippet({ valueGroup: ipv4.valueGroup, pattern: ipv4.pattern, name: ipv4.name,
-    id: ipv4.id, schemaVersion: 1 });
+    id: ipv4.id });
   assert.equal(get(state.patternSnippets).length, 1, "JSON field order must not duplicate a restored chip");
   assert.equal(get(state.patternSnippets)[0].format.pattern, ipv4.pattern);
   state.addPatternSnippet(email);
@@ -337,12 +337,12 @@ test("saved views and history preserve selected pattern definitions and their re
   const next = pushApplied(history, after, 7, 0);
   assert.equal(next.index, 1);
   assert.deepEqual(goBack(next)?.entries[0].condition, before);
-  const saved = restoreView(JSON.parse(JSON.stringify({ version: 1, condition: after, search: "error", searchColumns: ["command"],
+  const saved = restoreView(JSON.parse(JSON.stringify({ condition: after, search: "error", searchColumns: ["command"],
     flagFilter: "all", bookmarkedOnly: false, sortKey: null, sortDirection: "asc", hiddenColumns: [], columnWidths: {}, logicalRow: 0 })), ["host", "command", "hidden"]);
   assert.ok(saved);
   assert.deepEqual(saved.condition.snippets, after.snippets);
-  assert.equal(restoreView({ version: 1, ...saved, condition: { ...saved.condition,
-    snippets: [{ id: "broken", format: { ...ipv4, schemaVersion: 9 } }] } }, ["host"]), null);
+  assert.equal(restoreView({ ...saved, condition: { ...saved.condition,
+    snippets: [{ id: "broken", format: { ...ipv4, extra: true } }] } }, ["host"]), null);
 });
 
 test("a preset restores equivalent visible multi-column format rules with exact capture matching", () => {
@@ -465,7 +465,7 @@ const calls = [];
 mockIPC(command => {
   assert.equal(command, 'list_formats');
   calls.push(command);
-  return [{ builtin: true, definition: { schemaVersion: 1, id: 'ipv4', name: 'IPv4', pattern: '[0-9.]+' } }];
+  return { entries: [{ builtin: true, definition: { id: 'ipv4', name: 'IPv4', pattern: '[0-9.]+' } }], warnings: [] };
 });
 const workspace = createWorkspaceController();
 workspace.backend.set(createBackend());

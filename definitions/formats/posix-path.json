@@ -1,5 +1,4 @@
 {
-  "schemaVersion": 1,
   "id": "posix-path",
   "name": "POSIX path candidate",
   "pattern": "(?:\\A|[^\\p{L}\\p{N}_.:/\\\\\\-])(?P<value>/(?:[^\\s/\"'<>|]+/)*[^\\s/\"'<>|]+/?)(?:\\z|[\\s\"',;)\\]}])",

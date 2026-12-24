@@ -54,12 +54,8 @@ impl KindAccumulator {
         &mut self,
         frame: &DataFrame,
         columns: &[ColumnMeta],
-        meta: Option<&ProjectMeta>,
         job: &JobContext,
     ) -> Result<(), AppError> {
-        let json = meta.filter(|source| json_kind::column(source).is_some());
-        let mut pending_originals = json;
-        let mut legacy_originals = None;
         for column in columns {
             let name = &column.id;
             if self
@@ -70,19 +66,7 @@ impl KindAccumulator {
                 continue;
             }
             let values = analysis_values(frame, column)?;
-            let tags = match json {
-                Some(meta) => {
-                    if let Some(source) = pending_originals.take() {
-                        legacy_originals = json_kind::decoded_originals(source, frame, job)?;
-                    }
-                    if let Some(records) = &legacy_originals {
-                        Some(json_kind::tags_from_records(records, column))
-                    } else {
-                        json_kind::frame_tags(meta, frame, column, job)?
-                    }
-                }
-                None => json_kind::stored_tag_column(frame, columns.len(), column.order)?,
-            };
+            let tags = json_kind::stored_tag_column(frame, columns.len(), column.order)?;
             let flags = self.0.entry(name.clone()).or_default();
             if let Some(tags) = tags {
                 flags.observe_rows_tagged(values, &tags, 0..values.len(), job)?;
@@ -214,7 +198,7 @@ pub(super) fn load_profile(
     job.report_progress(0, Some(rows as u64), Some("Updating column types".into()));
     while let Some(batch) = reader.next_with_job(job) {
         let batch = batch.map_err(AppError::from)?;
-        inferred.observe(&batch.frame, &meta.columns, Some(meta), job)?;
+        inferred.observe(&batch.frame, &meta.columns, job)?;
         if remaining_width_rows > 0 {
             let sample = batch
                 .frame

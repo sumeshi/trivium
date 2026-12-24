@@ -1191,7 +1191,6 @@ fn mixed_object_groups_preserve_type_and_protect_hidden_children() {
 #[test]
 fn grouped_and_nearby_timelines_only_suppress_nonempty_objects_with_hidden_children() {
     use trivium_engine::ops::{group::open_group_csv, nearby::open_nearby_csv};
-    use trivium_engine::project_io::{read_project_dataframe, INTERNAL_JSON_TYPES};
     let (root, store) = common::workspace();
     let path = root.path().join("events.jsonl");
     fs::write(
@@ -1255,15 +1254,4 @@ fn grouped_and_nearby_timelines_only_suppress_nonempty_objects_with_hidden_child
     .unwrap()
     .meta;
     check(nearby.id, &nearby.columns[3].id, &nearby.columns[1].id);
-
-    // An existing case can have only the original records and flattened data.
-    let path = store.project_dir(&project_id).join("data.parquet");
-    let mut frame = read_project_dataframe(&path).unwrap();
-    frame.drop_in_place(INTERNAL_JSON_TYPES).unwrap();
-    common::rewrite_case_data(&store, project_id, &frame);
-    trivium_engine::storage::update_project_meta(&store.project_dir(&project_id), |meta| {
-        meta.storage_version = 3;
-    })
-    .unwrap();
-    check(project_id, &ids["/t"], &ids["/obj"]);
 }

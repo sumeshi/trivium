@@ -7,8 +7,9 @@ export type GroupKind = "and" | "or";
 export type Condition = { column: string, op: Op, values: Array<string>, negated: boolean, };
 export type FormatExample = { text: string, values: Array<string>, };
 export type FormatValidation = "ipv4-like" | "ipv6-like" | "domain-like" | "http-url-like" | "ipv6" | "ipv4-cidr" | "ipv6-cidr" | "ip-port" | "http-url" | "domain" | "email" | "mac" | "windows-sid" | "uuid" | "cve" | "defanged-ipv4" | "defanged-url" | "defanged-domain" | "powershell-encoded" | "jwt" | "pem" | "ssh-public-key" | "bitlocker-recovery-key" | "base64" | "hex";
-export type FormatDefinition = { schemaVersion: number, id: string, name: string, pattern: string, valueGroup?: string, validation?: FormatValidation, examples?: Array<FormatExample>, };
+export type FormatDefinition = { id: string, name: string, pattern: string, valueGroup?: string, validation?: FormatValidation, examples?: Array<FormatExample>, };
 export type FormatCatalogEntry = { definition: FormatDefinition, builtin: boolean, };
+export type FormatCatalog = { entries: Array<FormatCatalogEntry>, warnings: Array<string>, };
 export type FormatCondition = { columns: Array<string>, format: FormatDefinition, equals?: string, negated: boolean, };
 export type TagCondition = { tag: string, negated: boolean, };
 export type Group = { kind: GroupKind, children: Array<Node>, };
@@ -62,17 +63,13 @@ export type JsonParent = { id: string, children: Array<string>,
 partial: boolean, };
 export type ImportReport = { encoding: string, bom: boolean, hasHeaders: boolean | null,
 /**
- * Actual separator used for CSV; absent on older reports and other formats.
+ * Actual separator for CSV imports.
  */
-delimiter?: string, recover?: boolean, restoreAnnotations?: boolean, excludedColumnCount?: number,
+delimiter?: string, recover: boolean, restoreAnnotations: boolean, excludedColumnCount?: number,
 /**
  * Original annotation IDs mapped into a generated CSV's columns.
  */
-derivedAnnotationColumns?: Array<string>,
-/**
- * True only after the complete, streamed diagnostic journal was finalized.
- */
-fullDiagnostics?: boolean, diagnosticsProjectId?: string, warnings?: Array<string>, sourceRecords: number, importedRecords: number, skippedRecords: number, repairedRecords: number, generatedColumns: number, unreadableTail: boolean, issueCount: number, issues: Array<ImportIssue>, };
+derivedAnnotationColumns?: Array<string>, warnings?: Array<string>, sourceRecords: number, importedRecords: number, skippedRecords: number, repairedRecords: number, generatedColumns: number, unreadableTail: boolean, issueCount: number, issues: Array<ImportIssue>, };
 export type ImportPreview = {
 /**
  * Identifies the ordered source names and CSV header width, including hidden fields.
@@ -162,11 +159,11 @@ source_path: string | null,
 /**
  * Decoding choices and recovery diagnostics for imported data.
  */
-import_report?: ImportReport, created_with_version?: string,
+import_report?: ImportReport, created_with_version: string,
 /**
- * Version 3 also binds the Parquet footer to the case ID.
+ * Generated CSV views can carry JSON cell types alongside ordinary strings.
  */
-storage_version: number, columns: Array<ColumnMeta>,
+has_json_types: boolean, columns: Array<ColumnMeta>,
 /**
  * Materialized JSON parents and retained children, deepest first.
  */
@@ -180,7 +177,7 @@ export type SavedGroupNode = { label: string, value: string | null, count: numbe
 export type GroupSelection = { columns: Array<string>, path: Array<SavedGroupNode>, };
 export type SavedGroupFilter = { ids: Array<string>, selection: GroupSelection, };
 export type SavedGroupPanel = { open: boolean, columns: Array<string>, granularities: Record<string, GroupGranularity>, timeColumn?: string, sortBy: GroupSortKey, sortDirection: GroupSortDirection, filter: SavedGroupFilter | null, };
-export type ViewState = { version: number, search: string, searchColumns: Array<string>, condition: JsonValue | null, flagFilter: string, bookmarkedOnly: boolean, sortKey: string | null, sortDirection: string, hiddenColumns: Array<string>,
+export type ViewState = { search: string, searchColumns: Array<string>, condition: JsonValue | null, flagFilter: string, bookmarkedOnly: boolean, sortKey: string | null, sortDirection: string, hiddenColumns: Array<string>,
 /**
  * Missing keeps first-visible-column freezing; empty unfreezes data.
  * A column id freezes the display prefix through that id, excluding hidden widths.
@@ -288,7 +285,7 @@ change: AnnotationChange | null,
  */
 tagMatchChanged?: boolean, };
 export type ViewStateLoad = { state: ViewState | null, status: ViewStateStatus, revision: string, };
-export type ViewStateStatus = "ok" | "missing" | "unreadable" | "newer";
+export type ViewStateStatus = "ok" | "missing" | "unreadable";
 export type ViewStateRequest = { projectId: string, };
 export type SaveViewStatePayload = { projectId: string, state: ViewState, expectedRevision?: string | null, };
 export type QueryFilters = { search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };

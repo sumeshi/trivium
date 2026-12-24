@@ -20,7 +20,7 @@ use crate::import::{
 };
 use crate::jobs::JobContext;
 
-pub(super) mod lines;
+mod lines;
 mod recovery;
 pub(crate) use recovery::array_object;
 

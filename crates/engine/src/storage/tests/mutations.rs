@@ -9,17 +9,16 @@ fn annotation_revisions_read_the_sql_count_without_rewriting_metadata() {
             .query_row("SELECT metadata FROM project_state", [], |row| row.get(0))
             .unwrap()
     };
-    let original: serde_json::Value = serde_json::from_str(&stored_metadata()).unwrap();
-    assert!(original.get("flagged_records").is_none());
+    let original = stored_metadata();
+    let metadata: serde_json::Value = serde_json::from_str(&original).unwrap();
+    assert!(metadata.get("flagged_records").is_none());
 
     connection
         .execute_batch(
-            "UPDATE project_state SET metadata=json_set(metadata,'$.flagged_records',99);
-            CREATE TRIGGER reject_metadata_rewrite BEFORE UPDATE OF metadata ON project_state
+            "CREATE TRIGGER reject_metadata_rewrite BEFORE UPDATE OF metadata ON project_state
             BEGIN SELECT RAISE(ABORT, 'unexpected metadata write'); END;",
         )
         .unwrap();
-    let legacy = stored_metadata();
     let count = || {
         read_project_meta(fixture.path())
             .unwrap()
@@ -36,7 +35,7 @@ fn annotation_revisions_read_the_sql_count_without_rewriting_metadata() {
     let result = patch_flag_atomic(&fixture.flags(), 0, &memo).unwrap();
     assert_eq!((result.flagged_records, result.revision), (1, 2));
     assert_eq!(count(), 1);
-    assert_eq!(stored_metadata(), legacy);
+    assert_eq!(stored_metadata(), original);
 }
 
 #[test]

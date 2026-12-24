@@ -8,7 +8,7 @@ use trivium_engine::annotation::AnnotationPatch;
 use serde_json::json;
 use uuid::Uuid;
 
-use trivium_engine::models::{ViewState, VIEW_STATE_VERSION};
+use trivium_engine::models::ViewState;
 use trivium_engine::ops;
 use trivium_engine::ops::flags::UpdateAnnotationPayload;
 use trivium_engine::ops::projects::{self, ProjectRequest};
@@ -77,7 +77,6 @@ fn sample_state() -> ViewState {
     widths.insert("c000001".to_string(), 176.0);
     widths.insert("c000002".to_string(), 324.5);
     ViewState {
-        version: VIEW_STATE_VERSION,
         search: "powershell".to_string(),
         search_columns: vec!["c000002".to_string()],
         condition: Some(json!({
@@ -176,7 +175,6 @@ fn view_state_round_trips_all_fields() {
     let loaded = load(&store, id).expect("expected saved view state");
 
     assert_eq!(loaded, state);
-    assert_eq!(loaded.version, VIEW_STATE_VERSION);
 }
 
 #[test]
@@ -227,7 +225,7 @@ fn saved_views_validate_pattern_rules_before_replacing_the_view() {
             "type": "group", "id": "root", "kind": "and", "collapsed": false,
             "children": [{
                 "type": "format", "id": "leaf", "columns": ["c000001"], "negated": false,
-                "format": {"schemaVersion": 1, "id": "test-format", "name": "Test", "pattern": pattern,
+                "format": {"id": "test-format", "name": "Test", "pattern": pattern,
                     "examples": [{"text": "a", "values": ["a"]}]}
             }]
         })),
@@ -254,7 +252,7 @@ fn minimal_view_payload_saves_without_a_flag_filter_or_rules() {
     let (_root, store, id, _) = setup();
     let payload = serde_json::from_value(json!({
         "projectId": id,
-        "state": {"version": VIEW_STATE_VERSION, "search": "powershell", "hiddenColumns": []}
+        "state": {"search": "powershell", "hiddenColumns": []}
     }))
     .unwrap();
 
@@ -328,18 +326,17 @@ fn unsupported_saved_view_shapes_are_unreadable_and_preserved() {
     let directory = store.project_dir(&id);
     for value in [
         json!({"version": 0, "search": "old"}),
-        json!({"search": "unknown"}),
-        json!({"version": VIEW_STATE_VERSION, "search": "|"}),
-        json!({"version": VIEW_STATE_VERSION, "flagFilter": ""}),
-        json!({"version": VIEW_STATE_VERSION, "flagFilter": "future"}),
-        json!({"version": VIEW_STATE_VERSION, "searchColumns": ["unknown"]}),
-        json!({"version": VIEW_STATE_VERSION, "hiddenColumns": ["c000004"]}),
-        json!({"version": VIEW_STATE_VERSION, "condition": {"type":"group", "id":"root", "kind":"and", "collapsed":false, "children":[{"type":"unknown","id":"bad"}]}}),
-        json!({"version": VIEW_STATE_VERSION, "groupPanel":{"open":true,"columns":["c000001"],
+        json!({"search": "|"}),
+        json!({"flagFilter": ""}),
+        json!({"flagFilter": "future"}),
+        json!({"searchColumns": ["unknown"]}),
+        json!({"hiddenColumns": ["c000004"]}),
+        json!({"condition": {"type":"group", "id":"root", "kind":"and", "collapsed":false, "children":[{"type":"unknown","id":"bad"}]}}),
+        json!({"groupPanel":{"open":true,"columns":["c000001"],
             "granularities":{},"sortBy":"count","sortDirection":"desc","filter":{"ids":["x"],
             "selection":{"columns":["c000001"],"path":[{"label":"x","value":"x","count":0,"children":[]}]}}}}),
-        json!([VIEW_STATE_VERSION]),
-        json!({"version": VIEW_STATE_VERSION, "search": "keep", "offset": 42}),
+        json!([1]),
+        json!({"search": "keep", "offset": 42}),
     ] {
         let content = serde_json::to_vec(&value).unwrap();
         save_setting_bytes(&directory, "view_state", &content).unwrap();
@@ -361,64 +358,6 @@ fn unsupported_saved_view_shapes_are_unreadable_and_preserved() {
             content
         );
     }
-}
-
-#[test]
-fn unsupported_save_versions_leave_the_current_view_unchanged() {
-    let (_root, store, id, _) = setup();
-    let original = sample_state();
-    save(&store, id, &original);
-    for version in [0, VIEW_STATE_VERSION + 1] {
-        let mut unsupported = original.clone();
-        unsupported.version = version;
-        unsupported.search = "cannot replace current state".into();
-        assert!(save_view_state(
-            &store,
-            SaveViewStatePayload {
-                project_id: id,
-                expected_revision: None,
-                state: unsupported
-            },
-        )
-        .is_err());
-        assert_eq!(load(&store, id), Some(original.clone()));
-    }
-}
-
-#[test]
-fn newer_view_state_is_ignored_and_not_overwritten() {
-    let (_root, store, id, _) = setup();
-    let project_dir = store.project_dir(&id);
-    let content = serde_json::to_vec(&json!({
-        "version": VIEW_STATE_VERSION + 1,
-        "search": "future",
-        "newOption": true,
-        "logicalRow": 99
-    }))
-    .expect("failed to serialize");
-    save_setting_bytes(&project_dir, "view_state", &content)
-        .expect("write future canonical view state");
-
-    assert!(load(&store, id).is_none());
-    assert_eq!(load_status(&store, id), "newer");
-    // A save from an old frontend must not replace the newer file either.
-    let error = save_view_state(
-        &store,
-        SaveViewStatePayload {
-            expected_revision: None,
-            project_id: id,
-            state: sample_state(),
-        },
-    )
-    .expect_err("an older version must not overwrite a newer view state");
-    assert!(
-        error.to_string().contains("unsupported version"),
-        "unexpected error: {error}"
-    );
-    let after = load_setting_bytes(&project_dir, "view_state")
-        .expect("read canonical view state")
-        .expect("future view state should remain");
-    assert_eq!(after, content);
 }
 
 #[test]
@@ -560,8 +499,7 @@ fn column_ids_are_stable_for_saved_widths() {
 #[test]
 fn frozen_boundary_and_explicit_unfreeze_round_trip_with_an_optional_default() {
     let (root, store, id_a, id_b) = setup();
-    let defaults: ViewState =
-        serde_json::from_value(json!({"version": VIEW_STATE_VERSION})).unwrap();
+    let defaults: ViewState = serde_json::from_value(json!({})).unwrap();
     assert_eq!(defaults.frozen_through, None);
     assert!(serde_json::to_value(&defaults)
         .unwrap()

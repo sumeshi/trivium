@@ -160,8 +160,7 @@ mod tests {
     fn pattern_import_accepts_the_exact_engine_limit_and_rejects_one_more_byte() {
         let directory = Directory::new();
         let path = directory.0.join("pattern.json");
-        let mut definition =
-            br#"{"schemaVersion":1,"id":"boundary","name":"Boundary","pattern":"alpha"}"#.to_vec();
+        let mut definition = br#"{"id":"boundary","name":"Boundary","pattern":"alpha"}"#.to_vec();
         definition.resize(MAX_FORMAT_BYTES, b' ');
         fs::write(&path, &definition).unwrap();
         assert_eq!(

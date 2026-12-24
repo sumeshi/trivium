@@ -7,7 +7,6 @@ fn all_columns(case: &Case, pattern: Option<&str>) -> ExtractPayload {
         project_id: case.id,
         columns: case.columns.clone(),
         format: pattern.map_or_else(ipv4, |pattern| FormatDefinition {
-            schema_version: 1,
             id: "source-values".into(),
             name: "Source values".into(),
             pattern: pattern.into(),

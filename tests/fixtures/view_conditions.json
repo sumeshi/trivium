@@ -21,7 +21,7 @@
       {"type":"condition","id":"x","column":"c000001","op":"eq","value":"a,b,c","sourceValues":["a,b","c"],"negated":false},
       {"type":"group","id":"nested","kind":"or","collapsed":true,"children":[{"type":"tag","id":"tag1","tag":"seen","negated":true}]}
     ],
-    "snippets": [{"id":"snippet","format":{"schemaVersion":1,"id":"a","name":"A","pattern":"a","examples":[{"text":"a","values":["a"]}]}}]
+    "snippets": [{"id":"snippet","format":{"id":"a","name":"A","pattern":"a","examples":[{"text":"a","values":["a"]}]}}]
   },
   {
     "valid": false,
@@ -40,11 +40,11 @@
   },
   {
     "valid": false,
-    "children": [{"type":"group","id":"nested","kind":"and","collapsed":false,"children":[],"snippets":[{"id":"s","format":{"schemaVersion":1,"id":"a","name":"A","pattern":"a"}}]}]
+    "children": [{"type":"group","id":"nested","kind":"and","collapsed":false,"children":[],"snippets":[{"id":"s","format":{"id":"a","name":"A","pattern":"a"}}]}]
   },
   {
     "valid": false,
-    "children": [{"type":"format","id":"f","negated":false,"columns":["c000001"],"format":{"schemaVersion":1,"id":"a","name":"A","pattern":"a","examples":[["a",["a"]]]}}]
+    "children": [{"type":"format","id":"f","negated":false,"columns":["c000001"],"format":{"id":"a","name":"A","pattern":"a","examples":[["a",["a"]]]}}]
   },
   {
     "valid": true,
@@ -58,18 +58,18 @@
   },
   {
     "valid": true,
-    "snippets": [{"id":"snippet","format":{"schemaVersion":1,"id":"a","name":"A","pattern":"a","examples":[{"text":"a","values":["a"]}]}}],
+    "snippets": [{"id":"snippet","format":{"id":"a","name":"A","pattern":"a","examples":[{"text":"a","values":["a"]}]}}],
     "children": [
       {"type":"condition","id":"exact","column":"c000001","op":"in","value":"a,b,c","sourceValues":["a,b","c"],"negated":false},
       {"type":"group","id":"empty-nested","kind":"or","collapsed":true,"literalEmpty":true,"children":[]},
       {"type":"format","id":"f","negated":true,"columns":["c000001"],
-       "format":{"schemaVersion":1,"id":"a","name":"A","pattern":"a","examples":[{"text":"a","values":["a"]}]},
+       "format":{"id":"a","name":"A","pattern":"a","examples":[{"text":"a","values":["a"]}]},
        "equals":"192.0.2.1"}
     ]
   },
   {
     "valid": false,
     "children": [{"type":"format","id":"f","negated":false,"columns":["c000001"],
-      "format":{"schemaVersion":1,"id":"a","name":"A","pattern":"a"},"equals":42}]
+      "format":{"id":"a","name":"A","pattern":"a"},"equals":42}]
   }
 ]

@@ -9,7 +9,7 @@ import { createProjectController } from "../stores/projects.ts";
 
 function fixture() {
   const args: CreateProjectArgs[] = [];
-  const summary = { meta: { description: null, source_sha256: null, source_format: null, source_size: null, source_path: null, storage_version: 2, columns: [], id: "imported", name: "imported", source_file_name: "export.csv",
+  const summary = { meta: { description: null, source_sha256: null, source_format: null, source_size: null, source_path: null, created_with_version: "0.8.0", has_json_types: false, columns: [], id: "imported", name: "imported", source_file_name: "export.csv",
     created_at: "2026-11-15", total_records: 2, flagged_records: 1 } } satisfies ProjectSummary;
   const detail = { project: summary, columns: [], column_max_chars: {}, column_kinds: {},
     iocs: [] } satisfies LoadProjectResponse;

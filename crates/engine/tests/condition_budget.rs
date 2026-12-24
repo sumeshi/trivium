@@ -38,7 +38,7 @@ fn tree_budget_rejects_many_compact_patterns_before_any_compile() {
     // The budget applies across sibling conditions and includes formats.
     let format: Node = serde_json::from_value(json!({
         "columns": ["value"],
-        "format": { "schemaVersion": 1, "id": "budget", "name": "Budget", "pattern": "[" }
+        "format": { "id": "budget", "name": "Budget", "pattern": "[" }
     }))
     .unwrap();
     let tree = Node::Group(Group {

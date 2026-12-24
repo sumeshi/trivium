@@ -14,7 +14,7 @@ function deferred() {
 }
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 function view(search: string): ViewState {
-  return { version: 1, search, searchColumns: [], flagFilter: "all", bookmarkedOnly: false,
+  return { search, searchColumns: [], flagFilter: "all", bookmarkedOnly: false,
     condition: { type: "group", id: "root", kind: "and", collapsed: false, children: [] },
     sortKey: null, sortDirection: "asc", hiddenColumns: [], columnWidths: {}, logicalRow: 0 };
 }

@@ -3,7 +3,7 @@ use serde_json::json;
 use super::*;
 
 fn definition(pattern: &str, capture: Option<&str>) -> FormatDefinition {
-    serde_json::from_value(json!({"schemaVersion":1,"id":"test-pattern","name":"Test",
+    serde_json::from_value(json!({"id":"test-pattern","name":"Test",
         "pattern":pattern,"valueGroup":capture}))
     .unwrap()
 }
@@ -423,9 +423,6 @@ fn invalid_definitions_and_examples_are_rejected_before_use() {
     assert!(CompiledFormat::new(&definition(r"(?<=x)y", None)).is_err());
     assert!(CompiledFormat::new(&definition("x", Some("missing"))).is_err());
     let mut invalid = definition("x", None);
-    invalid.schema_version = 2;
-    assert!(CompiledFormat::new(&invalid).is_err());
-    invalid.schema_version = 1;
     invalid.examples = Some(vec![FormatExample {
         text: "x".into(),
         values: vec!["y".into()],
@@ -439,7 +436,7 @@ fn invalid_definitions_and_examples_are_rejected_before_use() {
 #[test]
 fn builtin_ipv4_preserves_all_addresses_and_rejects_invalid_boundaries() {
     let root = std::env::temp_dir().join(format!("trivium-format-test-{}", uuid::Uuid::new_v4()));
-    let entries = list_formats(&root).unwrap();
+    let entries = list_formats(&root).unwrap().entries;
     let ipv4 = CompiledFormat::new(
         &entries
             .iter()

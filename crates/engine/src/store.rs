@@ -273,7 +273,7 @@ impl ProjectsStore {
                         .to_str()
                         .and_then(|name| name.parse().ok()),
                     message: format!(
-                        "Cannot read saved case {}: {error:#}. Its files were preserved.",
+                        "Cannot read saved case {}. Its files were preserved. {error:#}",
                         entry.path().display()
                     ),
                 }),

@@ -12,7 +12,6 @@ use crate::analysis::{
 };
 use crate::error::AppError;
 use crate::models::{Cell, CellKind, ColumnMeta, ProjectMeta};
-use crate::project_io::INTERNAL_ORIGINAL;
 
 pub(crate) mod bounded_text;
 pub(crate) mod exact;
@@ -108,14 +107,12 @@ pub const CELL_PREVIEW_CHARS: usize = 256;
 /// even when a page or a row detail requests just a subset of the columns.
 pub struct CellColumns<'a> {
     columns: Vec<CellColumn<'a>>,
-    original: Option<&'a Series>,
     types: Option<(&'a DataFrame, usize)>,
 }
 
 struct CellColumn<'a> {
     meta: &'a ColumnMeta,
     series: Option<&'a Series>,
-    path: Option<Vec<String>>,
     datetime_format: Option<DateTimeFormat>,
 }
 
@@ -135,10 +132,6 @@ impl<'a> CellColumns<'a> {
     }
 
     pub fn new(df: &'a DataFrame, columns: impl IntoIterator<Item = &'a ColumnMeta>) -> Self {
-        let original = df
-            .column(INTERNAL_ORIGINAL)
-            .ok()
-            .map(|column| column.as_materialized_series());
         let columns = columns
             .into_iter()
             .map(|column| CellColumn {
@@ -147,13 +140,11 @@ impl<'a> CellColumns<'a> {
                     .column(&column.id)
                     .ok()
                     .map(|column| column.as_materialized_series()),
-                path: original.and_then(|_| decode_json_path(&column.source)),
                 datetime_format: None,
             })
             .collect();
         Self {
             columns,
-            original,
             types: None,
         }
     }
@@ -166,7 +157,6 @@ impl<'a> CellColumns<'a> {
         let mut bindings = Self::new(df, columns);
         if let Some(width) = typed_width.filter(|_| !bindings.columns.is_empty()) {
             bindings.types = Some((df, width));
-            bindings.original = None;
         }
         bindings
     }
@@ -224,60 +214,29 @@ impl<'a> CellColumns<'a> {
             .types
             .map(|(df, width)| json_kind::stored(df, row_idx, width))
             .transpose()?;
-        let original = original_record_at(self.original, row_idx);
         for column in &self.columns {
             let value = column
                 .series
                 .and_then(|series| series.get(row_idx).ok())
                 .unwrap_or(AnyValue::Null);
-            let (kind, json) = match tags {
-                Some(tags) => {
-                    let tag = tags[column.meta.order];
-                    (json_kind::cell_kind(tag, &value)?, tag != json_kind::CSV)
-                }
-                None => (
-                    original_kind(&value, original.as_ref(), column.path.as_deref()),
-                    original.as_ref().is_some_and(Value::is_object),
-                ),
-            };
+            let tag = tags.map_or(json_kind::CSV, |tags| tags[column.meta.order]);
+            let kind = json_kind::cell_kind(tag, &value)?;
+            let json = tag != json_kind::CSV;
             visit(column, &value, kind, json)?;
         }
         Ok(())
     }
 }
 
-pub fn build_cell(value: &AnyValue, original: Option<&Value>, source: &str) -> Cell {
-    source_cell(value, original, source, Some(CELL_PREVIEW_CHARS))
-}
-
-pub fn build_full_cell(value: &AnyValue, original: Option<&Value>, source: &str) -> Cell {
-    source_cell(value, original, source, None)
-}
-
-fn source_cell(
-    value: &AnyValue,
-    original: Option<&Value>,
-    source: &str,
-    limit: Option<usize>,
-) -> Cell {
-    let path = original
-        .filter(|value| value.is_object())
-        .and_then(|_| decode_json_path(source));
+#[cfg(any(test, feature = "test-support"))]
+pub fn build_cell(value: &AnyValue) -> Cell {
     build_value_cell(
         value,
-        original_kind(value, original, path.as_deref()),
-        original.is_some_and(Value::is_object),
-        limit,
+        anyvalue_kind(value),
+        false,
+        Some(CELL_PREVIEW_CHARS),
         None,
     )
-}
-
-fn original_kind(value: &AnyValue, original: Option<&Value>, path: Option<&[String]>) -> CellKind {
-    if value.is_null() {
-        null_cell_kind(original, path)
-    } else {
-        original_json_kind(original, path).unwrap_or_else(|| anyvalue_kind(value))
-    }
 }
 
 fn build_value_cell(
@@ -340,37 +299,6 @@ fn build_value_cell(
     }
 }
 
-/// Returns the JSON type for a key present in a JSON source record.
-fn original_json_kind(original: Option<&Value>, path: Option<&[String]>) -> Option<CellKind> {
-    match original_json_field(original, path)? {
-        Value::Null => Some(CellKind::Null),
-        Value::Bool(_) => Some(CellKind::Bool),
-        // is_i64/is_u64 test the machine-sized range, not whether an
-        // arbitrary-precision JSON number was written as an integer.
-        Value::Number(number) => Some(json_kind::number_kind(number.as_str())),
-        Value::String(_) => Some(CellKind::String),
-        Value::Array(_) => Some(CellKind::Array),
-        Value::Object(_) => Some(CellKind::Object),
-    }
-}
-
-/// Resolves a flattened object path without descending into arrays, which
-/// remain whole leaf cells. A numeric object key and an array index must not
-/// become the same field when records have different shapes.
-fn original_json_field<'a>(
-    original: Option<&'a Value>,
-    path: Option<&[String]>,
-) -> Option<&'a Value> {
-    let mut value = original?;
-    for token in path? {
-        let Value::Object(object) = value else {
-            return None;
-        };
-        value = object.get(token)?;
-    }
-    Some(value)
-}
-
 pub(crate) fn decode_json_path(source: &str) -> Option<Vec<String>> {
     Some(
         source
@@ -398,18 +326,6 @@ fn anyvalue_kind(value: &AnyValue) -> CellKind {
         AnyValue::String(_) | AnyValue::StringOwned(_) => CellKind::String,
         AnyValue::List(_) => CellKind::Array,
         _ => CellKind::String,
-    }
-}
-
-/// A JSON object whose pointer is absent means CellKind::Missing; a present key with a
-/// JSON null means CellKind::Null. CSV originals are arrays; CSV and standalone typed
-/// nulls have no absent-key distinction.
-fn null_cell_kind(original: Option<&Value>, path: Option<&[String]>) -> CellKind {
-    match original {
-        Some(Value::Object(_)) if original_json_field(original, path).is_none() => {
-            CellKind::Missing
-        }
-        _ => CellKind::Null,
     }
 }
 

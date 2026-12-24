@@ -75,12 +75,10 @@
       const hasNext = nextCursor !== null;
       if (hasNext) cursors.push({ cursor: nextCursor, skippedBefore: skippedThroughPage });
       previewMismatch = '';
-      if (report.fullDiagnostics === true) {
-        if (!hasNext && skippedThroughPage < report.skippedRecords) {
-          previewMismatch = `Only ${skippedThroughPage.toLocaleString()} of ${report.skippedRecords.toLocaleString()} skipped records are available.`;
-        } else if (skippedThroughPage > report.skippedRecords || (hasNext && skippedThroughPage === report.skippedRecords)) {
-          previewMismatch = 'The skipped record count differs from the import report.';
-        }
+      if (!hasNext && skippedThroughPage < report.skippedRecords) {
+        previewMismatch = `Only ${skippedThroughPage.toLocaleString()} of ${report.skippedRecords.toLocaleString()} skipped records are available.`;
+      } else if (skippedThroughPage > report.skippedRecords || (hasNext && skippedThroughPage === report.skippedRecords)) {
+        previewMismatch = 'The skipped record count differs from the import report.';
       }
       if (showSkipped && reportBody) reportBody.scrollTop = 0;
     } catch (failure) {
@@ -99,7 +97,7 @@
     void loadSkipped(pageIndex);
   };
   const exportReport = async () => {
-    if (!backend || !projectId || exportStage !== null || report.fullDiagnostics !== true) return;
+    if (!backend || !projectId || exportStage !== null) return;
     const service = backend, owner = projectId, sourceName = fileName;
     const isCurrent = () => !destroyed && projectId === owner && backend === service;
     const stem = (sourceName.split(/[/\\]/).at(-1) ?? 'data').replace(/\.[^.]*$/, '') || 'data';
@@ -146,9 +144,6 @@
       aria-label={showSkipped ? 'Skipped record details' : 'Import report details'}>
       <p class="report-file">{fileName}</p>
       {#if showSkipped}
-        {#if report.fullDiagnostics !== true && report.issueCount > report.issues.length}
-          <p class="report-hint">Only retained issue details are available.</p>
-        {/if}
         {#if previewLoading}<p class="report-hint" role="status">Loading skipped records…</p>{/if}
         {#if previewError}<p class="report-error" role="alert">{previewError}</p>{/if}
         {#if previewMismatch}<p class="report-warning" role="status">{previewMismatch}</p>{/if}
@@ -177,8 +172,8 @@
           <dt>Encoding</dt><dd>{report.encoding}{report.bom ? ' (BOM)' : ''}</dd>
           {#if report.delimiter !== undefined && report.delimiter !== null}<dt>CSV delimiter</dt><dd>{delimiterLabel(report.delimiter)}</dd>{/if}
           {#if report.hasHeaders !== null}<dt>CSV header</dt><dd>{report.hasHeaders ? 'First row' : 'Generated column names'}</dd>{/if}
-          {#if report.recover !== undefined && report.recover !== null}<dt>Mode</dt><dd>{report.recover ? 'Recovery' : 'Strict'}</dd>{/if}
-          {#if report.restoreAnnotations !== undefined && report.restoreAnnotations !== null}<dt>Restore annotations</dt><dd>{report.restoreAnnotations ? 'On' : 'Off'}</dd>{/if}
+          <dt>Mode</dt><dd>{report.recover ? 'Recovery' : 'Strict'}</dd>
+          {#if report.hasHeaders !== null}<dt>Restore annotations</dt><dd>{report.restoreAnnotations ? 'On' : 'Off'}</dd>{/if}
           <dt>Imported rows</dt><dd>{report.importedRecords.toLocaleString()}</dd>
           {#if report.excludedColumnCount}<dt>Excluded columns</dt><dd>{report.excludedColumnCount.toLocaleString()}</dd>{/if}
           <dt>Skipped records</dt><dd>{report.skippedRecords.toLocaleString()}</dd>
@@ -204,7 +199,6 @@
           </table>
           {#if report.issueCount > report.issues.length}
             <p class="report-hint">Showing {report.issues.length.toLocaleString()} of {report.issueCount.toLocaleString()} issues.</p>
-            {#if report.fullDiagnostics !== true}<p class="report-hint">Only these retained issue details are available for this import.</p>{/if}
           {/if}
         {/if}
       {/if}
@@ -229,8 +223,7 @@
             <button type="button" class="ghost" aria-controls="import-report-body"
               on:click={togglePreview}>{showSkipped ? 'Report details' : 'Preview skipped'}</button>
           {/if}
-          <button type="button" class="ghost" disabled={exporting || report.fullDiagnostics !== true}
-            title={report.fullDiagnostics === true ? undefined : 'This import has no complete diagnostic journal to export.'}
+          <button type="button" class="ghost" disabled={exporting}
             on:click={exportReport}>{exporting ? 'Exporting…' : 'Export JSONL'}</button>
         </div>
       </footer>

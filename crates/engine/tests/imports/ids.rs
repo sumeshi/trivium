@@ -129,19 +129,6 @@ fn displayed_labels_search_the_same_column_even_when_a_literal_header_collides()
     assert_eq!(meta.columns[0].label, "ip (column 1) (column 1)");
     assert_eq!(meta.columns[2].label, "column 3 (unnamed)");
 
-    // Reopen a saved schema that only recorded raw headings and generated blanks.
-    trivium_engine::storage::update_project_meta(&store.project_dir(&meta.id), |saved| {
-        for column in &mut saved.columns {
-            column.label = if column.source.is_empty() {
-                "column 3".into()
-            } else {
-                column.source.clone()
-            };
-            column.source_position = None;
-            column.source_occurrence = None;
-        }
-    })
-    .unwrap();
     assert_eq!(
         store.try_find(&meta.id).unwrap().unwrap().columns,
         meta.columns

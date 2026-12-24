@@ -121,7 +121,7 @@ mod tests {
                 serde_json::from_value(serde_json::json!({
                     "id": id, "name": "deleted", "created_at": "2026-12-01T00:00:00Z",
                     "total_records": 1,
-                    "storage_version": 2, "columns": []
+                    "created_with_version": crate::version::CURRENT, "has_json_types": false, "columns": []
                 }))
                 .unwrap(),
             )

@@ -52,10 +52,7 @@ fn fresh_import_metadata_and_kinds_never_decode_rows() {
     let saved = trivium_engine::storage::read_project_meta(&store.project_dir(&meta.id))
         .unwrap()
         .unwrap();
-    assert_eq!(
-        saved.created_with_version.as_deref(),
-        Some(env!("CARGO_PKG_VERSION"))
-    );
+    assert_eq!(saved.created_with_version, env!("CARGO_PKG_VERSION"));
     let profile = load_setting(&store.project_dir(&meta.id), "column_profile")
         .unwrap()
         .unwrap();

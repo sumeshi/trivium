@@ -7,8 +7,8 @@ mod model;
 mod validation;
 
 pub use catalog::{
-    delete_format, list_formats, save_format, DeleteFormatPayload, FormatCatalogEntry,
-    SaveFormatPayload,
+    delete_format, list_formats, save_format, DeleteFormatPayload, FormatCatalog,
+    FormatCatalogEntry, SaveFormatPayload,
 };
 pub(crate) use input::{FormatInput, FormatRow, FormatRows};
 pub(crate) use json::PrimitiveSink;

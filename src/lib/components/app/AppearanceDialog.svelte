@@ -223,7 +223,7 @@
             <div class="editor-actions dialog-actions">
               <button class="ghost reset-colors" disabled={busy} title="Restore the colors from when editing started" on:click={resetColors}>Reset colors</button>
               <button class="ghost" disabled={busy} on:click={discardColors}>Cancel editing</button>
-              <button class="primary" disabled={busy || !validDraft || Boolean(contrastWarning)} on:click={saveColors}>Save theme</button>
+              <button class="primary" disabled={busy || !validDraft} on:click={saveColors}>Save theme</button>
             </div>
           </div>
         {/if}

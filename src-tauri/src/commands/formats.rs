@@ -1,6 +1,8 @@
 //! Named format catalog commands operate only inside the managed directory.
 use tauri::State;
-use trivium_engine::formats::{self, DeleteFormatPayload, FormatCatalogEntry, SaveFormatPayload};
+use trivium_engine::formats::{
+    self, DeleteFormatPayload, FormatCatalog, FormatCatalogEntry, SaveFormatPayload,
+};
 use uuid::Uuid;
 
 use crate::{
@@ -9,7 +11,7 @@ use crate::{
 };
 
 #[tauri::command]
-pub async fn list_formats(state: State<'_, AppState>) -> Result<Vec<FormatCatalogEntry>, String> {
+pub async fn list_formats(state: State<'_, AppState>) -> Result<FormatCatalog, String> {
     let directory = state.projects.formats_dir();
     run_storage_read(Uuid::nil(), move || formats::list_formats(&directory)).await
 }

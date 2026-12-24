@@ -66,6 +66,7 @@ impl Fixture {
 fn ipv4(root: &std::path::Path) -> FormatDefinition {
     list_formats(&root.join("formats"))
         .unwrap()
+        .entries
         .into_iter()
         .find(|entry| entry.definition.id == "ipv4")
         .unwrap()
@@ -163,7 +164,7 @@ fn validated_patterns_have_the_same_raw_values_in_persisted_search_and_extracted
         let fixture = Fixture::new("jsonl", &contents);
         let column = fixture.columns["/value"].clone();
         let definition = list_formats(&fixture.root.path().join("formats"))
-            .unwrap()
+            .unwrap().entries
             .into_iter()
             .find(|entry| entry.definition.id == id)
             .unwrap()

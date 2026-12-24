@@ -222,7 +222,7 @@ def verify_review_fixes(web, data, root: Path, evidence: Path, report: dict) -> 
     project_id = case["meta"]["id"]
     try:
         multiline = "command:notepad\ndetail:powershel"
-        web.command("save_view_state", {"projectId": project_id, "state": {"version": 1, "search": multiline}})
+        web.command("save_view_state", {"projectId": project_id, "state": {"search": multiline}})
         open_project(web, case["meta"]["name"])
         web.applied(projectId=project_id, search=multiline)
         web.results(1)

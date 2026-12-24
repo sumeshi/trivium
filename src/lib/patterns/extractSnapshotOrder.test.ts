@@ -12,7 +12,7 @@ function deferred() {
 }
 const turn = () => new Promise<void>(resolve => setImmediate(resolve));
 const request = (projectId: string): ExtractPayload => ({ projectId, columns: ['c1'], scope: 'filtered',
-  format: { schemaVersion: 1, id: 'test-pattern', name: 'Test', pattern: 'match' },
+  format: { id: 'test-pattern', name: 'Test', pattern: 'match' },
   search: 'original', flagFilter: 'safe', condition: null });
 async function usingBackend(handler: Parameters<typeof mockIPC>[0], run: (backend: ReturnType<typeof createBackend>) => Promise<void>) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
@@ -36,7 +36,7 @@ test('extraction freezes its request after earlier annotations and before later 
     assert.deepEqual(payload.columns, ['c1']);
     assert.equal((payload.format as { pattern: string }).pattern, 'match');
     assert.equal(payload.requestId, undefined);
-    order.push('scan'); await scanning.promise; return { meta: { description: null, source_sha256: null, source_format: null, source_size: null, source_path: null, storage_version: 2, columns: [], id: 'snapshot', name: 'Extract Test',
+    order.push('scan'); await scanning.promise; return { meta: { description: null, source_sha256: null, source_format: null, source_size: null, source_path: null, created_with_version: "0.8.0", has_json_types: false, columns: [], id: 'snapshot', name: 'Extract Test',
       source_file_name: 'Extract Test.csv', created_at: '2026-11-16', total_records: 1,
       flagged_records: 0 } };
   }, async backend => {

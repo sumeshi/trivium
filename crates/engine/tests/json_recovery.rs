@@ -157,21 +157,15 @@ fn strict_import_preview_and_recovery_agree_on_jsonl_whitespace() {
     let (summary, frames) = read(&path, RecordFormat::JsonLines);
     assert_eq!(summary.report.skipped_records, 3);
     assert_eq!(ids(&frames, INTERNAL_SOURCE_RECORD), [1, 6]);
-    let request = |recover| PreviewImportPayload {
+    let preview = preview_import(PreviewImportPayload {
         path: path.to_string_lossy().into_owned(),
         delimiter: None,
-        import_options: Some(ImportOptions {
-            recover,
-            ..Default::default()
-        }),
+        import_options: Some(recover()),
         restore_annotations: None,
-    };
-    let strict = preview_import(request(false)).unwrap_err().to_string();
-    assert_eq!(strict, error);
-    let recovered = preview_import(request(true)).unwrap();
-    assert_eq!(recovered.rows.len(), 2);
-    assert_eq!(recovered.warnings.len(), 3);
-    assert!(recovered.warnings[0].contains("line 3") && recovered.warnings[0].contains("column 4"));
+    })
+    .unwrap();
+    assert_eq!(preview.rows.len(), 1);
+    assert!(preview.warnings[0].contains("JSONL line 3"));
 }
 
 #[test]

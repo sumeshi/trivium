@@ -23,7 +23,7 @@ test("same-name logs use UUIDs independent of tab order, including matching pref
 const columns = (...ids: string[]) => ids.map((id, order) => ({ id, order, label: id, source: id }));
 
 const savedView: ViewState = {
-  version: 1, search: "  alice ", searchColumns: ["user"], flagFilter: "critical", bookmarkedOnly: true,
+  search: "  alice ", searchColumns: ["user"], flagFilter: "critical", bookmarkedOnly: true,
   condition: null, hiddenColumns: ["ip"], columnOrder: ["user", "ip", "time"],
   sortKey: null, sortDirection: "asc", columnWidths: {}, logicalRow: 0,
 };
@@ -39,7 +39,8 @@ test("unvisited tabs use saved filters and visibility without silently widening 
   assert.deepEqual(log.filters, { search: "alice", searchColumns: ["user"], flagFilter: "critical", bookmarkedOnly: true, condition: null });
   status = "missing";
   assert.equal((await configureLog(api, tab, kinds)).filterSummary.active, false);
-  for (status of ["unreadable", "newer"] as const) await assert.rejects(configureLog(api, tab, kinds), /saved settings/);
+  status = "unreadable";
+  await assert.rejects(configureLog(api, tab, kinds), /saved settings/);
 });
 
 test("configureLog drops idle search columns but keeps them for an unscoped rule", async () => {
@@ -68,7 +69,7 @@ test("configureLog drops idle search columns but keeps them for an unscoped rule
 
 test("timeline prefers a visible timestamp and leaves logs with only hidden timestamps unchecked", async () => {
   const kinds = { sent: "datetime", received: "datetime" } as const;
-  const tab = { id: "a", name: "vpn", columnsMeta: columns("sent", "received", "message"), view: { ...savedView, hiddenColumns: ["sent"] } };
+  const tab = { id: "a", name: "vpn", columnsMeta: columns("sent", "received", "message"), view: { ...savedView, searchColumns: [], columnOrder: undefined, hiddenColumns: ["sent"] } };
   const api = { loadViewState: async () => assert.fail("use the open tab") };
   const log = await configureLog(api, tab, kinds);
   assert.equal(log.time, "received");
@@ -204,7 +205,7 @@ const backend = {
   },
 };
 const logs=['first','broken','retry','last'].map(id=>({id,name:id,columnsMeta:detail(id).columns.map(id=>({id,label:id})),view:{
-  version:1,hiddenColumns:[],columnWidths:{},logicalRow:0,sortKey:null,sortDirection:"asc",
+  hiddenColumns:[],columnWidths:{},logicalRow:0,sortKey:null,sortDirection:"asc",
   search:'',flagFilter:'all',bookmarkedOnly:false,searchColumns:[],condition:null,
 }}));
 logs[0].view.hiddenColumns=['u','ip'];

@@ -29,10 +29,12 @@ export function ensureFormatsLoaded(backend: FormatCatalogBackend, force = false
   const generation = ++revision;
   const operation = (async () => {
     try {
-      const entries = await backend.listFormats();
+      const { entries, warnings } = await backend.listFormats();
       if (activeBackend !== backend || revision !== generation) return;
       formats.set(entries.map(entry => ({ ...entry, definition: structuredClone(entry.definition) })));
-      formatCatalogError.set(null); formatCatalogLoaded.set(true);
+      const more = warnings.length > 1 ? " (+" + (warnings.length - 1) + " more)" : "";
+      formatCatalogError.set(warnings.length ? warnings[0] + more : null);
+      formatCatalogLoaded.set(true);
     } catch (error) {
       if (activeBackend === backend && revision === generation) {
         formatCatalogError.set(errorMessage(error, "Could not load pattern definitions."));

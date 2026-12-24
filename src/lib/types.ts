@@ -55,9 +55,8 @@ export type ViewState = Omit<Wire.ViewState,
   sortDirection: "asc" | "desc";
   columnWidths: Record<string, number>;
 };
-export type LoadViewStateResult = Omit<Wire.ViewStateLoad, "state" | "status"> & {
+export type LoadViewStateResult = Omit<Wire.ViewStateLoad, "state"> & {
   state: ViewState | null;
-  status: "ok" | "missing" | "unreadable" | "newer";
 };
 export type ValueCount = Wire.ValueCount;
 export type ColumnStats = Omit<Wire.ColumnStats, "kind"> & { kind: ColumnKind };

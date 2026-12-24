@@ -80,9 +80,8 @@ export async function configureLog(api: Pick<Backend, "loadViewState">, log: Ope
     if (saved.status === "ok" && saved.state) state = saved.state;
     else if (saved.status !== "missing") throw new Error(unavailable);
   }
-  const warnings: string[] = [];
-  const view = state && restoreView(state, ids, warnings);
-  if (state && (!view || (!log.view && warnings.length))) {
+  const view = state && restoreView(state, ids);
+  if (state && !view) {
     throw new Error(unavailable);
   }
   const selectedColumns = [...new Set(view?.searchColumns)];

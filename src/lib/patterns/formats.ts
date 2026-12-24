@@ -2,6 +2,7 @@ import type * as Wire from "../generated/engine";
 
 /** Frozen wire definitions are shared by filtering, extraction and the catalog. */
 export type FormatDefinition = Wire.FormatDefinition;
+export type FormatCatalog = Wire.FormatCatalog;
 export type FormatCatalogEntry = Wire.FormatCatalogEntry;
 export type FormatCondition = Wire.FormatCondition;
 export type FormatValidation = Wire.FormatValidation;
@@ -18,17 +19,17 @@ const VALIDATIONS = {
 
 /** Field order can change during a persisted JSON round trip. */
 export function formatDefinitionKey(value: FormatDefinition): string {
-  return JSON.stringify([value.schemaVersion, value.id, value.name, value.pattern, value.valueGroup ?? null, value.validation ?? null,
+  return JSON.stringify([value.id, value.name, value.pattern, value.valueGroup ?? null, value.validation ?? null,
     value.examples?.map(example => [example.text, example.values]) ?? []]);
 }
 
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
-const DEFINITION_FIELDS = new Set(["schemaVersion", "id", "name", "pattern", "valueGroup", "validation", "examples"]);
+const DEFINITION_FIELDS = new Set(["id", "name", "pattern", "valueGroup", "validation", "examples"]);
 
 /** Structural checks only. The Rust matcher validates expressions and examples. */
 export function isFormatDefinition(value: unknown): value is FormatDefinition {
-  if (!record(value) || value.schemaVersion !== 1 || typeof value.id !== "string" || !value.id.trim()
+  if (!record(value) || typeof value.id !== "string" || !value.id.trim()
     || typeof value.name !== "string" || !value.name.trim() || typeof value.pattern !== "string") return false;
   if (Object.keys(value).some(field => !DEFINITION_FIELDS.has(field))) return false;
   if (value.valueGroup !== undefined && typeof value.valueGroup !== "string") return false;
@@ -40,7 +41,7 @@ export function isFormatDefinition(value: unknown): value is FormatDefinition {
 }
 
 export function parseFormatDefinition(value: unknown): FormatDefinition {
-  if (!isFormatDefinition(value)) throw new Error("Invalid pattern definition. Expected a version 1 pattern file.");
+  if (!isFormatDefinition(value)) throw new Error("Invalid pattern definition.");
   return structuredClone(value);
 }
 

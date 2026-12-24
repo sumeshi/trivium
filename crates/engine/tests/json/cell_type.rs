@@ -1,148 +1,23 @@
-//! JSON source types and exact stored text stay consistent across cell DTOs.
-
-use polars::prelude::{AnyValue, DataFrame, NamedFrom, Series};
-use serde_json::{json, Value};
-use trivium_engine::{
-    models::ColumnMeta,
-    value_utils::{build_cell, build_full_cell, CellColumns, CELL_PREVIEW_CHARS},
-};
+use crate::common;
 
 #[test]
-fn stored_object_values_keep_distinct_null_missing_and_scalar_cells() {
-    let records = [
-        json!({"context": {"host": "foo"}}),
-        json!({"context": "bar"}),
-        json!({"context": null}),
-        json!({}),
-    ];
-    let originals: Vec<_> = records.iter().map(Value::to_string).collect();
-    let df = DataFrame::new_infer_height(vec![
-        Series::new(
-            "c000001".into(),
-            &[Some("{\"host\":\"foo\"}"), Some("bar"), None, None],
-        )
-        .into(),
-        Series::new("__original".into(), originals).into(),
-    ])
+fn projected_types_distinguish_numeric_object_keys_from_array_indices() {
+    let (root, store) = common::workspace();
+    let path = root.path().join("fields.jsonl");
+    std::fs::write(
+        &path,
+        r#"{"a/b~":{"0":"host"},"":{"~1":null}}
+{"a/b~":["host"],"":{"~1":"value"}}
+"#,
+    )
     .unwrap();
-    let columns = [ColumnMeta {
-        id: "c000001".into(),
-        label: "context".into(),
-        source: "/context".into(),
-        source_position: None,
-        source_occurrence: None,
-        origin: None,
-        alias: None,
-        order: 0,
-    }];
-    let builder = CellColumns::new(&df, &columns);
-    for (index, (text, kind)) in [
-        (Some("{\"host\":\"foo\"}"), "object"),
-        (Some("bar"), "string"),
-        (None, "null"),
-        (None, "missing"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let page = builder.build_row(index).unwrap();
-        let full = build_full_cell(
-            &df.column("c000001").unwrap().get(index).unwrap(),
-            Some(&records[index]),
-            "/context",
-        );
-        assert_eq!(page["c000001"], full);
-        assert_eq!(full.text.as_deref(), text);
-        assert_eq!(full.kind, kind);
-    }
-}
-
-#[test]
-fn stored_json_cells_keep_exact_text_types_and_unicode_preview_lengths() {
-    let long = "調査".repeat(CELL_PREVIEW_CHARS);
-    let original = json!({
-        "text": "<a@example.org>\n\"quoted\"",
-        "empty": "",
-        "flag": false,
-        "number": 9007199254740993_u64,
-        "array": [null, "", 1],
-        "object": {"message": long},
-    });
-    for (source, text, kind) in [
-        ("/text", "<a@example.org>\n\"quoted\"", "string"),
-        ("/empty", "", "string"),
-        ("/flag", "false", "bool"),
-        ("/number", "9007199254740993", "int"),
-        ("/array", "[null,\"\",1]", "array"),
-    ] {
-        let cell = build_full_cell(&AnyValue::String(text), Some(&original), source);
-        assert_eq!(cell.text.as_deref(), Some(text));
-        assert_eq!(cell.kind, kind);
-        assert_eq!(cell.length, Some(text.chars().count()));
-        assert!(!cell.truncated);
-    }
-    let expected = original["object"].to_string();
-    let full = build_full_cell(&AnyValue::String(&expected), Some(&original), "/object");
-    let preview = build_cell(&AnyValue::String(&expected), Some(&original), "/object");
-    assert_eq!(full.text.as_deref(), Some(expected.as_str()));
-    assert_eq!(full.kind, "object");
-    assert_eq!(full.length, Some(expected.chars().count()));
-    assert!(!full.truncated);
-    assert_eq!(
-        preview.text.as_deref(),
-        Some(
-            expected
-                .chars()
-                .take(CELL_PREVIEW_CHARS)
-                .collect::<String>()
-                .as_str()
-        )
-    );
-    assert_eq!(preview.length, full.length);
-    assert!(preview.truncated);
-}
-
-#[test]
-fn flattened_paths_resolve_numeric_object_keys_and_escapes_but_never_array_indices() {
-    let object = json!({"a/b~": {"0": "host"}});
-    let array = json!({"a/b~": ["host"]});
-    let field = "/a~1b~0/0";
-    let object_cell = build_full_cell(&AnyValue::String("host"), Some(&object), field);
-    assert_eq!(object_cell.text.as_deref(), Some("host"));
-    assert_eq!(object_cell.kind, "string");
-    let array_cell = build_full_cell(&AnyValue::Null, Some(&array), field);
-    assert_eq!(array_cell.text, None);
-    assert_eq!(array_cell.kind, "missing");
-    // Even a non-null stale slot must not acquire a source type from an array
-    // index: array elements are not flattened columns.
-    let stale = build_full_cell(&AnyValue::String("123"), Some(&json!({"a": [123]})), "/a/0");
-    assert_eq!(stale.kind, "string");
-    let csv = json!(["host"]);
-    let csv_null = build_full_cell(&AnyValue::Null, Some(&csv), "/0");
-    assert_eq!(csv_null.text, None);
-    assert_eq!(csv_null.kind, "null");
-}
-
-#[test]
-fn arbitrary_precision_json_number_kinds_follow_spelling_without_rounding_text() {
-    for (raw, kind) in [
-        ("18446744073709551615", "int"),
-        ("18446744073709551616", "int"),
-        ("-9223372036854775809", "int"),
-        ("170141183460469231731687303715884105728", "int"),
-        ("-170141183460469231731687303715884105729", "int"),
-        ("1.0", "float"),
-        ("1e3", "float"),
-        ("1.000000000000000000001", "float"),
-        ("4.2e-400", "float"),
-    ] {
-        let original: Value = serde_json::from_str(&format!("{{\"n\":{raw}}}")).unwrap();
-        let stored = build_full_cell(&AnyValue::String(raw), Some(&original), "/n");
-        assert_eq!(stored.text.as_deref(), Some(raw));
-        assert_eq!(stored.kind, kind, "{raw}");
-        let string_record = json!({"n": raw});
-        let string_cell = build_full_cell(&AnyValue::String(raw), Some(&string_record), "/n");
-        assert_eq!(string_cell.kind, "string");
-        assert_eq!(string_cell.text.as_deref(), Some(raw));
-    }
+    let id = common::import(&store, &path);
+    let ids = common::column_ids(&store, id);
+    let rows = common::rows(&store, id);
+    let field = &ids["/a~1b~0/0"];
+    let escaped = &ids["//~01"];
+    assert_eq!(common::cell_text(&rows[0], field), Some("host"));
+    assert_eq!(rows[1].cells[field].kind, "missing");
+    assert_eq!(rows[0].cells[escaped].kind, "null");
+    assert_eq!(common::cell_text(&rows[1], escaped), Some("value"));
 }

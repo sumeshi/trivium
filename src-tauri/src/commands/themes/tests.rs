@@ -23,7 +23,7 @@ fn profiles(directory: &Path) -> usize {
 }
 
 fn profile(id: &str) -> String {
-    format!("{{\"type\":\"trivium-theme\",\"version\":1,\"id\":\"{id}\",\"name\":\"紫\",\"base\":\"dark\",\"colors\":{{\"accent\":\"#aBc\"}}}}")
+    format!("{{\"type\":\"trivium-theme\",\"id\":\"{id}\",\"name\":\"紫\",\"base\":\"dark\",\"colors\":{{\"accent\":\"#aBc\"}}}}")
 }
 
 #[test]
@@ -79,7 +79,6 @@ fn invalid_ids_documents_and_oversized_json_never_change_existing_profiles() {
         "null".to_owned(),
         "{}".to_owned(),
         profile("other"),
-        profile("saved").replace("\"version\":1", "\"version\":2"),
         format!("{}{}", profile("saved"), " ".repeat(MAX_THEME_BYTES)),
     ] {
         assert!(save_profile(&directory.0, "saved", &text, None).is_err());
@@ -240,8 +239,6 @@ fn theme_schema_validation_matches_the_frontend_contract() {
         valid.replace("\"colors\":{\"accent\":\"#aBc\"}", "\"colors\":[]"),
         valid.replace("\"colors\":{\"accent\":\"#aBc\"}", "\"colors\":null"),
         valid.replace(",\"colors\":{\"accent\":\"#aBc\"}", ""),
-        valid.replace("\"version\":1", "\"version\":1.5"),
-        valid.replace("\"version\":1", "\"version\":1,\"extra\":true"),
         valid.replace("\"type\":\"trivium-theme\"", "\"type\":\"trivium-view\""),
         valid.replace("\"id\":\"schema-check\"", "\"id\":\"another-id\""),
         valid.replace("\"base\":\"dark\"", "\"base\":\"dark\",\"unknown\":true"),

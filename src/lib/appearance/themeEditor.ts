@@ -75,16 +75,9 @@ export function themeContrastWarning(definition: UserTheme): string {
   return "";
 }
 
-export function assertThemeContrast(definition: UserTheme): UserTheme {
-  const warning = themeContrastWarning(definition);
-  if (warning) throw new Error(warning);
-  return definition;
-}
-
 export function validThemeDraft(draft: UserTheme): UserTheme | null {
   try {
-    const definition = parseUserTheme(draft);
-    return themeContrastWarning(definition) ? null : definition;
+    return parseUserTheme(draft);
   } catch { return null; }
 }
 

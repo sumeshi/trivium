@@ -12,7 +12,7 @@ use anyhow::{bail, Context, Result};
 use trivium_engine::store::ProjectsStore;
 
 const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
-const USAGE: &str = "Usage: trivium-cli --workspace DIRECTORY\n\nRead one protocol-v1 JSON request per stdin line and write one JSON response\nper stdout line. Diagnostics go to stderr. Send {\"method\":\"hello\"} for methods.\nThe workspace directory must be explicit.";
+const USAGE: &str = "Usage: trivium-cli --workspace DIRECTORY\n\nRead one JSON request per stdin line and write one JSON response\nper stdout line. Diagnostics go to stderr. Send {\"method\":\"hello\"} for methods.\nThe workspace directory must be explicit.";
 
 enum Options {
     Workspace(PathBuf),
@@ -69,7 +69,7 @@ fn run() -> Result<()> {
             return Ok(());
         }
         Options::Version => {
-            println!("trivium-cli {} (protocol 1)", env!("CARGO_PKG_VERSION"));
+            println!("trivium-cli {}", trivium_engine::version::CURRENT);
             return Ok(());
         }
     };

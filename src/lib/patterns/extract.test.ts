@@ -13,10 +13,10 @@ function deferred<T>() {
 function intent(id = 'case-a'): ExtractIntent {
   return { sourceName: '調査 one.csv', request: { projectId: id, columns: ['c1'],
     scope: 'filtered', search: 'host:ws01',
-    format: { schemaVersion: 1, id: 'ipv4', name: 'IPv4', pattern: '[0-9.]+' } } };
+    format: { id: 'ipv4', name: 'IPv4', pattern: '[0-9.]+' } } };
 }
 function summary(id: string): ProjectSummary {
-  return { meta: { description: null, source_sha256: null, source_format: null, source_size: null, source_path: null, storage_version: 2, columns: [], id, name: 'Extract IPv4', source_file_name: 'Extract IPv4.csv',
+  return { meta: { description: null, source_sha256: null, source_format: null, source_size: null, source_path: null, created_with_version: "0.8.0", has_json_types: false, columns: [], id, name: 'Extract IPv4', source_file_name: 'Extract IPv4.csv',
     created_at: '2026-11-16', total_records: 4, flagged_records: 0 } };
 }
 function backend(overrides: Partial<ExtractBackend> = {}): ExtractBackend {

@@ -148,11 +148,6 @@ fn generated_contracts_cover_cli_payloads_and_wire_optionality() {
 
     let save = generated_type(&source, "SaveViewStatePayload");
     assert!(save.contains("expectedRevision?: string | null"), "{save}");
-    let status = generated_type(&source, "ViewStateStatus");
-    assert_eq!(
-        status,
-        "export type ViewStateStatus = \"ok\" | \"missing\" | \"unreadable\" | \"newer\";"
-    );
     let load = generated_type(&source, "ViewStateLoad");
     assert!(load.contains("status: ViewStateStatus"), "{load}");
 

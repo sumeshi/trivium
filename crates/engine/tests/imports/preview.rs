@@ -15,7 +15,6 @@ use trivium_engine::{
             MAX_PREVIEW_BYTES,
         },
         projects::{create_project, CreateProjectPayload},
-        rows::{query_project_rows, QueryRowsPayload},
     },
     store::ProjectsStore,
 };
@@ -116,7 +115,7 @@ fn only_excluding_a_restored_annotation_needs_a_preview_notice() {
 }
 
 #[test]
-fn restoring_annotations_in_csv_preview_matches_recovered_rows_and_diagnostics() {
+fn preview_stops_before_invalid_annotations_and_only_import_recovers() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("annotations.csv");
     fs::write(
@@ -162,7 +161,16 @@ fn restoring_annotations_in_csv_preview_matches_recovered_rows_and_diagnostics()
             "id"
         ]
     );
-    assert!(!preview.truncated);
+    assert!(preview.truncated);
+    assert_eq!(preview.rows.len(), 1);
+    assert!(preview
+        .warnings
+        .iter()
+        .any(|warning| warning.contains("CSV line 4")));
+    assert!(preview
+        .warnings
+        .iter()
+        .all(|warning| !warning.contains("private-")));
 
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
     let imported = create_project(
@@ -178,48 +186,17 @@ fn restoring_annotations_in_csv_preview_matches_recovered_rows_and_diagnostics()
     )
     .unwrap()
     .meta;
-    let page = query_project_rows(
-        &store,
-        QueryRowsPayload {
-            project_id: imported.id,
-            spec: Default::default(),
-            offset: None,
-            limit: None,
-        },
-    )
-    .unwrap();
-    let imported_rows: Vec<Vec<_>> = page
-        .rows
-        .iter()
-        .map(|row| {
-            imported
-                .columns
-                .iter()
-                .map(|column| row.cells[&column.id].text.clone())
-                .collect()
-        })
-        .collect();
-    assert_eq!(preview.rows, imported_rows);
-    assert_eq!(preview.rows.len(), 3);
-    assert!(preview.rows[1][3].is_none());
+    assert_eq!(imported.total_records, 3);
     let journal = store
         .project_dir(&imported.id)
         .join(trivium_engine::import::diagnostics::ISSUES_FILE);
     assert!(!fs::read_to_string(journal).unwrap().contains("private-"));
     let report = imported.import_report.unwrap();
     assert_eq!(report.skipped_records, 2);
-    for issue in report
+    assert!(report
         .issues
         .iter()
-        .filter(|issue| issue.reason.starts_with("Invalid restored annotation"))
-    {
-        assert!(!issue.reason.contains("private-"));
-        assert!(preview.warnings.contains(&format!(
-            "CSV line {}: {}",
-            issue.source_record.unwrap(),
-            issue.reason
-        )));
-    }
+        .all(|issue| !issue.reason.contains("private-")));
 }
 
 #[test]
@@ -231,11 +208,12 @@ fn strict_annotation_preview_stops_and_ambiguous_headers_fail_before_sampling() 
         ..payload(&path, ImportOptions::default())
     };
     fs::write(&path, concat!("trivium-safe,trivium-suspicious,trivium-critical,trivium-memo,trivium-tags-json,trivium-bookmarked,id\n", "0,0,0,,[],0,keep\n0,0,2,,[],0,excluded\n0,0,0,,[],0,last\n")).unwrap();
-    let error = preview_import(request()).unwrap_err();
-    assert!(matches!(error, AppError::InvalidImportSource(_)));
-    assert!(error
-        .to_string()
-        .contains("Invalid annotation at CSV record 2 (line 3)"));
+    let preview = preview_import(request()).unwrap();
+    assert_eq!(preview.rows.len(), 1);
+    assert!(preview
+        .warnings
+        .iter()
+        .any(|warning| warning.contains("CSV line 3")));
 
     fs::write(&path, concat!("trivium-safe,trivium-suspicious,trivium-critical,trivium-memo,trivium-tags-json,trivium-bookmarked,trivium-critical\n","0,0,0,,[],0,1\n")).unwrap();
     let error = preview_import(request()).unwrap_err().to_string();
@@ -243,61 +221,42 @@ fn strict_annotation_preview_stops_and_ambiguous_headers_fail_before_sampling() 
 }
 
 #[test]
-fn recoverable_csv_quote_errors_count_against_the_sample_scan_limit_not_the_row_limit() {
-    for (bad_rows, truncated) in [(21, false), (200, true)] {
-        let text = format!(
-            "name,id\n{}valid,2\n",
-            "\"broken\"suffix,1\n".repeat(bad_rows)
-        );
-        let (_, preview) = sample(
-            "sample.csv",
-            text,
-            ImportOptions {
-                recover: true,
-                ..Default::default()
-            },
-        );
-        assert_eq!(preview.truncated, truncated);
-        assert_eq!(preview.warnings.len(), 8);
-        if truncated {
-            assert!(preview.rows.is_empty());
-        } else {
-            assert_eq!(preview.rows, [vec![Some("valid".into()), Some("2".into())]]);
-        }
-    }
-}
-
-#[test]
-fn strict_preview_marks_rows_omitted_after_an_invalid_record() {
+fn malformed_records_end_the_preview_even_when_import_will_try_recovery() {
     for (name, text, warning) in [
         (
             "sample.csv",
             "name\nfirst\n\"broken\"suffix\nlast\n",
-            "CSV record starting on line 3",
+            "line 3",
         ),
+        ("tail.csv", "name\nfirst\n\"broken\nlast\n", "line 3"),
         (
             "sample.json",
             r#"[{"name":"first"},42,{"name":"last"}]"#,
-            "JSON array element 2",
+            "element 2",
+        ),
+        (
+            "sample.jsonl",
+            "{\"name\":\"first\"}\ninvalid\n{\"name\":\"last\"}\n",
+            "JSONL line 2",
         ),
     ] {
-        let strict = preview_failure(name, text, ImportOptions::default());
-        assert!(strict.to_string().contains(warning), "{name}: {strict}");
-
-        let (_, recovered) = sample(
-            name,
-            text,
-            ImportOptions {
-                recover: true,
-                ..Default::default()
-            },
-        );
-        assert_eq!(
-            recovered.rows,
-            [vec![Some("first".into())], vec![Some("last".into())]],
-            "{name}"
-        );
-        assert!(!recovered.truncated, "{name} scanned all rows");
+        for recover in [false, true] {
+            let (_, preview) = sample(
+                name,
+                text,
+                ImportOptions {
+                    recover,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(preview.rows, [vec![Some("first".into())]], "{name}");
+            assert!(preview.truncated);
+            assert!(
+                preview.warnings[0].contains(warning),
+                "{name}: {:?}",
+                preview.warnings
+            );
+        }
     }
 }
 
@@ -365,18 +324,16 @@ fn headerless_first_row_is_data_and_empty_cells_remain_distinct_from_missing() {
     let path = root.path().join("ragged.csv");
     fs::write(&path, b"name,value\nfirst,\nsecond\nthird,ok\n").unwrap();
     for restore_annotations in [None, Some(false), Some(true)] {
-        let error = preview_import(PreviewImportPayload {
+        let preview = preview_import(PreviewImportPayload {
             restore_annotations,
             ..payload(&path, ImportOptions::default())
         })
-        .unwrap_err();
-        assert!(matches!(error, AppError::InvalidImportSource(_)));
-        assert!(
-            error.to_string().contains(
-                "Failed to parse the CSV data: CSV record at line 3 has 1 fields; expected 2."
-            ),
-            "{error}"
-        );
+        .unwrap();
+        assert_eq!(preview.rows.len(), 1);
+        assert!(preview
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("CSV line 3")));
     }
 }
 
@@ -422,48 +379,6 @@ fn csv_preview_enforces_the_import_width_with_the_same_annotation_allowance() {
 }
 
 #[test]
-fn csv_recovery_preview_checks_raw_width_before_skipping_corrupt_rows() {
-    use trivium_engine::import::csv::MAX_CSV_COLUMNS;
-
-    let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("wide.csv");
-    for bad_field in [b"\xff".as_slice(), b"\"bad\"suffix".as_slice()] {
-        let mut source = b"id,detail\nfirst,good\n".to_vec();
-        source.extend_from_slice(bad_field);
-        source.extend_from_slice(&b",x".repeat(MAX_CSV_COLUMNS - 1));
-        let recover = || {
-            payload(
-                &path,
-                ImportOptions {
-                    recover: true,
-                    ..Default::default()
-                },
-            )
-        };
-        for extra in [0, 1, 100] {
-            let mut bytes = source.clone();
-            bytes.extend_from_slice(&b",x".repeat(extra));
-            bytes.extend_from_slice(b"\nlast,good\n");
-            fs::write(&path, bytes).unwrap();
-            let result = preview_import(recover());
-            if extra > 0 {
-                let error = result.unwrap_err().to_string();
-                assert!(
-                    error.contains("line 3") && error.contains("limit") && error.contains("4096"),
-                    "{error}"
-                );
-            } else {
-                let result = result.unwrap();
-                assert_eq!(result.rows.len(), 2);
-                assert_eq!(result.rows[1][0].as_deref(), Some("last"));
-                assert_eq!(result.warnings.len(), 1);
-                assert!(!result.truncated);
-            }
-        }
-    }
-}
-
-#[test]
 fn explicit_utf16le_keeps_a_nul_delimiter_after_the_overlapping_bom() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("nul-delimited.csv");
@@ -502,31 +417,6 @@ fn explicit_utf16le_keeps_a_nul_delimiter_after_the_overlapping_bom() {
     assert_eq!(imported.columns[0].source, "");
     assert_eq!(imported.columns[1].source, "id");
     assert_eq!(fs::read(&path).unwrap(), bytes);
-}
-
-#[test]
-fn an_unclosed_csv_tail_is_fatal_strictly_and_recovered_only_explicitly() {
-    let source = "name,value\nfirst,complete\nbroken,\"incomplete\nstill part of this record\n";
-    let error = preview_failure("unclosed.csv", source, ImportOptions::default());
-    assert!(error
-        .to_string()
-        .contains("Unterminated quoted CSV field starting on line 3 (record starting on line 3)"));
-    let (_root, result) = sample(
-        "unclosed.csv",
-        source,
-        ImportOptions {
-            recover: true,
-            ..Default::default()
-        },
-    );
-    assert_eq!(
-        result.rows,
-        [vec![Some("first".into()), Some("complete".into())]]
-    );
-    assert!(result.truncated);
-    assert_eq!(result.warnings.len(), 1);
-    assert!(result.warnings[0]
-        .contains("Unterminated quoted CSV field starting on line 3 (record starting on line 3)"));
 }
 
 #[test]
@@ -588,7 +478,7 @@ fn bom_unicode_and_explicit_legacy_encoding_preserve_values_without_replacement(
     let bytes = b"value\nPrice \x80\n";
     let automatic = preview_failure("legacy.csv", bytes, ImportOptions::default());
     assert!(
-        automatic.to_string().contains("Invalid UTF-8"),
+        automatic.to_string().contains("Invalid utf-8 data"),
         "{automatic}"
     );
     let (_root, explicit) = sample(
@@ -687,13 +577,11 @@ fn json_array_preview_and_recovery_count_the_outer_array_toward_the_depth_limit(
             } else if recover {
                 let preview = preview.unwrap();
                 assert!(preview.warnings[0].contains("recursion limit exceeded"));
-                assert_eq!(preview.rows, [vec![Some("true".into())]]);
+                assert!(preview.rows.is_empty());
                 let report = result.unwrap().meta.import_report.unwrap();
                 assert_eq!((report.skipped_records, report.imported_records), (1, 1));
             } else {
-                let error = preview.unwrap_err();
-                assert!(matches!(error, AppError::InvalidImportSource(_)));
-                assert!(error.to_string().contains("recursion limit exceeded"));
+                assert!(preview.unwrap().rows.is_empty());
                 assert!(result
                     .unwrap_err()
                     .to_string()
@@ -844,102 +732,10 @@ fn json_sample_boundaries_are_not_parse_errors() {
         format!("[invalid,{large}]"),
         format!(r#"[{{"n":1.x}},"{large}"]"#),
     ] {
-        let error = preview_failure("broken.json", json, ImportOptions::default());
-        assert!(
-            error.to_string().contains("Failed to parse JSON"),
-            "{error}"
-        );
+        let (_, preview) = sample("broken.json", json, ImportOptions::default());
+        assert!(preview.truncated);
+        assert!(!preview.warnings.is_empty());
     }
-    let large = "x".repeat(MAX_PREVIEW_BYTES);
-    let single = preview_failure(
-        "recovered.json",
-        r#"{"a":"#,
-        ImportOptions {
-            recover: true,
-            ..Default::default()
-        },
-    );
-    assert!(single.to_string().contains("Failed to parse JSON"));
-    for json in [
-        format!("[invalid,{large}]"),
-        format!(r#"[{{"n":1.x}},"{large}"]"#),
-    ] {
-        let (_, result) = sample(
-            "recovered.json",
-            json,
-            ImportOptions {
-                recover: true,
-                ..Default::default()
-            },
-        );
-        assert!(result.truncated);
-        assert!(!result.warnings.is_empty());
-    }
-}
-
-#[test]
-fn numbers_cut_by_the_sample_limit_are_truncated_and_complete_files_fail() {
-    let start = r#"[{"n":1},{"n":"#;
-    for number in ["-", "0.", "1e", "1E+", "1e-"] {
-        let padding = " ".repeat(MAX_PREVIEW_BYTES - start.len() - number.len());
-        let prefix = format!("{start}{padding}{number}");
-        let (_, result) = sample(
-            "split.json",
-            format!("{prefix}2}}]"),
-            ImportOptions::default(),
-        );
-        assert!(result.truncated);
-        assert_eq!(result.rows, [vec![Some("1".into())]]);
-        assert!(
-            result.warnings.is_empty(),
-            "{number}: {:?}",
-            result.warnings
-        );
-
-        let error = preview_failure("broken.json", prefix, ImportOptions::default());
-        assert!(
-            error.to_string().contains("Failed to parse JSON"),
-            "{number}: {error}"
-        );
-    }
-}
-
-#[test]
-fn invalid_json_records_are_visible_as_warnings_and_recovery_is_explicit() {
-    let bytes = "{\"name\":\"first\"}\n{\"name\":\"discarded\",\"name\":\"duplicate\"}\n{\"name\":\"last\"}\n";
-    let strict = preview_failure("data.jsonl", bytes, ImportOptions::default());
-    assert!(strict.to_string().contains("Duplicate JSON key"));
-    let (_root, recovered) = sample(
-        "data.jsonl",
-        bytes,
-        ImportOptions {
-            recover: true,
-            ..Default::default()
-        },
-    );
-    assert_eq!(
-        recovered.rows,
-        [vec![Some("first".into())], vec![Some("last".into())]]
-    );
-    assert!(recovered
-        .warnings
-        .iter()
-        .any(|warning| warning.contains("JSONL line 2")));
-
-    let prefix = "[{\"name\":\"first\"},{\"name\":";
-    let strict = preview_failure("incomplete.json", prefix, ImportOptions::default());
-    assert!(strict.to_string().contains("Failed to parse JSON"));
-    let (_root, recovered) = sample(
-        "incomplete.json",
-        prefix,
-        ImportOptions {
-            recover: true,
-            ..Default::default()
-        },
-    );
-    assert_eq!(recovered.rows, [vec![Some("first".into())]]);
-    assert!(recovered.truncated);
-    assert!(!recovered.warnings.is_empty());
 }
 
 #[test]
@@ -1011,7 +807,7 @@ fn preview_and_import_keep_the_selected_filename_and_read_the_approved_source() 
 }
 
 #[test]
-fn preview_and_import_recover_matching_records_after_invalid_encoding() {
+fn invalid_encoding_stops_preview_but_import_can_recover_at_record_boundaries() {
     use trivium_engine::ops::projects::{create_project, CreateProjectPayload};
     use trivium_engine::store::ProjectsStore;
     let first = "{\"v\":\"日本語\"}\n";
@@ -1038,17 +834,12 @@ fn preview_and_import_recover_matching_records_after_invalid_encoding() {
             recover: true,
             ..Default::default()
         };
-        let (root, preview) = sample(name, &bytes, options.clone());
-        assert_eq!(
-            preview.rows,
-            [vec![Some("日本語".into())], vec![Some("last".into())]]
-        );
-        assert_eq!(preview.warnings.len(), 1);
-        assert!(
-            preview.warnings[0].contains(&format!("line {bad_line}")),
-            "{:?}",
-            preview.warnings
-        );
+        assert!(matches!(
+            preview_failure(name, &bytes, options.clone()),
+            AppError::InvalidImportSource(_)
+        ));
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join(name), &bytes).unwrap();
         let store = ProjectsStore::new(root.path().join("cases")).unwrap();
         let import = create_project(
             &store,
@@ -1063,20 +854,12 @@ fn preview_and_import_recover_matching_records_after_invalid_encoding() {
         )
         .unwrap();
         let imported_rows = common::rows(&store, import.meta.id);
-        for (index, row) in imported_rows.iter().enumerate() {
-            assert_eq!(
-                common::cell_text(row, &import.meta.columns[0].id),
-                preview.rows[index][0].as_deref()
-            );
-        }
+        let column = &import.meta.columns[0].id;
+        assert_eq!(common::cell_text(&imported_rows[0], column), Some("日本語"));
+        assert_eq!(common::cell_text(&imported_rows[1], column), Some("last"));
         let report = import.meta.import_report.unwrap();
-        assert_eq!(report.imported_records, preview.rows.len());
+        assert_eq!(report.imported_records, 2);
         assert_eq!(report.issues[0].source_record, Some(bad_line));
-        let strict = preview_failure(name, bytes, ImportOptions::default());
-        assert!(
-            strict.to_string().contains(&format!("line {bad_line}")),
-            "{name}: {strict}"
-        );
     }
 }
 
@@ -1132,13 +915,13 @@ fn complete_invalid_encodings_are_fatal_in_csv_json_and_jsonl_previews() {
         (
             "bad.csv",
             b"value\nfirst\nsecond\xff\n".to_vec(),
-            "Invalid UTF-8",
+            "Invalid utf-8 data",
         ),
         ("bad.json", invalid_json, "Invalid utf-8 data"),
         (
             "bad.jsonl",
             b"{\"value\":\"first\"}\n{\"value\":\"\xff\"}\n".to_vec(),
-            "Invalid UTF-8",
+            "Invalid utf-8 data",
         ),
         (
             "bad16.csv",
@@ -1187,25 +970,17 @@ fn complete_invalid_encodings_are_fatal_in_csv_json_and_jsonl_previews() {
 }
 
 #[test]
-fn complete_jsonl_preview_checks_for_readable_records_beyond_the_sample_limit() {
-    let options = ImportOptions {
-        recover: true,
-        ..Default::default()
-    };
-    for prefix in ["not json\n", "\n"] {
-        let mut bytes = prefix.repeat(201);
-        bytes.push_str("not json\n");
-        let error = preview_failure("invalid.jsonl", &bytes, options.clone());
-        assert!(
-            error.to_string().contains("No readable JSON records"),
-            "{error}"
-        );
-
-        bytes.push_str(r#"{"value":"recovered"}"#);
-        let (_, preview) = sample("valid.jsonl", bytes, options.clone());
-        assert_eq!(preview.column_sources, ["/value"]);
-        assert_eq!(preview.rows, [vec![Some("recovered".into())]]);
-    }
+fn preview_does_not_search_for_a_valid_record_after_a_bad_first_line() {
+    let (_, preview) = sample(
+        "data.jsonl",
+        "bad\n{}\n",
+        ImportOptions {
+            recover: true,
+            ..Default::default()
+        },
+    );
+    assert!(preview.rows.is_empty());
+    assert!(preview.warnings[0].contains("JSONL line 1"));
 }
 
 #[test]

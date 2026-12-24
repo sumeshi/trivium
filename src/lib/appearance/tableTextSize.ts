@@ -1,5 +1,5 @@
 import { derived, get, writable } from "svelte/store";
-import { readPreference, writePreference } from "../preferences.ts";
+import { cachedPreference, readPreference, writePreference } from "../preferences.ts";
 import { acceptSave, trackAcceptedSave } from "../workspace/saveDrain.ts";
 import { ROW_HEIGHT } from "../table/virtualScroll.ts";
 
@@ -24,25 +24,19 @@ function cache(next: TableTextSize): void {
   catch { /* The live setting remains usable when browser storage is blocked. */ }
 }
 
+function savedSize(raw: string | null): TableTextSize {
+  try { return parseTableTextSize(JSON.parse(raw ?? "null")) ?? DEFAULT_TABLE_TEXT_SIZE; }
+  catch { return DEFAULT_TABLE_TEXT_SIZE; }
+}
+
 export async function initTableTextSize(): Promise<void> {
   const ticket = ++revision;
-  let saved: TableTextSize | null = null;
-  try {
-    saved = parseTableTextSize(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null"));
-  } catch {
-    // Missing or unavailable browser storage leaves the standard text size.
-  }
-  current.set(saved ?? DEFAULT_TABLE_TEXT_SIZE);
-  try {
-    await pendingWrite;
-    // The browser cache can lag after a forced WebView shutdown; disk wins.
-    saved = parseTableTextSize(JSON.parse(await readPreference(STORAGE_FILE) ?? "null"));
-    if (saved !== null && ticket === revision) {
-      current.set(saved);
-      cache(saved);
-    }
-  } catch {
-    // First run and web-only mode keep the cached or default size.
+  current.set(savedSize(cachedPreference(STORAGE_KEY)));
+  await pendingWrite;
+  const saved = savedSize(await readPreference(STORAGE_FILE, STORAGE_KEY));
+  if (ticket === revision) {
+    current.set(saved);
+    cache(saved);
   }
 }
 

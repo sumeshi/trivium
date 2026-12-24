@@ -1,6 +1,6 @@
 import { get } from "svelte/store";
 import type { Backend } from "../backend";
-import type { LoadProjectResponse, ViewState } from "../types";
+import type { LoadProjectResponse, LoadViewStateResult, ViewState } from "../types";
 import type { WorkspaceController } from "./controller";
 import type { ViewWriter, WorkspaceSession, WorkspaceViewport } from "./session";
 import { cloneTree, type SavedView } from "./viewState.ts";
@@ -66,7 +66,6 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       filter: panel.filter ? { ids: panel.filter.ids, selection: panel.filter.selection } : null,
     };
     return {
-      version: 1,
       search: get(workspace.search),
       searchColumns: [...get(workspace.searchColumns)],
       condition: cloneTree(get(workspace.conditionTree)) as unknown as Record<string, unknown>,
@@ -179,7 +178,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     retryViewLoad = persistent && (session?.retryViewLoad ?? false);
     const projectId = detail.project.meta.id;
     let state: ViewState | null = session?.view ?? null;
-    let status: "ok" | "missing" | "unreadable" | "newer" = session ? "ok" : "missing";
+    let status: LoadViewStateResult["status"] = session ? "ok" : "missing";
     let loadFailed = false;
     await waitForWorkspaceSave(projectId);
     if (disposed || !isCurrent()) return undefined;
@@ -195,23 +194,17 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     }
     if (disposed || !isCurrent()) return undefined;
     let saved: SavedView | null = null;
-    if (loadFailed || status === "unreadable" || status === "newer") {
+    if (loadFailed || status === "unreadable") {
       writable = false;
       retryViewLoad = loadFailed;
-      notify(status === "newer"
-        ? "Saved view settings were written by a newer version. The file is kept; changes in this session will not overwrite it."
-        : "Saved view settings could not be read. The file is kept; changes in this session will not overwrite it.");
+      notify("Saved view settings could not be read. This session will not overwrite them.");
       return null;
     }
     if (state) {
-      const warnings: string[] = [];
-      saved = restoreView(state, detail.columns, warnings);
+      saved = restoreView(state, detail.columns);
       if (!saved) {
         writable = false;
-        notify("Saved view settings could not be restored. The file is kept; changes in this session will not overwrite it.");
-      } else if (warnings.length) {
-        writable = false;
-        notify(`Unsupported saved view settings: ${warnings.join(", ")}. Showing defaults without overwriting the saved view. Annotations are saved normally.`);
+        notify("Saved view settings are invalid. This session will not overwrite them.");
       }
     }
     return saved;

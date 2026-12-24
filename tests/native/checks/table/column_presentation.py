@@ -292,7 +292,7 @@ def _hidden_columns_reopen(web, data: dict, root: Path, evidence: Path) -> dict:
         wait_for_tab_closed(web, project_id)
         view = web.command("load_view_state", {"projectId": project_id}, request=True)
         assert view["status"] == "missing", "Closing an untouched case must not write a default view"
-        web.command("save_view_state", {"projectId": project_id, "state": {"version": 1}})
+        web.command("save_view_state", {"projectId": project_id, "state": {}})
         web.script("window.__workspaceHold={name:'load_view_state',projectId:arguments[0],ready:false};", project_id)
         open_project(web, case["meta"]["name"])
         wait_for(lambda: web.script("return !!window.__workspaceHold?.ready;"), bool, "the existing project's real saved view is held during restoration")

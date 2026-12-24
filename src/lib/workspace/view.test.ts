@@ -16,11 +16,11 @@ function deferred<T>() {
   return { promise, resolve };
 }
 function detail(id: string): LoadProjectResponse {
-  return { project: { meta: { description: null, source_sha256: null, source_file_name: null, source_format: null, source_size: null, source_path: null, storage_version: 2, columns: [], id, name: id, created_at: "2026", total_records: 5199, flagged_records: 0 } }, columns: ["c1"], column_max_chars: {},
+  return { project: { meta: { description: null, source_sha256: null, source_file_name: null, source_format: null, source_size: null, source_path: null, created_with_version: "0.8.0", has_json_types: false, columns: [], id, name: id, created_at: "2026", total_records: 5199, flagged_records: 0 } }, columns: ["c1"], column_max_chars: {},
     column_kinds: {}, iocs: [] };
 }
 function saved(search = "restored"): ViewState {
-  return { version: 1, search, searchColumns: ["c1"], flagFilter: "critical", bookmarkedOnly: true,
+  return { search, searchColumns: ["c1"], flagFilter: "critical", bookmarkedOnly: true,
     condition: { type: "group", id: "root", kind: "and", collapsed: false, children: [] },
     sortKey: "c1", sortDirection: "desc", hiddenColumns: [], columnWidths: { c1: 155 }, logicalRow: 2999 };
 }
@@ -71,7 +71,7 @@ test("workspace snapshots capture owned controls/history/IDs and flush a stable 
   assert.equal(snapshot.scrollLeft, 200);
   assert.equal(JSON.stringify(snapshot).includes("never retain this row"), false);
   assert.deepEqual(writes[0], {
-    version: 1, search: "query", searchColumns: ["c1"], flagFilter: "critical", bookmarkedOnly: true,
+    search: "query", searchColumns: ["c1"], flagFilter: "critical", bookmarkedOnly: true,
     condition: snapshot.view.condition, sortKey: "c1", sortDirection: "desc", hiddenColumns: ["c1"], frozenThrough: "",
     columnWidths: { c1: 155 }, noteColumnWidth: 154, columnOrder: ["c1"], columnFormats: { c1: "iso" }, logicalRow: 2999,
   });
@@ -195,13 +195,10 @@ test("a transient view read can be retried without making the fallback writable"
   reopened.workspace.dispose();
 });
 
-test("unreadable, invalid or newer saved views are never replaced by default settings", async () => {
+test("unreadable or invalid saved views are never replaced by default settings", async () => {
   for (const result of [
     { status: "unreadable", revision: "loaded", state: null },
-    { status: "newer", revision: "loaded", state: saved() },
     { status: "ok", revision: "loaded", state: { ...saved(), condition: { bad: true } } },
-    { status: "ok", revision: "loaded", state: { ...saved(), version: 0 } },
-    { status: "ok", revision: "loaded", state: { ...saved(), version: 2 } },
   ] satisfies LoadViewStateResult[]) {
     const { workspace, view, writes, notices } = setup({ loadViewState: async () => result });
     await view.loadSavedView(detail("view-test"), null, () => true);
@@ -209,7 +206,7 @@ test("unreadable, invalid or newer saved views are never replaced by default set
     assert.deepEqual(writes, []);
     assert.equal(view.snapshotSession()?.writable, false);
     assert.equal(view.snapshotSession()?.retryViewLoad, undefined);
-    assert.match(notices.join(" "), /kept/);
+    assert.match(notices.join(" "), /will not overwrite/);
     workspace.dispose();
   }
 });
@@ -235,11 +232,7 @@ test("unsupported saved settings survive idle saves, close flushes and tab resto
     const state = setup({ loadViewState: async () => ({ state: stored, status: "ok", revision: "loaded" }) }, id);
     state.view.watch();
     const restored = await state.view.loadSavedView(detail(id), null, () => true);
-    const malformed = fields.flagFilter !== undefined || fields.sortDirection !== undefined
-      || fields.columnFormats !== undefined || fields.noteColumnWidth !== undefined
-      || Object.values(fields.columnWidths ?? {}).some(width => width <= 0);
-    if (malformed) assert.equal(restored, null);
-    else assert.ok(restored, "valid current fields still open when some column references are unavailable");
+    assert.equal(restored, null);
     state.workspace.search.set("a temporary session query");
     state.view.schedulePersist();
     t.mock.timers.tick(1000);
@@ -290,7 +283,7 @@ test("a late view restore cannot revive a disposed case or publish warnings into
   await Promise.resolve(); await Promise.resolve();
   a.workspace.dispose();
   const b = setup({}, "new-view");
-  gate.resolve({ state: saved("old"), status: "newer", revision: "loaded" });
+  gate.resolve({ state: saved("old"), status: "unreadable", revision: "loaded" });
   assert.equal(await restoring, undefined);
   assert.deepEqual(a.notices, []);
   assert.deepEqual(b.notices, []);

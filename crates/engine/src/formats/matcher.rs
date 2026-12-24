@@ -55,11 +55,6 @@ impl CompiledFormat {
                 MAX_FORMAT_BYTES / 1024
             )));
         }
-        if definition.schema_version != 1 {
-            return Err(AppError::InvalidInput(
-                "Unsupported format schemaVersion; expected 1.".into(),
-            ));
-        }
         if definition.name.trim().is_empty()
             || definition.name.len() > 128
             || definition.pattern.is_empty()

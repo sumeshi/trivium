@@ -52,9 +52,7 @@ const BULK: &[&str] = &[
 static METHODS: &[Method] = &[
     ("hello", &[], |_, _| {
         let methods: Vec<_> = METHODS.iter().map(|method| method.0).collect();
-        encode(
-            json!({"protocolVersion":1,"engineVersion":env!("CARGO_PKG_VERSION"),"methods":methods}),
-        )
+        encode(json!({"engineVersion":trivium_engine::version::CURRENT,"methods":methods}))
     }),
     (
         "import",

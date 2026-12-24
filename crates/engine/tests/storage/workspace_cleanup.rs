@@ -38,10 +38,12 @@ fn abandoned_owned_staging_and_generated_workspaces_are_removed_on_open_and_list
     assert!(!generated_dir.exists());
     assert!(!generated_lease.exists());
 
+    let unowned = create_staging_workspace(&workspace, &Uuid::new_v4().to_string());
     let listed_id = Uuid::new_v4().to_string();
     let listed = create_staging_workspace(&workspace, &listed_id);
     let listed_lease = write_lease(&workspace, &listed_id);
     list_projects(&store).unwrap();
+    assert!(unowned.exists());
     assert!(!listed.exists());
     assert!(!listed_lease.exists());
 }
@@ -71,31 +73,6 @@ fn active_leased_workspace_is_preserved_until_its_owner_releases_it() {
     list_projects(&observer).unwrap();
     assert!(!active.exists());
     assert!(!lease_path.exists());
-}
-
-#[cfg(unix)]
-#[test]
-fn legacy_workspaces_without_a_lease_need_age_and_ownership_before_cleanup() {
-    use std::time::{Duration, SystemTime};
-
-    let root = tempfile::tempdir().unwrap();
-    let workspace = root.path().join("workspace");
-    let old = SystemTime::now() - Duration::from_secs(48 * 60 * 60);
-    let old_owned = create_staging_workspace(&workspace, &Uuid::new_v4().to_string());
-    let recent_owned = create_staging_workspace(&workspace, &Uuid::new_v4().to_string());
-    let old_unknown = create_staging_workspace(&workspace, "notes");
-    for directory in [&old_owned, &old_unknown] {
-        fs::File::open(directory)
-            .unwrap()
-            .set_modified(old)
-            .unwrap();
-    }
-
-    let store = ProjectsStore::new(workspace.clone()).unwrap();
-    assert!(!old_owned.exists());
-    assert!(recent_owned.exists());
-    assert!(old_unknown.exists());
-    assert!(store.staging_root().is_dir());
 }
 
 #[test]

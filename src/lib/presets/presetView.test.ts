@@ -6,7 +6,7 @@ import { createWorkspaceController } from "../workspace/controller.ts";
 
 test("the preview distinguishes omitted settings from explicit resets and shows grouped rules", () => {
   const labels = new Map([["c1", "Name"], ["c2", "Address"]]);
-  const base = { version: "0.7.0", hiddenColumns: [], sortKey: null, sortDirection: null, unknown_columns: [] };
+  const base = { version: "0.8.0", hiddenColumns: [], sortKey: null, sortDirection: null, unknown_columns: [] };
   assert.deepEqual(presetPreview(base, labels, ["c1"]), [
     ["Rules", "None"], ["Hidden columns", "None"], ["Sort", "None"],
   ]);

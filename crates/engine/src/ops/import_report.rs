@@ -84,19 +84,7 @@ pub fn preview_skipped_records(
     let offset = payload.cursor.unwrap_or_default();
     let mut records = Vec::new();
     let mut next_cursor = None;
-    if report.full_diagnostics != Some(true) {
-        // Earlier imports may contain only the issue sample saved in metadata.
-        for (index, issue) in report.issues.into_iter().filter(is_skipped).enumerate() {
-            if (index as u64) < offset {
-                continue;
-            }
-            if records.len() == SKIPPED_PAGE_SIZE {
-                next_cursor = Some(index as u64);
-                break;
-            }
-            records.push(skipped(issue, None));
-        }
-    } else if let Some(mut reader) = open_journal(&store.project_dir(&meta.id), meta.id, &report)? {
+    if let Some(mut reader) = open_journal(&store.project_dir(&meta.id), &report)? {
         if offset > 0 {
             reader
                 .seek(SeekFrom::Start(offset - 1))
@@ -110,7 +98,7 @@ pub fn preview_skipped_records(
         }
         let mut position = offset;
         let mut line = Vec::new();
-        while let Some(entry) = read_saved_issue(&mut reader, &mut line, &report, job)? {
+        while let Some(entry) = read_saved_issue(&mut reader, &mut line, meta.id, job)? {
             let start = position;
             position += line.len() as u64;
             if is_skipped(&entry.issue) {
@@ -161,7 +149,7 @@ pub fn export_import_report_with_job(
         .import_report
         .as_ref()
         .ok_or_else(|| AppError::NotFound("This case has no saved import report.".into()))?;
-    if report.full_diagnostics != Some(true) || report.issues.len() > report.issue_count {
+    if report.issues.len() > report.issue_count {
         return Err(invalid_journal());
     }
     let destination = PathBuf::from(&payload.destination);
@@ -175,15 +163,15 @@ pub fn export_import_report_with_job(
             write_line(
                 writer,
                 &json!({
-                    "type": "summary", "version": 1, "diagnosticsComplete": true,
+                    "type": "summary", "version": crate::version::CURRENT, "diagnosticsComplete": true,
                     "project": { "id": meta.id, "name": meta.name,
                         "sourceFileName": meta.source_file_name, "sourceSha256": meta.source_sha256,
                         "sourceFormat": meta.source_format, "sourceSize": meta.source_size },
                     "report": summary_report,
                 }),
             )?;
-            match open_journal(&store.project_dir(&meta.id), meta.id, report)? {
-                Some(reader) => write_journal(reader, writer, report, job),
+            match open_journal(&store.project_dir(&meta.id), report)? {
+                Some(reader) => write_journal(reader, writer, meta.id, report, job),
                 None => Ok(0),
             }
         },
@@ -197,15 +185,8 @@ pub fn export_import_report_with_job(
 
 fn open_journal(
     directory: &Path,
-    project_id: Uuid,
     report: &ImportReport,
 ) -> Result<Option<BufReader<File>>, AppError> {
-    if report
-        .diagnostics_project_id
-        .is_some_and(|id| id != project_id)
-    {
-        return Err(invalid_journal());
-    }
     let path = directory.join(ISSUES_FILE);
     let metadata = match std::fs::symlink_metadata(&path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound && report.issue_count == 0 => {
@@ -226,7 +207,7 @@ fn open_journal(
 fn read_saved_issue(
     reader: &mut impl BufRead,
     line: &mut Vec<u8>,
-    report: &ImportReport,
+    project_id: Uuid,
     job: &JobContext,
 ) -> Result<Option<JournalEntry>, AppError> {
     job.check_cancelled()?;
@@ -243,8 +224,7 @@ fn read_saved_issue(
     }
     let entry: JournalEntry = serde_json::from_slice(line).map_err(|_| invalid_journal())?;
     // Check every entry, including pages read by seeking directly to a cursor.
-    if entry.project_id != report.diagnostics_project_id || entry.issue.reason.chars().count() > 320
-    {
+    if entry.project_id != project_id || entry.issue.reason.chars().count() > 320 {
         return Err(invalid_journal());
     }
     Ok(Some(entry))
@@ -253,12 +233,13 @@ fn read_saved_issue(
 fn write_journal(
     mut reader: impl BufRead,
     writer: &mut impl Write,
+    project_id: Uuid,
     report: &ImportReport,
     job: &JobContext,
 ) -> Result<usize, AppError> {
     let mut line = Vec::new();
     let mut count = 0;
-    while let Some(entry) = read_saved_issue(&mut reader, &mut line, report, job)? {
+    while let Some(entry) = read_saved_issue(&mut reader, &mut line, project_id, job)? {
         if count >= report.issue_count
             || report
                 .issues

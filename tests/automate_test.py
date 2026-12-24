@@ -1,4 +1,4 @@
-"""Exercise the bundled protocol-v1 Python client with deterministic fake CLIs."""
+"""Exercise the bundled Python client with deterministic fake CLIs."""
 import importlib.util
 import json
 import os
@@ -72,6 +72,13 @@ class ExitCleanupTests(unittest.TestCase):
         self.assertTrue(process.stdout.closed)
 
 
+class ReleaseTests(unittest.TestCase):
+    def test_client_accepts_the_current_build_and_other_patches(self):
+        version = json.loads((ROOT / "package.json").read_text())["version"]
+        self.assertIsNotNone(automate.RELEASE.fullmatch(version))
+        self.assertIsNotNone(automate.RELEASE.fullmatch(version.rsplit(".", 1)[0] + ".123"))
+
+
 @unittest.skipIf(os.name == "nt", "Fake CLI executables use a POSIX shebang")
 class ProtocolTests(unittest.TestCase):
     def fake_cli(self, directory, body):
@@ -83,8 +90,8 @@ class ProtocolTests(unittest.TestCase):
     def test_idless_request_too_large_error_is_surfaced_without_protocol_noise(self):
         body = """import json, sys
 for line in sys.stdin:
-    json.loads(line)
-    print(json.dumps({"version": 1, "id": None, "ok": False,
+    request = json.loads(line)
+    print(json.dumps({"version": request["version"], "id": None, "ok": False,
                       "error": {"code": "request_too_large", "message": "Request exceeds the 8 MiB limit."}}), flush=True)
 """
         with tempfile.TemporaryDirectory() as directory:
@@ -97,14 +104,15 @@ for line in sys.stdin:
 
     def test_rejects_malformed_version_and_id_types(self):
         for response in [
+            {"version": "0.7.0", "id": 1, "ok": True, "result": {}},
             {"version": True, "id": 1, "ok": True, "result": {}},
             {"version": 1.0, "id": 1, "ok": True, "result": {}},
-            {"version": 1, "id": True, "ok": True, "result": {}},
-            {"version": 1, "id": 1.0, "ok": True, "result": {}},
-            {"version": 1, "id": "1", "ok": True, "result": {}},
-            {"version": 1, "id": True, "ok": False,
+            {"version": automate.CLIENT_VERSION, "id": True, "ok": True, "result": {}},
+            {"version": automate.CLIENT_VERSION, "id": 1.0, "ok": True, "result": {}},
+            {"version": automate.CLIENT_VERSION, "id": "1", "ok": True, "result": {}},
+            {"version": automate.CLIENT_VERSION, "id": True, "ok": False,
              "error": {"code": "invalid_request", "message": "bad"}},
-            {"version": 1, "id": 1.0, "ok": False,
+            {"version": automate.CLIENT_VERSION, "id": 1.0, "ok": False,
              "error": {"code": "invalid_request", "message": "bad"}},
         ]:
             with self.subTest(response=response), tempfile.TemporaryDirectory() as directory:
@@ -123,10 +131,10 @@ for line in sys.stdin:
 for line in sys.stdin:
     request = json.loads(line)
     if request["method"] == "list":
-        response = {"version": 1, "id": request["id"], "ok": True, "result": [],
+        response = {"version": request["version"], "id": request["id"], "ok": True, "result": [],
                     "warnings": [{"project_id": "abc", "message": "Cannot read saved case"}]}
     else:
-        response = {"version": 1, "id": request["id"], "ok": True, "result": {"protocolVersion": 1}}
+        response = {"version": request["version"], "id": request["id"], "ok": True, "result": {"engineVersion": request["version"]}}
     print(json.dumps(response), flush=True)
 """
         with tempfile.TemporaryDirectory() as directory:
@@ -137,7 +145,7 @@ for line in sys.stdin:
                     "warnings": [{"project_id": "abc", "message": "Cannot read saved case"}],
                 })
                 self.assertEqual(engine.call("hello"), {
-                    "result": {"protocolVersion": 1},
+                    "result": {"engineVersion": automate.CLIENT_VERSION},
                     "warnings": [],
                 })
 

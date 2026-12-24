@@ -17,8 +17,7 @@ mod reader;
 pub(crate) use annotations::{check_annotation_headers, flag_entry};
 pub(crate) use open::ColumnOptions;
 pub(crate) use reader::{
-    complete_prefix, strict_min_fields, unreadable_tail, validate_recovery_record, validate_width,
-    PhysicalPositions, QuoteCheckedReader,
+    complete_prefix, strict_min_fields, validate_width, PhysicalPositions, QuoteCheckedReader,
 };
 
 /// Maximum number of records in one import batch. The byte limit can stop a

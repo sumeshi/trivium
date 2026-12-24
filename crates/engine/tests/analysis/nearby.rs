@@ -117,7 +117,7 @@ fn nearby_csv_keeps_unnamed_headers_null_fields_and_existing_ioc_bindings() {
         let report = project.import_report.as_ref().unwrap();
         assert_eq!(report.repaired_records, 0);
         assert_eq!(report.skipped_records, 0);
-        assert_eq!(report.recover, Some(false));
+        assert!(!report.recover);
 
         let rows = common::rows(&store, project.id);
         let old_trace = &project.columns[depth].id;

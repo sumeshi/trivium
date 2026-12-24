@@ -122,6 +122,8 @@
         {/if}
         {#if !choosing && selection && excluded.size === sources.length}
           <p class="preview-warning" role="status">No columns selected.</p>
+        {:else if !$state.result.rows.length && !$state.result.columns.length}
+          <p class="preview-warning" role="status">No readable rows in sample.</p>
         {:else}
           <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
           <div class="preview-table" class:choosing tabindex="0" role="region" aria-label="Preview rows">

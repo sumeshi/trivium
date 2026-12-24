@@ -265,7 +265,7 @@ def verify_column_pinning(web, data, root: Path, evidence: Path, report: dict) -
     web.results(data["total"])
     _horizontal_to(web, 0)
     view = web.command("load_view_state", {"projectId": data["id"]}, request=True)
-    original = {"version": 1} if view["status"] == "missing" else view["state"]
+    original = {} if view["status"] == "missing" else view["state"]
     assert original is not None, view
     columns = data["columns"]
     first, hidden, third, boundary = [columns[name] for name in ("source_id", "score", "cohort", "timestamp")]

@@ -57,7 +57,7 @@ impl<'a> Fields<'a> {
         let complete = columns.len() + 1 == source.columns.len();
         let wide = source.columns.len() > 64 && (complete || sparse);
         if !columns.is_empty() {
-            if source.is_json() && (wide || json_kind::column(source) == Some(INTERNAL_ORIGINAL)) {
+            if source.is_json() && wide {
                 projection.push(INTERNAL_ORIGINAL.to_owned());
                 paths.extend(
                     columns

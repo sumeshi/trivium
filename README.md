@@ -123,7 +123,7 @@ See the [CLI reference](CLI.md) and [Python example](examples/automate.py).
 ## Version compatibility
 
 Trivium is under active development. Breaking changes may occur between major or minor releases.  
-Use desktop and CLI builds with matching major and minor versions. Patch releases are generally compatible.
+Projects, presets, and CLI clients require matching major and minor versions. Patch releases are generally compatible.
 
 ## License
 

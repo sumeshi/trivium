@@ -68,7 +68,7 @@ const directMutations: Array<{ command: string; start: (backend: Backend) => Pro
 ];
 
 test("pattern catalog reads and invalid definitions do not poison close, but actual writes do", async () => {
-  const definition: FormatDefinition = { schemaVersion: 1, id: "marker", name: "Marker", pattern: "[" };
+  const definition: FormatDefinition = { id: "marker", name: "Marker", pattern: "[" };
   const invalid = "Invalid format regex: unclosed character class";
   const modeByFailure = { read: "Cannot read catalog.", validation: invalid, write: "Disk full." };
   for (const [mode, message] of Object.entries(modeByFailure)) {
@@ -78,7 +78,7 @@ test("pattern catalog reads and invalid definitions do not poison close, but act
       order.push(command);
       if (command === "list_formats") {
         if (mode === "read") throw message;
-        return [];
+        return { entries: [], warnings: [] };
       }
       assert.equal(command, "save_format");
       await gate.promise;
@@ -125,7 +125,7 @@ test("format validation rejections keep close available while actual save failur
 });
 
 test("preset and view validation rejections do not block close", async () => {
-  const state: ViewState = { version: 1, search: "", searchColumns: [], condition: null,
+  const state: ViewState = { search: "", searchColumns: [], condition: null,
     flagFilter: "all", bookmarkedOnly: false, sortKey: null, sortDirection: "asc",
     hiddenColumns: [], columnWidths: {}, logicalRow: 0 };
   await withBackend(async command => {
@@ -509,7 +509,7 @@ for (const [reason, visible] of [
 test("an accepted view queue dispatches its deferred native save after admission is sealed", async () => {
   const gate = deferred();
   let calls = 0;
-  const state: ViewState = { version: 1, search: "final state", searchColumns: [],
+  const state: ViewState = { search: "final state", searchColumns: [],
     hiddenColumns: [], condition: null, flagFilter: "all", bookmarkedOnly: false,
     sortKey: null, sortDirection: "asc", columnWidths: {}, logicalRow: 0 };
   await withBackend(async command => { assert.equal(command, "save_view_state"); calls += 1; }, async backend => {
@@ -534,11 +534,11 @@ test("sealing save admission leaves lifecycle reads available", async () => {
   await withBackend(async command => {
     if (command === "list_projects") return { projects: [], warnings: [] };
     assert.equal(command, "list_formats");
-    return [];
+    return { entries: [], warnings: [] };
   }, async backend => {
     sealSaveAdmission();
     assert.deepEqual(await backend.listProjects(), { projects: [], warnings: [] });
-    assert.deepEqual(await backend.listFormats(), []);
+    assert.deepEqual(await backend.listFormats(), { entries: [], warnings: [] });
     await flushAllSaves();
   });
 });
@@ -548,7 +548,7 @@ test("native deletion waits for queued teardown views and annotations in that ca
   const projectId = "delete-after-teardown";
   const order: string[] = [];
   let exists = true, viewCalls = 0;
-  const state: ViewState = { version: 1, search: "initial", searchColumns: [],
+  const state: ViewState = { search: "initial", searchColumns: [],
     hiddenColumns: [], condition: null, flagFilter: "all", bookmarkedOnly: false,
     sortKey: null, sortDirection: "asc", columnWidths: {}, logicalRow: 0 };
   await withBackend(async (command, args) => {

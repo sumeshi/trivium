@@ -87,7 +87,7 @@
     busy = true; error = '';
     try {
       const definition = editing === 'json' ? parseFormatDefinition(JSON.parse(json)) : {
-        schemaVersion: 1, id: `user-${crypto.randomUUID()}`, name: name.trim(), pattern,
+        id: `user-${crypto.randomUUID()}`, name: name.trim(), pattern,
         ...(valueGroup.trim() ? { valueGroup: valueGroup.trim() } : {}),
       };
       const saved = await saveCustomFormat(service, definition, original, async name =>

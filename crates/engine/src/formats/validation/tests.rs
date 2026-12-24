@@ -50,7 +50,7 @@ fn frozen_validation_kinds_keep_their_previous_meaning_after_catalog_merges() {
         (V::DefangedIpv4, V::Ipv4Like, "192.0.2.1"),
     ] {
         let mut definition: FormatDefinition = serde_json::from_value(json!({
-            "schemaVersion": 1, "id": "frozen", "name": "Saved pattern",
+            "id": "frozen", "name": "Saved pattern",
             "pattern": "(?P<value>[^\\s]+)", "valueGroup": "value", "validation": strict
         }))
         .unwrap();
@@ -175,7 +175,7 @@ fn defanged_validation_does_not_accept_regular_values_or_normalize_the_capture()
 #[test]
 fn validation_is_part_of_frozen_matching_and_preserves_adjacent_raw_utf8_spans() {
     let definition: FormatDefinition = serde_json::from_value(json!({
-        "schemaVersion":1,"id":"candidate","name":"IPv6 candidate", "validation":"ipv6",
+        "id":"candidate","name":"IPv6 candidate", "validation":"ipv6",
         "pattern":"(?:\\A|[ ,])(?P<value>[0-9A-Fa-f:]+)(?:[ ,]|\\z)", "valueGroup":"value"
     }))
     .unwrap();
@@ -194,7 +194,10 @@ fn validation_is_part_of_frozen_matching_and_preserves_adjacent_raw_utf8_spans()
     }
     assert!(compiled.has_match(text, Some("2001:db8::2")));
     assert!(!compiled.has_match("2001:db8:::1", None));
-    assert!(serde_json::from_value::<FormatDefinition>(json!({"schemaVersion":1,"id":"test", "name":"Test", "pattern":".+", "validation":"run-a-command"})).is_err());
+    assert!(serde_json::from_value::<FormatDefinition>(
+        json!({"id":"test", "name":"Test", "pattern":".+", "validation":"run-a-command"})
+    )
+    .is_err());
 }
 
 fn jwt(header: serde_json::Value, payload: serde_json::Value) -> String {

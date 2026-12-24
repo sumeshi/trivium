@@ -17,7 +17,7 @@ test("literal empty groups preserve their boolean identities in presets and save
     { kind: "or" as const, children: [rule, trueRule] }]) {
     state.conditionTree.set(presetCondition(condition)!);
     assert.deepEqual(get(state.conditionPayload), condition);
-    const saved = restoreView({ version: 1, condition: { ...get(state.conditionTree) }, search: "", searchColumns: [],
+    const saved = restoreView({ condition: { ...get(state.conditionTree) }, search: "", searchColumns: [],
       flagFilter: "all", bookmarkedOnly: false, hiddenColumns: [], sortKey: null, sortDirection: "asc", columnWidths: {}, logicalRow: 0,
     }, ["c1"]);
     assert.ok(saved);

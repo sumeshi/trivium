@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::{
     models::ColumnMeta,
@@ -43,28 +43,6 @@ pub(crate) fn reserved(name: &str) -> bool {
 
 fn raw_position(c: &ColumnMeta) -> bool {
     c.origin.is_none() && c.source_position.is_some() && c.label == c.source
-}
-
-/// Older schemas may store the original headings or custom aliases.
-pub(crate) fn resolve_saved(columns: &mut [ColumnMeta]) {
-    let mut labels = HashSet::new();
-    let unresolved = columns.iter().any(|c| {
-        blank(&c.label)
-            || reserved(&c.label)
-            || raw_position(c)
-            || (c.source_position.is_none() && blank(&c.source))
-            || !labels.insert(fold_case(&c.label))
-    });
-    if unresolved
-        || columns
-            .iter()
-            .any(|c| c.source != c.label && labels.contains(&fold_case(&c.source)))
-    {
-        let json = columns
-            .iter()
-            .any(|c| c.source.strip_prefix('/') == Some(c.label.as_str()));
-        resolve_names(columns, json);
-    }
 }
 
 /// Resolve exact identity before projection. Search names must also be unique

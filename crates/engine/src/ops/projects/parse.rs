@@ -18,7 +18,7 @@ use crate::{
 };
 
 pub(super) struct ImportedSource {
-    pub storage_version: u32,
+    pub has_json_types: bool,
     pub columns: Vec<ColumnMeta>,
     pub total_records: usize,
     pub flagged_records: usize,
@@ -69,12 +69,12 @@ pub(super) fn import_batches(
             .map_err(AppError::from)?;
     let mut kinds = KindAccumulator::default();
     let summary = importer.write_batches(job, |batch, columns| {
-        kinds.observe(batch, columns, None, job)?;
+        kinds.observe(batch, columns, job)?;
         writer.write_batch(batch).map_err(AppError::from)
     })?;
-    let storage_version = writer.finish().map_err(AppError::from)?;
+    writer.finish().map_err(AppError::from)?;
     Ok(ImportedSource {
-        storage_version,
+        has_json_types: true,
         column_kinds: kinds.finish(&summary.columns),
         columns: summary.columns,
         total_records: summary.rows,
@@ -125,11 +125,12 @@ fn import_csv(
                 .origin();
         }
     }
+    let has_json_types = json_types.is_some();
     let mut writer = BatchDataWriter::create(
         parquet_path,
         importer.columns(),
         config.project_id,
-        json_types.is_some(),
+        has_json_types,
     )
     .map_err(AppError::from)?;
     let mut kinds = KindAccumulator::default();
@@ -150,7 +151,7 @@ fn import_csv(
                 .map_err(anyhow::Error::from)?;
             offset = end;
         }
-        kinds.observe(&batch, importer.columns(), None, job)?;
+        kinds.observe(&batch, importer.columns(), job)?;
         writer.write_batch(&batch).map_err(AppError::from)?;
         flagged_records += crate::storage::stage_annotations(
             parquet_path.parent().expect("staged parquet directory"),
@@ -161,10 +162,10 @@ fn import_csv(
     if json_types.is_some_and(|types| types.len() != offset) {
         return Err(AppError::Message("Unexpected generated row count.".into()));
     }
-    let storage_version = writer.finish().map_err(AppError::from)?;
+    writer.finish().map_err(AppError::from)?;
     let summary = importer.into_summary();
     Ok(ImportedSource {
-        storage_version,
+        has_json_types,
         column_kinds: kinds.finish(&summary.columns),
         columns: summary.columns,
         total_records: summary.rows,

@@ -15,7 +15,7 @@ function deferred<T = void>() {
   return { promise, resolve };
 }
 function summary(id: string): ProjectSummary {
-  return { meta: { description: null, source_sha256: null, source_format: null, source_size: null, source_path: null, storage_version: 2, columns: [], id, name: id, source_file_name: id, created_at: "2026-11-15",
+  return { meta: { description: null, source_sha256: null, source_format: null, source_size: null, source_path: null, created_with_version: "0.8.0", has_json_types: false, columns: [], id, name: id, source_file_name: id, created_at: "2026-11-15",
     total_records: 2, flagged_records: 0 } };
 }
 function detail(project: ProjectSummary): LoadProjectResponse {

@@ -32,18 +32,11 @@ export async function initWallpaper() {
   // Load preferences and the image before any later image replacement, which
   // inherits the current settings when it commits.
   const operation = pendingImage.then(async () => {
-    let saved: WallpaperSettings | null = null;
-    try {
-      await pendingWrite;
-      saved = parseWallpaperSettings(await readPreference("appearance.json"));
-    } catch {}
+    await pendingWrite;
+    const raw = await readPreference("appearance.json", KEY);
     if (atStart === settingsRevision) {
-      let cached: WallpaperSettings | null = null;
-      if (saved) cacheSettings(saved);
-      else {
-        try { cached = parseWallpaperSettings(localStorage.getItem(KEY)); } catch {}
-      }
-      const settings = saved ?? cached ?? { ...DEFAULT_WALLPAPER };
+      const settings = parseWallpaperSettings(raw) ?? { ...DEFAULT_WALLPAPER };
+      cacheSettings(settings);
       wallpaper.update(current => ({ ...current, settings }));
     }
 

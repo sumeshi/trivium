@@ -29,7 +29,6 @@ const columns = ["c000001", "c000002", "c000003"];
 
 function stored(overrides: Partial<ViewState> = {}): ViewState {
   return {
-    version: 1,
     condition,
     search: "powershell",
     searchColumns: ["c000002"],
@@ -48,7 +47,7 @@ test("current view DTO restores search, search columns, flag filter, widths and 
   const state = stored();
   const restored = restoreView(state, columns);
 
-  assert.deepEqual({ version: 1, ...restored }, state);
+  assert.deepEqual(restored, state);
 });
 
 test("a view saved without rules keeps the rest of the investigation settings", () => {
@@ -56,7 +55,7 @@ test("a view saved without rules keeps the rest of the investigation settings", 
   const restored = restoreView(wire, columns);
 
   assert.ok(restored);
-  assert.deepEqual({ version: 1, ...restored, condition: null }, wire);
+  assert.deepEqual({ ...restored, condition: null }, wire);
   assert.deepEqual(restored.condition.children, []);
   const state = createConditionState();
   state.restoreViewConditions(restored.condition);
@@ -79,11 +78,7 @@ test("invalid stored group settings cannot claim unrelated rules or widen the sa
   const validShape = restoreView(wire, columns)!;
   assert.equal(validShape.groupPanel?.timeColumn, columns[1]);
   const missingTime = { ...wire, groupPanel: { ...wire.groupPanel!, timeColumn: "missing" } };
-  const warnings: string[] = [];
-  const stale = restoreView(missingTime, columns, warnings)!;
-  assert.equal(stale.groupPanel, undefined);
-  assert.deepEqual(stale.condition, validShape.condition);
-  assert.deepEqual(warnings, ["grouping"]);
+  assert.equal(restoreView(missingTime, columns), null);
   const restored = createConditionState();
   restored.restoreViewConditions(validShape.condition);
   restored.restoreGroupFilter(validShape.groupPanel?.filter);
@@ -94,7 +89,7 @@ test("invalid stored group settings cannot claim unrelated rules or widen the sa
 
 test('note width restores separately from source column widths', () => {
   const wire = stored({ noteColumnWidth: 154 });
-  assert.deepEqual({ version: 1, ...restoreView(wire, columns) }, wire);
+  assert.deepEqual(restoreView(wire, columns), wire);
   assert.deepEqual(wire.columnWidths, { c000001: 176.5, c000002: 320 });
   for (const invalid of [null, -10, 0, '154', Infinity]) {
     assert.equal(restoreView({ ...wire, noteColumnWidth: invalid as never }, columns), null);
@@ -124,53 +119,21 @@ test("malformed saved literal arrays are rejected without silently changing the 
 
 test('display order and ISO settings restore without changing query scope', () => {
   const state = stored({ columnOrder: ['c000003', 'c000001', 'c000002'], columnFormats: { c000002: 'iso', c000003: '+09:30' } });
-  assert.deepEqual({ version: 1, ...restoreView(state, columns) }, state);
+  assert.deepEqual(restoreView(state, columns), state);
   assert.deepEqual(state.searchColumns, ['c000002']);
   assert.equal(state.sortKey, 'c000001');
   const stale = { ...state, columnOrder: ['gone', 'c000002', 'c000002'], columnFormats: { gone: 'iso', c000002: 'iso' } };
-  const warnings: string[] = [];
-  const mapped = restoreView(stale, columns, warnings);
-  assert.deepEqual(mapped?.columnOrder, ['c000002']);
-  assert.deepEqual(mapped?.columnFormats, { c000002: 'iso' });
-  assert.deepEqual(warnings, ['column order gone', 'column formats']);
+  assert.equal(restoreView(stale, columns), null);
   assert.equal(restoreView({ ...state, columnFormats: { c000001: 'future' } }, columns), null);
   assert.equal(restoreView({ ...state, columnFormats: { c000002: '+17:30' } }, columns), null);
 });
 
 test("only the current complete persisted schema is accepted", () => {
   const state = stored();
-  for (const version of [undefined, null, -1, 0, 2, '1']) {
-    assert.equal(restoreView({ ...state, version } as ViewState, columns), null);
-  }
-  for (const patch of [{ offset: 21 }, { logicalRow: undefined }, { logicalRow: -1 },
+  for (const patch of [{ logicalRow: undefined }, { logicalRow: -1 },
     { search: 1 }, { searchColumns: 'c000001' }, { bookmarkedOnly: 'true' }]) {
     assert.equal(restoreView({ ...state, ...patch } as ViewState, columns), null);
   }
-});
-
-test("unknown column references are excluded and reported without changing valid current fields", () => {
-  const warnings: string[] = [];
-  const restored = restoreView(
-    {
-      ...stored(),
-      searchColumns: ["c000002", "removed-column"],
-      hiddenColumns: ["c000003", "removed-column"],
-      sortKey: "removed-column",
-      columnWidths: {
-        c000001: 200,
-        "removed-column": 300,
-      },
-    },
-    columns, warnings
-  );
-
-  assert.deepEqual(warnings, ["search columns removed-column", "sort column removed-column",
-    "hidden columns removed-column", "column widths"]);
-  assert.ok(restored);
-  assert.deepEqual(restored.searchColumns, ["c000002"]);
-  assert.deepEqual(restored.hiddenColumns, ["c000003"]);
-  assert.equal(restored.sortKey, null);
-  assert.deepEqual(restored.columnWidths, { c000001: 200 });
 });
 
 test("an unreadable condition tree is reported instead of silently emptied", () => {

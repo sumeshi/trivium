@@ -450,8 +450,7 @@ fn derived_tabs_reject_swapped_rows_even_when_the_count_matches() {
     assert_eq!(rows.rows[0].row_index, 1);
     let mut extraction = query;
     extraction["columns"] = json!([column]);
-    extraction["format"] =
-        json!({"schemaVersion":1,"id":"word","name":"Word","pattern":"alpha|beta|gamma"});
+    extraction["format"] = json!({"id":"word","name":"Word","pattern":"alpha|beta|gamma"});
     extraction["expectedResultToken"] = json!(rows.result_token.unwrap());
     let extract = || {
         extract_values(

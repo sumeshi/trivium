@@ -28,6 +28,12 @@ pub struct FormatCatalogEntry {
     pub builtin: bool,
 }
 
+#[derive(Debug, Serialize, ts_rs::TS)]
+pub struct FormatCatalog {
+    pub entries: Vec<FormatCatalogEntry>,
+    pub warnings: Vec<String>,
+}
+
 #[derive(Debug, Deserialize, ts_rs::TS)]
 pub struct SaveFormatPayload {
     pub definition: FormatDefinition,
@@ -166,16 +172,13 @@ fn custom_definition(path: &Path) -> Result<FormatDefinition, AppError> {
     if path.file_stem().and_then(|name| name.to_str()) != Some(definition.id.as_str()) {
         return Err(rejected("Custom format ID must match its file name."));
     }
-    if definition.schema_version != 1 {
-        return Err(rejected("Unsupported format schemaVersion; expected 1."));
-    }
     // Keep stored definitions editable. Using or saving an expression validates
     // it against the current matcher.
     Ok(definition)
 }
 
 /// The root is the app's managed formats directory, not a user-supplied path.
-pub fn list_formats(root: &Path) -> Result<Vec<FormatCatalogEntry>, AppError> {
+pub fn list_formats(root: &Path) -> Result<FormatCatalog, AppError> {
     let mut entries: Vec<_> = builtins()?
         .iter()
         .cloned()
@@ -188,20 +191,26 @@ pub fn list_formats(root: &Path) -> Result<Vec<FormatCatalogEntry>, AppError> {
         .iter()
         .map(|entry| entry.definition.id.clone())
         .collect();
+    let mut warnings = Vec::new();
     for path in custom_paths(root)? {
-        let definition = custom_definition(&path)?;
-        if !ids.insert(definition.id.clone()) {
-            return Err(rejected(format!(
+        match custom_definition(&path) {
+            Ok(definition) if ids.insert(definition.id.clone()) => {
+                entries.push(FormatCatalogEntry {
+                    definition,
+                    builtin: false,
+                });
+            }
+            Ok(definition) => warnings.push(format!(
                 "Custom format cannot replace a built-in format: {}",
                 definition.id
-            )));
+            )),
+            Err(error) => warnings.push(format!(
+                "{}: {error}",
+                path.file_name().unwrap().to_string_lossy()
+            )),
         }
-        entries.push(FormatCatalogEntry {
-            definition,
-            builtin: false,
-        });
     }
-    Ok(entries)
+    Ok(FormatCatalog { entries, warnings })
 }
 
 fn stored_definition(path: &Path) -> Result<Option<FormatDefinition>, AppError> {

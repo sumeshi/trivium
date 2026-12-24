@@ -22,7 +22,7 @@ const diffRequest: Wire.DiffProjectsPayload = { projectIdA: "a", projectIdB: "b"
 const saveView: Wire.SaveViewStatePayload = {
   projectId: "case", state: null as unknown as Wire.ViewState, expectedRevision: null,
 };
-const statuses: Wire.ViewStateStatus[] = ["ok", "missing", "unreadable", "newer"];
+const statuses: Wire.ViewStateStatus[] = ["ok", "missing", "unreadable"];
 const applyRequest: Wire.BulkApplyRequest = {
   projectId: "case", target: "all", flag: "safe", previewToken: "token", expectedResultToken: null,
 };
@@ -86,7 +86,7 @@ test("generated analysis limits, defaults, and CLI payloads stay available", () 
   assert.equal(surroundRequest.count, 5);
   assert.equal(diffRequest.allowOverwrite, false);
   assert.equal(saveView.expectedRevision, null);
-  assert.deepEqual(statuses, ["ok", "missing", "unreadable", "newer"]);
+  assert.deepEqual(statuses, ["ok", "missing", "unreadable"]);
   assert.equal(applyRequest.previewToken, "token");
   assert.deepEqual(selection.exclude, [1]);
   assert.equal(Wire.CELL_KINDS.length, 8);

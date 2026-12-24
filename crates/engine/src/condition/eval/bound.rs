@@ -225,7 +225,7 @@ mod tests {
                 let node: Node = serde_json::from_value(json!({
                     "kind": kind, "children": [{
                         "columns": ["value"], "negated": negated,
-                        "format": { "schemaVersion": 1, "id": "rejected", "name": "Rejected candidates",
+                        "format": { "id": "rejected", "name": "Rejected candidates",
                             "pattern": "(?P<value>x)", "valueGroup": "value", "validation": "ipv4-like" }
                     }]
                 })).unwrap();

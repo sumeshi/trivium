@@ -47,8 +47,8 @@ impl SkippedRecordPreview {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct JournalEntry {
-    #[serde(rename = "projectId", default)]
-    pub project_id: Option<Uuid>,
+    #[serde(rename = "projectId")]
+    pub project_id: Uuid,
     #[serde(flatten)]
     pub issue: ImportIssue,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -213,7 +213,7 @@ fn record_issue(
     report.issue(entry.source_record, entry.action.clone(), &entry.reason);
     if let Some(sink) = sink {
         sink.record(&JournalEntry {
-            project_id: Some(sink.project_id),
+            project_id: sink.project_id,
             issue: entry,
             preview: preview.filter(|_| sink.previews),
         });

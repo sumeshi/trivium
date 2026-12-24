@@ -16,7 +16,6 @@ mod json;
 
 pub const MAX_PREVIEW_BYTES: usize = 256 * 1024;
 const MAX_ROWS: usize = 20;
-const MAX_SAMPLE_RECORDS: usize = 200;
 const MAX_COLUMNS: usize = 20;
 const MAX_CELL_CHARS: usize = 200;
 const MAX_DISPLAY_CHARS: usize = 20_000;
@@ -92,6 +91,11 @@ impl ImportPreview {
             self.warnings
                 .push(text.as_ref().chars().take(240).collect());
         }
+    }
+
+    fn stop(&mut self, reason: impl std::fmt::Display) {
+        self.truncated = true;
+        self.warning(format!("Preview stopped. {reason}"));
     }
 
     fn clip(&mut self, text: &str, limit: usize) -> String {
@@ -206,41 +210,20 @@ pub fn preview_import_from_path_with_job(
         warnings: Vec::new(),
     };
     let format = crate::import::source_format(path);
-    let decode_text = |result: &mut ImportPreview| {
-        let (text, decoded_complete) =
-            decode::prefix(&bytes, encoding, complete, skip, result, job)?;
-        result.truncated |= !decoded_complete;
-        Ok::<_, AppError>((text, complete && decoded_complete))
-    };
+    let (text, complete) = decode::prefix(&bytes, encoding, complete, skip, &mut result, job)?;
+    result.truncated |= !complete;
     match format {
-        "jsonl" | "ndjson" => json::lines(&bytes, encoding, complete, &options, &mut result, job)?,
-        "json" => {
-            let (text, text_complete) = decode_text(&mut result)?;
-            json::preview(&text, &options, text_complete, &mut result, job)?;
-        }
-        _ => {
-            // Keep UTF-8 bytes intact so the CSV parser can recover at real
-            // record boundaries, including quoted multiline fields.
-            let decoded = if encoding != crate::import::options::TextEncoding::Utf8 {
-                Some(decode_text(&mut result)?)
-            } else {
-                None
-            };
-            let (sample, sample_complete) = decoded
-                .as_ref()
-                .map_or((bytes.as_slice(), complete), |(text, text_complete)| {
-                    (text.as_bytes(), *text_complete)
-                });
-            csv::preview(
-                sample,
-                sample_complete,
-                payload.delimiter.as_deref(),
-                &options,
-                payload.restore_annotations.unwrap_or(false),
-                &mut result,
-                job,
-            )?;
-        }
+        "jsonl" | "ndjson" => json::lines(&text, complete, &options, &mut result, job)?,
+        "json" => json::preview(&text, &options, complete, &mut result, job)?,
+        _ => csv::preview(
+            text.as_bytes(),
+            complete,
+            payload.delimiter.as_deref(),
+            &options,
+            payload.restore_annotations.unwrap_or(false),
+            &mut result,
+            job,
+        )?,
     }
     if !columns_only {
         result.column_labels =

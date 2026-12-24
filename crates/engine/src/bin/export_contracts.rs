@@ -29,6 +29,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         formats::FormatValidation,
         formats::FormatDefinition,
         formats::FormatCatalogEntry,
+        formats::FormatCatalog,
         condition::FormatCondition,
         condition::TagCondition,
         condition::Group,

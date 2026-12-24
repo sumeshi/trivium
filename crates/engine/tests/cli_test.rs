@@ -8,6 +8,7 @@ use std::{
 };
 
 use serde_json::{json, Value};
+use trivium_engine::version::CURRENT;
 use uuid::Uuid;
 
 mod analysis_pages;
@@ -63,12 +64,13 @@ impl Session {
 
     fn request(&mut self, method: &str, params: Value) -> Value {
         self.id += 1;
-        let mut request =
-            serde_json::to_vec(&json!({"version":1,"id":self.id,"method":method,"params":params}))
-                .unwrap();
+        let mut request = serde_json::to_vec(
+            &json!({"version":CURRENT,"id":self.id,"method":method,"params":params}),
+        )
+        .unwrap();
         request.push(b'\n');
         let response = self.raw(&request);
-        assert_eq!(response["version"], 1);
+        assert_eq!(response["version"], CURRENT);
         assert_eq!(response["id"], self.id);
         response
     }
@@ -159,7 +161,13 @@ fn diff_csv_reserves_columns_for_its_result_metadata() {
     let published = fs::read(&path).unwrap();
 
     params["keyColumns"] = json!(&keys[..max_keys + 1]);
-    let rejected = cli.raw(format!("{}\n", json!({"method":"diff","params":params})).as_bytes());
+    let rejected = cli.raw(
+        format!(
+            "{}\n",
+            json!({"version":CURRENT,"method":"diff","params":params})
+        )
+        .as_bytes(),
+    );
     assert_eq!(rejected["error"]["code"], "invalid_input");
     assert!(rejected["error"]["message"]
         .as_str()
@@ -194,7 +202,7 @@ fn oversized_diff_csv_record_preserves_existing_destination() {
     let a = cli.call("import", json!({"path":source_a}));
     assert_eq!(a["meta"]["total_records"], 1);
     let b = cli.call("import", json!({"path":source_b}));
-    let request = json!({"method":"diff","params":{
+    let request = json!({"version":CURRENT,"method":"diff","params":{
         "projectIdA": a["meta"]["id"],
         "projectIdB": b["meta"]["id"],
         "keyColumns": [a["meta"]["columns"][0]["id"]],
@@ -224,7 +232,7 @@ fn import_query_annotations_bulk_export_view_and_reopen_use_the_real_engine() {
     let workspace = root.path().join("workspace");
     let mut cli = Session::start(&workspace);
     let hello = cli.call("hello", json!({}));
-    assert_eq!(hello["protocolVersion"], 1);
+    assert_eq!(hello["engineVersion"], CURRENT);
     assert!(hello["methods"]
         .as_array()
         .unwrap()
@@ -357,7 +365,7 @@ fn import_query_annotations_bulk_export_view_and_reopen_use_the_real_engine() {
     assert_eq!(retagged["flaggedRecords"], 1);
     cli.call(
         "save_view",
-        json!({"projectId":id,"state":{"version":1,"search":"alpha","logicalRow":2,"hiddenColumns":[number]}}),
+        json!({"projectId":id,"state":{"search":"alpha","logicalRow":2,"hiddenColumns":[number]}}),
     );
     let saved_view = cli.call("load_view", json!({"projectId":id}));
     assert_eq!(saved_view["status"], "ok");
@@ -379,7 +387,8 @@ fn import_query_annotations_bulk_export_view_and_reopen_use_the_real_engine() {
     let no_columns = cli.call("query", json!({"projectId":id,"pageColumns":[],"limit":1}));
     assert_eq!(no_columns["rows"][0]["cells"], json!({}));
     assert_eq!(no_columns["total_filtered_rows"], 5);
-    let typo = json!({"method":"query","params":{"projectId":id,"serach":"alpha"}});
+    let typo =
+        json!({"version":CURRENT,"method":"query","params":{"projectId":id,"serach":"alpha"}});
     let rejected = cli.raw(format!("{typo}\n").as_bytes());
     assert_eq!(rejected["error"]["code"], "invalid_params");
     assert!(rejected["error"]["message"]
@@ -445,7 +454,7 @@ fn internal_tag_scopes_are_rejected_at_the_json_boundary_without_stale_cached_me
                 ),
             ] {
                 let mut request = serde_json::to_vec(&json!({
-                    "id":"reserved-scope", "method":method, "params":params
+                    "version":CURRENT,"id":"reserved-scope", "method":method, "params":params
                 }))
                 .unwrap();
                 assert!(request.windows(6).any(|bytes| bytes == b"\\u0000"));
@@ -527,29 +536,29 @@ fn cli_rejects_malformed_nested_options_and_preserves_saved_views() {
     cli.call(
         "save_view",
         json!({"projectId":id,"state":{
-            "version":1,"search":"x","hiddenColumns":["c000001"]
+            "search":"x","hiddenColumns":["c000001"]
         }}),
     );
     let saved = cli.call("load_view", json!({"projectId":id}));
     for state in [
         json!([1]),
-        json!({"version":1,"serach":"x"}),
-        json!({"version":1,"condition":["and",[]]}),
-        json!({"version":1,"groupPanel":[]}),
+        json!({"serach":"x"}),
+        json!({"condition":["and",[]]}),
+        json!({"groupPanel":[]}),
     ] {
         let reply = cli.request("save_view", json!({"projectId":id,"state":state}));
         assert_eq!(reply["error"]["code"], "invalid_params", "{reply}");
     }
     for state in [
-        json!({"version":1,"searchColumns":["unknown"]}),
-        json!({"version":1,"hiddenColumns":["c000003"]}),
-        json!({"version":1,"columnOrder":["c000003"]}),
-        json!({"version":1,"columnWidths":{"c000003":120}}),
-        json!({"version":1,"columnFormats":{"c000003":"iso"}}),
-        json!({"version":1,"frozenThrough":"c000003"}),
-        json!({"version":1,"condition":{"type":"group","kind":"and","id":"root","collapsed":false,
+        json!({"searchColumns":["unknown"]}),
+        json!({"hiddenColumns":["c000003"]}),
+        json!({"columnOrder":["c000003"]}),
+        json!({"columnWidths":{"c000003":120}}),
+        json!({"columnFormats":{"c000003":"iso"}}),
+        json!({"frozenThrough":"c000003"}),
+        json!({"condition":{"type":"group","kind":"and","id":"root","collapsed":false,
             "children":[{"type":"condition","id":"bad","column":"c000003","op":"eq","value":"x","negated":false}]}}),
-        json!({"version":1,"condition":{"type":"group","kind":"and","id":"root","collapsed":false,
+        json!({"condition":{"type":"group","kind":"and","id":"root","collapsed":false,
             "children":[{"type":"condition","id":"bad","column":"c000001","op":"unknown","value":"x","negated":false}]}}),
     ] {
         let reply = cli.request("save_view", json!({"projectId":id,"state":state}));
@@ -571,7 +580,7 @@ fn cli_rejects_malformed_nested_options_and_preserves_saved_views() {
             "filter":{"ids":["x"],"selection":{"columns":["c000001"],"path":[invalid]}}});
         let reply = cli.request(
             "save_view",
-            json!({"projectId":id,"state":{"version":1,"groupPanel":group}}),
+            json!({"projectId":id,"state":{"groupPanel":group}}),
         );
         assert_eq!(reply["ok"], false, "{invalid}: {reply}");
     }
@@ -590,14 +599,14 @@ fn cli_rejects_malformed_nested_options_and_preserves_saved_views() {
         group[field] = value;
         let reply = cli.request(
             "save_view",
-            json!({"projectId":id,"state":{"version":1,"groupPanel":group}}),
+            json!({"projectId":id,"state":{"groupPanel":group}}),
         );
         assert_eq!(reply["ok"], false, "{reply}");
     }
     let invalid = cli.request(
         "save_view",
         json!({"projectId":id,"state":{
-            "version":1,"flagFilter":""
+            "flagFilter":""
         }}),
     );
     assert_eq!(invalid["error"]["code"], "invalid_input", "{invalid}");
@@ -607,7 +616,7 @@ fn cli_rejects_malformed_nested_options_and_preserves_saved_views() {
         json!({"kind":"and","children":[["c000001","eq",["x"]]]}),
         json!({"columns":["c000001"],"format":[1,"x","X","x"]}),
         json!({"columns":["c000001"],"format":{
-            "schemaVersion":1,"id":"x","name":"X","pattern":"x","examples":[["x",["x"]]]
+            "id":"x","name":"X","pattern":"x","examples":[["x",["x"]]]
         }}),
     ] {
         for method in ["query", "bulk_preview"] {
@@ -673,19 +682,9 @@ fn protocol_errors_are_structured_and_do_not_desynchronize_following_requests() 
             json!(10),
         ),
         (
-            "{\"id\":\"missing\",\"method\":\"missing\"}\n",
-            "unknown_method",
-            json!("missing"),
-        ),
-        (
-            "{\"id\":\"removed_report\",\"method\":\"report\"}\n",
-            "unknown_method",
-            json!("removed_report"),
-        ),
-        (
-            "{\"id\":\"removed_hidden\",\"method\":\"set_hidden_columns\"}\n",
-            "unknown_method",
-            json!("removed_hidden"),
+            "{\"id\":1,\"method\":\"list\"}\n",
+            "unsupported_version",
+            json!(1),
         ),
         (
             "{\"id\":\"unknown_hello_param\",\"method\":\"hello\",\"params\":{\"search\":\"x\"}}\n",
@@ -696,11 +695,6 @@ fn protocol_errors_are_structured_and_do_not_desynchronize_following_requests() 
             "{\"id\":2,\"version\":2,\"method\":\"hello\"}\n",
             "unsupported_version",
             json!(2),
-        ),
-        (
-            "{\"id\":3,\"method\":\"query\",\"params\":{}}\n",
-            "invalid_params",
-            json!(3),
         ),
         (
             "{\"id\":4,\"method\":\"hello\",\"params\":[]}\n",
@@ -743,12 +737,21 @@ fn protocol_errors_are_structured_and_do_not_desynchronize_following_requests() 
         assert_eq!(error["id"], id);
         assert_eq!(error["error"]["code"], code);
     }
+    assert_eq!(cli.raw(b"{\"method\":\"hello\"}\n")["version"], CURRENT);
+    assert_eq!(
+        cli.request("missing", json!({}))["error"]["code"],
+        "unknown_method"
+    );
+    assert_eq!(
+        cli.request("query", json!({}))["error"]["code"],
+        "invalid_params"
+    );
     let mut oversized = vec![b'x'; 8 * 1024 * 1024 + 1];
     oversized.push(b'\n');
     let oversized_response = cli.raw(&oversized);
     assert_eq!(oversized_response["id"], Value::Null);
     assert_eq!(oversized_response["error"]["code"], "request_too_large");
-    assert_eq!(cli.call("hello", json!({}))["protocolVersion"], 1);
+    assert_eq!(cli.call("hello", json!({}))["engineVersion"], CURRENT);
     // A final JSON value without a newline is still processed at EOF.
     cli.input
         .as_mut()
@@ -798,9 +801,7 @@ fn option_like_workspace_arguments_fail_before_opening_the_workspace() {
         .output()
         .unwrap();
     assert_eq!(version.status.code(), Some(0));
-    assert!(String::from_utf8(version.stdout)
-        .unwrap()
-        .contains("protocol 1"));
+    assert!(String::from_utf8(version.stdout).unwrap().contains(CURRENT));
     let allowed = Command::new(env!("CARGO_BIN_EXE_trivium-cli"))
         .args(["--workspace", "./--help"])
         .current_dir(root.path())
@@ -919,8 +920,10 @@ fn invalid_annotation_and_query_options_fail_without_changing_the_saved_investig
             "invalid_input",
         ),
     ] {
-        let mut request =
-            serde_json::to_vec(&json!({"id":"invalid","method":method,"params":params})).unwrap();
+        let mut request = serde_json::to_vec(
+            &json!({"version":CURRENT,"id":"invalid","method":method,"params":params}),
+        )
+        .unwrap();
         request.push(b'\n');
         let response = cli.raw(&request);
         assert_eq!(response["ok"], false, "{response}");
@@ -970,7 +973,7 @@ fn excessive_histogram_buckets_fail_without_interrupting_following_cli_requests(
     for source_column in ["number", "time"] {
         let column = column(&loaded, source_column);
         let mut request = serde_json::to_vec(&json!({
-            "id": "too-many-buckets", "method": "histogram",
+            "version": CURRENT, "id": "too-many-buckets", "method": "histogram",
             "params": {"projectId": id, "column": column, "buckets": MAX_HISTOGRAM_BUCKETS + 1},
         }))
         .unwrap();
@@ -1273,7 +1276,7 @@ fn listing_reports_each_unreadable_directory_alongside_healthy_projects() {
     fs::create_dir(&missing).unwrap();
 
     let mut cli = Session::start(&workspace);
-    let response = cli.raw(b"{\"method\":\"list\"}\n");
+    let response = cli.request("list", json!({}));
     assert_eq!(response["ok"], true);
     assert_eq!(response["result"], json!([good]));
     let warnings = response["warnings"].as_array().unwrap();
@@ -1752,7 +1755,7 @@ fn conditional_view_updates_preserve_external_edits_and_validate_display_values(
     let id = &cli.call("import", json!({"path":path}))["meta"]["id"];
     let missing = cli.call("load_view", json!({"projectId":id}));
     let mut update = json!({"projectId":id,"expectedRevision":missing["revision"],
-        "state":{"version":1,"search":" \u{feff}alpha\u{feff} ","columnFormats":{"c000001":"+14:00"}}});
+        "state":{"search":" \u{feff}alpha\u{feff} ","columnFormats":{"c000001":"+14:00"}}});
     let first = cli.call("save_view", update.clone());
     let saved = cli.call("load_view", json!({"projectId":id}));
     assert_eq!(saved["revision"], first);
@@ -1783,7 +1786,6 @@ fn conditional_view_updates_preserve_external_edits_and_validate_display_values(
         json!({"columnFormats":{"c000001":"+03:60"}}),
     ] {
         update["state"] = invalid;
-        update["state"]["version"] = json!(1);
         assert_eq!(
             cli.request("save_view", update.clone())["ok"],
             false,
@@ -1793,8 +1795,7 @@ fn conditional_view_updates_preserve_external_edits_and_validate_display_values(
     let current = cli.call("load_view", json!({"projectId":id}));
     assert_eq!(current["revision"], next);
     assert_eq!(current["state"]["search"], "beta");
-    update["state"] =
-        json!({"version":1,"search":"\"\u{feff}alpha\"","columnFormats":{"c000001":"-12:00"}});
+    update["state"] = json!({"search":"\"\u{feff}alpha\"","columnFormats":{"c000001":"-12:00"}});
     cli.call("save_view", update);
     assert_eq!(
         cli.call("load_view", json!({"projectId":id}))["state"]["search"],
@@ -1819,7 +1820,7 @@ fn editor_identity_and_display_values_are_checked_before_saving() {
     for children in [json!([leaf, leaf]), json!([mismatched])] {
         let result = cli.request(
             "save_view",
-            json!({"projectId":id,"state":{"version":1,"condition":group(children)}}),
+            json!({"projectId":id,"state":{"condition":group(children)}}),
         );
         assert_eq!(result["ok"], false);
     }
@@ -1829,7 +1830,7 @@ fn editor_identity_and_display_values_are_checked_before_saving() {
     );
     cli.call(
         "save_view",
-        json!({"projectId":id,"state":{"version":1,"condition":group(json!([leaf])),
+        json!({"projectId":id,"state":{"condition":group(json!([leaf])),
         "groupPanel":{"open":true,"columns":["C000001"],"granularities":{"C000001":"exact"},
             "sortBy":"name","sortDirection":"asc","filter":null},
         "hiddenColumns":["C000001"],"columnOrder":["C000001"],"frozenThrough":"C000001",
@@ -1845,7 +1846,7 @@ fn editor_identity_and_display_values_are_checked_before_saving() {
     assert_eq!(state["frozenThrough"], "c000001");
     assert_eq!(state["columnWidths"]["c000001"].as_f64(), Some(123.0));
     assert_eq!(state["columnFormats"]["c000001"], "iso");
-    let duplicate = json!({"version":1,"columnWidths":{"c000001":123,"C000001":456}});
+    let duplicate = json!({"columnWidths":{"c000001":123,"C000001":456}});
     assert_eq!(
         cli.request("save_view", json!({"projectId":id,"state":duplicate}))["ok"],
         false
@@ -2045,7 +2046,7 @@ fn export_import_report_writes_complete_diagnostics_and_rejects_overwrite() {
         .collect();
     assert_eq!(entries.len(), 4);
     assert_eq!(entries[0]["type"], "summary");
-    assert_eq!(entries[0]["version"], 1);
+    assert_eq!(entries[0]["version"], CURRENT);
     assert_eq!(entries[0]["diagnosticsComplete"], true);
     assert_eq!(entries[0]["project"]["id"], id);
     assert_eq!(entries[0]["report"]["issues"], json!([]));

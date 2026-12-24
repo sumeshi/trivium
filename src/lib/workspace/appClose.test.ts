@@ -86,7 +86,7 @@ test("failure recovery finishes before Retry or Keep open can start a competing 
 
 test("strict active-view errors are drained once and repaired saves close on the next explicit attempt", async () => {
   let fail = true, finishes = 0;
-  const view: ViewState = { version: 1, search: "latest", searchColumns: [], condition: {}, flagFilter: "all",
+  const view: ViewState = { search: "latest", searchColumns: [], condition: {}, flagFilter: "all",
     bookmarkedOnly: false, sortKey: null, sortDirection: "asc", hiddenColumns: [], columnWidths: {}, logicalRow: 0 };
   const { close } = fixture({ drain: flushAllSaves, seal: sealSaveAdmission, resume: reopenSaveAdmission,
     flushActive: () => saveWorkspaceView({ saveViewState: async () => { if (fail) throw new Error("view failed"); return "saved"; } }, "closing-view", view),

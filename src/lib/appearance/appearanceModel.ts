@@ -1,18 +1,17 @@
 export interface WallpaperSettings {
-  version: 2;
   enabled: boolean;
   strength: number;
 }
 export interface WallpaperImage { dataUrl: string; width: number; height: number; }
-export const DEFAULT_WALLPAPER: WallpaperSettings = { version: 2, enabled: false, strength: 30 };
+export const DEFAULT_WALLPAPER: WallpaperSettings = { enabled: false, strength: 30 };
 export function parseWallpaperSettings(value: unknown): WallpaperSettings | null {
   if (typeof value === "string") { try { value = JSON.parse(value); } catch { return null; } }
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const saved = value as Record<string, unknown>;
   if (typeof saved.enabled !== "boolean" || typeof saved.strength !== "number"
     || !Number.isInteger(saved.strength) || saved.strength < 0 || saved.strength > 100) return null;
-  if (saved.version !== 2) return null;
-  return { version: 2, enabled: saved.enabled, strength: saved.strength };
+  if (Object.keys(saved).some(key => key !== "enabled" && key !== "strength")) return null;
+  return { enabled: saved.enabled, strength: saved.strength };
 }
 export function parseWallpaperImage(value: unknown): WallpaperImage {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid background image.");

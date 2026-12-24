@@ -242,7 +242,7 @@ test("full timeline periods preserve a separately owned time-analysis range even
 });
 
 function savedConditions(condition: unknown) {
-  const saved = restoreView(JSON.parse(JSON.stringify({ version: 1, condition,
+  const saved = restoreView(JSON.parse(JSON.stringify({ condition,
     search: "", searchColumns: [], flagFilter: "all", bookmarkedOnly: false, sortKey: null,
     sortDirection: "asc", hiddenColumns: [], columnWidths: {}, logicalRow: 0 })), ["Timestamp"]);
   assert.ok(saved);
@@ -308,7 +308,7 @@ test("Show all preserves a root or nested rule with search chips", () => {
   const state = createConditionState();
   state.filterByRange("Timestamp", "2026-01-01", "2026-01-31");
   const period = { ...rangeGroup(state), id: "root" };
-  const format = { schemaVersion: 1 as const, id: "error", name: "Error", pattern: "error" };
+  const format = { id: "error", name: "Error", pattern: "error" };
   state.conditionTree.set(period);
   state.addPatternSnippet(format);
   const withChips = structuredClone(get(state.conditionTree));

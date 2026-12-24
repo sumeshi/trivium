@@ -65,7 +65,7 @@ fn sqlite_cases_persist_annotations_settings_and_metadata() {
     assert_eq!(reopened.try_all().unwrap().len(), 1);
     let saved = reopened.try_find(&id).unwrap().unwrap();
     assert_eq!(saved.flagged_records, 1);
-    assert!(saved.created_with_version.is_none());
+    assert_eq!(saved.created_with_version, crate::version::CURRENT);
     assert_eq!(
         load_flag(&reopened.database_path(&id), 5)
             .unwrap()
@@ -147,22 +147,23 @@ fn unsupported_saved_cases_fail_checked_listing_without_changing_files() {
 fn unsupported_project_versions_are_rejected_before_writes_or_metadata_use() {
     let fixture = Fixture::new();
     let mut metadata = meta(Uuid::new_v4());
-    metadata.storage_version = 0;
+    metadata.created_with_version = "0.7.0".into();
     assert!(insert_project_meta(fixture.path(), &metadata).is_err());
     assert!(!project_database_path(fixture.path()).exists());
-    metadata.storage_version = 2;
-    metadata.created_with_version = Some("0.6.2".into());
+    metadata.created_with_version = crate::version::CURRENT.into();
     insert_project_meta(fixture.path(), &metadata).unwrap();
     let db = sqlite::connect_existing(fixture.path()).unwrap();
     db.execute(
-        "UPDATE project_state SET metadata=json_set(metadata,'$.storage_version',0)",
+        "UPDATE project_state SET metadata=json_remove(json_set(metadata,'$.created_with_version','0.7.0'),'$.has_json_types')",
         [],
     )
     .unwrap();
     drop(db);
     let bytes = fs::read(project_database_path(fixture.path())).unwrap();
     let error = read_project_meta(fixture.path()).unwrap_err();
-    assert!(error.to_string().contains("Created with Trivium 0.6.2"));
+    assert!(error
+        .to_string()
+        .contains("Incompatible project. Created with Trivium 0.7.0"));
     assert!(update_project_meta(fixture.path(), |meta| meta.name = "changed".into()).is_err());
     assert_eq!(
         fs::read(project_database_path(fixture.path())).unwrap(),

@@ -15,7 +15,7 @@ impl Drop for Directory {
 }
 fn custom(id: &str) -> FormatDefinition {
     serde_json::from_value(json!({
-        "schemaVersion": 1, "id": id, "name": "Synthetic marker", "pattern": "MARKER-[0-9]+",
+        "id": id, "name": "Synthetic marker", "pattern": "MARKER-[0-9]+",
         "examples": [{"text": "x MARKER-42 y", "values": ["MARKER-42"]}]
     }))
     .unwrap()
@@ -24,7 +24,7 @@ fn custom(id: &str) -> FormatDefinition {
 #[test]
 fn embedded_definitions_are_available_without_any_user_directory() {
     let directory = Directory::new();
-    let entries = list_formats(&directory.0).unwrap();
+    let entries = list_formats(&directory.0).unwrap().entries;
     assert!(
         !directory.0.exists(),
         "a read must not create a settings directory"
@@ -75,7 +75,7 @@ fn embedded_definitions_are_available_without_any_user_directory() {
 #[test]
 fn user_definitions_round_trip_update_and_delete_without_touching_builtins() {
     let directory = Directory::new();
-    let before = list_formats(&directory.0).unwrap();
+    let before = list_formats(&directory.0).unwrap().entries;
     let definition = custom("review-marker");
     let saved = save_format(&directory.0, &definition, None).unwrap();
     assert!(!saved.builtin);
@@ -85,7 +85,7 @@ fn user_definitions_round_trip_update_and_delete_without_touching_builtins() {
         "review-marker"
     );
     // A fresh catalog read is also the application-restart path.
-    let reopened = list_formats(&directory.0).unwrap();
+    let reopened = list_formats(&directory.0).unwrap().entries;
     assert_eq!(reopened.len(), before.len() + 1);
     let saved = reopened
         .iter()
@@ -99,6 +99,7 @@ fn user_definitions_round_trip_update_and_delete_without_touching_builtins() {
     assert_eq!(
         list_formats(&directory.0)
             .unwrap()
+            .entries
             .last()
             .unwrap()
             .definition
@@ -128,7 +129,10 @@ fn user_definitions_round_trip_update_and_delete_without_touching_builtins() {
         save_format(&directory.0, &definition, Some(&updated)),
         Err(AppError::CatalogRejected(_))
     ));
-    assert_eq!(list_formats(&directory.0).unwrap().len(), before.len());
+    assert_eq!(
+        list_formats(&directory.0).unwrap().entries.len(),
+        before.len()
+    );
     assert!(!directory.0.join("review-marker.json").exists());
     delete_format(&directory.0, &updated).unwrap();
 }
@@ -136,7 +140,7 @@ fn user_definitions_round_trip_update_and_delete_without_touching_builtins() {
 #[test]
 fn copies_keep_the_builtin_capture_semantics_after_saving_and_reading_back() {
     let directory = Directory::new();
-    let builtins = list_formats(&directory.0).unwrap();
+    let builtins = list_formats(&directory.0).unwrap().entries;
     for (id, text, expected) in [
         (
             "mac",
@@ -183,6 +187,7 @@ fn copies_keep_the_builtin_capture_semantics_after_saving_and_reading_back() {
         assert!(!save_format(&directory.0, &copy, None).unwrap().builtin);
         let saved = list_formats(&directory.0)
             .unwrap()
+            .entries
             .into_iter()
             .find(|entry| entry.definition.id == copy.id)
             .unwrap();
@@ -210,6 +215,7 @@ fn changing_a_copied_regex_uses_the_edited_definition() {
     let directory = Directory::new();
     let original = list_formats(&directory.0)
         .unwrap()
+        .entries
         .into_iter()
         .find(|entry| entry.definition.id == "windows-path")
         .unwrap()
@@ -244,55 +250,12 @@ fn invalid_replacement_preserves_a_saved_user_definition() {
         Err(AppError::CatalogRejected(_))
     ));
     assert_eq!(fs::read(&path).unwrap(), original);
-    invalid = definition;
-    invalid.schema_version = 2;
-    assert!(matches!(
-        save_format(&directory.0, &invalid, None),
-        Err(AppError::CatalogRejected(_))
-    ));
-    assert_eq!(fs::read(&path).unwrap(), original);
-}
-
-#[test]
-fn obsolete_capture_examples_remain_editable_when_the_catalog_loads() {
-    let directory = Directory::new();
-    let legacy: FormatDefinition = serde_json::from_value(json!({
-        "schemaVersion": 1,
-        "id": "legacy-word-pair",
-        "name": "Legacy word pair",
-        "pattern": "(?P<value>[a-z]+) [a-z]+",
-        "valueGroup": "value",
-        "examples": [{"text": "alpha beta gamma", "values": ["alpha", "beta"]}]
-    }))
-    .unwrap();
-    save_format(&directory.0, &custom("other"), None).unwrap();
-    let path = directory.0.join("legacy-word-pair.json");
-    let bytes = serde_json::to_vec(&legacy).unwrap();
-    fs::write(&path, &bytes).unwrap();
-
-    let entries = list_formats(&directory.0).unwrap();
-    assert!(entries.iter().any(|entry| entry.builtin));
-    assert!(entries.iter().any(|entry| entry.definition.id == "other"));
-    let entry = entries
-        .iter()
-        .find(|entry| entry.definition == legacy)
-        .unwrap();
-    let error = CompiledFormat::new(&entry.definition)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("Legacy word pair"));
-    assert!(error.contains("Update the pattern and examples"));
-    assert!(matches!(
-        save_format(&directory.0, &entry.definition, None),
-        Err(AppError::CatalogRejected(_))
-    ));
-    assert_eq!(fs::read(path).unwrap(), bytes);
 }
 
 #[test]
 fn builtins_cannot_be_overridden_or_deleted_and_file_identity_is_checked() {
     let directory = Directory::new();
-    let entries = list_formats(&directory.0).unwrap();
+    let entries = list_formats(&directory.0).unwrap().entries;
     let builtin = entries
         .iter()
         .find(|entry| entry.definition.id == "ipv4")
@@ -307,8 +270,9 @@ fn builtins_cannot_be_overridden_or_deleted_and_file_identity_is_checked() {
     )
     .unwrap();
     assert!(list_formats(&directory.0)
-        .unwrap_err()
-        .to_string()
+        .unwrap()
+        .warnings
+        .join(" ")
         .contains("file name"));
     fs::remove_file(directory.0.join("different.json")).unwrap();
     fs::write(
@@ -317,8 +281,9 @@ fn builtins_cannot_be_overridden_or_deleted_and_file_identity_is_checked() {
     )
     .unwrap();
     assert!(list_formats(&directory.0)
-        .unwrap_err()
-        .to_string()
+        .unwrap()
+        .warnings
+        .join(" ")
         .contains("built-in"));
 }
 
@@ -353,16 +318,22 @@ fn malformed_and_oversized_custom_files_are_reported_without_modifying_them() {
     let directory = Directory::new();
     fs::create_dir_all(&directory.0).unwrap();
     let path = directory.0.join("broken.json");
+    save_format(&directory.0, &custom("healthy"), None).unwrap();
     fs::write(&path, b"{").unwrap();
-    assert!(list_formats(&directory.0)
-        .unwrap_err()
-        .to_string()
-        .contains("Invalid custom format JSON"));
+    let catalog = list_formats(&directory.0).unwrap();
+    assert!(catalog.entries.iter().any(|entry| entry.builtin));
+    assert!(catalog
+        .entries
+        .iter()
+        .any(|entry| entry.definition.id == "healthy"));
+    assert!(catalog.warnings[0].contains("broken.json"));
+    assert!(catalog.warnings[0].contains("Invalid custom format JSON"));
     assert_eq!(fs::read(&path).unwrap(), b"{");
     fs::write(&path, vec![b' '; MAX_FORMAT_BYTES + 1]).unwrap();
     assert!(list_formats(&directory.0)
-        .unwrap_err()
-        .to_string()
+        .unwrap()
+        .warnings
+        .join(" ")
         .contains("256 KiB"));
     assert_eq!(
         fs::metadata(&path).unwrap().len(),
@@ -378,13 +349,13 @@ fn custom_definition_size_limit_accepts_the_exact_boundary_and_rejects_larger_fi
     let mut bytes = serde_json::to_vec(&custom("boundary-limit")).unwrap();
     bytes.resize(MAX_FORMAT_BYTES, b' ');
     fs::write(&path, &bytes).unwrap();
-    let entries = list_formats(&directory.0).unwrap();
+    let entries = list_formats(&directory.0).unwrap().entries;
     assert!(entries
         .iter()
         .any(|entry| entry.definition.id == "boundary-limit"));
     bytes.push(b' ');
     fs::write(&path, &bytes).unwrap();
-    let error = list_formats(&directory.0).unwrap_err();
+    let error = list_formats(&directory.0).unwrap().warnings.join(" ");
     assert!(error.to_string().contains("256 KiB"), "{error}");
     assert_eq!(
         fs::metadata(&path).unwrap().len(),
@@ -423,14 +394,14 @@ fn managed_directory_and_definition_symlinks_are_rejected() {
 fn validation_capture_and_examples_round_trip_as_a_complete_definition_snapshot() {
     let directory = Directory::new();
     let definition: FormatDefinition = serde_json::from_value(json!({
-        "schemaVersion": 1, "id": "exact-ip", "name": "確認用IP",
+        "id": "exact-ip", "name": "確認用IP",
         "pattern": "(?P<value>2001:db8::1)", "valueGroup": "value", "validation": "ipv6",
         "examples": [{"text": "日本語 2001:db8::1", "values": ["2001:db8::1"]}]
     }))
     .unwrap();
     let saved = save_format(&directory.0, &definition, None).unwrap();
     assert_eq!(saved.definition, definition);
-    let reopened = list_formats(&directory.0).unwrap();
+    let reopened = list_formats(&directory.0).unwrap().entries;
     let stored = reopened
         .iter()
         .find(|entry| entry.definition.id == "exact-ip")
@@ -454,7 +425,7 @@ fn unsupported_definition_metadata_is_rejected_without_rewriting_the_file() {
         });
         let original = serde_json::to_vec(&unsupported).unwrap();
         fs::write(&path, &original).unwrap();
-        let error = list_formats(&directory.0).unwrap_err().to_string();
+        let error = list_formats(&directory.0).unwrap().warnings.join(" ");
         assert!(error.contains("unknown field"), "{error}");
         assert!(error.contains(property), "{error}");
         assert_eq!(fs::read(&path).unwrap(), original);

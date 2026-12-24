@@ -150,21 +150,17 @@ pub struct ImportIssue {
 /// Persistent, bounded provenance for decoding and explicitly requested recovery.
 /// Unknown records after an unreadable JSON tail are never counted as skipped.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub struct ImportReport {
     pub encoding: String,
     pub bom: bool,
     pub has_headers: Option<bool>,
-    /// Actual separator used for CSV; absent on older reports and other formats.
+    /// Actual separator for CSV imports.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub delimiter: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub recover: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub restore_annotations: Option<bool>,
+    pub recover: bool,
+    pub restore_annotations: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub excluded_column_count: Option<usize>,
@@ -172,14 +168,7 @@ pub struct ImportReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub derived_annotation_columns: Option<Vec<String>>,
-    /// True only after the complete, streamed diagnostic journal was finalized.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub full_diagnostics: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub diagnostics_project_id: Option<uuid::Uuid>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub warnings: Vec<String>,
     pub source_records: usize,

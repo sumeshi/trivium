@@ -20,7 +20,7 @@ fn query_projection_is_independent_of_saved_column_visibility() {
     ops::view::save_view_state(
         &store,
         serde_json::from_value(json!({
-            "projectId": meta.id, "state": {"version": 1, "hiddenColumns": [status]},
+            "projectId": meta.id, "state": {"hiddenColumns": [status]},
         }))
         .unwrap(),
     )

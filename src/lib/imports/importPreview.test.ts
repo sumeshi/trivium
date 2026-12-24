@@ -234,7 +234,7 @@ mockIPC((command,args)=>{
  assert.equal(command,'forget_save_destination');forgotten.push(args);return;
 });
 const Report=await compileHeadless('app/ImportReportDialog');
-const report={encoding:'utf-8',bom:false,hasHeaders:true,sourceRecords:3,importedRecords:2,skippedRecords:1,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:1,issues:[],fullDiagnostics:true};
+const report={encoding:'utf-8',bom:false,hasHeaders:true, recover: true, restoreAnnotations: false,sourceRecords:3,importedRecords:2,skippedRecords:1,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:1,issues:[]};
 const saved=structuredClone(report),calls=[];let failure=false;
 const backend={exportImportReport:async args=>{calls.push(args);if(failure)throw new Error('Disk unavailable');return {destination:args.destination,issuesWritten:1,complete:true};}};
 const dialog=await mountHeadless(Report,{report,fileName:'source.csv',format:'csv',projectId:'owner',backend});
@@ -257,15 +257,13 @@ assert.deepEqual(forgotten,[{kind:'importReport',projectId:'owner',destination:'
 forgotten=[];
 chosen=null;await dialog.$capture_state().exportReport();assert.equal(calls.length,2);
 assert.equal(pickers,3);
-dialog.$set({report:{...report,fullDiagnostics:false}});await tick();
-await dialog.$capture_state().exportReport();assert.equal(pickers,3,'an incomplete report cannot open the save picker');
 assert.deepEqual(report,saved);dialog.$destroy();clearMocks();
 `));
 
 test('skipped record details are loaded on demand and the backdrop dismisses either view', () => runSvelteTest(String.raw`
 globalThis.HTMLElement=class {};
 const Report=await compileHeadless('app/ImportReportDialog');
-const report={encoding:'utf-8',bom:false,hasHeaders:null,sourceRecords:3,importedRecords:1,skippedRecords:2,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:2,issues:[],fullDiagnostics:true};
+const report={encoding:'utf-8',bom:false,hasHeaders:null, recover: true, restoreAnnotations: false,sourceRecords:3,importedRecords:1,skippedRecords:2,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:2,issues:[]};
 const calls=[],cancelled=[];
 let hold=false,finish;
 const backend={cancelRequest:async id=>{cancelled.push(id);},previewSkippedRecords:async args=>{
@@ -306,7 +304,7 @@ finish({records:[],nextCursor:null});await pending;
 test('an incomplete saved preview retains readable records and reports the cumulative shortfall', () => runSvelteTest(String.raw`
 globalThis.HTMLElement=class {};
 const Report=await compileHeadless('app/ImportReportDialog');
-const report={encoding:'utf-8',bom:false,hasHeaders:null,sourceRecords:4,importedRecords:1,skippedRecords:3,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:3,issues:[],fullDiagnostics:true};
+const report={encoding:'utf-8',bom:false,hasHeaders:null, recover: true, restoreAnnotations: false,sourceRecords:4,importedRecords:1,skippedRecords:3,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:3,issues:[]};
 const record=sourceRecord=>({sourceRecord,reason:'Malformed',preview:{text:'retained '+sourceRecord,truncated:false}});
 let onePage=true;
 const backend={previewSkippedRecords:async ({cursor})=>cursor===42
@@ -334,7 +332,7 @@ mockIPC((command,args)=>{
  assert.equal(command,'forget_save_destination');forgotten.push(args);return;
 });
 const Report=await compileHeadless('app/ImportReportDialog');
-const report={encoding:'utf-8',bom:false,hasHeaders:null,sourceRecords:0,importedRecords:0,skippedRecords:0,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:0,issues:[],fullDiagnostics:true};
+const report={encoding:'utf-8',bom:false,hasHeaders:null, recover: true, restoreAnnotations: false,sourceRecords:0,importedRecords:0,skippedRecords:0,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:0,issues:[]};
 let writes=0;
 const backend={exportImportReport:async()=>{writes++;throw new Error('No write should be accepted');}};
 const dialog=await mountHeadless(Report,{report,fileName:'source.jsonl',format:'jsonl',projectId:'owner',backend});
@@ -359,8 +357,8 @@ mockIPC((command,args)=>{
 });
 const Header=await compileHeadless('app/Header');
 const Report=await compileHeadless('app/ImportReportDialog');
-const report={encoding:'utf-8',bom:false,hasHeaders:null,sourceRecords:3,importedRecords:2,skippedRecords:1,
- repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:1,issues:[],fullDiagnostics:true};
+const report={encoding:'utf-8',bom:false,hasHeaders:null, recover: true, restoreAnnotations: false,sourceRecords:3,importedRecords:2,skippedRecords:1,
+ repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:1,issues:[]};
 const calls=[];
 const backend={exportImportReport:args=>{calls.push(args);entered();return new Promise(resolve=>{finish=resolve;});}};
 const header=await mountHeadless(Header,{projectDetail:{project:{meta:{id:'source-case'}}}});

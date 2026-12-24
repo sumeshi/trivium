@@ -32,7 +32,7 @@ picker.$destroy();panel.$destroy();workspace.dispose();
 
 test('Extract filters selected columns once across the whole expression without creating a tab', () => runSvelteTest(fixture + String.raw`
 const {get}=await import('svelte/store');
-const format={schemaVersion:1,id:'ipv4',name:'IPv4',pattern:'[0-9.]+'};
+const format={id:'ipv4',name:'IPv4',pattern:'[0-9.]+'};
 workspace.filterByValue('first','A');
 workspace.filterByValue('first','B');
 workspace.conditionTree.update(root=>({...root,kind:'or'}));
@@ -53,7 +53,7 @@ panel.$destroy();workspace.dispose();
 `));
 
 test('Extract dispatches only selected columns and closes the popover without changing its scope', () => runSvelteTest(fixture + String.raw`
-const format={schemaVersion:1,id:'ipv4',name:'IPv4',pattern:'[0-9.]+'};
+const format={id:'ipv4',name:'IPv4',pattern:'[0-9.]+'};
 let request=null;
 panel.$on('extract',event=>request=event.detail.request);
 panel.$set({selectedColumns:['second'],scope:'all'});
@@ -104,7 +104,7 @@ panel.$destroy();workspace.dispose();
 `));
 
 test('filtered extraction keeps its selected columns during a datetime format refresh', () => runSvelteTest(fixture + String.raw`
-const format={schemaVersion:1,id:'ipv4',name:'IPv4',pattern:'[0-9.]+'};
+const format={id:'ipv4',name:'IPv4',pattern:'[0-9.]+'};
 const requests=[];
 panel.$on('extract',event=>requests.push(event.detail.request));
 panel.$set({selectedColumns:['second'],scope:'filtered'});

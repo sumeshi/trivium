@@ -2,12 +2,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue, Value};
 use trivium_engine::import::parse_json_value;
 use trivium_engine::store::ProjectsStore;
+use trivium_engine::version::{require_compatible, CURRENT};
 
 use super::dispatch;
 
-fn version_one() -> u32 {
-    1
-}
 fn empty_params() -> &'static RawValue {
     serde_json::from_str("{}").expect("valid empty params")
 }
@@ -15,8 +13,8 @@ fn empty_params() -> &'static RawValue {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request<'a> {
-    #[serde(default = "version_one")]
-    version: u32,
+    #[serde(default)]
+    version: Value,
     #[serde(default)]
     id: Option<Value>,
     method: String,
@@ -59,7 +57,7 @@ pub(super) mod codes {
 #[serde(untagged)]
 pub(super) enum Response {
     Success {
-        version: u8,
+        version: &'static str,
         id: Option<Value>,
         ok: bool,
         #[serde(flatten)]
@@ -70,7 +68,7 @@ pub(super) enum Response {
 
 pub(super) fn error(id: Option<Value>, code: &str, message: &str) -> Response {
     Response::Error(
-        json!({"version":1, "id":id, "ok":false, "error":{"code":code,"message":message}}),
+        json!({"version":CURRENT, "id":id, "ok":false, "error":{"code":code,"message":message}}),
     )
 }
 
@@ -116,12 +114,17 @@ pub(super) fn respond(store: &ProjectsStore, line: &[u8]) -> Response {
             "id must be a string, number, or null.",
         );
     }
-    if request.version != 1 {
-        return error(
-            request.id,
-            codes::UNSUPPORTED_VERSION,
-            "Only protocol version 1 is supported.",
-        );
+    if request.method != "hello" || !request.version.is_null() {
+        let Some(version) = request.version.as_str() else {
+            return error(
+                request.id,
+                codes::UNSUPPORTED_VERSION,
+                "Specify the client's Trivium version.",
+            );
+        };
+        if let Err(message) = require_compatible("CLI request", version) {
+            return error(request.id, codes::UNSUPPORTED_VERSION, &message);
+        }
     }
     if !request.params.get().trim_start().starts_with('{') {
         return error(
@@ -138,7 +141,7 @@ pub(super) fn respond(store: &ProjectsStore, line: &[u8]) -> Response {
     };
     match dispatch::dispatch(store, &request.method, params) {
         Ok(output) => Response::Success {
-            version: 1,
+            version: CURRENT,
             id: request.id,
             ok: true,
             output,

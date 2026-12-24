@@ -405,7 +405,6 @@ fn byte_and_value_limits_fail_without_truncating_or_publishing_a_case() {
     );
     let mut payload = long.payload();
     payload.format = FormatDefinition {
-        schema_version: 1,
         id: "long".into(),
         name: "Long".into(),
         pattern: "a+".into(),

@@ -73,9 +73,8 @@ fn full_streamed_diagnostics_survive_reopen_without_duplicating_json_passes() {
     let report = project.meta.import_report.as_ref().unwrap();
     assert_eq!(report.issue_count, 80);
     assert_eq!(report.issues.len(), 30);
-    assert_eq!(report.recover, Some(true));
-    assert_eq!(report.restore_annotations, Some(false));
-    assert_eq!(report.full_diagnostics, Some(true));
+    assert!(report.recover);
+    assert!(!report.restore_annotations);
     let journal = lines(&store.project_dir(&project.meta.id).join(ISSUES_FILE));
     assert_eq!(journal.len(), 80, "only the schema pass journals issues");
     assert_eq!(journal[0]["sourceRecord"], 1);
@@ -171,21 +170,15 @@ fn journal_identity_is_checked_on_every_page_and_before_replacing_an_export() {
     assert!(write().is_err());
     assert_eq!(fs::read_to_string(&destination).unwrap(), "previous output");
 
-    let mut legacy = String::new();
+    let mut unbound = String::new();
     for mut entry in original {
         entry.as_object_mut().unwrap().remove("projectId");
-        legacy.push_str(&entry.to_string());
-        legacy.push('\n');
+        unbound.push_str(&entry.to_string());
+        unbound.push('\n');
     }
-    fs::write(&journal, legacy).unwrap();
+    fs::write(&journal, unbound).unwrap();
     assert!(preview(None).is_err());
     assert!(write().is_err());
-    update_project_meta(&store.project_dir(&project_id), |meta| {
-        meta.import_report.as_mut().unwrap().diagnostics_project_id = None;
-    })
-    .unwrap();
-    assert_eq!(preview(None).unwrap().records.len(), 20);
-    assert_eq!(write().unwrap().issues_written, 31);
 }
 
 #[test]
@@ -197,9 +190,8 @@ fn actual_csv_settings_are_saved_and_clean_imports_leave_no_empty_journal() {
     let project = create(&store, &source, Some("\t"), false);
     let report = project.meta.import_report.as_ref().unwrap();
     assert_eq!(report.delimiter.as_deref(), Some("\t"));
-    assert_eq!(report.recover, Some(false));
-    assert_eq!(report.restore_annotations, Some(false));
-    assert_eq!(report.full_diagnostics, Some(true));
+    assert!(!report.recover);
+    assert!(!report.restore_annotations);
     assert_eq!(report.issue_count, 0);
     assert!(!store
         .project_dir(&project.meta.id)
@@ -211,33 +203,6 @@ fn actual_csv_settings_are_saved_and_clean_imports_leave_no_empty_journal() {
     assert!(result.complete);
     assert_eq!(result.issues_written, 0);
     assert_eq!(lines(&destination).len(), 1);
-}
-
-#[test]
-fn only_finalized_diagnostics_can_be_exported_even_when_the_examples_are_complete() {
-    let root = tempfile::tempdir().unwrap();
-    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
-    for count in [0, 1, 40] {
-        let source = root.path().join(format!("source-{count}.jsonl"));
-        fs::write(
-            &source,
-            format!("{}{{\"value\":1}}\n", "[]\n".repeat(count)),
-        )
-        .unwrap();
-        let project = create(&store, &source, None, true);
-        let destination = root.path().join(format!("report-{count}.jsonl"));
-        fs::write(&destination, "previous output").unwrap();
-        for finalized in [None, Some(false)] {
-            update_project_meta(&store.project_dir(&project.meta.id), |meta| {
-                meta.import_report.as_mut().unwrap().full_diagnostics = finalized;
-            })
-            .unwrap();
-            let error = export_import_report(&store, export(project.meta.id, &destination, true))
-                .unwrap_err();
-            assert!(error.to_string().contains("incomplete or invalid"));
-            assert_eq!(fs::read_to_string(&destination).unwrap(), "previous output");
-        }
-    }
 }
 
 #[test]

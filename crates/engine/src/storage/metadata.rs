@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::error::AppError;
@@ -50,22 +50,10 @@ fn read_metadata(db: &Connection) -> Result<Option<ProjectMeta>> {
     let Some((Some(text), count)) = saved else {
         return Ok(None);
     };
-    let mut meta: ProjectMeta = serde_json::from_str(&text).with_context(|| {
-        #[derive(serde::Deserialize)]
-        struct Creator {
-            created_with_version: String,
-        }
-        match serde_json::from_str::<Creator>(&text) {
-            Ok(info) => format!(
-                "Invalid SQLite project metadata. Created with Trivium {}.",
-                info.created_with_version
-            ),
-            Err(_) => "Invalid SQLite project metadata".to_owned(),
-        }
-    })?;
-    crate::project_io::validate_project_storage(&meta)?;
-    crate::import::columns::resolve_saved(&mut meta.columns);
-    meta.resolve_json_parents();
+    let mut meta = crate::version::decode("project", text.as_bytes(), |m: &ProjectMeta| {
+        &m.created_with_version
+    })
+    .map_err(anyhow::Error::msg)?;
     meta.flagged_records = usize::try_from(count)?;
     Ok(Some(meta))
 }

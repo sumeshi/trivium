@@ -27,7 +27,7 @@ fn source_datetime_fixtures_publish_exact_keys_without_rewriting_text() {
         // A string column can contain both timestamps and unparseable values.
         // Recognition belongs to the value, independent of a page's other rows.
         {
-            let cell = build_cell(&AnyValue::String(&fixture.input), None, "value");
+            let cell = build_cell(&AnyValue::String(&fixture.input));
             let wire = serde_json::to_value(&cell).unwrap();
             assert_eq!(
                 wire.get("datetime_nanos").and_then(Value::as_str),
@@ -60,7 +60,7 @@ fn typed_temporal_units_publish_exact_keys_without_guessing_numeric_epochs() {
         (AnyValue::Time(1), None),
         (AnyValue::Null, None),
     ] {
-        let cell = build_cell(&value, None, "value");
+        let cell = build_cell(&value);
         assert_eq!(
             serde_json::to_value(cell)
                 .unwrap()

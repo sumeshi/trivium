@@ -13,7 +13,7 @@ export function generateThemes({ check = false, directory = path.join(root, 'def
   const paletteKeys = new Set(Object.keys(base.tokens));
   const definitions = readdirSync(directory).filter(name => name.endsWith('.json')).sort().map(name => {
     const definition = JSON.parse(readFileSync(path.join(directory, name), 'utf8'));
-    if (definition.version !== 1 || !/^[a-z][a-z0-9-]{0,47}$/.test(definition.id)
+    if (!/^[a-z][a-z0-9-]{0,47}$/.test(definition.id)
       || typeof definition.name !== 'string' || !definition.name.trim() || definition.name.length > 64
       || !Number.isInteger(definition.order) || !['light', 'dark'].includes(definition.mode)
       || typeof definition.pastel !== 'boolean' || !definition.tokens || Array.isArray(definition.tokens)) {

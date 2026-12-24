@@ -3,12 +3,10 @@ use anyhow::{bail, Context, Result};
 use std::{
     fs::{self, File},
     path::{Path, PathBuf},
-    time::{Duration, SystemTime},
 };
 use uuid::Uuid;
 
 const STAGING_LEASES_DIR: &str = ".staging-leases";
-const STALE_STAGING_WORKSPACE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// A locked sidecar outside the workspace lets cleanup distinguish an active
 /// process from a crashed one, and keeps Windows publication able to rename
@@ -143,14 +141,6 @@ fn is_owned_staging_workspace_name(name: &str) -> bool {
             .is_some_and(|id| Uuid::parse_str(id).is_ok())
 }
 
-fn is_older_than(metadata: &fs::Metadata, age: Duration) -> bool {
-    metadata
-        .modified()
-        .ok()
-        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
-        .is_some_and(|elapsed| elapsed >= age)
-}
-
 impl ProjectsStore {
     pub(super) fn staging_leases_dir(&self) -> PathBuf {
         self.root_dir.join(STAGING_LEASES_DIR)
@@ -162,96 +152,17 @@ impl ProjectsStore {
 
     /// Remove abandoned staging and generated-result workspaces. Active
     /// processes hold an exclusive lease, so their directories are skipped.
-    /// Legacy workspaces without a lease are only removed after an age gate.
     pub(crate) fn cleanup_staging_workspaces(&self) {
         let staging = self.staging_root();
         let lease_directory = self.staging_leases_dir();
-        match ordinary_directory_exists(&staging) {
-            Ok(true) => {}
-            Ok(false) => {
-                self.cleanup_orphan_staging_leases(&lease_directory);
-                return;
-            }
-            Err(error) => {
-                eprintln!("[workspace] skipped staging cleanup for {staging:?}: {error}");
-                return;
-            }
-        }
-        let leases_exist = match ordinary_directory_exists(&lease_directory) {
-            Ok(exists) => exists,
-            Err(error) => {
-                eprintln!("[workspace] skipped staging cleanup for {staging:?}: {error}");
-                return;
-            }
-        };
-        let entries = match fs::read_dir(&staging) {
-            Ok(entries) => entries,
-            Err(error) => {
-                eprintln!("[workspace] failed to list staging workspaces at {staging:?}: {error}");
-                return;
-            }
-        };
-        for entry in entries {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(error) => {
-                    eprintln!("[workspace] failed to read a staging workspace entry: {error}");
-                    continue;
-                }
-            };
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else {
-                continue;
-            };
-            if !is_owned_staging_workspace_name(name) {
-                continue;
-            }
-            let path = entry.path();
-            let metadata = match fs::symlink_metadata(&path) {
-                Ok(metadata) if metadata.file_type().is_dir() => metadata,
-                Ok(_) => continue,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(error) => {
-                    eprintln!("[workspace] failed to inspect staging workspace {path:?}: {error}");
-                    continue;
-                }
-            };
-            if leases_exist {
-                let lease_path = lease_directory.join(name);
-                match fs::symlink_metadata(&lease_path) {
-                    Ok(metadata) if metadata.file_type().is_file() => {
-                        self.cleanup_leased_staging_workspace(&path, &lease_path);
-                        continue;
-                    }
-                    Ok(_) => {
-                        eprintln!(
-                            "[workspace] skipped cleanup of staging workspace {path:?}: lease is not a regular file"
-                        );
-                        continue;
-                    }
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => {
-                        eprintln!(
-                            "[workspace] failed to inspect staging lease {lease_path:?}: {error}"
-                        );
-                        continue;
-                    }
-                }
-            }
-            if is_older_than(&metadata, STALE_STAGING_WORKSPACE_AGE) {
-                remove_workspace_directory(&path, "stale staging workspace");
-            }
-        }
-        if leases_exist {
-            self.cleanup_orphan_staging_leases(&lease_directory);
-        }
-    }
-
-    fn cleanup_orphan_staging_leases(&self, lease_directory: &Path) {
-        if !ordinary_directory_exists(lease_directory).unwrap_or(false) {
+        if let Err(error) = ordinary_directory_exists(&staging) {
+            eprintln!("[workspace] skipped staging cleanup for {staging:?}: {error}");
             return;
         }
-        let entries = match fs::read_dir(lease_directory) {
+        if !ordinary_directory_exists(&lease_directory).unwrap_or(false) {
+            return;
+        }
+        let entries = match fs::read_dir(&lease_directory) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
             Err(error) => {
@@ -276,17 +187,6 @@ impl ProjectsStore {
             if !is_owned_staging_workspace_name(name) {
                 continue;
             }
-            let staging_path = self.staging_root().join(name);
-            match fs::symlink_metadata(&staging_path) {
-                Ok(_) => continue,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    eprintln!(
-                        "[workspace] failed to inspect staging workspace {staging_path:?}: {error}"
-                    );
-                    continue;
-                }
-            }
             let lease_path = entry.path();
             match fs::symlink_metadata(&lease_path) {
                 Ok(metadata) if metadata.file_type().is_file() => {}
@@ -299,11 +199,7 @@ impl ProjectsStore {
                     continue;
                 }
             }
-            let Some(lease) = try_lock_lease(&lease_path) else {
-                continue;
-            };
-            drop(lease);
-            remove_staging_lease(&lease_path);
+            self.cleanup_leased_staging_workspace(&staging.join(name), &lease_path);
         }
     }
 
@@ -318,7 +214,7 @@ impl ProjectsStore {
                     remove_staging_lease(lease_path);
                 }
                 // A failed cleanup leaves the unlocked lease marker so the
-                // next sweep retries instead of treating it as legacy.
+                // next sweep can retry.
             }
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

@@ -60,7 +60,7 @@ workspace.projectDetail.set({project:{meta:{id:'case',name:'case'}},columns:['a'
 workspace.columnOrder.set(['b','a']);
 workspace.search.set('original');
 globalThis.__workspace=workspace;
-const preset={version:'0.7.0',condition:null,hiddenColumns:[],sortKey:null,sortDirection:'asc',unknown_columns:[],
+const preset={version:'0.8.0',condition:null,hiddenColumns:[],sortKey:null,sortDirection:'asc',unknown_columns:[],
  filters:{search:'loaded',searchColumns:[],flagFilter:'all',bookmarkedOnly:false}};
 mockIPC((command,args)=>{
  if(command==='choose_import_files') return '/chosen/preset.json';
@@ -203,7 +203,7 @@ const panel=await mountHeadless(Presets);
 const focused=[];
 const loadButton={isConnected:true,focus(){focused.push('load');}};
 const saveButton={isConnected:true,focus(){focused.push('save');}};
-const preview={projectId:'case',name:'P',data:{version:'0.7.0',condition:null,hiddenColumns:[],
+const preview={projectId:'case',name:'P',data:{version:'0.8.0',condition:null,hiddenColumns:[],
  columnWidths:{},sortKey:null,sortDirection:'asc'}};
 panel.$inject_state({loadButton,saveButton,preview:structuredClone(preview)});
 const settle=async()=>{for(let i=0;i<3;i++){await tick();await Promise.resolve();}};
@@ -233,7 +233,7 @@ const readStarted=new Promise(resolve=>{startRead=resolve;});
 const api={loadViewState:()=>restoring,saveViewState:async args=>{viewWrites.push(args.state);},cancelRequest:async()=>0,
  savePreset:async payload=>{exported.push(payload);},
  loadPreset:async()=>{loads++;startRead();await reading;
-  return {version:'0.7.0',condition:null,hiddenColumns:['c1'],columnWidths:{c1:347},sortKey:null,sortDirection:'asc',unknown_columns:[],
+  return {version:'0.8.0',condition:null,hiddenColumns:['c1'],columnWidths:{c1:347},sortKey:null,sortDirection:'asc',unknown_columns:[],
     filters:{search:'loaded-preset',searchColumns:['c1'],flagFilter:'critical',bookmarkedOnly:true}};},
  queryProjectRows:async()=>({offset:0,rows:[],total_rows:1,total_filtered_rows:0,annotated_total:0,annotated_filtered:0,annotation_revision:0})};
 const detail={project:{meta:{id:'case',name:'case',source_file_name:'case.csv',total_records:1,flagged_records:0,
@@ -286,7 +286,7 @@ assert.equal(escapeConsumed,true);
 assert.equal(controls.$capture_state().activeTool,'presets');
 readPreset();await loadingPreset;await settle();
 assert.equal(get(workspace.search),'saved-original');
-assert.equal(panel.$capture_state().preview.data.version,'0.7.0');
+assert.equal(panel.$capture_state().preview.data.version,'0.8.0');
 panel.$capture_state().applyPreset();await settle();
 assert.equal(panel.$capture_state().preview,null);
 assert.equal(project.canAutoNavigate(),true);

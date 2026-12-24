@@ -204,7 +204,7 @@ fn saved_case(store: &ProjectsStore, mut series: Series) -> Uuid {
         .into(),
     ])
     .unwrap();
-    write_project_dataframe(&directory.join("data.parquet"), &mut frame).unwrap();
+    write_project_dataframe(&directory.join("data.parquet"), id, &mut frame).unwrap();
     store
         .insert(ProjectMeta {
             id,
@@ -220,8 +220,8 @@ fn saved_case(store: &ProjectsStore, mut series: Series) -> Uuid {
             source_path: None,
             import_report: None,
             json_parents: None,
-            created_with_version: None,
-            storage_version: 2,
+            created_with_version: trivium_engine::version::CURRENT.into(),
+            has_json_types: false,
             datetime_formats: None,
             columns: vec![ColumnMeta {
                 id: "c000001".into(),

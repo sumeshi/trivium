@@ -2,7 +2,7 @@ import type * as Wire from "./generated/engine";
 import { invoke } from "@tauri-apps/api/core";
 import { awaitAnnotationWritesChecked, forgetAnnotationWrites, queueAfterAnnotationWrites, queueAnnotationRead, queueAnnotationWrite, waitForAnnotationWrites } from "./annotations/annotationWrites.ts";
 import type { AnnotationReadLabel } from "./annotations/annotationWrites";
-import type { FormatDefinition, FormatCatalogEntry } from "./patterns/formats";
+import type { FormatDefinition, FormatCatalog, FormatCatalogEntry } from "./patterns/formats";
 import type { ExtractBackend, ExtractPayload } from "./patterns/extractTypes";
 import type { ComparedRow } from "./analysis/compare";
 import type { NearbyIntent } from "./analysis/nearbyEvents";
@@ -238,7 +238,7 @@ export interface BulkUndoArgs extends RequestOwned {
 }
 
 export interface Backend extends ExtractBackend {
-  listFormats(): Promise<FormatCatalogEntry[]>;
+  listFormats(): Promise<FormatCatalog>;
   saveFormat(definition: FormatDefinition, expected: FormatDefinition | null): Promise<FormatCatalogEntry>;
   deleteFormat(expected: FormatDefinition): Promise<void>;
   listProjects(): Promise<Wire.ProjectListing>;
@@ -394,7 +394,7 @@ class NativeBackend implements Backend {
   private readonly pendingAnalysisReads = new PendingRequests();
   private readonly pendingExports = new PendingRequests();
 
-  listFormats(): Promise<FormatCatalogEntry[]> { return invoke("list_formats"); }
+  listFormats(): Promise<FormatCatalog> { return invoke("list_formats"); }
   saveFormat(definition: FormatDefinition, expected: FormatDefinition | null): Promise<FormatCatalogEntry> {
     return acceptSave(
       () => invoke<FormatCatalogEntry>("save_format", { payload: { definition, expected } }).catch(rethrowCatalogError),

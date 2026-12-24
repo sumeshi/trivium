@@ -1,5 +1,4 @@
 {
-  "schemaVersion": 1,
   "id": "windows-path",
   "name": "Windows path candidate",
   "pattern": "(?:\\A|[^\\p{L}\\p{N}_])(?P<value>[A-Za-z]:\\\\(?:(?:[^\\\\\\r\\n\"'<>|:]+\\\\)*?[^\\\\\\r\\n\"'<>|:]*?\\.[A-Za-z0-9]{1,16}|[^\\s\"'<>|:,;]+))(?:\\z|[\\s\"',;)\\]}])",

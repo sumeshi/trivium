@@ -279,8 +279,6 @@ fn create_project_impl(
     job.check_cancelled()?;
     let mut imported = imported?;
     diagnostics.finish(imported.report.issue_count)?;
-    imported.report.full_diagnostics = Some(true);
-    imported.report.diagnostics_project_id = Some(project_id);
     imported.report.delimiter = if source_format == "csv" {
         Some(
             char::from(
@@ -291,8 +289,8 @@ fn create_project_impl(
     } else {
         None
     };
-    imported.report.recover = Some(options.recover);
-    imported.report.restore_annotations = Some(source_format == "csv" && restore_annotations);
+    imported.report.recover = options.recover;
+    imported.report.restore_annotations = source_format == "csv" && restore_annotations;
     imported.report.excluded_column_count =
         (!options.excluded_columns.is_empty()).then_some(options.excluded_columns.len());
     imported.report.encoding = prepared.encoding;
@@ -329,8 +327,8 @@ fn create_project_impl(
             .to_string(),
         ),
         import_report: Some(imported.report),
-        created_with_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
-        storage_version: imported.storage_version,
+        created_with_version: crate::version::CURRENT.into(),
+        has_json_types: imported.has_json_types,
         columns: imported.columns,
         json_parents: None,
         datetime_formats: None,

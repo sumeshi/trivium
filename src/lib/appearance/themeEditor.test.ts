@@ -88,7 +88,7 @@ test("six theme controls retain inherited colors without changing built-in or se
   assert.match(themeContrastWarning({ ...draft, colors: { ...draft.colors, surface: draft.colors.fg } }), /Main text.*table background/);
   const sameBackground = { ...draft, colors: { ...draft.colors, fg: draft.colors.bg } };
   assert.match(themeContrastWarning(sameBackground), /Main text.*window background/);
-  assert.equal(validThemeDraft(sameBackground), null);
+  assert.ok(validThemeDraft(sameBackground));
   assert.match(themeContrastWarning({ ...draft, colors: { ...draft.colors, "surface-weak": draft.colors.fg } }), /Main text.*weak surface/);
   assert.match(themeContrastWarning({ ...draft, colors: { ...draft.colors, muted: draft.colors["surface-weak"] } }), /Secondary text.*low contrast/);
   assert.match(themeContrastWarning({ ...draft, colors: { ...draft.colors, accent: draft.colors.bg } }), /Accent has low contrast/);
@@ -97,23 +97,17 @@ test("six theme controls retain inherited colors without changing built-in or se
   assert.match(themeContrastWarning({ ...draft, colors: { ...draft.colors, "border-strong": draft.colors.surface } }), /Control border.*low contrast/);
 });
 
-test("low-contrast drafts and imports are rejected before writing", async () => {
+test("low contrast is advisory when saving or importing colors", async () => {
   await environment(async f => {
     const draft = createThemeDraft("dark", "editor-contrast-copy");
-    const sameBackground = { ...draft, colors: { ...draft.colors, fg: draft.colors.bg } };
-    const weakSurface = { ...draft, colors: { ...draft.colors, "surface-weak": draft.colors.fg } };
+    draft.colors.fg = draft.colors.bg;
     const preview = beginThemePreview();
-    assert.ok(preview.apply(sameBackground), "editor preview still paints the warning draft");
-    assert.throws(() => preview.save(sameBackground), /Main text.*low contrast/);
-    preview.cancel();
-    for (const [id, definition] of [["low-contrast-bg", sameBackground], ["low-contrast-weak", weakSurface]] as const) {
-      const path = `/source/${id}.json`;
-      f.files.set(path, JSON.stringify({ ...definition, id }));
-      await assert.rejects(importThemeFile(path), /low contrast/);
-      assert.equal(getUserTheme(`user:${id}`), null);
-      assert.equal(f.files.has(`/managed/themes/${id}.json`), false);
-    }
-    assert.deepEqual(f.writes, []);
+    assert.ok(preview.apply(draft));
+    await preview.save(draft);
+    assert.equal(getUserTheme("user:editor-contrast-copy")?.colors.fg, draft.colors.bg);
+    f.files.set("/source/theme.json", JSON.stringify({ ...draft, id: "import-contrast" }));
+    await importThemeFile("/source/theme.json");
+    assert.equal(getUserTheme("user:import-contrast")?.colors.fg, draft.colors.bg);
   });
 });
 
@@ -142,7 +136,7 @@ test("a preview cancelled before or after startup finishes restores the saved th
     for (const closeEarly of [true, false]) {
       await setTheme("light");
       const gate = deferred();
-      f.files.set("/managed/theme.json", JSON.stringify({ version: 2, theme: "dark" }));
+      f.files.set("/managed/theme.json", JSON.stringify({ theme: "dark" }));
       f.holdRead("/managed/theme.json", gate.promise);
       const startup = initTheme();
       await turn();
@@ -188,7 +182,7 @@ test("accent edits inherit focus color unless the imported profile specifies one
   await environment(async f => {
     for (const [id, border] of [["editor-auto-focus", undefined], ["editor-fixed-focus", "#729ace"]]) {
       const path = `/source/${id}.json`;
-      f.files.set(path, JSON.stringify({ type: "trivium-theme", version: 1, id, name: id, base: "trivium",
+      f.files.set(path, JSON.stringify({ type: "trivium-theme", id, name: id, base: "trivium",
         colors: { accent: "#9ec5ef", "accent-border": border, "surface-weak": "#223344" } }));
       const imported = await importThemeFile(path);
       assert.ok(imported);

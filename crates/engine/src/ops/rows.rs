@@ -438,7 +438,7 @@ fn text_budget_keeps_a_display_prefix_even_when_decoding_in_reverse_order() {
     };
     assert_eq!(page.bytes, 12);
     for index in (0..3).rev() {
-        let cell = crate::value_utils::build_cell(&AnyValue::String("全"), None, "x");
+        let cell = crate::value_utils::build_cell(&AnyValue::String("全"));
         let row = &mut page.rows[index];
         row.cells.insert("x".into(), cell);
         page.bytes += cell_bytes(row);

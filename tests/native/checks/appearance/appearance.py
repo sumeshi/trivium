@@ -170,7 +170,7 @@ def verify_appearance(app, data: dict, root: Path, evidence: Path, report: dict)
     theme_source = directory / "themes" / f"{theme_id}-input.json"
     image_source = root / f"{theme_id}.png"
     exported = root / f"{theme_id}-export.json"
-    definition = {"type": "trivium-theme", "version": 1, "id": theme_id, "name": "Appearance test", "base": "dark",
+    definition = {"type": "trivium-theme", "id": theme_id, "name": "Appearance test", "base": "dark",
                   "colors": {"accent": "#aabbdd", "bg": "#15191f", "surface": "#202632"}}
     theme_source.write_text(json.dumps(definition), encoding="utf-8")
     theme_bytes = theme_source.read_bytes()
@@ -240,7 +240,7 @@ def verify_appearance(app, data: dict, root: Path, evidence: Path, report: dict)
         assert theme_source.read_bytes() == theme_bytes and image_source.read_bytes() == image_bytes
         theme_source.unlink()
         image_source.unlink()
-        wait_for(lambda: _saved(directory / "appearance.json"), lambda value: value == {"version": 2, "enabled": True, "strength": 64}, "simplified background settings reach native storage")
+        wait_for(lambda: _saved(directory / "appearance.json"), lambda value: value == {"enabled": True, "strength": 64}, "simplified background settings reach native storage")
         web.script("localStorage.removeItem('trivium:wallpaper');")
         diagnostic = web.diagnostics()
         target = NormalWindowClose(app.application)

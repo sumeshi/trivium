@@ -17,7 +17,7 @@ function fixture(onCreate?: (args: CreateProjectArgs) => void) {
       calls.push(structuredClone(args));
       onCreate?.(args);
       if (failure) throw new Error('Unreadable source record');
-      const project: ProjectSummary = { meta: { description: null, source_sha256: null, source_file_name: null, source_format: null, source_size: null, source_path: null, storage_version: 2, columns: [], id: String(projects.length), name: args.path!,
+      const project: ProjectSummary = { meta: { description: null, source_sha256: null, source_file_name: null, source_format: null, source_size: null, source_path: null, created_with_version: "0.8.0", has_json_types: false, columns: [], id: String(projects.length), name: args.path!,
         created_at: '2026-11-26', total_records: 2, flagged_records: 0 } };
       projects.push(project);
       return project;
@@ -115,7 +115,7 @@ test('native creation passes the explicit import options and leaves older caller
 });
 
 test('import status distinguishes repairs and known skips from an unreadable, uncounted remainder', () => {
-  const report: ImportReport = { encoding: 'UTF-8', bom: false, hasHeaders: null, sourceRecords: 8,
+  const report: ImportReport = { encoding: 'UTF-8', bom: false, hasHeaders: null, recover: true, restoreAnnotations: false, sourceRecords: 8,
     importedRecords: 5, skippedRecords: 3, repairedRecords: 0, generatedColumns: 0, unreadableTail: true,
     issueCount: 3, issues: [] };
   assert.equal(importNeedsAttention(undefined), false);
@@ -144,7 +144,7 @@ controls.$destroy();
 test('the saved import report allows keyboard scrolling, traps focus, and Escape closes without changing data', () => runSvelteTest(String.raw`
 globalThis.HTMLElement=class {};
 const Report=await compileHeadless('app/ImportReportDialog');
-const report={encoding:'UTF-8',bom:false,hasHeaders:null,sourceRecords:2,importedRecords:1,skippedRecords:1,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:1,issues:[]};
+const report={encoding:'UTF-8',bom:false,hasHeaders:null, recover: true, restoreAnnotations: false,sourceRecords:2,importedRecords:1,skippedRecords:1,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:1,issues:[]};
 const dialog=await mountHeadless(Report,{report,fileName:'evidence.jsonl',format:'jsonl'});
 const focus=[];let closed=0;
 const closeButton={focus(){focus.push('close');}},reportBody={focus(){focus.push('report');}};

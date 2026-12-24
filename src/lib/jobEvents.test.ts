@@ -65,7 +65,7 @@ const extraction = state.startExtraction({
   sourceName: 'source.csv',
   request: {
     projectId: 'case', columns: ['c1'], scope: 'filtered',
-    format: { schemaVersion: 1, id: 'ipv4', name: 'IPv4', pattern: '[0-9.]+' },
+    format: { id: 'ipv4', name: 'IPv4', pattern: '[0-9.]+' },
   },
 });
 await settle();

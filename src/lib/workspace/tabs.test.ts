@@ -16,7 +16,7 @@ function deferred<T>() {
 }
 
 function summary(id: string): ProjectSummary {
-  return { meta: { description: null, source_sha256: null, source_format: null, source_size: null, source_path: null, storage_version: 2, columns: [], id, name: id, source_file_name: `${id}.csv`, created_at: "2026-11-11",
+  return { meta: { description: null, source_sha256: null, source_format: null, source_size: null, source_path: null, created_with_version: "0.8.0", has_json_types: false, columns: [], id, name: id, source_file_name: `${id}.csv`, created_at: "2026-11-11",
     total_records: 100, flagged_records: 0 } };
 }
 
@@ -350,7 +350,7 @@ test("Recent keeps edits made during discovery and accepts later refreshes", asy
 });
 
 function view(search = "keep"): ViewState {
-  return { version: 1, search, searchColumns: ["c1"], flagFilter: "safe", bookmarkedOnly: true,
+  return { search, searchColumns: ["c1"], flagFilter: "safe", bookmarkedOnly: true,
     condition: { type: "group", id: "root", kind: "and", collapsed: false, children: [] },
     sortKey: "c1", sortDirection: "desc", hiddenColumns: ["c2"], columnWidths: { c1: 200 }, logicalRow: 299 };
 }

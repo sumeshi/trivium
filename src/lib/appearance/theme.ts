@@ -7,7 +7,6 @@ import { createCachedTheme, createThemePreference, DEFAULT_THEME, EDITABLE_THEME
   parseTheme, parseUserTheme, registerUserTheme, THEME_OPTIONS, THEME_PAINT_STORAGE_KEY, THEME_STORAGE_KEY,
   themeBase } from "./themeModel.ts";
 import type { Theme, UserTheme } from "./themeModel.ts";
-import { assertThemeContrast } from "./themeEditor.ts";
 import { acceptSave, acceptSavePreparation, trackAcceptedSave } from "../workspace/saveDrain.ts";
 import { CatalogRejectedError, rethrowCatalogError } from "../errors.ts";
 import { readImportText } from "../utils/boundedText.ts";
@@ -88,27 +87,15 @@ export async function initTheme() {
   } catch (error) {
     if (load === catalogLoad) themeCatalogWarning.set(error instanceof Error ? error.message : "Could not load custom themes.");
   }
-  let saved: Theme | null = null;
-  let unresolvedPreference = false;
-  try {
-    await pendingWrite;
-    const raw = await readPreference("theme.json");
-    saved = parseSavedTheme(raw);
-    unresolvedPreference = raw !== null && saved === null;
-  } catch {}
+  await pendingWrite;
+  const raw = await readPreference("theme.json", THEME_KEY);
   if (revision !== themeRevision) return;
-  let cached: Theme | null = null;
-  let unresolvedCache = false;
-  if (!saved) {
-    try {
-      const raw = localStorage.getItem(THEME_KEY);
-      cached = parseSavedTheme(raw);
-      unresolvedCache = raw !== null && cached === null;
-    } catch {}
-  }
-  const next = saved ?? cached ?? DEFAULT_THEME;
-  if (!unresolvedPreference && !unresolvedCache) {
+  const saved = parseSavedTheme(raw);
+  const next = saved ?? DEFAULT_THEME;
+  if (saved || raw === null) {
     cacheThemePreference(next, JSON.stringify(createThemePreference(next)));
+  } else if (!get(themeCatalogWarning)) {
+    themeCatalogWarning.set("Could not load the selected theme. Using the default theme.");
   }
   if (previewOwner === null) applyThemeAttr(next);
   theme.set(next);
@@ -134,7 +121,7 @@ type ConfirmThemeReplacement = (name: string) => boolean | Promise<boolean>;
 export function importThemeFile(path: string, confirmReplace: ConfirmThemeReplacement = () => false): Promise<Theme | null> {
   return acceptSavePreparation(async () => {
     const selectionRevision = explicitSelectionRevision, intent = ++writeIntent;
-    const definition = assertThemeContrast(parseUserTheme(await readImportText(path, "theme")));
+    const definition = parseUserTheme(await readImportText(path, "theme"));
     const saved = await storeUserTheme(definition, selectionRevision, intent, { confirmReplace });
     return saved ? `user:${definition.id}` as const : null;
   });
@@ -224,7 +211,7 @@ export function beginThemePreview() {
     save(input: UserTheme): Promise<Theme> {
       if (!current()) return Promise.reject(new Error("The selected theme changed. Reopen the color editor."));
       if (saving) return Promise.reject(new Error("The theme is already being saved."));
-      const definition = assertThemeContrast(parseUserTheme(input));
+      const definition = parseUserTheme(input);
       saving = true;
       return acceptSavePreparation(() => storeUserTheme(definition, selectionRevision, ++writeIntent, target))
         .then(() => `user:${definition.id}` as Theme).finally(() => { saving = false; });

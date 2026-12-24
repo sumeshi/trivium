@@ -2,8 +2,6 @@ use crate::ops::rows::QueryFilters;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use anyhow::Context as _;
-use semver::Version;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -19,7 +17,7 @@ mod file;
 
 /// A filter snapshot describes every filter.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PresetFilters {
     pub search: String,
     pub search_columns: Vec<String>,
@@ -28,8 +26,9 @@ pub struct PresetFilters {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PresetFile {
-    pub version: Version,
+    pub version: String,
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
@@ -93,7 +92,7 @@ pub struct LoadPresetPayload {
 
 #[derive(Debug, Serialize)]
 pub struct PresetData {
-    pub version: Version,
+    pub version: String,
     pub name: Option<String>,
     pub condition: Option<Node>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -127,7 +126,7 @@ pub fn extract_columns(node: &Node) -> Vec<String> {
 pub fn save_preset(store: &ProjectsStore, payload: SavePresetPayload) -> Result<(), AppError> {
     let (meta, _) = store.project_data(&payload.project_id)?;
     let preset = PresetFile {
-        version: Version::parse(env!("CARGO_PKG_VERSION")).expect("Cargo package version"),
+        version: crate::version::CURRENT.into(),
         name: payload.name,
         condition: payload.condition,
         filters: payload.filters,
@@ -156,17 +155,8 @@ pub fn load_preset(
     let path = PathBuf::from(&payload.source);
     let data = file::read(&path)?;
     let json = data.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&data);
-    let mut preset: PresetFile = serde_json::from_slice(json)
-        .with_context(|| format!("failed to parse preset {}", payload.source))
-        .map_err(AppError::from)?;
-    let current = Version::parse(env!("CARGO_PKG_VERSION")).expect("Cargo package version");
-    if (preset.version.major, preset.version.minor) != (current.major, current.minor) {
-        return Err(AppError::Message(format!(
-            "This preset was saved with Trivium {}. This build supports {}.{}.x presets.",
-            preset.version, current.major, current.minor
-        )));
-    }
-    crate::import::columns::resolve_saved(&mut preset.columns);
+    let mut preset = crate::version::decode("preset", json, |p: &PresetFile| &p.version)
+        .map_err(AppError::InvalidInput)?;
     validate_preset(&preset)?;
 
     let unknown_columns = match payload.project_id {

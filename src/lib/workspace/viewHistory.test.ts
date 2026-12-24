@@ -43,7 +43,7 @@ test("history reset and tab restore discard offsets from the previous history", 
 test("replacing a saved format definition keeps the previous matcher in history", () => {
   const conditions = createConditionState();
   const history = createViewHistory();
-  const oldFormat = { schemaVersion: 1 as const, id: "local-pattern", name: "Local pattern", pattern: "old" };
+  const oldFormat = { id: "local-pattern", name: "Local pattern", pattern: "old" };
   conditions.filterByFormat(["c1"], oldFormat, "old");
   const previous = structuredClone(get(conditions.conditionTree));
   history.resetHistory(previous, 19);
@@ -61,12 +61,12 @@ test("format validation and exact-value mode changes are structural while value 
   const conditions = createConditionState();
   const history = createViewHistory();
   conditions.filterByFormat(["c1"], {
-    schemaVersion: 1, id: "address", name: "Address", pattern: "[0-9.]+",
+    id: "address", name: "Address", pattern: "[0-9.]+",
   });
   const id = get(conditions.conditionTree).children[0].id;
   history.resetHistory(get(conditions.conditionTree), 0);
   conditions.patchFormatCondition(id, { format: {
-    schemaVersion: 1, id: "address", name: "Address", pattern: "[0-9.]+", validation: "ipv4-like",
+    id: "address", name: "Address", pattern: "[0-9.]+", validation: "ipv4-like",
   } });
   history.recordAppliedCondition(8, get(conditions.conditionTree), 0);
   conditions.patchFormatCondition(id, { equals: "192" });

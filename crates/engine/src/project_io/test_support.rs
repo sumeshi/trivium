@@ -10,10 +10,10 @@ pub fn read_project_dataframe(path: &Path) -> Result<DataFrame> {
         .context("failed to read parquet file")
 }
 
-pub fn write_project_dataframe(path: &Path, df: &mut DataFrame) -> Result<()> {
+pub fn write_project_dataframe(path: &Path, id: uuid::Uuid, df: &mut DataFrame) -> Result<()> {
     let file =
         File::create(path).with_context(|| format!("failed to create parquet file {:?}", path))?;
-    let writer = ParquetWriter::new(file);
+    let writer = ParquetWriter::new(file).with_key_value_metadata(Some(project_identity(id)));
     writer.finish(df).context("failed to write parquet file")?;
     Ok(())
 }

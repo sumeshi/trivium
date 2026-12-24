@@ -78,10 +78,8 @@ function columnMap<T>(value: unknown, validate: (item: unknown) => item is T): v
 export function restoreView(
   value: ViewState,
   columns: readonly string[],
-  warnings: string[] = [],
 ): SavedView | null {
-  if (!isRecord(value) || value.version !== 1 || Object.hasOwn(value, "offset")
-    || typeof value.search !== "string" || !strings(value.searchColumns)
+  if (!isRecord(value) || typeof value.search !== "string" || !strings(value.searchColumns)
     || !isFlagFilterValue(value.flagFilter) || typeof value.bookmarkedOnly !== "boolean"
     || !strings(value.hiddenColumns) || (value.sortKey !== null && typeof value.sortKey !== "string")
     || (value.sortDirection !== "asc" && value.sortDirection !== "desc")
@@ -89,59 +87,23 @@ export function restoreView(
     || typeof value.logicalRow !== "number" || !Number.isSafeInteger(value.logicalRow) || value.logicalRow < 0
     || (value.frozenThrough !== undefined && typeof value.frozenThrough !== "string")
     || (value.noteColumnWidth !== undefined && !positiveWidth(value.noteColumnWidth))
-    || (value.columnOrder !== undefined && !strings(value.columnOrder))
-    || (value.columnFormats !== undefined && !columnMap(value.columnFormats, isColumnDisplayFormat))) {
+    || (value.columnOrder !== undefined && !strings(value.columnOrder))) {
     return null;
   }
+  const { columnFormats, ...view } = value;
+  if (columnFormats !== undefined && !columnMap(columnFormats, isColumnDisplayFormat)) return null;
   const condition = value.condition === null ? rootGroup() : conditionTree(value.condition);
   if (!condition) {
     return null;
   }
   const known = new Set(columns);
-  function ids(items: string[], name: string): string[] {
-    const missing: string[] = [];
-    const result = items.filter(id => {
-      if (known.has(id)) return true;
-      missing.push(id);
-      return false;
-    });
-    if (missing.length) warnings.push(name + " " + missing.join(", "));
-    return result;
-  }
-  function entries<T>(items: Record<string, T>, name: string): Record<string, T> {
-    const all = Object.entries(items);
-    const kept = all.filter(([id]) => known.has(id));
-    if (kept.length !== all.length) warnings.push(name);
-    return Object.fromEntries(kept);
-  }
-
-  const searchColumns = ids(value.searchColumns, "search columns");
-  let { sortKey, frozenThrough, groupPanel } = value;
-  if (sortKey !== null && !known.has(sortKey)) {
-    warnings.push("sort column " + sortKey);
-    sortKey = null;
-  }
-  if (frozenThrough && !known.has(frozenThrough)) {
-    warnings.push("frozen column " + frozenThrough);
-    frozenThrough = undefined;
-  }
-  if (groupPanel && (groupPanel.columns.some(id => !known.has(id))
-    || groupPanel.filter?.selection.columns.some(id => !known.has(id))
-    || (groupPanel.timeColumn !== undefined && !known.has(groupPanel.timeColumn)))) {
-    warnings.push("grouping");
-    groupPanel = undefined;
-  }
-  return {
-    condition, search: value.search, searchColumns,
-    flagFilter: value.flagFilter, bookmarkedOnly: value.bookmarkedOnly,
-    hiddenColumns: ids(value.hiddenColumns, "hidden columns"),
-    ...(frozenThrough !== undefined ? { frozenThrough } : {}),
-    sortKey, sortDirection: value.sortDirection,
-    columnWidths: entries(value.columnWidths, "column widths"),
-    ...(value.noteColumnWidth !== undefined ? { noteColumnWidth: value.noteColumnWidth } : {}),
-    ...(value.columnOrder ? { columnOrder: [...new Set(ids(value.columnOrder, "column order"))] } : {}),
-    ...(value.columnFormats ? { columnFormats: entries(value.columnFormats, "column formats") } : {}),
-    ...(groupPanel ? { groupPanel } : {}),
-    logicalRow: value.logicalRow,
-  };
+  const { sortKey, frozenThrough, groupPanel } = value;
+  const unknown = (id: string) => !known.has(id);
+  if (value.searchColumns.some(unknown) || value.hiddenColumns.some(unknown)
+    || value.columnOrder?.some(unknown) || Object.keys(value.columnWidths).some(unknown)
+    || Object.keys(columnFormats ?? {}).some(unknown)
+    || (sortKey !== null && unknown(sortKey)) || (frozenThrough && unknown(frozenThrough))
+    || groupPanel?.columns.some(unknown) || groupPanel?.filter?.selection.columns.some(unknown)
+    || (groupPanel?.timeColumn !== undefined && unknown(groupPanel.timeColumn))) return null;
+  return { ...view, condition, ...(columnFormats ? { columnFormats } : {}) };
 }

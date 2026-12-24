@@ -57,20 +57,8 @@ fn closing_quote_suffix_never_merges_evidence_and_recovery_resumes_at_the_next_r
             recover,
             ..Default::default()
         };
-        let preview = preview_import(PreviewImportPayload {
-            path: path.to_string_lossy().into(),
-            delimiter: None,
-            import_options: Some(options.clone()),
-            restore_annotations: None,
-        });
         let result = read(&path, &options, limits());
         if recover {
-            let preview = preview.unwrap();
-            assert_eq!(preview.rows.len(), 2);
-            assert!(preview
-                .warnings
-                .iter()
-                .any(|w| w.contains("closing quote") && w.contains("line 4")));
             let (frame, summary) = result.unwrap();
             assert_eq!(summary.report.skipped_records, 1);
             assert_eq!(summary.report.issues[0].source_record, Some(4));
@@ -86,13 +74,11 @@ fn closing_quote_suffix_never_merges_evidence_and_recovery_resumes_at_the_next_r
             assert_eq!(text.get(0), Some("escaped \"q\""));
             assert_eq!(text.get(1), Some("bare\"quote"));
         } else {
-            let preview_error = preview.unwrap_err().to_string();
             let error = result.err().unwrap();
             assert!(
-                preview_error.contains("closing quote") && preview_error.contains("line 4"),
-                "{preview_error}"
+                error.contains("closing quote") && error.contains("line 4"),
+                "{error}"
             );
-            assert_eq!(preview_error, error);
         }
     }
     // Even a wider malformed first record cannot establish a headerless schema.

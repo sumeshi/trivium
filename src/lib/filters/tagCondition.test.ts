@@ -89,7 +89,7 @@ test("nested tag conditions and exact literal values survive portable presets an
     sortKey: null, sortDirection: null, unknown_columns: [] });
   assert.deepEqual(get(workspace.conditionPayload), wire);
   const condition = cloneTree(get(workspace.conditionTree));
-  const saved = { version: 1, condition, search: "keep", searchColumns: [], flagFilter: "all" as const,
+  const saved = { condition, search: "keep", searchColumns: [], flagFilter: "all" as const,
     bookmarkedOnly: false, hiddenColumns: [], sortKey: null, sortDirection: "asc" as const, columnWidths: {}, logicalRow: 7 };
   const restored = restoreView(JSON.parse(JSON.stringify(saved)), ["c1"]);
   assert.ok(restored);

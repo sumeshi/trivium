@@ -11,6 +11,14 @@
 
 - Preserve values and precision. Distinguish missing values from empty strings and literal text. Never silently drop data or present stale results as current.
 - Distinguish temporary data from saved work. Show what users are about to delete or replace before they confirm.
+- Keep previews small. Show the readable prefix and explain where parsing stopped. Leave recovery to an explicit import option.
+
+## Compatibility
+
+- Version only data and interfaces that depend on a release. Use the application version and one shared check at the boundary. Match major and minor versions across patch releases.
+- Validate simple settings, themes, and pattern files by their contents. Keep them free of version numbers.
+- Reject incompatible data before use. Report the reason and preserve the original. Ignore invalid settings as a unit and use defaults. One bad file must not disable unrelated items.
+- Remove obsolete readers, migrations, fixtures, and tests when support ends. Keep tests for rejection, data integrity, and current behavior.
 
 ## Interface
 
@@ -24,6 +32,7 @@
 - Test observable behavior and important edge cases. Share cases for common rules. Avoid duplicate tests and assertions tied to implementation details.
 - When bugs recur, revisit the design. Fix the root cause, check other affected workflows, and add a regression test.
 - Support review findings with evidence and explain the impact.
+- Revisit these principles during quality reviews and before each release. Update them when decisions change.
 
 ## Documentation
 

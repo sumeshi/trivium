@@ -309,16 +309,14 @@ fn preset_reports_unknown_columns_case_insensitively() {
 }
 
 #[test]
-fn preset_accepts_matching_major_and_minor_and_rejects_legacy_numbers() {
+fn preset_accepts_patch_releases() {
     let (root, store, _, _, _) = setup();
     let path = root.path().join("preset.json");
     let mut version = semver::Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
     version.patch += 1;
     fs::write(&path, serde_json::json!({"version": version}).to_string()).unwrap();
     let loaded = load_preset(&store, load_payload(None, &path)).unwrap();
-    assert_eq!(loaded.version, version);
-    fs::write(&path, r#"{"version":2}"#).unwrap();
-    assert!(load_preset(&store, load_payload(None, &path)).is_err());
+    assert_eq!(loaded.version, version.to_string());
 }
 
 #[test]
@@ -326,7 +324,7 @@ fn preset_rejects_unsupported_version() {
     let (root, store, _id_a, id_b, _ids) = setup();
     let destination = root.path().join("preset.json");
     for version in ["0.6.2", "99.0.1"] {
-        let json = serde_json::json!({"version": version, "hiddenColumns": []});
+        let json = serde_json::json!({"version": version, "unrecognized": true});
         let original = serde_json::to_vec(&json).unwrap();
         fs::write(&destination, &original).unwrap();
         let error = load_preset(&store, load_payload(Some(id_b), &destination))

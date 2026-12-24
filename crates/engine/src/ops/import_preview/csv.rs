@@ -5,19 +5,14 @@ use crate::{
     import::{
         csv::{
             check_annotation_headers, complete_prefix, flag_entry, strict_min_fields,
-            unreadable_tail, validate_recovery_record, validate_width, PhysicalPositions,
-            QuoteCheckedReader,
+            validate_width, PhysicalPositions, QuoteCheckedReader,
         },
         options::ImportOptions,
     },
     jobs::JobContext,
 };
 
-fn reader(
-    source: &[u8],
-    separator: u8,
-    flexible: bool,
-) -> (csv::Reader<impl std::io::Read>, PhysicalPositions) {
+fn reader(source: &[u8], separator: u8) -> (csv::Reader<impl std::io::Read>, PhysicalPositions) {
     // csv-core consumes one UTF-8 BOM. Supply a marker so a literal leading
     // U+FEFF in already-decoded source text remains evidence.
     let mut bytes = Vec::with_capacity(source.len() + 3);
@@ -32,7 +27,7 @@ fn reader(
     );
     let reader = csv::ReaderBuilder::new()
         .has_headers(false)
-        .flexible(flexible)
+        .flexible(true)
         .delimiter(separator)
         .from_reader(checked);
     (reader, positions)
@@ -40,7 +35,7 @@ fn reader(
 
 fn candidate(source: &[u8], complete: bool, separator: u8) -> Option<usize> {
     let prefix = complete_prefix(source, complete, separator);
-    let (mut reader, positions) = reader(prefix, separator, true);
+    let (mut reader, positions) = reader(prefix, separator);
     let mut row = csv::StringRecord::new();
     let mut count = 0;
     let mut width = 0;
@@ -93,7 +88,7 @@ pub(super) fn preview(
     } else {
         complete_prefix(source, false, separator)
     };
-    let (mut reader, positions) = reader(prefix, separator, options.recover || restore_annotations);
+    let (mut reader, positions) = reader(prefix, separator);
     let mut headers = Vec::new();
     let mut expected = 0;
     let mut annotation_width = 0;
@@ -140,88 +135,51 @@ pub(super) fn preview(
     let mut rows = Vec::new();
     let mut unequal = false;
     let mut minimum = strict_min_fields(expected, annotation_width, restore_annotations);
-    for (index, record) in reader.byte_records().enumerate() {
-        if index >= super::MAX_SAMPLE_RECORDS {
-            result.truncated = true;
-            break;
-        }
+    for record in reader.records() {
         job.check_cancelled()?;
-        let raw = match record {
-            Ok(raw) => raw,
-            Err(error) => {
-                if options.recover && unreadable_tail(&error).is_some() {
-                    result.warning(positions.error(&error));
-                    result.truncated = true;
-                    break;
-                }
-                return Err(positions.parse_error("CSV data", &error));
-            }
-        };
-        let start = positions.record(raw.position())?;
-        let record_width = raw.len();
-        let record = match csv::StringRecord::from_byte_record(raw) {
-            Ok(record) => start.quote_error().map_or(Ok(record), Err),
-            Err(error) => Err(AppError::InvalidImportSource(format!(
-                "Failed to parse the CSV data: {}",
-                PhysicalPositions::utf8_error(start.line, error.utf8_error())
-            ))),
-        };
-        if options.recover {
-            if let Some(error) = validate_recovery_record(
-                record.as_ref().ok(),
-                record_width,
-                start.line,
-                restore,
-                annotation_width,
-            )? {
-                result.warning(format!(
-                    "CSV line {}: Invalid restored annotation: {error}",
-                    start.line
-                ));
-                continue;
-            }
-        }
-        let record = match record {
-            Ok(record) => record,
-            Err(error) => {
-                if !options.recover {
-                    return Err(error);
-                }
-                result.warning(error.to_string());
-                continue;
-            }
-        };
         if rows.len() == MAX_ROWS {
             result.truncated = true;
             break;
         }
+        let record = match record {
+            Ok(record) => record,
+            Err(error) => {
+                result.stop(positions.error(&error));
+                break;
+            }
+        };
+        let start = positions.record(record.position())?;
+        if let Some(error) = start.quote_error() {
+            result.stop(error);
+            break;
+        }
+        let record_width = record.len();
         if !has_headers && rows.is_empty() {
             expected = record_width;
             minimum = expected;
         }
         let unequal_for_strict = !(minimum..=expected).contains(&record_width);
-        if !options.recover {
-            if unequal_for_strict {
-                return Err(AppError::InvalidImportSource(format!(
-                    "Failed to parse the CSV data: CSV record at line {} has {record_width} fields; expected {expected}.",
-                    start.line
-                )));
-            }
-            if restore {
-                if let Err(error) = flag_entry(&record) {
-                    return Err(AppError::InvalidImportSource(format!(
-                        "Invalid annotation at CSV record {} (line {}): {error}",
-                        rows.len() + 1,
-                        start.line
-                    )));
-                }
-            }
-            validate_width(
-                record_width,
-                annotation_width,
-                format_args!("CSV record at line {}", start.line),
-            )?;
+        if unequal_for_strict && !options.recover {
+            result.stop(format!(
+                "CSV line {} has {record_width} fields, expected {expected}.",
+                start.line
+            ));
+            break;
         }
+        if restore {
+            if let Err(error) = flag_entry(&record) {
+                result.stop(format!(
+                    "Invalid annotation at CSV line {}. {error}",
+                    start.line
+                ));
+                break;
+            }
+        }
+        validate_width(
+            record_width,
+            annotation_width,
+            format_args!("CSV record at line {}", start.line),
+        )?;
         unequal |= unequal_for_strict;
         width = width.max(record_width);
         rows.push(record);

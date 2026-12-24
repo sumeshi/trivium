@@ -2,7 +2,6 @@ import { BUILTIN_THEMES } from "./themeCatalog.generated.ts";
 import { MAX_THEME_BYTES } from "../generated/engine.ts";
 
 export const DEFAULT_THEME = "light" as const;
-export const THEME_PREFERENCE_VERSION = 2 as const;
 export const THEME_STORAGE_KEY = "trivium:theme";
 export const THEME_PAINT_STORAGE_KEY = "trivium:theme-paint";
 export type BuiltinTheme = (typeof BUILTIN_THEMES)[number]["id"];
@@ -16,14 +15,12 @@ export const EDITABLE_THEME_COLORS = ["bg", "fg", "muted", "surface", "surface-w
 export type ThemeColor = (typeof EDITABLE_THEME_COLORS)[number];
 export interface UserTheme {
   type: "trivium-theme";
-  version: 1;
   id: string;
   name: string;
   base: BuiltinTheme;
   colors: Partial<Record<ThemeColor, string>>;
 }
 export interface CachedTheme {
-  version: 1;
   theme: Theme;
   base: BuiltinTheme;
   colors: Partial<Record<ThemeColor, string>>;
@@ -58,8 +55,8 @@ export function parseUserTheme(value: unknown): UserTheme {
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a Trivium theme.");
   const record = value as Record<string, unknown>;
-  if (Object.keys(record).some(key => !["type", "version", "id", "name", "base", "colors"].includes(key))
-    || record.type !== "trivium-theme" || record.version !== 1) throw new Error("Expected a version 1 Trivium theme.");
+  if (Object.keys(record).some(key => !["type", "id", "name", "base", "colors"].includes(key))
+    || record.type !== "trivium-theme") throw new Error("Expected a Trivium theme.");
   if (typeof record.id !== "string" || !validThemeId(record.id)) throw new Error("Theme ID must use lowercase letters, digits, dashes or underscores and a regular filename.");
   if (typeof record.name !== "string" || !record.name.trim() || record.name.length > 64) throw new Error("Theme name must contain 1–64 characters.");
   const base = parseBuiltinTheme(record.base);
@@ -71,7 +68,7 @@ export function parseUserTheme(value: unknown): UserTheme {
     if (typeof color !== "string" || !/^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(color)) throw new Error(`Use an opaque hex color for ${key}.`);
     colors[key as ThemeColor] = color.toLowerCase();
   }
-  return { type: "trivium-theme", version: 1, id: record.id, name: record.name.trim(), base, colors };
+  return { type: "trivium-theme", id: record.id, name: record.name.trim(), base, colors };
 }
 export function registerUserTheme(definition: UserTheme): Theme {
   const validated = parseUserTheme(definition);
@@ -105,14 +102,14 @@ export function exportTheme(value: Theme, id: string): UserTheme {
     }
     if (/^#[\da-f]{3}(?:[\da-f]{3})?$/i.test(color)) colors[key] = color;
   }
-  return parseUserTheme({ type: "trivium-theme", version: 1, id, name: `${definition.name} copy`, base: definition.id, colors });
+  return parseUserTheme({ type: "trivium-theme", id, name: `${definition.name} copy`, base: definition.id, colors });
 }
 
-export interface ThemePreference { version: typeof THEME_PREFERENCE_VERSION; theme: Theme; revision?: string; }
+export interface ThemePreference { theme: Theme; revision?: string; }
 
 function themeDefinitionRevision(definition: UserTheme): string {
   const colors = Object.entries(definition.colors).sort(([left], [right]) => left.localeCompare(right));
-  const content = JSON.stringify([definition.type, definition.version, definition.id, definition.name,
+  const content = JSON.stringify([definition.type, definition.id, definition.name,
     definition.base, colors]);
   let first = 0x811c9dc5, second = 0x9e3779b9;
   for (let index = 0; index < content.length; index++) {
@@ -122,12 +119,13 @@ function themeDefinitionRevision(definition: UserTheme): string {
   }
   return first.toString(16).padStart(8, "0") + second.toString(16).padStart(8, "0");
 }
-function parsePreferenceRecord(value: unknown): Record<string, unknown> | null {
+function parsePreferenceRecord(value: unknown, cached = false): Record<string, unknown> | null {
   let record = value;
   if (typeof record === "string") { try { record = JSON.parse(record); } catch { return null; } }
   if (!record || typeof record !== "object" || Array.isArray(record)) return null;
   const candidate = record as Record<string, unknown>;
-  if (!own(candidate, "version") || candidate.version !== THEME_PREFERENCE_VERSION
+  const fields = cached ? ["theme", "revision", "base", "colors"] : ["theme", "revision"];
+  if (Object.keys(candidate).some(key => !fields.includes(key))
     || !own(candidate, "theme") || typeof candidate.theme !== "string") return null;
   if (candidate.revision !== undefined
     && (typeof candidate.revision !== "string" || !THEME_REVISION_PATTERN.test(candidate.revision))) return null;
@@ -147,28 +145,21 @@ export function parseSavedThemeReference(value: unknown): Theme | null {
 export function createThemePreference(value: Theme, definition?: UserTheme): ThemePreference {
   const source = value.startsWith("user:") ? definition ?? getUserTheme(value) : null;
   return source
-    ? { version: THEME_PREFERENCE_VERSION, theme: value, revision: themeDefinitionRevision(source) }
-    : { version: THEME_PREFERENCE_VERSION, theme: value };
+    ? { theme: value, revision: themeDefinitionRevision(source) }
+    : { theme: value };
 }
 
 export function createCachedTheme(value: Theme): CachedTheme {
   const definition = getUserTheme(value);
   const base = definition?.base ?? parseBuiltinTheme(value) ?? DEFAULT_THEME;
   return definition
-    ? { version: 1, theme: value, base, colors: { ...definition.colors }, revision: themeDefinitionRevision(definition) }
-    : { version: 1, theme: value, base, colors: {} };
+    ? { theme: value, base, colors: { ...definition.colors }, revision: themeDefinitionRevision(definition) }
+    : { theme: value, base, colors: {} };
 }
 export function parseCachedTheme(value: unknown): CachedTheme | null {
-  let record = value;
-  if (typeof record === "string") { try { record = JSON.parse(record); } catch { return null; } }
-  if (!record || typeof record !== "object" || Array.isArray(record)) return null;
-  const candidate = record as Record<string, unknown>;
-  if (!own(candidate, "version") || candidate.version !== 1
-    || !own(candidate, "theme") || typeof candidate.theme !== "string"
-    || !own(candidate, "base") || typeof candidate.base !== "string"
-    || !own(candidate, "colors") || !candidate.colors || typeof candidate.colors !== "object" || Array.isArray(candidate.colors)) return null;
-  if (candidate.revision !== undefined
-    && (typeof candidate.revision !== "string" || !THEME_REVISION_PATTERN.test(candidate.revision))) return null;
+  const candidate = parsePreferenceRecord(value, true);
+  if (!candidate || typeof candidate.theme !== "string" || typeof candidate.base !== "string"
+    || !candidate.colors || typeof candidate.colors !== "object" || Array.isArray(candidate.colors)) return null;
   const base = parseBuiltinTheme(candidate.base);
   if (!base) return null;
   const theme = candidate.theme;
@@ -181,7 +172,7 @@ export function parseCachedTheme(value: unknown): CachedTheme | null {
     colors[key as ThemeColor] = color.toLowerCase();
   }
   if (builtin && Object.keys(colors).length > 0) return null;
-  const paint: CachedTheme = { version: 1, theme: theme as Theme, base, colors };
+  const paint: CachedTheme = { theme: theme as Theme, base, colors };
   if (candidate.revision !== undefined) paint.revision = candidate.revision as string;
   return paint;
 }

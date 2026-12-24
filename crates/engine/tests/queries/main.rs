@@ -4,7 +4,6 @@ pub mod bound_eval;
 mod common;
 
 mod ordered_missing;
-mod page_cell_bindings;
 mod page_projection;
 mod query_counts;
 mod query_fast_text;

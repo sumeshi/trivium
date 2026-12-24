@@ -3,32 +3,34 @@ import { test } from "node:test";
 import { get } from "svelte/store";
 import { ensureFormatsLoaded, formats, formatCatalogError, formatCatalogLoaded, formatCatalogLoading, saveCustomFormat, deleteCustomFormat } from "./patternCatalog.ts";
 import type { FormatCatalogBackend } from "./patternCatalog.ts";
-import type { FormatCatalogEntry, FormatDefinition } from "./formats.ts";
+import type { FormatCatalog, FormatCatalogEntry, FormatDefinition } from "./formats.ts";
 
-const definition: FormatDefinition = { schemaVersion: 1, id: "ip", name: "IPv4", pattern: "[0-9.]+" };
+const definition: FormatDefinition = { id: "ip", name: "IPv4", pattern: "[0-9.]+" };
 const entry: FormatCatalogEntry = { definition, builtin: false };
+const catalog: FormatCatalog = { entries: [entry], warnings: [] };
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>(yes => { resolve = yes; });
   return { promise, resolve };
 }
 function backend(overrides: Partial<FormatCatalogBackend> = {}): FormatCatalogBackend {
-  return { listFormats: async () => [entry],
+  return { listFormats: async () => catalog,
     saveFormat: async (format: FormatDefinition) => ({ definition: format, builtin: false }),
     deleteFormat: async () => {}, ...overrides };
 }
 
 test("catalog loading is shared and late backend responses cannot replace the current catalog", async () => {
-  const first = deferred<FormatCatalogEntry[]>();
+  const first = deferred<FormatCatalog>();
   let calls = 0;
   const a = backend({ listFormats: () => { calls++; return first.promise; } });
   const loading = ensureFormatsLoaded(a);
   assert.equal(ensureFormatsLoaded(a), loading);
   assert.equal(calls, 1);
-  const b = backend({ listFormats: async () => [{ ...entry, definition: { ...definition, id: "b", name: "New backend" } }] });
+  const b = backend({ listFormats: async () => ({ entries: [{ ...entry, definition: { ...definition, id: "b", name: "New backend" } }], warnings: ["Ignored broken.json"] }) });
   await ensureFormatsLoaded(b);
-  first.resolve([entry]); await loading;
+  first.resolve(catalog); await loading;
   assert.equal(get(formats)[0].definition.name, "New backend");
+  assert.equal(get(formatCatalogError), "Ignored broken.json");
 });
 
 test("catalog mutations serialize without changing frozen definitions already applied to a case", async () => {
@@ -53,7 +55,7 @@ test("catalog mutations serialize without changing frozen definitions already ap
 
 test("a failed reload reports its reason and retains the last valid definitions", async () => {
   let fail = false;
-  const service = backend({ listFormats: async () => { if (fail) throw new Error("Invalid pattern regex"); return [entry]; } });
+  const service = backend({ listFormats: async () => { if (fail) throw new Error("Invalid pattern regex"); return catalog; } });
   await ensureFormatsLoaded(service);
   fail = true;
   await assert.rejects(ensureFormatsLoaded(service, true), /Invalid pattern regex/);
@@ -62,12 +64,12 @@ test("a failed reload reports its reason and retains the last valid definitions"
 });
 
 test("catalog loading is shared and clears after success or failure", async () => {
-  const pending = deferred<FormatCatalogEntry[]>();
+  const pending = deferred<FormatCatalog>();
   const service = backend({ listFormats: () => pending.promise });
   const loading = ensureFormatsLoaded(service);
   assert.equal(get(formatCatalogLoading), true);
   assert.equal(get(formatCatalogLoaded), false);
-  pending.resolve([entry]);
+  pending.resolve(catalog);
   await loading;
   assert.equal(get(formatCatalogLoading), false);
   assert.equal(get(formatCatalogLoaded), true);
@@ -112,9 +114,9 @@ test("a second editor checks the committed version before replacing a pattern", 
 });
 
 test("a reload started during a save cannot replace its committed catalog entry", async () => {
-  const saved = deferred<FormatCatalogEntry>(), reloaded = deferred<FormatCatalogEntry[]>();
+  const saved = deferred<FormatCatalogEntry>(), reloaded = deferred<FormatCatalog>();
   let loads = 0;
-  const service = backend({ listFormats: () => ++loads === 1 ? Promise.resolve([entry]) : reloaded.promise,
+  const service = backend({ listFormats: () => ++loads === 1 ? Promise.resolve(catalog) : reloaded.promise,
     saveFormat: () => saved.promise });
   await ensureFormatsLoaded(service);
   const saving = saveCustomFormat(service, { ...definition, name: "committed" }, definition);
@@ -122,7 +124,7 @@ test("a reload started during a save cannot replace its committed catalog entry"
   const reload = ensureFormatsLoaded(service, true);
   saved.resolve({ ...entry, definition: { ...definition, name: "committed" } });
   await saving;
-  reloaded.resolve([entry]); await reload;
+  reloaded.resolve(catalog); await reload;
   assert.equal(get(formatCatalogLoading), false);
   assert.equal(get(formats)[0].definition.name, "committed");
 });
@@ -131,7 +133,7 @@ test("a successful pattern save or delete clears an earlier catalog reload error
   let fail = false;
   const service = backend({ listFormats: async () => {
     if (fail) throw new Error("Catalog unreadable");
-    return [entry];
+    return catalog;
   } });
   await ensureFormatsLoaded(service);
   fail = true;

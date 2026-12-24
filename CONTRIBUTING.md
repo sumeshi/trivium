@@ -33,7 +33,7 @@ Desktop icons use [the icon source](assets/branding/icon-source.png). The README
 
 ## Before opening a pull request
 
-Use the [design principles](DESIGN.md) to review your change and run the relevant checks above.
+Use the [design principles](DESIGN.md) to review your change and run the relevant checks above. Update the principles when a shared design decision changes.
 
 - For log operations, check active filters, selections, and hidden columns. **Select all** must include every matching row, even those outside the viewport.
 - For performance changes, try large logs, wide tables, and many open files. Keep previews small.

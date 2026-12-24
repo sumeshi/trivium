@@ -40,22 +40,12 @@ pub const INTERNAL_JSON_TYPES: &str = "__trivium_json_types";
 /// embedded newlines make the row id differ from the source location.
 pub const INTERNAL_SOURCE_RECORD: &str = "__trivium_source_record";
 
-const SOURCE_RECORD_VERSION: u32 = 3;
-pub(crate) const JSON_TYPES_VERSION: u32 = 4;
-pub const PROJECT_STORAGE_VERSION: u32 = JSON_TYPES_VERSION;
 const PROJECT_ID_KEY: &str = "trivium.project_id";
 
 /// Reject unsupported project formats before reading or changing case data.
-pub fn validate_project_storage(meta: &ProjectMeta) -> Result<()> {
-    if !(2..=PROJECT_STORAGE_VERSION).contains(&meta.storage_version) {
-        let creator = meta.creator_hint();
-        bail!(
-            "Unsupported project storage version {}.{creator} This application supports versions 2 through {}.",
-            meta.storage_version,
-            PROJECT_STORAGE_VERSION
-        );
-    }
-    Ok(())
+pub(crate) fn validate_project_storage(meta: &ProjectMeta) -> Result<()> {
+    crate::version::require_compatible("project", &meta.created_with_version)
+        .map_err(anyhow::Error::msg)
 }
 
 /// Internal columns are never part of the data column list, search scope,
@@ -102,7 +92,6 @@ pub(crate) fn project_data_schema(
     };
     let footer = footer::read(&mut file).context("Cannot read the project data footer.")?;
     let matches_id = match footer.project_ids.as_slice() {
-        [] => meta.storage_version == 2,
         [Some(id)] => *id == meta.id.to_string(),
         _ => false,
     };
@@ -116,7 +105,6 @@ pub(crate) fn project_data_schema(
     }
     let schema = &footer.schema;
     let columns = schema.iter().filter(|name| !is_internal_column(name));
-    let typed = meta.storage_version >= JSON_TYPES_VERSION;
     if !columns.eq(meta.columns.iter().map(|col| &col.id))
         || meta
             .columns
@@ -125,10 +113,9 @@ pub(crate) fn project_data_schema(
             .any(|(i, col)| col.order != i)
         || !schema.iter().any(|field| field == INTERNAL_ORIGINAL)
         || !schema.iter().any(|field| field == INTERNAL_ROW_ID)
-        || typed != schema.iter().any(|field| field == INTERNAL_JSON_TYPES)
-        || (!typed && !meta.is_json() && meta.json_parents.is_some())
-        || (meta.storage_version >= SOURCE_RECORD_VERSION
-            && !schema.iter().any(|field| field == INTERNAL_SOURCE_RECORD))
+        || meta.has_json_types != schema.iter().any(|field| field == INTERNAL_JSON_TYPES)
+        || (!meta.has_json_types && (meta.is_json() || meta.json_parents.is_some()))
+        || !schema.iter().any(|field| field == INTERNAL_SOURCE_RECORD)
     {
         bail!("Project data columns do not match project.sqlite.");
     }
@@ -167,7 +154,6 @@ pub fn read_project_columns_with_job(
 /// followed by internal record and optional JSON type columns.
 pub struct BatchDataWriter {
     inner: BatchedWriter<BufWriter<File>>,
-    storage_version: u32,
 }
 
 impl BatchDataWriter {
@@ -194,15 +180,7 @@ impl BatchDataWriter {
             .with_key_value_metadata(Some(project_identity(project_id)))
             .batched(&schema)
             .context("failed to create parquet writer")?;
-        let storage_version = if json_types {
-            JSON_TYPES_VERSION
-        } else {
-            SOURCE_RECORD_VERSION
-        };
-        Ok(Self {
-            inner,
-            storage_version,
-        })
+        Ok(Self { inner })
     }
 
     pub fn write_batch(&mut self, df: &DataFrame) -> Result<()> {
@@ -211,11 +189,10 @@ impl BatchDataWriter {
             .context("failed to write parquet batch")
     }
 
-    /// Return the storage version of the schema actually written.
-    pub fn finish(self) -> Result<u32> {
+    pub fn finish(self) -> Result<()> {
         self.inner
             .finish()
             .context("failed to finish parquet file")?;
-        Ok(self.storage_version)
+        Ok(())
     }
 }

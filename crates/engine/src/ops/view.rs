@@ -7,14 +7,14 @@ use uuid::Uuid;
 
 use crate::analysis::group::{MAX_GROUP_LEVELS, MAX_LABEL_BYTES};
 use crate::error::AppError;
-use crate::models::{CellKind, ColumnMeta, SavedGroupPanel, ViewState, VIEW_STATE_VERSION};
+use crate::models::{CellKind, ColumnMeta, SavedGroupPanel, ViewState};
 use crate::ops::query::{QueryFilters, QuerySpec};
 use crate::store::ProjectsStore;
 
 /// Result of reading a project's view state.
 ///
 /// `status` distinguishes a missing setting (`missing`) from a saved value the
-/// frontend must not overwrite (`unreadable` or `newer`). The caller can show
+/// frontend must not overwrite (`unreadable`). The caller can show
 /// defaults without immediately replacing the saved value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[serde(rename_all = "lowercase")]
@@ -22,7 +22,6 @@ pub enum ViewStateStatus {
     Ok,
     Missing,
     Unreadable,
-    Newer,
 }
 
 impl ViewStateStatus {
@@ -31,7 +30,6 @@ impl ViewStateStatus {
             Self::Ok => "ok",
             Self::Missing => "missing",
             Self::Unreadable => "unreadable",
-            Self::Newer => "newer",
         }
     }
 }
@@ -74,35 +72,13 @@ fn revision(bytes: Option<&[u8]>) -> String {
     )
 }
 
-enum ViewError {
-    Unsupported(u32),
-    Unreadable,
-}
-
-fn decode_view(data: &[u8], columns: &[ColumnMeta]) -> Result<ViewState, ViewError> {
+fn decode_view(data: &[u8], columns: &[ColumnMeta]) -> Option<ViewState> {
     if !data.trim_ascii_start().starts_with(b"{") {
-        return Err(ViewError::Unreadable);
+        return None;
     }
-    match serde_json::from_slice::<ViewState>(data) {
-        Ok(state) if state.version != VIEW_STATE_VERSION => {
-            Err(ViewError::Unsupported(state.version))
-        }
-        Ok(mut state) => {
-            validate_view(&mut state, columns).map_err(|_| ViewError::Unreadable)?;
-            Ok(state)
-        }
-        Err(_) => {
-            // A newer schema can introduce fields this reader rejects.
-            #[derive(Deserialize)]
-            struct Version {
-                version: u32,
-            }
-            match serde_json::from_slice::<Version>(data) {
-                Ok(v) if v.version != VIEW_STATE_VERSION => Err(ViewError::Unsupported(v.version)),
-                _ => Err(ViewError::Unreadable),
-            }
-        }
-    }
+    let mut state = serde_json::from_slice(data).ok()?;
+    validate_view(&mut state, columns).ok()?;
+    Some(state)
 }
 
 /// Loads the reusable view state for one project.
@@ -130,11 +106,8 @@ pub fn load_view_state(
     };
 
     let (state, status) = match decode_view(&data, &meta.columns) {
-        Ok(state) => (Some(state), ViewStateStatus::Ok),
-        Err(ViewError::Unsupported(version)) if version > VIEW_STATE_VERSION => {
-            (None, ViewStateStatus::Newer)
-        }
-        Err(_) => (None, ViewStateStatus::Unreadable),
+        Some(state) => (Some(state), ViewStateStatus::Ok),
+        None => (None, ViewStateStatus::Unreadable),
     };
     Ok(ViewStateLoad {
         state,
@@ -340,11 +313,6 @@ fn normalize_group_panel(panel: &mut SavedGroupPanel, known: &HashSet<&str>) -> 
 
 fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), AppError> {
     state.search = crate::search::trim_search_text(&state.search).to_owned();
-    if state.version != VIEW_STATE_VERSION {
-        return Err(AppError::InvalidInput(
-            "Unsupported view state version.".into(),
-        ));
-    }
     if state.logical_row as u64 > MAX_SAFE_INTEGER {
         return Err(AppError::InvalidInput(
             "View row is outside the supported range.".into(),
@@ -447,22 +415,11 @@ pub fn save_view_state(
             {
                 return Ok(false);
             }
-            if let Some(existing) = existing {
-                match decode_view(existing, &meta.columns) {
-                    Ok(_) => {}
-                    Err(ViewError::Unsupported(version)) => {
-                        return Err(AppError::Conflict(format!(
-                            "Existing view state uses an unsupported version ({version}); not overwriting."
-                        ))
-                        .into());
-                    }
-                    Err(ViewError::Unreadable) => {
-                        return Err(AppError::Conflict(
-                            "Existing view state is unreadable; not overwriting.".into(),
-                        )
-                        .into());
-                    }
-                }
+            if existing.is_some_and(|data| decode_view(data, &meta.columns).is_none()) {
+                return Err(AppError::Conflict(
+                    "Existing view state is unreadable. It was left unchanged.".into(),
+                )
+                .into());
             }
             Ok(true)
         },

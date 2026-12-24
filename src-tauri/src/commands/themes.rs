@@ -79,19 +79,16 @@ fn validate_profile(id: &str, text: &str) -> Result<(), AppError> {
     let Some(object) = definition.as_object() else {
         return Err(rejected("Expected a Trivium theme."));
     };
-    let allowed_keys = ["type", "version", "id", "name", "base", "colors"];
+    let allowed_keys = ["type", "id", "name", "base", "colors"];
     if object
         .keys()
         .any(|key| !allowed_keys.contains(&key.as_str()))
         || object.get("type").and_then(|value| value.as_str()) != Some("trivium-theme")
-        || object.get("version").and_then(|value| value.as_f64()) != Some(1.0)
     {
-        return Err(rejected("Expected a version 1 Trivium theme."));
+        return Err(rejected("Expected a Trivium theme."));
     }
     if object.get("id").and_then(|value| value.as_str()) != Some(id) {
-        return Err(rejected(
-            "Expected a version 1 Trivium theme with the same ID.",
-        ));
+        return Err(rejected("Expected a Trivium theme with the same ID."));
     }
     let Some(name) = object.get("name").and_then(|value| value.as_str()) else {
         return Err(rejected("Theme name must contain 1–64 characters."));

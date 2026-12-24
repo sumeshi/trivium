@@ -7,7 +7,7 @@ import type { Backend } from '../backend.ts';
 import type { ProjectSummary, LoadProjectResponse } from '../types.ts';
 
 function summary(id: string): ProjectSummary {
-  return { meta: { description: null, source_sha256: null, source_format: null, source_size: null, source_path: null, storage_version: 2, columns: [], id, name: id, source_file_name: `${id}.csv`, created_at: '2026-11-16',
+  return { meta: { description: null, source_sha256: null, source_format: null, source_size: null, source_path: null, created_with_version: "0.8.0", has_json_types: false, columns: [], id, name: id, source_file_name: `${id}.csv`, created_at: '2026-11-16',
     total_records: 3, flagged_records: 0 } };
 }
 function detail(id: string): LoadProjectResponse {

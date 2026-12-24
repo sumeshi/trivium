@@ -94,7 +94,7 @@ def verify_fs_scope(web, root: Path, report: dict) -> None:
     preference = directory / "table-text-size.json"
     old_preference = preference.read_bytes() if preference.exists() else None
     sentinel = '{"private":"not selected"}'
-    profile_text = json.dumps({"type": "trivium-theme", "version": 1, "id": profile.stem,
+    profile_text = json.dumps({"type": "trivium-theme", "id": profile.stem,
                                "name": "Boundary fixture", "base": "dark", "colors": {}})
     try:
         nested.mkdir()

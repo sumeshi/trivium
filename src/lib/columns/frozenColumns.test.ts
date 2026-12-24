@@ -18,7 +18,7 @@ const annotations = 450;
 const frozenPositions = (columns: readonly TableColumn[]) => columns.filter(({ frozen }) => frozen)
   .map(({ id, left }) => [id, left]);
 const editor = () => ({ type: "group" as const, id: "root", kind: "and" as const, collapsed: false, children: [] });
-const saved = () => ({ version: 1, search: "", searchColumns: [], flagFilter: "all" as const, bookmarkedOnly: false,
+const saved = () => ({ search: "", searchColumns: [], flagFilter: "all" as const, bookmarkedOnly: false,
   condition: editor(), hiddenColumns: [], sortKey: null, sortDirection: "asc" as const,
   columnWidths: {}, logicalRow: 0 });
 
@@ -93,7 +93,7 @@ test("keyboard focus reveals nonfrozen columns beside the whole prefix and prese
   assert.equal(back, 0, "a scrolling column hidden behind frozen cells returns to their right edge");
 });
 
-test("wire/view parsing preserves explicit unfreeze and hidden boundaries, defaults, and warns on unknown ids", () => {
+test("wire/view parsing preserves explicit unfreeze and hidden boundaries, defaults, and rejects unknown ids", () => {
   const defaultView = restoreView(saved(), columns)!;
   assert.equal(Object.hasOwn(defaultView, "frozenThrough"), false);
   for (const boundary of ["", "TimeCreated"]) {
@@ -102,9 +102,7 @@ test("wire/view parsing preserves explicit unfreeze and hidden boundaries, defau
     assert.equal(restored.frozenThrough, boundary);
   }
   const unknown = { ...saved(), frozenThrough: "removed-column" };
-  const warnings: string[] = [];
-  assert.equal(restoreView(unknown, columns, warnings)?.frozenThrough, undefined);
-  assert.deepEqual(warnings, ["frozen column removed-column"]);
+  assert.equal(restoreView(unknown, columns), null);
   assert.equal(restoreView({ ...saved(), frozenThrough: 100 as never }, columns), null);
 });
 
@@ -113,7 +111,7 @@ test("per-case pin state survives save/reload and tab copies without changing fi
   const backend = { saveViewState: async ({ state }: { state: ViewState }) => { writes.push(structuredClone(state)); },
     loadViewState: async (): Promise<LoadViewStateResult> => ({ status: "ok", revision: "loaded", state: writes.at(-1)! }) } as unknown as Backend;
   const detail: LoadProjectResponse = {
-    project: { meta: { description: null, source_sha256: null, source_file_name: null, source_format: null, source_size: null, source_path: null, storage_version: 2, columns: [], id: "pin-case", name: "pin-case", created_at: "2026-11-12", total_records: 100,
+    project: { meta: { description: null, source_sha256: null, source_file_name: null, source_format: null, source_size: null, source_path: null, created_with_version: "0.8.0", has_json_types: false, columns: [], id: "pin-case", name: "pin-case", created_at: "2026-11-12", total_records: 100,
       flagged_records: 0 } },
     columns, column_max_chars: {}, column_kinds: {},
     iocs: [],

@@ -281,9 +281,12 @@ fn two_million_row_lookup_reaches_source_start_middle_and_end_without_full_reads
         .into(),
     ])
     .unwrap();
-    ParquetWriter::new(File::create(directory.join("data.parquet")).unwrap())
-        .finish(&mut frame)
-        .unwrap();
+    trivium_engine::project_io::write_project_dataframe(
+        &directory.join("data.parquet"),
+        id,
+        &mut frame,
+    )
+    .unwrap();
     drop(frame);
     store
         .insert(ProjectMeta {
@@ -300,8 +303,8 @@ fn two_million_row_lookup_reaches_source_start_middle_and_end_without_full_reads
             source_format: None,
             source_size: None,
             source_path: None,
-            created_with_version: None,
-            storage_version: 2,
+            created_with_version: trivium_engine::version::CURRENT.into(),
+            has_json_types: false,
             datetime_formats: None,
             columns: vec![ColumnMeta {
                 id: "c000001".into(),

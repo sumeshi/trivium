@@ -1,10 +1,15 @@
-"""A dependency-free client for Trivium's protocol-v1 JSON-lines executable."""
+"""A dependency-free client for Trivium's JSON Lines executable."""
 
 import argparse
 import itertools
 import json
+import re
 import subprocess
 import sys
+
+
+CLIENT_VERSION = "0.8.0"
+RELEASE = re.compile(re.escape(CLIENT_VERSION.rsplit(".", 1)[0]) + r"\.(?:0|[1-9][0-9]*)")
 
 
 class Trivium:
@@ -69,7 +74,7 @@ class Trivium:
         with the protocol error code and message.
         """
         request_id = next(self.ids)
-        request = {"version": 1, "id": request_id, "method": method, "params": params or {}}
+        request = {"version": CLIENT_VERSION, "id": request_id, "method": method, "params": params or {}}
         try:
             self.process.stdin.write(json.dumps(request, ensure_ascii=False) + "\n")
             self.process.stdin.flush()
@@ -88,8 +93,8 @@ class Trivium:
             raise RuntimeError(f"Invalid JSON from Trivium: {line!r}") from error
         if (
             not isinstance(response, dict)
-            or type(response.get("version")) is not int
-            or response.get("version") != 1
+            or not isinstance(response.get("version"), str)
+            or not RELEASE.fullmatch(response["version"])
         ):
             raise RuntimeError("Unexpected Trivium protocol response")
         response_id = response.get("id")

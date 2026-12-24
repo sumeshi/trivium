@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { get } from "svelte/store";
 import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
-import { EDITABLE_THEME_COLORS, exportTheme, getUserTheme, parseCachedThemePaint, parseSavedTheme, parseUserTheme,
+import { DEFAULT_THEME, EDITABLE_THEME_COLORS, exportTheme, getUserTheme, parseCachedThemePaint, parseSavedTheme, parseUserTheme,
   registerUserTheme, THEME_OPTIONS, themeBase, themeTokens } from "./themeModel.ts";
 import type { UserTheme } from "./themeModel.ts";
 import { MAX_THEME_BYTES, MAX_USER_THEMES } from "../generated/engine.ts";
@@ -17,7 +17,7 @@ function deferred() {
   const promise = new Promise<void>(yes => { resolve = yes; });
   return { promise, resolve };
 }
-const custom = (id = "custom-test"): UserTheme => ({ type: "trivium-theme", version: 1, id, name: "Custom test", base: "dark", colors: { accent: "#bbccee" } });
+const custom = (id = "custom-test"): UserTheme => ({ type: "trivium-theme", id, name: "Custom test", base: "dark", colors: { accent: "#bbccee" } });
 const image = { dataUrl: "data:image/png;base64,AA==", width: 64, height: 32 };
 
 afterEach(async () => { reopenSaveAdmission(); await flushAllSaves().catch(() => {}); });
@@ -30,7 +30,7 @@ test("theme templates round-trip all offered bases without exposing semantic or 
     assert.deepEqual(Object.keys(definition.colors).sort(), [...EDITABLE_THEME_COLORS].sort());
     const registered = registerUserTheme(definition);
     assert.equal(themeBase(registered), option.value);
-    assert.equal(parseSavedTheme({ version: 2, theme: registered }), registered);
+    assert.equal(parseSavedTheme({ theme: registered }), registered);
     const inherited = themeTokens(registered), original = themeTokens(option.value);
     for (const key of ["positive", "warning", "danger", "flag-safe-selected-bg"]) assert.equal(inherited[key], original[key]);
   }
@@ -38,7 +38,7 @@ test("theme templates round-trip all offered bases without exposing semantic or 
 
 test("theme validation rejects other profile kinds, CSS expressions, transparency and unsafe IDs", () => {
   for (const bad of [
-    {}, { ...custom(), type: "trivium-view" }, { ...custom(), version: 2 }, { ...custom(), base: "user:any" },
+    {}, { ...custom(), type: "trivium-view" }, { ...custom(), extra: true }, { ...custom(), base: "user:any" },
     { ...custom(), id: "../other" }, { ...custom(), id: "__proto__" }, { ...custom(), id: "constructor" },
     { ...custom(), id: "prototype" }, { ...custom(), id: "_hidden" }, { ...custom(), id: "CON" },
     { ...custom(), id: "con" }, { ...custom(), id: "com1" },
@@ -74,7 +74,7 @@ test("wallpaper defaults do not change paint, and invalid assets/preferences can
   assert.equal(wallpaperVisible({ ...DEFAULT_WALLPAPER, enabled: true }, null), false);
   assert.equal(wallpaperVisible({ ...DEFAULT_WALLPAPER, enabled: true, strength: 0 }, image), false);
   assert.deepEqual(parseWallpaperSettings(DEFAULT_WALLPAPER), DEFAULT_WALLPAPER);
-  for (const bad of [null, [], custom(), { ...DEFAULT_WALLPAPER, version: 1 }, { ...DEFAULT_WALLPAPER, version: 3 }, { ...DEFAULT_WALLPAPER, strength: 101 },
+  for (const bad of [null, [], custom(), { ...DEFAULT_WALLPAPER, extra: true }, { ...DEFAULT_WALLPAPER, strength: 101 },
     { ...DEFAULT_WALLPAPER, strength: -1 }, { ...DEFAULT_WALLPAPER, strength: 30.5 }, { ...DEFAULT_WALLPAPER, enabled: "true" }]) assert.equal(parseWallpaperSettings(bad), null);
   assert.deepEqual(parseWallpaperImage(image), image);
   for (const bad of [{ ...image, dataUrl: "https://example.invalid/image.png" }, { ...image, dataUrl: "data:image/svg+xml;base64,AA==" },
@@ -152,7 +152,7 @@ test("custom theme import saves an owned copy before registering and restores it
     const diskOnly = custom("restored-from-disk");
     assert.equal(getUserTheme("user:restored-from-disk"), null);
     f.files.set("/managed/themes/restored-from-disk.json", JSON.stringify(diskOnly));
-    f.files.set("/managed/theme.json", JSON.stringify({ version: 2, theme: "user:restored-from-disk" }));
+    f.files.set("/managed/theme.json", JSON.stringify({ theme: "user:restored-from-disk" }));
     // The cache still contains Light, which was selected before the disk write.
     const writes = f.writes.length;
     await initTheme();
@@ -165,8 +165,8 @@ test("custom theme import saves an owned copy before registering and restores it
 test("a failed custom theme catalog load preserves the cached preference and paint", async () => {
   await environment(async f => {
     const definition = custom("unresolved-theme");
-    const preference = JSON.stringify({ version: 2, theme: "user:unresolved-theme" });
-    const paint = JSON.stringify({ version: 1, theme: "user:unresolved-theme", base: "dark", colors: definition.colors });
+    const preference = JSON.stringify({ theme: "user:unresolved-theme" });
+    const paint = JSON.stringify({ theme: "user:unresolved-theme", base: "dark", colors: definition.colors });
     f.files.set("/managed/theme.json", preference);
     f.files.set("/managed/themes/unresolved-theme.json", JSON.stringify(definition));
     f.cache.set("trivium:theme", preference);
@@ -195,10 +195,10 @@ test("cached custom theme paint restores base and colors synchronously before st
     assert.deepEqual(paint.colors, definition.colors);
     assert.match(paint.revision!, /^[0-9a-f]{16}$/);
     assert.equal(JSON.parse(preference).revision, paint.revision);
-    assert.equal(parseCachedThemePaint(JSON.stringify({ version: 2, theme: "dark" }), f.cache.get("trivium:theme-paint")), null);
+    assert.equal(parseCachedThemePaint(JSON.stringify({ theme: "dark" }), f.cache.get("trivium:theme-paint")), null);
     await setTheme("light");
     assert.deepEqual(parseCachedThemePaint(f.cache.get("trivium:theme"), f.cache.get("trivium:theme-paint")),
-      { version: 1, theme: "light", base: "light", colors: {} });
+      { theme: "light", base: "light", colors: {} });
   });
 });
 
@@ -218,9 +218,9 @@ test("theme paint revisions follow catalog content changes", async () => {
     assert.notEqual(updated.revision, initial.revision);
     assert.equal(updated.colors.accent, "#123456");
     assert.equal(parseCachedThemePaint(
-      JSON.stringify({ version: 2, theme: imported, revision: initial.revision }), f.cache.get("trivium:theme-paint")), null);
+      JSON.stringify({ theme: imported, revision: initial.revision }), f.cache.get("trivium:theme-paint")), null);
     assert.equal(parseCachedThemePaint(
-      JSON.stringify({ version: 2, theme: imported, revision: updated.revision }),
+      JSON.stringify({ theme: imported, revision: updated.revision }),
       f.cache.get("trivium:theme-paint"))?.revision, updated.revision);
   });
 });
@@ -228,7 +228,7 @@ test("theme paint revisions follow catalog content changes", async () => {
 test("appearance startup falls back to valid browser settings when native preferences are unavailable", async () => {
   await environment(async f => {
     const settings = { ...DEFAULT_WALLPAPER, enabled: true, strength: 52 };
-    f.cache.set("trivium:theme", JSON.stringify({ version: 2, theme: "dark" }));
+    f.cache.set("trivium:theme", JSON.stringify({ theme: "dark" }));
     f.cache.set("trivium:wallpaper", JSON.stringify(settings));
     // First restore with absent files, then with an unavailable native reader.
     await Promise.all([initTheme(), initWallpaper()]);
@@ -242,10 +242,23 @@ test("appearance startup falls back to valid browser settings when native prefer
   });
 });
 
+test("invalid native settings cannot revive stale cached preferences", async () => {
+  await environment(async f => {
+    f.cache.set("trivium:theme", JSON.stringify({ theme: "dark" }));
+    f.cache.set("trivium:wallpaper", JSON.stringify({ enabled: true, strength: 60 }));
+    f.files.set("/managed/theme.json", JSON.stringify({ theme: "absent" }));
+    f.files.set("/managed/appearance.json", JSON.stringify({ enabled: true, strength: -1 }));
+    await Promise.all([initTheme(), initWallpaper()]);
+    assert.equal(get(theme), DEFAULT_THEME);
+    assert.deepEqual(get(wallpaper).settings, DEFAULT_WALLPAPER);
+    assert.equal(f.writes.length, 0);
+  });
+});
+
 test("late native appearance reads preserve explicit preferences chosen during startup", async () => {
   await environment(async f => {
     const gate = deferred();
-    f.files.set("/managed/theme.json", JSON.stringify({ version: 2, theme: "light" }));
+    f.files.set("/managed/theme.json", JSON.stringify({ theme: "light" }));
     f.files.set("/managed/appearance.json", JSON.stringify(DEFAULT_WALLPAPER));
     f.readHandler(async (_path, bytes) => { await gate.promise; return bytes; });
     const startup = Promise.all([initTheme(), initWallpaper()]);
@@ -407,7 +420,7 @@ const low={...initial,colors:{...initial.colors,fg:initial.colors.bg}};
 dialog.$inject_state({draft:low,paintedDraft:structuredClone(low)});
 await tick();
 assert.match(dialog.$capture_state().contrastWarning,/Main text.*window background/);
-assert.equal(dialog.$capture_state().validDraft,null,'low-contrast colors block saving');
+assert.ok(dialog.$capture_state().validDraft);
 const pressEscape=()=>{
  let prevented=false;
  dialog.$capture_state().keydown({key:'Escape',isComposing:false,keyCode:0,timeStamp:0,
@@ -535,12 +548,12 @@ test("slider changes after an image commit persist after its older settings snap
     await environment(async f => {
       const gate = deferred();
       f.holdWrite(gate.promise);
-      const initial = setWallpaperSettings({ version: 2, enabled: false, strength: 5 });
+      const initial = setWallpaperSettings({ enabled: false, strength: 5 });
       context.mock.timers.tick(100);
       await turn();
       assert.equal(f.writes.length, 1, "the preceding file write must hold the queue");
 
-      const earlier = setWallpaperSettings({ version: 2, enabled: false, strength: 10 });
+      const earlier = setWallpaperSettings({ enabled: false, strength: 10 });
       const importing = importWallpaper("/source/new.png");
       await turn();
       assert.equal(get(wallpaper).settings.enabled, true, "the imported image must publish before the next slider change");
@@ -549,7 +562,7 @@ test("slider changes after an image commit persist after its older settings snap
       gate.resolve();
       await Promise.all([initial, earlier, importing, latest]);
 
-      const expected = { version: 2, enabled: true, strength: 20 };
+      const expected = { enabled: true, strength: 20 };
       assert.deepEqual(get(wallpaper).settings, expected);
       assert.deepEqual(JSON.parse(f.files.get("/managed/appearance.json")!), expected);
       assert.deepEqual(JSON.parse(f.cache.get("trivium:wallpaper")!), expected);
@@ -575,7 +588,7 @@ test("pending image imports merge later settings and a failed second import reta
     gate.resolve(); await Promise.all([first, second]);
     assert.deepEqual(get(wallpaper).image, managed);
     assert.equal(get(wallpaper).settings.strength, 85);
-    assert.deepEqual(get(wallpaper).settings, { version: 2, enabled: true, strength: 85 });
+    assert.deepEqual(get(wallpaper).settings, { enabled: true, strength: 85 });
     assert.equal(imports, 2);
     await flushAllSaves();
   });

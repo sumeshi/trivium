@@ -20,3 +20,4 @@ mod source_identity;
 pub mod storage;
 pub mod store;
 pub mod value_utils;
+pub mod version;

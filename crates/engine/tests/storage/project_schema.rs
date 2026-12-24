@@ -15,7 +15,7 @@ use trivium_engine::ops::export::{export_project, ExportProjectPayload};
 use trivium_engine::ops::projects::{load_project, ProjectRequest};
 use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QuerySpec};
 use trivium_engine::project_io::{
-    is_internal_column, read_original_records, validate_project_storage, write_project_dataframe,
+    is_internal_column, read_original_records, write_project_dataframe,
 };
 use trivium_engine::store::ProjectsStore;
 
@@ -73,14 +73,14 @@ fn create_project_fixture(root: &Path) -> (ProjectsStore, Uuid) {
         Series::new("__original".into(), originals).into(),
     ])
     .expect("failed to build project frame");
-    write_project_dataframe(&project_dir.join("data.parquet"), &mut df)
+    write_project_dataframe(&project_dir.join("data.parquet"), id, &mut df)
         .expect("failed to write project parquet");
 
     let meta = ProjectMeta {
         import_report: None,
         json_parents: None,
         id,
-        name: "storage-v2".to_string(),
+        name: "test".to_string(),
         description: None,
         created_at: Utc::now(),
         total_records: 3,
@@ -90,12 +90,18 @@ fn create_project_fixture(root: &Path) -> (ProjectsStore, Uuid) {
         source_format: None,
         source_size: None,
         source_path: None,
-        created_with_version: None,
-        storage_version: 2,
+        created_with_version: trivium_engine::version::CURRENT.into(),
+        has_json_types: false,
         datetime_formats: None,
         columns: vec![
-            column("c000001", "name", "name", 0),
-            column("c000002", "name", "alias", 1),
+            ColumnMeta {
+                alias: Some("name".into()),
+                ..column("c000001", "name (column 1)", "name", 0)
+            },
+            ColumnMeta {
+                alias: Some("name".into()),
+                ..column("c000002", "name (column 2)", "alias", 1)
+            },
             column("c000003", "__rowid", "__rowid", 2),
         ],
     };
@@ -342,26 +348,6 @@ fn export_uses_labels_and_excludes_ids_and_internal_columns() {
     assert_eq!(&records[1][7], "alpha");
 }
 #[test]
-fn unsupported_storage_versions_are_rejected() {
-    let directory = tempfile::tempdir().unwrap();
-    let root = directory.path();
-    let (store, id) = create_project_fixture(root);
-    let mut meta = store.try_find(&id).unwrap().unwrap();
-    validate_project_storage(&meta).unwrap();
-    for version in [
-        0,
-        1,
-        trivium_engine::project_io::PROJECT_STORAGE_VERSION + 1,
-    ] {
-        meta.storage_version = version;
-        let error = validate_project_storage(&meta).unwrap_err();
-        assert!(error
-            .to_string()
-            .contains("Unsupported project storage version"));
-    }
-}
-
-#[test]
 fn internal_columns_are_reserved() {
     for name in ["__rowid", "__original", "__trivium_source_record"] {
         assert!(is_internal_column(name));
@@ -369,7 +355,7 @@ fn internal_columns_are_reserved() {
 }
 
 #[test]
-fn unmarked_data_needs_matching_legacy_metadata_and_cannot_replace_a_new_case() {
+fn project_metadata_must_match_the_parquet_schema() {
     let root = tempfile::tempdir().unwrap();
     let (store, id) = create_project_fixture(root.path());
     let dir = store.project_dir(&id);
@@ -384,5 +370,5 @@ fn unmarked_data_needs_matching_legacy_metadata_and_cannot_replace_a_new_case() 
     };
     check(|m| m.total_records += 1, "row count");
     check(|m| m.columns[0].id = "unknown".into(), "columns");
-    check(|m| m.storage_version = 3, "data ID");
+    check(|m| m.has_json_types = true, "columns");
 }

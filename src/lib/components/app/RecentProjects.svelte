@@ -109,9 +109,7 @@
             <span class="project-stats">
               <span>{formatCount(project.meta.total_records, 'row')}</span>
               <span class="project-flagged">{project.meta.flagged_records} flagged</span>
-              {#if project.meta.created_with_version}
-                <span class="project-version" title={`Created with Trivium ${project.meta.created_with_version}`}>v{project.meta.created_with_version}</span>
-              {/if}
+              <span class="project-version" title={`Created with Trivium ${project.meta.created_with_version}`}>v{project.meta.created_with_version}</span>
             </span>
           </button>
           <PanelAction icon="delete" label={'Delete ' + label} disabled={deleting}

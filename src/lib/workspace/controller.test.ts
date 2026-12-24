@@ -24,7 +24,7 @@ function deferred<T>() {
 const filters = (search = ""): QueryFilters => ({ search, flagFilter: "all", bookmarkedOnly: false, searchColumns: [], condition: null });
 function detail(id: string, total = 5199): LoadProjectResponse {
   return {
-    project: { meta: { description: null, source_sha256: null, source_file_name: null, source_format: null, source_size: null, source_path: null, storage_version: 2, columns: [], id, name: id, created_at: "2026-11-11", total_records: total, flagged_records: 0 } },
+    project: { meta: { description: null, source_sha256: null, source_file_name: null, source_format: null, source_size: null, source_path: null, created_with_version: "0.8.0", has_json_types: false, columns: [], id, name: id, created_at: "2026-11-11", total_records: total, flagged_records: 0 } },
     columns: ["c1"], column_max_chars: {}, column_kinds: {},
     iocs: [],
   };

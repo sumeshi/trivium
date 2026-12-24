@@ -93,8 +93,8 @@ fn meta(id: Uuid) -> ProjectMeta {
         source_format: None,
         source_size: None,
         source_path: None,
-        created_with_version: None,
-        storage_version: 2,
+        created_with_version: crate::version::CURRENT.into(),
+        has_json_types: false,
         datetime_formats: None,
         columns: vec![],
     }
