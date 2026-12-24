@@ -6,10 +6,25 @@ export function cachedPreference(key: string): string | null {
   try { return localStorage.getItem(key); } catch { return null; }
 }
 
-export async function readPreference(key: Preference, cacheKey: string): Promise<string | null> {
+export interface PreferenceRead {
+  text: string | null;
+  source: "native" | "cache" | "none";
+  failed: boolean;
+}
+
+/** Keep a native read failure distinct from a successfully read value or missing file. */
+export async function readPreferenceState(key: Preference, cacheKey: string): Promise<PreferenceRead> {
   let saved: string | null = null;
-  try { saved = await invoke<string | null>("read_preference", { key }); } catch {}
-  return saved ?? cachedPreference(cacheKey);
+  let failed = false;
+  try { saved = await invoke<string | null>("read_preference", { key }); } catch { failed = true; }
+  if (saved !== null) return { text: saved, source: "native", failed: false };
+  const cached = cachedPreference(cacheKey);
+  if (cached !== null) return { text: cached, source: "cache", failed };
+  return { text: null, source: "none", failed };
+}
+
+export async function readPreference(key: Preference, cacheKey: string): Promise<string | null> {
+  return (await readPreferenceState(key, cacheKey)).text;
 }
 
 export function writePreference(key: Preference, text: string): Promise<void> {

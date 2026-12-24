@@ -3,7 +3,8 @@
   import { chooseSaveDestination, exportDefinitionFile, forgetSaveDestination } from '../../saveDestination';
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import { confirm } from '@tauri-apps/plugin-dialog';
-  import { beginThemePreview, theme, themeOptions, setTheme, importThemeFile, themeCatalogWarning } from '../../appearance/theme';
+  import { beginThemePreview, theme, themeOptions, setTheme, importThemeFile, themeCatalogWarning,
+    themeSelectionWarning } from '../../appearance/theme';
   import { exportTheme, parseTheme, themeBase } from '../../appearance/themeModel';
   import type { ThemeColor, UserTheme } from '../../appearance/themeModel';
   import { THEME_FIELDS, createThemeDraft, validThemeDraft, withPreviewColor, themeContrastWarning } from '../../appearance/themeEditor';
@@ -237,7 +238,9 @@
         <input id="wallpaper-strength" type="range" min="0" max="100" step="1" disabled={busy || !$wallpaper.image} value={$wallpaper.settings.strength} on:input={event => changeWallpaper({ strength: Number(event.currentTarget.value) })} />
       </section>
       {#if message}<p class:error={failed} class="status" role="status">{message}</p>{/if}
-      {#if $themeCatalogWarning || $wallpaperWarning}<p class="status error" role="status">{$themeCatalogWarning || $wallpaperWarning}</p>{/if}
+      {#if $themeSelectionWarning}<p class="status error" role="status">{$themeSelectionWarning}</p>{/if}
+      {#if $themeCatalogWarning}<p class="status error" role="status">{$themeCatalogWarning}</p>{/if}
+      {#if $wallpaperWarning}<p class="status error" role="status">{$wallpaperWarning}</p>{/if}
     </div>
   </div>
 </div>
