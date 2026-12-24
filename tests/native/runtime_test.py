@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 
 from row_navigation import WebView
 from native_file_picker import _OwnedDialog, _confirm_gtk, _windows_save_action
-from runtime import ApplicationSession, isolated_environment, debuggable_webview, emit_failure_annotation, _select_windows_main_window, _cleanup_workspace, native_workspace, PickerStep, PickerTimeout
+from runtime import ApplicationSession, isolated_environment, debuggable_webview, emit_failure_annotation, _select_windows_main_window, _cleanup_workspace, native_workspace, PickerStep, PickerTimeout, native_app_data_root, resolve_app_data_directory, APP_DATA_ROOT_ENV
 
 
 class Process:
@@ -104,6 +104,32 @@ class WorkspaceCleanupTests(unittest.TestCase):
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_isolated_environment_places_app_data_under_the_workspace_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment = isolated_environment(root)
+            expected = native_app_data_root(root)
+            self.assertEqual(environment[APP_DATA_ROOT_ENV], str(expected))
+            self.assertTrue(expected.is_relative_to(root.resolve()))
+            self.assertTrue(expected.is_dir())
+
+    def test_resolved_app_data_directory_must_stay_inside_the_workspace_root(self):
+        class FakeWeb:
+            def __init__(self, value):
+                self.value = value
+            def async_script(self, _source):
+                return self.value
+
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as outside:
+            root = Path(directory)
+            expected = native_app_data_root(root)
+            expected.mkdir(parents=True, exist_ok=True)
+            self.assertEqual(resolve_app_data_directory(FakeWeb({"path": str(expected)}), root), expected)
+            for value in [{"error": "denied"}, {}, {"path": str(Path(outside) / "data" / "com.trivium.native-tests")},
+                          {"path": str(root / "data" / "other")}]:
+                with self.subTest(value=value), self.assertRaises(AssertionError):
+                    resolve_app_data_directory(FakeWeb(value), root)
+
     def test_gtk_open_retries_only_the_same_pending_focused_chooser(self):
         for done, window, focused, retry in [
             (False, 123, True, True),
@@ -271,6 +297,7 @@ class RuntimeTests(unittest.TestCase):
                     self.assertEqual(WebView(port).request('GET', '/status'), {'ready': True})
                 self.assertEqual(child['WEBVIEW2_BROWSER_EXECUTABLE_FOLDER'], str(runtime))
                 self.assertEqual(child['TRIVIUM_NATIVE_PROFILE'], str(Path(environment['LOCALAPPDATA']) / 'native-webview-profile'))
+                self.assertEqual(child[APP_DATA_ROOT_ENV], str(native_app_data_root(root)))
                 self.assertNotIn('WEBVIEW2_USER_DATA_FOLDER', child)
                 self.assertNotIn('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS', child)
                 self.assertEqual(environment, original)
@@ -352,6 +379,20 @@ class RuntimeTests(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, 'debug test binary.*production executable'):
                     ApplicationSession(root / 'release' / 'trivium.exe', isolated_environment(root), root, platform='nt')
                 start.assert_not_called()
+
+    def test_windows_requires_an_absolute_isolated_app_data_root_before_launch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for value in [None, 'relative/app-data']:
+                with self.subTest(value=value), patch('runtime.start_driver') as start:
+                    environment = isolated_environment(root)
+                    if value is None:
+                        environment.pop(APP_DATA_ROOT_ENV)
+                    else:
+                        environment[APP_DATA_ROOT_ENV] = value
+                    with self.assertRaisesRegex(AssertionError, 'absolute TRIVIUM_NATIVE_APP_DATA_ROOT'):
+                        ApplicationSession(root / 'debug' / 'trivium.exe', environment, root, platform='nt')
+                    start.assert_not_called()
 
     def test_runtime_pin_must_exist_before_spawning_the_application(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -1,8 +1,13 @@
 //! T23: export scopes, annotation columns, and atomic destination handling.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 use trivium_engine::annotation::AnnotationPatch;
+use trivium_engine::export::set_export_after_write_hook;
 use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
@@ -18,6 +23,33 @@ use trivium_engine::ops::rows::{QueryRowsPayload, QuerySpec};
 use trivium_engine::store::ProjectsStore;
 
 use crate::common;
+
+static EXPORT_HOOK_LOCK: Mutex<()> = Mutex::new(());
+
+struct AfterWriteHook;
+impl AfterWriteHook {
+    fn set(hook: impl FnMut(&Path) + Send + 'static) -> Self {
+        set_export_after_write_hook(Some(Box::new(hook)));
+        Self
+    }
+}
+impl Drop for AfterWriteHook {
+    fn drop(&mut self) {
+        set_export_after_write_hook(None);
+    }
+}
+
+fn export_workspaces(root: &Path) -> Vec<PathBuf> {
+    fs::read_dir(root)
+        .expect("failed to list root")
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(".trivium-export-"))
+        })
+        .collect()
+}
 
 fn create(store: &ProjectsStore, root: &Path) -> Uuid {
     let path = root.join("events.csv");
@@ -446,14 +478,32 @@ fn destination_equal_to_source_evidence_is_always_rejected() {
 }
 
 #[test]
-fn failed_finalize_keeps_the_existing_destination_and_removes_the_temporary_file() {
+fn failed_finalize_keeps_the_existing_destination_and_removes_the_export_workspace() {
+    let _lock = EXPORT_HOOK_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let (directory, store) = common::workspace();
     let root = directory.path();
     let id = create(&store, root);
 
     let destination = root.join("output.csv");
-    fs::create_dir_all(&destination).expect("failed to create destination dir");
-    fs::write(destination.join("keep.txt"), "keep").expect("failed to write sentinel");
+    let hook_destination = destination.clone();
+    let observed = Arc::new(AtomicBool::new(false));
+    let hook_observed = Arc::clone(&observed);
+    let _hook = AfterWriteHook::set(move |path| {
+        if path != hook_destination {
+            return;
+        }
+        let workspaces = export_workspaces(path.parent().expect("destination parent"));
+        assert_eq!(
+            workspaces.len(),
+            1,
+            "the export workspace must exist before publication"
+        );
+        assert!(workspaces[0].is_dir());
+        hook_observed.store(true, Ordering::SeqCst);
+        fs::write(path, b"concurrent output").expect("failed to create concurrent destination");
+    });
 
     let error = export_project(
         &store,
@@ -468,25 +518,35 @@ fn failed_finalize_keeps_the_existing_destination_and_removes_the_temporary_file
             include_annotations: None,
         },
     )
-    .expect_err("writing over a directory must fail");
-    assert!(!error.to_string().is_empty());
+    .expect_err("a destination created during writing requires confirmation");
+    drop(_hook);
+    assert!(
+        observed.load(Ordering::SeqCst),
+        "the export must reach publication with its workspace created"
+    );
+    assert!(
+        error
+            .to_string()
+            .starts_with("Overwrite confirmation required:"),
+        "unexpected finalize error: {error}"
+    );
     assert_eq!(
-        fs::read_to_string(destination.join("keep.txt")).expect("sentinel missing"),
-        "keep",
+        fs::read(&destination).expect("concurrent destination missing"),
+        b"concurrent output",
         "the existing destination must not be broken"
     );
-    for entry in fs::read_dir(root).expect("failed to list root") {
-        let name = entry.expect("entry").file_name();
-        assert!(
-            !name.to_string_lossy().starts_with("output.csv.tmp."),
-            "temporary file left behind: {:?}",
-            name
-        );
-    }
+    assert!(
+        export_workspaces(root).is_empty(),
+        "export workspace left behind: {:?}",
+        export_workspaces(root)
+    );
 }
 
 #[test]
 fn cancelled_export_leaves_the_destination_untouched() {
+    let _lock = EXPORT_HOOK_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let (directory, store) = common::workspace();
     let root = directory.path();
     let id = create(&store, root);
@@ -494,13 +554,32 @@ fn cancelled_export_leaves_the_destination_untouched() {
     fs::write(&destination, "existing").expect("failed to write existing destination");
 
     let guard = queue_job(JobKind::Export, Some(id)).expect("job");
-    assert!(request_cancel(guard.id()));
+    let job_id = guard.id();
     let job = JobContext::with_job(guard, None);
+    let hook_destination = destination.clone();
+    let observed = Arc::new(AtomicBool::new(false));
+    let hook_observed = Arc::clone(&observed);
+    let _hook = AfterWriteHook::set(move |path| {
+        if path != hook_destination {
+            return;
+        }
+        let workspaces = export_workspaces(path.parent().expect("destination parent"));
+        assert_eq!(
+            workspaces.len(),
+            1,
+            "the export workspace must exist before cancellation"
+        );
+        hook_observed.store(true, Ordering::SeqCst);
+        assert!(
+            request_cancel(job_id),
+            "the export job must remain cancellable after writing"
+        );
+    });
 
     let error = export_project_with_job(
         &store,
         ExportProjectPayload {
-            allow_overwrite: false,
+            allow_overwrite: true,
             project_id: id,
             destination: destination.to_string_lossy().to_string(),
             scope: Some("all".to_string()),
@@ -512,20 +591,22 @@ fn cancelled_export_leaves_the_destination_untouched() {
         &job,
     )
     .expect_err("cancelled export must fail");
+    drop(_hook);
+    assert!(
+        observed.load(Ordering::SeqCst),
+        "cancellation must happen after the export workspace is created"
+    );
     assert_eq!(error.to_string(), "Cancelled.");
     assert_eq!(
         fs::read_to_string(&destination).expect("destination missing"),
         "existing",
         "a cancelled export must not change the destination"
     );
-    for entry in fs::read_dir(root).expect("failed to list root") {
-        let name = entry.expect("entry").file_name();
-        assert!(
-            !name.to_string_lossy().starts_with("existing.csv.tmp."),
-            "temporary file left behind: {:?}",
-            name
-        );
-    }
+    assert!(
+        export_workspaces(root).is_empty(),
+        "export workspace left behind: {:?}",
+        export_workspaces(root)
+    );
 }
 
 #[test]

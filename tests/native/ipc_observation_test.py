@@ -55,6 +55,20 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
                 f"const trace=after=>new Function({json.dumps(trace)})(after);"
                 f"const diagnostics=new Function({json.dumps(diagnostics)});\n")
 
+    def test_workspace_trace_exposes_top_level_project_writes_for_fixture_cleanup(self):
+        self.check(WorkspaceView, self.workspace_cursor_api() + r"""
+value={};
+const send=(name,args)=>fetch(`ipc://localhost/${name}`,{body:JSON.stringify(args)});
+await(await send('save_project_description',{projectId:'p1',expected:null,description:'note'})).json();
+assert.equal(window.__workspaceIpc.at(-1).name,'save_project_description');
+assert.equal(window.__workspaceIpc.at(-1).request.projectId,'p1');
+await(await send('save_datetime_format',{request:{projectId:'p1',columnId:'c1',pattern:null},expected:null})).json();
+assert.equal(window.__workspaceIpc.at(-1).request.projectId,'p1');
+await(await send('write_preference',{key:'theme.json',text:'{}'})).json();
+assert.deepEqual(window.__workspaceIpc.at(-1).request,{});
+assert.equal(window.__workspaceIpc.length,3);
+""")
+
     def test_workspace_diagnostics_retain_evicted_and_late_errors_without_duplicate_entries(self):
         self.check(WorkspaceView, self.workspace_cursor_api() + r"""
 value='Cancelled.';status='error';await(await call('query_project_rows')).json();

@@ -19,6 +19,8 @@ from urllib.parse import urlsplit
 from startup_diagnostics import startup_diagnostics
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+NATIVE_TEST_IDENTIFIER = "com.trivium.native-tests"
+APP_DATA_ROOT_ENV = "TRIVIUM_NATIVE_APP_DATA_ROOT"
 
 # The CDP server belongs to this test and listens on loopback.
 open_loopback = build_opener(ProxyHandler({})).open
@@ -284,14 +286,38 @@ def native_driver_default() -> str:
     return os.environ.get("TRIVIUM_NATIVE_DRIVER") or shutil.which(name) or name
 
 
+def native_app_data_root(root: Path) -> Path:
+    root = root.resolve()
+    path = (root / "data" / NATIVE_TEST_IDENTIFIER).resolve()
+    assert path.is_relative_to(root), "App data root must stay inside the isolated test workspace"
+    return path
+
+
+def resolve_app_data_directory(web, root: Path) -> Path:
+    resolved = web.async_script("""
+      const done=arguments[arguments.length-1];
+      window.__TAURI_INTERNALS__.invoke('plugin:path|resolve_directory',{directory:15})
+        .then(path=>done({path}),error=>done({error:String(error)}));
+    """)
+    assert isinstance(resolved, dict) and isinstance(resolved.get("path"), str), "The native app-data directory must resolve"
+    directory = Path(resolved["path"]).resolve()
+    root = root.resolve()
+    assert directory.is_relative_to(root), "The native app-data directory must stay inside the isolated test workspace"
+    assert directory == native_app_data_root(root), "The native app-data directory must use the isolated native-test root"
+    return directory
+
+
 def isolated_environment(root: Path) -> dict[str, str]:
     directories = {name: root / name for name in ("data", "config", "cache")}
     for directory in directories.values():
         directory.mkdir(parents=True, exist_ok=True)
+    app_data = native_app_data_root(root)
+    app_data.mkdir(parents=True, exist_ok=True)
     return dict(os.environ, XDG_DATA_HOME=str(directories["data"]),
                 XDG_CONFIG_HOME=str(directories["config"]), XDG_CACHE_HOME=str(directories["cache"]),
                 XDG_RUNTIME_DIR=str(root), APPDATA=str(directories["config"]),
                 LOCALAPPDATA=str(directories["data"]),
+                **{APP_DATA_ROOT_ENV: str(app_data)},
                 GSETTINGS_BACKEND="memory", NO_AT_BRIDGE="1")
 
 
@@ -395,6 +421,8 @@ class ApplicationSession:
             return
         if binary.parent.name.casefold() != "debug":
             raise AssertionError("Windows native checks require a dedicated cargo debug test binary, not a production executable")
+        if not Path(environment.get(APP_DATA_ROOT_ENV, "")).is_absolute():
+            raise AssertionError("Windows native checks require an absolute TRIVIUM_NATIVE_APP_DATA_ROOT before launch")
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]

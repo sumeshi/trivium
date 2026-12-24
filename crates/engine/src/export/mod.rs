@@ -1,5 +1,7 @@
 mod annotations;
 pub(crate) mod atomic;
+#[cfg(feature = "test-support")]
+pub use atomic::set_export_after_write_hook;
 pub mod csv;
 mod csv_fields;
 pub(crate) use csv_fields::CsvRecord;

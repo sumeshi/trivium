@@ -1,39 +1,32 @@
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
 import uuid
 
 from checks.workspace.storage_responsiveness import _case_database
+from runtime import native_app_data_root
 
 
 class StorageDatabaseLocation(unittest.TestCase):
-    def test_linux_database_is_found_only_in_owned_temporary_root(self):
+    def test_database_lives_under_the_isolated_native_app_data_root(self):
         with tempfile.TemporaryDirectory() as temporary:
             root, owner = Path(temporary), str(uuid.uuid4())
-            path = root / "data" / "com.trivium.native-tests" / "trivium" / "projects" / owner / "project.sqlite"
+            app_data = native_app_data_root(root)
+            self.assertTrue(app_data.is_relative_to(root.resolve()))
+            path = app_data / "trivium" / "projects" / owner / "project.sqlite"
             path.parent.mkdir(parents=True)
             path.touch()
-            self.assertEqual(_case_database(root, owner, platform="posix"), path)
+            self.assertEqual(_case_database(root, owner), path)
 
-    def test_windows_uses_known_folder_and_exact_automation_namespace(self):
+    def test_database_outside_the_isolated_root_is_never_selected(self):
         with tempfile.TemporaryDirectory() as temporary:
             root, owner = Path(temporary), str(uuid.uuid4())
-            local = root / "actual-known-folder"
-            path = local / "com.trivium.native-tests" / "trivium" / "projects" / owner / "project.sqlite"
-            path.parent.mkdir(parents=True)
-            path.touch()
-            # A production case and an overridden temporary folder must never
-            # be selected, even when their synthetic UUID happens to match.
-            for base in [root / "overridden-localappdata", local / "com.trivium.app"]:
-                decoy = base / "trivium" / "projects" / owner / "project.sqlite"
+            for base in [root / "overridden-localappdata", root / "known-folder"]:
+                decoy = base / "com.trivium.native-tests" / "trivium" / "projects" / owner / "project.sqlite"
                 decoy.parent.mkdir(parents=True)
                 decoy.touch()
-            with patch("checks.workspace.storage_responsiveness._windows_local_app_data", return_value=local):
-                self.assertEqual(_case_database(root, owner, platform="nt"), path)
-                path.unlink()
-                with self.assertRaisesRegex(AssertionError, "owned Windows automation"):
-                    _case_database(root, owner, platform="nt")
+            with self.assertRaisesRegex(AssertionError, "owned automation"):
+                _case_database(root, owner)
 
 
 if __name__ == "__main__":

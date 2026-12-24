@@ -75,30 +75,65 @@ jobs:
       - name: Windows native navigation smoke
         if: runner.os == 'Windows'
         run: python tests/native/row_navigation.py --binary target/debug/trivium-desktop.exe --rows 5199
-      - name: Windows table presentation smoke
+      # The external GTK/XTest file-drop stage is Linux-only and records itself
+      # as skipped on Windows. Every other stage runs here in two app launches
+      # using the explicit --stage selector, preserving suite order.
+      - name: Windows native workspace checks (1/2)
         if: runner.os == 'Windows'
-        run: python tests/native/workspace_ui.py --binary target/debug/trivium-desktop.exe --table-presentation-only
-      - name: Windows compact IOC editor and rule application
+        run: >-
+          python tests/native/workspace_ui.py --binary target/debug/trivium-desktop.exe
+          --stage "review query feedback, note width and row navigation"
+          --stage "normal close drains saves before exit"
+          --stage "IOC validation and ordered annotation export"
+          --stage "explicit GUI annotation restore"
+          --stage "explicit import recovery and persisted diagnostics"
+          --stage "opt-in preview, complete diagnostics and encoded recovery"
+          --stage "flexible datetime display and exact comparisons"
+          --stage "review source positions and report ownership"
+          --stage "Recent deletion confirmation and committed rows"
+          --stage "matching import columns and Recent selection"
+          --stage "responsive storage writes under SQLite lock"
+          --stage "native content security policy"
+          --stage "scoped native filesystem access"
+          --stage "failed annotation reconciliation"
+          --stage "annotation edits preserve unchanged table rows"
+          --stage "analysis preserves investigation rules"
+          --stage "compact responsive toolbar"
+          --stage "bookmark menu and surrounding rows"
+          --stage "drawer switching and blank-area dismissal"
+          --stage "condition add button affordance"
+          --stage "feedback usability and sticky cells"
+          --stage "refined imports, scope, grouping and styling"
+          --stage "stable stripes while scrolling"
+          --stage "virtualized wide table and unchanged rows"
+      - name: Windows native workspace checks (2/2)
         if: runner.os == 'Windows'
-        run: python tests/native/workspace_ui.py --binary target/debug/trivium-desktop.exe --ioc-only
-      - name: Windows patterns, extraction and appearance
-        if: runner.os == 'Windows'
-        run: python tests/native/workspace_ui.py --binary target/debug/trivium-desktop.exe --extensions-only
-      - name: Windows memo and composition event checks
-        if: runner.os == 'Windows'
-        run: python tests/native/workspace_ui.py --binary target/debug/trivium-desktop.exe --memo-ime-only
-      - name: Windows investigation integrity checks
-        if: runner.os == 'Windows'
-        run: python tests/native/workspace_ui.py --binary target/debug/trivium-desktop.exe --integrity-only
-      - name: Windows annotation transfer and storage checks
-        if: runner.os == 'Windows'
-        run: python tests/native/workspace_ui.py --binary target/debug/trivium-desktop.exe --boundary-only
-      - name: Windows strict and recoverable imports
-        if: runner.os == 'Windows'
-        run: python tests/native/workspace_ui.py --binary target/debug/trivium-desktop.exe --import-recovery-only
-      - name: Windows normal close and saved investigation restart
-        if: runner.os == 'Windows'
-        run: python tests/native/workspace_ui.py --binary target/debug/trivium-desktop.exe --close-only
+        run: >-
+          python tests/native/workspace_ui.py --binary target/debug/trivium-desktop.exe
+          --stage "saved arbitrary column pinning"
+          --stage "column ordering, widths and ISO display"
+          --stage "compact scrollable row detail"
+          --stage "full row detail and sparse flagged timeline"
+          --stage "cross-log investigation"
+          --stage "flag filters and bulk/export"
+          --stage "deep rule history scroll restoration"
+          --stage "decimal rule comparisons and format checks"
+          --stage "unified bulk annotation form"
+          --stage "visible tags and annotation search"
+          --stage "columns and header"
+          --stage "analysis drawers and timeline"
+          --stage "UTC datetime grouping"
+          --stage "observation ranges, nearby events and UTC offsets"
+          --stage "portable presets and explicit IOC application"
+          --stage "timeline wheel/pan/drag"
+          --stage "project tab close menu"
+          --stage "multiple project tabs"
+          --stage "pending annotation close and reopen"
+          --stage "table text size without layout changes"
+          --stage "note text and composition confirmation"
+          --stage "all available themes and builtin theme restart"
+          --stage "shared patterns and extraction result tabs"
+          --stage "custom themes and managed wallpaper"
       - name: Retain native logs and screenshots
         if: always()
         uses: actions/upload-artifact@v6

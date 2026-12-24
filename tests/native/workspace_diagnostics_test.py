@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 import subprocess
 import sys
@@ -203,12 +204,25 @@ class WorkspaceDiagnosticsTests(unittest.TestCase):
 
     def test_incompatible_check_selections_fail_before_startup(self):
         command = [sys.executable, str(Path(__file__).with_name("workspace_ui.py")),
-                   "--binary", "unused", "--memo-ime-only", "--table-presentation-only"]
+                   "--binary", "unused", "--stage", "startup", "--list-stages"]
         with tempfile.TemporaryDirectory() as directory:
             result = subprocess.run(command, cwd=directory, capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 2)
             self.assertIn("not allowed with argument", result.stderr)
             self.assertEqual(list(Path(directory).iterdir()), [])
+
+    def test_windows_workflow_stages_are_valid_and_cover_every_non_linux_stage(self):
+        script = Path(__file__).with_name("workspace_ui.py")
+        listed = subprocess.run([sys.executable, str(script), "--list-stages"],
+                                capture_output=True, text=True, timeout=10, check=True)
+        stages = listed.stdout.splitlines()
+        workflow = (Path(__file__).resolve().parents[2] / ".github" / "workflows"
+                    / "native-smoke.yml").read_text(encoding="utf-8")
+        selected = re.findall(r'--stage\s+"([^"]+)"', workflow)
+        self.assertEqual(len(selected), len(set(selected)), "duplicate Windows stage selection")
+        self.assertTrue(set(selected).issubset(stages), set(selected) - set(stages))
+        linux_only = {"native external file drop and manual import"}
+        self.assertEqual(set(selected), set(stages) - linux_only)
 
     def test_startup_constructor_failure_is_annotated_and_keeps_its_private_report(self):
         with tempfile.TemporaryDirectory() as directory:
