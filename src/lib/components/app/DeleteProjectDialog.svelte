@@ -10,7 +10,7 @@
 
   onMount(() => {
     previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    cancelButton.focus();
+    cancelButton?.focus();
   });
   onDestroy(() => { if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true }); });
 

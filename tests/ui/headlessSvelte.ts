@@ -12,6 +12,64 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 // Compiler/runtime internals have no public TS contract; keep that boundary local.
 const runtimeModule = (name: string) => import(name);
 
+function ensureEventTarget(target: any) {
+  if (typeof target.addEventListener === 'function') return;
+  const listeners = new Map<string, Set<(...args: any[]) => void>>();
+  target.addEventListener = (name: string, callback: (...args: any[]) => void) => {
+    let callbacks = listeners.get(name);
+    if (!callbacks) listeners.set(name, callbacks = new Set());
+    callbacks.add(callback);
+  };
+  target.removeEventListener = (name: string, callback: (...args: any[]) => void) => {
+    listeners.get(name)?.delete(callback);
+  };
+  if (typeof target.dispatchEvent !== 'function') {
+    target.dispatchEvent = (event: { type?: string } & object) => {
+      for (const callback of listeners.get(event?.type ?? '') ?? []) callback(event);
+      return true;
+    };
+  }
+}
+
+/** Small browser surface for mount-time DOM/event setup; no layout or rendering. */
+export function ensureMinimalDom() {
+  const globals = globalThis as any;
+  if (!globals.document) globals.document = {};
+  const doc = globals.document;
+  ensureEventTarget(doc);
+  if (!('activeElement' in doc)) doc.activeElement = null;
+  if (!doc.body) doc.body = {};
+  if (!('isConnected' in doc.body)) doc.body.isConnected = true;
+  ensureEventTarget(doc.body);
+  if (!doc.documentElement) doc.documentElement = { isConnected: true, style: {} };
+  doc.documentElement.style ??= {};
+  doc.documentElement.style.setProperty ??= () => {};
+  doc.documentElement.style.removeProperty ??= () => {};
+  doc.documentElement.setAttribute ??= () => {};
+  doc.documentElement.getAttribute ??= () => null;
+  doc.querySelector ??= () => null;
+  doc.querySelectorAll ??= () => [];
+  if (!globals.window) globals.window = {};
+  ensureEventTarget(globals.window);
+  globals.window.innerWidth ??= 1024;
+  globals.window.innerHeight ??= 768;
+  if (!globals.window.crypto && globals.crypto) globals.window.crypto = globals.crypto;
+  if (!globals.HTMLElement) globals.HTMLElement = class HTMLElement {};
+  if (!globals.Element) globals.Element = class Element {};
+  if (!globals.Node) globals.Node = class Node {};
+  if (!globals.ResizeObserver) {
+    globals.ResizeObserver = class ResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+  }
+  if (!globals.requestAnimationFrame) {
+    globals.requestAnimationFrame = () => 0;
+    globals.cancelAnimationFrame = () => {};
+  }
+}
+
 // The test runner owns one disposable cache. Standalone test files work the same way.
 export function globalSetup() {
   if (process.env.TRIVIUM_SVELTE_CACHE) return;
@@ -91,17 +149,27 @@ async function compileComponent(name: string) {
     if (!onMount) continue;
     const retained = statement.specifiers.filter((item: any) => item !== onMount)
       .map((item: any) => item.imported.name === item.local.name ? item.local.name : `${item.imported.name} as ${item.local.name}`);
-    // Defer browser setup while real onDestroy hooks and reactive work still execute.
-    const replacement = `${retained.length ? `import { ${retained.join(',')} } from 'svelte';` : ''}
-      const ${onMount.local.name} = () => {};`;
+    // Execute mount work by default; an individual test may explicitly defer it.
+    const replacement = `import { ${[...retained, 'onMount as __headlessOnMount'].join(', ')} } from 'svelte';
+      const ${onMount.local.name} = (callback) => { if (!globalThis.__headlessSkipOnMount) __headlessOnMount(callback); };`;
     script = script.slice(0, start) + replacement + script.slice(end);
   }
-  const instrumented = `${ast.module ? source.slice(ast.module.start, ast.module.end) : ''}<script lang="ts">
+  const allNames = [...names];
+  const mutableNames = [...mutable];
+  const injected = `${ast.module ? source.slice(ast.module.start, ast.module.end) : ''}<script lang="ts">
     ${script}
-    export function __capture() { return { ${[...names].join(',')} }; }
-    export function __inject(values) { ${[...mutable].map(name => `if (Object.hasOwn(values, ${JSON.stringify(name)})) ${name} = values[${JSON.stringify(name)}];`).join('\n')} }
+    const __headlessNames = new Set(${JSON.stringify(allNames)});
+    const __headlessMutable = new Set(${JSON.stringify(mutableNames)});
+    export function __capture() { return { ${allNames.join(', ')} }; }
+    export function __inject(values) {
+      for (const field of Object.keys(values)) {
+        if (!__headlessNames.has(field)) throw new Error('Cannot inject unknown state field "' + field + '" into ${name}.');
+        if (!__headlessMutable.has(field)) throw new Error('Cannot inject immutable state field "' + field + '" into ${name}.');
+      }
+      ${mutableNames.map(name => `if (Object.hasOwn(values, ${JSON.stringify(name)})) ${name} = values[${JSON.stringify(name)}];`).join('\n')}
+    }
   </script>`;
-  let code: string = compile(instrumented, { filename, generate: 'client', dev: true, accessors: true, css: 'external' }).js.code;
+  let code: string = compile(injected, { filename, generate: 'client', dev: true, accessors: true, css: 'external' }).js.code;
   // This entry point initializes browser node operations, unused without a template.
   code = code.replace(/^import ['"]svelte\/internal\/init-operations['"];\s*/m, '');
   // Rewrite import specifiers only; source text and regex literals stay intact.
@@ -114,13 +182,29 @@ async function compileComponent(name: string) {
   return code;
 }
 
-export async function mountHeadless(Component: any, props: Record<string, unknown> = {}) {
+export async function mountHeadless(
+  Component: any,
+  props: Record<string, unknown> = {},
+  options: { onMount?: boolean; inject?: Record<string, unknown> } = {},
+) {
+  ensureMinimalDom();
   const [{ effect_root }, { flushSync }] = await Promise.all([
     runtimeModule('svelte/internal/client'), runtimeModule('svelte'),
   ]);
   const events: Record<string, Array<(event: unknown) => void>> = {};
   let instance: any;
-  const destroy = effect_root(() => { instance = Component(null, { ...props, $$events: events }); });
+  const globals = globalThis as any;
+  const previousSkip = globals.__headlessSkipOnMount;
+  let destroy: () => void;
+  try {
+    globals.__headlessSkipOnMount = options.onMount === false;
+    destroy = effect_root(() => {
+      instance = Component(null, { ...props, $$events: events });
+      if (options.inject) instance.__inject(options.inject);
+    });
+  } finally {
+    globals.__headlessSkipOnMount = previousSkip;
+  }
   flushSync();
   return Object.assign(instance, {
     $capture_state: instance.__capture,
@@ -139,8 +223,8 @@ export async function runSvelteTest(scenario: string) {
     import assert from 'node:assert/strict';
     import { writable } from 'svelte/store';
     import { tick } from 'svelte';
-    import { compileHeadless, mountHeadless } from ${JSON.stringify(import.meta.url)};
-    globalThis.document={dispatchEvent:()=>true};
+    import { compileHeadless, ensureMinimalDom, mountHeadless } from ${JSON.stringify(import.meta.url)};
+    ensureMinimalDom();
     ${scenario}
     (await import('./src/lib/utils/toast.ts')).clearToasts();
     (await import('node:worker_threads')).parentPort.postMessage('done');

@@ -19,8 +19,8 @@
   $: timeline = investigation.mode === 'timeline' || !!matches;
   const comparing = investigation.mode === 'compare';
   onMount(() => {
-    dialog.showModal();
-    dialog.focus({ preventScroll: true });
+    dialog?.showModal();
+    dialog?.focus({ preventScroll: true });
   });
   onDestroy(() => {
     dialog?.close();

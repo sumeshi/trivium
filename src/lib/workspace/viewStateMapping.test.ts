@@ -200,10 +200,18 @@ test("canonical composite flags restore from the current DTO", () => {
   assert.equal(restoreView(malformed, columns), null);
 });
 
-test("saved conditions match engine validation", () => {
+test("saved conditions match engine validation and preserve every editor field", () => {
   const cases = JSON.parse(readFileSync(new URL("../../../tests/fixtures/view_conditions.json", import.meta.url), "utf8"));
   for (const { valid, ...fields } of cases) {
-    const state = stored({ condition: { ...condition, ...fields } });
-    assert.equal(restoreView(state, columns) !== null, valid, JSON.stringify(fields));
+    const tree = { ...condition, ...fields } as EditorGroup;
+    const wire = JSON.parse(JSON.stringify(stored({ condition: tree as unknown as Record<string, unknown> })));
+    const restored = restoreView(wire, columns);
+    assert.equal(restored !== null, valid, JSON.stringify(fields));
+    if (!valid) continue;
+    assert.deepEqual(restored!.condition, tree, JSON.stringify(fields));
+    const state = createConditionState();
+    state.restoreViewConditions(restored!.condition);
+    assert.deepEqual(get(state.conditionTree), tree, "restored editor tree keeps " + JSON.stringify(fields));
+    assert.deepEqual(JSON.parse(JSON.stringify(get(state.conditionTree))), tree);
   }
 });

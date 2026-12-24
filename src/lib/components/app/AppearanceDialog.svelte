@@ -154,7 +154,7 @@
     if (event.shiftKey && (active === first || active === dialog)) { event.preventDefault(); last?.focus(); }
     else if (!event.shiftKey && (active === last || active === dialog)) { event.preventDefault(); first?.focus(); }
   };
-  onMount(() => { dialog.querySelector<HTMLElement>('button')?.focus(); });
+  onMount(() => { dialog?.querySelector<HTMLElement>('button')?.focus(); });
   onDestroy(cancelEditing);
 </script>
 

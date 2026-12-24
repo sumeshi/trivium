@@ -348,9 +348,9 @@
   onMount(() => {
     // Svelte's offsetHeight binding makes static elements positioned for its
     // resize sensor, which would anchor the drawer to this short toolbar.
-    const measureToolbar = () => { toolbarHeight = toolbarEl.offsetHeight; };
+    const measureToolbar = () => { toolbarHeight = toolbarEl?.offsetHeight ?? 0; };
     toolbarObserver = new ResizeObserver(measureToolbar);
-    toolbarObserver.observe(toolbarEl);
+    if (toolbarEl) toolbarObserver.observe(toolbarEl);
     measureToolbar();
     document.addEventListener('click', handleClickOutside);
     document.addEventListener('pointerdown', handlePointerDown, true);
