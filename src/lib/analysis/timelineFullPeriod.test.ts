@@ -7,6 +7,10 @@ const {createWorkspaceController}=await import('./src/lib/workspace/controller.t
 const {presetCondition}=await import('./src/lib/stores/condition.ts');
 const {parseTimelineNanos}=await import('./src/lib/analysis/timelineRange.ts');
 const flush=async()=>{for(let i=0;i<6;i++){await Promise.resolve();await tick();}};
+const timers=new Map();let nextTimer=0;
+globalThis.setTimeout=(callback,delay=0)=>{const id=++nextTimer;timers.set(id,{callback,delay});return id;};
+globalThis.clearTimeout=id=>timers.delete(id);
+const runTimers=async()=>{const scheduled=[...timers.values()];timers.clear();for(const timer of scheduled)timer.callback();await flush();};
 const workspace=createWorkspaceController();
 const oldStart='1970-01-01T00:00:00.000000001Z';
 const oldEnd='1970-01-01T00:00:00.000000002Z';
@@ -43,12 +47,13 @@ const Panel=await compileHeadless('analysis/TimelinePanel');
 let panel=await mountHeadless(Panel,{resultReady:true,column:'Timestamp'});
 const state=()=>panel.$capture_state();
 const settle=async()=>{
- const deadline=Date.now()+5000;
  await flush();
- while(state().loading||state().inFlight){
-  assert.ok(Date.now()<deadline,'timeline request did not settle');
-  await new Promise(done=>setTimeout(done,10));await flush();
+ for(let round=0;round<50;round++){
+  if(timers.size){await runTimers();continue;}
+  if(!state().loading&&!state().inFlight)return;
+  await flush();
  }
+ assert.fail('timeline request did not settle');
 };
 const publish=()=>workspace.appliedFilters.update(current=>({...current,condition:structuredClone(get(workspace.conditionPayload))}));
 try{
@@ -63,7 +68,6 @@ try{
  state().showAll();await flush();
  assert.deepEqual(get(workspace.conditionPayload),manual,'Show all preserves the complete manual OR expression');
  assert.ok(hasRange(get(workspace.appliedFilters).condition),'the table has not published its next applied query yet');
- await new Promise(done=>setTimeout(done,20));
  publish();await settle();
  const full=requests.at(-1);
  assert.equal(full.focus,false,'the asynchronous filter reset must not re-enable dense-period focus');
@@ -104,6 +108,7 @@ try{
  assert.deepEqual(requests.at(-1).range,zoomed,'sorting the table preserves the timeline zoom');
  // Changing columns retires a pending older request and resets its view intent.
  const heldZoom=holdRequest();state().zoom(.8);
+ await flush();await runTimers();
  const releaseZoom=await heldZoom;
  assert.ok(requests.at(-1).range,'the zoom request is held');
  state().showAll();await flush();
@@ -123,6 +128,7 @@ try{
  // same screen position while the mouse is still down.
  const before=get(workspace.conditionPayload);
  const heldReset=holdRequest();state().showAll();
+ await flush();await runTimers();
  const releaseReset=await heldReset;
  assert.equal(state().histogram.buckets[0].start,start);
  state().inspectWithKeyboard({key:'Enter',preventDefault(){}});await flush();
@@ -148,6 +154,10 @@ const {get}=await import('svelte/store');
 const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
 const {parseTimelineNanos}=await import('./src/lib/analysis/timelineRange.ts');
 const flush=async()=>{for(let i=0;i<6;i++){await Promise.resolve();await tick();}};
+const timers=new Map();let nextTimer=0;
+globalThis.setTimeout=(callback,delay=0)=>{const id=++nextTimer;timers.set(id,{callback,delay});return id;};
+globalThis.clearTimeout=id=>timers.delete(id);
+const runTimers=async()=>{const scheduled=[...timers.values()];timers.clear();for(const timer of scheduled)timer.callback();await flush();};
 const workspace=createWorkspaceController();
 const timestamp='2026-11-19T00:00:00.000000001';
 // The engine puts all rows in the first inclusive bucket and pads its response
@@ -168,8 +178,17 @@ globalThis.__annotations=writable({});
 const Panel=await compileHeadless('analysis/TimelinePanel');
 const panel=await mountHeadless(Panel,{resultReady:true,column:'Timestamp'});
 const state=()=>panel.$capture_state();
+const settle=async()=>{
+ await flush();
+ for(let round=0;round<50;round++){
+  if(timers.size){await runTimers();continue;}
+  if(!state().loading&&!state().inFlight)return;
+  await flush();
+ }
+ assert.fail('timeline request did not settle');
+};
 try{
- await new Promise(done=>setTimeout(done,160));await flush();
+ await settle();
  const {axisTicks,barInset,barWidth,bucketTotal,plotLeft,slotWidth,viewWidth}=state();
  assert.equal(bucketTotal,3);
  assert.equal(state().buckets.length,1);
@@ -192,7 +211,7 @@ try{
   state().inspectWithKeyboard({key,preventDefault(){}});await flush();
   assert.equal(state().inspectedIndex,0);
  }
- panel.$set({view:'tags'});await new Promise(done=>setTimeout(done,160));await flush();
+ panel.$set({view:'tags'});await settle();
  assert.deepEqual(state().inspectedTags,[{tag:'review',count:2},{tag:null,count:1}]);
  state().inspectWithKeyboard({key:'Enter',preventDefault(){}});await flush();
  const checkExactBounds=condition=>{

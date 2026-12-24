@@ -6,7 +6,6 @@ paint and close-drain use the actual application.
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 import struct
 import uuid
@@ -15,8 +14,7 @@ import zlib
 from checks.workspace.feedback import _horizontal_to, _settle
 from native_file_picker import approve_test_input, approve_test_output
 from row_navigation import open_project, wait_for
-from runtime import IPC_COMMAND_JS, NormalWindowClose
-from checks.workspace.storage_responsiveness import _windows_local_app_data
+from runtime import IPC_COMMAND_JS, NormalWindowClose, resolve_app_data_directory
 from checks.appearance.table_wallpaper import verify_table_wallpaper
 from checks.appearance.theme_editor import verify_theme_editor
 from checks.appearance.wallpaper_paint import assert_planes
@@ -83,18 +81,7 @@ def _pick(web, action: str, path: Path, *, save: bool = False) -> None:
 
 
 def _profile_directory(web, root: Path) -> Path:
-    resolved = web.async_script("""
-      const done=arguments[arguments.length-1];
-      window.__TAURI_INTERNALS__.invoke('plugin:path|resolve_directory',{directory:15})
-        .then(path=>done({path}),()=>done({error:true}));
-    """)
-    assert isinstance(resolved.get("path"), str), "Native appearance settings directory resolves"
-    directory = Path(resolved["path"]).resolve()
-    if os.name == "nt":
-        assert directory == (_windows_local_app_data() / "com.trivium.native-tests").resolve(), "Use only the owned Windows native-test namespace"
-    else:
-        assert directory.is_relative_to(root.resolve()), "Appearance preferences stay inside the isolated Linux profile"
-    return directory
+    return resolve_app_data_directory(web, root)
 
 
 def _saved(path: Path):

@@ -68,7 +68,7 @@ from checks.workspace.tab_menu import verify_tab_close_menu
 from checks.workspace.tab_workspace import verify_tab_workspace
 from checks.workspace.toolbar import verify_toolbar, verify_condition_buttons, verify_drawer_interaction
 from row_navigation import ELEMENT, WebView, column_ids, free_port, open_project, wait_for
-from runtime import ApplicationSession, IPC_COMMAND_JS, PickerTimeout, isolated_environment, native_driver_default, native_workspace, start_driver, stop_driver
+from runtime import ApplicationSession, IPC_COMMAND_JS, PickerTimeout, isolated_environment, native_driver_default, native_workspace, resolve_app_data_directory, start_driver, stop_driver
 
 
 TOOLS = {"Conditions": "conditions", "Extract": "extract", "Column stats": "stats", "Groups": "groups", "Time analysis": "time", "Timeline": "timeline", "Presets": "presets", "Bulk annotation": "bulk", "IOC rules": "iocs"}
@@ -80,7 +80,7 @@ IPC_COMMANDS = frozenset({
     "import_wallpaper", "load_wallpaper", "clear_wallpaper", "save_theme_profile",
     "list_projects", "create_project", "delete_project", "project_exists", "load_project", "load_column_kinds", "query_project_rows",
     "locate_project_row", "get_cell", "get_row_cells", "get_comparison_rows", "cancel_request_jobs",
-    "save_iocs", "import_iocs", "export_iocs", "update_flag", "export_project",
+    "save_iocs", "import_iocs", "export_iocs", "update_flag", "export_project", "save_project_description",
     "column_stats", "histogram", "group_tree", "open_group_csv", "open_nearby_csv", "count_log", "open_logs_csv",
     "time_analysis", "bulk_preview", "bulk_update", "bulk_undo",
     "save_preset", "load_preset", "validate_condition_values",
@@ -265,7 +265,9 @@ class WorkspaceView(WebView):
             if(!name||name.startsWith('plugin:'))return original.call(window,input,options,...rest);
             let args={};
             try{args=JSON.parse(typeof options.body==='string'?options.body:new TextDecoder().decode(options.body));}catch{}
-            const request=args?.payload??args?.request??{};
+            const rawRequest=args?.payload??args?.request;
+            const request=rawRequest&&typeof rawRequest==='object'?rawRequest:
+              (typeof args?.projectId==='string'?{projectId:args.projectId}:{});
             const entry={sequence:++window.__workspaceIpcSequence,name,request,requestId:args.requestId??null,
               started:performance.now()};
             window.__workspaceIpc.push(entry);
@@ -476,6 +478,7 @@ class NativeApp:
         self.web.request("POST", self.web.route("timeouts"), {"script": 600000, "pageLoad": 60000, "implicit": 0})
         self.web.request("POST", self.web.route("window/rect"), {"width": 1280, "height": 827})
         wait_for(lambda: self.web.script("return typeof window.__TAURI_INTERNALS__?.invoke==='function';"), bool, "Tauri IPC ready")
+        resolve_app_data_directory(self.web, self.root)
         wait_for(lambda: self.web.script("return !!document.querySelector('.app-header');"), bool, "native workspace UI ready")
         wait_for(lambda: self.web.script("const shell=document.querySelector('.app-shell');return !!shell&&!shell.inert;"), bool, "native close guard ready for editing")
         assert ":5173" not in self.web.script("return location.href;"), "Embedded native app required"
@@ -598,16 +601,6 @@ def main() -> None:
     selection.add_argument("--stage", metavar="NAME", action="append",
                            help="Run an exact stage name. Repeat to select stages in suite order.")
     selection.add_argument("--list-stages", action="store_true", help="Print stage names and exit")
-    selection.add_argument("--table-presentation-only", action="store_true")
-    selection.add_argument("--memo-ime-only", action="store_true")
-    selection.add_argument("--integrity-only", action="store_true")
-    selection.add_argument("--boundary-only", action="store_true")
-    selection.add_argument("--ioc-only", action="store_true")
-    selection.add_argument("--close-only", action="store_true")
-    selection.add_argument("--file-drop-only", action="store_true")
-    selection.add_argument("--extensions-only", action="store_true")
-    selection.add_argument("--grouping-only", action="store_true")
-    selection.add_argument("--import-recovery-only", action="store_true")
     args = parser.parse_args()
     stage_names = [name for name, _ in stages]
     if args.list_stages:
@@ -638,31 +631,6 @@ def main() -> None:
             web.screenshot(evidence / "default-table.png")
             for stage, run in stages:
                 if selected_stages and stage not in selected_stages:
-                    continue
-                if args.import_recovery_only and stage not in {"explicit import recovery and persisted diagnostics", "opt-in preview, complete diagnostics and encoded recovery", "flexible datetime display and exact comparisons", "review source positions and report ownership"}:
-                    continue
-                if args.grouping_only and stage not in {"refined imports, scope, grouping and styling", "UTC datetime grouping",
-                        "deep rule history scroll restoration", "observation ranges, nearby events and UTC offsets"}:
-                    continue
-                if args.extensions_only and stage not in {"project tab close menu", "shared patterns and extraction result tabs", "custom themes and managed wallpaper"}:
-                    continue
-                if args.file_drop_only and stage not in {"native external file drop and manual import", "column ordering, widths and ISO display"}:
-                    continue
-                if args.close_only and stage != "normal close drains saves before exit":
-                    continue
-                if args.memo_ime_only and stage != "note text and composition confirmation":
-                    continue
-                if args.boundary_only and stage not in {"IOC validation and ordered annotation export", "explicit GUI annotation restore", "Recent deletion confirmation and committed rows", "matching import columns and Recent selection", "responsive storage writes under SQLite lock"}:
-                    continue
-                if args.ioc_only and stage != "portable presets and explicit IOC application":
-                    continue
-                if args.integrity_only and stage not in {"native content security policy", "scoped native filesystem access",
-                        "failed annotation reconciliation", "annotation edits preserve unchanged table rows",
-                        "analysis preserves investigation rules", "cross-log investigation"}:
-                    continue
-                if args.table_presentation_only and stage not in {"compact responsive toolbar", "bookmark menu and surrounding rows",
-                        "column ordering, widths and ISO display", "observation ranges, nearby events and UTC offsets",
-                        "table text size without layout changes"}:
                     continue
                 print(f"CHECK: {stage}", flush=True)
                 web.script("window.__workspaceTestStage=arguments[0];", stage)

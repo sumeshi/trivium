@@ -4,7 +4,10 @@ import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 test('clearing a datetime column retires results, pending responses and queued timeline scans', () => runSvelteTest(String.raw`
 const {DEFAULT_TIME_ANALYSIS_INPUTS}=await import('./src/lib/analysis/analysisInputs.ts');
 const flush=async()=>{for(let i=0;i<5;i++){await Promise.resolve();await tick();}};
-const delay=()=>new Promise(done=>setTimeout(done,150));
+const timers=new Map();let nextTimer=0;
+globalThis.setTimeout=(callback,delay=0)=>{const id=++nextTimer;timers.set(id,{callback,delay});return id;};
+globalThis.clearTimeout=id=>timers.delete(id);
+const runTimers=async()=>{const scheduled=[...timers.values()];timers.clear();for(const timer of scheduled)timer.callback();await flush();};
 for(const name of ['TimePanel','TimelinePanel']){
  const pending=[];let cancelled=0;
  const read=()=>new Promise((resolve,reject)=>pending.push({resolve,reject}));
@@ -25,9 +28,9 @@ for(const name of ['TimePanel','TimelinePanel']){
   ? {column:'timestamp',gaps:[],sessions:[],bursts:[],missing:0,invalid:0}
   : {column:'timestamp',buckets:[{start:'2026-11-18T00:00:00Z',end:'2026-11-19T00:00:00Z',count:1}],full_range:null,outside:0,missing:0,invalid:0};
  if(name==='TimelinePanel'){
-  panel.$set(timeInputs(''));await flush();await delay();
+  panel.$set(timeInputs(''));await flush();await runTimers();
   assert.equal(pending.length,0,'A cleared selection must not start the previously queued scan.');
-  panel.$set(timeInputs('timestamp'));await flush();await delay();
+  panel.$set(timeInputs('timestamp'));await flush();await runTimers();
  }
  assert.equal(pending.length,1);
  panel.$set(timeInputs(''));await flush();
@@ -38,13 +41,13 @@ for(const name of ['TimePanel','TimelinePanel']){
  assert.equal(state().error,'');
  assert.ok(cancelledAtClear>0);
  // Reselecting the same column is a new request, not an already-loaded key.
- panel.$set(timeInputs('timestamp'));await flush();if(name==='TimelinePanel')await delay();
+ panel.$set(timeInputs('timestamp'));await flush();if(name==='TimelinePanel')await runTimers();
  assert.equal(pending.length,2);
  pending[1].resolve(result);await flush();
  assert.deepEqual(state()[field],result);
  panel.$set(timeInputs(''));await flush();
  assert.equal(state()[field],null,'Already displayed results must also clear.');
- panel.$set(timeInputs('timestamp'));await flush();if(name==='TimelinePanel')await delay();
+ panel.$set(timeInputs('timestamp'));await flush();if(name==='TimelinePanel')await runTimers();
  assert.equal(pending.length,3);
  panel.$set(timeInputs(''));await flush();
  pending[2].reject(Error('Old scan failed'));await flush();

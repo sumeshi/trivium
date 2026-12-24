@@ -1,8 +1,34 @@
 """Cleanup waits for observed writes, including serialized followers."""
+from pathlib import Path
+import re
 import unittest
 from unittest.mock import patch
 
-from fixture_cleanup import delete_fixture_project
+from fixture_cleanup import PROJECT_WRITES, delete_fixture_project
+
+
+COMMANDS_DIR = Path(__file__).resolve().parents[2] / "src-tauri" / "src" / "commands"
+
+
+def project_write_commands() -> set[str]:
+    """Find native commands that write project state, shared state or project exports."""
+    discovered = set()
+    for path in sorted(COMMANDS_DIR.glob("*.rs")):
+        for segment in path.read_text(encoding="utf-8").split("#[tauri::command]")[1:]:
+            match = re.search(r"\bpub\s+async\s+fn\s+(\w+)\s*\(", segment)
+            if not match:
+                continue
+            name = match.group(1)
+            storage_write = any(
+                "Uuid::nil" not in argument
+                for argument in re.findall(r"\brun_storage\s*\(\s*([^,\n)]+)", segment)
+            )
+            job_write = bool(re.search(
+                r"\brun_job_with_request\b[\s\S]*?\bJobKind::(?:Mutation|Import)\b", segment
+            ))
+            if storage_write or job_write:
+                discovered.add(name)
+    return discovered
 
 
 def write(name, owner="fixture", **completion):
@@ -37,6 +63,11 @@ class FakeWeb:
 
 
 class FixtureCleanupTests(unittest.TestCase):
+    def test_project_write_contract_matches_native_commands(self):
+        self.assertEqual(PROJECT_WRITES, project_write_commands())
+        self.assertIn("save_datetime_format", PROJECT_WRITES)
+        self.assertIn("save_project_description", PROJECT_WRITES)
+
     def test_delayed_write_then_serialized_follower_both_finish_before_delete(self):
         first = write("save_view_state")
         first_done = write("save_view_state", result=None)
@@ -49,9 +80,9 @@ class FixtureCleanupTests(unittest.TestCase):
             ("trace",), ("trace",), ("trace",), ("delete",)])
         self.assertEqual(web.command_calls, [("delete_project", {"projectId": "fixture"}, True)])
 
-    def test_waits_for_annotation_and_hidden_writes_but_not_other_projects_or_reads(self):
+    def test_waits_for_every_project_write_but_not_other_projects_or_reads(self):
         unrelated = [write("save_view_state", owner="other"), write("query_project_rows")]
-        for name in ["update_flag", "bulk_update", "bulk_undo", "save_iocs", "import_iocs"]:
+        for name in sorted(PROJECT_WRITES):
             with self.subTest(name=name):
                 web = FakeWeb([[*unrelated, write(name)], [*unrelated, write(name, result={})]])
                 delete_fixture_project(web, "fixture")

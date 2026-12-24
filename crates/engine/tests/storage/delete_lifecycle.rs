@@ -5,7 +5,9 @@ use trivium_engine::{
     jobs::{queue_job, JobContext, JobKind, ProgressFn, PROGRESS_INTERVAL},
     ops::{
         flags::{update_annotation, UpdateAnnotationPayload},
-        projects::{delete_project, ProjectRequest},
+        projects::{
+            arm_delete_fault, clear_delete_faults, delete_project, DeleteFault, ProjectRequest,
+        },
         rows::{query_project_rows_with_job, QueryRowsPayload, QuerySpec},
     },
     storage::project_database_path,
@@ -131,24 +133,17 @@ fn unavailable_deletion_workspace_preserves_case_database_annotations_and_data()
     fixture.evidence_unchanged();
 }
 
-#[cfg(unix)]
 #[test]
 fn cleanup_failure_keeps_owned_trash_and_logically_deletes_the_case() {
-    use std::os::unix::fs::PermissionsExt;
     let fixture = Fixture::new();
     let case = fixture.store.project_dir(&fixture.id);
     let protected = case.join("protected-fixture");
     fs::create_dir(&protected).unwrap();
     fs::write(protected.join("locked"), b"retained cleanup fixture").unwrap();
-    let original = fs::metadata(&protected).unwrap().permissions();
-    fs::set_permissions(&protected, fs::Permissions::from_mode(0o555)).unwrap();
-    if fs::write(protected.join("probe"), b"permission probe").is_ok() {
-        fs::set_permissions(&protected, original).unwrap();
-        return;
-    }
-    fixture
-        .delete()
-        .expect("the atomic move committed logical deletion before cleanup");
+    arm_delete_fault(&fixture.store.trash_root(), DeleteFault::Cleanup);
+    let result = fixture.delete();
+    clear_delete_faults();
+    result.expect("the atomic move committed logical deletion before cleanup");
     assert!(fixture.store.try_find(&fixture.id).unwrap().is_none());
     assert!(!case.exists());
     let leftovers = fs::read_dir(fixture.store.trash_root())
@@ -162,10 +157,9 @@ fn cleanup_failure_keeps_owned_trash_and_logically_deletes_the_case() {
         .to_string_lossy()
         .starts_with(&fixture.id.to_string()));
     assert_eq!(
-        fs::read(leftovers[0].join("protected-fixture/locked")).unwrap(),
+        fs::read(leftovers[0].join("protected-fixture").join("locked")).unwrap(),
         b"retained cleanup fixture"
     );
-    fs::set_permissions(leftovers[0].join("protected-fixture"), original).unwrap();
     let reopened = ProjectsStore::new(fixture.root.path().to_owned()).unwrap();
     assert!(reopened.try_find(&fixture.id).unwrap().is_none());
     fixture.evidence_unchanged();

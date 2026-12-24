@@ -318,11 +318,11 @@ fn failed_metadata_update_does_not_change_saved_state() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn failed_delete_keeps_the_project_and_its_directory() {
-    use std::os::unix::fs::PermissionsExt;
-    use trivium_engine::ops::projects::{delete_project, ProjectRequest};
+    use trivium_engine::ops::projects::{
+        arm_delete_fault, clear_delete_faults, delete_project, DeleteFault, ProjectRequest,
+    };
 
     let (directory, store) = crate::common::workspace();
     let root = directory.path();
@@ -330,27 +330,20 @@ fn failed_delete_keeps_the_project_and_its_directory() {
     let summary =
         create_project(&store, crate::common::import_payload(&path)).expect("create failed");
     let project_dir = store.project_dir(&summary.meta.id);
-    let parent = project_dir.parent().expect("project parent");
-    let original = fs::metadata(parent).unwrap().permissions();
-    let mut read_only = original.clone();
-    read_only.set_mode(0o555);
-    fs::set_permissions(parent, read_only).expect("make project parent read-only");
-    let probe = parent.join(".delete-permission-probe");
-    let enforced = fs::write(&probe, b"probe").is_err();
-    if !enforced {
-        fs::set_permissions(parent, original).expect("restore parent permissions");
-        fs::remove_file(probe).unwrap();
-        eprintln!("skipping rename failure injection: directory permissions are not enforced");
-        return;
-    }
+    arm_delete_fault(&store.trash_root(), DeleteFault::Rename);
     let result = delete_project(
         &store,
         ProjectRequest {
             project_id: summary.meta.id,
         },
     );
-    fs::set_permissions(parent, original).expect("restore parent permissions");
-    result.expect_err("delete must fail if the original case cannot be renamed to trash");
+    clear_delete_faults();
+    let error =
+        result.expect_err("delete must fail if the original case cannot be renamed to trash");
+    assert!(
+        format!("{error:#}").contains("failed to move case to deletion workspace"),
+        "unexpected delete error: {error:#}"
+    );
     assert!(
         store.try_find(&summary.meta.id).unwrap().is_some(),
         "the case must remain listed"
@@ -362,6 +355,10 @@ fn failed_delete_keeps_the_project_and_its_directory() {
     assert!(
         project_database_path(&project_dir).exists(),
         "the canonical metadata must remain intact"
+    );
+    assert!(
+        entries(&store.trash_root()).is_empty(),
+        "a rejected rename must not leave a deletion workspace entry"
     );
     drop(store);
     let reopened = ProjectsStore::new(root.to_owned()).unwrap();

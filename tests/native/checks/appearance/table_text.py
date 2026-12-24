@@ -12,6 +12,7 @@ from checks.table.column_pin import _prefix
 from checks.workspace.feedback import _horizontal_to, _settle
 from fixture_cleanup import delete_fixture_project
 from row_navigation import open_project, wait_for
+from runtime import resolve_app_data_directory
 
 
 BASE = {"body": 10.5, "header": 9.5, "index": 10, "note": 11, "flag": 10, "tag": 10}
@@ -193,19 +194,7 @@ def _dialog(web) -> dict:
 
 def verify_table_text(app, data, root: Path, evidence: Path, report: dict) -> None:
     web = app.web
-    resolved = web.async_script("""
-      const done=arguments[arguments.length-1];
-      window.__TAURI_INTERNALS__.invoke('plugin:path|resolve_directory',{directory:15})
-        .then(path=>done({path}),()=>done({error:true}));
-    """)
-    assert isinstance(resolved.get("path"), str), "The native preference directory must resolve"
-    directory = Path(resolved["path"])
-    assert directory.is_absolute(), "The native preference directory must be absolute"
-    directory = directory.resolve()
-    if os.name == "nt":
-        assert directory.name == "com.trivium.native-tests", "Windows checks must use the dedicated native-test namespace"
-    else:
-        assert directory.is_relative_to(root.resolve()), "The native preference must stay inside the isolated Linux profile"
+    directory = resolve_app_data_directory(web, root)
     preference = directory / "table-text-size.json"
 
     def saved_size():

@@ -21,11 +21,15 @@ mod parse;
 mod profile;
 mod source;
 mod temporary;
+#[cfg(feature = "test-support")]
+mod test_support;
 
 pub use load::{load_column_kinds_with_job, load_project, load_project_with_job};
 pub(super) use profile::cached_column_kind;
 use profile::save_import_profile;
 pub use temporary::is_temporary_project;
+#[cfg(feature = "test-support")]
+pub use test_support::{arm_delete_fault, clear_delete_faults, DeleteFault};
 
 /// Removes an in-progress staging directory on every exit path, including a
 /// panic. It is disarmed only after the completed directory has been renamed
@@ -390,7 +394,16 @@ pub fn delete_project(store: &ProjectsStore, request: ProjectRequest) -> Result<
         })
         .map_err(AppError::from)?;
     let trash_path = trash_root.join(format!("{}-{}", meta.id, Uuid::new_v4()));
-    fs::rename(&project_dir, &trash_path)
+    #[cfg(feature = "test-support")]
+    let renamed = if test_support::take_delete_fault(&trash_root, test_support::DeleteFault::Rename)
+    {
+        Err(std::io::Error::other("injected deletion rename failure"))
+    } else {
+        fs::rename(&project_dir, &trash_path)
+    };
+    #[cfg(not(feature = "test-support"))]
+    let renamed = fs::rename(&project_dir, &trash_path);
+    renamed
         .with_context(|| format!("failed to move case to deletion workspace {trash_path:?}; saved case was preserved"))
         .map_err(AppError::from)?;
     cache_remove_project(&meta.id);
@@ -399,7 +412,16 @@ pub fn delete_project(store: &ProjectsStore, request: ProjectRequest) -> Result<
     // Logical deletion committed at the rename. Cleanup errors must not
     // report that a still-visible case exists or restore a partially removed
     // directory. Keep the exact owned trash path for explicit manual cleanup.
-    if let Err(error) = fs::remove_dir_all(&trash_path) {
+    #[cfg(feature = "test-support")]
+    let cleaned =
+        if test_support::take_delete_fault(&trash_root, test_support::DeleteFault::Cleanup) {
+            Err(std::io::Error::other("injected deletion cleanup failure"))
+        } else {
+            fs::remove_dir_all(&trash_path)
+        };
+    #[cfg(not(feature = "test-support"))]
+    let cleaned = fs::remove_dir_all(&trash_path);
+    if let Err(error) = cleaned {
         eprintln!("[projects] case {} was deleted, but cleanup failed at {trash_path:?}: {error}. Remaining files are retained there for manual cleanup.", meta.id);
     }
     Ok(())

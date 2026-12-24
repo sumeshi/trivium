@@ -2,54 +2,20 @@
 from __future__ import annotations
 
 from pathlib import Path
-import os
 import sqlite3
 import time
 import uuid
 
 from fixture_cleanup import delete_fixture_project
 from row_navigation import open_project, wait_for
+from runtime import native_app_data_root
 
 
-def _windows_local_app_data() -> Path:
-    """Match Tauri's Known Folder lookup, which ignores LOCALAPPDATA overrides."""
-    import ctypes
-    from ctypes import wintypes
-
-    class Guid(ctypes.Structure):
-        _fields_ = [("data1", wintypes.DWORD), ("data2", wintypes.WORD),
-                    ("data3", wintypes.WORD), ("data4", ctypes.c_ubyte * 8)]
-
-    folder = Guid.from_buffer_copy(uuid.UUID("f1b32785-6fba-4fcf-9d55-7b8e7f157091").bytes_le)
-    path = ctypes.c_wchar_p()
-    shell = ctypes.WinDLL("shell32")
-    shell.SHGetKnownFolderPath.argtypes = [ctypes.POINTER(Guid), wintypes.DWORD,
-                                         wintypes.HANDLE, ctypes.POINTER(ctypes.c_wchar_p)]
-    shell.SHGetKnownFolderPath.restype = ctypes.c_long
-    result = shell.SHGetKnownFolderPath(ctypes.byref(folder), 0, None, ctypes.byref(path))
-    if result != 0:
-        raise OSError(f"LocalAppData Known Folder lookup failed (HRESULT 0x{result & 0xffffffff:08x})")
-    try:
-        return Path(path.value)
-    finally:
-        ole = ctypes.WinDLL("ole32")
-        ole.CoTaskMemFree.argtypes = [ctypes.c_void_p]
-        ole.CoTaskMemFree.restype = None
-        ole.CoTaskMemFree(ctypes.cast(path, ctypes.c_void_p))
-
-
-def _case_database(root: Path, owner: str, *, platform: str | None = None) -> Path:
+def _case_database(root: Path, owner: str) -> Path:
     owner = str(uuid.UUID(owner))
-    if (platform or os.name) == "nt":
-        # The owned debug binary rejects automation in any other namespace.
-        # Never search production cases or infer this from overridden app env.
-        path = (_windows_local_app_data() / "com.trivium.native-tests" / "trivium"
-                / "projects" / owner / "project.sqlite")
-        assert path.is_file(), "The owned Windows automation case database was not found"
-        return path
-    paths = list(root.glob(f"**/projects/{owner}/project.sqlite"))
-    assert len(paths) == 1, paths
-    return paths[0]
+    path = native_app_data_root(root) / "trivium" / "projects" / owner / "project.sqlite"
+    assert path.is_file(), "The owned automation case database was not found"
+    return path
 
 
 def verify_storage_responsiveness(web, data: dict, root: Path, evidence: Path, report: dict) -> None:
@@ -63,8 +29,11 @@ def verify_storage_responsiveness(web, data: dict, root: Path, evidence: Path, r
         web.close_drawer()
         open_project(web, case["meta"]["name"])
         web.results(1)
-        # Allow the newly mounted view's initial debounced save to settle.
-        web.async_script("const done=arguments[arguments.length-1];setTimeout(()=>done(true),350);")
+        initial_save = wait_for(lambda: next((entry for entry in reversed(web.trace())
+            if entry["name"] == "save_view_state" and entry["request"].get("projectId") == owner
+            and ("result" in entry or "error" in entry)), None), bool,
+            "the initial debounced view save settles before acquiring the lock")
+        assert "error" not in initial_save, initial_save
         database = sqlite3.connect(_case_database(root, owner), timeout=.1, isolation_level=None)
         database.execute("BEGIN IMMEDIATE")
         started = time.monotonic()
@@ -107,10 +76,11 @@ def verify_storage_responsiveness(web, data: dict, root: Path, evidence: Path, r
         web.named("Workspace options")
         other = web.command("load_view_state", {"projectId": data["id"]}, request=True)
         assert other["status"] in {"ok", "missing"}, other
-        web.async_script("const done=arguments[arguments.length-1];setTimeout(()=>done(true),250);")
+        wait_for(lambda: web.script("const probe=window.__storageProbe;return {active:probe.active,frames:probe.frames};"),
+                 lambda value: value["active"] is True and value["frames"] > 0,
+                 "the window processes frames and close state while project writes wait for the lock", timeout=2)
+        responsive_phase = time.monotonic() - started
         probe = web.script("return window.__storageProbe;")
-        elapsed = time.monotonic() - started
-        assert elapsed < 4, f"The window waited for SQLite's five-second busy timeout: {elapsed:.3f}s"
         assert probe["active"] is True and probe["frames"] > 0, probe
         assert probe["ioc"] == "pending", probe
         first_flag, first_view = writes("update_flag", "safe"), writes("save_view_state", "first")
@@ -140,7 +110,7 @@ def verify_storage_responsiveness(web, data: dict, root: Path, evidence: Path, r
         report["storage_responsiveness"] = {"real_sqlite_write_lock": True,
             "trusted_menu_usable_while_locked": True, "native_main_thread_probe": True,
             "other_project_read_completed": True, "ui_frames_while_locked": probe["frames"],
-            "responsive_phase_seconds": elapsed, "same_project_final_flag": "critical", "same_project_final_view": "last",
+            "responsive_phase_seconds": responsive_phase, "same_project_final_flag": "critical", "same_project_final_view": "last",
             "ui_flag_and_view_producers": True, "later_saves_dispatched_after_earlier_responses": True}
         report["storage_responsiveness"]["ioc_save_off_window_thread"] = True
         web.screenshot(evidence / "storage-lock-responsive.png")

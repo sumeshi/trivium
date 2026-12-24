@@ -10,7 +10,7 @@ const row = (patch: Partial<EditorCondition>): EditorCondition => ({
   type: "condition", id: "row", column: "ts", op: "ge", value: "", negated: false, ...patch,
 });
 const response = (valid: boolean): ConditionValueCheckResult => ({ valid, hint: null, values: [] });
-const turn = () => new Promise<void>((resolve) => setTimeout(resolve, 5));
+const flush = async () => { for (let i = 0; i < 4; i++) await Promise.resolve(); };
 const deferred = () => {
   let resolve!: (value: ConditionValueCheckResult) => void;
   let reject!: (error: Error) => void;
@@ -35,7 +35,8 @@ test("value hints distinguish exact text from ordered datetime and numeric compa
   assert.match(conditionValueHelp("int", "lt").hint, /keep their precision/);
 });
 
-test("changing column/operator/value cannot publish an old parser response", async () => {
+test("changing column/operator/value cannot publish an old parser response", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const old = deferred(), current = deferred();
   const published: ConditionValueCheckState[] = [];
   const seen: string[][] = [];
@@ -44,40 +45,48 @@ test("changing column/operator/value cannot publish an old parser response", asy
   const values = ["2026-11-12T09:30:00.123456789Z"];
   checker.schedule({ kind: "datetime", op: "ge", values });
   values[0] = "caller mutated";
-  await turn();
+  t.mock.timers.tick(1);
+  await flush();
   checker.schedule({ kind: "int", op: "gt", values: ["18446744073709551615"] });
-  await turn();
-  current.resolve(response(true)); await turn();
-  old.resolve(response(false)); await turn();
+  t.mock.timers.tick(1);
+  await flush();
+  current.resolve(response(true)); await flush();
+  old.resolve(response(false)); await flush();
   assert.deepEqual(seen[0], ["2026-11-12T09:30:00.123456789Z"]);
   assert.deepEqual(published.filter((state) => state.status === "checked"), [{ status: "checked", result: response(true) }]);
   checker.dispose();
 });
 
-test("closing the editor prevents late failures and cancels pending debounce work", async () => {
+test("closing the editor prevents late failures and cancels pending debounce work", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const held = deferred();
   const published: ConditionValueCheckState[] = [];
   let calls = 0;
   const checker = createConditionValueChecker({ delay: 0, publish: (state) => published.push(state), validate: () => { calls += 1; return held.promise; } });
-  checker.schedule({ kind: "datetime", op: "ge", values: ["bad"] }); await turn();
-  checker.dispose(); held.reject(new Error("late parser failure")); await turn();
+  checker.schedule({ kind: "datetime", op: "ge", values: ["bad"] });
+  t.mock.timers.tick(1); await flush();
   assert.equal(calls, 1);
+  checker.dispose(); held.reject(new Error("late parser failure")); await flush();
   assert.deepEqual(published, [{ status: "checking" }]);
-  checker.schedule({ kind: "int", op: "gt", values: ["1"] }); await turn();
+  checker.schedule({ kind: "int", op: "gt", values: ["1"] });
+  t.mock.timers.tick(1); await flush();
   assert.equal(calls, 1);
 });
 
 
-test("rapid typing checks only the latest value and disposal cancels pending debounce", async () => {
+test("rapid typing checks only the latest value and disposal cancels pending debounce", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const seen: string[][] = [];
   const checker = createConditionValueChecker({ delay: 10, publish: () => {}, validate: async (input) => { seen.push(input.values); return response(true); } });
   checker.schedule({ kind: "datetime", op: "ge", values: ["2026-"] });
   checker.schedule({ kind: "datetime", op: "ge", values: ["2026-11-12T00:00:00.123456789Z"] });
-  await new Promise((resolve) => setTimeout(resolve, 25));
+  t.mock.timers.tick(9); await flush();
+  assert.deepEqual(seen, []);
+  t.mock.timers.tick(1); await flush();
   assert.deepEqual(seen, [["2026-11-12T00:00:00.123456789Z"]]);
   checker.schedule({ kind: "datetime", op: "ge", values: ["not sent after close"] });
   checker.dispose();
-  await new Promise((resolve) => setTimeout(resolve, 25));
+  t.mock.timers.tick(100); await flush();
   assert.equal(seen.length, 1);
 });
 
@@ -85,12 +94,16 @@ test("the value control keeps successful checks quiet, help on hover and actual 
 const projectDetail=writable({project:{meta:{id:'case'}},column_kinds:{timestamp:'datetime',number:'float',text:'string'}});
 const calls=[];
 const backend=writable({validateConditionValues:request=>new Promise((resolve,reject)=>calls.push({request,resolve,reject}))});
+const timers=new Map();let nextTimer=0;
+globalThis.setTimeout=(callback,delay=0)=>{const id=++nextTimer;timers.set(id,{callback,delay});return id;};
+globalThis.clearTimeout=id=>timers.delete(id);
+const runTimers=()=>{const scheduled=[...timers.values()];timers.clear();for(const timer of scheduled)timer.callback();};
 globalThis.__workspace={backend,projectDetail,patchCondition(){}};
 const Control=await compileHeadless('filters/ConditionValueInput');
 const node=(column,op,value)=>({type:'condition',id:'rule',column,op,value,negated:false});
 const control=await mountHeadless(Control,{node:node('timestamp','ge','2026-11-20T00:00:00.123456789Z')});
 const flush=async()=>{await Promise.resolve();await tick();};
-const wait=()=>new Promise(resolve=>setTimeout(resolve,220));
+const check=async()=>{runTimers();await flush();};
 for(const [column,op,value,hint] of [
  ['timestamp','ge','2026-11-20T00:00:00.123456789Z','9 fractional digits'],
  ['number','ge','1.5','decimals and exponents'],
@@ -99,7 +112,7 @@ for(const [column,op,value,hint] of [
  control.$set({node:node(column,op,value)});await flush();
  assert.equal(control.$capture_state().checkMessage,'','pending checks must not add a text row');
  assert.match(control.$capture_state().inputHint,/Checking format/);
- await wait();
+ await check();
  calls.at(-1).resolve({valid:true,hint:'Parser detail on hover.',values:[{valid:true,error:null,parsedNanos:null}]});
  await flush();
  const state=control.$capture_state();
@@ -109,7 +122,7 @@ for(const [column,op,value,hint] of [
  assert.match(state.inputHint,/Parser detail on hover/);
  assert.doesNotMatch(state.inputHint,/accepted\./);
 }
-control.$set({node:node('timestamp','ge','bad-date')});await flush();await wait();
+control.$set({node:node('timestamp','ge','bad-date')});await flush();await check();
 calls.at(-1).resolve({valid:false,hint:'Use an ISO timestamp.',values:[{valid:false,error:'Invalid timestamp.',parsedNanos:null}]});
 await flush();
 assert.equal(control.$capture_state().checkMessage,'Invalid timestamp.');

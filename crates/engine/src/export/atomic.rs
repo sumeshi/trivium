@@ -9,6 +9,25 @@ use std::{
 
 pub(crate) use super::destination::{validate_destination, PublishMode};
 
+#[cfg(feature = "test-support")]
+type AfterWriteHook = Box<dyn FnMut(&Path) + Send>;
+
+#[cfg(feature = "test-support")]
+static AFTER_WRITE_HOOK: parking_lot::Mutex<Option<AfterWriteHook>> = parking_lot::Mutex::new(None);
+
+/// Test-only hook invoked after the output workspace has been written and synced.
+#[cfg(feature = "test-support")]
+pub fn set_export_after_write_hook(hook: Option<AfterWriteHook>) {
+    *AFTER_WRITE_HOOK.lock() = hook;
+}
+
+#[cfg(feature = "test-support")]
+fn invoke_after_write_hook(destination: &Path) {
+    if let Some(hook) = AFTER_WRITE_HOOK.lock().as_mut() {
+        hook(destination);
+    }
+}
+
 struct Workspace(PathBuf);
 impl Drop for Workspace {
     fn drop(&mut self) {
@@ -50,6 +69,8 @@ pub(crate) fn write_atomically<T>(
         .sync_all()
         .context("failed to sync output")?;
     drop(writer);
+    #[cfg(feature = "test-support")]
+    invoke_after_write_hook(destination);
     job.check_cancelled()?;
     // Revalidate aliases after a potentially long write, then enforce consent
     // in the publication itself. A newly created output must never overwrite

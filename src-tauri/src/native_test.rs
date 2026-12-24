@@ -1,10 +1,16 @@
 //! Explicit WebView2 settings for the owned Windows debug automation window.
 //! This module is absent from production builds and never changes user cases.
 
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{bail, Context, Result};
-use tauri::utils::config::WindowConfig;
+use tauri::utils::config::{AppDirectoriesOverride, WindowConfig};
+
+const NATIVE_TEST_IDENTIFIER: &str = "com.trivium.native-tests";
+const APP_DATA_ROOT_ENV: &str = "TRIVIUM_NATIVE_APP_DATA_ROOT";
 
 pub struct NativeWindow {
     config: WindowConfig,
@@ -24,7 +30,7 @@ fn settings(
     }
     // Windows known folders ignore APPDATA/LOCALAPPDATA overrides. Reject the
     // normal namespace before any configured WebView or case store is opened.
-    if identifier != "com.trivium.native-tests" {
+    if identifier != NATIVE_TEST_IDENTIFIER {
         bail!("Windows native automation requires the dedicated com.trivium.native-tests build; production case storage was not opened.");
     }
     let port = port
@@ -49,6 +55,18 @@ fn settings(
     }))
 }
 
+fn app_data_root(identifier: &str, root: Option<&OsStr>) -> Result<PathBuf> {
+    if identifier != NATIVE_TEST_IDENTIFIER {
+        bail!("Windows native app-data isolation is limited to the com.trivium.native-tests automation build.");
+    }
+    let root = root.context("Windows native automation requires TRIVIUM_NATIVE_APP_DATA_ROOT")?;
+    let root = PathBuf::from(root);
+    if !root.is_absolute() {
+        bail!("Windows native automation requires an absolute TRIVIUM_NATIVE_APP_DATA_ROOT");
+    }
+    Ok(root)
+}
+
 // Also type-check the Tauri builder API during host-side unit checks.
 #[cfg_attr(test, allow(dead_code))]
 pub fn prepare(
@@ -57,24 +75,30 @@ pub fn prepare(
     if std::env::var("TAURI_WEBVIEW_AUTOMATION").as_deref() != Ok("true") {
         return Ok((context, None));
     }
-    let config = context.config_mut();
-    let window = config
-        .app
-        .windows
-        .iter_mut()
-        .find(|window| window.label == "main")
-        .context("Windows native automation requires the configured main window")?;
     let profile = std::env::var_os("TRIVIUM_NATIVE_PROFILE").map(PathBuf::from);
-    let native = settings(
-        true,
-        &config.identifier,
-        window,
-        std::env::var("TRIVIUM_NATIVE_DEBUG_PORT").ok().as_deref(),
-        profile.as_deref(),
-    )?;
-    if native.is_some() {
-        window.create = false;
-    }
+    let native = {
+        let config = context.config_mut();
+        let identifier = config.identifier.clone();
+        let window = config
+            .app
+            .windows
+            .iter_mut()
+            .find(|window| window.label == "main")
+            .context("Windows native automation requires the configured main window")?;
+        let native = settings(
+            true,
+            &identifier,
+            window,
+            std::env::var("TRIVIUM_NATIVE_DEBUG_PORT").ok().as_deref(),
+            profile.as_deref(),
+        )?;
+        if native.is_some() {
+            window.create = false;
+            let root = app_data_root(&identifier, std::env::var_os(APP_DATA_ROOT_ENV).as_deref())?;
+            config.app.app_directories_override = Some(AppDirectoriesOverride::Root(root));
+        }
+        native
+    };
     Ok((context, native))
 }
 
@@ -148,6 +172,24 @@ mod tests {
             )
             .is_err());
         }
+    }
+
+    #[test]
+    fn app_data_isolation_is_limited_to_dedicated_absolute_automation_roots() {
+        let root = profile();
+        assert_eq!(
+            app_data_root(NATIVE_TEST_IDENTIFIER, Some(root.as_os_str())).unwrap(),
+            root
+        );
+        for identifier in ["com.trivium.app", "com.trivium.other"] {
+            assert!(app_data_root(identifier, Some(root.as_os_str())).is_err());
+        }
+        assert!(app_data_root(NATIVE_TEST_IDENTIFIER, None).is_err());
+        assert!(app_data_root(
+            NATIVE_TEST_IDENTIFIER,
+            Some(Path::new("relative/root").as_os_str())
+        )
+        .is_err());
     }
 
     #[test]
