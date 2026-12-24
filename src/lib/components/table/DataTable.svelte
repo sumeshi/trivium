@@ -183,6 +183,8 @@
     }
   }
   $: effectiveTableWidth = Math.max(columnLayout.width, $tableWidth);
+  // Both mirrors need the body's usable width, excluding any vertical scrollbar.
+  $: viewportWidth = $tableWidth > 0 ? `${$tableWidth}px` : undefined;
   $: horizontalMaximum = Math.max(0, effectiveTableWidth - $tableWidth);
   // Until rAF publishes the body's latest offset, the store is intentionally
   // older. Feeding it through the external scrollbar would undo that gesture.
@@ -870,6 +872,7 @@
     <div class="table-scroll" style={`--table-text-scale: ${$tableTextSize / 100}; --row-height: ${$rowHeight}px;`}>
       <div
         class="table-header-scroll"
+        style:width={viewportWidth}
         role="presentation"
         bind:this={$headerScrollEl}
         on:wheel={forwardWheel}
@@ -1008,7 +1011,7 @@
         <div
           class="table-horizontal-scroll"
           bind:this={horizontalScrollEl}
-          style={`width: ${$tableWidth}px;`}
+          style:width={viewportWidth}
           role="scrollbar"
           aria-label="Scroll table horizontally"
           aria-controls="project-table-viewport"

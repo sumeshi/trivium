@@ -76,7 +76,18 @@ def verify_columns_and_header(web: WorkspaceView, data: dict[str, Any], root: Pa
     web.write('input[aria-label="Find a column"]', "col_27")
     web.click(web.element('#visible-column-menu li input'))
     web.named("Close visible columns", "#visible-column-menu")
-    web.horizontal(web.script("const e=document.querySelector('.virtual-viewport');return e.scrollWidth-e.clientWidth-e.scrollLeft;"))
+    # Exercise a classic scrollbar gutter on systems with overlay scrollbars, too.
+    web.script("""
+      const body=document.querySelector('.virtual-viewport');
+      if(body.clientWidth===body.offsetWidth) body.style.maxWidth='calc(100% - 17px)';
+    """)
+    right = wait_for(lambda: web.script("""
+      const body=document.querySelector('.virtual-viewport'), header=document.querySelector('.table-header-scroll'),
+        footer=document.querySelector('.table-horizontal-scroll');
+      const range=e=>e.scrollWidth-e.clientWidth;
+      return {body:range(body), header:range(header), footer:range(footer), left:body.scrollLeft};
+    """), lambda r: r["body"] == r["header"] == r["footer"] > 0, "matching scroll ranges with a vertical scrollbar")
+    web.horizontal(right["body"] - right["left"])
     revealed = wait_for(lambda: web.script("const cell=document.querySelector('.data-row:not(.loading) [data-column-id=\"'+arguments[0]+'\"] .cell-text');return cell?{row:Number(cell.closest('.data-row').dataset.rowIndex),text:cell.textContent.trim()}:null;", reveal_column),
                         lambda value: bool(value and value["text"] and value["text"] != "Loading…"),
                         "revealed column displays its source value after reopening")
@@ -85,6 +96,7 @@ def verify_columns_and_header(web: WorkspaceView, data: dict[str, Any], root: Pa
     assert web.state()["selectedIds"] == selected_before_reveal
     assert web.query() == before, (before, web.query())
     web.horizontal(-web.state()["scrollLeft"])
+    web.script("document.querySelector('.virtual-viewport').style.removeProperty('max-width');")
     assert not any(entry["name"] == "create_project" for entry in web.trace(after=checkpoint)), "Reload must not reimport the source"
     assert data["sha"] in web.script("return document.querySelector('[aria-label=\"Copy full SHA-256\"]').title;")
     web.write('[aria-label="Search rows"]', "")

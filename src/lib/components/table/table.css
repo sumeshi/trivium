@@ -72,6 +72,12 @@
   position: relative;
 }
 
+.table-header-scroll,
+.table-horizontal-scroll {
+  max-width: 100%;
+  background: var(--surface-weak);
+}
+
 .table-header-scroll {
   /* Follow the body's scrollLeft. A second horizontal scrollbar intercepts
      header hit-testing in WebKitGTK when the table is wider than the view. */
@@ -81,7 +87,6 @@
   opacity: 1 !important;
   height: 38px !important;
   min-height: 38px !important;
-  background: var(--surface-weak);
 }
 
 .data-header {
@@ -169,11 +174,9 @@
 .table-horizontal-scroll {
   flex: 0 0 14px;
   height: 14px;
-  max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior: none;
-  background: var(--surface-weak);
 }
 
 .table-horizontal-scroll:focus-visible {
