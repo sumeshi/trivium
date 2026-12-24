@@ -30,13 +30,13 @@ pub use sqlite::{annotation_version, project_database_path, AnnotationVersion, P
 pub use undo::{apply_bulk_patch, undo_bulk_patch};
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, VecDeque},
     ffi::OsString,
     fs::{self, File, OpenOptions},
     io::Write,
-    path::Path,
-    sync::{Mutex, OnceLock},
-    time::{Duration, SystemTime},
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::{Duration, Instant, SystemTime},
 };
 
 use anyhow::{Context, Result};
@@ -99,45 +99,51 @@ fn create_private_file(path: &Path) -> std::io::Result<File> {
 
 const TEMPORARY_MARKER: &str = ".trivium-tmp.";
 
-fn temporary_path(path: &Path) -> std::path::PathBuf {
-    let parent = path
-        .parent()
+fn parent_directory(path: &Path) -> &Path {
+    path.parent()
         .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+        .unwrap_or_else(|| Path::new("."))
+}
+
+fn temporary_prefix(path: &Path) -> OsString {
     let mut name = OsString::from(".");
     name.push(path.file_name().unwrap_or_default());
     name.push(TEMPORARY_MARKER);
+    name
+}
+
+fn temporary_path(path: &Path) -> PathBuf {
+    let mut name = temporary_prefix(path);
     name.push(std::process::id().to_string());
     name.push(".");
     name.push(uuid::Uuid::new_v4().to_string());
-    parent.join(name)
-}
-
-fn temporary_prefix(path: &Path) -> Option<(std::path::PathBuf, String)> {
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let file_name = path.file_name()?.to_str()?;
-    Some((
-        parent.to_path_buf(),
-        format!(".{file_name}{TEMPORARY_MARKER}"),
-    ))
+    parent_directory(path).join(name)
 }
 
 fn cleanup_stale_temporary_files(path: &Path) {
-    static CLEANED: OnceLock<Mutex<HashSet<std::path::PathBuf>>> = OnceLock::new();
-    let Some((parent, prefix)) = temporary_prefix(path) else {
-        return;
-    };
-    let already_cleaned = CLEANED
-        .get_or_init(|| Mutex::new(HashSet::new()))
-        .lock()
-        .is_ok_and(|mut cleaned| !cleaned.insert(parent.clone()));
-    if already_cleaned {
+    const MAX_RECENT_PATHS: usize = 64;
+    static RECENT: Mutex<VecDeque<(PathBuf, Instant)>> = Mutex::new(VecDeque::new());
+    if path.file_name().is_none() {
         return;
     }
-    let entries = match fs::read_dir(&parent) {
+    if let Ok(mut recent) = RECENT.lock() {
+        while recent
+            .front()
+            .is_some_and(|(_, at)| at.elapsed() >= STALE_TEMPORARY_AGE)
+        {
+            recent.pop_front();
+        }
+        if recent.iter().any(|(target, _)| target == path) {
+            return;
+        }
+        if recent.len() == MAX_RECENT_PATHS {
+            recent.pop_front();
+        }
+        recent.push_back((path.to_owned(), Instant::now()));
+    }
+    let parent = parent_directory(path);
+    let prefix = temporary_prefix(path);
+    let entries = match fs::read_dir(parent) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
         Err(error) => {
@@ -156,10 +162,11 @@ fn cleanup_stale_temporary_files(path: &Path) {
             }
         };
         let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        let Some(suffix) = name.strip_prefix(&prefix) else {
+        let Some(suffix) = name
+            .as_encoded_bytes()
+            .strip_prefix(prefix.as_encoded_bytes())
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        else {
             continue;
         };
         let Some((pid, id)) = suffix.split_once('.') else {
@@ -213,10 +220,7 @@ fn unsupported_directory_sync(error: &std::io::Error) -> bool {
 fn sync_parent_directory(path: &Path) -> Result<()> {
     #[cfg(unix)]
     {
-        let parent = path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
+        let parent = parent_directory(path);
         let directory = File::open(parent)
             .with_context(|| format!("failed to open parent directory {parent:?} for sync"))?;
         if let Err(error) = directory.sync_all() {

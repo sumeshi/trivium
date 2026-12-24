@@ -29,62 +29,72 @@ pub(crate) struct TemporaryLease {
 
 /// Index by import order, independent of displayed columns, sorting and tab names.
 pub(crate) struct RowOrigins {
-    pub names: HashMap<Uuid, String>,
-    labels: Option<Vec<String>>,
+    sources: Arc<[(Uuid, String)]>,
     rows: OriginRows,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct RowOrigin {
+    pub source: u32,
+    pub row_index: usize,
+}
+
 enum OriginRows {
-    Selection(Uuid, Arc<Vec<usize>>),
-    Mapped(Vec<RowTarget>),
+    Selection(Arc<Vec<usize>>),
+    Mapped(Vec<RowOrigin>),
 }
 
 impl RowOrigins {
     pub fn selection(source: &ProjectMeta, rows: Arc<Vec<usize>>) -> Self {
         let name = source.source_file_name.as_ref().unwrap_or(&source.name);
         Self {
-            names: HashMap::from([(source.id, name.clone())]),
-            labels: None,
-            rows: OriginRows::Selection(source.id, rows),
+            sources: Arc::from([(source.id, name.clone())]),
+            rows: OriginRows::Selection(rows),
         }
     }
 
-    pub fn mapped_labeled(
-        rows: Vec<RowTarget>,
-        names: HashMap<Uuid, String>,
-        labels: Vec<String>,
-    ) -> Self {
-        debug_assert_eq!(rows.len(), labels.len());
+    pub fn mapped(sources: Vec<(Uuid, String)>, rows: Vec<RowOrigin>) -> Self {
         Self {
+            sources: sources.into(),
             rows: OriginRows::Mapped(rows),
-            names,
-            labels: Some(labels),
         }
     }
 
-    pub fn source_name(&self, index: usize) -> Result<String> {
-        let target = self.get(index)?;
-        if let Some(label) = self.labels.as_ref().and_then(|labels| labels.get(index)) {
-            return Ok(label.clone());
+    pub fn remap(&self, rows: Vec<RowOrigin>) -> Self {
+        Self {
+            sources: self.sources.clone(),
+            rows: OriginRows::Mapped(rows),
         }
-        Ok(self
-            .names
-            .get(&target.project_id)
-            .cloned()
-            .unwrap_or_else(|| target.project_id.to_string()))
     }
 
-    pub fn get(&self, index: usize) -> Result<RowTarget> {
+    pub fn row(&self, index: usize) -> Result<RowOrigin> {
         match &self.rows {
-            OriginRows::Selection(project_id, rows) => {
-                rows.get(index).map(|&row_index| RowTarget {
-                    project_id: *project_id,
-                    row_index,
-                })
-            }
+            OriginRows::Selection(rows) => rows.get(index).map(|&row_index| RowOrigin {
+                source: 0,
+                row_index,
+            }),
             OriginRows::Mapped(rows) => rows.get(index).copied(),
         }
         .ok_or_else(|| anyhow!("Source row unavailable."))
+    }
+
+    pub fn resolve(&self, index: usize) -> Result<(RowTarget, &str)> {
+        let row = self.row(index)?;
+        let (project_id, name) = self
+            .sources
+            .get(row.source as usize)
+            .ok_or_else(|| anyhow!("Source log unavailable."))?;
+        Ok((
+            RowTarget {
+                project_id: *project_id,
+                row_index: row.row_index,
+            },
+            name,
+        ))
+    }
+
+    pub fn get(&self, index: usize) -> Result<RowTarget> {
+        Ok(self.resolve(index)?.0)
     }
 }
 
@@ -127,20 +137,19 @@ fn desktop_preferences_root(root_dir: &Path) -> Option<PathBuf> {
     } else {
         std::env::current_dir().ok()?.join(root_dir)
     };
-    let root_dir = fs::canonicalize(&absolute).unwrap_or(absolute);
-    if root_dir.file_name()?.to_str()? != "trivium" {
-        return None;
+    fn detect(root: &Path) -> Option<PathBuf> {
+        let parent = root.parent()?;
+        if root.file_name()? == "trivium"
+            && matches!(
+                parent.file_name()?.to_str()?,
+                "com.trivium.app" | "com.trivium.native-tests"
+            )
+        {
+            return Some(parent.to_path_buf());
+        }
+        None
     }
-    let parent = root_dir.parent()?;
-    let is_app_data_name = |path: &Path| {
-        path.file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| matches!(name, "com.trivium.app" | "com.trivium.native-tests"))
-    };
-    let resolved_name = fs::canonicalize(parent)
-        .ok()
-        .is_some_and(|resolved| is_app_data_name(&resolved));
-    (is_app_data_name(parent) || resolved_name).then(|| parent.to_path_buf())
+    detect(&absolute).or_else(|| detect(&fs::canonicalize(&absolute).ok()?))
 }
 
 /// A workspace contains portable project directories. The SQLite metadata in

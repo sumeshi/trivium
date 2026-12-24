@@ -493,6 +493,34 @@ fn timeline_keeps_distinct_source_labels_for_repeated_project_logs() {
             labels[0], labels[1],
             "same project logs need unique sources: {labels:?}"
         );
+
+        let nearby = ops::nearby::open_nearby_csv(
+            &store,
+            ops::nearby::OpenNearbyCsvPayload {
+                project_id: result.meta.id,
+                row_index: 0,
+                column_id: columns["Timestamp"].clone(),
+                minutes: 1,
+                expected_datetime_formats: Default::default(),
+            },
+            &job,
+        )
+        .unwrap();
+        let query = || LogQuery {
+            project_id: nearby.meta.id,
+            time: Some(common::column_ids(&store, nearby.meta.id)["Timestamp"].clone()),
+            literal: String::new(),
+            filters: QueryFilters::default(),
+        };
+        let count = count_log(&store, query(), &job).unwrap();
+        let merged = open_logs_csv(&store, timeline_input(query(), count, vec![]), &job).unwrap();
+        let source = &common::column_ids(&store, merged.meta.id)["Source"];
+        let nested = common::rows(&store, merged.meta.id);
+        assert_eq!(nested.len(), rows.len());
+        for (index, row) in nested.iter().enumerate() {
+            assert_eq!(row.origin, rows[index].origin);
+            assert_eq!(common::cell_text(row, source), Some(labels[index].as_str()));
+        }
     }
 }
 

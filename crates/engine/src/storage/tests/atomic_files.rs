@@ -100,6 +100,10 @@ fn stale_temporary_files_are_removed_without_touching_active_or_unrelated_files(
     assert!(unrelated.exists());
     assert!(other_extension.exists());
     assert!(legacy_name.exists());
+
+    write_file_atomic(&fixture.path().join("other.json"), b"next").unwrap();
+    assert!(!unrelated.exists());
+    assert!(other_extension.exists());
 }
 
 #[cfg(unix)]

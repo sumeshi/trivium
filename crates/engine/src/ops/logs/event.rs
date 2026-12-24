@@ -11,8 +11,9 @@ use serde_json::Value;
 use crate::{
     error::AppError,
     import::{record_limit::MAX_RECORD_BYTES, visit_fields},
-    models::{ColumnMeta, ProjectMeta, RowTarget},
+    models::{ColumnMeta, ProjectMeta},
     project_io::INTERNAL_ORIGINAL,
+    store::RowOrigin,
     value_utils::{anyvalue_text, json_kind, original_record_at},
 };
 
@@ -172,25 +173,22 @@ impl Cells<'_> {
 }
 
 // Carry the source slot with its event through every merge pass, including equal timestamps.
-pub(super) fn pack(event: String, target: RowTarget, source: u32) -> Vec<u8> {
+pub(super) fn pack(event: String, origin: RowOrigin) -> Vec<u8> {
     let mut bytes = event.into_bytes();
-    bytes.extend_from_slice(&source.to_le_bytes());
-    bytes.extend_from_slice(target.project_id.as_bytes());
-    bytes.extend_from_slice(&target.row_index.to_le_bytes());
+    bytes.extend_from_slice(&origin.source.to_le_bytes());
+    bytes.extend_from_slice(&origin.row_index.to_le_bytes());
     bytes
 }
 
-pub(super) fn unpack(record: &[u8]) -> Result<(&[u8], RowTarget, u32), AppError> {
+pub(super) fn unpack(record: &[u8]) -> Result<(&[u8], RowOrigin), AppError> {
     let (body, row) = record.split_last_chunk().context("Missing event row")?;
-    let (body, project) = body.split_last_chunk().context("Missing event source")?;
     let (event, source) = body.split_last_chunk().context("Missing event slot")?;
     Ok((
         event,
-        RowTarget {
-            project_id: uuid::Uuid::from_bytes(*project),
+        RowOrigin {
+            source: u32::from_le_bytes(*source),
             row_index: usize::from_le_bytes(*row),
         },
-        u32::from_le_bytes(*source),
     ))
 }
 

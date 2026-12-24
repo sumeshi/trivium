@@ -96,14 +96,12 @@ pub(super) fn open_source_rows(
     let mut remapped = HashMap::new();
     let input = store.row_origins(&source.id);
     let mut origins = Vec::new();
-    let mut labels = Vec::new();
     for (position, original) in rows.iter().enumerate() {
         if position.is_multiple_of(1024) {
             job.check_cancelled()?;
         }
         if let Some(parent) = &input {
-            origins.push(parent.get(*original)?);
-            labels.push(parent.source_name(*original)?);
+            origins.push(parent.row(*original)?);
         }
         if let Some(entry) = flags.remove(original) {
             remapped.insert(position, entry);
@@ -162,7 +160,7 @@ pub(super) fn open_source_rows(
     let result =
         derived_csv::finish_result(store, source, result, source_columns, Some(&remapped), job)?;
     let origins = if let Some(parent) = input {
-        RowOrigins::mapped_labeled(origins, parent.names.clone(), labels)
+        parent.remap(origins)
     } else {
         RowOrigins::selection(source, rows)
     };

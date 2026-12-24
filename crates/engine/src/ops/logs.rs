@@ -17,8 +17,8 @@ use crate::{
     error::AppError,
     export::sorted_runs::ExternalSorter,
     jobs::JobContext,
-    models::{ColumnMeta, ProjectMeta, ProjectSummary, RowTarget},
-    store::{ProjectsStore, RowOrigins},
+    models::{ColumnMeta, ProjectMeta, ProjectSummary},
+    store::{ProjectsStore, RowOrigin, RowOrigins},
 };
 
 #[derive(Deserialize, ts_rs::TS)]
@@ -120,7 +120,7 @@ pub fn open_logs_csv(
     let mut event_count = 0;
     let mut sources = LogSourceTable::default();
     let mut remaining = derived_csv::RESULT_BYTES;
-    for (log_index, log) in logs.iter().enumerate() {
+    for log in &logs {
         let mut source = log.query.resolve(store, job)?;
         let time = log.query.time_column(&source.meta)?;
         if time
@@ -163,7 +163,7 @@ pub fn open_logs_csv(
         }
         let parent = store.row_origins(&log.query.project_id);
         let top_slot = if parent.is_none() {
-            Some(sources.intern_log(log_index, &log.name, log.query.project_id))
+            Some(sources.push(log.query.project_id, &log.name)?)
         } else {
             None
         };
@@ -188,28 +188,27 @@ pub fn open_logs_csv(
                     continue;
                 };
                 let event = cells.render(row)?;
-                let (target, source_slot) = if let Some(parent) = &parent {
-                    let target = parent.get(original)?;
-                    let label = parent.source_name(original)?;
-                    let slot = sources.intern_parent(target.project_id, &label);
-                    (target, slot)
+                let origin = if let Some(parent) = &parent {
+                    let (target, label) = parent.resolve(original)?;
+                    RowOrigin {
+                        source: sources.intern_parent(target.project_id, label)?,
+                        row_index: target.row_index,
+                    }
                 } else {
-                    (
-                        RowTarget {
-                            project_id: log.query.project_id,
-                            row_index: original,
-                        },
-                        top_slot.expect("top-level log source slot"),
-                    )
+                    RowOrigin {
+                        source: top_slot.expect("top-level log source slot"),
+                        row_index: original,
+                    }
                 };
                 // Lower bound before sorting: fixed timestamp, delimiters and at least one row digit.
                 let minimum = b"1970-01-01T00:00:00.000000000Z,,1,\n".len();
+                let name = &sources.entries[origin.source as usize].1;
                 remaining = remaining
-                    .checked_sub((minimum + sources.names[source_slot].len() + event.len()) as u64)
+                    .checked_sub((minimum + name.len() + event.len()) as u64)
                     .ok_or_else(derived_csv::result_too_large)?;
                 events.push(
                     nanos.cast_unsigned() ^ TIME_SIGN,
-                    &event::pack(event, target, source_slot as u32),
+                    &event::pack(event, origin),
                     job,
                 )?;
                 event_count += 1;
@@ -226,21 +225,12 @@ pub fn open_logs_csv(
     if event_count == 0 {
         return Err(AppError::Message("No matching events.".into()));
     }
-    distinguish_sources(&mut sources.names, &sources.projects);
-    let mut names = HashMap::new();
-    for (index, name) in sources.names.iter().enumerate() {
-        names
-            .entry(sources.projects[index])
-            .or_insert_with(|| name.clone());
-    }
+    let mut sources = sources.entries;
+    distinguish_sources(&mut sources);
     let mut origins = Vec::new();
-    let mut origin_labels = Vec::new();
     origins
         .try_reserve_exact(event_count)
         .context("Cannot allocate timeline row origins")?;
-    origin_labels
-        .try_reserve_exact(event_count)
-        .context("Cannot allocate timeline source labels")?;
     let result = open_csv(
         store,
         "Unified timeline.csv",
@@ -255,17 +245,15 @@ pub fn open_logs_csv(
                 .context("Cannot write log headers")?;
             while let Some(key) = sorted.write_next(&mut record, false, job)? {
                 let time = (key ^ TIME_SIGN).cast_signed();
-                let (event, target, source_slot) = event::unpack(&record)?;
-                let source = sources
-                    .names
-                    .get(source_slot as usize)
+                let (event, origin) = event::unpack(&record)?;
+                let (_, source) = sources
+                    .get(origin.source as usize)
                     .context("Missing timeline source label")?;
-                origins.push(target);
-                origin_labels.push(source.clone());
+                origins.push(origin);
                 csv.write_record([
                     format_datetime_with_precision(time, 9).as_bytes(),
                     source.as_bytes(),
-                    (target.row_index + 1).to_string().as_bytes(),
+                    (origin.row_index + 1).to_string().as_bytes(),
                     event,
                 ])
                 .context("Cannot write event")?;
@@ -274,70 +262,54 @@ pub fn open_logs_csv(
             Ok(None)
         },
     )?;
-    store.attach_origins(
-        &result.meta.id,
-        RowOrigins::mapped_labeled(origins, names, origin_labels),
-    )?;
+    store.attach_origins(&result.meta.id, RowOrigins::mapped(sources, origins))?;
     Ok(result)
 }
 
 #[derive(Default)]
 struct LogSourceTable {
-    names: Vec<String>,
-    projects: Vec<Uuid>,
-    logs: HashMap<usize, usize>,
-    parents: HashMap<Uuid, HashMap<String, usize>>,
+    entries: Vec<(Uuid, String)>,
+    parents: HashMap<Uuid, HashMap<String, u32>>,
 }
 
 impl LogSourceTable {
-    fn push(&mut self, project: Uuid, name: String) -> usize {
-        let slot = self.names.len();
-        self.names.push(name);
-        self.projects.push(project);
-        slot
+    fn push(&mut self, project: Uuid, name: &str) -> Result<u32, AppError> {
+        let slot = u32::try_from(self.entries.len()).context("Too many timeline sources")?;
+        self.entries.push((project, name.to_owned()));
+        Ok(slot)
     }
 
-    fn intern_log(&mut self, index: usize, name: &str, project: Uuid) -> usize {
-        if let Some(&slot) = self.logs.get(&index) {
-            return slot;
-        }
-        let slot = self.push(project, name.to_owned());
-        self.logs.insert(index, slot);
-        slot
-    }
-
-    fn intern_parent(&mut self, project: Uuid, name: &str) -> usize {
+    fn intern_parent(&mut self, project: Uuid, name: &str) -> Result<u32, AppError> {
         if let Some(slot) = self
             .parents
             .get(&project)
             .and_then(|names| names.get(name))
             .copied()
         {
-            return slot;
+            return Ok(slot);
         }
-        let slot = self.push(project, name.to_owned());
+        let slot = self.push(project, name)?;
         self.parents
             .entry(project)
             .or_default()
             .insert(name.to_owned(), slot);
-        slot
+        Ok(slot)
     }
 }
 
 // Independent views can contain different projects with identical file names,
 // and the same project can appear in more than one timeline log.
-fn distinguish_sources(names: &mut [String], projects: &[Uuid]) {
-    debug_assert_eq!(names.len(), projects.len());
+fn distinguish_sources(sources: &mut [(Uuid, String)]) {
     let mut used = HashSet::new();
     let mut duplicates = HashSet::new();
-    for name in names.iter() {
+    for (_, name) in sources.iter() {
         if !used.insert(name.clone()) {
             duplicates.insert(name.clone());
         }
     }
-    for (index, name) in names.iter_mut().enumerate() {
+    for (project, name) in sources {
         if duplicates.contains(name) {
-            let base = format!("{} [{}]", name, projects[index]);
+            let base = format!("{name} [{project}]");
             let mut candidate = base.clone();
             let mut discriminator = 2;
             while !used.insert(candidate.clone()) {

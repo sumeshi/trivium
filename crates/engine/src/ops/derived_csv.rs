@@ -249,6 +249,8 @@ impl Drop for PendingResult<'_> {
         if removed {
             super::projects::release_temporary_lease(self.store, &self.id);
         } else {
+            // Leave the marker unlocked so the next workspace scan can retry.
+            self.store.temporary_leases.lock().remove(&self.id);
             eprintln!(
                 "[workspace] temporary result {} could not be removed; retaining its lease for cleanup",
                 self.id

@@ -17,8 +17,6 @@ pub(crate) struct FileIdentity {
     volume: u64,
     index: u64,
     created: Option<SystemTime>,
-    #[cfg(windows)]
-    changed: Option<i64>,
 }
 
 impl FileIdentity {
@@ -42,7 +40,6 @@ impl FileIdentity {
             volume: info.volume_serial_number(),
             index: info.file_index(),
             created: file.metadata()?.created().ok(),
-            changed: windows_change_time(file)?,
         })
     }
 
@@ -53,25 +50,25 @@ impl FileIdentity {
 }
 
 #[cfg(windows)]
-fn windows_change_time(file: &File) -> io::Result<Option<i64>> {
+fn windows_change_time(file: &File) -> io::Result<i64> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         FileBasicInfo, GetFileInformationByHandleEx, FILE_BASIC_INFO,
     };
 
-    let mut info: FILE_BASIC_INFO = unsafe { std::mem::zeroed() };
+    let mut info = FILE_BASIC_INFO::default();
     let result = unsafe {
         GetFileInformationByHandleEx(
             file.as_raw_handle(),
             FileBasicInfo,
-            (&mut info as *mut FILE_BASIC_INFO).cast(),
+            std::ptr::from_mut(&mut info).cast(),
             std::mem::size_of::<FILE_BASIC_INFO>() as u32,
         )
     };
     if result == 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok((info.ChangeTime != 0).then_some(info.ChangeTime))
+    Ok(info.ChangeTime)
 }
 
 fn nanos(time: SystemTime) -> i128 {
@@ -101,7 +98,7 @@ fn identity(meta: &fs::Metadata, #[cfg(windows)] file: &File) -> io::Result<Sha2
         hash.update(id.created.map(nanos).unwrap_or_default().to_le_bytes());
     }
     #[cfg(windows)]
-    hash.update(id.changed.unwrap_or_default().to_le_bytes());
+    hash.update(windows_change_time(file)?.to_le_bytes());
     Ok(hash)
 }
 

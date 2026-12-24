@@ -226,6 +226,22 @@ fn desktop_layout_detection_protects_parent_preferences_without_blocking_ordinar
         );
     }
 
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let alias = base.join("linked");
+        symlink(&named_root, &alias).unwrap();
+        let store = ProjectsStore::new(alias.join("trivium")).unwrap();
+        assert!(validate_destination(&named_root.join("theme.json"), &store, true).is_err());
+
+        let parent = base.join("relocated");
+        fs::create_dir_all(&parent).unwrap();
+        let desktop = base.join("com.trivium.app");
+        symlink(&parent, &desktop).unwrap();
+        let store = ProjectsStore::new(desktop.join("trivium")).unwrap();
+        assert!(validate_destination(&parent.join("theme.json"), &store, true).is_err());
+    }
+
     let marked_root = base.join("marked");
     fs::create_dir_all(marked_root.join("themes")).unwrap();
     fs::write(marked_root.join("theme.json"), b"{}").unwrap();
