@@ -1039,7 +1039,7 @@ fn analysis_limits_accept_documented_boundaries() {
 }
 
 #[test]
-fn group_tree_returns_result_token_and_rejects_stale_expected_token() {
+fn group_tree_accepts_the_reviewed_sort_and_rejects_a_changed_order() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("events.csv");
     fs::write(&source, "name\nAlice\nBob\n").unwrap();
@@ -1048,33 +1048,23 @@ fn group_tree_returns_result_token_and_rejects_stale_expected_token() {
     let id = &imported["meta"]["id"];
     let loaded = cli.call("load", json!({"projectId": id}));
     let column = column(&loaded, "name");
-    let condition = json!({"column": column, "op": "ne", "values": [""], "negated": false});
-
-    let tree = cli.call(
-        "group_tree",
-        json!({"projectId": id, "groupColumns": [column], "condition": condition}),
-    );
-    let token = tree["result_token"].as_str().unwrap();
+    let mut params = json!({
+        "projectId": id,
+        "condition": {"column": column, "op": "ne", "values": [""]},
+        "sortKey": column,
+        "sortDirection": "desc",
+    });
+    let query = cli.call("query", params.clone());
+    assert_eq!(query["rows"][0]["row_index"], 1);
+    let token = query["result_token"].as_str().unwrap();
+    params["groupColumns"] = json!([column]);
+    params["expectedResultToken"] = json!(token);
+    let tree = cli.call("group_tree", params.clone());
+    assert_eq!(tree["result_token"], token);
     assert!(tree.get("resultToken").is_none());
-    let matched = cli.call(
-        "group_tree",
-        json!({
-            "projectId": id,
-            "groupColumns": [column],
-            "condition": condition,
-            "expectedResultToken": token,
-        }),
-    );
-    assert_eq!(matched["result_token"], token);
-    let stale = cli.request(
-        "group_tree",
-        json!({
-            "projectId": id,
-            "groupColumns": [column],
-            "condition": condition,
-            "expectedResultToken": "stale",
-        }),
-    );
+
+    params["sortDirection"] = json!("asc");
+    let stale = cli.request("group_tree", params);
     assert_eq!(stale["error"]["code"], "stale_result", "{stale}");
     assert!(stale["error"]["message"]
         .as_str()
