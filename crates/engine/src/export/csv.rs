@@ -35,12 +35,14 @@ use uuid::Uuid;
 ///
 /// `includeAnnotations = true` (default) adds the independent `trivium-*`
 /// columns. `false` writes only data columns.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
 pub struct ExportProjectPayload {
     #[serde(rename = "projectId")]
     pub project_id: Uuid,
     pub destination: String,
     #[serde(default, rename = "allowOverwrite")]
+    #[ts(as = "Option<bool>", optional)]
     pub allow_overwrite: bool,
     #[serde(default)]
     pub scope: Option<String>,
@@ -58,7 +60,7 @@ pub struct ExportProjectPayload {
 }
 
 /// Result of one export.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
 pub struct ExportResult {
     /// Number of data rows written (excluding the header).
     pub rows: usize,

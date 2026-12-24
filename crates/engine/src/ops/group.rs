@@ -76,12 +76,31 @@ pub struct GroupTreeResponse {
     pub columns: Vec<String>,
     pub nodes: Vec<GroupTreeNode>,
     pub total: usize,
-    #[serde(rename = "resultToken", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub result_token: Option<String>,
     #[serde(rename = "datetimeFormats", skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(as = "Option<BTreeMap<String, Option<String>>>", optional)]
     pub datetime_formats: BTreeMap<String, Option<String>>,
+}
+
+/// Grouping request with the optional token guarding the reviewed result.
+#[derive(Debug, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
+pub struct GroupTreeRequest {
+    #[serde(flatten)]
+    pub payload: GroupTreePayload,
+    #[serde(rename = "expectedResultToken")]
+    pub expected_result_token: Option<String>,
+}
+
+impl From<GroupTreeRequest> for ResultRequest<GroupTreePayload> {
+    fn from(request: GroupTreeRequest) -> Self {
+        Self {
+            action: request.payload,
+            expected_result_token: request.expected_result_token,
+        }
+    }
 }
 
 /// Builds a hierarchical grouping over rows that match the current filter.

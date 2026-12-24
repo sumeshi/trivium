@@ -56,6 +56,8 @@ fn load_status(store: &ProjectsStore, project_id: Uuid) -> String {
     load_view_state(store, ViewStateRequest { project_id })
         .expect("failed to load view state")
         .status
+        .as_str()
+        .to_string()
 }
 
 fn save(store: &ProjectsStore, project_id: Uuid, state: &ViewState) {

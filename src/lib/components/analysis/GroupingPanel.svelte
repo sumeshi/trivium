@@ -211,7 +211,7 @@
       }
       dispatch("openResults", {
         ...treeScope, groupSortBy: sortBy, groupSortDirection: sortDirection,
-        expectedResultToken: tree.resultToken, expectedDatetimeFormats: tree.datetimeFormats,
+        expectedResultToken: tree.result_token, expectedDatetimeFormats: tree.datetimeFormats,
       });
     }
   }

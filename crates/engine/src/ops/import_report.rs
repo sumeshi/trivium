@@ -24,12 +24,14 @@ use crate::{
 const MAX_ISSUE_LINE_BYTES: usize = 16 * 1024;
 const SKIPPED_PAGE_SIZE: usize = 20;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct ExportImportReportPayload {
     pub project_id: Uuid,
     pub destination: String,
     #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
     pub allow_overwrite: bool,
 }
 
@@ -42,10 +44,12 @@ pub struct ExportImportReportResult {
     pub complete: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct PreviewSkippedRecordsPayload {
     pub project_id: Uuid,
+    #[ts(as = "Option<f64>")]
     pub cursor: Option<u64>,
 }
 

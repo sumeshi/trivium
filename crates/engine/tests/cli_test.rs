@@ -892,6 +892,102 @@ fn excessive_histogram_buckets_fail_without_interrupting_following_cli_requests(
 }
 
 #[test]
+fn analysis_limits_accept_documented_boundaries() {
+    use trivium_engine::analysis::histogram::{DEFAULT_BUCKETS, MAX_HISTOGRAM_BUCKETS};
+    use trivium_engine::ops::stats::{DEFAULT_RARE_MAX, MIN_RARE_MAX};
+
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("numbers.csv");
+    fs::write(&source, "number\n1\n1\n2\n").unwrap();
+    let mut cli = Session::start(&root.path().join("workspace"));
+    let imported = cli.call("import", json!({"path": source}));
+    let id = &imported["meta"]["id"];
+    let loaded = cli.call("load", json!({"projectId": id}));
+    let column = column(&loaded, "number");
+
+    let stats = cli.call(
+        "stats",
+        json!({"projectId": id, "column": column, "rareMax": MIN_RARE_MAX}),
+    );
+    assert_eq!(stats["rare"], json!([]));
+    assert_eq!(stats["top"].as_array().unwrap().len(), 2);
+    let default_stats = cli.call("stats", json!({"projectId": id, "column": column}));
+    assert_eq!(default_stats["rare"].as_array().unwrap().len(), 1);
+    assert_eq!(default_stats["rare"][0]["value"], "2");
+    assert_eq!(DEFAULT_RARE_MAX, 1);
+    let negative = cli.request(
+        "stats",
+        json!({"projectId": id, "column": column, "rareMax": -1}),
+    );
+    assert_eq!(negative["error"]["code"], "invalid_params");
+
+    let max_histogram = cli.call(
+        "histogram",
+        json!({"projectId": id, "column": column, "buckets": MAX_HISTOGRAM_BUCKETS}),
+    );
+    assert_eq!(
+        max_histogram["buckets"].as_array().unwrap().len(),
+        MAX_HISTOGRAM_BUCKETS
+    );
+    let default_histogram = cli.call(
+        "histogram",
+        json!({"projectId": id, "column": column, "buckets": 0}),
+    );
+    assert_eq!(
+        default_histogram["buckets"].as_array().unwrap().len(),
+        DEFAULT_BUCKETS
+    );
+    cli.finish();
+    root.close().unwrap();
+}
+
+#[test]
+fn group_tree_returns_result_token_and_rejects_stale_expected_token() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("events.csv");
+    fs::write(&source, "name\nAlice\nBob\n").unwrap();
+    let mut cli = Session::start(&root.path().join("workspace"));
+    let imported = cli.call("import", json!({"path": source}));
+    let id = &imported["meta"]["id"];
+    let loaded = cli.call("load", json!({"projectId": id}));
+    let column = column(&loaded, "name");
+    let condition = json!({"column": column, "op": "ne", "values": [""], "negated": false});
+
+    let tree = cli.call(
+        "group_tree",
+        json!({"projectId": id, "groupColumns": [column], "condition": condition}),
+    );
+    let token = tree["result_token"].as_str().unwrap();
+    assert!(tree.get("resultToken").is_none());
+    let matched = cli.call(
+        "group_tree",
+        json!({
+            "projectId": id,
+            "groupColumns": [column],
+            "condition": condition,
+            "expectedResultToken": token,
+        }),
+    );
+    assert_eq!(matched["result_token"], token);
+    let stale = cli.request(
+        "group_tree",
+        json!({
+            "projectId": id,
+            "groupColumns": [column],
+            "condition": condition,
+            "expectedResultToken": "stale",
+        }),
+    );
+    assert_eq!(stale["error"]["code"], "operation_failed", "{stale}");
+    assert!(stale["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("results changed"));
+    cli.finish();
+    root.close().unwrap();
+}
+
+#[test]
 fn csv_export_warns_when_json_types_and_absence_are_lost() {
     let root = tempfile::tempdir().unwrap();
     let mut cli = Session::start(&root.path().join("workspace"));
@@ -1195,17 +1291,31 @@ fn bulk_selection_requires_rows_to_match_query_filters_without_expected_result_t
     let mut bulk = json!({
         "projectId":id, "target":"selection", "search":"alpha", "rowIndices":[1], "flag":"safe"
     });
-    for method in ["bulk_preview", "bulk_apply"] {
-        let rejected = cli.request(method, bulk.clone());
-        assert_eq!(rejected["error"]["code"], "operation_failed", "{rejected}");
-        assert!(
-            rejected["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("no longer in the current result"),
-            "{rejected}"
-        );
-    }
+    let preview = cli.request("bulk_preview", bulk.clone());
+    assert_eq!(preview["error"]["code"], "operation_failed", "{preview}");
+    assert!(
+        preview["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("no longer in the current result"),
+        "{preview}"
+    );
+    let missing_token = cli.request("bulk_apply", bulk.clone());
+    assert_eq!(
+        missing_token["error"]["code"], "invalid_params",
+        "{missing_token}"
+    );
+    let mut apply = bulk.clone();
+    apply["previewToken"] = json!("unused");
+    let rejected = cli.request("bulk_apply", apply);
+    assert_eq!(rejected["error"]["code"], "operation_failed", "{rejected}");
+    assert!(
+        rejected["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("no longer in the current result"),
+        "{rejected}"
+    );
     assert_eq!(
         cli.call("query", json!({"projectId":id}))["annotated_total"],
         0

@@ -8,6 +8,15 @@ use polars::prelude::{NamedFrom, Series};
 use trivium_engine::analysis::stats::summarize_series;
 
 #[test]
+fn rare_max_zero_returns_no_rare_values() {
+    let series = Series::new("token".into(), &["a", "b", "a"]);
+    let stats = summarize_series("token", &series, 0).unwrap();
+    assert!(stats.rare.is_empty());
+    assert_eq!(stats.top.len(), 2);
+    assert_eq!(stats.unique, 2);
+}
+
+#[test]
 fn top_and_rare_lists_are_capped() {
     let values: Vec<String> = (0..50).map(|index| format!("value-{index}")).collect();
     let refs: Vec<&str> = values.iter().map(String::as_str).collect();

@@ -19,7 +19,8 @@ use crate::value_utils::{json_kind, CellColumns};
 
 const DIFF_CSV_RESULT_COLUMNS: [&str; 3] = ["status", "count_a", "count_b"];
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
 pub struct DiffProjectsPayload {
     #[serde(rename = "projectIdA")]
     pub project_id_a: Uuid,
@@ -30,22 +31,25 @@ pub struct DiffProjectsPayload {
     #[serde(default)]
     pub destination: Option<String>,
     #[serde(default, rename = "allowOverwrite")]
+    #[ts(as = "Option<bool>", optional)]
     pub allow_overwrite: bool,
 }
 
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Serialize, PartialEq, ts_rs::TS)]
 pub struct DiffEntry {
     /// First encountered values for the key columns.
     pub key: HashMap<String, serde_json::Value>,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
+    #[ts(as = "Option<HashMap<String, String>>", optional)]
     pub key_kinds: HashMap<String, &'static str>,
     pub count_a: usize,
     pub count_b: usize,
     /// "only_a" | "only_b" | "changed" | "same"
+    #[ts(type = "\"only_a\" | \"only_b\" | \"changed\" | \"same\"")]
     pub status: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ts_rs::TS)]
 pub struct DiffResult {
     pub entries: Vec<DiffEntry>,
     pub status_counts: HashMap<String, usize>,

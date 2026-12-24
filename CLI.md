@@ -134,14 +134,15 @@ Supply at least one column ID. The format may also specify `valueGroup`, `valida
 | `stats` | **`projectId`**, **`column`**, Filters, Sort, `rareMax` | `unique`, `missing`, up to 20 entries each in `top` and `rare` |
 | `histogram` | **`projectId`**, **`column`**, Filters, `buckets`, `range`, `focus`, `asDatetime`, `tagBreakdown` | `buckets`, `missing`, `invalid`, `outside`, optional `tags` |
 | `time_analysis` | **`projectId`**, **`column`**, Filters, `asDatetime`, `gapSeconds`, `sessionMinutes`, `burstWindowSeconds`, `burstMin` | `gaps`, `sessions`, `bursts`, `missing`, `invalid` |
-| `group_tree` | **`projectId`**, **`groupColumns`**, Filters, `groupGranularities`, `timeColumn` | Nested `nodes` with counts and optional `first` and `last` events |
+| `group_tree` | **`projectId`**, **`groupColumns`**, Filters, `groupGranularities`, `timeColumn`, `expectedResultToken` | Nested `nodes` with counts, optional `first`/`last` events, and `result_token` |
 | `surround` | **`projectId`**, **`rowIndex`**, **`column`**, **`mode`**, **`count`**, Page | Nearby rows in time order, `total` |
 | `dupes` | **`projectId`**, **`columns`**, **`mode`**, Page | Rows in import order, `total` |
 | `diff` | **`projectIdA`**, **`projectIdB`**, **`keyColumns`**, `destination`, `allowOverwrite` | `entries`, `status_counts`, optional CSV |
 
-- Use column IDs for `column` and arrays of IDs for plural fields. For groups, specify one granularity per column (`exact`, `year`, `month`, `day`, `hour`, `minute`) or omit the array for exact grouping. Calendar groups use UTC.
-- `rare` includes values that occur at most `rareMax` times in the current result (default `1`).
-- Histogram `range` takes string bounds, e.g. `{"min":"0","max":"100"}`. In time analysis, gap counts are seconds. Session and burst counts are events.
+- Use column IDs for `column` and arrays of IDs for plural fields. For groups, specify one granularity per column (`exact`, `year`, `month`, `day`, `hour`, `minute`) or omit the array for exact grouping. Calendar groups use UTC. Pass `result_token` from a previous `group_tree` or `query` result as `expectedResultToken` to reject stale results.
+- `rareMax` is a non-negative integer (default `1`). `rare` includes values that occur at most `rareMax` times in the current result, up to 20 entries. `rareMax: 0` returns no rare values.
+- Histogram `buckets` is an integer from `1` to `4096` (default `50`; `0` also selects the default). Larger values are rejected. `range` takes string bounds, e.g. `{"min":"0","max":"100"}`.
+- Time analysis defaults are `gapSeconds: 60`, `sessionMinutes: 30`, `burstWindowSeconds: 60`, and `burstMin: 10`. Gap counts are seconds; session and burst counts are events.
 - For `surround`, the anchor must have a valid timestamp. Rows with missing or invalid timestamps are skipped. `neighbors` counts events on each side and `window` counts seconds on each side. Both include the anchor.
 - Exact groups, `dupes` and `diff` preserve types and whitespace. Only groups combine missing fields and nulls. For groups or stats with `valueKind`, combine `eq` on the original text (`label` or `value`) with `kind` on `valueKind`.
 - For `dupes`, choose `duplicates` or `unique`. For `diff`, verify the same IDs identify the intended columns in both cases. A `changed` key has different occurrence counts. `key_kinds` lists non-string fields. For typed keys, the diff CSV uses JSON literals and leaves missing fields blank.
@@ -185,7 +186,7 @@ Use a new destination unless replacement is authorized (`allowOverwrite:true`). 
 
 **Single edit.** Only `update_flag` takes `row_index` instead of `rowIndex`. When editing a note, send its previous text as `expectedMemo` or `null` if absent.
 
-**Bulk edit.** Preview first. Check `count` against the intended scope. Repeat the same parameters with the returned `previewToken` to apply. Preview again if the edit changes or the token is stale.
+**Bulk edit.** Preview first. Check `count` against the intended scope. Repeat the same parameters with the returned `previewToken` to apply; `previewToken` is required by `bulk_apply`. Preview again if the edit changes or the token is stale.
 
 ```jsonl
 {"version":1,"id":8,"method":"bulk_preview","params":{"projectId":"PROJECT_UUID","target":"selection","rowIndices":[0,2],"add_tags":["review"]}}

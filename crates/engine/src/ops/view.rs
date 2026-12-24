@@ -16,10 +16,36 @@ use crate::store::ProjectsStore;
 /// `status` distinguishes a missing setting (`missing`) from a saved value the
 /// frontend must not overwrite (`unreadable` or `newer`). The caller can show
 /// defaults without immediately replacing the saved value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(rename_all = "lowercase")]
+pub enum ViewStateStatus {
+    Ok,
+    Missing,
+    Unreadable,
+    Newer,
+}
+
+impl ViewStateStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Missing => "missing",
+            Self::Unreadable => "unreadable",
+            Self::Newer => "newer",
+        }
+    }
+}
+
+impl std::fmt::Display for ViewStateStatus {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
 #[derive(Debug, Serialize, ts_rs::TS)]
 pub struct ViewStateLoad {
     pub state: Option<ViewState>,
-    pub status: String,
+    pub status: ViewStateStatus,
     pub revision: String,
 }
 
@@ -37,7 +63,7 @@ pub struct SaveViewStatePayload {
     pub project_id: Uuid,
     pub state: ViewState,
     #[serde(rename = "expectedRevision")]
-    #[ts(optional)]
+    #[ts(optional = nullable)]
     pub expected_revision: Option<String>,
 }
 
@@ -98,19 +124,21 @@ pub fn load_view_state(
     else {
         return Ok(ViewStateLoad {
             state: None,
-            status: "missing".to_string(),
+            status: ViewStateStatus::Missing,
             revision: revision(None),
         });
     };
 
     let (state, status) = match decode_view(&data, &meta.columns) {
-        Ok(state) => (Some(state), "ok"),
-        Err(ViewError::Unsupported(version)) if version > VIEW_STATE_VERSION => (None, "newer"),
-        Err(_) => (None, "unreadable"),
+        Ok(state) => (Some(state), ViewStateStatus::Ok),
+        Err(ViewError::Unsupported(version)) if version > VIEW_STATE_VERSION => {
+            (None, ViewStateStatus::Newer)
+        }
+        Err(_) => (None, ViewStateStatus::Unreadable),
     };
     Ok(ViewStateLoad {
         state,
-        status: status.into(),
+        status,
         revision: revision(Some(&data)),
     })
 }

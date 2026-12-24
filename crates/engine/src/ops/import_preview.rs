@@ -21,7 +21,8 @@ const MAX_COLUMNS: usize = 20;
 const MAX_CELL_CHARS: usize = 200;
 const MAX_DISPLAY_CHARS: usize = 20_000;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
 pub struct PreviewImportPayload {
     pub path: String,
     #[serde(default)]

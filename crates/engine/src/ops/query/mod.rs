@@ -64,6 +64,16 @@ pub struct QueryRowsPayload {
     pub limit: Option<usize>,
 }
 
+/// Query request including the explicit materialized column projection.
+#[derive(Debug, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
+pub struct PageRequest {
+    #[serde(flatten)]
+    pub query: QueryRowsPayload,
+    #[serde(rename = "pageColumns")]
+    pub page_columns: Option<Vec<String>>,
+}
+
 /// Optional check on actions that consume previously displayed query results.
 #[derive(Debug, Deserialize)]
 pub struct ResultRequest<T> {

@@ -1,4 +1,4 @@
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{
     json,
     value::{to_raw_value, RawValue},
@@ -44,16 +44,6 @@ const BULK: &[&str] = &[
     "previewToken",
     "expectedResultToken",
 ];
-type BulkRequest = ops::rows::ResultRequest<ops::bulk::BulkAnnotatePayload>;
-type ExportRequest = ops::rows::ResultRequest<ops::export::ExportProjectPayload>;
-
-#[derive(Deserialize)]
-struct PageRequest {
-    #[serde(flatten)]
-    query: ops::rows::QueryRowsPayload,
-    #[serde(rename = "pageColumns")]
-    page_columns: Option<Vec<String>>,
-}
 
 // Validate CLI keys here: Serde's flattened filter and annotation structs can
 // consume input without reporting unused fields. The same list advertises the methods.
@@ -100,7 +90,7 @@ static METHODS: &[Method] = &[
         operation(store, params, ops::projects::load_project)
     }),
     ("query", &[PROJECT, FILTERS, SORT, PAGE], |store, params| {
-        operation(store, params, |store, page: PageRequest| {
+        operation(store, params, |store, page: ops::rows::PageRequest| {
             ops::rows::query_project_rows_bounded(
                 store,
                 page.query,
@@ -122,24 +112,40 @@ static METHODS: &[Method] = &[
     (
         "update_flag",
         &[PROJECT, ANNOTATION, &["row_index", "expectedMemo"]],
-        |store, params| operation(store, params, ops::flags::update_annotation_checked),
+        |store, params| {
+            operation(
+                store,
+                params,
+                |store, request: ops::flags::UpdateFlagRequest| {
+                    ops::flags::update_annotation_checked(store, request.into())
+                },
+            )
+        },
     ),
     (
         "bulk_preview",
         &[PROJECT, FILTERS, SORT, ANNOTATION, BULK],
         |store, params| {
-            operation(store, params, |store, request: BulkRequest| {
-                ops::bulk::bulk_preview_with_job(store, request, &JobContext::none())
-            })
+            operation(
+                store,
+                params,
+                |store, request: ops::bulk::BulkPreviewRequest| {
+                    ops::bulk::bulk_preview_with_job(store, request, &JobContext::none())
+                },
+            )
         },
     ),
     (
         "bulk_apply",
         &[PROJECT, FILTERS, SORT, ANNOTATION, BULK],
         |store, params| {
-            operation(store, params, |store, request: BulkRequest| {
-                ops::bulk::bulk_update_with_job(store, request, &JobContext::none())
-            })
+            operation(
+                store,
+                params,
+                |store, request: ops::bulk::BulkApplyRequest| {
+                    ops::bulk::bulk_update_with_job(store, request, &JobContext::none())
+                },
+            )
         },
     ),
     ("bulk_undo", &[PROJECT], |store, params| {
@@ -162,9 +168,13 @@ static METHODS: &[Method] = &[
             ],
         ],
         |store, params| {
-            operation(store, params, |store, request: ExportRequest| {
-                ops::export::export_project_with_job(store, request, &JobContext::none())
-            })
+            operation(
+                store,
+                params,
+                |store, request: ops::export::ExportRequest| {
+                    ops::export::export_project_with_job(store, request, &JobContext::none())
+                },
+            )
         },
     ),
     ("load_view", &[PROJECT], |store, params| {
@@ -217,25 +227,47 @@ static METHODS: &[Method] = &[
         &[
             PROJECT,
             FILTERS,
-            &["groupColumns", "groupGranularities", "timeColumn"],
+            &[
+                "groupColumns",
+                "groupGranularities",
+                "timeColumn",
+                "expectedResultToken",
+            ],
         ],
-        |store, params| operation(store, params, ops::group::group_tree),
+        |store, params| {
+            operation(
+                store,
+                params,
+                |store, request: ops::group::GroupTreeRequest| {
+                    ops::group::group_tree_with_job(
+                        store,
+                        request.into(),
+                        None,
+                        &JobContext::none(),
+                    )
+                },
+            )
+        },
     ),
     (
         "surround",
         &[PROJECT, PAGE, &["rowIndex", "column", "mode", "count"]],
         |store, params| {
-            operation(store, params, |store, request| {
-                ops::surround::surrounding_rows_page(store, request, &JobContext::none())
-            })
+            operation(
+                store,
+                params,
+                |store, request: ops::surround::SurroundRequest| {
+                    ops::surround::surrounding_rows_page(store, request.into(), &JobContext::none())
+                },
+            )
         },
     ),
     (
         "dupes",
         &[PROJECT, PAGE, &["columns", "mode"]],
         |store, params| {
-            operation(store, params, |store, request| {
-                ops::dupes::duplicate_rows_page(store, request, &JobContext::none())
+            operation(store, params, |store, request: ops::dupes::DupesRequest| {
+                ops::dupes::duplicate_rows_page(store, request.into(), &JobContext::none())
             })
         },
     ),
