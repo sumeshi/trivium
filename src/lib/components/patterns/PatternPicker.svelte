@@ -107,10 +107,29 @@
   async function remove(entry: FormatCatalogEntry) {
     const service = get(backend);
     if (!service || busy || entry.builtin) return;
+    const index = visible.findIndex(item => item.definition.id === entry.definition.id);
+    const neighbor = visible[index + 1]?.definition.id ?? null;
     busy = true; error = '';
-    try { await deleteCustomFormat(service, entry.definition); }
-    catch (reason) { if (!destroyed) error = errorMessage(reason, 'Could not delete pattern.'); }
-    finally { if (!destroyed) busy = false; }
+    let deleted = false;
+    try {
+      const confirmed = await confirm(`Delete the pattern “${entry.definition.name}”?`, {
+        title: 'Delete pattern?', kind: 'warning', okLabel: 'Delete pattern', cancelLabel: 'Cancel',
+      });
+      if (!confirmed || destroyed) return;
+      await deleteCustomFormat(service, entry.definition);
+      deleted = true;
+    } catch (reason) {
+      if (!destroyed) error = errorMessage(reason, 'Could not delete pattern.');
+    } finally {
+      if (!destroyed) {
+        busy = false;
+        if (deleted) {
+          await tick();
+          const target = listFocusTarget(neighbor);
+          if (!destroyed && target?.isConnected) target.focus({ preventScroll: true });
+        }
+      }
+    }
   }
   async function importPattern(event: MouseEvent) {
     const service = get(backend);

@@ -4,7 +4,7 @@
   import { errorMessage } from "../../errors";
   import { get } from 'svelte/store';
   import { open } from '@tauri-apps/plugin-dialog';
-  import { createEventDispatcher, onDestroy } from 'svelte';
+  import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import type { PresetData } from "../../types";
   import { applyPresetView, changedPresetLayout, presetPreview } from '../../presets/presetView';
   import { presetFileName } from '../../presets/presetFileName';
@@ -30,6 +30,8 @@
   $: if (preview && (!ready || preview.projectId !== $projectDetail?.project.meta.id)) preview = null;
   let phase: 'choosing-destination' | 'writing-preset' | 'reading-preset' | null = null;
   let destroyed = false;
+  let loadButton: HTMLButtonElement | undefined;
+  let saveButton: HTMLButtonElement | undefined;
   onDestroy(() => { destroyed = true; });
   $: busy = phase !== null;
   const writeStarted = () => phase === 'writing-preset';
@@ -129,6 +131,11 @@
     }
   };
 
+  async function focusAfterPreview(button: HTMLButtonElement | undefined) {
+    await tick();
+    if (!destroyed && button && button.isConnected !== false) button.focus({ preventScroll: true });
+  }
+
   function applyPreset() {
     if (!preview || phase || !ready || destroyed || get(workspace.currentProjectId) !== preview.projectId) return;
     const { data } = preview;
@@ -137,6 +144,13 @@
     if (data.columnWidths !== undefined) dispatch('columnWidths', { ...data.columnWidths });
     dispatch('submit');
     notice = 'Preset applied.';
+    void focusAfterPreview(saveButton);
+  }
+
+  function cancelPreview() {
+    if (!preview) return;
+    preview = null;
+    void focusAfterPreview(loadButton);
   }
 </script>
 
@@ -151,9 +165,9 @@
       {/if}
     </div>
     <PanelAction icon="load" label="Load preset file" title="Load preset for preview"
-      on:click={loadPreset} disabled={busy || !ready} />
+      bind:element={loadButton} on:click={loadPreset} disabled={busy || !ready} />
     <PanelAction icon="save" label="Save preset file" title="Save current view as a preset"
-      on:click={savePreset} disabled={busy || !ready || !!preview} />
+      bind:element={saveButton} on:click={savePreset} disabled={busy || !ready || !!preview} />
   </div>
   {#if error}
     <p class="panel-error" role="alert">{error}</p>
@@ -165,7 +179,7 @@
       {/each}
     </dl>
     <div class="preset-actions">
-      <button type="button" class="ghost compact-action" on:click={() => preview = null}>Cancel</button>
+      <button type="button" class="ghost compact-action" on:click={cancelPreview}>Cancel</button>
       <button type="button" class="primary compact-action" on:click={applyPreset}>Apply</button>
     </div>
   {/if}

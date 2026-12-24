@@ -29,6 +29,7 @@
   $: selectedNames = columnLabelList($searchColumns, $columnLabels) || 'all data columns';
   $: scopeLabel = $searchColumns.length === 0 ? 'All columns' : $searchColumns.length === 1
     ? selectedNames : `${$searchColumns.length} columns`;
+  $: scopeTriggerLabel = `Choose search columns: ${scopeLabel}`;
   $: scopeTitle = `Search columns: ${selectedNames}. Applies to text and patterns.`;
   $: if (scopeOpen || helpOpen || patternsOpen) fitPopovers();
 
@@ -98,6 +99,26 @@
     dispatch('submit');
   };
   const clearSearch = () => { $search = ''; focusInput(); };
+  const removePatternChip = (id: string, event?: MouseEvent) => {
+    const source = event?.currentTarget as HTMLElement | null | undefined;
+    const active = typeof document !== 'undefined' ? document.activeElement as HTMLElement | null : null;
+    const ownsFocus = Boolean(source && active && (active === source
+      || (typeof source.contains === 'function' && source.contains(active))));
+    const index = $patternSnippets.findIndex(snippet => snippet.id === id);
+    removePatternSnippet(id);
+    if (!ownsFocus) return;
+    void (async () => {
+      await tick();
+      const buttons = searchToolsEl && typeof searchToolsEl.querySelectorAll === 'function'
+        ? [...searchToolsEl.querySelectorAll<HTMLElement>('.pattern-chip button')]
+        : [];
+      if (!buttons.length) {
+        searchInput?.focus({ preventScroll: true });
+        return;
+      }
+      buttons[Math.min(Math.max(index, 0), buttons.length - 1)]?.focus({ preventScroll: true });
+    })();
+  };
 </script>
 
 <svelte:document on:click={outside} />
@@ -121,7 +142,7 @@
           <span class="pattern-chip" title={`${snippet.format.name}\n${snippet.format.pattern}\nSearch in: ${selectedNames}`}>
             <span>{snippet.format.name}</span>
             <button type="button" aria-label={`Remove pattern ${snippet.format.name}`} title={`Remove ${snippet.format.name}`}
-              on:click={() => removePatternSnippet(snippet.id)}><Icon name="close" size={14} /></button>
+              on:click={(event) => removePatternChip(snippet.id, event)}><Icon name="close" size={14} /></button>
           </span>
         {/each}
       </div>
@@ -129,7 +150,7 @@
     <button type="button" class="patterns-trigger" bind:this={patternsTrigger} aria-label="Choose search patterns" title="Choose regular expression patterns"
       aria-controls="search-pattern-menu" aria-expanded={patternsOpen} class:active={patternsOpen}
       on:click={() => openSearchPopover('patterns')}>Patterns <span aria-hidden="true">▾</span></button>
-    <button type="button" class="scope-chip scope-trigger" bind:this={scopeTrigger} aria-label="Choose search columns"
+    <button type="button" class="scope-chip scope-trigger" bind:this={scopeTrigger} aria-label={scopeTriggerLabel}
       aria-controls="search-column-menu" aria-expanded={scopeOpen} class:active={scopeOpen}
       title={scopeTitle}
       on:click={() => openSearchPopover('scope')}>

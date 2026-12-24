@@ -16,6 +16,8 @@
   const { backend } = useWorkspace();
   const dispatch = createEventDispatcher<{ close: void }>();
   let dialog: HTMLDialogElement;
+  let modeSelect: HTMLSelectElement | null = null;
+  let patternInput: HTMLInputElement | null = null;
   const original = initialPattern;
   let mode = original === null ? 'auto' : 'custom';
   let pattern = original ?? '';
@@ -34,6 +36,10 @@
 
   export function hasUnsavedChanges(): boolean {
     return !saving && selectedPattern !== original;
+  }
+
+  export function focusDraft(): void {
+    (mode === 'custom' ? patternInput ?? modeSelect : modeSelect)?.focus({ preventScroll: true });
   }
 
   function queuePreview(value: string | null) {
@@ -108,7 +114,7 @@
     </header>
     <label>
       Parsing mode
-      <select bind:value={mode} disabled={saving}>
+      <select bind:value={mode} bind:this={modeSelect} disabled={saving}>
         <option value="auto">Auto</option>
         <option value="custom">Custom format</option>
       </select>
@@ -116,7 +122,7 @@
     {#if mode === 'custom'}
       <label>
         Date/time format
-        <input type="text" bind:value={pattern} readonly={saving} required autocomplete="off"
+        <input type="text" bind:value={pattern} bind:this={patternInput} readonly={saving} required autocomplete="off"
           spellcheck="false" placeholder="dd/MM/yyyy HH:mm:ss" />
       </label>
       <details>

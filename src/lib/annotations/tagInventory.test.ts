@@ -66,3 +66,64 @@ assert.equal(state().inventory.offset, 0);
 assert.equal(state().loading, false);
 panel.$destroy();
 `));
+
+test('tag loading errors retain the last page and Retry clears the failed key', () => runSvelteTest(String.raw`
+const pending = [];
+const backend = {
+  listProjectTags: ({ offset }) => new Promise((resolve, reject) => pending.push({ offset, resolve, reject })),
+};
+globalThis.__annotations = writable({});
+globalThis.__workspace = {
+  backend: writable(backend),
+  currentProjectId: writable('case'),
+  createReadScope: () => ({ run: (_key, _api, callback) => callback('read'), cancel() {}, dispose() {} }),
+};
+const Panel = await compileHeadless('annotations/TagsPanel');
+const panel = await mountHeadless(Panel);
+const state = () => panel.$capture_state();
+const flush = async () => { await tick(); await Promise.resolve(); await tick(); };
+const page = (offset, total) => ({
+  offset, total, pageSize: 100,
+  tags: Array.from({ length: Math.min(100, total - offset) }, (_, index) => ({ tag: 'tag ' + (offset + index), count: 1 })),
+});
+pending[0].resolve(page(0, 201));
+await flush();
+assert.equal(state().inventory.offset, 0);
+panel.$set({ offset: 100 });
+await flush();
+assert.equal(pending.length, 2);
+pending[1].reject(new Error('Network dropped'));
+await flush();
+assert.equal(state().error, 'Network dropped');
+assert.equal(state().inventory.offset, 0, 'a pagination error keeps the existing inventory');
+assert.equal(state().lastKey, 'case:100:0');
+state().retry();
+await flush();
+assert.equal(state().error, '');
+assert.equal(pending.length, 3);
+assert.equal(pending[2].offset, 100, 'Retry requests the failed page again');
+pending[2].resolve(page(100, 201));
+await flush();
+assert.equal(state().inventory.offset, 100);
+assert.equal(state().error, '');
+panel.$destroy();
+
+const fresh = await mountHeadless(Panel);
+const freshState = () => fresh.$capture_state();
+await flush();
+assert.equal(pending.length, 4);
+pending[3].reject(new Error('Catalog unavailable'));
+await flush();
+assert.equal(freshState().inventory, null);
+assert.equal(freshState().error, 'Catalog unavailable');
+assert.equal(freshState().lastKey, 'case:0:0');
+freshState().retry();
+await flush();
+assert.equal(freshState().error, '');
+assert.equal(pending.length, 5);
+assert.equal(pending[4].offset, 0);
+pending[4].resolve(page(0, 3));
+await flush();
+assert.equal(freshState().inventory.tags.length, 3);
+fresh.$destroy();
+`));

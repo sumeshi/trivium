@@ -17,6 +17,7 @@
   const { iocEditor, projectDetail, currentProjectId, columnLabels } = useWorkspace();
   const editorState = iocEditor.state;
   let panel: HTMLDivElement | null = null;
+  let addButton: HTMLButtonElement | undefined;
   let picking = false;
   let alive = true;
   let selectedId = '';
@@ -60,15 +61,43 @@
     panel?.querySelector<HTMLTextAreaElement>('.ioc-editor .ioc-query textarea, .ioc-editor .ioc-cell-value')?.focus({ preventScroll: true });
   }
   const add = () => { const id = iocEditor.add(); if (id) void focusRule(id); };
+  const focusRuleRow = async (id: string) => {
+    await tick();
+    if (!alive) return;
+    const row = [...(panel?.querySelectorAll<HTMLElement>('[data-rule-id]') ?? [])]
+      .find(element => element.dataset.ruleId === id);
+    if (!row) return;
+    row.scrollIntoView?.({ block: 'nearest' });
+    row.querySelector<HTMLElement>('.ioc-select, button:not(:disabled)')?.focus({ preventScroll: true });
+  };
+  const focusAdd = async () => {
+    await tick();
+    if (alive) addButton?.focus({ preventScroll: true });
+  };
   const remove = (id: string) => {
     if (busy) return;
-    const index = get(editorState).entries.findIndex(entry => entry.id === id);
+    const entries = get(editorState).entries;
+    const index = entries.findIndex(entry => entry.id === id);
+    if (index < 0) return;
+    const active = typeof document !== 'undefined' ? document.activeElement as HTMLElement | null : null;
+    const focusedRowId = active && typeof active.closest === 'function'
+      ? active.closest<HTMLElement>('[data-rule-id]')?.dataset.ruleId ?? null : null;
+    const focusWasInRow = focusedRowId === id;
     const wasActive = index === activeIndex;
     selectedPosition = Math.max(0, activeIndex - (index < activeIndex ? 1 : 0));
     if (wasActive) selectedId = '';
     iocEditor.remove(id);
-    const next = get(editorState).entries[selectedPosition]?.id ?? get(editorState).entries.at(-1)?.id;
-    if (wasActive && next) void focusRule(next);
+    const remaining = get(editorState).entries;
+    const next = remaining[selectedPosition]?.id ?? remaining.at(-1)?.id;
+    if (wasActive) {
+      if (next) void focusRule(next);
+      else void focusAdd();
+      return;
+    }
+    if (!focusWasInRow) return;
+    const neighbor = remaining[Math.min(index, remaining.length - 1)]?.id;
+    if (neighbor) void focusRuleRow(neighbor);
+    else void focusAdd();
   };
   const pick = async (operation: 'import' | 'export') => {
     if (busy) return;
@@ -103,7 +132,7 @@
 
 <div class="ioc-panel" bind:this={panel} aria-label="IOC rules">
   <div class="ioc-controls">
-    <PanelAction icon="add" label="Add rule" on:click={add} disabled={busy || Boolean(draft)}
+    <PanelAction icon="add" label="Add rule" bind:element={addButton} on:click={add} disabled={busy || Boolean(draft)}
       title={draft ? 'Save or discard the new rule before adding another.' : 'Add rule'} />
     {#if $editorState.entries.length}
       <span class="condition-count" title="IOC rules search every row, independently of table filters.">{$editorState.entries.length} {$editorState.entries.length === 1 ? 'rule' : 'rules'} across all rows</span>
