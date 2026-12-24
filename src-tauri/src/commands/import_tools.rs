@@ -1,6 +1,12 @@
 use tauri::State;
 
-use crate::{commands::job::run_job_with_request, state::AppState};
+use crate::{
+    commands::{
+        job::{run_job_with_request, run_job_with_request_failure},
+        storage_worker::StorageWriteFailure,
+    },
+    state::AppState,
+};
 use trivium_engine::{
     jobs::JobKind,
     ops::{import_preview, import_report},
@@ -50,15 +56,18 @@ pub async fn export_import_report(
     state: State<'_, AppState>,
     payload: import_report::ExportImportReportPayload,
     request_id: Option<String>,
-) -> Result<import_report::ExportImportReportResult, String> {
-    let selection = state.save_destinations.take(
-        super::save_destination::SaveKind::ImportReport,
-        Some(payload.project_id),
-        &payload.destination,
-    )?;
+) -> Result<import_report::ExportImportReportResult, StorageWriteFailure> {
+    let selection = state
+        .save_destinations
+        .take(
+            super::save_destination::SaveKind::ImportReport,
+            Some(payload.project_id),
+            &payload.destination,
+        )
+        .map_err(StorageWriteFailure::rejected)?;
     let store = state.projects.clone().with_selected_output(selection);
     let project_id = payload.project_id;
-    run_job_with_request(
+    run_job_with_request_failure(
         app,
         JobKind::Export,
         Some(project_id),

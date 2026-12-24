@@ -5,6 +5,8 @@ use trivium_engine::error::AppError;
 use trivium_engine::jobs::{self, JobContext, JobId, JobInfo, JobKind, ProgressFn};
 use uuid::Uuid;
 
+use super::storage_worker::StorageWriteFailure;
+
 pub const JOB_STARTED_EVENT: &str = "trivium:job-started";
 pub const JOB_PROGRESS_EVENT: &str = "trivium:job-progress";
 pub const JOB_FINISHED_EVENT: &str = "trivium:job-finished";
@@ -22,8 +24,26 @@ where
     T: Send + 'static,
     F: FnOnce(JobContext) -> Result<T, AppError> + Send + 'static,
 {
-    let mut guard =
-        jobs::queue_job_with_request(kind, project_id, request_id).map_err(String::from)?;
+    run_job_with_request_failure(app, kind, project_id, request_id, work)
+        .await
+        .map_err(StorageWriteFailure::into_message)
+}
+
+/// Like [`run_job_with_request`], but preserves expected rejections as structured
+/// payloads so save-drain accounting can distinguish them from failed writes.
+pub(crate) async fn run_job_with_request_failure<T, F>(
+    app: AppHandle,
+    kind: JobKind,
+    project_id: Option<Uuid>,
+    request_id: Option<String>,
+    work: F,
+) -> Result<T, StorageWriteFailure>
+where
+    T: Send + 'static,
+    F: FnOnce(JobContext) -> Result<T, AppError> + Send + 'static,
+{
+    let mut guard = jobs::queue_job_with_request(kind, project_id, request_id)
+        .map_err(StorageWriteFailure::from_app_error)?;
     let info = guard.info();
     let _ = app.emit(JOB_STARTED_EVENT, info.clone());
     let finished = FinishedEvent {
@@ -49,7 +69,7 @@ where
     if let Err(error) = guard.wait_for_turn().await {
         drop(guard);
         cancel.armed = false;
-        return Err(error.to_string());
+        return Err(StorageWriteFailure::from_app_error(error));
     }
 
     let progress_app = app.clone();
@@ -73,8 +93,11 @@ where
     })
     .await
     {
-        Ok(result) => result.map_err(String::from),
-        Err(error) => Err(format!("Background task failed: {}", error)),
+        Ok(result) => result.map_err(StorageWriteFailure::from_app_error),
+        Err(error) => Err(StorageWriteFailure::Other(format!(
+            "Background task failed: {}",
+            error
+        ))),
     };
     cancel.armed = false;
     result

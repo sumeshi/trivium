@@ -21,14 +21,21 @@ struct Session {
 
 impl Session {
     fn start(workspace: &Path) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_trivium-cli"))
+        Self::start_with(workspace, None)
+    }
+
+    fn start_with(workspace: &Path, cwd: Option<&Path>) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_trivium-cli"));
+        command
             .arg("--workspace")
             .arg(workspace)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap();
+            .stderr(Stdio::inherit());
+        if let Some(cwd) = cwd {
+            command.current_dir(cwd);
+        }
+        let mut child = command.spawn().unwrap();
         Self {
             input: child.stdin.take(),
             output: BufReader::new(child.stdout.take().unwrap()),
@@ -2120,6 +2127,38 @@ fn automate_example_imports_and_searches_through_the_cli() {
     assert_eq!(rows[0]["row_index"], 0);
     assert_eq!(rows[1]["row_index"], 2);
     assert_eq!(rows[0]["cells"]["c000002"]["text"], "login");
+}
+
+#[test]
+fn cli_relative_workspace_from_app_data_protects_parent_preferences() {
+    let root = tempfile::tempdir().unwrap();
+    let app_data = root.path().join("com.trivium.app");
+    fs::create_dir_all(app_data.join("themes")).unwrap();
+    let preference = app_data.join("theme.json");
+    fs::write(&preference, b"desktop theme").unwrap();
+    let source = root.path().join("source.csv");
+    fs::write(&source, "event\nalpha\n").unwrap();
+    let mut cli = Session::start_with(Path::new("trivium"), Some(&app_data));
+    let id = cli.call("import", json!({"path": source}))["meta"]["id"].clone();
+    let reply = cli.request(
+        "export",
+        json!({
+            "projectId": id,
+            "destination": preference,
+            "allowOverwrite": true,
+        }),
+    );
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert_eq!(reply["error"]["code"], "invalid_input");
+    assert!(
+        reply["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("managed case storage"),
+        "{reply}"
+    );
+    assert_eq!(fs::read(&preference).unwrap(), b"desktop theme");
+    cli.finish();
 }
 
 #[test]

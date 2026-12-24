@@ -1,5 +1,5 @@
 import { acceptSave } from "../workspace/saveDrain.ts";
-import { ERROR_MESSAGES, isJobCancelled, isResultChanged } from "../errors.ts";
+import { ERROR_MESSAGES, isJobCancelled, isResultChanged, isStorageRejected } from "../errors.ts";
 
 interface AnnotationQueue {
   tail: Promise<void>;
@@ -63,7 +63,7 @@ export function queueAnnotationWrite<T>(
 
 export function queueAfterAnnotationWrites<T>(projectId: string, read: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   return acceptSave(() => queueAnnotationRead([projectId], read, "Export", signal),
-    error => isJobCancelled(error) || isResultChanged(error));
+    error => isJobCancelled(error) || isResultChanged(error) || isStorageRejected(error));
 }
 
 export type AnnotationReadLabel = "Extraction" | "Grouping" | "Nearby events" | "Log results" | "Project" | "Bookmark jump";
