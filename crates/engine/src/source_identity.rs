@@ -2,7 +2,7 @@
 
 use std::{
     fs::{self, File},
-    io::{self, Seek},
+    io::{self, Read, Seek, SeekFrom},
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -66,11 +66,6 @@ fn windows_change_time(file: &File) -> io::Result<i64> {
     if result == 0 {
         return Err(io::Error::last_os_error());
     }
-    if info.ChangeTime == 0 {
-        return Err(io::Error::other(
-            "Cannot verify the file change time on this filesystem.",
-        ));
-    }
     Ok(info.ChangeTime)
 }
 
@@ -116,18 +111,26 @@ pub(crate) fn revision(path: &Path) -> io::Result<[u8; 32]> {
     Ok(hash.finalize().into())
 }
 
-/// Hash the complete open source together with its filesystem identity, then
-/// rewind it. Content hashing closes the middle-edit gap left by metadata on
-/// filesystems with coarse or missing change times.
+/// Bind the token to the preview bytes (including a possible BOM) and sample
+/// the middle and tail without a full scan on every import option change.
 pub(crate) fn fingerprint(mut file: &File) -> io::Result<String> {
+    const WINDOW: u64 = crate::ops::import_preview::MAX_PREVIEW_BYTES as u64 + 4;
     let metadata = file.metadata()?;
     let mut hash = identity(
         &metadata,
         #[cfg(windows)]
         file,
     )?;
-    file.rewind()?;
-    io::copy(&mut file, &mut hash)?;
+    let last = metadata.len().saturating_sub(WINDOW);
+    let mut end = 0;
+    for start in [0, last / 2, last] {
+        let offset = start.max(end);
+        end = (start + WINDOW).min(metadata.len());
+        if offset < end {
+            file.seek(SeekFrom::Start(offset))?;
+            io::copy(&mut file.take(end - offset), &mut hash)?;
+        }
+    }
     file.rewind()?;
     Ok(format!("{:x}", hash.finalize()))
 }

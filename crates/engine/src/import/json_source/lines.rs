@@ -43,16 +43,6 @@ where
     file.seek(SeekFrom::Start(skip))
         .map_err(|error| AppError::Message(format!("Failed to read file: {error}")))?;
     let (report, _) = scan_lines(file, encoding, recover, job, sink, None, visit)?;
-    if report.imported_records == 0 && report.issue_count > 0 {
-        let first = &report.issues[0];
-        let position = first
-            .source_record
-            .map(|record| format!(" at source record {record}"))
-            .unwrap_or_default();
-        return Err(AppError::InvalidImportSource(format!(
-            "No readable JSON records were found. No project was created. First issue{position}: {}", first.reason
-        )));
-    }
     Ok(report)
 }
 
@@ -88,8 +78,12 @@ pub(crate) fn scan_lines(
     while let Some(raw) = reader.next(job, recover)? {
         line += 1;
         job.check_cancelled()?;
+        // A complete, byte-bounded preview can decide whether recovery found
+        // any readable record without scanning the same lines a second time.
+        let seek_first =
+            report.imported_records == 0 && sample.as_ref().is_some_and(|s| s.complete);
         if sample.as_ref().is_some_and(|limit| {
-            line > limit.max_lines
+            (line > limit.max_lines && !seek_first)
                 || report.imported_records == limit.max_rows
                 || (!limit.complete && !reader.ends_at_newline(&raw.bytes))
         }) {
@@ -122,10 +116,10 @@ pub(crate) fn scan_lines(
             }
         };
         if let Some(limit) = &mut sample {
-            let Some(remaining) = limit.decoded_bytes.checked_sub(text.len()) else {
+            if text.len() > limit.decoded_bytes && !seek_first {
                 return Ok((report, true));
-            };
-            limit.decoded_bytes = remaining;
+            }
+            limit.decoded_bytes = limit.decoded_bytes.saturating_sub(text.len());
         }
         if blank_json_line(&text) {
             continue;
@@ -164,6 +158,19 @@ pub(crate) fn scan_lines(
         report.imported_records += 1;
     }
     job.check_cancelled()?;
+    if report.imported_records == 0
+        && report.issue_count > 0
+        && sample.is_none_or(|limit| limit.complete)
+    {
+        let first = &report.issues[0];
+        let position = first
+            .source_record
+            .map(|record| format!(" at source record {record}"))
+            .unwrap_or_default();
+        return Err(AppError::InvalidImportSource(format!(
+            "No readable JSON records were found. No project was created. First issue{position}: {}", first.reason
+        )));
+    }
     Ok((report, false))
 }
 

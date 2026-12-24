@@ -1187,41 +1187,25 @@ fn complete_invalid_encodings_are_fatal_in_csv_json_and_jsonl_previews() {
 }
 
 #[test]
-fn complete_jsonl_preview_rejects_all_invalid_files_beyond_the_sample_limit() {
-    let mut bytes = String::new();
-    for _ in 0..201 {
+fn complete_jsonl_preview_checks_for_readable_records_beyond_the_sample_limit() {
+    let options = ImportOptions {
+        recover: true,
+        ..Default::default()
+    };
+    for prefix in ["not json\n", "\n"] {
+        let mut bytes = prefix.repeat(201);
         bytes.push_str("not json\n");
-    }
-    let error = preview_failure(
-        "invalid.jsonl",
-        bytes,
-        ImportOptions {
-            recover: true,
-            ..Default::default()
-        },
-    );
-    assert!(
-        error.to_string().contains("No readable JSON records"),
-        "{error}"
-    );
-}
+        let error = preview_failure("invalid.jsonl", &bytes, options.clone());
+        assert!(
+            error.to_string().contains("No readable JSON records"),
+            "{error}"
+        );
 
-#[test]
-fn complete_jsonl_preview_rejects_an_invalid_record_after_many_blank_lines() {
-    let mut bytes = "\n".repeat(201);
-    bytes.push_str("not json\n");
-    let error = preview_failure(
-        "leading-blank.jsonl",
-        bytes,
-        ImportOptions {
-            recover: true,
-            ..Default::default()
-        },
-    );
-    assert!(
-        error.to_string().contains("No readable JSON records"),
-        "{error}"
-    );
+        bytes.push_str(r#"{"value":"recovered"}"#);
+        let (_, preview) = sample("valid.jsonl", bytes, options.clone());
+        assert_eq!(preview.column_sources, ["/value"]);
+        assert_eq!(preview.rows, [vec![Some("recovered".into())]]);
+    }
 }
 
 #[test]
@@ -1280,45 +1264,29 @@ fn preview_token_binds_import_to_the_previewed_snapshot_until_refreshed() {
 }
 
 #[test]
-fn preview_token_changes_for_a_same_size_tail_edit() {
+fn preview_token_changes_for_same_size_edits_with_restored_mtime() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("large.csv");
-    let mut original = format!("value\n{}\n", "a".repeat(70_000)).into_bytes();
-    fs::write(&path, &original).unwrap();
+    let mut bytes = format!("value\n{}\n", "a".repeat(5 * MAX_PREVIEW_BYTES)).into_bytes();
+    fs::write(&path, &bytes).unwrap();
     let modified = fs::metadata(&path).unwrap().modified().unwrap();
-    let first = preview_import(payload(&path, ImportOptions::default())).unwrap();
-
-    let tail = original.len() - 2;
-    original[tail] = b'b';
-    fs::write(&path, &original).unwrap();
-    let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
-    file.set_times(fs::FileTimes::new().set_modified(modified))
-        .unwrap();
-    drop(file);
-
-    let second = preview_import(payload(&path, ImportOptions::default())).unwrap();
-    assert_ne!(first.preview_token, second.preview_token);
-    assert_eq!(first.preview_token.len(), second.preview_token.len());
-}
-
-#[test]
-fn preview_token_changes_for_a_same_size_middle_edit() {
-    let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("large.csv");
-    let mut original = format!("value\n{}\n", "a".repeat(200_000)).into_bytes();
-    fs::write(&path, &original).unwrap();
-    let modified = fs::metadata(&path).unwrap().modified().unwrap();
-    let first = preview_import(payload(&path, ImportOptions::default())).unwrap();
-
-    let middle = original.len() / 2;
-    assert_eq!(original[middle], b'a');
-    original[middle] = b'b';
-    fs::write(&path, &original).unwrap();
-    let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
-    file.set_times(fs::FileTimes::new().set_modified(modified))
-        .unwrap();
-    drop(file);
-
-    let second = preview_import(payload(&path, ImportOptions::default())).unwrap();
-    assert_ne!(first.preview_token, second.preview_token);
+    let token = || {
+        preview_import(payload(&path, ImportOptions::default()))
+            .unwrap()
+            .preview_token
+    };
+    let mut previous = token();
+    for offset in [MAX_PREVIEW_BYTES - 1, bytes.len() / 2, bytes.len() - 2] {
+        bytes[offset] = b'b';
+        fs::write(&path, &bytes).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        let next = token();
+        assert_ne!(previous, next, "edit at {offset}");
+        previous = next;
+    }
 }

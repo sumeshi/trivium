@@ -44,7 +44,7 @@ pub(super) fn lines(
         max_rows: MAX_ROWS,
         decoded_bytes: MAX_PREVIEW_BYTES,
     };
-    match scan_json_lines(
+    let (report, truncated) = scan_json_lines(
         bytes,
         encoding,
         options.recover,
@@ -55,36 +55,12 @@ pub(super) fn lines(
             values.push((line, value));
             Ok(())
         },
-    ) {
-        Ok((mut report, truncated)) => {
-            preview.truncated |= truncated || report.unreadable_tail;
-            if complete && truncated && report.imported_records == 0 {
-                let (full, _) =
-                    scan_json_lines(bytes, encoding, options.recover, job, None, None, |_, _| {
-                        Ok(())
-                    })?;
-                if full.imported_records == 0 && full.issue_count > 0 {
-                    report = full;
-                }
-            }
-            if complete && report.imported_records == 0 && report.issue_count > 0 {
-                let first = &report.issues[0];
-                let position = first
-                    .source_record
-                    .map(|record| format!(" at source record {record}"))
-                    .unwrap_or_default();
-                return Err(AppError::InvalidImportSource(format!(
-                    "No readable JSON records were found. No project was created. First issue{position}: {}",
-                    first.reason
-                )));
-            }
-            for issue in report.issues {
-                if let Some(line) = issue.source_record {
-                    preview.warning(format!("JSONL line {line}: {}", issue.reason));
-                }
-            }
+    )?;
+    preview.truncated |= truncated || report.unreadable_tail;
+    for issue in report.issues {
+        if let Some(line) = issue.source_record {
+            preview.warning(format!("JSONL line {line}: {}", issue.reason));
         }
-        Err(error) => return Err(error),
     }
     display(values, options, preview, job)
 }
