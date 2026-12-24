@@ -6,7 +6,7 @@ use crate::{
     formats::{CompiledFormat, FormatInput, FormatRows, PrimitiveSink},
     jobs::JobContext,
     ops::{
-        analysis_data::{AnalysisSource, SelectedRows},
+        analysis_data::{AnalysisSource, RowSet, SelectedRows},
         derived_csv::safe_name,
         query::QuerySpec,
     },
@@ -74,7 +74,7 @@ pub(super) fn build(
     let input = FormatInput::prepare(&source.meta, &mut columns)?;
     let extra = FormatRows::column(&source.meta);
     let total_rows = source.meta.total_records;
-    let source_rows = source.ids.len();
+    let source_rows = source.rows.len();
     let name = source
         .meta
         .source_file_name
@@ -89,7 +89,10 @@ pub(super) fn build(
         "{} extracted from {} ({} source rows)",
         payload.format.name, name, source_rows
     );
-    let ids = (source_rows != total_rows).then(|| Arc::clone(&source.ids));
+    let ids = match &source.rows {
+        RowSet::Ids(ids) if source_rows != total_rows => Some(Arc::clone(ids)),
+        _ => None,
+    };
     let generated = GeneratedHeaders::new(&source.meta);
     let headers = ["Value", "Count", "Rows"].map(|name| generated.metric(name));
     drop(source);

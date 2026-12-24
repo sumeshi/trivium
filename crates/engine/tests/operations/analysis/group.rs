@@ -240,7 +240,7 @@ fn grouping_exact_match_tokens_replay_against_the_base_result() {
         negated: false,
     });
     let request = |token: Option<String>| GroupTreeRequest {
-        payload: GroupTreePayload {
+        action: GroupTreePayload {
             project_id: id,
             spec: QuerySpec {
                 filters: QueryFilters {
@@ -262,7 +262,7 @@ fn grouping_exact_match_tokens_replay_against_the_base_result() {
     };
     let first = group_tree_with_job(
         &store,
-        request(None).into(),
+        request(None),
         Some(exact.clone()),
         &JobContext::none(),
     )
@@ -271,7 +271,7 @@ fn grouping_exact_match_tokens_replay_against_the_base_result() {
     let token = first.result_token.expect("filtered base result token");
     let replayed = group_tree_with_job(
         &store,
-        request(Some(token.clone())).into(),
+        request(Some(token.clone())),
         Some(exact),
         &JobContext::none(),
     )

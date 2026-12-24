@@ -10,7 +10,7 @@ use std::{
 };
 
 use super::analysis_data::{result_changed, AnalysisSource};
-use super::query::{scope_rows, QuerySpec, SelectionMode};
+use super::query::{scope_rows, QuerySpec};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -242,16 +242,16 @@ pub fn get_comparison_rows(
         "filtered" | "filteredExcept" => {
             let mut source =
                 AnalysisSource::open(store, payload.project_id, payload.spec, expected, job)?;
-            if Some(source.ids.len()) != payload.total
+            if Some(source.rows.len()) != payload.total
                 || source.result_token != payload.expected_result_token
             {
                 return Err(result_changed());
             }
             if payload.scope == "filteredExcept" {
-                source.select_rows(&rows, SelectionMode::Exclude, job)?;
+                source.exclude_rows(rows, job)?;
             }
-            check_count(source.ids.len())?;
-            (source.meta, source.ids)
+            check_count(source.rows.len())?;
+            (source.meta, source.rows.into_ids())
         }
         _ => return Err(AppError::InvalidInput("Unknown comparison scope.".into())),
     };

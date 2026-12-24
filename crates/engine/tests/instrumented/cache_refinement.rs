@@ -219,7 +219,6 @@ fn assert_contracts(fixture: &Fixture, spec: &QuerySpec, expected: &[usize]) {
                 flag: Some("safe".into()),
                 ..Default::default()
             },
-            preview_token: None,
         },
     )
     .unwrap();

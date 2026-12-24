@@ -6,15 +6,16 @@ use crate::state::AppState;
 use trivium_engine::error::AppError;
 use trivium_engine::jobs::JobKind;
 use trivium_engine::ops;
-use trivium_engine::ops::bulk::{BulkAnnotatePayload, BulkApplied, BulkCount, BulkUndoPayload};
-use trivium_engine::ops::rows::ResultRequest;
+use trivium_engine::ops::bulk::{
+    BulkApplied, BulkApplyRequest, BulkCount, BulkPreviewRequest, BulkUndoPayload,
+};
 
 /// Counts the rows a bulk update would touch.
 #[tauri::command]
 pub async fn bulk_preview(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-    payload: ResultRequest<BulkAnnotatePayload>,
+    payload: BulkPreviewRequest,
     request_id: Option<String>,
 ) -> Result<BulkCount, String> {
     let store = state.projects.clone();
@@ -30,11 +31,11 @@ pub async fn bulk_preview(
 pub async fn bulk_update(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-    payload: ResultRequest<BulkAnnotatePayload>,
+    payload: BulkApplyRequest,
     request_id: Option<String>,
 ) -> Result<BulkApplied, String> {
     let store = state.projects.clone();
-    let project_id = Some(payload.action.project_id);
+    let project_id = Some(payload.action.edit.project_id);
     run_job_with_request(app, JobKind::Mutation, project_id, request_id, move |job| {
         ops::bulk::bulk_update_with_job(&store, payload, &job)
     })

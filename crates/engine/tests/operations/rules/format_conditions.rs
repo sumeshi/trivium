@@ -279,7 +279,7 @@ fn saved_csv_and_jsonl_queries_match_any_source_cell_then_negate_the_aggregate()
         assert_eq!(output.records().map(|record|record.unwrap()[0].to_owned()).collect::<Vec<_>>(),["r0","r1"]);
         let preview=ops::bulk::bulk_preview(&f.store,BulkAnnotatePayload {
             project_id:f.id,target:"filtered".into(),spec,row_indices:None,
-            patch:AnnotationPatch{flag:Some("critical".into()),..Default::default()},preview_token:None,
+            patch:AnnotationPatch{flag:Some("critical".into()),..Default::default()},
         }).unwrap();
         assert_eq!(preview.count,2);
         let mut cross=def.clone(); cross.id="cross-cell".into(); cross.name="Cross cell".into();

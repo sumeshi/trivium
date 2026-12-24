@@ -204,7 +204,7 @@ fn persisted_unscoped_conditions_share_projection_for_query_export_bulk_and_loca
                 clear_result_cache();
                 let preview = ops::bulk::bulk_preview(&fixture.store, BulkAnnotatePayload {
                     project_id: fixture.id, target: "filtered".into(), spec: spec.clone(), row_indices: None,
-                    patch: AnnotationPatch { flag: Some("critical".into()), ..Default::default() }, preview_token: None,
+                    patch: AnnotationPatch { flag: Some("critical".into()), ..Default::default() },
                 }).unwrap();
                 assert_eq!(preview.count, expected.len());
                 clear_result_cache();

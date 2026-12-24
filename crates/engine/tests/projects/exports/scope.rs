@@ -186,6 +186,49 @@ fn explicit_row_ids_cannot_widen_an_export() {
 }
 
 #[test]
+fn unfiltered_export_applies_exclusions_and_rejects_stale_ids() {
+    let (directory, store) = common::workspace();
+    let id = create(&store, directory.path());
+    let destination = directory.path().join("excluded.csv");
+    // An excluded annotation must never be decoded, even during a full source scan.
+    rusqlite::Connection::open(store.database_path(&id))
+        .unwrap()
+        .execute(
+            "INSERT INTO annotations (row_id, entry, flagged) VALUES (1, 'invalid', 0)",
+            [],
+        )
+        .unwrap();
+    let export = |excluded: &[usize]| {
+        let params = serde_json::json!({
+            "projectId": id, "destination": destination, "allowOverwrite": true,
+            "scope": "filteredExcept", "rowIndices": excluded
+        });
+        export_project(&store, serde_json::from_value(params).unwrap())
+    };
+    for (exclude, expected) in [
+        (vec![4, 1, 1], vec!["0", "2", "3"]),
+        (vec![3, 1, 4, 0], vec!["2"]),
+        (vec![0, 1, 2, 3, 4], vec![]),
+    ] {
+        assert_eq!(export(&exclude).unwrap().rows, expected.len());
+        let (headers, data) = read_csv(&destination);
+        let index = column_index(&headers, "id");
+        assert_eq!(
+            data.iter()
+                .map(|row| row[index].as_str())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+    let previous = fs::read(&destination).unwrap();
+    assert!(matches!(
+        export(&[5]),
+        Err(trivium_engine::error::AppError::StaleResult(_))
+    ));
+    assert_eq!(fs::read(destination).unwrap(), previous);
+}
+
+#[test]
 fn duplicate_output_column_ids_fail_even_when_no_rows_match() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().into()).unwrap();

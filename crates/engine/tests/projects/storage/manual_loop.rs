@@ -365,18 +365,11 @@ fn sorted_pages_selection_bulk_and_selected_export_agree() {
             add_tags: vec!["reviewed".to_string()],
             ..AnnotationPatch::default()
         },
-        preview_token: None,
     };
     let preview = bulk_preview(&store, payload.clone()).expect("bulk preview failed");
     assert_eq!(preview.count, 2);
-    let applied = bulk_update(
-        &store,
-        BulkAnnotatePayload {
-            preview_token: Some(preview.preview_token),
-            ..payload
-        },
-    )
-    .expect("bulk update failed");
+    let applied = bulk_update(&store, payload.with_preview(preview.preview_token))
+        .expect("bulk update failed");
     assert_eq!(applied.updated, 2);
 
     let after = query_all(&store, id, sorted.clone());

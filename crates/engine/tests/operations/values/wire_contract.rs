@@ -155,10 +155,8 @@ fn generated_contracts_cover_cli_payloads_and_wire_optionality() {
     assert!(apply.contains("previewToken: string"), "{apply}");
     assert!(!apply.contains("previewToken?:"), "{apply}");
     let preview = generated_type(&source, "BulkPreviewRequest");
-    assert!(
-        preview.contains("previewToken?: string | null"),
-        "{preview}"
-    );
+    assert!(!preview.contains("previewToken"), "{preview}");
+    assert!(preview.contains("expectedResultToken?: string | null"));
     let apply_request = generated_type(&source, "BulkApplyRequest");
     assert!(
         apply_request.contains("previewToken: string"),
@@ -195,7 +193,7 @@ fn wire_inputs_accept_nullable_fields_and_require_bulk_apply_token() {
     use trivium_engine::{
         models::ViewState,
         ops::{
-            bulk::{BulkApplyPayload, BulkPreviewRequest},
+            bulk::{BulkApplyRequest, BulkPreviewRequest},
             view::{SaveViewStatePayload, ViewStateStatus},
         },
     };
@@ -213,20 +211,23 @@ fn wire_inputs_accept_nullable_fields_and_require_bulk_apply_token() {
         "flag": "safe",
     }))
     .unwrap();
-    assert!(preview.payload.preview_token.is_none());
+    assert_eq!(preview.action.target, "all");
 
     let base = json!({
         "projectId": "00000000-0000-0000-0000-000000000001",
         "target": "all",
         "flag": "safe",
     });
-    assert!(serde_json::from_value::<BulkApplyPayload>(base.clone()).is_err());
+    assert!(serde_json::from_value::<BulkApplyRequest>(base.clone()).is_err());
     let mut null_token = base.clone();
     null_token["previewToken"] = json!(null);
-    assert!(serde_json::from_value::<BulkApplyPayload>(null_token).is_err());
+    assert!(serde_json::from_value::<BulkApplyRequest>(null_token).is_err());
     let mut token = base;
     token["previewToken"] = json!("token");
-    assert!(serde_json::from_value::<BulkApplyPayload>(token).is_ok());
+    token["memo"] = json!(null);
+    token["expectedResultToken"] = json!(null);
+    let apply: BulkApplyRequest = serde_json::from_value(token).unwrap();
+    assert_eq!(apply.action.edit.patch.memo, Some(None));
 
     assert_eq!(
         serde_json::to_value(ViewStateStatus::Missing).unwrap(),

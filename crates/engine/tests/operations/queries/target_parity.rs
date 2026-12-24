@@ -163,7 +163,6 @@ fn bulk_payload(id: Uuid, spec: QuerySpec) -> BulkAnnotatePayload {
             flag: Some("safe".to_string()),
             ..Default::default()
         },
-        preview_token: None,
     }
 }
 
@@ -242,7 +241,7 @@ fn filtered_exceptions_apply_by_original_id_to_both_export_and_bulk() {
 
     let preview = bulk_preview(&store, bulk.clone()).unwrap();
     assert_eq!(preview.count, 2);
-    bulk.preview_token = Some(preview.preview_token);
+    let bulk = bulk.with_preview(preview.preview_token);
     assert_eq!(bulk_update(&store, bulk).unwrap().updated, 2);
     let mut safe = QuerySpec::default();
     safe.filters.flag_filter = Some("safe".into());
@@ -260,10 +259,10 @@ fn unfiltered_exceptions_bind_the_preview_and_skip_each_excluded_row_once() {
     bulk.row_indices = Some(vec![19, 1, 6, 0, 6]);
     let preview = bulk_preview(&store, bulk.clone()).unwrap();
     assert_eq!(preview.count, 16);
-    bulk.preview_token = Some(preview.preview_token);
-    bulk.row_indices = Some(vec![0, 1, 5, 19]);
+    let mut bulk = bulk.with_preview(preview.preview_token);
+    bulk.edit.row_indices = Some(vec![0, 1, 5, 19]);
     assert!(bulk_update(&store, bulk.clone()).is_err());
-    bulk.row_indices = Some(vec![0, 1, 6, 19]);
+    bulk.edit.row_indices = Some(vec![0, 1, 6, 19]);
     assert_eq!(bulk_update(&store, bulk).unwrap().updated, 16);
     let mut critical = QuerySpec::default();
     critical.filters.flag_filter = Some("critical".into());
@@ -277,17 +276,7 @@ fn bulk_update_requires_the_preview_token_and_applies_only_that_target() {
     let preview = bulk_preview(&store, bulk_payload(id, spec(&ids))).expect("preview failed");
     assert_eq!(preview.count, 2);
 
-    let missing = bulk_update(&store, bulk_payload(id, spec(&ids)))
-        .expect_err("update without a preview token must fail");
-    assert!(
-        missing
-            .to_string()
-            .contains("Target changed; preview again."),
-        "unexpected error: {missing}"
-    );
-
-    let mut stale = bulk_payload(id, spec(&ids));
-    stale.preview_token = Some("not-the-token".to_string());
+    let stale = bulk_payload(id, spec(&ids)).with_preview("not-the-token".to_string());
     let mismatch = bulk_update(&store, stale).expect_err("stale token must fail");
     assert!(
         mismatch
@@ -300,8 +289,7 @@ fn bulk_update_requires_the_preview_token_and_applies_only_that_target() {
     // count happens to stay the same.
     let mut changed_spec = spec(&ids);
     changed_spec.filters.search = Some("other".to_string());
-    let mut changed = bulk_payload(id, changed_spec);
-    changed.preview_token = Some(preview.preview_token.clone());
+    let changed = bulk_payload(id, changed_spec).with_preview(preview.preview_token.clone());
     let changed_error = bulk_update(&store, changed).expect_err("changed spec must fail");
     assert!(
         changed_error
@@ -310,8 +298,7 @@ fn bulk_update_requires_the_preview_token_and_applies_only_that_target() {
         "unexpected error: {changed_error}"
     );
 
-    let mut current = bulk_payload(id, spec(&ids));
-    current.preview_token = Some(preview.preview_token);
+    let current = bulk_payload(id, spec(&ids)).with_preview(preview.preview_token);
     let applied = bulk_update(&store, current).expect("matching token must apply");
     assert_eq!(applied.updated, 2);
 
@@ -360,8 +347,7 @@ fn bulk_preview_token_detects_annotation_changes_in_the_target() {
     )
     .expect("failed to clear flag");
 
-    let mut stale = bulk_payload(id, open_spec);
-    stale.preview_token = Some(preview.preview_token);
+    let stale = bulk_payload(id, open_spec).with_preview(preview.preview_token);
     let error =
         bulk_update(&store, stale).expect_err("annotation change must invalidate the token");
     assert!(

@@ -502,7 +502,7 @@ fn export_bulk_and_panels_apply_the_same_label_search_as_the_table() {
             .sum::<u64>(),
         2
     );
-    let bulk = |token| BulkAnnotatePayload {
+    let bulk = || BulkAnnotatePayload {
         project_id: fixture.id,
         target: "filtered".into(),
         row_indices: None,
@@ -511,12 +511,11 @@ fn export_bulk_and_panels_apply_the_same_label_search_as_the_table() {
             memo: Some(Some("matching original IDs".into())),
             ..Default::default()
         },
-        preview_token: token,
     };
-    let preview = bulk_preview(&fixture.store, bulk(None)).unwrap();
+    let preview = bulk_preview(&fixture.store, bulk()).unwrap();
     assert_eq!(preview.count, 2);
     assert_eq!(
-        bulk_update(&fixture.store, bulk(Some(preview.preview_token)))
+        bulk_update(&fixture.store, bulk().with_preview(preview.preview_token))
             .unwrap()
             .updated,
         2

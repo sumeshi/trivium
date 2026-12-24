@@ -239,12 +239,7 @@ static METHODS: &[Method] = &[
                 store,
                 params,
                 |store, request: ops::group::GroupTreeRequest| {
-                    ops::group::group_tree_with_job(
-                        store,
-                        request.into(),
-                        None,
-                        &JobContext::none(),
-                    )
+                    ops::group::group_tree_with_job(store, request, None, &JobContext::none())
                 },
             )
         },

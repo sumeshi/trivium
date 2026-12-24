@@ -283,11 +283,10 @@ fn single_and_selected_bulk_annotations_never_decode_source_cells() {
         );
         assert_eq!(project_full_reads(), 0);
     }
-    let mut request = BulkAnnotatePayload {
+    let request = BulkAnnotatePayload {
         project_id: id,
         target: "selection".into(),
         row_indices: Some(vec![1, 3]),
-        preview_token: None,
         spec: QuerySpec::default(),
         patch: AnnotationPatch {
             flag: Some("suspicious".into()),
@@ -303,7 +302,7 @@ fn single_and_selected_bulk_annotations_never_decode_source_cells() {
         "selection preview decoded source cells"
     );
     assert_eq!(project_full_reads(), 0);
-    request.preview_token = Some(preview.preview_token);
+    let request = request.with_preview(preview.preview_token);
     reset_project_read_counters();
     assert_eq!(bulk_update(&store, request).unwrap().updated, 2);
     assert_eq!(

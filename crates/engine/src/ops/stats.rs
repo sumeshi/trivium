@@ -8,7 +8,7 @@ use crate::jobs::JobContext;
 use crate::store::ProjectsStore;
 use crate::value_utils::{json_kind, CellColumns};
 
-use super::analysis_data::{analysis_values, AnalysisSource, SelectedRows};
+use super::analysis_data::{analysis_values, AnalysisSource};
 use super::query::{QuerySpec, ResultRequest};
 
 #[derive(Debug, Deserialize, ts_rs::TS)]
@@ -72,7 +72,7 @@ fn column_stats_with_limits(
         .map_err(anyhow::Error::from)?
         .dtype();
     let mut stats = StatsAccumulator::with_limits(&field.id, dtype, limits);
-    let selected = SelectedRows::new(source.meta.total_records, &source.ids);
+    let selected = source.membership();
     while let Some(batch) = reader.next_with_job(job) {
         let batch = batch.map_err(AppError::from)?;
         let series = analysis_values(&batch.frame, field)?;
@@ -84,7 +84,7 @@ fn column_stats_with_limits(
         )?;
     }
     let needs_source_kind =
-        source.ids.len() < source.meta.total_records && stats.needs_source_kind();
+        source.rows.len() < source.meta.total_records && stats.needs_source_kind();
     let mut result = stats.finish(payload.rare_max, job)?;
     if source
         .meta

@@ -78,14 +78,11 @@ fn bulk_patch(
         project_id: id,
         target: "selection".to_string(),
         row_indices: Some(row_indices),
-        preview_token: None,
         spec: QuerySpec::default(),
         patch,
     };
     let preview = bulk_preview(store, payload.clone()).expect("preview failed");
-    let mut payload = payload;
-    payload.preview_token = Some(preview.preview_token);
-    bulk_update(store, payload)
+    bulk_update(store, payload.with_preview(preview.preview_token))
         .expect("bulk update failed")
         .updated
 }

@@ -5,7 +5,7 @@ import { createBackend } from "../backend.ts";
 import { flushAllSaves } from "../workspace/saveDrain.ts";
 import { get } from "svelte/store";
 import { annotationVersions, forgetAnnotationVersion } from "./annotationVersions.ts";
-import type { BulkAnnotateArgs, BulkUndoArgs, UpdateFlagArgs } from "../backend.ts";
+import type { BulkAnnotateArgs, BulkUpdateArgs, BulkUndoArgs, UpdateFlagArgs } from "../backend.ts";
 
 function deferred() {
   let resolve!: () => void;
@@ -133,6 +133,8 @@ test("an Apply freezes case, selection and patch before it waits for another sav
     (args.condition as { values: string[] }).values[0] = "changed";
     held.resolve(); await Promise.all([first, applying]);
     assert.equal(payloads.length, 2);
+    assert.equal(Object.hasOwn(payloads[0], "previewToken"), false);
+    assert.equal(payloads[1].previewToken, "captured");
     for (const p of payloads) {
       assert.equal(p.projectId, "apply-captured"); assert.deepEqual(p.rowIndices, [2]);
       assert.deepEqual(p.add_tags, ["original"]);
@@ -199,7 +201,7 @@ test("queued low-level annotation commands cannot be retargeted by later argumen
   }, async api => {
     const first = api.updateFlag({ projectId: "raw-captured", rowIndex: 0, flag: "safe" });
     const note: UpdateFlagArgs = { projectId: "raw-captured", rowIndex: 2, memo: "original", tags: ["review"] };
-    const bulk: BulkAnnotateArgs = { projectId: "raw-captured", target: "selection", rowIndices: [2], add_tags: ["bulk"], previewToken: "checked" };
+    const bulk: BulkUpdateArgs = { projectId: "raw-captured", target: "selection", rowIndices: [2], add_tags: ["bulk"], previewToken: "checked" };
     const undo: BulkUndoArgs = { projectId: "raw-captured" };
     const pending = [first, api.updateFlag(note), api.bulkUpdate(bulk), api.bulkUndo(undo)];
     note.projectId = bulk.projectId = undo.projectId = "other";

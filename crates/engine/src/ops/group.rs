@@ -17,7 +17,7 @@ use crate::models::{CellKind, ProjectMeta};
 use crate::store::ProjectsStore;
 use crate::value_utils::{analysis_value, anyvalue_to_search_string, json_kind};
 
-use super::analysis_data::{AnalysisSource, MatchScope, SelectedRows};
+use super::analysis_data::{AnalysisSource, MatchScope};
 use super::query::{QuerySpec, ResultRequest};
 
 mod output;
@@ -84,24 +84,7 @@ pub struct GroupTreeResponse {
     pub datetime_formats: BTreeMap<String, Option<String>>,
 }
 
-/// Grouping request with the optional token guarding the reviewed result.
-#[derive(Debug, Deserialize, ts_rs::TS)]
-#[ts(optional_fields = nullable)]
-pub struct GroupTreeRequest {
-    #[serde(flatten)]
-    pub payload: GroupTreePayload,
-    #[serde(rename = "expectedResultToken")]
-    pub expected_result_token: Option<String>,
-}
-
-impl From<GroupTreeRequest> for ResultRequest<GroupTreePayload> {
-    fn from(request: GroupTreeRequest) -> Self {
-        Self {
-            action: request.payload,
-            expected_result_token: request.expected_result_token,
-        }
-    }
-}
+pub type GroupTreeRequest = ResultRequest<GroupTreePayload>;
 
 /// Builds a hierarchical grouping over rows that match the current filter.
 pub fn group_tree(
@@ -113,7 +96,7 @@ pub fn group_tree(
 
 pub fn group_tree_with_job(
     store: &ProjectsStore,
-    request: ResultRequest<GroupTreePayload>,
+    request: GroupTreeRequest,
     exact_match: Option<crate::condition::Node>,
     job: &JobContext,
 ) -> Result<GroupTreeResponse, AppError> {
@@ -134,7 +117,7 @@ enum Output {
 
 fn build_tree(
     store: &ProjectsStore,
-    request: ResultRequest<GroupTreePayload>,
+    request: GroupTreeRequest,
     expected_datetime_formats: BTreeMap<String, Option<String>>,
     job: &JobContext,
     output: Output,
@@ -226,8 +209,8 @@ fn build_tree(
     let mut projected = resolved.clone();
     projected.extend(time_column.iter().cloned());
     projected.extend(json_kind::column(&source.meta).map(str::to_owned));
-    let total = source.ids.len();
-    let selected = SelectedRows::new(source.meta.total_records, &source.ids);
+    let total = source.rows.len();
+    let selected = source.membership();
     let mut reader = source.selected_reader(&projected)?;
     let mut tree = GroupTreeBuilder::default();
     let mut path = Vec::with_capacity(resolved.len());

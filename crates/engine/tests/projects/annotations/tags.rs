@@ -192,7 +192,6 @@ fn bulk_update_keeps_tags_and_bookmarks_and_undo_restores_them() {
         project_id: id,
         target: "all".to_string(),
         row_indices: None,
-        preview_token: None,
         spec: QuerySpec {
             filters: QueryFilters::default(),
             ..Default::default()
@@ -206,8 +205,7 @@ fn bulk_update_keeps_tags_and_bookmarks_and_undo_restores_them() {
         },
     };
     let preview = bulk_preview(&store, payload.clone()).expect("preview failed");
-    let mut payload = payload;
-    payload.preview_token = Some(preview.preview_token);
+    let payload = payload.with_preview(preview.preview_token);
     bulk_update(&store, payload).expect("bulk update failed");
 
     let rows = query(&store, id, None).rows;

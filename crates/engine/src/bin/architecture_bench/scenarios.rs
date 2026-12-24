@@ -202,7 +202,7 @@ pub fn annotated_project(
         .map(|index| index * meta.total_records / count)
         .collect();
     // Set up in one native bulk transaction, outside update/recount timings.
-    let mut bulk = BulkAnnotatePayload {
+    let bulk = BulkAnnotatePayload {
         project_id: id,
         target: "selection".into(),
         row_indices: Some(ids),
@@ -213,10 +213,9 @@ pub fn annotated_project(
             tags: Some(vec!["benchmark".into(), "review".into()]),
             ..AnnotationPatch::default()
         },
-        preview_token: None,
     };
-    bulk.preview_token = Some(bulk_preview(store, bulk.clone())?.preview_token);
-    bulk_update(store, bulk)?;
+    let preview = bulk_preview(store, bulk.clone())?;
+    bulk_update(store, bulk.with_preview(preview.preview_token))?;
     println!(
         "{}",
         json!({"annotation_workload":count,

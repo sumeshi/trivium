@@ -15,7 +15,7 @@ use crate::{
     jobs::JobContext,
     ops::{
         analysis_data::AnalysisSource,
-        query::{scope_rows, QuerySpec, ResultRequest, SelectionMode},
+        query::{scope_rows, QuerySpec, ResultRequest},
     },
     project_io::INTERNAL_ROW_ID,
     store::ProjectsStore,
@@ -106,7 +106,7 @@ pub fn export_project_with_job(
             }
             let mut source = AnalysisSource::open(store, payload.project_id, spec, expected, job)?;
             if scope == "filteredExcept" {
-                source.select_rows(&rows, SelectionMode::Exclude, job)?;
+                source.exclude_rows(rows, job)?;
             }
             source
         }
@@ -188,26 +188,26 @@ pub fn export_project_with_job(
         .iter()
         .map(|id| source.meta.require_column(id))
         .collect::<Result<Vec<_>, _>>()?;
-    let source_order = source.ids.windows(2).all(|ids| ids[0] < ids[1]);
+    let reordered = source.rows.explicit().filter(|ids| !ids.is_sorted());
     let preserve_missing = source.meta.source_format.as_deref() == Some("csv");
     let mut missing = MissingFields::default();
     let rows = write_atomically(&destination, job, validate, |workspace, writer| {
         write_headers(writer, &headers)?;
         job.report_progress(1, Some(3), Some("Writing CSV".into()));
         let mut reader = reader;
-        let mut ordinal = 0usize;
-        let mut ranks = (!source_order)
-            .then(|| {
+        let mut pending = source.rows.iter().enumerate().peekable();
+        let mut ranks = reordered
+            .map(|ids| {
                 RowRanks::new(
                     source.meta.total_records,
-                    &source.ids,
+                    ids,
                     &workspace.join("ranks"),
                     job,
                 )
             })
             .transpose()?;
-        let mut sorter = (!source_order)
-            .then(|| ExternalSorter::new(&workspace.join("records")))
+        let mut sorter = reordered
+            .map(|_| ExternalSorter::new(&workspace.join("records")))
             .transpose()?;
         let mut written = 0usize;
         while let Some(batch) = reader.next_with_job(job) {
@@ -220,16 +220,9 @@ pub fn export_project_with_job(
                 let rank = if let Some(ranks) = &mut ranks {
                     ranks.get(id, job)?
                 } else {
-                    while ordinal < source.ids.len() && source.ids[ordinal] < id {
-                        ordinal += 1;
-                    }
-                    if source.ids.get(ordinal) == Some(&id) {
-                        let rank = ordinal;
-                        ordinal += 1;
-                        Some(rank)
-                    } else {
-                        None
-                    }
+                    pending
+                        .next_if(|(_, selected)| *selected == id)
+                        .map(|(rank, _)| rank)
                 };
                 if let Some(rank) = rank {
                     local.push(row as IdxSize);
@@ -287,7 +280,7 @@ pub fn export_project_with_job(
             written += ids.len();
             job.check_cancelled()?;
         }
-        if written != source.ids.len() {
+        if written != source.rows.len() {
             return Err(AppError::Conflict(
                 "Export rows changed while reading source data.".into(),
             ));

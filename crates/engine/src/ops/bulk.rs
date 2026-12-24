@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -9,15 +7,12 @@ use crate::{
     annotation::AnnotationPatch,
     error::{AppError, BulkUndoRejection},
     jobs::JobContext,
-    storage::{annotation_state, apply_bulk_patch, undo_bulk_patch, AnnotationVersion},
+    storage::{apply_bulk_patch, undo_bulk_patch, AnnotationVersion},
     store::ProjectsStore,
 };
 
-use super::analysis_data::AnalysisSource;
-use super::query::{
-    hash_row_ids, is_unconditional_page, scope_rows, source_rows, QuerySpec, ResultRequest,
-    SelectionMode,
-};
+use super::analysis_data::{AnalysisSource, RowSet};
+use super::query::{hash_row_ids, scope_rows, QuerySpec, ResultRequest};
 
 #[derive(Debug, Clone, Deserialize, ts_rs::TS)]
 #[ts(optional_fields = nullable)]
@@ -34,27 +29,21 @@ pub struct BulkAnnotatePayload {
     pub spec: QuerySpec,
     #[serde(flatten)]
     pub patch: AnnotationPatch,
-    /// Required by bulk_update.
-    #[serde(default, rename = "previewToken")]
-    pub preview_token: Option<String>,
 }
 
-/// Bulk apply request requires the token returned by `bulk_preview`.
+impl BulkAnnotatePayload {
+    pub fn with_preview(self, preview_token: String) -> BulkApplyPayload {
+        BulkApplyPayload {
+            edit: self,
+            preview_token,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, ts_rs::TS)]
-#[ts(optional_fields = nullable)]
 pub struct BulkApplyPayload {
-    #[serde(rename = "projectId")]
-    pub project_id: Uuid,
-    /// "selection" | "filtered" | "filteredExcept" | "all"
-    #[ts(type = "\"selection\" | \"filtered\" | \"filteredExcept\" | \"all\"")]
-    pub target: String,
-    /// Included source IDs for "selection" or exclusions for "filteredExcept".
-    #[serde(default, rename = "rowIndices")]
-    pub row_indices: Option<Vec<usize>>,
     #[serde(flatten)]
-    pub spec: QuerySpec,
-    #[serde(flatten)]
-    pub patch: AnnotationPatch,
+    pub edit: BulkAnnotatePayload,
     #[serde(rename = "previewToken", deserialize_with = "read_preview_token")]
     pub preview_token: String,
 }
@@ -66,56 +55,8 @@ fn read_preview_token<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Stri
         .ok_or_else(|| serde::de::Error::custom("previewToken must be a nonempty string"))
 }
 
-impl From<BulkApplyPayload> for BulkAnnotatePayload {
-    fn from(payload: BulkApplyPayload) -> Self {
-        Self {
-            project_id: payload.project_id,
-            target: payload.target,
-            row_indices: payload.row_indices,
-            spec: payload.spec,
-            patch: payload.patch,
-            preview_token: Some(payload.preview_token),
-        }
-    }
-}
-
-/// CLI bulk preview request with the optional stale-result token.
-#[derive(Debug, Deserialize, ts_rs::TS)]
-#[ts(optional_fields = nullable)]
-pub struct BulkPreviewRequest {
-    #[serde(flatten)]
-    pub payload: BulkAnnotatePayload,
-    #[serde(rename = "expectedResultToken")]
-    pub expected_result_token: Option<String>,
-}
-
-impl From<BulkPreviewRequest> for ResultRequest<BulkAnnotatePayload> {
-    fn from(request: BulkPreviewRequest) -> Self {
-        Self {
-            action: request.payload,
-            expected_result_token: request.expected_result_token,
-        }
-    }
-}
-
-/// CLI bulk apply request with required preview token and optional stale-result token.
-#[derive(Debug, Deserialize, ts_rs::TS)]
-#[ts(optional_fields = nullable)]
-pub struct BulkApplyRequest {
-    #[serde(flatten)]
-    pub payload: BulkApplyPayload,
-    #[serde(rename = "expectedResultToken")]
-    pub expected_result_token: Option<String>,
-}
-
-impl From<BulkApplyRequest> for ResultRequest<BulkAnnotatePayload> {
-    fn from(request: BulkApplyRequest) -> Self {
-        Self {
-            action: request.payload.into(),
-            expected_result_token: request.expected_result_token,
-        }
-    }
-}
+pub type BulkPreviewRequest = ResultRequest<BulkAnnotatePayload>;
+pub type BulkApplyRequest = ResultRequest<BulkApplyPayload>;
 
 #[derive(Debug, Serialize, ts_rs::TS)]
 pub struct BulkCount {
@@ -131,57 +72,21 @@ pub struct BulkUndoPayload {
     pub project_id: Uuid,
 }
 
-enum BulkRows {
-    Range { total: usize, excluded: Vec<usize> },
-    Ids(Arc<Vec<usize>>),
-}
-
-impl BulkRows {
-    fn len(&self) -> usize {
-        match self {
-            Self::Range { total, excluded } => total - excluded.len(),
-            Self::Ids(ids) => ids.len(),
-        }
-    }
-
-    fn iter(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
-        let mut skipped = 0;
-        (0..self.len()).map(move |index| match self {
-            Self::Range { excluded, .. } => {
-                while excluded.get(skipped) == Some(&(index + skipped)) {
-                    skipped += 1;
-                }
-                index + skipped
-            }
-            Self::Ids(ids) => ids[index],
-        })
-    }
-}
-
 struct BulkTarget {
-    rows: BulkRows,
+    rows: RowSet,
     version: AnnotationVersion,
     token: String,
 }
 
 fn resolve_bulk_target(
     store: &ProjectsStore,
-    request: &mut ResultRequest<BulkAnnotatePayload>,
+    payload: &mut BulkAnnotatePayload,
+    expected: Option<&str>,
     job: &JobContext,
 ) -> Result<BulkTarget, AppError> {
     job.check_cancelled()?;
-    let payload = &mut request.action;
     payload.patch.validate()?;
-    let expected = request.expected_result_token.as_deref();
     let ids = scope_rows(&payload.target, payload.row_indices.take(), expected)?;
-    let scope = match payload.target.as_str() {
-        "filtered" | "filteredExcept"
-            if expected.is_none() && is_unconditional_page(&payload.spec) =>
-        {
-            "all"
-        }
-        other => other,
-    };
     let mut hash = Sha256::new();
     hash.update(payload.project_id.as_bytes());
     serde_json::to_writer(
@@ -189,53 +94,34 @@ fn resolve_bulk_target(
         &(&payload.target, &payload.spec, expected, &payload.patch),
     )
     .map_err(anyhow::Error::from)?;
-    let (rows, version) = match scope {
+    let spec = std::mem::take(&mut payload.spec);
+    let source = match payload.target.as_str() {
         "all" => {
-            payload.spec.validate_filter()?;
-            let (meta, _, db) = store.open_project_data(&payload.project_id)?;
-            let total = meta.total_records;
-            (
-                BulkRows::Range {
-                    total,
-                    excluded: source_rows(ids, total)?,
-                },
-                annotation_state(&db)?.version,
-            )
+            spec.validate_filter()?;
+            AnalysisSource::open(store, payload.project_id, QuerySpec::default(), None, job)?
         }
         "selection" => {
-            let source = AnalysisSource::open_selection(
-                store,
-                payload.project_id,
-                std::mem::take(&mut payload.spec),
-                ids,
-                expected,
-                job,
-            )?;
-            (BulkRows::Ids(source.ids), source.annotation_version)
+            AnalysisSource::open_selection(store, payload.project_id, spec, ids, expected, job)?
         }
         "filtered" | "filteredExcept" => {
-            let mut resolved = AnalysisSource::open(
-                store,
-                payload.project_id,
-                std::mem::take(&mut payload.spec),
-                expected,
-                job,
-            )?;
-            if scope == "filteredExcept" {
-                resolved.select_rows(&ids, SelectionMode::Exclude, job)?;
+            let mut source = AnalysisSource::open(store, payload.project_id, spec, expected, job)?;
+            if payload.target == "filteredExcept" {
+                source.exclude_rows(ids, job)?;
             }
-            (BulkRows::Ids(resolved.ids), resolved.annotation_version)
+            source
         }
         _ => return Err(AppError::InvalidInput("Unknown bulk target.".into())),
     };
+    let rows = source.rows;
+    let version = source.annotation_version;
     hash.update(version.to_bytes());
     let token = match &rows {
-        BulkRows::Range { total, excluded } => {
+        RowSet::Range { total, excluded } => {
             hash.update(b"all");
             hash.update((*total as u64).to_le_bytes());
             hash_row_ids(hash, excluded, job)?
         }
-        BulkRows::Ids(ids) => hash_row_ids(hash, ids, job)?,
+        RowSet::Ids(ids) => hash_row_ids(hash, ids, job)?,
     };
     Ok(BulkTarget {
         rows,
@@ -253,11 +139,16 @@ pub fn bulk_preview(
 
 pub fn bulk_preview_with_job(
     store: &ProjectsStore,
-    payload: impl Into<ResultRequest<BulkAnnotatePayload>>,
+    payload: impl Into<BulkPreviewRequest>,
     job: &JobContext,
 ) -> Result<BulkCount, AppError> {
     let mut request = payload.into();
-    let target = resolve_bulk_target(store, &mut request, job)?;
+    let target = resolve_bulk_target(
+        store,
+        &mut request.action,
+        request.expected_result_token.as_deref(),
+        job,
+    )?;
     Ok(BulkCount {
         count: target.rows.len(),
         preview_token: target.token,
@@ -266,29 +157,37 @@ pub fn bulk_preview_with_job(
 
 pub fn bulk_update(
     store: &ProjectsStore,
-    payload: BulkAnnotatePayload,
+    payload: BulkApplyPayload,
 ) -> Result<BulkApplied, AppError> {
     bulk_update_with_job(store, payload, &JobContext::none())
 }
 
 pub fn bulk_update_with_job(
     store: &ProjectsStore,
-    payload: impl Into<ResultRequest<BulkAnnotatePayload>>,
+    payload: impl Into<BulkApplyRequest>,
     job: &JobContext,
 ) -> Result<BulkApplied, AppError> {
-    let mut request = payload.into();
-    let target = resolve_bulk_target(store, &mut request, job)?;
-    let payload = request.action;
-    if payload.preview_token.as_deref() != Some(target.token.as_str()) {
+    let request = payload.into();
+    let BulkApplyPayload {
+        mut edit,
+        preview_token,
+    } = request.action;
+    let target = resolve_bulk_target(
+        store,
+        &mut edit,
+        request.expected_result_token.as_deref(),
+        job,
+    )?;
+    if preview_token != target.token {
         return Err(AppError::StalePreview(
             crate::error::messages::PREVIEW_TARGET_CHANGED,
         ));
     }
     job.check_cancelled()?;
     apply_bulk_patch(
-        &store.database_path(&payload.project_id),
+        &store.database_path(&edit.project_id),
         target.rows.iter(),
-        &payload.patch,
+        &edit.patch,
         target.version,
         job,
     )

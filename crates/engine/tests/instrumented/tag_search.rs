@@ -117,7 +117,7 @@ impl Fixture {
     }
 
     fn bulk(&self, search: &str, patch: AnnotationPatch) -> usize {
-        let mut payload = BulkAnnotatePayload {
+        let payload = BulkAnnotatePayload {
             project_id: self.id,
             target: "filtered".into(),
             row_indices: None,
@@ -129,10 +129,9 @@ impl Fixture {
                 ..Default::default()
             },
             patch,
-            preview_token: None,
         };
         let preview = ops::bulk::bulk_preview(&self.store, payload.clone()).unwrap();
-        payload.preview_token = Some(preview.preview_token);
+        let payload = payload.with_preview(preview.preview_token);
         ops::bulk::bulk_update(&self.store, payload)
             .unwrap()
             .updated
@@ -216,7 +215,6 @@ fn structural_tag_rule_shares_filtered_export_and_bulk_targets() {
             row_indices: None,
             spec: spec.clone(),
             patch: AnnotationPatch::default(),
-            preview_token: None,
         },
     )
     .unwrap();
@@ -622,7 +620,6 @@ fn tag_result_scope_is_shared_by_group_stats_export_and_bulk_preview() {
                 ..Default::default()
             },
             patch: AnnotationPatch::default(),
-            preview_token: None,
         },
     )
     .unwrap();

@@ -97,7 +97,6 @@ fn empty_text_matches_only_present_cells_even_when_joining_columns() {
                     flag: Some("critical".into()),
                     ..Default::default()
                 },
-                preview_token: None,
             },
         )
         .unwrap();
@@ -247,7 +246,6 @@ fn unscoped_exact_and_regex_conditions_preserve_case_across_query_export_and_bul
                 project_id: project,
                 target: "filtered".into(),
                 row_indices: None,
-                preview_token: None,
                 spec,
                 patch: AnnotationPatch {
                     flag: Some("critical".into()),

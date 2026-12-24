@@ -82,7 +82,7 @@ test("pattern catalog reads and invalid definitions do not poison close, but act
       }
       assert.equal(command, "save_format");
       await gate.promise;
-      throw mode === "validation" ? { catalogError: message } : message;
+      throw mode === "validation" ? { rejection: message } : message;
     }, async backend => {
       const saving = assert.rejects(saveCustomFormat(backend, definition, null), new RegExp(message.replace(/[.]/g, "\\.")));
       let settled = false;
@@ -354,7 +354,7 @@ test("queue limits reject bulk edits and IOC undo without blocking export or clo
   }, async backend => {
     const args = { projectId, target: "all", flag: "safe" } as const;
     await assert.rejects(backend.bulkApply(args, () => true), /operation queue is full/);
-    await assert.rejects(backend.bulkUpdate(args), /operation queue is full/);
+    await assert.rejects(backend.bulkUpdate({ ...args, previewToken: "checked" }), /operation queue is full/);
     const project = { project: { meta: { id: projectId } } } as LoadProjectResponse;
     const editor = createIocEditor({ backend: () => backend, project: () => project, saved() {} });
     editor.initialize(projectId, []);

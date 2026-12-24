@@ -101,7 +101,7 @@ pub fn count_log(
     let source = query.resolve(store, job)?;
     let time = query.time_column(&source.meta)?;
     Ok(LogCount {
-        expected_count: source.ids.len(),
+        expected_count: source.rows.len(),
         expected_result_token: source.result_token,
         expected_datetime_formats: source
             .meta
@@ -138,7 +138,7 @@ pub fn open_logs_csv(
             source.result_token.as_deref(),
             log.count.expected_result_token.as_deref(),
         )?;
-        if source.ids.len() != log.count.expected_count {
+        if source.rows.len() != log.count.expected_count {
             return Err(AppError::Message(
                 "The matches changed. Run the search again.".into(),
             ));
@@ -146,16 +146,16 @@ pub fn open_logs_csv(
         if time.is_none() && logs.len() != 1 {
             return Err(AppError::Message("Choose a timestamp for each log.".into()));
         }
-        if source.ids.is_empty() {
+        if source.rows.len() == 0 {
             continue;
         }
         let Some(time) = time else {
             let flags = source.take_annotations(store, job)?;
-            let description = format!("{} matches in {}", source.ids.len(), log.name);
+            let description = format!("{} matches in {}", source.rows.len(), log.name);
             return super::nearby::open_source_rows(
                 store,
                 &source.meta,
-                source.ids,
+                source.rows.into_ids(),
                 flags,
                 "matches",
                 description,
@@ -171,7 +171,8 @@ pub fn open_logs_csv(
         let format = source.meta.datetime_format(&time.id)?;
         let fields = event::Fields::new(&source.meta, time, &log.fields)?;
         let mut reader = source.selected_reader(&fields.projection)?;
-        let mut pending = source.ids.as_slice();
+        let ids = source.rows.into_ids();
+        let mut pending = ids.as_slice();
         let start = event_count;
         while let Some((batch, selected)) = reader.next_selected(&mut pending, job)? {
             let times = batch

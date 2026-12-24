@@ -13,7 +13,7 @@ use trivium_engine::models::IocEntry;
 use trivium_engine::ops;
 use trivium_engine::ops::bulk::{
     bulk_preview, bulk_preview_with_job, bulk_undo, bulk_update, bulk_update_with_job,
-    BulkAnnotatePayload, BulkUndoPayload,
+    BulkAnnotatePayload, BulkApplyPayload, BulkUndoPayload,
 };
 use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::iocs::SaveIocsPayload;
@@ -92,7 +92,6 @@ fn payload(
         project_id: id,
         target: target.to_string(),
         row_indices,
-        preview_token: None,
         spec: QuerySpec {
             filters: QueryFilters {
                 search: search.map(|value| value.to_string()),
@@ -110,11 +109,9 @@ fn payload(
     }
 }
 
-fn previewed(store: &ProjectsStore, payload: BulkAnnotatePayload) -> BulkAnnotatePayload {
+fn previewed(store: &ProjectsStore, payload: BulkAnnotatePayload) -> BulkApplyPayload {
     let preview = bulk_preview(store, payload.clone()).expect("preview failed");
-    let mut payload = payload;
-    payload.preview_token = Some(preview.preview_token);
-    payload
+    payload.with_preview(preview.preview_token)
 }
 
 fn query(store: &ProjectsStore, id: Uuid, search: Option<&str>) -> QueryRowsResponse {
@@ -325,7 +322,7 @@ fn unrestricted_results_keep_the_reviewed_scope_and_annotation_version() {
     let (_root, store, id, _) = setup(false);
     let mut request = previewed(&store, payload(id, "filtered", None, None, "safe", None));
     let original = request.clone();
-    request.target = "all".into();
+    request.edit.target = "all".into();
     assert!(bulk_update(&store, request).is_err());
     assert_eq!(bulk_update(&store, original.clone()).unwrap().updated, 12);
     assert!(bulk_update(&store, original).is_err());
@@ -341,8 +338,8 @@ fn bulk_rejects_conflicting_row_ids_even_with_a_valid_preview_token() {
     for scope in ["filtered", "all"] {
         let mut request = previewed(&store, payload(id, scope, None, None, "safe", None));
         for ids in [vec![1], vec![999], vec![]] {
-            request.row_indices = Some(ids);
-            assert!(bulk_preview(&store, request.clone())
+            request.edit.row_indices = Some(ids);
+            assert!(bulk_preview(&store, request.edit.clone())
                 .unwrap_err()
                 .to_string()
                 .contains("rowIndices"));
@@ -387,7 +384,8 @@ fn bulk_selection_dedupes_and_rejects_out_of_range() {
 
     let error = bulk_update(
         &store,
-        payload(id, "selection", None, Some(vec![1, 99]), "safe", None),
+        payload(id, "selection", None, Some(vec![1, 99]), "safe", None)
+            .with_preview("invalid".into()),
     )
     .expect_err("out-of-range selection must fail");
     assert!(
@@ -411,12 +409,16 @@ fn bulk_selection_respects_supplied_filters_even_without_a_result_token() {
     selected.spec.filters.flag_filter = Some("critical".into());
     let preview = bulk_preview_with_job(&store, selected.clone(), &job).unwrap();
     assert_eq!(preview.count, 1);
-    selected.preview_token = Some(preview.preview_token);
 
     update_single(&store, id, 0, Some(""), None, None, None);
     for error in [
         bulk_preview_with_job(&store, selected.clone(), &job).unwrap_err(),
-        bulk_update_with_job(&store, selected.clone(), &job).unwrap_err(),
+        bulk_update_with_job(
+            &store,
+            selected.clone().with_preview(preview.preview_token),
+            &job,
+        )
+        .unwrap_err(),
     ] {
         assert!(error
             .to_string()
@@ -433,12 +435,12 @@ fn bulk_selection_respects_supplied_filters_even_without_a_result_token() {
         .to_string()
         .contains("no longer in the current result"));
     selected.spec.filters = QueryFilters::default();
-    selected.preview_token = Some(
-        bulk_preview(&store, selected.clone())
+    assert_eq!(
+        bulk_update(&store, previewed(&store, selected))
             .unwrap()
-            .preview_token,
+            .updated,
+        1
     );
-    assert_eq!(bulk_update(&store, selected).unwrap().updated, 1);
     assert_eq!(query_flags(&store, id)[0].0, "safe");
 }
 
@@ -740,8 +742,7 @@ fn failed_preview_token_leaves_annotations_unchanged() {
 
     let base = payload(id, "selection", None, Some(vec![0, 1]), "safe", None);
     let preview = bulk_preview(&store, base.clone()).expect("preview failed");
-    let mut stale = base;
-    stale.preview_token = Some(preview.preview_token);
+    let stale = base.with_preview(preview.preview_token);
 
     // A note-only edit invalidates the preview even though the flagged count is unchanged.
     update_single(
@@ -820,9 +821,9 @@ fn saved_ioc_rule_uses_preview_apply_and_durable_undo_without_overwriting_other_
         before,
         "preview must leave every annotation unchanged"
     );
-    args.preview_token = Some(preview.preview_token);
+    let args = args.with_preview(preview.preview_token);
     let mut changed_query = args.clone();
-    changed_query.spec.filters.search = Some("EventID:4624".into());
+    changed_query.edit.spec.filters.search = Some("EventID:4624".into());
     assert!(bulk_update(&store, changed_query)
         .unwrap_err()
         .to_string()

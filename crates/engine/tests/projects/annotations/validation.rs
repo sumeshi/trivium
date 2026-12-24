@@ -59,7 +59,6 @@ impl Fixture {
                 flag: Some(flag.into()),
                 ..Default::default()
             },
-            preview_token: None,
         }
     }
 }
@@ -86,21 +85,15 @@ fn negating_an_invalid_cell_type_cannot_select_every_row_for_bulk_annotation() {
 fn invalid_single_and_bulk_flags_leave_entries_revision_and_previous_undo_intact() {
     let fixture = Fixture::new();
     update_annotation(&fixture.store, fixture.update(Some("critical"))).unwrap();
-    let mut prior = fixture.bulk("suspicious");
-    prior.preview_token = Some(
-        bulk_preview(&fixture.store, prior.clone())
-            .unwrap()
-            .preview_token,
-    );
+    let prior = fixture.bulk("suspicious");
+    let preview = bulk_preview(&fixture.store, prior.clone()).unwrap();
+    let prior = prior.with_preview(preview.preview_token);
     assert_eq!(bulk_update(&fixture.store, prior).unwrap().updated, 1);
 
     let snapshot = load_flag_snapshot(&fixture.store.database_path(&fixture.project)).unwrap();
-    let mut valid = fixture.bulk("safe");
-    valid.preview_token = Some(
-        bulk_preview(&fixture.store, valid.clone())
-            .unwrap()
-            .preview_token,
-    );
+    let valid = fixture.bulk("safe");
+    let preview = bulk_preview(&fixture.store, valid.clone()).unwrap();
+    let valid = valid.with_preview(preview.preview_token);
     for invalid in [
         "critcal",
         "none",
@@ -121,8 +114,8 @@ fn invalid_single_and_bulk_flags_leave_entries_revision_and_previous_undo_intact
         assert!(error.contains(invalid), "{error}");
 
         let mut bulk = valid.clone();
-        bulk.patch.flag = Some(invalid.into());
-        assert!(bulk_preview(&fixture.store, bulk.clone())
+        bulk.edit.patch.flag = Some(invalid.into());
+        assert!(bulk_preview(&fixture.store, bulk.edit.clone())
             .unwrap_err()
             .to_string()
             .contains("Invalid flag value"));
@@ -157,12 +150,9 @@ fn canonical_flags_and_explicit_clear_remain_writable() {
     let fixture = Fixture::new();
     for flag in ["safe", "suspicious", "critical", ""] {
         update_annotation(&fixture.store, fixture.update(Some(flag))).unwrap();
-        let mut bulk = fixture.bulk(flag);
-        bulk.preview_token = Some(
-            bulk_preview(&fixture.store, bulk.clone())
-                .unwrap()
-                .preview_token,
-        );
+        let bulk = fixture.bulk(flag);
+        let preview = bulk_preview(&fixture.store, bulk.clone()).unwrap();
+        let bulk = bulk.with_preview(preview.preview_token);
         bulk_update(&fixture.store, bulk).unwrap();
     }
     let entries = load_flags(&fixture.store.database_path(&fixture.project)).unwrap();

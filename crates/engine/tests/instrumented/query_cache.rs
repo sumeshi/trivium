@@ -601,7 +601,6 @@ fn undo_invalidates_a_flag_filtered_result() {
         project_id: id,
         target: "all".to_string(),
         row_indices: None,
-        preview_token: None,
         spec: QuerySpec::default(),
         patch: AnnotationPatch {
             flag: Some("critical".to_string()),
@@ -609,8 +608,7 @@ fn undo_invalidates_a_flag_filtered_result() {
         },
     };
     let preview = bulk_preview(&store, payload.clone()).expect("preview failed");
-    let mut payload = payload;
-    payload.preview_token = Some(preview.preview_token);
+    let payload = payload.with_preview(preview.preview_token);
     bulk_update(&store, payload).expect("bulk update failed");
 
     let flagged = query(&store, id, priority.clone(), 0, PAGE);

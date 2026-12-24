@@ -188,12 +188,10 @@ impl Fixture {
                 memo: Some(Some(marker.clone())),
                 ..Default::default()
             },
-            preview_token: None,
         };
         let preview = bulk_preview(&self.store, payload()).unwrap();
         assert_eq!(preview.count, expected.len(), "bulk preview for {filter}");
-        let mut apply = payload();
-        apply.preview_token = Some(preview.preview_token);
+        let apply = payload().with_preview(preview.preview_token);
         assert_eq!(
             bulk_update(&self.store, apply).unwrap().updated,
             expected.len()
@@ -340,14 +338,13 @@ fn malformed_filters_are_rejected_before_query_export_analysis_or_bulk_can_expan
                     flag: Some("safe".into()),
                     ..Default::default()
                 },
-                preview_token: Some("unused".into()),
             };
             for error in [
                 bulk_preview(&fixture.store, payload.clone())
                     .err()
                     .unwrap()
                     .to_string(),
-                bulk_update(&fixture.store, payload)
+                bulk_update(&fixture.store, payload.with_preview("unused".into()))
                     .err()
                     .unwrap()
                     .to_string(),

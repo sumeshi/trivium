@@ -326,7 +326,7 @@ fn imported_phrase_membership_is_identical_in_hidden_projected_query_export_and_
             .collect::<Vec<_>>(),
         ["4", "2", "1"]
     );
-    let mut payload = BulkAnnotatePayload {
+    let payload = BulkAnnotatePayload {
         project_id: fixture.id,
         target: "filtered".into(),
         row_indices: None,
@@ -335,11 +335,10 @@ fn imported_phrase_membership_is_identical_in_hidden_projected_query_export_and_
             flag: Some("critical".into()),
             ..Default::default()
         },
-        preview_token: None,
     };
     let preview = bulk_preview(&fixture.store, payload.clone()).unwrap();
     assert_eq!(preview.count, 3);
-    payload.preview_token = Some(preview.preview_token);
+    let payload = payload.with_preview(preview.preview_token);
     assert_eq!(bulk_update(&fixture.store, payload).unwrap().updated, 3);
     let flags = load_flags(&fixture.store.database_path(&fixture.id)).unwrap();
     let mut annotated = flags

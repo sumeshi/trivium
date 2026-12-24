@@ -75,7 +75,8 @@ pub struct PageRequest {
 }
 
 /// Optional check on actions that consume previously displayed query results.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
 pub struct ResultRequest<T> {
     #[serde(flatten)]
     pub action: T,
@@ -279,6 +280,32 @@ fn query_rows(
     let version = state.version;
     let annotated_total = state.flagged_count;
 
+    let response = |rows,
+                    result_ids: Option<&[usize]>,
+                    result_token,
+                    (annotation_revision, annotated_total),
+                    annotated_filtered| {
+        let matching_selected_row_ids = selected_row_ids
+            .map(|ids| match result_ids {
+                Some(result) => select_result_rows(ids, result, SelectionMode::Reconcile, job),
+                None => Ok(ids.iter().copied().filter(|&id| id < total_rows).collect()),
+            })
+            .transpose()?;
+        Ok(QueryRowsResponse {
+            rows,
+            reads_tags,
+            annotation_revision,
+            result_token,
+            annotated_total,
+            annotated_filtered,
+            total_rows,
+            total_filtered_rows: result_ids.map_or(total_rows, <[usize]>::len),
+            offset,
+            matching_selected_row_ids,
+        })
+    };
+    let annotations = (version.revision, annotated_total);
+
     // An unconditional, unsorted table has a known order: original row ids.
     // It needs neither search/sort resolution nor a full frame read.
     if unconditional {
@@ -290,19 +317,7 @@ fn query_rows(
         drop(tx);
         drop(db);
         let rows = read_page(&row_ids, prepared)?;
-        return Ok(QueryRowsResponse {
-            rows,
-            reads_tags,
-            annotation_revision: version.revision,
-            result_token: None,
-            annotated_total,
-            annotated_filtered: annotated_total,
-            total_rows,
-            total_filtered_rows: total_rows,
-            offset,
-            matching_selected_row_ids: selected_row_ids
-                .map(|ids| ids.iter().copied().filter(|&id| id < total_rows).collect()),
-        });
+        return response(rows, None, None, annotations, annotated_total);
     }
 
     let resolved = data_result.or_else(|| {
@@ -327,20 +342,13 @@ fn query_rows(
         tx.commit().map_err(anyhow::Error::from)?;
         drop(db);
         let rows = read_page(row_ids, prepared)?;
-        return Ok(QueryRowsResponse {
+        return response(
             rows,
-            reads_tags,
-            annotation_revision: version.revision,
-            annotated_total,
+            Some(&cached.ids),
+            cached.result_token,
+            annotations,
             annotated_filtered,
-            total_rows,
-            total_filtered_rows: cached.ids.len(),
-            result_token: cached.result_token,
-            offset,
-            matching_selected_row_ids: selected_row_ids
-                .map(|ids| select_result_rows(ids, &cached.ids, SelectionMode::Reconcile, job))
-                .transpose()?,
-        });
+        );
     }
 
     job.check_cancelled()?;
@@ -370,20 +378,13 @@ fn query_rows(
     )?;
     let rows = read_page(row_ids, prepared)?;
 
-    Ok(QueryRowsResponse {
+    response(
         rows,
-        reads_tags,
-        annotation_revision: target.annotation_version.revision,
-        result_token: target.result_token,
-        annotated_total,
+        Some(&filtered_ids),
+        target.result_token,
+        (target.annotation_version.revision, annotated_total),
         annotated_filtered,
-        total_rows,
-        total_filtered_rows: filtered_ids.len(),
-        offset,
-        matching_selected_row_ids: selected_row_ids
-            .map(|ids| select_result_rows(ids, &filtered_ids, SelectionMode::Reconcile, job))
-            .transpose()?,
-    })
+    )
 }
 
 /// Never discard an explicit selection and silently act on a wider result.

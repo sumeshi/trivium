@@ -79,7 +79,6 @@ impl Fixture {
                 add_tags: vec!["ioc".into()],
                 ..Default::default()
             },
-            preview_token: None,
         }
     }
 }
@@ -215,8 +214,7 @@ fn invalid_ioc_queries_cannot_replace_saved_rules_or_mutate_annotations() {
         // Even with a real earlier preview token, syntax must fail before a
         // transaction can resolve a new all-row target or write annotations.
         let preview = bulk_preview(&f.store, f.bulk("notepad")).unwrap();
-        let mut apply = f.bulk(query);
-        apply.preview_token = Some(preview.preview_token);
+        let apply = f.bulk(query).with_preview(preview.preview_token);
         let error = bulk_update(&f.store, apply).unwrap_err().to_string();
         assert!(error.contains("Invalid search query"), "{error}");
         assert_eq!(

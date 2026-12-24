@@ -225,11 +225,11 @@ export interface OpenGroupCsvArgs extends GroupRequest {
 export interface BulkAnnotateArgs extends AnnotationPatch, Partial<QuerySpec>, RequestOwned {
   expectedResultToken?: string;
   projectId: string;
-  target: "selection" | "filtered" | "filteredExcept" | "all";
+  target: Wire.BulkPreviewRequest["target"];
   rowIndices?: number[];
-  /** Token returned by `bulkPreview`; required by `bulkUpdate`. */
-  previewToken?: string;
 }
+
+export type BulkUpdateArgs = BulkAnnotateArgs & Pick<Wire.BulkApplyRequest, "previewToken">;
 
 export interface BulkUndoArgs extends RequestOwned {
   projectId: string;
@@ -269,7 +269,7 @@ export interface Backend extends ExtractBackend {
   openNearbyCsv(args: NearbyIntent & RequestOwned): Promise<ProjectSummary>;
   bulkPreview(args: BulkAnnotateArgs): Promise<BulkCount>;
   bulkApply(args: BulkAnnotateArgs, isCurrent: () => boolean): Promise<BulkApplied | null>;
-  bulkUpdate(args: BulkAnnotateArgs): Promise<BulkApplied>;
+  bulkUpdate(args: BulkUpdateArgs): Promise<BulkApplied>;
   bulkUndo(args: BulkUndoArgs): Promise<BulkApplied>;
   saveIocs(args: SaveIocsArgs): Promise<void>;
   applyIocRule(args: ApplyIocRuleArgs, progress: IocApplyProgress): Promise<IocApplyResult>;
@@ -360,7 +360,6 @@ function bulkFields(args: BulkAnnotateArgs) {
     target: args.target,
     rowIndices: args.rowIndices ?? null,
     ...queryFields(args, null),
-    previewToken: args.previewToken ?? null,
     ...annotationFields(args),
   };
 }
@@ -621,14 +620,14 @@ class NativeBackend implements Backend {
     }, args, { isCurrent });
   }
 
-  bulkUpdate(args: BulkAnnotateArgs): Promise<BulkApplied> {
+  bulkUpdate(args: BulkUpdateArgs): Promise<BulkApplied> {
     const snapshot = structuredClone(args);
     return queueAnnotationWrite(snapshot.projectId, () => this.performBulkUpdate(snapshot),
       { expectedFailure: isResultChanged });
   }
 
-  private async performBulkUpdate(args: BulkAnnotateArgs): Promise<BulkApplied> {
-    const result = await invokeResult<Wire.BulkApplied>("bulk_update", bulkFields(args), args);
+  private async performBulkUpdate(args: BulkUpdateArgs): Promise<BulkApplied> {
+    const result = await invokeResult<Wire.BulkApplied>("bulk_update", { ...bulkFields(args), previewToken: args.previewToken }, args);
     if (result.updated > 0) markBulkAnnotationsChanged(args.projectId, result.revision);
     return result;
   }
