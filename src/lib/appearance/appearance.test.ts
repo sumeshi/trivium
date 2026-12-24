@@ -380,6 +380,20 @@ test("rejected appearance preferences warn immediately without blocking close", 
   });
 });
 
+test("preference validation rejections are surfaced without recording a save failure", async () => {
+  await environment(async f => {
+    const message = "Preferences must contain at most 4 KiB of valid JSON.";
+    for (const change of [() => setTheme("dark"), () => setTableTextSize(115)]) {
+      f.holdWrite(Promise.reject({ rejection: message }));
+      try {
+        await change();
+        assert.deepEqual(get(toast), { message, tone: "error" });
+        await flushAllSaves();
+      } finally { clearToasts(); }
+    }
+  });
+});
+
 test("failed custom theme writes never replace the active palette or register unsaved definitions", async () => {
   await environment(async f => {
     await setTheme("dark");

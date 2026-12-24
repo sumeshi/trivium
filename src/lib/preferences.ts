@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { errorMessage, isExpectedStorageFailure } from "./errors.ts";
+import { errorMessage, isExpectedStorageFailure, rethrowStorageRejection } from "./errors.ts";
 import { showToast } from "./utils/toast.ts";
 
 type Preference = "theme.json" | "appearance.json" | "table-text-size.json";
@@ -15,7 +15,7 @@ export async function readPreference(key: Preference, cacheKey: string): Promise
 }
 
 export function writePreference(key: Preference, text: string): Promise<void> {
-  return invoke("write_preference", { key, text });
+  return invoke<void>("write_preference", { key, text }).catch(rethrowStorageRejection);
 }
 
 export function reportPreferenceRejection(error: unknown): void {

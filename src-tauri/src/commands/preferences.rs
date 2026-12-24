@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::{
     bounded_file::read_bounded,
-    storage_worker::{run_storage, run_storage_read},
+    storage_worker::{run_storage_read, run_storage_write, StorageWriteFailure},
 };
 
 const MAX_PREFERENCE_BYTES: usize = 4096;
@@ -34,7 +34,7 @@ impl Preference {
 
 fn preference_error(error: io::Error) -> AppError {
     if error.kind() == io::ErrorKind::InvalidInput {
-        AppError::Message("Unexpected file type in application preferences.".into())
+        AppError::InvalidInput("Unexpected file type in application preferences.".into())
     } else {
         AppError::Other(error.into())
     }
@@ -90,7 +90,7 @@ fn read(directory: &Path, key: Preference) -> Result<Option<String>, AppError> {
 fn write(directory: &Path, key: Preference, text: &str) -> Result<(), AppError> {
     if text.len() > MAX_PREFERENCE_BYTES || serde_json::from_str::<serde_json::Value>(text).is_err()
     {
-        return Err(AppError::Message(
+        return Err(AppError::InvalidInput(
             "Preferences must contain at most 4 KiB of valid JSON.".into(),
         ));
     }
@@ -117,12 +117,12 @@ pub async fn write_preference(
     app: tauri::AppHandle,
     key: Preference,
     text: String,
-) -> Result<(), String> {
+) -> Result<(), StorageWriteFailure> {
     let directory = app
         .path()
         .app_local_data_dir()
-        .map_err(|error| error.to_string())?;
-    run_storage(Uuid::nil(), move || write(&directory, key, &text)).await
+        .map_err(|error| StorageWriteFailure::Other(error.to_string()))?;
+    run_storage_write(Uuid::nil(), move || write(&directory, key, &text)).await
 }
 
 #[cfg(test)]
@@ -136,8 +136,14 @@ mod tests {
         assert!(serde_json::from_str::<Preference>(r#""extra.json""#).is_err());
         assert!(read(&directory, key).unwrap().is_none());
         write(&directory, key, "85").unwrap();
-        assert!(write(&directory, key, "invalid").is_err());
-        assert!(write(&directory, key, &"0".repeat(MAX_PREFERENCE_BYTES + 1)).is_err());
+        assert!(matches!(
+            write(&directory, key, "invalid"),
+            Err(AppError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            write(&directory, key, &"0".repeat(MAX_PREFERENCE_BYTES + 1)),
+            Err(AppError::InvalidInput(_))
+        ));
         assert_eq!(read(&directory, key).unwrap().unwrap(), "85");
         fs::write(
             directory.join(key.filename()),
@@ -169,8 +175,14 @@ mod tests {
         let outside = base.join("outside.json");
         fs::write(&outside, "{\"name\":\"outside\"}").unwrap();
         symlink(&outside, real.join("appearance.json")).unwrap();
-        assert!(read(&linked, Preference::Appearance).is_err());
-        assert!(write(&linked, Preference::Appearance, "{}").is_err());
+        assert!(matches!(
+            read(&linked, Preference::Appearance),
+            Err(AppError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            write(&linked, Preference::Appearance, "{}"),
+            Err(AppError::InvalidInput(_))
+        ));
         assert_eq!(
             fs::read_to_string(&outside).unwrap(),
             "{\"name\":\"outside\"}"
