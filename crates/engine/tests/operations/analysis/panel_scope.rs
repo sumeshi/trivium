@@ -882,6 +882,17 @@ fn timeline_accepts_the_full_rule_budget_and_rejects_reinterpreted_dates() {
     };
     let count = count_log(&store, query(), &job).unwrap();
     assert_eq!(count.expected_count, 2);
+    let same_rows = LogQuery {
+        filters: QueryFilters::default(),
+        ..query()
+    };
+    assert_eq!(
+        count_log(&store, same_rows, &job)
+            .unwrap()
+            .expected_result_token,
+        count.expected_result_token,
+        "timeline tokens must describe rows with valid timestamps even at the rule limit"
+    );
     let full_search = LogQuery {
         filters: QueryFilters {
             search: Some(vec!["alice"; 64].join(" ")),

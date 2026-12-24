@@ -48,6 +48,12 @@ pub(crate) struct AnalysisSource {
     flags: Option<HashMap<usize, FlagEntry>>,
 }
 
+/// Table actions guard the displayed rows. Timeline previews guard the final events.
+pub(super) enum MatchScope<'a> {
+    Table { expected: Option<&'a str> },
+    Log { literal: &'a str },
+}
+
 pub(super) struct AnalysisColumn<'a> {
     pub series: Series,
     pub rows: Cow<'a, [usize]>,
@@ -109,18 +115,22 @@ impl AnalysisSource {
         expected: Option<&str>,
         job: &JobContext,
     ) -> Result<Self, AppError> {
-        Self::open_matching(store, project_id, spec, "", None, expected, true, job)
+        Self::open_matching(
+            store,
+            project_id,
+            spec,
+            MatchScope::Table { expected },
+            None,
+            job,
+        )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn open_matching(
         store: &ProjectsStore,
         project_id: Uuid,
         mut spec: QuerySpec,
-        literal: &str,
+        scope: MatchScope<'_>,
         extra: Option<crate::condition::Node>,
-        expected: Option<&str>,
-        fold_extra: bool,
         job: &JobContext,
     ) -> Result<Self, AppError> {
         job.check_cancelled()?;
@@ -132,8 +142,7 @@ impl AnalysisSource {
                 "A cell match cannot refer to tags.".into(),
             ));
         }
-        let extra = if fold_extra
-            && expected.is_none()
+        let extra = if matches!(scope, MatchScope::Log { .. })
             && spec.filters.condition.is_none()
             && extra.is_some()
             && checked_search_node(spec.filters.search.as_deref(), extra.as_ref()).is_ok()
@@ -160,21 +169,31 @@ impl AnalysisSource {
             )
             .map(|(_, result)| result)
         };
-        let matches = (!literal.is_empty())
-            .then(|| filter(QuerySpec::literal(literal), None))
-            .transpose()?;
+        let matches = match scope {
+            MatchScope::Log { literal } if !literal.is_empty() => {
+                Some(filter(QuerySpec::literal(literal), None)?)
+            }
+            _ => None,
+        };
         let ordered = query::ordered_rows(store, &meta, &spec, db, matches.as_ref(), job)?;
-        // Check the table before narrowing it to a single observed value.
-        check_result(ordered.result.result_token.as_deref(), expected)?;
-        let result_token = ordered.result.result_token.clone();
-        let result = match extra {
-            Some(node) => filter(QuerySpec::condition(node), Some(&ordered.result))?,
-            None => ordered.result,
+        let result = ordered.result;
+        if let MatchScope::Table { expected } = scope {
+            check_result(result.result_token.as_deref(), expected)?;
+        }
+        let (ids, result_token) = if let Some(node) = extra {
+            let narrowed = filter(QuerySpec::condition(node), Some(&result))?;
+            let token = match scope {
+                MatchScope::Table { .. } => result.result_token,
+                MatchScope::Log { .. } => narrowed.result_token,
+            };
+            (narrowed.ids, token)
+        } else {
+            (result.ids, result.result_token)
         };
         Ok(Self {
             path,
             meta,
-            ids: result.ids,
+            ids,
             result_token,
             annotation_version: ordered.version,
             flags: ordered.flags,

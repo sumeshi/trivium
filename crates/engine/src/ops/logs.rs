@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    analysis_data::AnalysisSource,
+    analysis_data::{AnalysisSource, MatchScope},
     derived_csv::{self, check_datetime_formats, open_csv, CsvOptions, GeneratedWorkspace},
     query::{QueryFilters, QuerySpec},
 };
@@ -84,10 +84,10 @@ impl LogQuery {
             store,
             self.project_id,
             spec,
-            &self.literal,
+            MatchScope::Log {
+                literal: &self.literal,
+            },
             valid_time,
-            None,
-            true,
             job,
         )
     }
@@ -143,13 +143,13 @@ pub fn open_logs_csv(
                 "The matches changed. Run the search again.".into(),
             ));
         }
+        if time.is_none() && logs.len() != 1 {
+            return Err(AppError::Message("Choose a timestamp for each log.".into()));
+        }
+        if source.ids.is_empty() {
+            continue;
+        }
         let Some(time) = time else {
-            if logs.len() != 1 {
-                return Err(AppError::Message("Choose a timestamp for each log.".into()));
-            }
-            if source.ids.is_empty() {
-                continue;
-            }
             let flags = source.take_annotations(store, job)?;
             let description = format!("{} matches in {}", source.ids.len(), log.name);
             return super::nearby::open_source_rows(
@@ -162,9 +162,6 @@ pub fn open_logs_csv(
                 job,
             );
         };
-        if source.ids.is_empty() {
-            continue;
-        }
         let parent = store.row_origins(&log.query.project_id);
         let top_slot = if parent.is_none() {
             Some(sources.push(log.query.project_id, &log.name)?)

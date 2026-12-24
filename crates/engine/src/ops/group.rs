@@ -17,7 +17,7 @@ use crate::models::{CellKind, ProjectMeta};
 use crate::store::ProjectsStore;
 use crate::value_utils::{analysis_value, anyvalue_to_search_string, json_kind};
 
-use super::analysis_data::{AnalysisSource, SelectedRows};
+use super::analysis_data::{AnalysisSource, MatchScope, SelectedRows};
 use super::query::{QuerySpec, ResultRequest};
 
 mod output;
@@ -172,10 +172,10 @@ fn build_tree(
         store,
         payload.project_id,
         payload.spec,
-        "",
+        MatchScope::Table {
+            expected: request.expected_result_token.as_deref(),
+        },
         exact_match,
-        request.expected_result_token.as_deref(),
-        false,
         job,
     )?;
     super::derived_csv::check_datetime_formats(&source.meta, &expected_datetime_formats)?;
