@@ -2,7 +2,8 @@ pub use super::query::{
     clear_result_cache, locate_project_row, locate_project_row_with_job, query_project_rows,
     query_project_rows_bounded, query_project_rows_with_job, query_project_rows_with_projection,
     query_project_rows_with_selection, result_cache_stats, LocateRowPayload, LocateRowResponse,
-    QueryFilters, QueryRowsPayload, QueryRowsResponse, QuerySpec, ResultCacheStats, ResultRequest,
+    PageRequest, QueryFilters, QueryRowsPayload, QueryRowsResponse, QuerySpec, ResultCacheStats,
+    ResultRequest,
 };
 #[cfg(feature = "test-support")]
 pub use super::query::{
@@ -42,15 +43,16 @@ impl<T> From<T> for AnalysisRequest<T> {
     }
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct AnalysisPage {
     pub offset: Option<usize>,
     pub limit: Option<usize>,
     pub page_columns: Option<Vec<String>>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ts_rs::TS)]
 pub struct AnalysisRowsResponse {
     pub rows: Vec<ProjectRow>,
     pub offset: usize,
@@ -175,7 +177,7 @@ impl PageMode {
             None => default.min(available),
         };
         if count > max_rows {
-            return Err(AppError::Message(PAGE_TOO_LARGE.into()));
+            return Err(AppError::InvalidInput(PAGE_TOO_LARGE.into()));
         }
         Ok(count)
     }
@@ -348,7 +350,11 @@ impl PageRows {
             return Ok(true);
         }
         while self.bytes > self.max_bytes {
-            anyhow::ensure!(self.automatic && self.rows.len() > 1, PAGE_TOO_LARGE);
+            if !self.automatic || self.rows.len() <= 1 {
+                return Err(anyhow::Error::new(AppError::InvalidInput(
+                    PAGE_TOO_LARGE.into(),
+                )));
+            }
             self.bytes -= text_bytes(&self.rows.pop().unwrap());
         }
         Ok(false)

@@ -30,7 +30,7 @@ pub(super) fn check_datetime_formats(
         let id = &source.require_column(column)?.id;
         let current = source.datetime_formats.as_ref().and_then(|f| f.get(id));
         if current != pattern.as_ref() {
-            return Err(AppError::Message(
+            return Err(AppError::Conflict(
                 "Date/time settings changed. Reopen the project and try again.".into(),
             ));
         }
@@ -73,7 +73,7 @@ const RESULT_GIB: u64 = 4;
 pub(super) const RESULT_BYTES: u64 = RESULT_GIB << 30;
 
 pub(super) fn result_too_large() -> AppError {
-    AppError::Message(format!(
+    AppError::InvalidInput(format!(
         "Temporary result exceeds {RESULT_GIB} GiB. Narrow the results or choose fewer columns."
     ))
 }

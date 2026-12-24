@@ -76,12 +76,31 @@ pub struct GroupTreeResponse {
     pub columns: Vec<String>,
     pub nodes: Vec<GroupTreeNode>,
     pub total: usize,
-    #[serde(rename = "resultToken", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub result_token: Option<String>,
     #[serde(rename = "datetimeFormats", skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(as = "Option<BTreeMap<String, Option<String>>>", optional)]
     pub datetime_formats: BTreeMap<String, Option<String>>,
+}
+
+/// Grouping request with the optional token guarding the reviewed result.
+#[derive(Debug, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
+pub struct GroupTreeRequest {
+    #[serde(flatten)]
+    pub payload: GroupTreePayload,
+    #[serde(rename = "expectedResultToken")]
+    pub expected_result_token: Option<String>,
+}
+
+impl From<GroupTreeRequest> for ResultRequest<GroupTreePayload> {
+    fn from(request: GroupTreeRequest) -> Self {
+        Self {
+            action: request.payload,
+            expected_result_token: request.expected_result_token,
+        }
+    }
 }
 
 /// Builds a hierarchical grouping over rows that match the current filter.
@@ -128,17 +147,19 @@ fn build_tree(
         .filter(|name| !name.is_empty())
         .collect();
     if requested.is_empty() {
-        return Err(AppError::Message("Group columns must not be empty.".into()));
+        return Err(AppError::InvalidInput(
+            "Group columns must not be empty.".into(),
+        ));
     }
     if requested.len() > MAX_GROUP_LEVELS {
-        return Err(AppError::Message(
+        return Err(AppError::InvalidInput(
             "Grouping supports at most 8 column levels.".into(),
         ));
     }
     if !payload.group_granularities.is_empty()
         && payload.group_granularities.len() != requested.len()
     {
-        return Err(AppError::Message(
+        return Err(AppError::InvalidInput(
             "Each group column must have a matching granularity.".into(),
         ));
     }
@@ -160,7 +181,7 @@ fn build_tree(
     let resolved = source.columns(&requested, "group columns")?;
     let unique: std::collections::HashSet<_> = resolved.iter().collect();
     if unique.len() != resolved.len() {
-        return Err(AppError::Message(
+        return Err(AppError::InvalidInput(
             "Choose each grouping column only once.".into(),
         ));
     }
@@ -250,7 +271,7 @@ fn build_tree(
                         datetime_value_nanos(&value, format.as_ref())
                     })
                     .map_err(|message| {
-                        AppError::Message(format!(
+                        AppError::InvalidInput(format!(
                             "Group level {}: {} (row {}). Choose Exact or filter invalid timestamps.",
                             index + 1, message, row_index + 1,
                         ))
@@ -285,7 +306,7 @@ fn build_tree(
                 .and_then(|value| datetime_value_nanos(&value, time_format.as_ref()))
                 .map(|nanos| Observation { nanos, row_index });
             tree.add_levels(&mut path, observation)
-                .map_err(AppError::Message)?;
+                .map_err(AppError::InvalidInput)?;
             scanned += 1;
         }
         job.report_progress(
@@ -296,7 +317,7 @@ fn build_tree(
     }
     job.check_cancelled()?;
     if scanned != total {
-        return Err(AppError::Message(
+        return Err(AppError::Conflict(
             "Group source rows changed while scanning.".into(),
         ));
     }

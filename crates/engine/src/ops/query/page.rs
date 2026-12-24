@@ -35,13 +35,13 @@ impl FlagFilterMask {
                 "critical" => 4,
                 "none" => 8,
                 invalid => {
-                    return Err(AppError::Rejected(format!(
+                    return Err(AppError::InvalidInput(format!(
                         "Invalid flag filter value: {invalid:?}."
                     )))
                 }
             };
             if population <= previous {
-                return Err(AppError::Rejected(format!(
+                return Err(AppError::InvalidInput(format!(
                     "Invalid flag filter value: {filter:?}. Select each flag once in canonical order."
                 )));
             }
@@ -101,10 +101,10 @@ pub(crate) fn page_projection(
             for name in names {
                 let canonical = &meta
                     .column(name)
-                    .ok_or_else(|| AppError::Message(format!("Unknown page column: {name:?}.")))?
+                    .ok_or_else(|| AppError::NotFound(format!("Unknown page column: {name:?}.")))?
                     .id;
                 if !requested.insert(canonical) {
-                    return Err(AppError::Message(format!(
+                    return Err(AppError::InvalidInput(format!(
                         "Duplicate page column: {name:?}."
                     )));
                 }

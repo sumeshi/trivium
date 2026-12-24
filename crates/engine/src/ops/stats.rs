@@ -25,8 +25,12 @@ pub struct ColumnStatsPayload {
     pub spec: QuerySpec,
 }
 
+/// Smallest accepted `rareMax`; zero asks for no rare values.
+pub const MIN_RARE_MAX: u64 = 0;
+pub const DEFAULT_RARE_MAX: u64 = 1;
+
 fn default_rare_max() -> u64 {
-    1
+    DEFAULT_RARE_MAX
 }
 
 /// Column kind, missing count, distinct count, top 20 values, and up to 20 rare values.

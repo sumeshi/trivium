@@ -79,9 +79,9 @@ fn read_errors_do_not_poison_the_save_failure_ledger() {
 fn expected_rejections_do_not_poison_the_save_failure_ledger() {
     let pool = StorageWorker::new(1, 8).unwrap();
     for rejection in [
-        AppError::Rejected("Enter a valid date/time format.".into()),
+        AppError::InvalidInput("Enter a valid date/time format.".into()),
         AppError::CatalogRejected("This pattern changed.".into()),
-        AppError::Other(anyhow::Error::new(AppError::Rejected(
+        AppError::Other(anyhow::Error::new(AppError::InvalidInput(
             "The date/time format changed.".into(),
         ))),
         AppError::MemoConflict,
@@ -102,7 +102,7 @@ fn genuine_write_failure_still_blocks_close_after_an_expected_rejection() {
     let pool = StorageWorker::new(1, 8).unwrap();
     let mut rejection = pool
         .submit::<(), _>(Uuid::new_v4(), || {
-            Err(AppError::Rejected("Invalid format.".into()))
+            Err(AppError::InvalidInput("Invalid format.".into()))
         })
         .unwrap();
     assert!(receive(&mut rejection).is_err());

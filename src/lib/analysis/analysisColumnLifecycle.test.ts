@@ -374,3 +374,37 @@ try {
  assert.equal(panel.$capture_state().kind,'string');
 } finally { panel.$destroy();workspace.dispose(); }
 `));
+
+test('column stats and histogram enforce the generated analysis boundaries', () => runSvelteTest(String.raw`
+const {MAX_HISTOGRAM_BUCKETS, MIN_HISTOGRAM_BUCKETS, MIN_RARE_MAX}=await import('./src/lib/generated/engine.ts');
+const flush=async()=>{for(let i=0;i<6;i++){await Promise.resolve();await tick();}};
+const statsCalls=[],histogramCalls=[];
+const api={
+ columnStats:async args=>{statsCalls.push(args);return {column:'amount',kind:'int',missing:0,unique:1,top:[],rare:[]};},
+ histogram:async args=>{histogramCalls.push(args);return {column:'amount',kind:'int',buckets:[],missing:0,invalid:0,outside:0,full_range:null,auto_focused:false};},
+};
+globalThis.__annotations=writable({});
+globalThis.__workspace={backend:writable(api),
+ projectDetail:writable({project:{meta:{id:'case'}},columns:['amount'],column_kinds:{amount:'int'}}),
+ columnLabels:writable(new Map()),
+ analysisQuery:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
+ createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){},cancelAll(){},dispose(){}})};
+const panel=await mountHeadless(await compileHeadless('analysis/StatsPanel'),{
+ resultReady:true,column:'amount',rareMax:MIN_RARE_MAX,bucketCount:MAX_HISTOGRAM_BUCKETS});
+await flush();
+assert.equal(statsCalls.at(-1).rareMax,0);
+assert.equal(histogramCalls.at(-1).buckets,MAX_HISTOGRAM_BUCKETS);
+assert.equal(panel.$capture_state().error,'');
+assert.equal(panel.$capture_state().histogramError,'');
+
+panel.$set({rareMax:-1,bucketCount:MAX_HISTOGRAM_BUCKETS+1});
+await flush();
+assert.match(panel.$capture_state().error,/non-negative/);
+assert.match(panel.$capture_state().histogramError,new RegExp(String(MIN_HISTOGRAM_BUCKETS)+'.*'+String(MAX_HISTOGRAM_BUCKETS)));
+const requested=histogramCalls.length;
+panel.$set({rareMax:1,bucketCount:MAX_HISTOGRAM_BUCKETS+1});
+await flush();
+assert.equal(histogramCalls.length,requested,'an over-limit bucket count must not request a histogram');
+assert.match(panel.$capture_state().histogramError,new RegExp(String(MAX_HISTOGRAM_BUCKETS)));
+panel.$destroy();
+`));

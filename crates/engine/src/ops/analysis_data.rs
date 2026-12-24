@@ -63,7 +63,7 @@ impl AnalysisColumn<'_> {
 }
 
 pub(super) fn result_changed() -> AppError {
-    AppError::Message(crate::error::messages::CURRENT_RESULTS_CHANGED.into())
+    AppError::StaleResult(crate::error::messages::CURRENT_RESULTS_CHANGED)
 }
 
 pub(super) fn check_result(actual: Option<&str>, expected: Option<&str>) -> Result<(), AppError> {
@@ -126,7 +126,7 @@ impl AnalysisSource {
         spec.resolve_search_labels(&meta.columns)?;
         // Keep internal predicates outside the user's condition budget.
         if extra.as_ref().is_some_and(|node| node.reads_tags()) {
-            return Err(AppError::Message(
+            return Err(AppError::InvalidInput(
                 "A cell match cannot refer to tags.".into(),
             ));
         }

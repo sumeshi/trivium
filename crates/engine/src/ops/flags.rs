@@ -10,7 +10,7 @@ use crate::{
 };
 
 /// Desktop edits can send tag additions and removals without replacing the saved list.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ts_rs::TS)]
 pub struct UpdateAnnotationPayload {
     #[serde(rename = "projectId")]
     pub project_id: Uuid,
@@ -32,6 +32,32 @@ pub struct UpdateAnnotationRequest {
     pub expected_memo: Option<Option<String>>,
     #[serde(rename = "tagFilter")]
     pub tag_filter: Option<crate::condition::eval::TagFilter>,
+}
+
+/// CLI single-row update request with the checked note precondition.
+#[derive(Debug, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
+pub struct UpdateFlagRequest {
+    #[serde(flatten)]
+    pub edit: UpdateAnnotationPayload,
+    /// Omission opts out. Null and empty text both expect no saved note.
+    #[serde(
+        default,
+        rename = "expectedMemo",
+        deserialize_with = "deserialize_double_option"
+    )]
+    #[ts(as = "Option<String>")]
+    pub expected_memo: Option<Option<String>>,
+}
+
+impl From<UpdateFlagRequest> for UpdateAnnotationRequest {
+    fn from(request: UpdateFlagRequest) -> Self {
+        Self {
+            edit: request.edit,
+            expected_memo: request.expected_memo,
+            tag_filter: None,
+        }
+    }
 }
 
 /// Applies a partial annotation patch to the current stored row.
@@ -61,7 +87,7 @@ pub fn update_annotation_checked(
         .transpose()?;
     let (meta, _) = store.project_data(&payload.project_id)?;
     if payload.row_index >= meta.total_records {
-        return Err(AppError::Message("Row index out of range.".into()));
+        return Err(AppError::NotFound("Row index out of range.".into()));
     }
 
     let mut saved = patch_flag_if_current(

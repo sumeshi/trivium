@@ -1,37 +1,23 @@
-use serde::Deserialize;
 use trivium_engine::{
     error::AppError,
     jobs::JobContext,
     models::ProjectSummary,
     ops::{
         import_preview::{preview_import_from_path_with_job, PreviewImportPayload},
-        projects::{create_project, CreateProjectPayload},
+        projects::{create_project, ImportRequest},
     },
     store::ProjectsStore,
 };
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Selection {
-    schema: String,
-    #[serde(default)]
-    exclude: Vec<usize>,
-}
-
-#[derive(Deserialize)]
-pub(super) struct Import {
-    #[serde(rename = "columnSelection")]
-    selection: Option<Selection>,
-    #[serde(flatten)]
-    payload: CreateProjectPayload,
-}
-
-pub(super) fn create(store: &ProjectsStore, request: Import) -> Result<ProjectSummary, AppError> {
+pub(super) fn create(
+    store: &ProjectsStore,
+    request: ImportRequest,
+) -> Result<ProjectSummary, AppError> {
     let mut payload = request.payload;
-    if let Some(selection) = request.selection {
+    if let Some(selection) = request.column_selection {
         let options = payload.import_options.get_or_insert_default();
         if options.has_column_selection() {
-            return Err(AppError::Message(
+            return Err(AppError::InvalidInput(
                 "Use columnSelection or named columns, not both.".into(),
             ));
         }
@@ -56,7 +42,7 @@ pub(super) fn create(store: &ProjectsStore, request: Import) -> Result<ProjectSu
         let mut seen = vec![false; columns.len()];
         for i in selection.exclude {
             if i >= columns.len() || std::mem::replace(&mut seen[i], true) {
-                return Err(AppError::Message(format!(
+                return Err(AppError::InvalidInput(format!(
                     "Invalid or repeated column index {i}."
                 )));
             }

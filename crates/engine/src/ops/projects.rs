@@ -79,7 +79,8 @@ impl Drop for StagingDir {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
 pub struct CreateProjectPayload {
     pub path: String,
     pub description: Option<String>,
@@ -95,6 +96,26 @@ pub struct CreateProjectPayload {
     /// changed since that preview is rejected before import.
     #[serde(default, rename = "previewToken")]
     pub preview_token: Option<String>,
+}
+
+/// Column selection confirmed from `preview_import`.
+#[derive(Debug, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+pub struct Selection {
+    pub schema: String,
+    #[serde(default)]
+    #[ts(as = "Option<Vec<usize>>", optional)]
+    pub exclude: Vec<usize>,
+}
+
+/// CLI import request combining source settings with an optional previewed column selection.
+#[derive(Debug, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
+pub struct ImportRequest {
+    #[serde(flatten)]
+    pub payload: CreateProjectPayload,
+    #[serde(default, rename = "columnSelection")]
+    pub column_selection: Option<Selection>,
 }
 
 /// Lists saved projects ordered by creation time (newest first).
@@ -346,7 +367,7 @@ fn create_project_impl(
     store.checked_projects_root()?;
     let project_dir = store.project_dir(&project_id);
     if project_dir.exists() {
-        return Err(AppError::Message(format!(
+        return Err(AppError::Conflict(format!(
             "Project directory already exists: {:?}",
             project_dir
         )));
@@ -364,7 +385,7 @@ fn create_project_impl(
     Ok(ProjectSummary { meta: metadata })
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ts_rs::TS)]
 pub struct ProjectRequest {
     #[serde(rename = "projectId")]
     pub project_id: Uuid,
@@ -377,7 +398,7 @@ pub fn save_project_description(
     description: Option<&str>,
 ) -> Result<(), AppError> {
     if is_temporary_project(store, &project_id) {
-        return Err(AppError::Message(
+        return Err(AppError::InvalidInput(
             "Temporary descriptions are read-only.".into(),
         ));
     }

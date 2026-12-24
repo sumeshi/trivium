@@ -22,14 +22,14 @@ pub(super) fn validate_qualified_search(
         let actual = current
             .get_or_init(|| ColumnIndex::new(columns))
             .resolve(column)?
-            .ok_or_else(|| AppError::Rejected(format!("Unknown preset search column: {column}")))?;
+            .ok_or_else(|| AppError::InvalidInput(format!("Unknown preset search column: {column}")))?;
         let Some(original) = original else {
             continue;
         };
         let saved = previous
             .get_or_init(|| ColumnIndex::new(original))
             .resolve(column)?
-            .ok_or_else(|| AppError::Rejected(format!("Unknown preset search column: {column}")))?;
+            .ok_or_else(|| AppError::InvalidInput(format!("Unknown preset search column: {column}")))?;
         let positional =
             actual.id.eq_ignore_ascii_case(column) || saved.id.eq_ignore_ascii_case(column);
         if actual.source_key() != saved.source_key()
@@ -38,7 +38,7 @@ pub(super) fn validate_qualified_search(
                 || actual.needs_source_identity()
                 || !same_named_search_source(saved, actual, original, columns))
         {
-            return Err(AppError::Rejected(format!(
+            return Err(AppError::InvalidInput(format!(
                 "Preset search column {column} refers to a different source. Use source column names."
             )));
         }

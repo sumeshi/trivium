@@ -380,13 +380,13 @@ fn validate_preset(preset: &PresetFile) -> Result<(), AppError> {
     .validate_filter()?;
     if let Some(filters) = filters {
         if !unique_columns(filters.search_columns.iter().map(String::as_str).collect()) {
-            return Err(AppError::Rejected("Invalid preset search columns.".into()));
+            return Err(AppError::InvalidInput("Invalid preset search columns.".into()));
         }
         validate_qualified_search(&filters.search, &preset.columns, None)?;
     }
     if let Some(order) = &preset.column_order {
         if !unique_columns(order.iter().map(String::as_str).collect()) {
-            return Err(AppError::Rejected("Invalid preset column order.".into()));
+            return Err(AppError::InvalidInput("Invalid preset column order.".into()));
         }
     }
     if let Some(widths) = &preset.column_widths {
@@ -395,7 +395,7 @@ fn validate_preset(preset: &PresetFile) -> Result<(), AppError> {
                 .values()
                 .any(|width| !width.is_finite() || *width <= 0.0)
         {
-            return Err(AppError::Rejected("Invalid preset column widths.".into()));
+            return Err(AppError::InvalidInput("Invalid preset column widths.".into()));
         }
     }
     Ok(())

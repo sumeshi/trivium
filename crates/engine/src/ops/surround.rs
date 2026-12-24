@@ -19,14 +19,14 @@ use super::{
 
 /// `neighbors` takes `count` parsed rows before and after the anchor in time order.
 /// `window` takes parsed rows within `count` seconds of the anchor, inclusive.
-#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, ts_rs::TS)]
 #[serde(rename_all = "lowercase")]
 pub enum SurroundMode {
     Neighbors,
     Window,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ts_rs::TS)]
 pub struct SurroundingRowsPayload {
     #[serde(rename = "projectId")]
     pub project_id: Uuid,
@@ -34,7 +34,27 @@ pub struct SurroundingRowsPayload {
     pub row_index: usize,
     pub column: String,
     pub mode: SurroundMode,
+    #[ts(type = "number")]
     pub count: u64,
+}
+
+/// Paged surrounding-row request used by the CLI.
+#[derive(Debug, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
+pub struct SurroundRequest {
+    #[serde(flatten)]
+    pub payload: SurroundingRowsPayload,
+    #[serde(flatten)]
+    pub page: AnalysisPage,
+}
+
+impl From<SurroundRequest> for AnalysisRequest<SurroundingRowsPayload> {
+    fn from(request: SurroundRequest) -> Self {
+        Self {
+            selection: request.payload,
+            page: request.page,
+        }
+    }
 }
 
 /// Full rows around one anchor, including hidden columns, ordered by `column`.
@@ -111,10 +131,10 @@ pub(super) fn surrounding_indices(
     job: &JobContext,
 ) -> Result<Vec<usize>, AppError> {
     if row_index >= meta.total_records {
-        return Err(AppError::Message("Row not found.".into()));
+        return Err(AppError::NotFound("Row not found.".into()));
     }
     let invalid_anchor =
-        || AppError::Message("This row has no valid datetime in the chosen column.".into());
+        || AppError::InvalidInput("This row has no valid datetime in the chosen column.".into());
     let format = meta.datetime_format(&field.id)?;
     let window = match mode {
         SurroundMode::Neighbors => None,

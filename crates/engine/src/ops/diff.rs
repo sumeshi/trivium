@@ -24,7 +24,8 @@ use super::query::{apply_order, cancellable_order};
 
 const DIFF_CSV_RESULT_COLUMNS: [&str; 3] = ["status", "count_a", "count_b"];
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
 pub struct DiffProjectsPayload {
     #[serde(rename = "projectIdA")]
     pub project_id_a: Uuid,
@@ -35,22 +36,25 @@ pub struct DiffProjectsPayload {
     #[serde(default)]
     pub destination: Option<String>,
     #[serde(default, rename = "allowOverwrite")]
+    #[ts(as = "Option<bool>", optional)]
     pub allow_overwrite: bool,
 }
 
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Serialize, PartialEq, ts_rs::TS)]
 pub struct DiffEntry {
     /// First encountered values for the key columns.
     pub key: HashMap<String, serde_json::Value>,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
+    #[ts(as = "Option<HashMap<String, String>>", optional)]
     pub key_kinds: HashMap<String, &'static str>,
     pub count_a: usize,
     pub count_b: usize,
     /// "only_a" | "only_b" | "changed" | "same"
+    #[ts(type = "\"only_a\" | \"only_b\" | \"changed\" | \"same\"")]
     pub status: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ts_rs::TS)]
 pub struct DiffResult {
     pub entries: Vec<DiffEntry>,
     pub status_counts: HashMap<String, usize>,
@@ -78,11 +82,13 @@ pub fn diff_projects_with_job(
         .filter(|name| !name.is_empty() && seen.insert(name.to_lowercase()))
         .collect();
     if requested.is_empty() {
-        return Err(AppError::Message("Key columns must not be empty.".into()));
+        return Err(AppError::InvalidInput(
+            "Key columns must not be empty.".into(),
+        ));
     }
     let max_csv_keys = MAX_CSV_COLUMNS - DIFF_CSV_RESULT_COLUMNS.len();
     if payload.destination.is_some() && requested.len() > max_csv_keys {
-        return Err(AppError::Message(format!(
+        return Err(AppError::InvalidInput(format!(
             "Diff CSV supports at most {max_csv_keys} key columns plus its three result columns. Choose fewer keys or omit the CSV destination."
         )));
     }
@@ -346,7 +352,7 @@ struct KeyAccum {
 }
 
 fn budget_error() -> AppError {
-    AppError::Message(format!("Diff exceeds the {} MiB aggregation budget. Choose fewer key columns or compare smaller projects.", AGGREGATION_LIMITS.bytes >> 20))
+    AppError::InvalidInput(format!("Diff exceeds the {} MiB aggregation budget. Choose fewer key columns or compare smaller projects.", AGGREGATION_LIMITS.bytes >> 20))
 }
 
 impl KeyAccum {
@@ -370,7 +376,7 @@ impl KeyAccum {
             return Ok(());
         }
         if self.keys.len() >= AGGREGATION_LIMITS.distinct {
-            return Err(AppError::Message(format!(
+            return Err(AppError::InvalidInput(format!(
                 "Diff exceeds {} distinct keys. Choose fewer key columns or compare smaller projects.", AGGREGATION_LIMITS.distinct
             )));
         }

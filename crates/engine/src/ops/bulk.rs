@@ -19,11 +19,13 @@ use super::query::{
     SelectionMode,
 };
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
 pub struct BulkAnnotatePayload {
     #[serde(rename = "projectId")]
     pub project_id: Uuid,
     /// "selection" | "filtered" | "filteredExcept" | "all"
+    #[ts(type = "\"selection\" | \"filtered\" | \"filteredExcept\" | \"all\"")]
     pub target: String,
     /// Included source IDs for "selection" or exclusions for "filteredExcept".
     #[serde(default, rename = "rowIndices")]
@@ -32,9 +34,88 @@ pub struct BulkAnnotatePayload {
     pub spec: QuerySpec,
     #[serde(flatten)]
     pub patch: AnnotationPatch,
-    /// Required by bulk_update.
+    /// Required by bulk_update. The CLI rejects a missing or empty value as
+    /// invalid_params before calling the engine.
     #[serde(default, rename = "previewToken")]
     pub preview_token: Option<String>,
+}
+
+/// Bulk apply request requires the token returned by `bulk_preview`.
+#[derive(Debug, Clone, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
+pub struct BulkApplyPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: Uuid,
+    /// "selection" | "filtered" | "filteredExcept" | "all"
+    #[ts(type = "\"selection\" | \"filtered\" | \"filteredExcept\" | \"all\"")]
+    pub target: String,
+    /// Included source IDs for "selection" or exclusions for "filteredExcept".
+    #[serde(default, rename = "rowIndices")]
+    pub row_indices: Option<Vec<usize>>,
+    #[serde(flatten)]
+    pub spec: QuerySpec,
+    #[serde(flatten)]
+    pub patch: AnnotationPatch,
+    #[serde(rename = "previewToken", deserialize_with = "read_preview_token")]
+    pub preview_token: String,
+}
+
+fn read_preview_token<'de, D: serde::Deserializer<'de>>(input: D) -> Result<String, D::Error> {
+    String::deserialize(input)
+        .ok()
+        .filter(|token| !token.trim().is_empty())
+        .ok_or_else(|| serde::de::Error::custom("previewToken must be a nonempty string"))
+}
+
+impl From<BulkApplyPayload> for BulkAnnotatePayload {
+    fn from(payload: BulkApplyPayload) -> Self {
+        Self {
+            project_id: payload.project_id,
+            target: payload.target,
+            row_indices: payload.row_indices,
+            spec: payload.spec,
+            patch: payload.patch,
+            preview_token: Some(payload.preview_token),
+        }
+    }
+}
+
+/// CLI bulk preview request with the optional stale-result token.
+#[derive(Debug, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
+pub struct BulkPreviewRequest {
+    #[serde(flatten)]
+    pub payload: BulkAnnotatePayload,
+    #[serde(rename = "expectedResultToken")]
+    pub expected_result_token: Option<String>,
+}
+
+impl From<BulkPreviewRequest> for ResultRequest<BulkAnnotatePayload> {
+    fn from(request: BulkPreviewRequest) -> Self {
+        Self {
+            action: request.payload,
+            expected_result_token: request.expected_result_token,
+        }
+    }
+}
+
+/// CLI bulk apply request with required preview token and optional stale-result token.
+#[derive(Debug, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
+pub struct BulkApplyRequest {
+    #[serde(flatten)]
+    pub payload: BulkApplyPayload,
+    #[serde(rename = "expectedResultToken")]
+    pub expected_result_token: Option<String>,
+}
+
+impl From<BulkApplyRequest> for ResultRequest<BulkAnnotatePayload> {
+    fn from(request: BulkApplyRequest) -> Self {
+        Self {
+            action: request.payload.into(),
+            expected_result_token: request.expected_result_token,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, ts_rs::TS)]
@@ -45,7 +126,7 @@ pub struct BulkCount {
     pub preview_token: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ts_rs::TS)]
 pub struct BulkUndoPayload {
     #[serde(rename = "projectId")]
     pub project_id: Uuid,
@@ -146,7 +227,7 @@ fn resolve_bulk_target(
             }
             (BulkRows::Ids(resolved.ids), resolved.annotation_version)
         }
-        _ => return Err(AppError::Message("Unknown bulk target.".into())),
+        _ => return Err(AppError::InvalidInput("Unknown bulk target.".into())),
     };
     hash.update(version.to_bytes());
     let token = match &rows {
@@ -200,8 +281,8 @@ pub fn bulk_update_with_job(
     let target = resolve_bulk_target(store, &mut request, job)?;
     let payload = request.action;
     if payload.preview_token.as_deref() != Some(target.token.as_str()) {
-        return Err(AppError::Message(
-            crate::error::messages::PREVIEW_TARGET_CHANGED.into(),
+        return Err(AppError::StalePreview(
+            crate::error::messages::PREVIEW_TARGET_CHANGED,
         ));
     }
     job.check_cancelled()?;

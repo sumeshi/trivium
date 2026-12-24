@@ -16,10 +16,36 @@ use crate::store::ProjectsStore;
 /// `status` distinguishes a missing setting (`missing`) from a saved value the
 /// frontend must not overwrite (`unreadable` or `newer`). The caller can show
 /// defaults without immediately replacing the saved value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(rename_all = "lowercase")]
+pub enum ViewStateStatus {
+    Ok,
+    Missing,
+    Unreadable,
+    Newer,
+}
+
+impl ViewStateStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Missing => "missing",
+            Self::Unreadable => "unreadable",
+            Self::Newer => "newer",
+        }
+    }
+}
+
+impl std::fmt::Display for ViewStateStatus {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
 #[derive(Debug, Serialize, ts_rs::TS)]
 pub struct ViewStateLoad {
     pub state: Option<ViewState>,
-    pub status: String,
+    pub status: ViewStateStatus,
     pub revision: String,
 }
 
@@ -37,7 +63,7 @@ pub struct SaveViewStatePayload {
     pub project_id: Uuid,
     pub state: ViewState,
     #[serde(rename = "expectedRevision")]
-    #[ts(optional)]
+    #[ts(optional = nullable)]
     pub expected_revision: Option<String>,
 }
 
@@ -91,26 +117,28 @@ pub fn load_view_state(
     let meta = store
         .try_find(&request.project_id)
         .map_err(AppError::from)?
-        .ok_or_else(|| AppError::Rejected("Project not found.".into()))?;
+        .ok_or_else(|| AppError::NotFound("Project not found.".into()))?;
     let path = store.project_dir(&request.project_id);
     let Some(data) =
         crate::storage::load_setting_bytes(&path, VIEW_STATE_KEY).map_err(AppError::from)?
     else {
         return Ok(ViewStateLoad {
             state: None,
-            status: "missing".to_string(),
+            status: ViewStateStatus::Missing,
             revision: revision(None),
         });
     };
 
     let (state, status) = match decode_view(&data, &meta.columns) {
-        Ok(state) => (Some(state), "ok"),
-        Err(ViewError::Unsupported(version)) if version > VIEW_STATE_VERSION => (None, "newer"),
-        Err(_) => (None, "unreadable"),
+        Ok(state) => (Some(state), ViewStateStatus::Ok),
+        Err(ViewError::Unsupported(version)) if version > VIEW_STATE_VERSION => {
+            (None, ViewStateStatus::Newer)
+        }
+        Err(_) => (None, ViewStateStatus::Unreadable),
     };
     Ok(ViewStateLoad {
         state,
-        status: status.into(),
+        status,
         revision: revision(Some(&data)),
     })
 }
@@ -157,12 +185,12 @@ fn normalize_map<T>(
         for (mut id, value) in std::mem::take(values) {
             id.make_ascii_lowercase();
             if values.insert(id, value).is_some() {
-                return Err(AppError::Rejected("Duplicate view column.".into()));
+                return Err(AppError::InvalidInput("Duplicate view column.".into()));
             }
         }
     }
     if let Some(id) = values.keys().find(|id| !known.contains(id.as_str())) {
-        return Err(AppError::Rejected(format!("Unknown view column: {id:?}.")));
+        return Err(AppError::NotFound(format!("Unknown view column: {id:?}.")));
     }
     Ok(())
 }
@@ -314,10 +342,12 @@ fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), Ap
     state.search = crate::search::trim_search_text(&state.search).to_owned();
     crate::search::validate_search_query(&state.search).map_err(AppError::Message)?;
     if state.version != VIEW_STATE_VERSION {
-        return Err(AppError::Rejected("Unsupported view state version.".into()));
+        return Err(AppError::InvalidInput(
+            "Unsupported view state version.".into(),
+        ));
     }
     if state.logical_row as u64 > MAX_SAFE_INTEGER {
-        return Err(AppError::Rejected(
+        return Err(AppError::InvalidInput(
             "View row is outside the supported range.".into(),
         ));
     }
@@ -327,7 +357,7 @@ fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), Ap
         .chain(state.note_column_width.iter())
         .any(|width| !width.is_finite() || *width <= 0.0)
     {
-        return Err(AppError::Rejected(
+        return Err(AppError::InvalidInput(
             "View column widths must be positive.".into(),
         ));
     }
@@ -336,7 +366,7 @@ fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), Ap
         .as_ref()
         .is_some_and(|formats| formats.values().any(|value| !valid_display_format(value)))
     {
-        return Err(AppError::Rejected(
+        return Err(AppError::InvalidInput(
             "Invalid column format. Use iso or a UTC offset from -12:00 to +14:00.".into(),
         ));
     }
@@ -351,7 +381,7 @@ fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), Ap
     {
         key.make_ascii_lowercase();
         if !known.contains(key.as_str()) {
-            return Err(AppError::Rejected(format!("Unknown view column: {key:?}.")));
+            return Err(AppError::NotFound(format!("Unknown view column: {key:?}.")));
         }
     }
     normalize_map(&mut state.column_widths, &known)?;
@@ -363,7 +393,7 @@ fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), Ap
         .as_mut()
         .is_some_and(|panel| !normalize_group_panel(panel, &known))
     {
-        return Err(AppError::Rejected(
+        return Err(AppError::InvalidInput(
             "Invalid grouping settings or unknown grouping column.".into(),
         ));
     }
@@ -372,7 +402,7 @@ fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), Ap
             || root["id"] != "root"
             || !valid_editor_node(root, &mut HashSet::new(), &known)
     }) {
-        return Err(AppError::Rejected(
+        return Err(AppError::InvalidInput(
             "View condition must be a GUI editor group or null.".into(),
         ));
     }
@@ -395,7 +425,7 @@ pub fn save_view_state(
     let meta = store
         .try_find(&payload.project_id)
         .map_err(AppError::from)?
-        .ok_or_else(|| AppError::Rejected("Project not found.".into()))?;
+        .ok_or_else(|| AppError::NotFound("Project not found.".into()))?;
     validate_view(&mut payload.state, &meta.columns)?;
     // Revisions compare stored bytes. The editor tree is the only untyped map.
     if let Some(condition) = &mut payload.state.condition {
@@ -420,14 +450,16 @@ pub fn save_view_state(
                 match decode_view(existing, &meta.columns) {
                     Ok(_) => {}
                     Err(ViewError::Unsupported(version)) => {
-                        return Err(anyhow::Error::new(AppError::Rejected(format!(
+                        return Err(AppError::Conflict(format!(
                             "Existing view state uses an unsupported version ({version}); not overwriting."
-                        ))));
+                        ))
+                        .into());
                     }
                     Err(ViewError::Unreadable) => {
-                        return Err(anyhow::Error::new(AppError::Rejected(
+                        return Err(AppError::Conflict(
                             "Existing view state is unreadable; not overwriting.".into(),
-                        )));
+                        )
+                        .into());
                     }
                 }
             }

@@ -110,7 +110,7 @@ pub fn insert_project_meta(project_dir: &Path, meta: &ProjectMeta) -> Result<()>
 
 fn metadata_for_edit(db: &Connection, project_id: uuid::Uuid) -> Result<ProjectMeta> {
     let Some(meta) = read_metadata(db)? else {
-        return Err(anyhow::Error::new(AppError::Rejected(
+        return Err(anyhow::Error::new(AppError::Conflict(
             "Project not found.".into(),
         )));
     };
@@ -130,7 +130,7 @@ fn needs_update(
         return Ok(false);
     }
     if current != expected {
-        return Err(anyhow::Error::new(AppError::Rejected(format!(
+        return Err(anyhow::Error::new(AppError::Conflict(format!(
             "The {field} changed. Reload the saved project before editing it again."
         ))));
     }

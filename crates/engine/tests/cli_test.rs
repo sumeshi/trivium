@@ -153,7 +153,7 @@ fn diff_csv_reserves_columns_for_its_result_metadata() {
 
     params["keyColumns"] = json!(&keys[..max_keys + 1]);
     let rejected = cli.raw(format!("{}\n", json!({"method":"diff","params":params})).as_bytes());
-    assert_eq!(rejected["error"]["code"], "operation_failed");
+    assert_eq!(rejected["error"]["code"], "invalid_input");
     assert!(rejected["error"]["message"]
         .as_str()
         .unwrap()
@@ -195,7 +195,7 @@ fn oversized_diff_csv_record_preserves_existing_destination() {
         "allowOverwrite": true,
     }});
     let rejected = cli.raw(format!("{request}\n").as_bytes());
-    assert_eq!(rejected["error"]["code"], "operation_failed");
+    assert_eq!(rejected["error"]["code"], "invalid_input");
     assert!(rejected["error"]["message"]
         .as_str()
         .unwrap()
@@ -442,7 +442,7 @@ fn internal_tag_scopes_are_rejected_at_the_json_boundary_without_stale_cached_me
                 let rejected = cli.raw(&request);
                 assert_eq!(rejected["id"], "reserved-scope");
                 assert_eq!(rejected["ok"], false, "{rejected}");
-                assert_eq!(rejected["error"]["code"], "operation_failed");
+                assert_eq!(rejected["error"]["code"], "invalid_input");
                 assert!(rejected["error"]["message"]
                     .as_str()
                     .unwrap()
@@ -589,7 +589,7 @@ fn cli_rejects_malformed_nested_options_and_preserves_saved_views() {
             "version":1,"flagFilter":""
         }}),
     );
-    assert_eq!(invalid["error"]["code"], "operation_failed", "{invalid}");
+    assert_eq!(invalid["error"]["code"], "invalid_input", "{invalid}");
     assert_eq!(cli.call("load_view", json!({"projectId":id})), saved);
     for condition in [
         json!(["and", []]),
@@ -730,78 +730,92 @@ fn invalid_annotation_and_query_options_fail_without_changing_the_saved_investig
         json!({"projectId":id,"row_index":0,"flag":"critical","memo":"saved"}),
     );
 
-    for (method, params, message) in [
+    for (method, params, message, code) in [
         (
             "query",
             json!({"projectId":id,"sortDirection":"dsec"}),
             "Invalid sort direction",
+            "invalid_input",
         ),
         (
             "export",
             json!({"projectId":id,"destination":destination,"allowOverwrite":true,"scope":"all",
                 "sortKey":"c000001","sortDirection":"dsec"}),
             "Invalid sort direction",
+            "invalid_input",
         ),
         (
             "query",
             json!({"projectId":id,"sortKey":"c000777"}),
             "Unknown sort column: \"c000777\"",
+            "not_found",
         ),
         (
             "locate",
             json!({"projectId":id,"rowIndex":0,"sortKey":"c000777"}),
             "Unknown sort column: \"c000777\"",
+            "not_found",
         ),
         (
             "export",
             json!({"projectId":id,"destination":destination,"allowOverwrite":true,"scope":"all",
                 "sortKey":"c000777"}),
             "Unknown sort column: \"c000777\"",
+            "not_found",
         ),
         (
             "bulk_preview",
             json!({"projectId":id,"target":"filtered","flag":"safe","sortKey":"c000777"}),
             "Unknown sort column: \"c000777\"",
+            "not_found",
         ),
         (
             "bulk_preview",
             json!({"projectId":id,"target":"all","flag":"safe","expectedResultToken":"stale"}),
             "expectedResultToken",
+            "invalid_input",
         ),
         (
             "update_flag",
             json!({"projectId":id,"row_index":0,"flag":"critcal","memo":"wrong"}),
             "Invalid flag value",
+            "invalid_input",
         ),
         (
             "bulk_preview",
             json!({"projectId":id,"target":"all","flag":"critcal"}),
             "Invalid flag value",
+            "invalid_input",
         ),
         (
             "bulk_apply",
             json!({"projectId":id,"target":"all","flag":"critcal","previewToken":"unused"}),
             "Invalid flag value",
+            "invalid_input",
         ),
         (
             "query",
             json!({"projectId":id,"flagFilter":"critcal"}),
             "Invalid flag filter value",
+            "invalid_input",
         ),
         (
             "locate",
             json!({"projectId":id,"rowIndex":0,"flagFilter":"critical|future"}),
             "Invalid flag filter value",
+            "invalid_input",
         ),
         (
             "bulk_preview",
             json!({"projectId":id,"target":"filtered","flagFilter":"critcal","flag":"safe"}),
             "Invalid flag filter value",
+            "invalid_input",
         ),
         (
             "bulk_apply",
             json!({"projectId":id,"target":"filtered","flagFilter":"critcal","flag":"safe","previewToken":"unused"}),
             "Invalid flag filter value",
+            "invalid_input",
         ),
     ] {
         let mut request =
@@ -809,7 +823,7 @@ fn invalid_annotation_and_query_options_fail_without_changing_the_saved_investig
         request.push(b'\n');
         let response = cli.raw(&request);
         assert_eq!(response["ok"], false, "{response}");
-        assert_eq!(response["error"]["code"], "operation_failed");
+        assert_eq!(response["error"]["code"], code, "{response}");
         assert!(
             response["error"]["message"]
                 .as_str()
@@ -863,7 +877,7 @@ fn excessive_histogram_buckets_fail_without_interrupting_following_cli_requests(
         let rejected = cli.raw(&request);
         assert_eq!(rejected["id"], "too-many-buckets");
         assert_eq!(rejected["ok"], false);
-        assert_eq!(rejected["error"]["code"], "operation_failed");
+        assert_eq!(rejected["error"]["code"], "invalid_input");
         assert!(rejected["error"]["message"]
             .as_str()
             .unwrap()
@@ -887,6 +901,102 @@ fn excessive_histogram_buckets_fail_without_interrupting_following_cli_requests(
         cli.call("query", json!({"projectId": id}))["total_filtered_rows"],
         2
     );
+    cli.finish();
+    root.close().unwrap();
+}
+
+#[test]
+fn analysis_limits_accept_documented_boundaries() {
+    use trivium_engine::analysis::histogram::{DEFAULT_BUCKETS, MAX_HISTOGRAM_BUCKETS};
+    use trivium_engine::ops::stats::{DEFAULT_RARE_MAX, MIN_RARE_MAX};
+
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("numbers.csv");
+    fs::write(&source, "number\n1\n1\n2\n").unwrap();
+    let mut cli = Session::start(&root.path().join("workspace"));
+    let imported = cli.call("import", json!({"path": source}));
+    let id = &imported["meta"]["id"];
+    let loaded = cli.call("load", json!({"projectId": id}));
+    let column = column(&loaded, "number");
+
+    let stats = cli.call(
+        "stats",
+        json!({"projectId": id, "column": column, "rareMax": MIN_RARE_MAX}),
+    );
+    assert_eq!(stats["rare"], json!([]));
+    assert_eq!(stats["top"].as_array().unwrap().len(), 2);
+    let default_stats = cli.call("stats", json!({"projectId": id, "column": column}));
+    assert_eq!(default_stats["rare"].as_array().unwrap().len(), 1);
+    assert_eq!(default_stats["rare"][0]["value"], "2");
+    assert_eq!(DEFAULT_RARE_MAX, 1);
+    let negative = cli.request(
+        "stats",
+        json!({"projectId": id, "column": column, "rareMax": -1}),
+    );
+    assert_eq!(negative["error"]["code"], "invalid_params");
+
+    let max_histogram = cli.call(
+        "histogram",
+        json!({"projectId": id, "column": column, "buckets": MAX_HISTOGRAM_BUCKETS}),
+    );
+    assert_eq!(
+        max_histogram["buckets"].as_array().unwrap().len(),
+        MAX_HISTOGRAM_BUCKETS
+    );
+    let default_histogram = cli.call(
+        "histogram",
+        json!({"projectId": id, "column": column, "buckets": 0}),
+    );
+    assert_eq!(
+        default_histogram["buckets"].as_array().unwrap().len(),
+        DEFAULT_BUCKETS
+    );
+    cli.finish();
+    root.close().unwrap();
+}
+
+#[test]
+fn group_tree_returns_result_token_and_rejects_stale_expected_token() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("events.csv");
+    fs::write(&source, "name\nAlice\nBob\n").unwrap();
+    let mut cli = Session::start(&root.path().join("workspace"));
+    let imported = cli.call("import", json!({"path": source}));
+    let id = &imported["meta"]["id"];
+    let loaded = cli.call("load", json!({"projectId": id}));
+    let column = column(&loaded, "name");
+    let condition = json!({"column": column, "op": "ne", "values": [""], "negated": false});
+
+    let tree = cli.call(
+        "group_tree",
+        json!({"projectId": id, "groupColumns": [column], "condition": condition}),
+    );
+    let token = tree["result_token"].as_str().unwrap();
+    assert!(tree.get("resultToken").is_none());
+    let matched = cli.call(
+        "group_tree",
+        json!({
+            "projectId": id,
+            "groupColumns": [column],
+            "condition": condition,
+            "expectedResultToken": token,
+        }),
+    );
+    assert_eq!(matched["result_token"], token);
+    let stale = cli.request(
+        "group_tree",
+        json!({
+            "projectId": id,
+            "groupColumns": [column],
+            "condition": condition,
+            "expectedResultToken": "stale",
+        }),
+    );
+    assert_eq!(stale["error"]["code"], "stale_result", "{stale}");
+    assert!(stale["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("results changed"));
     cli.finish();
     root.close().unwrap();
 }
@@ -1140,6 +1250,7 @@ fn restored_copies_with_the_same_revision_cannot_reuse_membership_counts_or_bulk
     let mut reopened = Session::start(root.path());
     let rejected = reopened.request("bulk_apply", bulk);
     assert_eq!(rejected["ok"], false, "{rejected}");
+    assert_eq!(rejected["error"]["code"], "stale_preview", "{rejected}");
     assert!(rejected.to_string().contains("preview again"));
     assert_eq!(
         reopened.call("query", critical)["rows"][0]["memo"],
@@ -1172,6 +1283,7 @@ fn bulk_preview_binds_each_edit_including_an_explicit_note_clear() {
         let mut changed = bulk.clone();
         changed[field] = value;
         let reply = cli.request("bulk_apply", changed);
+        assert_eq!(reply["error"]["code"], "stale_preview", "{field}: {reply}");
         assert!(
             reply.to_string().contains("preview again"),
             "{field}: {reply}"
@@ -1195,9 +1307,13 @@ fn bulk_selection_requires_rows_to_match_query_filters_without_expected_result_t
     let mut bulk = json!({
         "projectId":id, "target":"selection", "search":"alpha", "rowIndices":[1], "flag":"safe"
     });
-    for method in ["bulk_preview", "bulk_apply"] {
-        let rejected = cli.request(method, bulk.clone());
-        assert_eq!(rejected["error"]["code"], "operation_failed", "{rejected}");
+    for (method, token) in [("bulk_preview", None), ("bulk_apply", Some("unused"))] {
+        let mut params = bulk.clone();
+        if let Some(token) = token {
+            params["previewToken"] = json!(token);
+        }
+        let rejected = cli.request(method, params);
+        assert_eq!(rejected["error"]["code"], "stale_result", "{rejected}");
         assert!(
             rejected["error"]["message"]
                 .as_str()
@@ -1216,6 +1332,87 @@ fn bulk_selection_requires_rows_to_match_query_filters_without_expected_result_t
     let applied = cli.call("query", json!({"projectId":id,"flagFilter":"safe"}));
     assert_eq!(applied["total_filtered_rows"], 1);
     assert_eq!(applied["rows"][0]["row_index"], 0);
+    cli.finish();
+}
+
+#[test]
+fn bulk_apply_requires_a_nonempty_preview_token_at_the_cli_boundary() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("events.csv");
+    fs::write(&source, "event\nalpha\nbeta\n").unwrap();
+    let mut cli = Session::start(&root.path().join("workspace"));
+    let id = cli.call("import", json!({"path": source}))["meta"]["id"].clone();
+    for (field, value) in [
+        ("missing", None),
+        ("null", Some(Value::Null)),
+        ("empty", Some(json!(""))),
+        ("whitespace", Some(json!("   "))),
+    ] {
+        let mut params = json!({"projectId": id, "target": "all", "flag": "safe"});
+        if let Some(value) = value {
+            params["previewToken"] = value;
+        }
+        let rejected = cli.request("bulk_apply", params);
+        assert_eq!(rejected["ok"], false, "{field}: {rejected}");
+        assert_eq!(
+            rejected["error"]["code"], "invalid_params",
+            "{field}: {rejected}"
+        );
+        let message = rejected["error"]["message"].as_str().unwrap();
+        assert!(message.contains("previewToken"), "{field}: {message}");
+        assert!(!message.contains("preview again"), "{field}: {message}");
+    }
+    assert_eq!(
+        cli.call("query", json!({"projectId": id}))["annotated_total"],
+        0
+    );
+    cli.finish();
+}
+
+#[test]
+fn not_found_errors_identify_missing_projects_rows_and_columns() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("events.csv");
+    fs::write(&source, "event\nalpha\n").unwrap();
+    let mut cli = Session::start(&root.path().join("workspace"));
+    let id = cli.call("import", json!({"path": source}))["meta"]["id"].clone();
+    let missing_project = Uuid::new_v4().to_string();
+    for (method, params, message) in [
+        (
+            "load",
+            json!({"projectId": missing_project}),
+            "Project not found",
+        ),
+        (
+            "query",
+            json!({"projectId": id, "sortKey": "c000999"}),
+            "Unknown sort column",
+        ),
+        (
+            "cell",
+            json!({"projectId": id, "rowIndex": 99, "columnId": "c000001"}),
+            "Row not found",
+        ),
+        (
+            "cell",
+            json!({"projectId": id, "rowIndex": 0, "columnId": "c000999"}),
+            "not found",
+        ),
+    ] {
+        let response = cli.request(method, params);
+        assert_eq!(response["ok"], false, "{method}: {response}");
+        assert_eq!(
+            response["error"]["code"], "not_found",
+            "{method}: {response}"
+        );
+        assert!(
+            response["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(message),
+            "{method}: {response}"
+        );
+    }
     cli.finish();
 }
 
@@ -1294,6 +1491,7 @@ fn displayed_results_guard_bulk_and_export_across_processes() {
         ] {
             let response = reader.request(method, params.clone());
             assert_eq!(response["ok"], false, "{response}");
+            assert_eq!(response["error"]["code"], "stale_result", "{response}");
             assert!(
                 response.to_string().contains("results changed"),
                 "{response}"
@@ -1341,6 +1539,7 @@ fn checked_note_edits_compare_only_the_saved_note_before_changing_any_field() {
                    "memo":null,"flag":"critical","add_tags":["stale"],"bookmarked":true}),
         );
         assert_eq!(stale["ok"], false);
+        assert_eq!(stale["error"]["code"], "memo_conflict", "{stale}");
         assert_eq!(
             stale["error"]["message"],
             "The saved note changed. Review it before saving again."
@@ -1380,13 +1579,17 @@ fn conditional_view_updates_preserve_external_edits_and_validate_display_values(
     assert_eq!(saved["revision"], first);
     assert_eq!(saved["state"]["search"], "alpha");
     update["state"]["search"] = json!("beta");
-    assert_eq!(cli.request("save_view", update.clone())["ok"], false);
+    let conflict = cli.request("save_view", update.clone());
+    assert_eq!(conflict["ok"], false);
+    assert_eq!(conflict["error"]["code"], "conflict", "{conflict}");
     update["expectedRevision"] = first.clone();
     let mut other = Session::start(&root.path().join("cases"));
     let next = other.call("save_view", update.clone());
     assert_ne!(next, first);
     update["state"]["search"] = json!("stale");
-    assert_eq!(cli.request("save_view", update.clone())["ok"], false);
+    let conflict = cli.request("save_view", update.clone());
+    assert_eq!(conflict["ok"], false);
+    assert_eq!(conflict["error"]["code"], "conflict", "{conflict}");
 
     update["expectedRevision"] = next.clone();
     for invalid in [
@@ -1678,7 +1881,7 @@ fn export_import_report_writes_complete_diagnostics_and_rejects_overwrite() {
         json!({"projectId": id, "destination": destination_text, "allowOverwrite": false}),
     );
     assert_eq!(refused["ok"], false);
-    assert_eq!(refused["error"]["code"], "operation_failed");
+    assert_eq!(refused["error"]["code"], "overwrite_required");
     assert!(refused["error"]["message"]
         .as_str()
         .unwrap()
@@ -1694,7 +1897,7 @@ fn export_import_report_writes_complete_diagnostics_and_rejects_overwrite() {
         }),
     );
     assert_eq!(missing["ok"], false);
-    assert_eq!(missing["error"]["code"], "operation_failed");
+    assert_eq!(missing["error"]["code"], "not_found");
     assert!(missing["error"]["message"]
         .as_str()
         .unwrap()

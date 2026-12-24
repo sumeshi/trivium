@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import type { AnalysisQuery, Backend } from "../../backend";
+  import { MAX_HISTOGRAM_BUCKETS, MIN_HISTOGRAM_BUCKETS, MIN_RARE_MAX } from "../../generated/engine";
   import type { ColumnStats, Histogram } from "../../types";
   import { DEFAULT_COLUMN_STATS_INPUTS } from "../../analysis/analysisInputs";
   import type { ColumnStatsInputs } from "../../analysis/analysisInputs";
@@ -65,10 +66,10 @@
   ) => {
     reads.cancel("stats");
     loadedStats = null;
-    if (activeRareMax === null || !Number.isSafeInteger(activeRareMax) || activeRareMax < 1) {
+    if (activeRareMax === null || !Number.isSafeInteger(activeRareMax) || activeRareMax < MIN_RARE_MAX) {
       statsRequests.invalidate();
       statsLoading = false;
-      error = "Rare frequency must be a positive whole number.";
+      error = "Rare frequency must be a non-negative whole number.";
       return;
     }
     await statsRequests.run(
@@ -93,10 +94,10 @@
   ) => {
     reads.cancel("histogram");
     loadedHistogram = null;
-    if (activeBuckets === null || !Number.isInteger(activeBuckets) || activeBuckets < 1 || activeBuckets > 200) {
+    if (activeBuckets === null || !Number.isInteger(activeBuckets) || activeBuckets < MIN_HISTOGRAM_BUCKETS || activeBuckets > MAX_HISTOGRAM_BUCKETS) {
       histogramRequests.invalidate();
       histogramLoading = false;
-      histogramError = "Choose between 1 and 200 histogram buckets.";
+      histogramError = `Choose between ${MIN_HISTOGRAM_BUCKETS} and ${MAX_HISTOGRAM_BUCKETS} histogram buckets.`;
       return;
     }
     await histogramRequests.run(
@@ -173,7 +174,7 @@
       <summary>Rare values <span>Showing up to 20 values</span></summary>
       <label class="rare-control">
         Maximum frequency
-        <input type="number" min="1" step="1" bind:value={rareMax} aria-label="Rare maximum frequency" />
+        <input type="number" min={MIN_RARE_MAX} step="1" bind:value={rareMax} aria-label="Rare maximum frequency" />
       </label>
       {#if stats}<ValueCountList column={stats.column} items={stats.rare} on:submit />{/if}
   </details>
@@ -181,7 +182,7 @@
     <section class="stat-section histogram-section" aria-label="Column histogram">
       <div class="histogram-heading">
         <h3>Histogram</h3>
-        <label>Buckets <input type="number" min="1" max="200" step="1" bind:value={bucketCount} aria-label="Histogram buckets" /></label>
+        <label>Buckets <input type="number" min={MIN_HISTOGRAM_BUCKETS} max={MAX_HISTOGRAM_BUCKETS} step="1" bind:value={bucketCount} aria-label="Histogram buckets" /></label>
       </div>
       {#if resultReady && histogramError}
         <p class="panel-error" role="alert">{histogramError}</p>

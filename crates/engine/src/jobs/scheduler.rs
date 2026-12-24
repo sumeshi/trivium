@@ -179,7 +179,7 @@ pub fn queue_job_with_request(
         .as_ref()
         .is_some_and(|id| id.is_empty() || id.len() > REQUEST_ID_MAX_BYTES)
     {
-        return Err(AppError::Message(
+        return Err(AppError::InvalidInput(
             "Request id must contain 1 to 128 bytes.".into(),
         ));
     }
@@ -192,7 +192,7 @@ pub fn queue_job_with_request(
             return Err(cancelled_error());
         }
         if state.jobs.values().filter(|entry| !entry.running).count() >= MAX_QUEUED_JOBS {
-            return Err(AppError::Message(
+            return Err(AppError::JobLimit(
                 crate::error::messages::OPERATION_QUEUE_FULL.into(),
             ));
         }

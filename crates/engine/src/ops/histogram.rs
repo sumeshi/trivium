@@ -64,7 +64,7 @@ pub fn histogram_with_job(
     } else {
         payload.buckets as usize
     };
-    validate_bucket_count(bucket_count).map_err(AppError::Message)?;
+    validate_bucket_count(bucket_count).map_err(AppError::InvalidInput)?;
     let mut source = AnalysisSource::open(
         store,
         payload.project_id,
@@ -94,5 +94,11 @@ pub fn histogram_with_job(
         column.tags.as_deref(),
         job,
     )
-    .map_err(AppError::Message)
+    .map_err(|message| {
+        if job.is_cancelled() {
+            AppError::Cancelled
+        } else {
+            AppError::InvalidInput(message)
+        }
+    })
 }

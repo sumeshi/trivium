@@ -17,8 +17,8 @@ use integer::IntegerBins;
 use values::int_point;
 
 pub const DEFAULT_BUCKETS: usize = 50;
-/// Keep caller-controlled histogram output bounded, including empty buckets.
-/// The GUI uses at most 200; automation may request finer intervals.
+/// Caller-controlled histogram output stays bounded, including empty buckets.
+pub const MIN_HISTOGRAM_BUCKETS: usize = 1;
 pub const MAX_HISTOGRAM_BUCKETS: usize = 4096;
 
 #[derive(Clone, Copy)]

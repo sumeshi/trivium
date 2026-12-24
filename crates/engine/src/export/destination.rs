@@ -79,7 +79,7 @@ pub(crate) fn validate_destination(
         return Ok(PublishMode::CreateNew);
     }
     if !allow_overwrite {
-        return Err(AppError::Rejected(format!(
+        return Err(AppError::OverwriteRequired(format!(
             "Overwrite confirmation required: {}",
             destination.display()
         )));
@@ -109,7 +109,7 @@ fn existing_output(destination: &Path, store: &ProjectsStore) -> Result<bool, Ap
         Ok(identity) => identity,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
-            return Err(AppError::Rejected(
+            return Err(AppError::InvalidInput(
                 "Choose a regular file as the output destination.".into(),
             ));
         }
@@ -321,13 +321,13 @@ fn matches_managed_path(destination: &Path, managed: &Path, directory: bool) -> 
 }
 
 fn source_evidence_error() -> AppError {
-    AppError::Rejected(
+    AppError::InvalidInput(
         "Choose a different file name: the destination is an original evidence file.".into(),
     )
 }
 
 fn managed_error() -> AppError {
-    AppError::Rejected(
+    AppError::InvalidInput(
         "Choose a different file name: the destination is managed case storage.".into(),
     )
 }

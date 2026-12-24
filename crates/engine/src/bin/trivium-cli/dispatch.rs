@@ -1,4 +1,4 @@
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{
     json,
     value::{to_raw_value, RawValue},
@@ -6,7 +6,7 @@ use serde_json::{
 };
 use trivium_engine::{error::AppError, jobs::JobContext, ops, store::ProjectsStore};
 
-use super::protocol::Failure;
+use super::protocol::{codes as protocol_codes, Failure};
 
 mod imports;
 
@@ -44,16 +44,6 @@ const BULK: &[&str] = &[
     "previewToken",
     "expectedResultToken",
 ];
-type BulkRequest = ops::rows::ResultRequest<ops::bulk::BulkAnnotatePayload>;
-type ExportRequest = ops::rows::ResultRequest<ops::export::ExportProjectPayload>;
-
-#[derive(Deserialize)]
-struct PageRequest {
-    #[serde(flatten)]
-    query: ops::rows::QueryRowsPayload,
-    #[serde(rename = "pageColumns")]
-    page_columns: Option<Vec<String>>,
-}
 
 // Validate CLI keys here: Serde's flattened filter and annotation structs can
 // consume input without reporting unused fields. The same list advertises the methods.
@@ -101,7 +91,7 @@ static METHODS: &[Method] = &[
         operation(store, params, ops::projects::load_project)
     }),
     ("query", &[PROJECT, FILTERS, SORT, PAGE], |store, params| {
-        operation(store, params, |store, page: PageRequest| {
+        operation(store, params, |store, page: ops::rows::PageRequest| {
             ops::rows::query_project_rows_bounded(
                 store,
                 page.query,
@@ -123,24 +113,40 @@ static METHODS: &[Method] = &[
     (
         "update_flag",
         &[PROJECT, ANNOTATION, &["row_index", "expectedMemo"]],
-        |store, params| operation(store, params, ops::flags::update_annotation_checked),
+        |store, params| {
+            operation(
+                store,
+                params,
+                |store, request: ops::flags::UpdateFlagRequest| {
+                    ops::flags::update_annotation_checked(store, request.into())
+                },
+            )
+        },
     ),
     (
         "bulk_preview",
         &[PROJECT, FILTERS, SORT, ANNOTATION, BULK],
         |store, params| {
-            operation(store, params, |store, request: BulkRequest| {
-                ops::bulk::bulk_preview_with_job(store, request, &JobContext::none())
-            })
+            operation(
+                store,
+                params,
+                |store, request: ops::bulk::BulkPreviewRequest| {
+                    ops::bulk::bulk_preview_with_job(store, request, &JobContext::none())
+                },
+            )
         },
     ),
     (
         "bulk_apply",
         &[PROJECT, FILTERS, SORT, ANNOTATION, BULK],
         |store, params| {
-            operation(store, params, |store, request: BulkRequest| {
-                ops::bulk::bulk_update_with_job(store, request, &JobContext::none())
-            })
+            operation(
+                store,
+                params,
+                |store, request: ops::bulk::BulkApplyRequest| {
+                    ops::bulk::bulk_update_with_job(store, request, &JobContext::none())
+                },
+            )
         },
     ),
     ("bulk_undo", &[PROJECT], |store, params| {
@@ -163,9 +169,13 @@ static METHODS: &[Method] = &[
             ],
         ],
         |store, params| {
-            operation(store, params, |store, request: ExportRequest| {
-                ops::export::export_project_with_job(store, request, &JobContext::none())
-            })
+            operation(
+                store,
+                params,
+                |store, request: ops::export::ExportRequest| {
+                    ops::export::export_project_with_job(store, request, &JobContext::none())
+                },
+            )
         },
     ),
     ("load_view", &[PROJECT], |store, params| {
@@ -218,25 +228,47 @@ static METHODS: &[Method] = &[
         &[
             PROJECT,
             FILTERS,
-            &["groupColumns", "groupGranularities", "timeColumn"],
+            &[
+                "groupColumns",
+                "groupGranularities",
+                "timeColumn",
+                "expectedResultToken",
+            ],
         ],
-        |store, params| operation(store, params, ops::group::group_tree),
+        |store, params| {
+            operation(
+                store,
+                params,
+                |store, request: ops::group::GroupTreeRequest| {
+                    ops::group::group_tree_with_job(
+                        store,
+                        request.into(),
+                        None,
+                        &JobContext::none(),
+                    )
+                },
+            )
+        },
     ),
     (
         "surround",
         &[PROJECT, PAGE, &["rowIndex", "column", "mode", "count"]],
         |store, params| {
-            operation(store, params, |store, request| {
-                ops::surround::surrounding_rows_page(store, request, &JobContext::none())
-            })
+            operation(
+                store,
+                params,
+                |store, request: ops::surround::SurroundRequest| {
+                    ops::surround::surrounding_rows_page(store, request.into(), &JobContext::none())
+                },
+            )
         },
     ),
     (
         "dupes",
         &[PROJECT, PAGE, &["columns", "mode"]],
         |store, params| {
-            operation(store, params, |store, request| {
-                ops::dupes::duplicate_rows_page(store, request, &JobContext::none())
+            operation(store, params, |store, request: ops::dupes::DupesRequest| {
+                ops::dupes::duplicate_rows_page(store, request.into(), &JobContext::none())
             })
         },
     ),
@@ -259,14 +291,14 @@ fn save_view(
 ) -> Result<Option<String>, AppError> {
     let checked = payload.expected_revision.is_some();
     let revision = ops::view::save_view_state(store, payload)?.ok_or_else(|| {
-        AppError::Message("The saved view changed. Reload before saving again.".into())
+        AppError::Conflict("The saved view changed. Reload before saving again.".into())
     })?;
     Ok(checked.then_some(revision))
 }
 
 fn encode(result: impl Serialize) -> Result<Output, Failure> {
     let result = to_raw_value(&result)
-        .map_err(|error| Failure::new("encoding_failed", error.to_string()))?;
+        .map_err(|error| Failure::new(protocol_codes::ENCODING_FAILED, error.to_string()))?;
     Ok(Output {
         result,
         warnings: Vec::new(),
@@ -274,7 +306,12 @@ fn encode(result: impl Serialize) -> Result<Output, Failure> {
 }
 
 fn operation_error(error: AppError) -> Failure {
-    Failure::new("operation_failed", error.to_string())
+    Failure::new(error.code().as_str(), error.to_string())
+}
+
+fn parse_params<P: DeserializeOwned>(params: Value) -> Result<P, Failure> {
+    serde_json::from_value(params)
+        .map_err(|error| Failure::new(protocol_codes::INVALID_PARAMS, error.to_string()))
 }
 
 fn operation<P: DeserializeOwned, R: Serialize>(
@@ -282,8 +319,7 @@ fn operation<P: DeserializeOwned, R: Serialize>(
     params: Value,
     call: impl FnOnce(&ProjectsStore, P) -> Result<R, AppError>,
 ) -> Result<Output, Failure> {
-    let payload = serde_json::from_value(params)
-        .map_err(|error| Failure::new("invalid_params", error.to_string()))?;
+    let payload = parse_params(params)?;
     encode(call(store, payload).map_err(operation_error)?)
 }
 
@@ -295,16 +331,24 @@ pub(super) fn dispatch(
     let (_, fields, call) = METHODS
         .iter()
         .find(|entry| entry.0 == method)
-        .ok_or_else(|| Failure::new("unknown_method", format!("Unknown method: {method}")))?;
-    let keys = params
-        .as_object()
-        .ok_or_else(|| Failure::new("invalid_params", "params must be a JSON object."))?;
+        .ok_or_else(|| {
+            Failure::new(
+                protocol_codes::UNKNOWN_METHOD,
+                format!("Unknown method: {method}"),
+            )
+        })?;
+    let keys = params.as_object().ok_or_else(|| {
+        Failure::new(
+            protocol_codes::INVALID_PARAMS,
+            "params must be a JSON object.",
+        )
+    })?;
     if let Some(key) = keys
         .keys()
         .find(|key| fields.iter().all(|group| !group.contains(&key.as_str())))
     {
         return Err(Failure::new(
-            "invalid_params",
+            protocol_codes::INVALID_PARAMS,
             format!("Unknown parameter for {method}: {key:?}."),
         ));
     }
@@ -314,9 +358,12 @@ pub(super) fn dispatch(
 
 // Serde also accepts structs as positional arrays, even inside an untagged condition.
 fn check_objects(name: &str, value: &Value) -> Result<(), Failure> {
-    let fields = value
-        .as_object()
-        .ok_or_else(|| Failure::new("invalid_params", format!("{name} must be a JSON object.")))?;
+    let fields = value.as_object().ok_or_else(|| {
+        Failure::new(
+            protocol_codes::INVALID_PARAMS,
+            format!("{name} must be a JSON object."),
+        )
+    })?;
     for (key, field) in fields {
         match key.as_str() {
             "importOptions" | "columnSelection" | "state" | "condition" | "groupPanel"

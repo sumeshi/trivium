@@ -44,7 +44,7 @@ fn error(message: impl Into<String>) -> AppError {
 }
 
 fn rejected(message: impl Into<String>) -> AppError {
-    AppError::Rejected(message.into())
+    AppError::InvalidInput(message.into())
 }
 
 /// IDs are file names too; keep them portable between Linux and Windows.
@@ -227,7 +227,7 @@ pub fn save_format(
     expected: Option<&FormatDefinition>,
 ) -> Result<FormatCatalogEntry, AppError> {
     CompiledFormat::new(definition).map_err(|error| match error {
-        AppError::Message(message) | AppError::Rejected(message) => {
+        AppError::Message(message) | AppError::InvalidInput(message) => {
             AppError::CatalogRejected(message)
         }
         error => error,
