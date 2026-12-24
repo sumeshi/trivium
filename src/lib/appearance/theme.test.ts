@@ -17,7 +17,8 @@ test("existing and new stored theme names are validated without coercion", () =>
 // pinned cell when the table uses these theme backgrounds.
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { createThemePreference, DEFAULT_THEME, parseCachedTheme, parseCachedThemePaint, parseSavedTheme, THEME_OPTIONS } from "./themeModel.ts";
+import { createCachedTheme, createThemePreference, DEFAULT_THEME, parseCachedTheme, parseCachedThemePaint,
+  parseSavedTheme, parseSavedThemeReference, parseUserTheme, registerUserTheme, THEME_OPTIONS } from "./themeModel.ts";
 
 const stylesheet = readFileSync(new URL("./themeCatalog.generated.css", import.meta.url), "utf8")
   + readFileSync(new URL("../../app.css", import.meta.url), "utf8");
@@ -114,9 +115,21 @@ test("only current versioned settings restore a theme", () => {
 
 test("cached theme paint requires a matching preference, base and editable hex colours", () => {
   const userPaint = { version: 1, theme: "user:cached-paint", base: "dark", colors: { accent: "#ABC" } };
+  const revision = "0123456789abcdef";
   assert.deepEqual(parseCachedTheme(userPaint), { ...userPaint, colors: { accent: "#abc" } });
   assert.deepEqual(parseCachedThemePaint(JSON.stringify({ version: 2, theme: "user:cached-paint" }), userPaint),
     { ...userPaint, colors: { accent: "#abc" } });
+  assert.deepEqual(parseCachedTheme({ ...userPaint, revision }),
+    { ...userPaint, colors: { accent: "#abc" }, revision });
+  assert.deepEqual(parseCachedThemePaint({ version: 2, theme: "user:cached-paint", revision }, { ...userPaint, revision }),
+    { ...userPaint, colors: { accent: "#abc" }, revision });
+  assert.equal(parseCachedThemePaint({ version: 2, theme: "user:cached-paint", revision: "fedcba9876543210" },
+    { ...userPaint, revision }), null);
+  assert.equal(parseCachedThemePaint({ version: 2, theme: "user:cached-paint", revision }, userPaint), null);
+  assert.equal(parseCachedThemePaint(JSON.stringify({ version: 2, theme: "user:cached-paint" }), { ...userPaint, revision }), null,
+    "only paint with its definition revision reaches the startup parser");
+  assert.deepEqual(parseCachedTheme(userPaint), { ...userPaint, colors: { accent: "#abc" } });
+  assert.equal(parseCachedTheme({ ...userPaint, revision: "bad" }), null);
   assert.deepEqual(parseCachedTheme({ version: 1, theme: "dark", base: "dark", colors: {} }),
     { version: 1, theme: "dark", base: "dark", colors: {} });
   for (const invalid of [
@@ -128,6 +141,34 @@ test("cached theme paint requires a matching preference, base and editable hex c
   assert.equal(parseCachedThemePaint({ version: 2, theme: "user:other" }, userPaint), null);
   assert.equal(parseCachedThemePaint({ version: 1, theme: "user:cached-paint" }, userPaint), null);
   assert.equal(parseCachedThemePaint("{broken", userPaint), null);
+});
+
+test("theme preferences and paint carry content revisions and legacy paint reaches the startup parser", () => {
+  const id = "revision-test-theme";
+  const definition = parseUserTheme({
+    type: "trivium-theme", version: 1, id, name: "Revision", base: "dark", colors: { accent: "#aabbcc" },
+  });
+  const value = registerUserTheme(definition);
+  const preference = createThemePreference(value);
+  const paint = createCachedTheme(value);
+  assert.match(preference.revision!, /^[0-9a-f]{16}$/);
+  assert.equal(preference.revision, paint.revision);
+  assert.equal(parseSavedTheme({ ...preference }), value);
+  assert.equal(parseSavedTheme({ ...preference, revision: "invalid" }), null);
+  assert.equal(parseSavedThemeReference({ version: 2, theme: value }), value);
+  assert.equal(parseSavedThemeReference({ version: 2, theme: "user:unloaded-but-valid" }), "user:unloaded-but-valid");
+  assert.equal(parseSavedThemeReference({ version: 2, theme: "user:Bad ID" }), null);
+
+  registerUserTheme({ ...definition, colors: { accent: "#112233" } });
+  const changedPreference = createThemePreference(value);
+  const changedPaint = createCachedTheme(value);
+  assert.notEqual(preference.revision, changedPreference.revision);
+  assert.notEqual(paint.revision, changedPaint.revision);
+  assert.equal(parseCachedThemePaint(changedPreference, paint), null);
+  assert.equal(parseCachedThemePaint(preference, changedPaint), null);
+  assert.equal(parseCachedThemePaint({ ...preference, revision: undefined }, paint), null);
+  assert.equal(parseCachedThemePaint(
+    { ...preference, revision: undefined }, { ...paint, revision: undefined })?.theme, value);
 });
 
 test("all themes keep ordinary, muted and input text readable on every opaque surface", () => {

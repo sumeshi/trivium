@@ -189,11 +189,39 @@ test("cached custom theme paint restores base and colors synchronously before st
     const imported = await importThemeFile("/source/cached-paint.json");
     const preference = f.cache.get("trivium:theme")!;
     const paint = parseCachedThemePaint(preference, f.cache.get("trivium:theme-paint"));
-    assert.deepEqual(paint, { version: 1, theme: imported, base: "dark", colors: definition.colors });
+    assert.ok(paint);
+    assert.equal(paint.theme, imported);
+    assert.equal(paint.base, "dark");
+    assert.deepEqual(paint.colors, definition.colors);
+    assert.match(paint.revision!, /^[0-9a-f]{16}$/);
+    assert.equal(JSON.parse(preference).revision, paint.revision);
     assert.equal(parseCachedThemePaint(JSON.stringify({ version: 2, theme: "dark" }), f.cache.get("trivium:theme-paint")), null);
     await setTheme("light");
     assert.deepEqual(parseCachedThemePaint(f.cache.get("trivium:theme"), f.cache.get("trivium:theme-paint")),
       { version: 1, theme: "light", base: "light", colors: {} });
+  });
+});
+
+test("theme paint revisions follow catalog content changes", async () => {
+  await environment(async f => {
+    const definition = custom("paint-revision");
+    f.files.set("/source/paint-revision.json", JSON.stringify(definition));
+    const imported = await importThemeFile("/source/paint-revision.json");
+    const initial = parseCachedThemePaint(f.cache.get("trivium:theme"), f.cache.get("trivium:theme-paint"))!;
+    assert.match(initial.revision!, /^[0-9a-f]{16}$/);
+    f.files.set("/managed/themes/paint-revision.json", JSON.stringify({
+      ...definition, colors: { ...definition.colors, accent: "#123456" },
+    }));
+    await initTheme();
+    assert.equal(get(theme), imported);
+    const updated = parseCachedThemePaint(f.cache.get("trivium:theme"), f.cache.get("trivium:theme-paint"))!;
+    assert.notEqual(updated.revision, initial.revision);
+    assert.equal(updated.colors.accent, "#123456");
+    assert.equal(parseCachedThemePaint(
+      JSON.stringify({ version: 2, theme: imported, revision: initial.revision }), f.cache.get("trivium:theme-paint")), null);
+    assert.equal(parseCachedThemePaint(
+      JSON.stringify({ version: 2, theme: imported, revision: updated.revision }),
+      f.cache.get("trivium:theme-paint"))?.revision, updated.revision);
   });
 });
 

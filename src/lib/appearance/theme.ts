@@ -146,7 +146,7 @@ async function storeUserTheme(
   target: { id?: string; text?: string } | { confirmReplace: ConfirmThemeReplacement },
 ): Promise<boolean> {
   const value = `user:${definition.id}` as Theme;
-  const preference = JSON.stringify(createThemePreference(value), null, 2);
+  const preference = JSON.stringify(createThemePreference(value, definition), null, 2);
   let saved = false;
   let selected = false;
   let writingProfile = false;
