@@ -5,6 +5,7 @@ import { buildCondition } from "../stores/condition.ts";
 import { restoreView } from "../workspace/viewStateMapping.ts";
 import { waitForWorkspaceSave } from "../workspace/session.ts";
 import { effectiveSearchColumns, emptyFilters, queryFilters } from "../filters/searchScope.ts";
+import type { RowSnapshot } from "../table/selection";
 import type { Backend } from "../backend";
 import type { ColumnMeta, LogInput } from "../generated/engine";
 import type { LoadProjectResponse, ViewState } from "../types";
@@ -14,7 +15,7 @@ import { datetimeAnalysisColumns } from "./analysisColumns.ts";
 
 export const temporaryHint = 'Closing this tab discards the temporary data and its annotations.';
 
-export type Investigation = { mode: "search" | "timeline" | "compare"; value?: string };
+export type Investigation = { mode: "search" | "timeline"; value?: string } | { mode: "compare"; rows: RowSnapshot };
 export type { RowTarget } from "../generated/engine";
 export interface OpenLog {
   id: string;

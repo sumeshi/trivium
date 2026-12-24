@@ -1,8 +1,17 @@
+import type { AnalysisQuery } from "../backend";
+
 /** Original row IDs are inclusions for manual selection and exclusions for a whole result. */
 export type RowSelection = {
   ids: ReadonlySet<number>;
   all?: { total: number; token?: string };
 };
+
+export interface RowSnapshot {
+  query: AnalysisQuery;
+  selection: RowSelection;
+  selectedCount: number;
+  totalFilteredRows: number;
+}
 
 export function emptySelection(): RowSelection {
   return { ids: new Set() };
@@ -24,13 +33,14 @@ export function toggleRowId(selection: RowSelection, id: number): RowSelection {
 }
 
 export function selectionTarget<T extends "selection" | "selected">(
-  scope: T | "all" | "filtered", selection: RowSelection, resultToken?: string,
-): { scope: T | "all" | "filtered" | "filteredExcept"; rowIndices?: number[]; expectedResultToken?: string } {
-  if (scope === "all") return { scope };
-  const token = scope === "filtered" || !selection.all ? resultToken : selection.all.token;
-  const check = token ? { expectedResultToken: token } : {};
-  if (scope !== "filtered" && !selection.all) return { scope, rowIndices: [...selection.ids], ...check };
+  scope: T | "all" | "filtered", { query, selection }: Pick<RowSnapshot, "query" | "selection">,
+): AnalysisQuery & { scope: T | "all" | "filtered" | "filteredExcept"; rowIndices?: number[] } {
+  const { expectedResultToken, ...filters } = query;
+  if (scope === "all") return { scope, ...filters };
+  const token = scope === "filtered" || !selection.all ? expectedResultToken : selection.all.token;
+  const target = token ? { ...filters, expectedResultToken: token } : filters;
+  if (scope !== "filtered" && !selection.all) return { scope, rowIndices: [...selection.ids], ...target };
   return scope !== "filtered" && selection.ids.size
-    ? { scope: "filteredExcept", rowIndices: [...selection.ids], ...check }
-    : { scope: "filtered", ...check };
+    ? { scope: "filteredExcept", rowIndices: [...selection.ids], ...target }
+    : { scope: "filtered", ...target };
 }

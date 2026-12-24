@@ -12,8 +12,8 @@ const filters = {
 };
 const blank = { flag: "keep" as const, memo: "", clearMemo: false, tag: "", tagOperation: "add" as const };
 const args = (): BulkAnnotateArgs => buildBulkAnnotateArgs({
-  projectId: "p1", target: "filtered", selection: { ids: new Set() }, filters,
-  sortKey: "c000001", sortDirection: "desc",
+  projectId: "p1", target: "filtered", selection: { ids: new Set() },
+  query: { ...filters, sortKey: "c000001", sortDirection: "desc" },
   patch: buildBulkPatch({ ...blank, tag: "review" }),
 });
 const deferred = <T>() => {
@@ -77,8 +77,8 @@ test("clearing a flag or note is explicit and can be combined with tag removal",
 
 test("the bulk payload shares the applied query and freezes selected row IDs", () => {
   const selected = new Set([4, 2]);
-  const input = { projectId: "p1", target: "selection" as const, selection: { ids: selected }, filters,
-    sortKey: null, sortDirection: "asc" as const, patch: { add_tags: ["tag"] } };
+  const input = { projectId: "p1", target: "selection" as const, selection: { ids: selected },
+    query: { ...filters, sortKey: null, sortDirection: "asc" as const }, patch: { add_tags: ["tag"] } };
   const result = buildBulkAnnotateArgs(input);
   selected.add(99);
   assert.deepEqual(result.rowIndices, [4, 2]);

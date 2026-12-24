@@ -263,21 +263,25 @@ test('row comparison keeps rendered rows while reloading after ignored-field cha
 let resolveRead;
 const requests=[];
 const backend={getComparisonRows(args){requests.push(args);return new Promise(resolve=>resolveRead=resolve);}};
-globalThis.__workspace={
- rowSelection:writable({ids:new Set([0,1])}),resultToken:writable('token'),
- appliedFilters:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
- sortKey:writable(null),sortDirection:writable('asc'),
- createReadScope:()=>({run:(_key,_backend,request)=>request('req'),dispose(){}})
-};
+const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
+const workspace=globalThis.__workspace=createWorkspaceController();
+workspace.resultToken.set('token');
+workspace.queryCountKnown.set(true);
+workspace.rowSelection.set({ids:new Set([0,1])});
+const snapshot=workspace.captureRows('selection');
+workspace.resultToken.set('later');
+workspace.rowSelection.set({ids:new Set([1])});
 globalThis.document={dispatchEvent:()=>true};
 const Comparison=await compileHeadless('investigation/RowComparison');
 const detail={project:{meta:{id:'case',name:'case',columns:[
  {id:'a',label:'A',order:0,source:'a'},{id:'b',label:'B',order:1,source:'b'}]}},
  columns:['a','b'],column_kinds:{},column_max_chars:{},iocs:[]};
-const view=await mountHeadless(Comparison,{projectDetail:detail,backend});
+const view=await mountHeadless(Comparison,{projectDetail:detail,backend,snapshot});
 const cell=text=>({text,kind:'string',truncated:false,length:text.length});
 const oldRows=[{index:0,cells:{a:cell('one')}},{index:1,cells:{a:cell('two')}}];
 assert.equal(requests.length,1,'mounting the comparison starts its first read');
+assert.equal(requests[0].expectedResultToken,'token');
+assert.deepEqual(requests[0].rowIndices,[0,1]);
 assert.deepEqual(requests[0].ignoredColumns,[]);
 resolveRead(oldRows);
 for(let step=0;step<3;step++){await tick();await Promise.resolve();}
@@ -297,5 +301,5 @@ for(let step=0;step<3;step++){await tick();await Promise.resolve();}
 assert.equal(view.$capture_state().loading,false);
 assert.equal(view.$capture_state().rows.length,2);
 assert.ok('b' in view.$capture_state().rows[0].cells);
-view.$destroy();
+view.$destroy();workspace.dispose();
 `));

@@ -64,15 +64,6 @@
 
   $: cannotApply = !$editor.hasPatch || targetEmpty || !targetReady(target, $resultStatus === "ready", $selectionReady);
 
-  const captureArgs = () => buildBulkAnnotateArgs({
-    projectId: get(workspace.currentProjectId) ?? "", target,
-    selection: get(rowSelection),
-    resultToken: get(workspace.resultToken),
-    filters: get(workspace.appliedFilters), sortKey: get(workspace.sortKey),
-    sortDirection: get(workspace.sortDirection),
-    patch: $editor.patch,
-  });
-
   const chooseFlag = (value: BulkFlag) => {
     edit({ flag: flag === value ? "keep" : value });
   };
@@ -81,9 +72,10 @@
     const api = get(backend), owner = get(workspace.currentProjectId);
     if (!api || !owner || busy) return;
     if (operation === "apply" && cannotApply) return;
-    if (operation === "apply" && target !== "all" && workspace.annotationResultPending()) {
+    const rows = operation === "apply" ? workspace.captureRows(target) : null;
+    if (typeof rows === "string") {
       count = null;
-      error = "Wait for annotation changes to finish before applying to current results.";
+      error = rows;
       return;
     }
     const meta = get(projectDetail)?.project.meta;
@@ -95,9 +87,10 @@
     try {
       // Closing the panel preserves an accepted Apply. Changes that affect
       // the target while mounted cancel a pending preview.
-      const result = await editor.run(operation, () => operation === "undo"
-        ? api.bulkUndo({ projectId: owner })
-        : api.bulkApply(captureArgs(), () => generation === ticket && (!alive || current())));
+      const result = await editor.run(operation, () => rows
+        ? api.bulkApply(buildBulkAnnotateArgs({ projectId: owner, target, ...rows, patch: $editor.patch }),
+            () => generation === ticket && (!alive || current()))
+        : api.bulkUndo({ projectId: owner }));
       if (!result) return;
       if (!owned()) return editor.retainDraft();
       if (generation !== ticket) return editor.retainDraft(scope => scope === target);

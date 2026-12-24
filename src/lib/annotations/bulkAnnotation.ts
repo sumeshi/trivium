@@ -1,7 +1,7 @@
 import { derived, get, writable } from "svelte/store";
 import type { AnnotationPatch, Backend, BulkAnnotateArgs } from "../backend";
-import type { BulkApplied, QueryFilters } from "../types";
-import { selectionTarget, type RowSelection } from "../table/selection.ts";
+import type { BulkApplied } from "../types";
+import { selectionTarget, type RowSnapshot } from "../table/selection.ts";
 import { BulkPreviewStaleError, isBulkPreviewStale } from "../errors.ts";
 
 export type BulkTarget = "selection" | "filtered" | "all";
@@ -93,30 +93,15 @@ export function buildBulkPatch(input: Omit<BulkDraft, "target">): AnnotationPatc
 }
 
 /** Only filtered results and table selection depend on the applied query. */
-export function buildBulkAnnotateArgs(input: {
+export function buildBulkAnnotateArgs(input: Pick<RowSnapshot, "selection" | "query"> & {
   projectId: string;
   target: BulkTarget;
-  selection: RowSelection;
-  resultToken?: string;
-  filters: QueryFilters;
-  sortKey: string | null;
-  sortDirection: "asc" | "desc";
   patch: AnnotationPatch;
 }): BulkAnnotateArgs {
   const { projectId, target, patch } = input;
   if (target === "all") return { projectId, target, ...patch };
-  const { scope, ...rows } = selectionTarget(target, input.selection, input.resultToken);
-  return {
-    projectId,
-    target: scope,
-    ...rows,
-    ...input.filters,
-    search: input.filters.search.trim() || undefined,
-    searchColumns: [...input.filters.searchColumns],
-    sortKey: input.sortKey,
-    sortDirection: input.sortDirection,
-    ...patch,
-  };
+  const { scope, ...rows } = selectionTarget(target, input);
+  return { projectId, target: scope, ...rows, search: rows.search.trim() || undefined, ...patch };
 }
 
 /** One checked transaction; the backend reserves its per-case queue before calling. */

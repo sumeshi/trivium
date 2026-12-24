@@ -35,14 +35,7 @@ export function buildExportArgs(
   return {
     projectId,
     destination,
-    ...selectionTarget(options.scope, snapshot.selection, snapshot.resultToken),
-    search: snapshot.search,
-    searchColumns: snapshot.searchColumns,
-    condition: snapshot.condition,
-    flagFilter: snapshot.flagFilter,
-    bookmarkedOnly: snapshot.bookmarkedOnly,
-    sortKey: snapshot.sortKey,
-    sortDirection: snapshot.sortDirection,
+    ...selectionTarget(options.scope, snapshot),
     ...(options.columns ? { columns: options.columns } : {}),
     includeAnnotations: options.includeAnnotations,
   };

@@ -40,13 +40,13 @@ test("only canonical flag selections are accepted", () => {
 
 test("export and bulk keep the same composite flag query unchanged", () => {
   const flag = "safe|critical|none" as const;
-  const filters = { search: "needle", searchColumns: ["hidden"], flagFilter: flag,
-    bookmarkedOnly: true, condition: null };
-  const bulk = buildBulkAnnotateArgs({ projectId: "project", target: "filtered", selection: { ids: new Set() },
-    filters, sortKey: "rank", sortDirection: "desc", patch: { memo: "checked" } });
-  const exported = buildExportArgs("project", { search: filters.search,
-    searchColumns: filters.searchColumns, flagFilter: flag, bookmarkedOnly: true, condition: null,
-    sortKey: "rank", sortDirection: "desc", selection: { ids: new Set() }, totalRows: 40, totalFilteredRows: 8,
+  const snapshot = {
+    query: { search: "needle", searchColumns: ["hidden"], flagFilter: flag,
+      bookmarkedOnly: true, condition: null, sortKey: "rank", sortDirection: "desc" as const },
+    selection: { ids: new Set<number>() },
+  };
+  const bulk = buildBulkAnnotateArgs({ ...snapshot, projectId: "project", target: "filtered", patch: { memo: "checked" } });
+  const exported = buildExportArgs("project", { ...snapshot, totalRows: 40, totalFilteredRows: 8,
     selectedCount: 0, allColumns: ["rank", "hidden"], annotationSourceLabels: new Map(), visibleColumns: ["rank"] },
   { scope: "filtered", columns: ["rank"], includeAnnotations: true }, "result.csv");
   assert.equal(bulk.flagFilter, flag);

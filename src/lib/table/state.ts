@@ -1,5 +1,5 @@
-import type { FlagEntry, FlagSymbol, JsonParent, ProjectRow, QueryFilters } from "../types";
-import type { RowSelection } from "./selection";
+import type { FlagEntry, FlagSymbol, JsonParent, ProjectRow } from "../types";
+import type { RowSnapshot } from "./selection";
 import { buildCellCaches } from "../ipcValues.ts";
 import { ROW_HEIGHT } from "./virtualScroll.ts";
 
@@ -49,14 +49,8 @@ export type VirtualRow = { position: number; row: CachedRow | null };
  * Frozen output target captured when the export dialog opens. Background
  * search edits must not change what the dialog is about to write.
  */
-export type ExportSnapshot = QueryFilters & {
-  resultToken?: string;
-  sortKey: string | null;
-  sortDirection: "asc" | "desc";
-  selection: RowSelection;
+export type ExportSnapshot = RowSnapshot & {
   totalRows: number;
-  totalFilteredRows: number;
-  selectedCount: number;
   allColumns: string[];
   annotationSourceLabels: Map<string, string>;
   possibleAnnotationLabels?: Map<string, string>;

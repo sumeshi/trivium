@@ -1,10 +1,9 @@
 <script lang="ts">
   import { formatCount } from '../../utils/formatCount';
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
-  import { get } from 'svelte/store';
   import type { Backend } from '../../backend';
   import { useWorkspace } from '../../workspace/context';
-  import { selectionCount, selectionTarget } from '../../table/selection';
+  import { selectionTarget, type RowSnapshot } from '../../table/selection';
   import type { LoadProjectResponse } from '../../types';
   import type { RowTarget } from '../../analysis/logs';
   import { groupRows, difference, differs, type ComparedRow } from '../../analysis/compare';
@@ -14,14 +13,10 @@
 
   export let projectDetail: LoadProjectResponse;
   export let backend: Backend;
-  const workspace = useWorkspace();
-  const reads = workspace.createReadScope();
-  const selection = get(workspace.rowSelection);
-  const target = {
-    ...selectionTarget('selected', selection, get(workspace.resultToken)), total: selection.all?.total,
-    ...get(workspace.appliedFilters), sortKey: get(workspace.sortKey), sortDirection: get(workspace.sortDirection),
-  };
-  const total = selectionCount(selection);
+  export let snapshot: RowSnapshot;
+  const reads = useWorkspace().createReadScope();
+  const total = snapshot.selectedCount;
+  const target = { ...selectionTarget('selected', snapshot), total: snapshot.selection.all?.total };
   const dispatch = createEventDispatcher<{ jump: RowTarget }>();
   const { columns, project } = projectDetail;
   const children = project.meta.json_parents?.flatMap(parent => parent.children) ?? [];

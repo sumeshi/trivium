@@ -14,7 +14,7 @@
   import type { GroupTreeNode, GroupTreeResponse } from "../../types";
   import { useWorkspace } from "../../workspace/context";
 
-  const { backend, columnFormats, columnLabels, projectDetail, analysisQuery, requestAnnotationRefresh, resultAnnotationVersion, filterByGroupPath, clearGroupFilter, groupSelection, createReadScope, annotationResultPending } = useWorkspace();
+  const { backend, columnFormats, columnLabels, projectDetail, analysisQuery, requestAnnotationRefresh, resultAnnotationVersion, filterByGroupPath, clearGroupFilter, groupSelection, createReadScope, captureRows } = useWorkspace();
   const reads = createReadScope();
   const requests = createPanelRequest((busy, message) => {
     loading = busy; error = message;
@@ -205,8 +205,9 @@
 
   function openResults() {
     if (treeReady && treeScope && tree?.nodes.length && !analysisBusy) {
-      if (annotationResultPending()) {
-        showToast("Wait for annotation changes to finish before opening groups.", "error");
+      const rows = captureRows("filtered");
+      if (typeof rows === "string") {
+        showToast(rows, "error");
         return;
       }
       dispatch("openResults", {

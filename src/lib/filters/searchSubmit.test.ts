@@ -154,11 +154,11 @@ expireSearch();await settle();
 assert.equal(requests.length,initial+2);assert.equal(requests.at(-1).search,'next','automatic search still fires without Enter');
 
 workspace.flagFilter.set('safe');await settle();
-assert.equal(project.$capture_state().pendingFilters.resetScroll,true);
+assert.equal(get(workspace.pendingFilters).resetScroll,true);
 enter();project.$set({closing:true});await settle();
 expireSearch();await settle();
 assert.equal(requests.length,initial+2,'a close request blocks the pending Enter');
-assert.equal(project.$capture_state().pendingFilters.resetScroll,true,'closing retains the pending view reset');
+assert.equal(get(workspace.pendingFilters).resetScroll,true,'closing retains the pending view reset');
 project.pauseForClose();await project.flushForClose();
 assert.equal(saves.at(-1).state.logicalRow,0,'close saves the pending reset instead of the previous scrolled position');
 assert.equal(saves.at(-1).state.flagFilter,'safe');
@@ -204,7 +204,7 @@ for(const [search,sortKey] of [['alpha','c2'],['beta','c2']]){
  assert.equal(pendingSearch().length,0);
  assert.deepEqual(requests.map(r=>[r.search,r.sortKey]),[[search,sortKey]]);
  state().openExportDialog();await tick();
- assert.equal(state().exportSnapshot.search,search);
+ assert.equal(state().exportSnapshot.query.search,search);
  project.$inject_state({exportSnapshot:null});
 }
 requests.length=0;
@@ -217,12 +217,18 @@ for(let i=0;i<2;i++){
   {column:'c1',op:'kind',values:['string'],negated:false},
  ]});
 }
+workspace.search.set('draft');await tick();
+workspace.search.set('beta');await tick();
+state().openExportDialog();
+assert.equal(state().exportSnapshot.query.search,'beta','reverting the draft keeps the current result exportable');
+assert.equal(requests.length,1);
+project.$inject_state({exportSnapshot:null});
 workspace.search.set('pending');await tick();
 state().openExportDialog();
 assert.equal(state().exportSnapshot,null,'export waits for a pending search to return');
 await settle();
 state().openExportDialog();
-assert.equal(state().exportSnapshot.search,'pending');
+assert.equal(state().exportSnapshot.query.search,'pending');
 list.$destroy();preset.$destroy();project.$destroy();clearMocks();
 `));
 

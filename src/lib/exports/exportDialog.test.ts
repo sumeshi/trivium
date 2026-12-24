@@ -17,8 +17,8 @@ selected.disabled=true;
 const element=new HTMLElement('dialog');
 element.contains=target=>controls.includes(target);
 element.querySelectorAll=selector=>selector.includes(':not(:disabled)')?controls.filter(item=>!item.disabled):controls;
-const snapshot={search:'evidence',searchColumns:['c1'],condition:null,flagFilter:'all',bookmarkedOnly:false,
- sortKey:null,sortDirection:'asc',selection:{ids:new Set([4,9])},totalRows:100,totalFilteredRows:10,selectedCount:2,
+const snapshot={query:{search:'evidence',searchColumns:['c1'],condition:null,flagFilter:'all',bookmarkedOnly:false,
+ sortKey:null,sortDirection:'asc'},selection:{ids:new Set([4,9])},totalRows:100,totalFilteredRows:10,selectedCount:2,
  allColumns:['c1','c2','c3'],visibleColumns:['c1'],annotationSourceLabels:new Map([['c2','trivium-memo_2']])};
 const original=structuredClone(snapshot);
 const Dialog=await compileHeadless('exports/ExportDialog');
@@ -223,7 +223,7 @@ for(const selected of [false,true]){
  await apply();
  assert.deepEqual(applied,[['filtered','rows-1']]);
  state().openExportDialog();
- assert.equal(state().exportSnapshot.resultToken,'rows-1');
+ assert.equal(state().exportSnapshot.query.expectedResultToken,'rows-1');
  assert.equal(state().exportSnapshot.totalFilteredRows,1);
  assert.deepEqual(state().exportSnapshot.selection.ids,new Set());
  finishNote();await note;
@@ -301,7 +301,7 @@ globalThis.HTMLElement=class {
 const trigger=new HTMLElement('trigger');
 document.activeElement=trigger;
 const close=new HTMLElement('close');
-const snapshot={search:'',searchColumns:[],condition:null,flagFilter:'all',bookmarkedOnly:false,sortKey:null,sortDirection:'asc',
+const snapshot={query:{search:'',searchColumns:[],condition:null,flagFilter:'all',bookmarkedOnly:false,sortKey:null,sortDirection:'asc'},
  selection:{ids:new Set()},totalRows:0,totalFilteredRows:0,selectedCount:0,allColumns:[],visibleColumns:[]};
 const Dialog=await compileHeadless('exports/ExportDialog');
 const dialog=await mountHeadless(Dialog,{snapshot},{inject:{closeButton:close,dialogEl:{}}});

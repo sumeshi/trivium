@@ -6,8 +6,9 @@ import { derived, get } from "svelte/store";
 import { createIocEditor } from "../annotations/iocEditor.ts";
 import { createBulkEditor } from "../annotations/bulkAnnotation.ts";
 import { hasPendingFilterWrites } from "../annotations/annotationWrites.ts";
-import { queryFilters } from "../filters/searchScope.ts";
+import { emptyFilters, queryFilters } from "../filters/searchScope.ts";
 import type { IocEntry } from "../types";
+import { emptySelection, type RowSnapshot } from "../table/selection.ts";
 
 /** A mounted investigation owns data; inactive tabs retain only snapshots. */
 export function createWorkspaceController(
@@ -42,17 +43,36 @@ export function createWorkspaceController(
     else cleanups.add(cleanup);
     return () => cleanups.delete(cleanup);
   };
+  // Check filter-affecting writes at the time of the action, before it joins the write queue.
+  function captureRows(scope: "all" | "filtered" | "selection"): RowSnapshot | string {
+    if (scope === "all") return {
+      query: { ...emptyFilters(), sortKey: undefined, sortDirection: "asc" },
+      selection: emptySelection(), selectedCount: 0, totalFilteredRows: get(state.totalRows),
+    };
+    const id = get(state.currentProjectId);
+    if (id && state.resultDependsOnAnnotations() && (annotationRefreshPending() || hasPendingFilterWrites(id))) {
+      return "Wait for annotation changes to finish.";
+    }
+    const status = get(state.resultStatus);
+    if (status === "unavailable") return "Retry the failed query first.";
+    if (status === "pending" || (scope === "selection" && !get(state.selectionReady))) {
+      return "Wait for the current query to finish.";
+    }
+    const query = get(state.analysisQuery);
+    return {
+      query: { ...query, searchColumns: [...query.searchColumns] },
+      selection: scope === "selection" ? get(state.rowSelection) : emptySelection(),
+      selectedCount: scope === "selection" ? get(state.selectedCount) : 0,
+      totalFilteredRows: get(state.totalFilteredRows),
+    };
+  }
   return {
     ...state,
     ...conditions,
     ...history,
     filterInputs,
     inputScope: derived([filterInputs, state.sortKey, state.sortDirection], ([filters]) => state.querySignature(filters)),
-    annotationResultPending() {
-      const id = get(state.currentProjectId);
-      return !!id && state.resultDependsOnAnnotations()
-        && (annotationRefreshPending() || hasPendingFilterWrites(id));
-    },
+    captureRows,
     makeGroupRulesEditable() {
       conditions.makeGroupRulesEditable();
       // Conversion changes provenance, not the query or its current scroll.

@@ -9,11 +9,9 @@
   import { formats, formatCatalogError, formatCatalogLoaded, formatCatalogLoading, ensureFormatsLoaded } from '../../patterns/patternCatalog';
   import type { FormatDefinition } from '../../patterns/formats';
   import type { ExtractIntent, ExtractPending } from '../../patterns/extractTypes';
-  import { emptyFilters } from '../../filters/searchScope';
   import PatternCatalogStatus from './PatternCatalogStatus.svelte';
   import PatternLabel from './PatternLabel.svelte';
-  const { backend, projectDetail, columnLabels, appliedFilters, resultStatus, totalFilteredRows,
-    sortKey, sortDirection, resultToken, filterByFormat, annotationResultPending } = useWorkspace();
+  const { backend, projectDetail, columnLabels, resultStatus, totalFilteredRows, filterByFormat, captureRows } = useWorkspace();
   export let pending: ExtractPending | null = null;
   export let error: string | null = null;
   export let selectedColumns: string[] | null = null;
@@ -39,18 +37,15 @@
   const run = (format: FormatDefinition) => {
     const detail = get(projectDetail);
     if (!detail || cannotRun) return;
-    if (scope === 'filtered' && annotationResultPending()) {
-      showToast('Wait for annotation changes to finish before extracting current results.', 'error');
+    const rows = captureRows(scope);
+    if (typeof rows === 'string') {
+      showToast(rows, 'error');
       return;
     }
-    const filters = scope === 'all' ? emptyFilters() : get(appliedFilters);
     columnMenuOpen = false;
     dispatch('extract', structuredClone({
       sourceName: detail.project.meta.source_file_name || detail.project.meta.name,
-      request: { projectId: detail.project.meta.id, columns: selected, format, scope,
-        ...filters, ...(scope === 'filtered' ? {
-          sortKey: get(sortKey), sortDirection: get(sortDirection), expectedResultToken: get(resultToken),
-        } : {}) },
+      request: { projectId: detail.project.meta.id, columns: selected, format, scope, ...rows.query },
     }));
   };
 </script>

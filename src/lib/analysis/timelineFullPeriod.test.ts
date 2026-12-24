@@ -309,7 +309,7 @@ for(const source of ['timeline','time-analysis']){
  await state().selectColumn('Modified');
  assert.equal(state().column,'Modified');
  assert.deepEqual(get(workspace.appliedFilters).condition,independent,'the new scan cannot use the old range during debounce');
- assert.equal(project.$capture_state().pendingFilters,null);
+ assert.equal(get(workspace.pendingFilters),null);
  workspace.goBack();await submitSearch();
  assert.deepEqual(get(workspace.appliedFilters),before);
  assert.equal(state().column,'Created','Back follows the restored interval');

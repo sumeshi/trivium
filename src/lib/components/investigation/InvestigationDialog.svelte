@@ -33,8 +33,8 @@
   on:cancel|preventDefault={() => dispatch('close')} on:keydown|stopPropagation>
   <PanelHeader id="investigation-title" title={comparing ? 'Compare rows' : timeline ? 'Unified timeline' : 'Search across logs'}
     on:click={() => dispatch('close')} />
-  {#if comparing}
-    <RowComparison {projectDetail} {backend} on:jump />
+  {#if investigation.mode === 'compare'}
+    <RowComparison snapshot={investigation.rows} {projectDetail} {backend} on:jump />
   {:else if !timeline}
     <LogSearch {backend} {logs} projectId={projectDetail.project.meta.id} literal={investigation.value ?? ''}
       on:submit on:merge={event => matches = event.detail} />

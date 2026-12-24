@@ -48,7 +48,7 @@
     orderedColumns, columnOrder, columnFormats, columnWindow, pageColumns,
     sortKey, sortDirection, bodyScrollEl, headerScrollEl, viewportHeight, scrollTop, scrollLeft, rowHeight,
     tableWidth, projectDetail, columnLabels, toggleSort,
-    positionToRowIndex, largePages, overflowPages, pageSize, rowSelection, selectedCount, selectionReady, annotationResultPending,
+    positionToRowIndex, largePages, overflowPages, pageSize, rowSelection, selectedCount, selectionReady, captureRows,
     selectAllRows, pendingJump, interruptJump, rememberOffset, searchColumns, hiddenColumns, frozenThrough,
     appliedResultLoading, appliedFilters, viewGeneration, queryCountKnown, queryError,
   } = useWorkspace();
@@ -534,11 +534,12 @@
   $: overComparisonLimit = $selectedCount > MAX_COMPARE_ROWS;
   function compareRows() {
     if (!$selectionReady || $selectedCount < 2 || overComparisonLimit) return;
-    if (annotationResultPending()) {
-      dispatch('notify', { message: 'Wait for annotation changes to finish before comparing rows.', tone: 'error' });
+    const rows = captureRows('selection');
+    if (typeof rows === 'string') {
+      dispatch('notify', { message: rows, tone: 'error' });
       return;
     }
-    dispatch('investigate', { mode: 'compare' });
+    dispatch('investigate', { mode: 'compare', rows });
   }
   $: if (selectAllEl) {
     selectAllEl.indeterminate = $selectedCount > 0 && $selectedCount < $totalFilteredRows;

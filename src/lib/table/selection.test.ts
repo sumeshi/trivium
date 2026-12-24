@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
 import { createWorkspaceController } from "../workspace/controller.ts";
+import { emptyFilters } from "../filters/searchScope.ts";
 import { emptySelection, isRowSelected, selectionCount, selectionTarget, toggleRowId } from "./selection.ts";
 
 test("manual row selection uses original IDs and snapshots each change", () => {
@@ -54,13 +55,16 @@ test("select all covers the whole result without loading pages or storing every 
 test("selecting every result except specific rows freezes exclusions only for the selected scope", () => {
   const all = { ids: new Set<number>(), all: { total: 2, token: "original" } };
   const partial = toggleRowId(all, 90);
-  assert.deepEqual(selectionTarget("selected", all), { scope: "filtered", expectedResultToken: "original" });
+  const filters = { ...emptyFilters(), sortKey: "c1", sortDirection: "desc" as const };
+  const query = { ...filters, expectedResultToken: "current" };
+  const snapshot = { query, selection: partial };
+  assert.deepEqual(selectionTarget("selected", { query, selection: all }), { ...filters, scope: "filtered", expectedResultToken: "original" });
   for (const scope of ["selected", "selection"] as const) {
-    assert.deepEqual(selectionTarget(scope, partial), {
-      scope: "filteredExcept", rowIndices: [90], expectedResultToken: "original",
+    assert.deepEqual(selectionTarget(scope, snapshot), {
+      ...filters, scope: "filteredExcept", rowIndices: [90], expectedResultToken: "original",
     });
   }
-  assert.deepEqual(selectionTarget("filtered", partial, "current"), { scope: "filtered", expectedResultToken: "current" });
-  assert.deepEqual(selectionTarget("all", partial), { scope: "all" });
+  assert.deepEqual(selectionTarget("filtered", snapshot), { ...query, scope: "filtered" });
+  assert.deepEqual(selectionTarget("all", snapshot), { ...filters, scope: "all" });
   assert.deepEqual(toggleRowId(partial, 33), emptySelection());
 });

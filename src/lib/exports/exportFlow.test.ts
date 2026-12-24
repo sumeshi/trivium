@@ -8,14 +8,16 @@ import type { ExportSnapshot } from "../table/state.ts";
 import { queueToast, showToast, toast } from "../utils/toast.ts";
 
 const snapshot: ExportSnapshot = {
-  search: "alpha",
-  resultToken: "captured",
-  searchColumns: ["c000002"],
-  condition: null,
-  flagFilter: "suspicious|critical",
-  bookmarkedOnly: true,
-  sortKey: "c000001",
-  sortDirection: "desc",
+  query: {
+    search: "alpha",
+    expectedResultToken: "captured",
+    searchColumns: ["c000002"],
+    condition: null,
+    flagFilter: "suspicious|critical",
+    bookmarkedOnly: true,
+    sortKey: "c000001",
+    sortDirection: "desc",
+  },
   selection: { ids: new Set([4, 2]) },
   totalRows: 10,
   totalFilteredRows: 3,

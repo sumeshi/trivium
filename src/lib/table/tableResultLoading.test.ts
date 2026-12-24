@@ -3,6 +3,7 @@ import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 
 test('the table waits for its first result before creating evidence rows, while known results retain uncached scroll slots', () => runSvelteTest(String.raw`
 globalThis.document={dispatchEvent:()=>true,activeElement:null,documentElement:{style:{setProperty(){}}}};
+const {get}=await import("svelte/store");
 globalThis.HTMLElement=class {};
 const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
 const {normalizeRow}=await import('./src/lib/table/state.ts');
@@ -33,13 +34,13 @@ assert.ok(state.virtualRows.slice(1).every(item=>item.row===null),'known results
 const comparisons=[];
 table.$on('investigate',event=>comparisons.push(event.detail.mode));
 workspace.selectAllRows(true);
-workspace.filtersPending.set(true);await tick();
+workspace.pendingFilters.set({ filters: get(workspace.appliedFilters), resetScroll: false });await tick();
 state.compareRows();
 workspace.selectAllRows(false);
 workspace.toggleRowSelection(0);
 assert.deepEqual(comparisons,[]);
 assert.equal(table.$capture_state().$selectedCount,5);
-workspace.filtersPending.set(false);await tick();
+workspace.pendingFilters.set(null);await tick();
 state.compareRows();
 assert.deepEqual(comparisons,['compare']);
 globalThis.MouseEvent=class {};

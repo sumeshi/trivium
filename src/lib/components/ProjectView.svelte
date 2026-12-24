@@ -91,11 +91,11 @@
     restoreHistory, setHistoryProject, projectDetail: projectDetailStore, backend: backendStore,
     visibleColumns, hiddenColumns, frozenThrough, columnOrder, columnFormats, columnLabels, search, searchColumns, flagFilter,
     bookmarkedOnly, sortKey, sortDirection, isExporting,
-    totalRows, totalFilteredRows, appliedResultLoading, queryCountKnown, resultStatus, queryError, flaggedCount,
+    totalRows, totalFilteredRows, appliedResultLoading, resultStatus, queryError, flaggedCount,
     expandedCell, memoEditor, scrollLeft, pendingJump,
     bodyScrollEl, headerScrollEl, currentProjectId,
-    viewGeneration, invalidateViewRequests, rowSelection, selectedCount, selectionNeedsValidation, appliedFilters, sortRevision,
-    conditionPayload, conditionTree, filterInputs,
+    viewGeneration, invalidateViewRequests, rowSelection, selectedCount, appliedFilters, sortRevision,
+    conditionPayload, conditionTree, filterInputs, pendingFilters,
   } = workspace;
 
   const dispatch = createEventDispatcher<{
@@ -116,7 +116,6 @@
   let initialized = false;
   let filterStatusHeight = 26;
   let filterTimeout: ReturnType<typeof setTimeout> | null = null;
-  let pendingFilters: { filters: QueryFilters; resetScroll: boolean; restoredRow?: number } | null = null;
   let lastSortRevision = 0;
   let lastSearchValue: string | null = null;
   let lastFlagFilter: FlagFilterValue | null = null;
@@ -272,9 +271,9 @@
     noteColumnWidth: () => noteColumnWidth,
     groupPanel: () => filterControls?.snapshotGrouping() ?? (groupSettings
       ? { ...groupSettings, filter: workspace.snapshotGroupFilter() } : undefined),
-    logicalRow: () => pendingFilters?.resetScroll ? 0 : pendingFilters?.restoredRow ?? pendingScrollRow ?? rowOffset(),
+    logicalRow: () => $pendingFilters?.resetScroll ? 0 : $pendingFilters?.restoredRow ?? pendingScrollRow ?? rowOffset(),
     scrollLeft: () => {
-      if (pendingFilters?.resetScroll) return 0;
+      if ($pendingFilters?.resetScroll) return 0;
       if (pendingScrollLeft !== null) return pendingScrollLeft;
       const body = get(bodyScrollEl);
       return body?.isConnected ? body.scrollLeft : get(scrollLeft);
@@ -481,7 +480,7 @@
       clearTimeout(filterTimeout);
       filterTimeout = null;
     }
-    pendingFilters = null;
+    $pendingFilters = null;
     const savedResult = tabSession?.selectionSignature === workspace.querySignature(filters) ? tabSession : null;
     const cancelledSearchPage = savedResult?.cancelledSearchPage;
     const canLoadRows = queries.initialize(filters, cancelledSearchPage);
@@ -587,7 +586,7 @@
     const searchColumnsChanged = signature !== lastSearchColumnsSignature;
     const conditionChanged = conditionJson !== lastConditionJson;
     const restoredRow = conditionChanged ? applyingHistory ?? undefined
-      : flagChanged || bookmarkedChanged ? undefined : pendingFilters?.restoredRow;
+      : flagChanged || bookmarkedChanged ? undefined : $pendingFilters?.restoredRow;
     if (conditionChanged && applyingHistory !== null) {
       applyingHistory = null;
     } else if (conditionChanged) {
@@ -605,12 +604,10 @@
     if ($sortRevision !== lastSortRevision) {
       cancelNavigation();
       lastSortRevision = $sortRevision;
-      if (pendingFilters) flushPendingFilters();
+      if ($pendingFilters) flushPendingFilters();
       else void applyFilters(filters, false, true);
     }
   }
-
-  $: workspace.filtersPending.set(pendingFilters !== null);
 
   const closeCell = () => {
     expandedCell.set(null);
@@ -621,7 +618,7 @@
     const applied = get(appliedFilters);
     const resetScroll = restoredRow === undefined && (filters.flagFilter !== applied.flagFilter
       || filters.bookmarkedOnly !== applied.bookmarkedOnly || JSON.stringify(filters.condition) !== JSON.stringify(applied.condition));
-    pendingFilters = { filters, resetScroll, restoredRow };
+    $pendingFilters = { filters, resetScroll, restoredRow };
     if (filterTimeout) {
       clearTimeout(filterTimeout);
     }
@@ -633,8 +630,8 @@
     if (filterTimeout) clearTimeout(filterTimeout);
     filterTimeout = null;
     if (!initialized || destroyed || closing) return;
-    const scheduled = pendingFilters;
-    pendingFilters = null;
+    const scheduled = $pendingFilters;
+    $pendingFilters = null;
     if (!scheduled) return;
     void applyFilters(scheduled.filters, scheduled.resetScroll, false, scheduled.restoredRow);
   };
@@ -644,20 +641,20 @@
     // Let bound inputs and the filter observer publish their latest snapshot.
     await tick();
     if (!initialized || destroyed || closing || projectId !== $currentProjectId) return;
-    if (!pendingFilters && get(queryError)?.cancelled) void queries.retryFailedPage();
+    if (!$pendingFilters && get(queryError)?.cancelled) void queries.retryFailedPage();
     else flushPendingFilters();
   };
 
   const forceRefreshFilteredRows = (resetScroll: boolean, retryCancelled = false) => {
     if (!projectDetail || closing) return Promise.resolve();
     if (!resetScroll && !retryCancelled && get(queryError)?.cancelled) return Promise.resolve();
-    const restoredRow = pendingFilters?.restoredRow;
-    resetScroll ||= pendingFilters?.resetScroll === true;
+    const restoredRow = $pendingFilters?.restoredRow;
+    resetScroll ||= $pendingFilters?.resetScroll === true;
     if (filterTimeout) {
       clearTimeout(filterTimeout);
       filterTimeout = null;
     }
-    pendingFilters = null;
+    $pendingFilters = null;
     return applyFilters(get(filterInputs), resetScroll, true, restoredRow);
   };
 
@@ -710,36 +707,15 @@
       return;
     }
     flushPendingFilters();
-    const filters = get(appliedFilters);
-    if (workspace.annotationResultPending()) {
-      dispatch('notify', { message: 'Wait for annotation changes to finish before exporting.', tone: 'error' });
-      return;
-    }
-    // The displayed result counts lag the applied QuerySpec until a page of
-    // the new result returns. Do not open a dialog whose counts and export
-    // target disagree. This covers a scrolled position too, where the first
-    // request is not page 0.
-    if ($appliedResultLoading || !$queryCountKnown || (get(selectionNeedsValidation) && get(selectedCount) > 0)) {
-      const failure = get(queryError);
-      const pending = $appliedResultLoading || (get(selectionNeedsValidation) && !failure);
-      dispatch('notify', {
-        message: pending ? 'Wait for the current query to finish before exporting.' : 'Retry the failed query before exporting.',
-        tone: 'error'
-      });
+    const rows = workspace.captureRows(get(selectedCount) ? 'selection' : 'filtered');
+    if (typeof rows === 'string') {
+      dispatch('notify', { message: rows, tone: 'error' });
       return;
     }
     const labelsFor = (ids: string[] = []) => new Map(ids.map(id => [id, $columnLabels.get(id) ?? id]));
     exportSnapshot = {
-      ...filters,
-      resultToken: get(workspace.resultToken),
-      searchColumns: [...filters.searchColumns],
-      sortKey: $sortKey,
-      sortDirection: $sortDirection,
-      selection: $rowSelection,
-      // The metadata preserves the evidence row count while a query loads.
+      ...rows,
       totalRows: projectDetail.project.meta.total_records,
-      totalFilteredRows: $totalFilteredRows,
-      selectedCount: $selectedCount,
       allColumns: [...projectDetail.columns],
       annotationSourceLabels: labelsFor(projectDetail.annotation_source_columns),
       possibleAnnotationLabels: labelsFor(projectDetail.possible_annotation_columns),

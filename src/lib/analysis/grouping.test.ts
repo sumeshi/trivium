@@ -266,7 +266,7 @@ const occurrence={timestamp:'2026-12-02T00:00:00.000000001Z',rowIndex:42};
 let pending=false;
 globalThis.__annotations=writable({});
 globalThis.__workspace={
- annotationResultPending:()=>pending,
+ captureRows:()=>pending?'Wait for annotation changes.':{},
  backend:writable({groupTree:async request=>{calls.push(request);return {columns:request.groupColumns,
   result_token:'displayed',datetimeFormats:{timestamp:null},
   nodes:[{label:'alpha',value:'alpha',count:2,children:[],first:occurrence,last:occurrence}],total:2};}}),
