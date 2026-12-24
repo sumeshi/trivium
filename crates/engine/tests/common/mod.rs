@@ -14,6 +14,12 @@ use trivium_engine::models::ProjectRow;
 use trivium_engine::ops::projects::{self, CreateProjectPayload, ProjectRequest};
 use trivium_engine::store::ProjectsStore;
 
+// Each test binary has its own lock for process-wide counters or scheduler state.
+pub fn serial() -> parking_lot::MutexGuard<'static, ()> {
+    static LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+    LOCK.lock()
+}
+
 pub fn workspace() -> (tempfile::TempDir, ProjectsStore) {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().to_owned()).unwrap();

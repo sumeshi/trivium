@@ -1,7 +1,7 @@
 //! Compare indexed Polars evaluation with the scalar condition evaluator and
 //! measure real heap allocations independently of timing and mocked counters.
 use trivium_engine::ops::rows::QueryFilters;
-#[path = "support/bound_eval.rs"]
+#[path = "common/bound_eval.rs"]
 pub mod bound_eval;
 use bound_eval::{eval_prepared, search_to_node};
 
