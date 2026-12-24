@@ -6,15 +6,19 @@ import {
   BulkUndoRejectedError,
   CatalogRejectedError,
   ERROR_MESSAGES,
+  StorageRejectedError,
   errorMessage,
   importSourceErrorMessage,
   isBulkPreviewStale,
   isBulkUndoRejected,
+  isDateTimeFormatRejection,
   isJobCancelled,
   isJobLimitError,
   isMemoConflict,
   isResultChanged,
+  isStorageRejected,
   rethrowCatalogError,
+  rethrowStorageRejection,
 } from "./errors.ts";
 
 const wrapped = (cause: unknown) => new Error("Rules saved. Apply failed: context", { cause });
@@ -113,4 +117,31 @@ test("envelope classifications preserve their dedicated error types and messages
   for (const error of [null, undefined, "Import failed.", new Error("Import failed."), { sourceError: 1 }]) {
     assert.equal(importSourceErrorMessage(error), null);
   }
+});
+
+test("storage rejections preserve their message and classify expected failures", () => {
+  assert.throws(
+    () => rethrowStorageRejection({ rejection: "Enter a valid date/time format." }),
+    error => error instanceof StorageRejectedError
+      && error.message === "Enter a valid date/time format.",
+  );
+  assert.throws(
+    () => rethrowStorageRejection({ rejection: "The date/time format changed. Reload the saved project before editing it again." }),
+    error => error instanceof StorageRejectedError,
+  );
+  const rejection = new StorageRejectedError("Invalid format regex: bad");
+  assert.equal(isStorageRejected(rejection), true);
+  assert.equal(isStorageRejected(wrapped(rejection)), true);
+  assert.equal(isDateTimeFormatRejection(rejection), true);
+  assert.equal(isDateTimeFormatRejection("Unknown format token: q."), true);
+  assert.equal(isDateTimeFormatRejection("Disk full."), false);
+  assert.equal(isStorageRejected("Invalid preset search columns."), true);
+  assert.equal(isStorageRejected({ catalogError: "Unknown view column: c9." }), true);
+  assert.equal(isStorageRejected("Disk full."), false);
+  assert.equal(errorMessage({ rejection: "Enter a valid date/time format." }), "Enter a valid date/time format.");
+  assert.equal(isDateTimeFormatRejection({ rejection: "Enter a valid date/time format." }), true);
+  const plain = new Error("Disk full.");
+  assert.throws(() => rethrowStorageRejection(plain), error => error === plain);
+  const malformed = { rejection: 1 };
+  assert.throws(() => rethrowStorageRejection(malformed), error => error === malformed);
 });

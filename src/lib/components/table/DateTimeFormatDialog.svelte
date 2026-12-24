@@ -29,6 +29,7 @@
   let saving = false;
 
   $: selectedPattern = mode === 'auto' ? null : pattern;
+  $: canApply = selectedPattern !== '' && !previewing && !previewError;
   $: if (active) queuePreview(selectedPattern);
 
   export function hasUnsavedChanges(): boolean {
@@ -81,11 +82,12 @@
     if (!saving) dismiss();
   };
   const submit = async () => {
-    if (!active || saving || selectedPattern === '') return;
+    const nextPattern = mode === 'auto' ? null : pattern;
+    if (!active || saving || nextPattern === '' || previewing || previewError) return;
     saving = true;
     saveError = '';
     try {
-      await saveDateTimeFormat({ projectId, columnId, pattern: selectedPattern, expected: original });
+      await saveDateTimeFormat({ projectId, columnId, pattern: nextPattern, expected: original });
       if (active) dismiss();
     } catch (reason) {
       if (active) saveError = errorMessage(reason, 'Could not save the date/time format.');
@@ -155,7 +157,7 @@
     {#if saveError}<p class="error" role="alert">{saveError}</p>{/if}
     <div class="dialog-actions">
       <button type="button" class="ghost" aria-disabled={saving} on:click={cancel}>Cancel</button>
-      <button type="submit" class="primary" aria-disabled={saving || selectedPattern === ''}>
+      <button type="submit" class="primary" aria-disabled={saving || !canApply}>
         {saving ? 'Applying…' : 'Apply'}
       </button>
     </div>

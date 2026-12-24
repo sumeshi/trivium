@@ -3,6 +3,7 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 use rusqlite::{Connection, OptionalExtension};
 
+use crate::error::AppError;
 use crate::models::ProjectMeta;
 
 use super::sqlite::{
@@ -91,7 +92,11 @@ pub fn insert_project_meta(project_dir: &Path, meta: &ProjectMeta) -> Result<()>
 }
 
 fn metadata_for_edit(db: &Connection, project_id: uuid::Uuid) -> Result<ProjectMeta> {
-    let meta = read_metadata(db)?.context("Project not found.")?;
+    let Some(meta) = read_metadata(db)? else {
+        return Err(anyhow::Error::new(AppError::Rejected(
+            "Project not found.".into(),
+        )));
+    };
     if meta.id != project_id {
         bail!("Saved case metadata ID does not match project {project_id}.");
     }
@@ -108,7 +113,9 @@ fn needs_update(
         return Ok(false);
     }
     if current != expected {
-        bail!("The {field} changed. Reload the saved project before editing it again.");
+        return Err(anyhow::Error::new(AppError::Rejected(format!(
+            "The {field} changed. Reload the saved project before editing it again."
+        ))));
     }
     Ok(true)
 }
