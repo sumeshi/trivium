@@ -226,24 +226,34 @@ impl Drop for PendingResult<'_> {
         if self.ready {
             return;
         }
-        if let Err(error) = delete_project(
+        let removed = match delete_project(
             self.store,
             ProjectRequest {
                 project_id: self.id,
             },
         ) {
+            Ok(()) => true,
+            Err(error) => {
+                eprintln!(
+                    "[workspace] failed to delete temporary result {} through the deletion workspace: {error}; removing directly",
+                    self.id
+                );
+                // This newly generated directory is exclusively ours. A failed
+                // annotation write may also leave its metadata unreadable.
+                crate::store::remove_workspace_directory(
+                    &self.store.project_dir(&self.id),
+                    "temporary result workspace",
+                )
+            }
+        };
+        if removed {
+            super::projects::release_temporary_lease(self.store, &self.id);
+        } else {
             eprintln!(
-                "[workspace] failed to delete temporary result {} through the deletion workspace: {error}; removing directly",
+                "[workspace] temporary result {} could not be removed; retaining its lease for cleanup",
                 self.id
             );
-            // This newly generated directory is exclusively ours. A failed
-            // annotation write may also leave its metadata unreadable.
-            crate::store::remove_workspace_directory(
-                &self.store.project_dir(&self.id),
-                "temporary result workspace",
-            );
         }
-        super::projects::release_temporary_lease(self.store, &self.id);
     }
 }
 

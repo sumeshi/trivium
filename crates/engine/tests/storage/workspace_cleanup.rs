@@ -1,6 +1,9 @@
 use std::{fs, path::Path};
 
-use trivium_engine::{ops::projects::list_projects, store::ProjectsStore};
+use trivium_engine::{
+    ops::projects::list_projects,
+    store::{fail_workspace_removal_for, ProjectsStore},
+};
 use uuid::Uuid;
 
 fn create_staging_workspace(workspace: &Path, name: &str) -> std::path::PathBuf {
@@ -95,32 +98,45 @@ fn legacy_workspaces_without_a_lease_need_age_and_ownership_before_cleanup() {
     assert!(store.staging_root().is_dir());
 }
 
-#[cfg(unix)]
+#[test]
+fn orphaned_staging_leases_are_swept_when_no_workspace_exists() {
+    let root = tempfile::tempdir().unwrap();
+    let workspace = root.path().join("workspace");
+    let orphan_name = Uuid::new_v4().to_string();
+    let orphan = write_lease(&workspace, &orphan_name);
+    let active_name = Uuid::new_v4().to_string();
+    let active = write_lease(&workspace, &active_name);
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&active)
+        .unwrap();
+    lock.lock().unwrap();
+
+    let store = ProjectsStore::new(workspace.clone()).unwrap();
+    assert!(!orphan.exists());
+    assert!(active.is_file(), "an active lease marker must be preserved");
+
+    drop(lock);
+    list_projects(&store).unwrap();
+    assert!(!active.exists());
+}
+
 #[test]
 fn failed_stale_cleanup_keeps_the_lease_marker_for_a_later_retry() {
-    use std::os::unix::fs::PermissionsExt;
-
     let root = tempfile::tempdir().unwrap();
     let workspace = root.path().join("workspace");
     let store = ProjectsStore::new(workspace.clone()).unwrap();
     let id = Uuid::new_v4().to_string();
     let directory = create_staging_workspace(&workspace, &id);
     let lease_path = write_lease(&workspace, &id);
-    let protected = directory.join("protected");
-    fs::create_dir(&protected).unwrap();
-    fs::write(protected.join("locked"), b"retained").unwrap();
-    let original = fs::metadata(&protected).unwrap().permissions();
-    fs::set_permissions(&protected, fs::Permissions::from_mode(0o555)).unwrap();
-    if fs::write(protected.join("probe"), b"probe").is_ok() {
-        fs::set_permissions(&protected, original).unwrap();
-        return;
-    }
 
+    let fault = fail_workspace_removal_for(&directory);
     list_projects(&store).unwrap();
     assert!(directory.exists());
     assert!(lease_path.is_file());
 
-    fs::set_permissions(&protected, original).unwrap();
+    drop(fault);
     list_projects(&store).unwrap();
     assert!(!directory.exists());
     assert!(!lease_path.exists());

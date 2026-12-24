@@ -10,7 +10,9 @@ polars = { version = "0.55.2", default-features = false, features = ["parquet", 
 serde = { version = "1.0", features = ["derive"] }
 # The engine needs exact JSON number text. The desktop crate can share the
 # same build; the extra features do not change its command payloads.
-serde_json = { version = "1.0", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
+# strict_json uses serde_json's versioned private NumberTestingExt to build
+# exact numbers; keep this exact pin and update that integration when bumping.
+serde_json = { version = "=1.0.157", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
 thiserror = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 

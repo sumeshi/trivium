@@ -13,7 +13,8 @@ use super::json_source::with_pointer_token;
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 // serde_json exposes its unchecked exact-text Number constructor only through
-// its patch-versioned private testing module.
+// its patch-versioned private testing module. Cargo.toml pins serde_json to
+// =1.0.157; update this import alongside any version bump.
 use serde_json::__private157::NumberTestingExt as _;
 use serde_json::{Map, Number, Value};
 
