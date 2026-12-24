@@ -369,27 +369,19 @@ test("a replacement requested during startup waits for saved wallpaper strength"
 
 test("rejected appearance preferences warn immediately without blocking close", async () => {
   await environment(async f => {
-    for (const change of [() => setTheme("dark"), () => setTableTextSize(115)]) {
-      f.holdWrite(Promise.reject(ERROR_MESSAGES.storageQueueFull));
-      try {
-        await change();
-        assert.deepEqual(get(toast), { message: ERROR_MESSAGES.storageQueueFull, tone: "error" });
-        await flushAllSaves();
-      } finally { clearToasts(); }
-    }
-  });
-});
-
-test("preference validation rejections are surfaced without recording a save failure", async () => {
-  await environment(async f => {
-    const message = "Preferences must contain at most 4 KiB of valid JSON.";
-    for (const change of [() => setTheme("dark"), () => setTableTextSize(115)]) {
-      f.holdWrite(Promise.reject({ rejection: message }));
-      try {
-        await change();
-        assert.deepEqual(get(toast), { message, tone: "error" });
-        await flushAllSaves();
-      } finally { clearToasts(); }
+    const invalid = "Preferences must contain at most 4 KiB of valid JSON.";
+    for (const [failure, message] of [
+      [ERROR_MESSAGES.storageQueueFull, ERROR_MESSAGES.storageQueueFull],
+      [{ rejection: invalid }, invalid],
+    ] as const) {
+      for (const change of [() => setTheme("dark"), () => setTableTextSize(115)]) {
+        f.holdWrite(Promise.reject(failure));
+        try {
+          await change();
+          assert.deepEqual(get(toast), { message, tone: "error" });
+          await flushAllSaves();
+        } finally { clearToasts(); }
+      }
     }
   });
 });
