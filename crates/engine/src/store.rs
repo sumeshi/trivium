@@ -236,20 +236,6 @@ impl ProjectsStore {
         Ok(path)
     }
 
-    /// Original evidence files recorded by saved cases, including damaged
-    /// metadata or mismatched case IDs whenever the source path is readable.
-    pub(crate) fn original_source_paths(&self) -> Result<impl Iterator<Item = PathBuf>> {
-        Ok(fs::read_dir(self.checked_projects_root()?)?
-            .flatten()
-            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-            .filter_map(|entry| {
-                storage::read_project_source(&entry.path())
-                    .ok()
-                    .flatten()
-                    .map(PathBuf::from)
-            }))
-    }
-
     pub fn try_all(&self) -> Result<Vec<ProjectMeta>> {
         let (projects, warnings) = self.scan_projects()?;
         if let Some(warning) = warnings.first() {

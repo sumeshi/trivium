@@ -219,7 +219,7 @@ This exports all matches from the failed-login search above, including matches b
 {"version":"0.8.0","id":7,"method":"export","params":{"projectId":"PROJECT_UUID","search":"\"failed login\"","scope":"filtered","destination":"/data/failed-logins.csv","includeAnnotations":false}}
 ```
 
-Use a new destination unless replacement is authorized (`allowOverwrite:true`). This cannot override protection for source files recorded in the workspace. Set `columns` to an ordered array of IDs. The result `columns` lists CSV headers including annotation columns. Reuse `columnIds` as `columns` to select the same data columns in order. Annotations are included by default. Even with `includeAnnotations:false`, original columns can contain earlier annotations and JSON parents can contain excluded fields. Review the output and top-level `warnings` before sharing.
+Use a new destination unless replacement is authorized (`allowOverwrite:true`). Source files are protected. If the workspace cannot verify them, choose a new destination. Set `columns` to an ordered array of IDs. The result `columns` lists CSV headers including annotation columns. Reuse `columnIds` as `columns` to select the same data columns in order. Annotations are included by default. Even with `includeAnnotations:false`, original columns can contain earlier annotations and JSON parents can contain excluded fields. Review the output and top-level `warnings` before sharing.
 
 #### Annotations
 

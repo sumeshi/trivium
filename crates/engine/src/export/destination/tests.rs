@@ -58,7 +58,7 @@ fn a_directory_is_never_an_output_file_even_with_overwrite_consent() {
 }
 
 #[test]
-fn damaged_or_missing_project_metadata_does_not_block_unrelated_outputs() {
+fn existing_outputs_require_a_complete_source_check_but_new_files_do_not() {
     use crate::ops::projects::{create_project, CreateProjectPayload};
     let fixture = Fixture::new(false);
     let source = fixture.root.join("source.csv");
@@ -78,13 +78,6 @@ fn damaged_or_missing_project_metadata_does_not_block_unrelated_outputs() {
     .unwrap();
     let empty = fixture.store.project_dir(&Uuid::new_v4());
     fs::create_dir_all(&empty).unwrap();
-    let damaged = fixture.store.project_dir(&Uuid::new_v4());
-    fs::create_dir_all(&damaged).unwrap();
-    fs::write(
-        damaged.join(crate::storage::PROJECT_DATABASE),
-        b"not a database",
-    )
-    .unwrap();
     let output = fixture.root.join("output.csv");
     fs::write(&output, b"existing output").unwrap();
 
@@ -107,13 +100,34 @@ fn damaged_or_missing_project_metadata_does_not_block_unrelated_outputs() {
         .unwrap_err()
         .to_string()
         .contains("original evidence file"));
+    let damaged = fixture.store.project_dir(&Uuid::new_v4());
+    fs::create_dir_all(&damaged).unwrap();
+    fs::write(
+        damaged.join(crate::storage::PROJECT_DATABASE),
+        b"not a database",
+    )
+    .unwrap();
+    let error = validate_destination(&output, &fixture.store, true).unwrap_err();
+    assert!(error.to_string().contains("Cannot verify"), "{error}");
     fs::remove_file(&source).unwrap();
     assert_eq!(
         validate_destination(&source, &fixture.store, true).unwrap(),
         PublishMode::CreateNew
     );
+    fs::remove_dir_all(damaged).unwrap();
     assert!(validate_destination(&output, &fixture.store, true).is_ok());
-    fs::remove_dir_all(fixture.store.project_dir(&project.meta.id)).unwrap();
+    let db = rusqlite::Connection::open(fixture.store.database_path(&project.meta.id)).unwrap();
+    db.execute(
+        "UPDATE project_state SET metadata=json_remove(metadata, '$.source_path')",
+        [],
+    )
+    .unwrap();
+    assert!(validate_destination(&output, &fixture.store, true)
+        .unwrap_err()
+        .to_string()
+        .contains("Cannot verify"));
+    db.execute("UPDATE project_state SET deleted=1", [])
+        .unwrap();
     assert!(validate_destination(&output, &fixture.store, true).is_ok());
 }
 

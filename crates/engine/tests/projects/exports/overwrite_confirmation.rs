@@ -163,6 +163,29 @@ fn source_evidence_is_never_replaced_even_with_consent() {
 }
 
 #[test]
+fn locked_case_blocks_overwrites_but_not_new_files() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("store")).unwrap();
+    let original = root.path().join("original.csv");
+    let first = create(&store, &original);
+    let second = create(&store, &root.path().join("other.csv"));
+    let before = fs::read(&original).unwrap();
+    let fresh = root.path().join("new.csv");
+    let db = rusqlite::Connection::open(store.database_path(&first)).unwrap();
+    db.execute_batch("PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE;")
+        .unwrap();
+
+    output("CSV", &store, second, first, &fresh, true).unwrap();
+    let error = output("CSV", &store, second, first, &original, true).unwrap_err();
+    assert!(matches!(error, AppError::InvalidInput(_)), "{error}");
+    assert_eq!(fs::read(&original).unwrap(), before);
+
+    drop(db);
+    output("CSV", &store, second, first, &fresh, true).unwrap();
+    assert!(output("CSV", &store, second, first, &original, true).is_err());
+}
+
+#[test]
 fn source_evidence_remains_protected_when_case_metadata_id_is_mismatched() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("store")).unwrap();

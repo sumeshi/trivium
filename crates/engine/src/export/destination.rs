@@ -117,13 +117,12 @@ fn existing_output(destination: &Path, store: &ProjectsStore) -> Result<bool, Ap
                 .into())
         }
     };
-    // Imports record canonical paths. Identity also covers hard-link aliases.
-    for source in store.original_source_paths()? {
-        if matches_managed_path(&destination_path, &source, false)
-            || regular_file_identity(&source).is_ok_and(|handle| handle == destination)
-        {
-            return Err(source_evidence_error());
-        }
+    if matches_original_source(store, &destination_path, &destination).map_err(|error| {
+        AppError::InvalidInput(format!(
+            "Cannot verify the original evidence files. Retry or choose a new file name. {error}"
+        ))
+    })? {
+        return Err(source_evidence_error());
     }
     let mut pending = directories;
     pending.extend(files);
@@ -149,20 +148,51 @@ fn existing_output(destination: &Path, store: &ProjectsStore) -> Result<bool, Ap
             for entry in fs::read_dir(&path).context("failed to inspect managed directory")? {
                 pending.push(entry.context("failed to inspect managed entry")?.path());
             }
-        } else if metadata.is_file() {
-            match regular_file_identity(&path) {
-                Ok(handle) if handle == destination => return Err(managed_error()),
-                Ok(_) => {}
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    return Err(anyhow::Error::new(error)
-                        .context("failed to inspect managed file identity")
-                        .into())
-                }
-            }
+        } else if metadata.is_file()
+            && same_file_if_present(&path, &destination)
+                .context("failed to inspect managed file identity")?
+        {
+            return Err(managed_error());
         }
     }
     Ok(true)
+}
+
+// A partial scan can never authorize replacing an existing file.
+fn matches_original_source(
+    store: &ProjectsStore,
+    path: &Path,
+    destination: &same_file::Handle,
+) -> anyhow::Result<bool> {
+    for entry in fs::read_dir(store.checked_projects_root()?)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let Some(source) =
+            crate::storage::read_project_source(&entry.path()).with_context(|| {
+                format!(
+                    "Could not read project {}.",
+                    entry.file_name().to_string_lossy()
+                )
+            })?
+        else {
+            continue;
+        };
+        let source = Path::new(&source);
+        if matches_managed_path(path, source, false) || same_file_if_present(source, destination)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn same_file_if_present(path: &Path, destination: &same_file::Handle) -> io::Result<bool> {
+    match regular_file_identity(path) {
+        Ok(handle) => Ok(&handle == destination),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 // Use the nonblocking regular-file open on Unix before testing hard-link identity.
