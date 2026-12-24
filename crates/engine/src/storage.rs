@@ -64,7 +64,15 @@ pub fn lock_catalog(directory: &Path) -> Result<fs::File> {
     if let Ok(metadata) = fs::symlink_metadata(&path) {
         anyhow::ensure!(metadata.is_file(), "Invalid catalog lock file.");
     }
-    let file = fs::OpenOptions::new()
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options
         .read(true)
         .write(true)
         .create(true)
@@ -202,9 +210,9 @@ fn write_file_atomic_with(
 ) -> Result<()> {
     cleanup_stale_temporary_files(path);
     let temp = temporary_path(path);
+    let mut file = create_private_file(&temp)
+        .with_context(|| format!("failed to create temporary file {temp:?}"))?;
     let result = (|| -> Result<()> {
-        let mut file = create_private_file(&temp)
-            .with_context(|| format!("failed to create temporary file {temp:?}"))?;
         write(&mut file, data)
             .with_context(|| format!("failed to write temporary file {temp:?}"))?;
         file.sync_all()

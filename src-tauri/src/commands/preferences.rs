@@ -2,9 +2,7 @@ use std::{fs, io, path::Path};
 
 use serde::Deserialize;
 use tauri::Manager;
-use trivium_engine::{
-    error::AppError, storage::write_file_atomic, store::set_private_file_permissions,
-};
+use trivium_engine::{error::AppError, storage::write_file_atomic};
 use uuid::Uuid;
 
 use super::{
@@ -99,8 +97,7 @@ fn write(directory: &Path, key: Preference, text: &str) -> Result<(), AppError> 
     ensure_preferences_root(directory)?;
     let path = directory.join(key.filename());
     ordinary_file_exists(&path)?;
-    write_file_atomic(&path, text.as_bytes()).map_err(AppError::Other)?;
-    set_private_file_permissions(&path).map_err(|error| AppError::Other(error.into()))
+    write_file_atomic(&path, text.as_bytes()).map_err(AppError::Other)
 }
 
 #[tauri::command]

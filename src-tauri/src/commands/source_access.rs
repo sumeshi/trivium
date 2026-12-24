@@ -97,13 +97,15 @@ pub(crate) enum PickerKind {
     Wallpaper,
 }
 
+const DATA_EXTENSIONS: &[&str] = &["csv", "json", "jsonl", "ndjson"];
+
 impl PickerKind {
     fn dialog(self) -> (&'static str, &'static str, &'static [&'static str], bool) {
         match self {
             Self::Data => (
                 "Choose data files",
                 "Data files (CSV / JSON / JSONL / NDJSON)",
-                &["csv", "json", "jsonl", "ndjson"],
+                DATA_EXTENSIONS,
                 true,
             ),
             Self::Theme => ("Choose theme file", "Trivium theme JSON", &["json"], false),
@@ -345,7 +347,7 @@ fn classify_drop_file(path: &Path) -> DropCandidate {
     let Some(extension) = path.extension().and_then(|extension| extension.to_str()) else {
         return DropCandidate::Ignored;
     };
-    if !["csv", "json", "jsonl", "ndjson"]
+    if !DATA_EXTENSIONS
         .iter()
         .any(|allowed| extension.eq_ignore_ascii_case(allowed))
     {

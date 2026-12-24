@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { get } from 'svelte/store';
-import { createFileDrop, DATA_PICKER_EXTENSIONS, UNSUPPORTED_DROP } from './fileDrop.ts';
+import { createFileDrop, UNSUPPORTED_DROP } from './fileDrop.ts';
 
 function fixture() {
   let blocked: string | null = null;
@@ -60,14 +60,6 @@ test('non-UTF-8 dropped paths are reported separately from unsupported files', a
   await drop.handle({ type: 'drop', batch: 'second', paths: [], ignored: 0, nonUtf8: 2 });
   assert.deepEqual(selected, [['one.csv']]);
   assert.equal(notices[1], '2 items have paths that cannot be represented as UTF-8 and will be skipped.');
-});
-
-test('the case-sensitive picker admits supported data extensions in mixed case', () => {
-  const extensions = ['CsV', 'jSoN', 'JsOnL', 'NdJsOn'];
-  for (const extension of extensions) assert.ok(DATA_PICKER_EXTENSIONS.includes(extension));
-  assert.equal(new Set(DATA_PICKER_EXTENSIONS).size, 8 + 16 + 32 + 64);
-  assert.deepEqual(new Set(DATA_PICKER_EXTENSIONS.map(extension => extension.toLowerCase())),
-    new Set(['csv', 'json', 'jsonl', 'ndjson']));
 });
 
 test('busy, closing or dialog state is checked again at drop time', async () => {

@@ -1,5 +1,4 @@
 import { get, writable } from 'svelte/store';
-import { caseInsensitivePickerExtensions } from '../utils/pickerExtensions.ts';
 
 export type FileDropEvent =
   | { type: 'enter'; supported: number; ignored: number; nonUtf8?: number }
@@ -9,7 +8,6 @@ export type FileDropEvent =
 export type FileDropState = { supported: number; ignored: number; nonUtf8: number; blocked: string | null };
 const dataExtensions = ['csv', 'json', 'jsonl', 'ndjson'];
 export const DATA_FILE_TYPES = dataExtensions.map(extension => extension.toUpperCase()).join(' / ');
-export const DATA_PICKER_EXTENSIONS = caseInsensitivePickerExtensions(dataExtensions);
 export const UNSUPPORTED_DROP = `Only ${DATA_FILE_TYPES} files are supported.`;
 
 /** Native file paths stay on disk. Dropping only stages the import form. */
