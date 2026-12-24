@@ -14,6 +14,8 @@ function deferred<T = void>() {
   return { promise, resolve, reject };
 }
 async function settle() { for (let i = 0; i < 12; i++) await Promise.resolve(); }
+import { errorMessage } from "../errors.ts";
+
 const baseline: FlagEntry = { flag: "", memo: "Sender: <alice@example.org>", tags: ["review"], bookmarked: true };
 function row(id = 2, entry = baseline): ProjectRow {
   return { row_index: id, cells: { c1: { truncated: false, length: Array.from(String(id)).length,  kind: "string", text: String(id) } }, ...entry };
@@ -419,6 +421,37 @@ for (const externalFlag of ["critical", ""]) {
     assert.equal(get(state.workspace.flaggedCount), externalFlag ? 1 : 0);
     assert.equal(get(state.workspace.filteredFlaggedCount), externalFlag ? 1 : 0);
     assert.equal(get(state.workspace.annotationRefreshRequested), 1);
+    state.workspace.dispose();
+  });
+}
+
+for (const kind of ["bookmark", "memo"] as const) {
+  test(`a detached ${kind} save failure is reported by the workspace and rolled back for retry`, async () => {
+    const state = setup(`detached-${kind}`);
+    const projectId = get(state.workspace.currentProjectId)!;
+    const clicked = get(state.workspace.rowsCache).get(2)!;
+    const options = kind === "bookmark"
+      ? { detachedFailure: (error: unknown) => errorMessage(error, "Failed to save bookmark."), isAttached: () => false }
+      : { detachedFailure: () => "Failed to update note.", isAttached: () => false };
+    const patch = kind === "bookmark" ? { bookmarked: false } : { memo: "draft note" };
+    const first = state.workspace.saveAnnotation(projectId, clicked, patch, options);
+    if (kind === "bookmark") assert.equal(get(state.workspace.rowsCache).get(2)?.bookmarked, false);
+    else assert.equal(get(state.workspace.rowsCache).get(2)?.memo, "draft note");
+    state.gates[0].reject(new Error("disk full"));
+    assert.equal(await first, false);
+    assert.deepEqual(state.errors, [kind === "bookmark" ? "disk full" : "Failed to update note."]);
+    const rolledBack = get(state.workspace.rowsCache).get(2)!;
+    assert.equal(rolledBack.bookmarked, baseline.bookmarked);
+    assert.equal(rolledBack.memo, baseline.memo);
+    assert.deepEqual(rolledBack.tags, baseline.tags);
+
+    const retry = state.workspace.saveAnnotation(projectId, clicked, patch, options);
+    state.gates[1].resolve();
+    assert.equal(await retry, true);
+    const persisted = state.entries.get(2)!;
+    assert.equal(persisted.bookmarked, kind === "bookmark" ? false : baseline.bookmarked);
+    assert.equal(persisted.memo, kind === "memo" ? "draft note" : baseline.memo);
+    assert.deepEqual(state.errors, [kind === "bookmark" ? "disk full" : "Failed to update note."]);
     state.workspace.dispose();
   });
 }

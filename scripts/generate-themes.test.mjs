@@ -17,7 +17,11 @@ test('adding one JSON registers its ID, label, order and stylesheet without a ma
     assert.deepEqual(generateThemes(options).map(definition => definition.id), ['light', 'future']);
     assert.match(readFileSync(options.typescriptPath, 'utf8'), /"name": "Future"/);
     assert.match(readFileSync(options.cssPath, 'utf8'), /\[data-theme="future"\]/);
-    assert.match(readFileSync(options.cssPath, 'utf8'), /--accent: #234567/);
+    const cssText = readFileSync(options.cssPath, 'utf8');
+    assert.match(cssText, /--accent: #234567/);
+    const futureBlock = /\[data-theme="future"\]\s*\{([^}]*)\}/.exec(cssText)?.[1] ?? '';
+    assert.match(futureBlock, /--flag-safe-selected-border: color-mix\(in srgb, var\(--positive\) 40%, var\(--surface\)\);/);
+    assert.doesNotMatch(cssText, /--bookmark-soft:|--overlay:|--heading:|--shadow-soft:/);
     generateThemes({ ...options, check: true });
     writeFileSync(path.join(directory, 'future.json'), JSON.stringify({ ...future, name: 'Changed' }));
     assert.throws(() => generateThemes({ ...options, check: true }), /stale/);

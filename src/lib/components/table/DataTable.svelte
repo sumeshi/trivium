@@ -98,6 +98,7 @@
   let dateTimeEditor: DateTimeFormatDialog | undefined;
   export function hasDateTimeFormatDialog(): boolean { return dateTimeDialog !== null; }
   export function hasUnsavedDateTimeFormat(): boolean { return dateTimeEditor?.hasUnsavedChanges() ?? false; }
+  export function focusDateTimeFormat(): void { dateTimeEditor?.focusDraft(); }
   let virtualRows: VirtualRow[] = [];
   let resizeObserver: ResizeObserver | null = null;
   let observedScrollEl: HTMLDivElement | null = null;
@@ -488,6 +489,10 @@
     }
     toggleSort(columnId);
   };
+  const columnSortLabel = (label: string, utcOffset: string | undefined, sorted: boolean, direction: string) =>
+    `${label}${utcOffset ? ` (UTC${utcOffset})` : ''}${sorted ? `, sorted ${direction === 'asc' ? 'ascending' : 'descending'}` : ''}`;
+  const columnSortState = (columnId: string) => $sortKey === columnId
+    ? ($sortDirection === 'asc' ? 'ascending' : 'descending') : undefined;
 
   const buildVirtualRows = (
     start: number,
@@ -901,8 +906,9 @@
             {@const utcOffset = columnKinds[column.id] === 'datetime' && $columnFormats[column.id] !== 'iso'
               ? $columnFormats[column.id] : undefined}
             <div
-              class="header-cell column-heading" role="group"
+              class="header-cell column-heading" role="columnheader" tabindex="-1"
               aria-label={`Column ${$columnLabels.get(column.id) ?? column.id}`}
+              aria-sort={columnSortState(column.id)}
               class:sticky={column.frozen}
               class:stickyData={column.frozen}
               class:lastFrozenData={lastFrozen === column.id}
@@ -922,7 +928,8 @@
                 on:contextmenu={(event) => openColumnMenu(event, column.id)}
                 on:keydown={(event) => { columnTab(event, column.index); if (!event.defaultPrevented) columnHeaderKey(event, column.id); }}
                 aria-pressed={$sortKey === column.id}
-                aria-label={`${$columnLabels.get(column.id) ?? column.id}${utcOffset ? ` (UTC${utcOffset})` : ''}`}
+                aria-label={columnSortLabel($columnLabels.get(column.id) ?? column.id, utcOffset,
+                  $sortKey === column.id, $sortDirection)}
                 aria-keyshortcuts="F2"
                 title={`Sort ${$columnLabels.get(column.id) ?? column.id}; drag to move; F2 to resize; right-click for actions`}>
                 <span class="column-heading-title">

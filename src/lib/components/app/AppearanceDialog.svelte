@@ -47,6 +47,16 @@
     preview?.cancel(); preview = null;
     draft = initialDraft = paintedDraft = null;
   };
+  const requestClose = () => {
+    if (busy) return;
+    if (hasUnsavedTheme()) {
+      message = 'Save or cancel your theme changes before closing.';
+      failed = false;
+      focusThemeDraft();
+      return;
+    }
+    dispatch('close');
+  };
   const discardColors = async () => {
     cancelEditing();
     await tick();
@@ -156,7 +166,7 @@
   const keydown = (event: KeyboardEvent) => {
     event.stopPropagation();
     if (composition.blocksShortcut(event)) return;
-    if (event.key === 'Escape') { event.preventDefault(); if (!busy) dispatch('close'); }
+    if (event.key === 'Escape') { event.preventDefault(); requestClose(); }
     if (!isTabKey(event)) return;
     if (busy) { event.preventDefault(); return; }
     const controls = focusableControls();
@@ -166,7 +176,7 @@
     if (event.shiftKey && (active === first || active === dialog)) { event.preventDefault(); last?.focus(); }
     else if (!event.shiftKey && (active === last || active === dialog)) { event.preventDefault(); first?.focus(); }
   };
-  onMount(() => { dialog.querySelector<HTMLElement>('button')?.focus(); });
+  onMount(() => { dialog?.querySelector<HTMLElement>('button')?.focus(); });
   onDestroy(cancelEditing);
 </script>
 
@@ -174,7 +184,7 @@
   <!-- This modal owns the keyboard focus loop and prevents table shortcuts. -->
   <div bind:this={dialog} class="dialog-surface appearance-dialog" role="dialog" aria-modal="true" aria-busy={busy} aria-labelledby="appearance-title" tabindex="-1" on:keydown={keydown} on:compositionstart={composition.start} on:compositionend={composition.end}>
     <PanelHeader divided id="appearance-title" title="Appearance" closeLabel="Close appearance" closeTitle="Close"
-      disabled={busy} on:click={() => dispatch('close')} />
+      disabled={busy} on:click={requestClose} />
     <div class="appearance-content">
       <section class="settings-section" aria-labelledby="appearance-theme-title">
         <h3 id="appearance-theme-title">Theme</h3>
@@ -200,7 +210,7 @@
             <div class="editor-actions dialog-actions">
               <button class="ghost reset-colors" disabled={busy} title="Restore the colors from when editing started" on:click={resetColors}>Reset colors</button>
               <button class="ghost" disabled={busy} on:click={discardColors}>Cancel editing</button>
-              <button class="primary" disabled={busy || !validDraft} on:click={saveColors}>Save theme</button>
+              <button class="primary" disabled={busy || !validDraft || Boolean(contrastWarning)} on:click={saveColors}>Save theme</button>
             </div>
           </div>
         {/if}

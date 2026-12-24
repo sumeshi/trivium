@@ -121,9 +121,11 @@ export function importWallpaper(path: string): Promise<void> {
 }
 export function clearWallpaper(): Promise<void> {
   return acceptSave(() => {
+    const enabledAtStart = enabledRevision;
     const operation = pendingImage.then(async () => {
       await invoke("clear_wallpaper");
-      const settings = { ...get(wallpaper).settings, enabled: false };
+      const current = get(wallpaper).settings;
+      const settings = { ...current, enabled: enabledAtStart === enabledRevision ? false : current.enabled };
       wallpaper.set({ settings, image: null }); wallpaperWarning.set("");
       await persist(settings);
     });

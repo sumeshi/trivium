@@ -171,6 +171,7 @@ assert.equal(cellText('42',0,undefined,[1]),'42');
 assert.equal(cellText('42',1,undefined,[1]),'"42"');
 await tick();await new Promise(r=>setImmediate(r));
 assert.equal(component.$capture_state().expanded,false);assert.equal(calls.length,0);
+assert.equal(component.$capture_state().previewLabel,'Preview import');
 const selected=[];component.$on('delimiter',event=>selected.push(event.detail));
 component.$inject_state({expanded:true});await tick();await new Promise(r=>setImmediate(r));await tick();
 assert.equal(calls.length,1);assert.deepEqual(selected,[]);
@@ -191,6 +192,7 @@ const component=await mountHeadless(Preview,{preview:createImportPreview(backend
   options:{encoding:'auto',hasHeaders:true,recover:false}});
 component.$inject_state({expanded:true});await tick();await new Promise(r=>setImmediate(r));await tick();
 const {headings,labels}=component.$capture_state();
+assert.equal(component.$capture_state().previewLabel,'Preview import (4/6 columns)');
 assert.deepEqual(headings,['ip (column 2)','ip (column 4)','column 6','column 6 (unnamed)']);
 assert.deepEqual(headings,['1','3','4','5'].map(id=>labels.get(id)));
 component.$destroy();

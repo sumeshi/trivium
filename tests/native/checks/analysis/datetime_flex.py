@@ -58,6 +58,7 @@ def _verify_custom_datetime_format(web, root: Path) -> None:
         _action(web, column, "Parse date/time…")
         assert web.script("return document.querySelector('.datetime-format-dialog input').value;") == pattern
         web.choose(f"{popup} select", "auto")
+        wait_for(preview, lambda values: values == ["No match"] * 3, "Auto preview refreshes before Apply")
         web.named("Apply", popup)
         wait_for(header_focus, bool, "reset to Auto returns focus to the column header")
         detail = web.command("load_project", {"projectId": project_id}, request=True)

@@ -16,6 +16,8 @@
   const { backend } = useWorkspace();
   const dispatch = createEventDispatcher<{ close: void }>();
   let dialog: HTMLDialogElement;
+  let modeSelect: HTMLSelectElement | null = null;
+  let patternInput: HTMLInputElement | null = null;
   const original = initialPattern;
   let mode = original === null ? 'auto' : 'custom';
   let pattern = original ?? '';
@@ -29,10 +31,15 @@
   let saving = false;
 
   $: selectedPattern = mode === 'auto' ? null : pattern;
+  $: canApply = selectedPattern !== '' && !previewing && !previewError;
   $: if (active) queuePreview(selectedPattern);
 
   export function hasUnsavedChanges(): boolean {
     return !saving && selectedPattern !== original;
+  }
+
+  export function focusDraft(): void {
+    (mode === 'custom' ? patternInput ?? modeSelect : modeSelect)?.focus({ preventScroll: true });
   }
 
   function queuePreview(value: string | null) {
@@ -81,11 +88,12 @@
     if (!saving) dismiss();
   };
   const submit = async () => {
-    if (!active || saving || selectedPattern === '') return;
+    const nextPattern = mode === 'auto' ? null : pattern;
+    if (!active || saving || nextPattern === '' || previewing || previewError) return;
     saving = true;
     saveError = '';
     try {
-      await saveDateTimeFormat({ projectId, columnId, pattern: selectedPattern, expected: original });
+      await saveDateTimeFormat({ projectId, columnId, pattern: nextPattern, expected: original });
       if (active) dismiss();
     } catch (reason) {
       if (active) saveError = errorMessage(reason, 'Could not save the date/time format.');
@@ -106,7 +114,7 @@
     </header>
     <label>
       Parsing mode
-      <select bind:value={mode} disabled={saving}>
+      <select bind:value={mode} bind:this={modeSelect} disabled={saving}>
         <option value="auto">Auto</option>
         <option value="custom">Custom format</option>
       </select>
@@ -114,7 +122,7 @@
     {#if mode === 'custom'}
       <label>
         Date/time format
-        <input type="text" bind:value={pattern} readonly={saving} required autocomplete="off"
+        <input type="text" bind:value={pattern} bind:this={patternInput} readonly={saving} required autocomplete="off"
           spellcheck="false" placeholder="dd/MM/yyyy HH:mm:ss" />
       </label>
       <details>
@@ -155,7 +163,7 @@
     {#if saveError}<p class="error" role="alert">{saveError}</p>{/if}
     <div class="dialog-actions">
       <button type="button" class="ghost" aria-disabled={saving} on:click={cancel}>Cancel</button>
-      <button type="submit" class="primary" aria-disabled={saving || selectedPattern === ''}>
+      <button type="submit" class="primary" aria-disabled={saving || !canApply}>
         {saving ? 'Applying…' : 'Apply'}
       </button>
     </div>

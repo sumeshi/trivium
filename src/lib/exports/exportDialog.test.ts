@@ -291,3 +291,22 @@ choose('/chosen/stale.csv');await stale;
 assert.deepEqual(forgotten,[{kind:'project',projectId:'source-case',destination:'/chosen/stale.csv'}]);
 clearMocks();
 `));
+
+test('export modal focuses its close control and restores its trigger from onMount', () => runSvelteTest(String.raw`
+const focused=[];
+globalThis.HTMLElement=class {
+ constructor(name){this.name=name;this.isConnected=true;}
+ focus(options){document.activeElement=this;focused.push({name:this.name,options});}
+};
+const trigger=new HTMLElement('trigger');
+document.activeElement=trigger;
+const close=new HTMLElement('close');
+const snapshot={search:'',searchColumns:[],condition:null,flagFilter:'all',bookmarkedOnly:false,sortKey:null,sortDirection:'asc',
+ selection:{ids:new Set()},totalRows:0,totalFilteredRows:0,selectedCount:0,allColumns:[],visibleColumns:[]};
+const Dialog=await compileHeadless('exports/ExportDialog');
+const dialog=await mountHeadless(Dialog,{snapshot},{inject:{closeButton:close,dialogEl:{}}});
+assert.equal(document.activeElement,close,'mount focuses the close control without a manual call');
+assert.deepEqual(focused,[{name:'close',options:{preventScroll:true}}]);
+dialog.$destroy();
+assert.equal(document.activeElement,trigger,'destroy restores the trigger captured at mount');
+`));

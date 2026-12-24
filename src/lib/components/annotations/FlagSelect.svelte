@@ -1,6 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import { isTabKey } from '../../utils/keyboard';
+  import { placePopover, type PopoverPosition } from '../../utils/popoverPosition';
   import { FLAG_OPTIONS } from '../../table/state';
   import type { FlagSymbol } from '../../types';
 
@@ -13,7 +14,8 @@
   let rootEl: HTMLDivElement | null = null;
   let triggerEl: HTMLButtonElement | null = null;
   let menuEl: HTMLUListElement | null = null;
-  let menuPosition: { top: number; left: number; width: number } | null = null;
+  let menuPosition: PopoverPosition | null = null;
+  const estimatedMenuHeight = () => FLAG_OPTIONS.length * 36 + Math.max(0, FLAG_OPTIONS.length - 1) * 4 + 12;
 
   const options = () => [...(menuEl?.querySelectorAll<HTMLButtonElement>('[role="option"]:not(:disabled)') ?? [])];
   const openMenu = async (fromEnd = false) => {
@@ -23,6 +25,7 @@
     attachGlobalPositionListeners();
     await tick();
     if (!expanded || !menuEl?.isConnected) return;
+    updateMenuPosition();
     const available = options();
     (available.find(option => option.getAttribute('aria-selected') === 'true')
       ?? (fromEnd ? available.at(-1) : available[0]))?.focus({ preventScroll: true });
@@ -52,11 +55,22 @@
   const updateMenuPosition = () => {
     if (!triggerEl) return;
     const rect = triggerEl.getBoundingClientRect();
-    menuPosition = {
-      top: rect.bottom + 6,
+    const width = rect.width ?? Math.max(0, (rect.right ?? rect.left) - rect.left);
+    const height = rect.height ?? Math.max(0, rect.bottom - (rect.top ?? rect.bottom));
+    const measured = menuEl?.getBoundingClientRect();
+    const viewport = typeof window !== 'undefined'
+      ? { width: window.innerWidth, height: window.innerHeight } : { width: 0, height: 0 };
+    menuPosition = placePopover({
       left: rect.left,
-      width: rect.width,
-    };
+      top: rect.top ?? rect.bottom - height,
+      right: rect.right ?? rect.left + width,
+      bottom: rect.bottom,
+      width,
+      height,
+    }, {
+      width: measured?.width && measured.width > 0 ? measured.width : width,
+      height: measured?.height && measured.height > 0 ? measured.height : estimatedMenuHeight(),
+    }, viewport, { gap: 6, margin: 8 });
   };
 
   const handleWindowScroll = () => {
@@ -117,6 +131,8 @@
   });
 
   $: activeOption = FLAG_OPTIONS.find((option) => option.value === value);
+  $: triggerLabel = activeOption ? `Select flag severity: ${activeOption.label}`
+    : `Invalid flag: ${value || '(empty)'}. Choose a severity.`;
 </script>
 
 <div
@@ -129,7 +145,7 @@
     class={`flag-select-trigger flag-${value}`}
     aria-haspopup="listbox"
     aria-expanded={expanded}
-    aria-label={activeOption ? 'Select flag severity' : `Invalid flag: ${value || '(empty)'}. Choose a severity.`}
+    aria-label={triggerLabel}
     title={activeOption ? undefined : `Invalid flag: ${value || '(empty)'}. Choose a severity.`}
     on:click|stopPropagation={toggleExpanded}
     on:keydown={handleTriggerKey}
@@ -149,7 +165,7 @@
       aria-label="Flag options"
       bind:this={menuEl}
       on:keydown={handleListKey}
-      style={`top:${menuPosition.top}px; left:${menuPosition.left}px; width:${menuPosition.width}px;`}
+      style={`top:${menuPosition.top}px; left:${menuPosition.left}px; width:${menuPosition.width}px; max-height:${Math.min(240, menuPosition.maxHeight)}px;`}
     >
       {#each FLAG_OPTIONS as option}
         <li>

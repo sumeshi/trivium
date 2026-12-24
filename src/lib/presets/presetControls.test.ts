@@ -35,14 +35,51 @@ workspace.columnOrder.set(['b','a']); widths.set('a',400);
 finishPicker('/chosen/preset.json'); await saveStarted;
 assert.equal(panel.blocksDrawerNavigation(),false,'the origin only owns navigation during the picker');
 assert.deepEqual(saved.filters,{search:'b:" beacon "',searchColumns:['b'],flagFilter:'safe|critical',bookmarkedOnly:true});
-assert.deepEqual(saved.columnOrder,[],'a newly saved default order explicitly restores source order');
-assert.deepEqual(saved.columnWidths,{},'default widths explicitly reset a destination with custom widths');
+assert.equal(Object.hasOwn(saved,'columnOrder'),false,'an omitted layout order is not sent as an empty reset');
+assert.equal(Object.hasOwn(saved,'columnWidths'),false,'omitted layout widths are not sent as an empty reset');
+assert.ok(!JSON.stringify(saved).includes('columnOrder'),'saved JSON omits unchanged column order');
+assert.ok(!JSON.stringify(saved).includes('columnWidths'),'saved JSON omits unchanged column widths');
 assert.equal(saved.destination,'/chosen/preset.json');
 assert.equal(saved.allowOverwrite,true);
 assert.equal(get(workspace.search),'later edit','saving never reapplies the captured state');
 panel.$destroy(); finishSave(); await pending;
 assert.equal(get(toast)?.message,'Preset saved for case.csv.');
 workspace.dispose(); clearMocks();
+`));
+
+test('applying a preset without layout fields leaves destination order and widths unchanged', () => runSvelteTest(String.raw`
+globalThis.window={};
+const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
+const {get}=await import('svelte/store');
+const {createBackend}=await import('./src/lib/backend.ts');
+const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
+const workspace=createWorkspaceController();
+workspace.backend.set(createBackend());
+workspace.currentProjectId.set('case');
+workspace.projectDetail.set({project:{meta:{id:'case',name:'case'}},columns:['a','b']});
+workspace.columnOrder.set(['b','a']);
+workspace.search.set('original');
+globalThis.__workspace=workspace;
+const preset={version:'0.7.0',condition:null,hiddenColumns:[],sortKey:null,sortDirection:'asc',unknown_columns:[],
+ filters:{search:'loaded',searchColumns:[],flagFilter:'all',bookmarkedOnly:false}};
+mockIPC((command,args)=>{
+ if(command==='plugin:dialog|open') return '/chosen/preset.json';
+ if(command==='load_preset') return preset;
+ throw new Error('Unexpected IPC '+command);
+});
+const Presets=await compileHeadless('filters/PresetControls');
+const panel=await mountHeadless(Presets);
+let widthUpdates=0;
+panel.$on('columnWidths',()=>{widthUpdates++;});
+await panel.$capture_state().loadPreset();
+assert.equal(panel.$capture_state().preview?.data.columnOrder,undefined);
+assert.equal(panel.$capture_state().preview?.data.columnWidths,undefined);
+panel.$capture_state().applyPreset();
+assert.equal(widthUpdates,0,'an omitted width layout emits no reset event');
+assert.deepEqual(get(workspace.columnOrder),['b','a'],'an omitted column order leaves the destination order');
+assert.equal(get(workspace.search),'loaded');
+assert.equal(panel.$capture_state().error,'');
+panel.$destroy();workspace.dispose();clearMocks();
 `));
 
 test('close waits for a preset save picker and reports failures only after a write starts', () => runSvelteTest(String.raw`
@@ -149,6 +186,30 @@ assert.deepEqual(commands,['choose_import_files','load_preset']);
 assert.equal(panel.$capture_state().error,'Invalid preset JSON');
 assert.equal(get(workspace.search),'original search');
 panel.$destroy();workspace.dispose();clearMocks();
+`));
+
+test('applying or canceling a preset preview returns focus to Save or Load', () => runSvelteTest(String.raw`
+const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
+const workspace=createWorkspaceController();globalThis.__workspace=workspace;
+workspace.currentProjectId.set('case');
+workspace.projectDetail.set({project:{meta:{id:'case',name:'case'}},columns:['a']});
+const Presets=await compileHeadless('filters/PresetControls');
+const panel=await mountHeadless(Presets);
+const focused=[];
+const loadButton={isConnected:true,focus(){focused.push('load');}};
+const saveButton={isConnected:true,focus(){focused.push('save');}};
+const preview={projectId:'case',name:'P',data:{version:'0.7.0',condition:null,hiddenColumns:[],
+ columnWidths:{},sortKey:null,sortDirection:'asc'}};
+panel.$inject_state({loadButton,saveButton,preview:structuredClone(preview)});
+const settle=async()=>{for(let i=0;i<3;i++){await tick();await Promise.resolve();}};
+panel.$capture_state().applyPreset();await settle();
+assert.equal(panel.$capture_state().preview,null);
+assert.deepEqual(focused,['save']);
+panel.$inject_state({preview:structuredClone(preview)});
+panel.$capture_state().cancelPreview();await settle();
+assert.equal(panel.$capture_state().preview,null);
+assert.deepEqual(focused,['save','load']);
+panel.$destroy();workspace.dispose();
 `));
 
 test('presets wait for saved-view restoration and retain the source through Load', () => runSvelteTest(String.raw`

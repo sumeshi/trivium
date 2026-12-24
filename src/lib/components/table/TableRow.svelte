@@ -44,6 +44,7 @@
     return false;
   };
   $: hasNearbyTime = row && (hasDatetimeColumn || rowHasNearbyTimestamp(row.cells, hiddenColumns));
+  const flagSelected = (value: string) => row ? normalizeFlag(row.flag) === value : false;
   const activationIdentity = (target: EventTarget | null) => ({
     projectId, rowIndex: row?.row_index ?? null,
     columnId: target instanceof Element ? target.closest<HTMLElement>('[data-column-id]')?.dataset.columnId ?? null : null,
@@ -158,12 +159,13 @@
           {#each FLAG_OPTIONS as option}
             <button
               type="button"
-              class:selected={row ? normalizeFlag(row.flag) === option.value : false}
+              class:selected={flagSelected(option.value)}
               class:flag-safe={option.value === 'safe'}
               class:flag-suspicious={option.value === 'suspicious'}
               class:flag-critical={option.value === 'critical'}
               title={option.label}
               aria-label={option.label}
+              aria-pressed={flagSelected(option.value)}
               on:click={() => row && setFlag(row, option.value)}
             >
               {option.hint}

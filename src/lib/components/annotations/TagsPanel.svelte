@@ -64,6 +64,15 @@
     if (next >= 0 && next < inventory.total) offset = next;
   }
 
+  function retry() {
+    const api = get(backend);
+    const projectId = get(currentProjectId);
+    if (!api || !projectId || loading) return;
+    lastKey = '';
+    error = '';
+    reload(api, projectId, offset, get(annotationVersions)[projectId]?.tags ?? 0);
+  }
+
   async function keepPageFocus(page: TagInventory) {
     if (!previousPage || !nextPage) return;
     const active = document.activeElement;
@@ -85,8 +94,6 @@
 <section class="tags-panel" aria-label="Case tags" aria-busy={loading}>
   {#if loading && !inventory}
     <p role="status">Loading tags…</p>
-  {:else if error}
-    <p class="panel-error" role="alert">{error}</p>
   {:else if inventory && inventory.tags.length > 0}
     <table aria-label="Tags in this case">
       <thead><tr><th scope="col">Tag</th><th scope="col" aria-sort="descending">Rows</th></tr></thead>
@@ -128,6 +135,17 @@
           aria-disabled={loading || inventory.offset + inventory.tags.length >= inventory.total} on:click={() => movePage(1)}>Next</button>
       </nav>
     {/if}
+    {#if error}
+      <div class="tag-error" role="group" aria-label="Tag loading error">
+        <p class="panel-error" role="alert">{error}</p>
+        <button type="button" class="ghost compact-action" on:click={retry} disabled={loading}>Retry</button>
+      </div>
+    {/if}
+  {:else if error}
+    <div class="tag-error" role="group" aria-label="Tag loading error">
+      <p class="panel-error" role="alert">{error}</p>
+      <button type="button" class="ghost compact-action" on:click={retry} disabled={loading}>Retry</button>
+    </div>
   {:else}
     <p>No tags in this case.</p>
   {/if}
@@ -154,4 +172,6 @@
   .tag-search:focus-visible, .tag-filter:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
   nav { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding-top: 7px; color: var(--muted); }
   nav button[aria-disabled='true'] { opacity: .5; cursor: default; }
+  .tag-error { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-top: 5px; }
+  .tag-error .panel-error { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 </style>

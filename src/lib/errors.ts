@@ -15,6 +15,15 @@ const JOB_LIMIT_MESSAGES = new Set<string>([
 ]);
 
 /** One error-normalization rule for Tauri's string rejections and JS errors. */
+function rejectionMessage(error: unknown): string | null {
+  if (typeof error !== "object" || error === null) return null;
+  for (const key of ["rejection", "catalogError"] as const) {
+    const value = (error as Record<string, unknown>)[key];
+    if (typeof value === "string" && value.trim().length > 0) return value;
+  }
+  return null;
+}
+
 export function errorMessage(error: unknown, fallback = "Operation failed."): string {
   if (typeof error === "string" && error.trim().length > 0) {
     return error;
@@ -22,7 +31,7 @@ export function errorMessage(error: unknown, fallback = "Operation failed."): st
   if (error instanceof Error && error.message) {
     return error.message;
   }
-  return fallback;
+  return rejectionMessage(error) ?? fallback;
 }
 
 function matchesError(error: unknown, predicate: (error: unknown, message: string) => boolean): boolean {
@@ -46,6 +55,19 @@ export function rethrowCatalogError(error: unknown): never {
     throw new CatalogRejectedError(error.catalogError);
   }
   throw error;
+}
+
+export class StorageRejectedError extends Error {}
+
+export function rethrowStorageRejection(error: unknown): never {
+  const message = rejectionMessage(error);
+  if (message !== null) throw new StorageRejectedError(message);
+  throw error;
+}
+
+export function isStorageRejected(error: unknown): boolean {
+  return matchesError(error, current =>
+    current instanceof StorageRejectedError || rejectionMessage(current) !== null);
 }
 
 export function isMemoConflict(error: unknown): boolean {

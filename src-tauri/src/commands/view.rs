@@ -1,6 +1,6 @@
 use tauri::State;
 
-use crate::commands::storage_worker::{run_storage, run_storage_read};
+use crate::commands::storage_worker::{run_storage_read, run_storage_write, StorageWriteFailure};
 use crate::state::AppState;
 use trivium_engine::ops;
 use trivium_engine::ops::view::{SaveViewStatePayload, ViewStateLoad, ViewStateRequest};
@@ -23,9 +23,9 @@ pub async fn load_view_state(
 pub async fn save_view_state(
     state: State<'_, AppState>,
     payload: SaveViewStatePayload,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, StorageWriteFailure> {
     let store = state.projects.clone();
-    run_storage(payload.project_id, move || {
+    run_storage_write(payload.project_id, move || {
         ops::view::save_view_state(&store, payload)
     })
     .await

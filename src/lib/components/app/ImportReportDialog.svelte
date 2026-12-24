@@ -38,7 +38,7 @@
     return exportStage === 'destination';
   }
 
-  onMount(() => closeButton.focus());
+  onMount(() => closeButton?.focus());
   onDestroy(() => {
     destroyed = true;
     reads.dispose();

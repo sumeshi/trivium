@@ -50,13 +50,13 @@ impl CompiledFormat {
             .len()
             > MAX_FORMAT_BYTES
         {
-            return Err(AppError::Message(format!(
+            return Err(AppError::Rejected(format!(
                 "Format definition exceeds {} KiB.",
                 MAX_FORMAT_BYTES / 1024
             )));
         }
         if definition.schema_version != 1 {
-            return Err(AppError::Message(
+            return Err(AppError::Rejected(
                 "Unsupported format schemaVersion; expected 1.".into(),
             ));
         }
@@ -65,7 +65,7 @@ impl CompiledFormat {
             || definition.pattern.is_empty()
             || definition.pattern.len() > 32 * 1024
         {
-            return Err(AppError::Message("A format needs a name (maximum 128 bytes) and a nonempty pattern (maximum 32 KiB).".into()));
+            return Err(AppError::Rejected("A format needs a name (maximum 128 bytes) and a nonempty pattern (maximum 32 KiB).".into()));
         }
         let builtin_url = url::is_builtin(definition)?;
         ipv4::is_builtin(definition)?;
@@ -79,12 +79,12 @@ impl CompiledFormat {
             .size_limit(2 * 1024 * 1024)
             .dfa_size_limit(2 * 1024 * 1024)
             .build()
-            .map_err(|error| AppError::Message(format!("Invalid format regex: {error}")))?;
+            .map_err(|error| AppError::Rejected(format!("Invalid format regex: {error}")))?;
         let capture_index =
             |name: &str| regex.capture_names().position(|known| known == Some(name));
         let capture = if let Some(name) = &definition.value_group {
             capture_index(name).ok_or_else(|| {
-                AppError::Message(format!("Format valueGroup does not name a capture: {name}"))
+                AppError::Rejected(format!("Format valueGroup does not name a capture: {name}"))
             })?
         } else {
             0
@@ -103,19 +103,19 @@ impl CompiledFormat {
         };
         let examples = definition.examples.as_deref().unwrap_or(&[]);
         if examples.len() > 128 {
-            return Err(AppError::Message(
+            return Err(AppError::Rejected(
                 "A format supports at most 128 examples.".into(),
             ));
         }
         for example in examples {
             if example.text.len() > 32 * 1024 || example.values.len() > 128 {
-                return Err(AppError::Message(
+                return Err(AppError::Rejected(
                     "Format examples exceed their size limit.".into(),
                 ));
             }
         }
         if let Some(index) = compiled.mismatched_example(examples) {
-            return Err(AppError::Message(format!(
+            return Err(AppError::Rejected(format!(
                 "Pattern '{}' example {} produced unexpected values. Update the pattern and examples before using it again.",
                 definition.name, index + 1
             )));
@@ -316,7 +316,7 @@ fn is_builtin(
     if previous_patterns
         .contains(&format!("{:x}", Sha256::digest(definition.pattern.as_bytes())).as_str())
     {
-        return Err(AppError::Message(format!(
+        return Err(AppError::Rejected(format!(
             "Pattern '{}' uses an obsolete built-in definition. Recreate this rule or extraction using the current '{}' pattern.",
             definition.name, current.name
         )));

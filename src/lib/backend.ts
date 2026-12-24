@@ -1,6 +1,6 @@
 import type * as Wire from "./generated/engine";
 import { invoke } from "@tauri-apps/api/core";
-import { forgetAnnotationWrites, queueAfterAnnotationWrites, queueAnnotationRead, queueAnnotationWrite, waitForAnnotationWrites } from "./annotations/annotationWrites.ts";
+import { awaitAnnotationWritesChecked, forgetAnnotationWrites, queueAfterAnnotationWrites, queueAnnotationRead, queueAnnotationWrite, waitForAnnotationWrites } from "./annotations/annotationWrites.ts";
 import type { AnnotationReadLabel } from "./annotations/annotationWrites";
 import type { FormatDefinition, FormatCatalogEntry } from "./patterns/formats";
 import type { ExtractBackend, ExtractPayload } from "./patterns/extractTypes";
@@ -10,7 +10,7 @@ import { conditionTags, markAnnotationsChanged, markBulkAnnotationsChanged, forg
 import { acceptSave, trackAcceptedSave } from "./workspace/saveDrain.ts";
 import { waitForWorkspaceSave } from "./workspace/session.ts";
 import { applyBulkAnnotation } from "./annotations/bulkAnnotation.ts";
-import { ERROR_MESSAGES, CatalogRejectedError, rethrowCatalogError, BulkUndoRejectedError, importSourceErrorMessage, isBulkUndoRejected, isJobCancelled, isMemoConflict, isResultChanged } from "./errors.ts";
+import { CatalogRejectedError, rethrowCatalogError, BulkUndoRejectedError, importSourceErrorMessage, isBulkUndoRejected, isJobCancelled, isMemoConflict, isResultChanged, isStorageRejected, rethrowStorageRejection } from "./errors.ts";
 import { IocRuleSourceError, isIocRuleSourceError, persistAndApplyIocRule, type ApplyIocRuleArgs, type IocApplyProgress, type IocApplyResult } from "./annotations/iocRules.ts";
 import type {
   IocEntry,
@@ -503,8 +503,7 @@ class NativeBackend implements Backend {
 
   loadProject(projectId: string, requestId?: string): Promise<LoadProjectResponse> {
     return this.pendingAnalysisReads.run(requestId, async signal => {
-      await waitForAnnotationWrites(projectId);
-      if (signal?.aborted) throw new Error(ERROR_MESSAGES.cancelled);
+      await awaitAnnotationWritesChecked([projectId], "Project", signal);
       return invoke("load_project", {
         request: { projectId: projectId },
         requestId,
@@ -513,7 +512,10 @@ class NativeBackend implements Backend {
   }
 
   saveProjectDescription(projectId: string, expected: string | null, description: string | null): Promise<void> {
-    return acceptSave(() => invoke("save_project_description", { projectId, expected, description }));
+    return acceptSave(
+      () => invoke<void>("save_project_description", { projectId, expected, description }).catch(rethrowStorageRejection),
+      isStorageRejected,
+    );
   }
 
   validateConditionValues(args: ValidateConditionValuesArgs): Promise<ConditionValuesValidation> {
@@ -525,7 +527,10 @@ class NativeBackend implements Backend {
   }
 
   saveDateTimeFormat({ expected, ...request }: DateTimeFormatEdit): Promise<DateTimeFormatSetting> {
-    return acceptSave(() => invoke("save_datetime_format", { request, expected }));
+    return acceptSave(
+      () => invoke<DateTimeFormatSetting>("save_datetime_format", { request, expected }).catch(rethrowStorageRejection),
+      isStorageRejected,
+    );
   }
 
   columnStats(args: ColumnStatsArgs): Promise<ColumnStats> {
@@ -588,8 +593,7 @@ class NativeBackend implements Backend {
 
   countLog(args: Wire.LogQuery & RequestOwned): Promise<Wire.LogCount> {
     return this.pendingAnalysisReads.run(args.requestId, async signal => {
-      await waitForAnnotationWrites(args.projectId);
-      if (signal?.aborted) throw new Error(ERROR_MESSAGES.cancelled);
+      await awaitAnnotationWritesChecked([args.projectId], "Log results", signal);
       return invokePayload<Wire.LogCount>("count_log", args);
     });
   }
@@ -686,21 +690,24 @@ class NativeBackend implements Backend {
   }
 
   savePreset(args: SavePresetArgs): Promise<void> {
-    return acceptSave(() => invoke<void>("save_preset", {
-      payload: {
-        projectId: args.projectId,
-        name: args.name ?? null,
-        condition: args.condition ?? null,
-        hiddenColumns: args.hiddenColumns,
-        sortKey: args.sortKey ?? null,
-        sortDirection: args.sortDirection ?? null,
-        ...(args.columnOrder !== undefined ? { columnOrder: args.columnOrder } : {}),
-        ...(args.columnWidths !== undefined ? { columnWidths: args.columnWidths } : {}),
-        ...(args.filters !== undefined ? { filters: args.filters } : {}),
-        destination: args.destination,
-        allowOverwrite: args.allowOverwrite ?? false,
-      },
-    }));
+    return acceptSave(
+      () => invoke<void>("save_preset", {
+        payload: {
+          projectId: args.projectId,
+          name: args.name ?? null,
+          condition: args.condition ?? null,
+          hiddenColumns: args.hiddenColumns,
+          sortKey: args.sortKey ?? null,
+          sortDirection: args.sortDirection ?? null,
+          ...(args.columnOrder !== undefined ? { columnOrder: args.columnOrder } : {}),
+          ...(args.columnWidths !== undefined ? { columnWidths: args.columnWidths } : {}),
+          ...(args.filters !== undefined ? { filters: args.filters } : {}),
+          destination: args.destination,
+          allowOverwrite: args.allowOverwrite ?? false,
+        },
+      }).catch(rethrowStorageRejection),
+      isStorageRejected,
+    );
   }
 
   loadPreset(args: LoadPresetArgs): Promise<PresetData> {
@@ -747,7 +754,10 @@ class NativeBackend implements Backend {
 
   saveViewState(args: SaveViewStateArgs): Promise<string | null> {
     // View callbacks may already be accepted by saveWorkspaceView's queue.
-    return trackAcceptedSave(invoke<string | null>("save_view_state", { payload: args }));
+    return trackAcceptedSave(
+      invoke<string | null>("save_view_state", { payload: args }).catch(rethrowStorageRejection),
+      isStorageRejected,
+    );
   }
 
   exportProject(args: ExportProjectArgs): Promise<ExportResult> {

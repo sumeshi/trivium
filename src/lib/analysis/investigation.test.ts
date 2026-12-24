@@ -42,6 +42,30 @@ test("unvisited tabs use saved filters and visibility without silently widening 
   for (status of ["unreadable", "newer"] as const) await assert.rejects(configureLog(api, tab, kinds), /saved settings/);
 });
 
+test("configureLog drops idle search columns but keeps them for an unscoped rule", async () => {
+  const kinds = {} as const;
+  const tab = { id: "a", name: "a", columnsMeta: columns("c1", "c2") };
+  const idleView: ViewState = { ...savedView, columnOrder: ["c1", "c2"], hiddenColumns: [], search: "",
+    searchColumns: ["c2"], flagFilter: "all", bookmarkedOnly: false, condition: null };
+  const idle = await configureLog({
+    loadViewState: async () => ({ status: "ok", revision: "1", state: idleView }),
+  }, tab, kinds);
+  assert.deepEqual(idle.filters.searchColumns, []);
+  assert.equal(idle.filterSummary.active, false);
+
+  const unscopedView: ViewState = {
+    ...idleView,
+    condition: { type: "group", id: "root", kind: "and", collapsed: false, children: [
+      { type: "condition", id: "rule", column: "", searchScope: true, op: "contains", value: "needle", negated: false },
+    ] },
+  };
+  const ruled = await configureLog({
+    loadViewState: async () => ({ status: "ok", revision: "1", state: unscopedView }),
+  }, tab, kinds);
+  assert.deepEqual(ruled.filters.searchColumns, ["c2"]);
+  assert.equal(ruled.filterSummary.active, true);
+});
+
 test("timeline prefers a visible timestamp and leaves logs with only hidden timestamps unchecked", async () => {
   const kinds = { sent: "datetime", received: "datetime" } as const;
   const tab = { id: "a", name: "vpn", columnsMeta: columns("sent", "received", "message"), view: { ...savedView, hiddenColumns: ["sent"] } };
@@ -151,9 +175,9 @@ const panel=await mountHeadless(Panel,{projectId:'first',backend,logs,literal:'a
 let merged;
 panel.$on('merge',e=>merged=e.detail);
 try {
-  const search=panel.$capture_state().search();
+  await new Promise(resolve=>setImmediate(resolve));await tick();
   panel.$set({logs:[...logs,{id:'added',name:'added',columnsMeta:[]}]});
-  await search;await tick();
+  await tick();
   const state=panel.$capture_state();
   assert.deepEqual(reads,['empty','error','first','last']);
   assert.equal(state.checked,state.targets.length);
@@ -197,7 +221,9 @@ globalThis.setTimeout=fn=>{timer=fn;};
 let submitted;
 panel.$on('submit',e=>submitted=e.detail);
 try {
-  await state().loadSources();await tick();await timer();await tick();
+  await new Promise(resolve=>setImmediate(resolve));await tick();
+  assert.equal(typeof timer,'function','mounting the timeline loads sources and schedules counts');
+  await timer();await tick();
   assert.deepEqual(state().unavailable,[{name:'broken',error:'cannot open'}]);
   const {get}=await import('svelte/store');
   assert.equal(get(state().preview.get('retry')).error,'read failed');
@@ -250,15 +276,20 @@ const detail={project:{meta:{id:'case',name:'case',columns:[
 const view=await mountHeadless(Comparison,{projectDetail:detail,backend});
 const cell=text=>({text,kind:'string',truncated:false,length:text.length});
 const oldRows=[{index:0,cells:{a:cell('one')}},{index:1,cells:{a:cell('two')}}];
+assert.equal(requests.length,1,'mounting the comparison starts its first read');
+assert.deepEqual(requests[0].ignoredColumns,[]);
+resolveRead(oldRows);
+for(let step=0;step<3;step++){await tick();await Promise.resolve();}
+assert.deepEqual(view.$capture_state().rows,oldRows);
 const ignored=new Set(['b']);
-view.$inject_state({rows:oldRows,ignored,pendingIgnored:ignored,baselineRow:0});
+view.$inject_state({ignored,pendingIgnored:ignored,baselineRow:0});
 await tick();
 const next=new Set();
 view.$inject_state({pendingIgnored:next});
 view.$capture_state().applyIgnored(next);
 assert.equal(view.$capture_state().loading,true,'the ignored-field reload marks the table busy');
-assert.equal(requests.length,1);
-assert.deepEqual(requests[0].ignoredColumns,[]);
+assert.equal(requests.length,2);
+assert.deepEqual(requests[1].ignoredColumns,[]);
 assert.equal(view.$capture_state().rows,oldRows,'previous comparison rows stay rendered while the reload is pending');
 resolveRead([{index:0,cells:{a:cell('one'),b:cell('1')}},{index:1,cells:{a:cell('two'),b:cell('2')}}]);
 for(let step=0;step<3;step++){await tick();await Promise.resolve();}
