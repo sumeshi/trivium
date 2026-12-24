@@ -37,6 +37,11 @@ impl<'a> RowTags<'a> {
 }
 
 pub(crate) fn validate_bucket_count(buckets: usize) -> Result<(), String> {
+    if buckets < MIN_HISTOGRAM_BUCKETS {
+        return Err(format!(
+            "Histogram supports at least {MIN_HISTOGRAM_BUCKETS} bucket."
+        ));
+    }
     if buckets > MAX_HISTOGRAM_BUCKETS {
         return Err(format!(
             "Histogram supports at most {MAX_HISTOGRAM_BUCKETS} buckets."
@@ -160,7 +165,6 @@ pub(crate) fn histogram_series_ranged_kind(
     tags: RowTags<'_>,
     job: &crate::jobs::JobContext,
 ) -> Result<Histogram, String> {
-    let buckets = buckets.max(1);
     match kind {
         kind if uses_decimal_bins(kind, range) => float::histogram(
             column,

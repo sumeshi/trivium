@@ -86,17 +86,28 @@ class Trivium:
             response = json.loads(line)
         except json.JSONDecodeError as error:
             raise RuntimeError(f"Invalid JSON from Trivium: {line!r}") from error
-        if not isinstance(response, dict) or response.get("version") != 1:
+        if (
+            not isinstance(response, dict)
+            or type(response.get("version")) is not int
+            or response.get("version") != 1
+        ):
             raise RuntimeError("Unexpected Trivium protocol response")
         response_id = response.get("id")
         if response.get("ok") is True:
-            if response_id != request_id or "result" not in response:
+            if (
+                type(response_id) is not type(request_id)
+                or response_id != request_id
+                or "result" not in response
+            ):
                 raise RuntimeError("Unexpected Trivium protocol response")
             warnings = response.get("warnings", [])
             if not isinstance(warnings, list):
                 raise RuntimeError("Unexpected Trivium protocol response")
             return {"result": response["result"], "warnings": warnings}
-        if response.get("ok") is False and response_id in (None, request_id):
+        if response.get("ok") is False and (
+            response_id is None
+            or type(response_id) is type(request_id) and response_id == request_id
+        ):
             error = response.get("error")
             if (
                 isinstance(error, dict)

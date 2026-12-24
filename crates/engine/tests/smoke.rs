@@ -492,7 +492,7 @@ fn duplicate_rows_keep_every_occurrence() {
             .collect::<Vec<_>>(),
         vec![3]
     );
-    assert!(ops::dupes::duplicate_rows(
+    let error = ops::dupes::duplicate_rows(
         &store,
         DupesPayload {
             project_id: id,
@@ -500,7 +500,10 @@ fn duplicate_rows_keep_every_occurrence() {
             mode: DupeMode::Duplicates,
         },
     )
-    .is_err());
+    .unwrap_err();
+    assert!(
+        matches!(error, trivium_engine::error::AppError::InvalidInput(message) if message == "Select at least one column.")
+    );
 }
 
 #[test]

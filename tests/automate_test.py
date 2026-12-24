@@ -95,6 +95,29 @@ for line in sys.stdin:
                 ):
                     engine.call("hello")
 
+    def test_rejects_malformed_version_and_id_types(self):
+        for response in [
+            {"version": True, "id": 1, "ok": True, "result": {}},
+            {"version": 1.0, "id": 1, "ok": True, "result": {}},
+            {"version": 1, "id": True, "ok": True, "result": {}},
+            {"version": 1, "id": 1.0, "ok": True, "result": {}},
+            {"version": 1, "id": "1", "ok": True, "result": {}},
+            {"version": 1, "id": True, "ok": False,
+             "error": {"code": "invalid_request", "message": "bad"}},
+            {"version": 1, "id": 1.0, "ok": False,
+             "error": {"code": "invalid_request", "message": "bad"}},
+        ]:
+            with self.subTest(response=response), tempfile.TemporaryDirectory() as directory:
+                body = (
+                    "import json, sys\n"
+                    "sys.stdin.readline()\n"
+                    f"print(json.dumps({response!r}), flush=True)\n"
+                )
+                executable = self.fake_cli(directory, body)
+                with automate.Trivium(executable, str(Path(directory) / "workspace")) as engine:
+                    with self.assertRaisesRegex(RuntimeError, "Unexpected Trivium protocol response"):
+                        engine.call("hello")
+
     def test_call_returns_result_and_top_level_warnings(self):
         body = """import json, sys
 for line in sys.stdin:

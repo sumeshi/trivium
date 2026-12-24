@@ -45,7 +45,10 @@ fn public_histogram_entries_reject_excess_buckets_for_numeric_and_datetime_colum
 }
 
 #[test]
-fn accepted_library_bucket_counts_keep_counts_and_zero_means_one_bucket() {
+fn accepted_library_bucket_counts_keep_counts_and_reject_zero() {
+    let series = Series::new("n".into(), &[1_i64, 2]);
+    let error = histogram_series(series.name(), &series, &[0, 1], 0).unwrap_err();
+    assert!(error.contains("at least 1 bucket"), "{error}");
     for series in [
         Series::new("n".into(), &[1_i64, 2]),
         Series::new(
@@ -53,7 +56,7 @@ fn accepted_library_bucket_counts_keep_counts_and_zero_means_one_bucket() {
             &["2026-11-18T00:00:00Z", "2026-11-18T00:00:01Z"],
         ),
     ] {
-        for buckets in [0, 1, 200, MAX_HISTOGRAM_BUCKETS] {
+        for buckets in [1, 200, MAX_HISTOGRAM_BUCKETS] {
             let histogram = histogram_series_annotated(
                 series.name(),
                 &series,

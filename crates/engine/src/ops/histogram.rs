@@ -59,12 +59,7 @@ pub fn histogram_with_job(
 ) -> Result<Histogram, AppError> {
     let request = request.into();
     let payload = request.action;
-    let bucket_count = if payload.buckets == 0 {
-        DEFAULT_BUCKETS
-    } else {
-        payload.buckets as usize
-    };
-    validate_bucket_count(bucket_count).map_err(AppError::InvalidInput)?;
+    validate_bucket_count(payload.buckets as usize).map_err(AppError::InvalidInput)?;
     let mut source = AnalysisSource::open(
         store,
         payload.project_id,
@@ -84,7 +79,7 @@ pub fn histogram_with_job(
         &projection[0],
         &column.series,
         &column.rows,
-        bucket_count,
+        payload.buckets as usize,
         range,
         |row| flags.get(&column.source_row(row)),
         payload.focus,
