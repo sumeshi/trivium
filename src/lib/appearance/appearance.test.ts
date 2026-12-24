@@ -793,12 +793,12 @@ test("a rejected native theme addition keeps the palette and permits confirmed r
     assert.equal(getUserTheme("user:catalog-overflow"), null);
     assert.equal(f.files.has("/managed/themes/catalog-overflow.json"), false);
     await flushAllSaves();
-    registerUserTheme(custom("catalog-slot-0"));
+    registerUserTheme({ ...custom("catalog-slot-0"), name: "Outdated catalog name" });
     const replacement = { ...custom("catalog-slot-0"), name: "Replacement", colors: { accent: "#aaccee" } };
     f.files.set("/source/replacement.json", JSON.stringify(replacement));
     const writesBefore = f.writes.length;
     assert.equal(await importThemeFile("/source/replacement.json", name => {
-      assert.equal(name, "Custom test", "identify the existing palette even if the incoming name differs");
+      assert.equal(name, "Custom test", "use the palette name on disk even when the catalog is stale");
       return false;
     }), null);
     assert.equal(f.writes.length, writesBefore, "cancelling replacement must not write the managed file");
@@ -817,7 +817,7 @@ test("an on-disk duplicate waits for the native replacement decision before writ
     const gate = deferred();
     let asked = false;
     const importing = importThemeFile("/source/replacement.json", async name => {
-      assert.equal(name, "pending-confirmation.json", "identify the existing managed file before the catalog loads");
+      assert.equal(name, existing.name, "identify the existing palette before the catalog loads");
       asked = true;
       await gate.promise;
       return false;
@@ -828,6 +828,22 @@ test("an on-disk duplicate waits for the native replacement decision before writ
     gate.resolve();
     assert.equal(await importing, null);
     assert.equal(f.files.get(path), JSON.stringify(existing));
+    assert.equal(f.writes.length, 0);
+  });
+});
+
+test("a damaged or mismatched theme prompts with its filename even if a cached name exists", async () => {
+  await environment(async f => {
+    const profile = custom("invalid-target");
+    registerUserTheme(profile);
+    f.files.set("/source/replacement.json", JSON.stringify(profile));
+    for (const text of ["{", JSON.stringify(custom("different-id"))]) {
+      f.files.set("/managed/themes/invalid-target.json", text);
+      assert.equal(await importThemeFile("/source/replacement.json", name => {
+        assert.equal(name, "invalid-target.json");
+        return false;
+      }), null);
+    }
     assert.equal(f.writes.length, 0);
   });
 });

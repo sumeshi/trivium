@@ -43,7 +43,8 @@
   function applyIgnored(next: Set<string>) {
     const needsMask = children.some(id => ignored.has(id) !== next.has(id));
     ignored = next;
-    if (error || !rows.length || needsMask || columns.some(id => !ignored.has(id) && !Object.hasOwn(rows[0].cells, id))) {
+    // A pending read may omit fields that are still present in the displayed rows.
+    if (loading || error || !rows.length || needsMask || columns.some(id => !ignored.has(id) && !Object.hasOwn(rows[0].cells, id))) {
       loadRows();
     }
   }

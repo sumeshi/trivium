@@ -303,3 +303,46 @@ assert.equal(view.$capture_state().rows.length,2);
 assert.ok('b' in view.$capture_state().rows[0].cells);
 view.$destroy();workspace.dispose();
 `));
+
+test('restoring a comparison field during a masked read preserves differences in that field', () => runSvelteTest(String.raw`
+const {createWorkspaceController} = await import('./src/lib/workspace/controller.ts');
+const workspace = globalThis.__workspace = createWorkspaceController();
+workspace.queryCountKnown.set(true);
+workspace.rowSelection.set({ids:new Set([0, 1])});
+const columns = ['event', 'child', 'host'];
+const meta = {id:'case', columns:columns.map((id, order) => ({id, order, label:id, source:id})),
+  json_parents:[{id:'event', children:['child']}]};
+const reads = [];
+const backend = {
+  getComparisonRows: ({ignoredColumns}) => new Promise(resolve => reads.push({ignoredColumns, resolve})),
+  cancelRequest: async () => {},
+};
+const view = await mountHeadless(await compileHeadless('investigation/RowComparison'), {
+  projectDetail:{project:{meta}, columns}, backend, snapshot:workspace.captureRows('selection'),
+});
+const state = view.$capture_state;
+const cell = (text, kind='string') => ({text, kind, truncated:false, length:text.length});
+const rows = ['alpha', 'beta'].map((host, index) => ({index, cells:{
+  event:cell('{"child":"ok"}', 'object'), child:cell('ok'), host:cell(host),
+}}));
+const masked = rows.map(({index, cells}) => ({index, cells:{event:cell('{}', 'object'), host:cells.host}}));
+const settle = async () => { await new Promise(resolve => setImmediate(resolve)); await tick(); };
+try {
+  reads[0].resolve(rows);
+  await settle();
+  assert.deepEqual(state().shown, ['host']);
+  view.$set({pendingIgnored:new Set(['child', 'host'])});
+  await tick();
+  assert.deepEqual(reads[1].ignoredColumns, ['child', 'host']);
+  view.$set({pendingIgnored:new Set(['child'])});
+  await tick();
+  assert.deepEqual(reads[2]?.ignoredColumns, ['child']);
+  reads[2].resolve(masked);
+  await settle();
+  reads[1].resolve(masked.map(({index, cells}) => ({index, cells:{event:cells.event}})));
+  await settle();
+  assert.equal(state().loading, false);
+  assert.deepEqual(state().rows, masked);
+  assert.deepEqual(state().shown, ['host']);
+} finally { view.$destroy(); workspace.dispose(); }
+`));

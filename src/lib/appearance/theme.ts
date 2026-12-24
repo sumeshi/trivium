@@ -66,6 +66,11 @@ async function themeFiles() {
     .filter(entry => entry.isFile && entry.name.endsWith(".json")).map(entry => entry.name);
   return { directory, names };
 }
+function parseManagedTheme(filename: string, text: string): UserTheme {
+  const definition = parseUserTheme(text);
+  if (filename !== `${definition.id}.json`) throw new Error("Theme ID does not match its filename.");
+  return definition;
+}
 function cacheThemePreference(theme: Theme, preference: string) {
   try { localStorage.setItem(THEME_KEY, preference); } catch {}
   try { localStorage.setItem(THEME_PAINT_KEY, JSON.stringify(createCachedTheme(theme))); } catch {}
@@ -92,8 +97,7 @@ export async function initTheme() {
     const loadProfile = async (name: string) => {
       try {
         const text = await readImportText(await join(directory, name), "theme");
-        const definition = parseUserTheme(text);
-        if (name !== `${definition.id}.json`) throw new Error("Theme ID does not match its filename.");
+        const definition = parseManagedTheme(name, text);
         if (load === catalogLoad) addCatalogTheme(definition, text, readAt);
         return true;
       } catch {
@@ -173,9 +177,13 @@ async function storeUserTheme(
     if ("confirmReplace" in target) {
       const { directory, names } = await themeFiles();
       const filename = `${definition.id}.json`;
-      const current = getUserTheme(value);
       expected = names.includes(filename) ? await readImportText(await join(directory, filename), "theme") : null;
-      if ((expected !== null || current) && !await target.confirmReplace(current?.name ?? filename)) return;
+      let name = getUserTheme(value)?.name;
+      if (expected !== null) {
+        try { name = parseManagedTheme(filename, expected).name; }
+        catch { name = filename; }
+      }
+      if (name && !await target.confirmReplace(name)) return;
     } else {
       expected = target.id === definition.id ? target.text ?? null : null;
     }

@@ -19,6 +19,7 @@
   import type { Backend, ExportProjectArgs, OpenGroupCsvArgs, SaveDateTimeFormat } from '../backend';
   import type { ExtractIntent, ExtractPending } from '../patterns/extractTypes';
   import { errorMessage } from '../errors';
+  import { showToast } from '../utils/toast';
   import { buildExportArgs, exportFileName } from '../exports/exportFlow';
   import './project-view.css';
   import './filters/filters.css';
@@ -263,6 +264,7 @@
     columnFormats.set(next);
   };
 
+  const viewSource = projectDetail.project.meta.source_file_name || projectDetail.project.meta.name;
   const view = createWorkspaceView(workspace, {
     backend,
     isReady: () => initialized && !destroyed,
@@ -279,7 +281,10 @@
       return body?.isConnected ? body.scrollLeft : get(scrollLeft);
     },
     signature: () => queries.signature,
-    notify: (message) => dispatch('notify', { message, tone: 'error' }),
+    notify: (message) => {
+      if (destroyed) showToast(`Could not save view settings for ${viewSource}. ${message}`, 'error');
+      else dispatch('notify', { message, tone: 'error' });
+    },
   });
   const { flushPersist, schedulePersist } = view;
   view.watch();

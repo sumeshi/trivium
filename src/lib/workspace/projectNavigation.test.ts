@@ -476,6 +476,31 @@ app.$destroy();clearMocks();
 assert.equal(get(toast),null);
 `));
 
+test('a rejected view save after switching tabs names the original tab once and permits close', () => runSvelteTest(appFixture + String.raw`
+const {toast}=await import('./src/lib/utils/toast.ts');
+await state.handleSelectProject('a');
+const messages=[],writes=[];
+const stop=toast.subscribe(entry=>{if(entry)messages.push(entry);});
+const Project=await compileHeadless('ProjectView');
+const backend={loadViewState:async()=>({status:'missing',revision:'missing'}),cancelRequest:async()=>0,
+ queryProjectRows:async()=>({rows:[],offset:0,total_rows:1,total_filtered_rows:1,
+  annotated_total:0,annotated_filtered:0,annotation_revision:0}),
+ saveViewState:async({projectId,state})=>{
+  writes.push([projectId,state.search]);
+  throw {rejection:'Invalid search query'};
+ }};
+const project=await mountHeadless(Project,{projectDetail:detail('a'),backend,onSessionSnapshot:state.retainUnmountedSession});
+await new Promise(resolve=>setImmediate(resolve));
+project.$capture_state().workspace.search.set('login |');await tick();
+await state.handleSelectProject('b');
+project.$destroy();
+await state.close.request();
+assert.equal(finished,1);
+assert.deepEqual(writes,[['a','login |']]);
+assert.deepEqual(messages,[{message:'Could not save view settings for a.csv. Invalid search query',tone:'error'}]);
+stop();app.$destroy();clearMocks();
+`));
+
 test('inactive tab close reuses a successful teardown and retries a failed one from the retained snapshot', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');await state.handleSelectProject('b');
 const snapshot=tabSession('a',{search:'held edits'});
