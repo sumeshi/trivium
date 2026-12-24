@@ -35,7 +35,8 @@ import type {
 
 function rethrowIocRuleError(error: unknown): never {
   const message = importSourceErrorMessage(error);
-  throw message === null ? error : new IocRuleSourceError(message);
+  if (message !== null) throw new IocRuleSourceError(message);
+  rethrowStorageRejection(error);
 }
 
 export type ValidateConditionValuesArgs = Wire.ValidateConditionValuesPayload;
@@ -465,10 +466,13 @@ class NativeBackend implements Backend {
 
   exportImportReport(args: ExportImportReportArgs): Promise<ExportImportReportResult> {
     const snapshot = structuredClone(args);
-    return acceptSave(() => invokeOwned<ExportImportReportResult>("export_import_report", { payload: {
-      projectId: snapshot.projectId, destination: snapshot.destination,
-      allowOverwrite: snapshot.allowOverwrite === true,
-    } }, snapshot));
+    return acceptSave(
+      () => invokeOwned<ExportImportReportResult>("export_import_report", { payload: {
+        projectId: snapshot.projectId, destination: snapshot.destination,
+        allowOverwrite: snapshot.allowOverwrite === true,
+      } }, snapshot).catch(rethrowStorageRejection),
+      isStorageRejected,
+    );
   }
 
   deleteProject(projectId: string): Promise<void> {
@@ -654,7 +658,8 @@ class NativeBackend implements Backend {
   }
 
   saveIocs(args: SaveIocsArgs): Promise<void> {
-    return acceptSave(() => this.performSaveIocs(args), isIocRuleSourceError);
+    return acceptSave(() => this.performSaveIocs(args), error =>
+      isIocRuleSourceError(error) || isStorageRejected(error));
   }
 
   applyIocRule(args: ApplyIocRuleArgs, progress: IocApplyProgress): Promise<IocApplyResult> {
@@ -663,7 +668,8 @@ class NativeBackend implements Backend {
     return queueAnnotationWrite(snapshot.projectId, () => persistAndApplyIocRule({
       saveIocs: payload => this.performSaveIocs(payload),
       bulkApply: (payload, isCurrent) => this.performBulkApply(payload, isCurrent),
-    }, snapshot, progress), { expectedFailure: error => isIocRuleSourceError(error) || isResultChanged(error) });
+    }, snapshot, progress), { expectedFailure: error =>
+      isIocRuleSourceError(error) || isStorageRejected(error) || isResultChanged(error) });
   }
 
   private performSaveIocs(args: SaveIocsArgs): Promise<void> {
@@ -671,7 +677,10 @@ class NativeBackend implements Backend {
   }
 
   importIocs(args: ImportIocsArgs): Promise<IocEntry[]> {
-    return acceptSave(() => invoke<IocEntry[]>("import_iocs", { payload: args }).catch(rethrowIocRuleError), isIocRuleSourceError);
+    return acceptSave(
+      () => invoke<IocEntry[]>("import_iocs", { payload: args }).catch(rethrowIocRuleError),
+      error => isIocRuleSourceError(error) || isStorageRejected(error),
+    );
   }
 
   exportIocs(args: ExportIocsArgs): Promise<void> {
@@ -682,7 +691,8 @@ class NativeBackend implements Backend {
         allowOverwrite: args.allowOverwrite ?? false,
         entries: args.entries ?? null,
       },
-    }).catch(rethrowIocRuleError), isIocRuleSourceError);
+    }).catch(rethrowIocRuleError), error =>
+      isIocRuleSourceError(error) || isStorageRejected(error));
   }
 
   savePreset(args: SavePresetArgs): Promise<void> {
@@ -775,7 +785,7 @@ class NativeBackend implements Backend {
         columns: snapshot.columns ?? null,
         rowIndices: snapshot.rowIndices ?? null,
         includeAnnotations: snapshot.includeAnnotations ?? true,
-      }, snapshot), signal),
+      }, snapshot), signal).catch(rethrowStorageRejection),
     );
   }
 

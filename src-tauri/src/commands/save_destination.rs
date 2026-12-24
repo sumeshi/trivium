@@ -272,11 +272,16 @@ pub async fn export_definition_file(
     kind: SaveKind,
     destination: String,
     contents: String,
-) -> Result<(), String> {
-    let selection = state.save_destinations.take(kind, None, &destination)?;
-    validate_definition_export(kind, &contents)?;
+) -> Result<(), super::storage_worker::StorageWriteFailure> {
+    use super::storage_worker::{run_storage_write, StorageWriteFailure};
+
+    let selection = state
+        .save_destinations
+        .take(kind, None, &destination)
+        .map_err(StorageWriteFailure::rejected)?;
+    validate_definition_export(kind, &contents).map_err(StorageWriteFailure::rejected)?;
     let store = state.projects.clone().with_selected_output(selection);
-    super::storage_worker::run_storage(Uuid::nil(), move || {
+    run_storage_write(Uuid::nil(), move || {
         trivium_engine::export::write_export_file(
             &store,
             Path::new(&destination),

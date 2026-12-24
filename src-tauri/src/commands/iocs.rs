@@ -66,7 +66,7 @@ pub async fn export_iocs(
             Some(payload.project_id),
             &payload.destination,
         )
-        .map_err(ImportFailure::Other)?;
+        .map_err(|message| ImportFailure::Rejected { message })?;
     let store = state.projects.clone().with_selected_output(selection);
     run_storage(payload.project_id, move || {
         ioc_rule_outcome(ops::iocs::export_iocs(&store, payload))
@@ -78,6 +78,9 @@ pub async fn export_iocs(
 fn ioc_rule_outcome<T>(result: Result<T, AppError>) -> Result<Result<T, ImportFailure>, AppError> {
     match result {
         Err(AppError::InvalidIocRules(message)) => Ok(Err(ImportFailure::Source { message })),
+        Err(error) if error.is_rejection() => Ok(Err(ImportFailure::Rejected {
+            message: error.to_string(),
+        })),
         result => result.map(Ok),
     }
 }

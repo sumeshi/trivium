@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { isStorageRejected, rethrowStorageRejection } from "./errors.ts";
 import { trackAcceptedSave } from "./workspace/saveDrain.ts";
 
 type CaseExport = "project" | "importReport" | "iocs" | "preset";
@@ -17,5 +18,8 @@ export function forgetSaveDestination(kind: CaseExport | DefinitionExport, desti
 }
 
 export function exportDefinitionFile(kind: DefinitionExport, destination: string, contents: string): Promise<void> {
-  return trackAcceptedSave(invoke("export_definition_file", { kind, destination, contents }));
+  return trackAcceptedSave(
+    invoke<void>("export_definition_file", { kind, destination, contents }).catch(rethrowStorageRejection),
+    isStorageRejected,
+  );
 }

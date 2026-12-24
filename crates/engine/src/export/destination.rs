@@ -70,9 +70,7 @@ pub(crate) fn validate_destination(
     allow_overwrite: bool,
 ) -> Result<PublishMode, AppError> {
     let allow_overwrite = match &store.selected_output {
-        Some(selection) => {
-            selection.check(destination).map_err(anyhow::Error::from)? && allow_overwrite
-        }
+        Some(selection) => selection.check(destination)? && allow_overwrite,
         None => allow_overwrite,
     };
     if !existing_output(destination, store)? {
@@ -238,14 +236,18 @@ impl SelectedOutput {
         })
     }
 
-    fn check(&self, path: &Path) -> io::Result<bool> {
-        let current = Self::capture(path)?;
+    fn check(&self, path: &Path) -> Result<bool, AppError> {
+        let current = Self::capture(path).map_err(|_| {
+            AppError::InvalidInput(
+                "The selected output changed. Choose its destination again.".into(),
+            )
+        })?;
         if self.path != current.path
             || self.directory != current.directory
             || self.file != current.file
         {
-            return Err(io::Error::other(
-                "The selected output changed. Choose its destination again.",
+            return Err(AppError::InvalidInput(
+                "The selected output changed. Choose its destination again.".into(),
             ));
         }
         Ok(self.file.is_some())

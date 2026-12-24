@@ -252,6 +252,28 @@ pub enum StorageWriteFailure {
     Other(String),
 }
 
+impl StorageWriteFailure {
+    pub(crate) fn rejected(message: impl Into<String>) -> Self {
+        Self::Rejected {
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn from_app_error(error: AppError) -> Self {
+        if error.is_rejection() {
+            Self::rejected(error.to_string())
+        } else {
+            Self::Other(error.to_string())
+        }
+    }
+
+    pub(crate) fn into_message(self) -> String {
+        match self {
+            Self::Rejected { message } | Self::Other(message) => message,
+        }
+    }
+}
+
 impl From<String> for StorageWriteFailure {
     fn from(message: String) -> Self {
         Self::Other(message)

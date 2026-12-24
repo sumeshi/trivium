@@ -44,7 +44,7 @@ pub fn list_project_tags(
 ) -> Result<TagInventory, AppError> {
     job.check_cancelled()?;
     if store.try_find(&payload.project_id)?.is_none() {
-        return Err(AppError::Message("Project not found.".into()));
+        return Err(AppError::NotFound("Project not found.".into()));
     }
     read_tag_inventory(
         &store.database_path(&payload.project_id),

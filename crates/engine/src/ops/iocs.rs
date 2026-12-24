@@ -55,7 +55,7 @@ pub fn save_iocs(store: &ProjectsStore, payload: SaveIocsPayload) -> Result<(), 
         .try_find(&payload.project_id)
         .map_err(AppError::from)?
     else {
-        return Err(AppError::Message("Project not found.".into()));
+        return Err(AppError::NotFound("Project not found.".into()));
     };
     let project_dir = store.project_dir(&meta.id);
     let entries = prepare_project_entries(&meta, payload.entries).map_err(invalid_rules)?;
@@ -92,12 +92,12 @@ pub fn prepare_ioc_import(
         .try_find(&payload.project_id)
         .map_err(AppError::from)?
     else {
-        return Err(AppError::Message("Project not found.".into()));
+        return Err(AppError::NotFound("Project not found.".into()));
     };
     let project_dir = store.project_dir(&meta.id);
     let source = PathBuf::from(payload.path);
     if !source.exists() {
-        return Err(AppError::Message("Selected file does not exist.".into()));
+        return Err(AppError::NotFound("Selected file does not exist.".into()));
     }
     let entries = read_ioc_csv(&source).map_err(AppError::from)?;
     let mut entries = prepare_csv_entries(&meta, entries, CsvColumns::Import)?;
@@ -117,7 +117,7 @@ pub fn export_iocs(store: &ProjectsStore, payload: ExportIocsPayload) -> Result<
         .try_find(&payload.project_id)
         .map_err(AppError::from)?
     else {
-        return Err(AppError::Message("Project not found.".into()));
+        return Err(AppError::NotFound("Project not found.".into()));
     };
     let project_dir = store.project_dir(&meta.id);
     let entries = match payload.entries {

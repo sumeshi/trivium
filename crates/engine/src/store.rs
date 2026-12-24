@@ -99,36 +99,26 @@ pub fn ensure_ordinary_directory(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-const DESKTOP_PREFERENCE_ENTRIES: [&str; 5] = [
-    "theme.json",
-    "appearance.json",
-    "table-text-size.json",
-    "themes",
-    "appearance",
-];
-
-/// The desktop app stores its workspace at `<app local data>/trivium` and its
-/// preferences next to it. Detect that layout from the workspace name and the
-/// app-data parent without guessing a preferences root for ordinary CLI stores.
 fn desktop_preferences_root(root_dir: &Path) -> Option<PathBuf> {
+    let absolute = if root_dir.is_absolute() {
+        root_dir.to_path_buf()
+    } else {
+        std::env::current_dir().ok()?.join(root_dir)
+    };
+    let root_dir = fs::canonicalize(&absolute).unwrap_or(absolute);
     if root_dir.file_name()?.to_str()? != "trivium" {
         return None;
     }
-    let parent = root_dir
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())?;
+    let parent = root_dir.parent()?;
     let is_app_data_name = |path: &Path| {
         path.file_name()
             .and_then(|name| name.to_str())
             .is_some_and(|name| matches!(name, "com.trivium.app" | "com.trivium.native-tests"))
     };
-    let has_preferences = DESKTOP_PREFERENCE_ENTRIES
-        .iter()
-        .any(|name| fs::symlink_metadata(parent.join(name)).is_ok());
     let resolved_name = fs::canonicalize(parent)
         .ok()
         .is_some_and(|resolved| is_app_data_name(&resolved));
-    (is_app_data_name(parent) || resolved_name || has_preferences).then(|| parent.to_path_buf())
+    (is_app_data_name(parent) || resolved_name).then(|| parent.to_path_buf())
 }
 
 /// A workspace contains portable project directories. The SQLite metadata in

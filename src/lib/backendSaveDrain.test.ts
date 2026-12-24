@@ -12,6 +12,7 @@ import { createIocEditor } from "./annotations/iocEditor.ts";
 import { saveCustomFormat } from "./patterns/patternCatalog.ts";
 import { saveWorkspaceView } from "./workspace/session.ts";
 import { flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from "./workspace/saveDrain.ts";
+import { exportDefinitionFile } from "./saveDestination.ts";
 import { ERROR_MESSAGES } from "./errors.ts";
 
 function deferred() {
@@ -171,6 +172,43 @@ for (const mutation of directMutations) {
     });
   });
 }
+
+test("expected export rejections leave close available", async () => {
+  const rejection = (command: string) => ({
+    command,
+    message: `${command} rejected`,
+  });
+  const cases: Array<{ command: string; run: (backend: Backend) => Promise<unknown> }> = [
+    { command: "export_import_report", run: async backend =>
+      backend.exportImportReport({ projectId: "report-close", destination: "/synthetic/report.jsonl" }) },
+    { command: "export_iocs", run: async backend =>
+      backend.exportIocs({ projectId: "ioc-close", destination: "/synthetic/rules.csv" }) },
+    { command: "export_project", run: async backend =>
+      backend.exportProject({ projectId: "project-close", destination: "/synthetic/rows.csv" }) },
+    { command: "export_definition_file", run: async () =>
+      exportDefinitionFile("theme", "/synthetic/theme.json", "{}") },
+  ];
+  for (const entry of cases) {
+    const failure = rejection(entry.command);
+    await withBackend(async command => {
+      assert.equal(command, entry.command);
+      throw { rejection: failure.message };
+    }, async backend => {
+      await assert.rejects(entry.run(backend), new RegExp(failure.message));
+      await flushAllSaves();
+    });
+  }
+});
+
+test("an actual export definition write failure still blocks close", async () => {
+  await withBackend(async command => {
+    assert.equal(command, "export_definition_file");
+    throw new Error("Disk full.");
+  }, async () => {
+    await assert.rejects(exportDefinitionFile("pattern", "/synthetic/pattern.json", "{}"), /Disk full/);
+    await assert.rejects(flushAllSaves(), /save or export failed/);
+  });
+});
 
 test("a caught direct storage failure still prevents a normal close", async () => {
   await withBackend(async command => {

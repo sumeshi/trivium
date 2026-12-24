@@ -230,16 +230,10 @@ fn desktop_layout_detection_protects_parent_preferences_without_blocking_ordinar
     fs::create_dir_all(marked_root.join("themes")).unwrap();
     fs::write(marked_root.join("theme.json"), b"{}").unwrap();
     let marked_store = ProjectsStore::new(marked_root.join("trivium")).unwrap();
-    for path in [
-        marked_root.join("theme.json"),
-        marked_root.join("themes/user.json"),
-    ] {
-        assert!(
-            validate_destination(&path, &marked_store, true).is_err(),
-            "{}",
-            path.display()
-        );
-    }
+    assert!(
+        validate_destination(&marked_root.join("theme.json"), &marked_store, true).is_ok(),
+        "a sibling theme file alone must not identify an unrelated workspace as desktop storage"
+    );
 
     let ordinary_root = base.join("ordinary");
     let ordinary_store = ProjectsStore::new(ordinary_root.join("trivium")).unwrap();
@@ -320,7 +314,8 @@ fn unix_selection_identity_is_revalidated_from_metadata_before_publication() {
 
     fs::rename(&path, folder.join("original.csv")).unwrap();
     fs::write(&path, b"replacement").unwrap();
-    assert!(selection.check(&path).is_err());
+    let error = selection.check(&path).unwrap_err();
+    assert_eq!(error.code().as_str(), "invalid_input");
 
     let replacement = SelectedOutput::capture(&path).unwrap();
     fs::rename(&folder, fixture.root.join("old-folder")).unwrap();

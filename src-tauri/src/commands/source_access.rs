@@ -18,6 +18,10 @@ pub enum ImportFailure {
         #[serde(rename = "sourceError")]
         message: String,
     },
+    Rejected {
+        #[serde(rename = "rejection")]
+        message: String,
+    },
     Other(String),
 }
 
