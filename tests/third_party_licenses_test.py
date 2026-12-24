@@ -5,7 +5,7 @@ import json
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import ExitStack, redirect_stderr
 from pathlib import Path
 from unittest import mock
 
@@ -44,13 +44,17 @@ def write_check_workspace(root, overrides, body=BODY):
 
 
 class LicenseOverridesTest(unittest.TestCase):
-    def run_check(self, root):
+    def run_check(self, root, rendered=None):
         output = root / "THIRD_PARTY_LICENSES.txt"
         stderr = io.StringIO()
-        with mock.patch.object(licenses, "ROOT", root), \
-                mock.patch.object(licenses, "OUTPUT", output), \
-                mock.patch.object(sys, "argv", ["third_party_licenses.py", "--check"]), \
-                redirect_stderr(stderr):
+        with ExitStack() as stack:
+            stack.enter_context(mock.patch.object(licenses, "ROOT", root))
+            stack.enter_context(mock.patch.object(licenses, "OUTPUT", output))
+            if rendered is not None:
+                stack.enter_context(mock.patch.object(licenses, "render", return_value=rendered))
+            stack.enter_context(mock.patch.object(
+                sys, "argv", ["third_party_licenses.py", "--check"]))
+            stack.enter_context(redirect_stderr(stderr))
             try:
                 licenses.main()
             except SystemExit as error:
@@ -83,7 +87,7 @@ class LicenseOverridesTest(unittest.TestCase):
                     "text": "shared license text",
                 },
             })
-            code, stderr = self.run_check(root)
+            code, stderr = self.run_check(root, (root / "THIRD_PARTY_LICENSES.txt").read_text(encoding="utf-8"))
             self.assertEqual(code, 0, stderr)
 
     def test_check_rejects_body_tampering(self):
@@ -91,12 +95,41 @@ class LicenseOverridesTest(unittest.TestCase):
             root = Path(directory)
             write_check_workspace(root, {})
             output = root / "THIRD_PARTY_LICENSES.txt"
-            output.write_text(output.read_text(encoding="utf-8").replace(
+            original = output.read_text(encoding="utf-8")
+            output.write_text(original.replace(
                 "=== Rust: example ===", "=== Rust: tampered ==="
             ), encoding="utf-8")
-            code, stderr = self.run_check(root)
+            code, stderr = self.run_check(root, original)
             self.assertEqual(code, 2)
             self.assertIn("body is modified", stderr)
+
+    def test_check_rejects_body_and_checksum_rewrite(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_check_workspace(root, {})
+            output = root / "THIRD_PARTY_LICENSES.txt"
+            original = output.read_text(encoding="utf-8")
+            tampered_body = licenses.BODY_INTRO + "\n\n=== Rust: tampered ===\nLicense: MIT\n"
+            with mock.patch.object(licenses, "ROOT", root):
+                output.write_text(licenses.output_for_body(tampered_body), encoding="utf-8")
+            code, stderr = self.run_check(root, original)
+            self.assertEqual(code, 2)
+            self.assertIn("does not match generated dependency inputs", stderr)
+
+    def test_refreshed_digest_covers_appended_system_notices(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_check_workspace(root, {})
+            output = root / "THIRD_PARTY_LICENSES.txt"
+            with mock.patch.object(licenses, "ROOT", root):
+                original = output.read_text(encoding="utf-8")
+                updated = licenses.refresh_body_digest(original + licenses.SYSTEM_MARKER + "libfoo\n")
+            header, remainder = updated.split("Body SHA256: ", 1)
+            declared, body = remainder.split("\n", 1)
+            self.assertEqual(len(declared), 64)
+            self.assertEqual(licenses.hashlib.sha256(body.encode("utf-8")).hexdigest(), declared)
+            self.assertNotEqual(declared, original.split("Body SHA256: ", 1)[1].split("\n", 1)[0])
+            self.assertEqual(header, original.split("Body SHA256: ", 1)[0])
 
     def test_check_rejects_override_content_drift(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -140,6 +173,15 @@ class LicenseOverridesTest(unittest.TestCase):
     def test_current_committed_notices_are_current(self):
         code, stderr = self.run_check(ROOT)
         self.assertEqual(code, 0, stderr)
+
+    def test_contributing_lists_every_generation_input(self):
+        guidance = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        inputs = {name for name, _ in licenses.generation_inputs()}
+        for name in inputs:
+            if name.endswith("Cargo.toml"):
+                continue
+            self.assertIn(name, guidance, f"CONTRIBUTING.md must mention {name}")
+        self.assertIn("Cargo.toml", guidance, "CONTRIBUTING.md must mention every Cargo.toml")
 
 
 if __name__ == "__main__":
