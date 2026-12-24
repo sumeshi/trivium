@@ -116,8 +116,8 @@ pub async fn read_import_text(
             ImportTextKind::Theme => super::source_access::PickerKind::Theme,
             ImportTextKind::Pattern => super::source_access::PickerKind::Pattern,
         };
-        let path = authorize_import(Path::new(&path), kind, &app_data, |path| {
-            super::source_access::take_picked_file(&app, picker_kind, path)
+        let path = authorize_import(Path::new(&path), kind, &app_data, |canonical| {
+            super::source_access::take_picked_file(&app, picker_kind, &path, canonical)
         })?;
         read_text(&path, kind)
     })

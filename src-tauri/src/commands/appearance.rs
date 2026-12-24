@@ -97,11 +97,12 @@ pub async fn import_wallpaper(
 ) -> Result<WallpaperImage, WallpaperImportError> {
     let destination = managed_path(&app)?;
     image_task(move || {
-        let source = super::bounded_file::authorized_path(Path::new(&path), |path| {
+        let source = super::bounded_file::authorized_path(Path::new(&path), |canonical| {
             super::source_access::take_picked_file(
                 &app,
                 super::source_access::PickerKind::Wallpaper,
-                path,
+                &path,
+                canonical,
             )
         })?;
         import_file(&destination, &source)

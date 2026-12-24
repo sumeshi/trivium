@@ -149,7 +149,17 @@ fn case_variants(extension: &str) -> Vec<String> {
 struct PickerSelection {
     kind: PickerKind,
     created_at: Instant,
-    files: HashMap<PathBuf, String>,
+    files: HashMap<String, PathBuf>,
+}
+
+impl PickerSelection {
+    fn matches(&self, kind: PickerKind, original: &str, canonical: &Path) -> bool {
+        self.kind == kind
+            && self
+                .files
+                .get(original)
+                .is_some_and(|path| path == canonical)
+    }
 }
 
 /// Bound abandoned selections, never the number of files a user can import
@@ -161,7 +171,8 @@ impl PickerGrants {
     fn prune(grants: &mut VecDeque<PickerSelection>, now: Instant) {
         grants.retain(|grant| {
             !grant.files.is_empty()
-                && now.saturating_duration_since(grant.created_at) < PICK_GRANT_TTL
+                && (grant.kind == PickerKind::Data
+                    || now.saturating_duration_since(grant.created_at) < PICK_GRANT_TTL)
         });
     }
 
@@ -171,10 +182,7 @@ impl PickerGrants {
         entries: impl IntoIterator<Item = (String, PathBuf)>,
         now: Instant,
     ) {
-        let files: HashMap<_, _> = entries
-            .into_iter()
-            .map(|(original, canonical)| (canonical, original))
-            .collect();
+        let files: HashMap<_, _> = entries.into_iter().collect();
         let mut grants = self.0.lock();
         grants.retain_mut(|grant| {
             if grant.kind != kind {
@@ -201,39 +209,39 @@ impl PickerGrants {
         });
     }
 
-    fn allows(&self, kind: PickerKind, canonical: &Path, now: Instant) -> bool {
+    fn allows(&self, kind: PickerKind, original: &str, canonical: &Path, now: Instant) -> bool {
         let mut grants = self.0.lock();
         Self::prune(&mut grants, now);
         grants
             .iter()
-            .any(|grant| grant.kind == kind && grant.files.contains_key(canonical))
+            .any(|grant| grant.matches(kind, original, canonical))
     }
 
-    fn take(&self, kind: PickerKind, canonical: &Path, now: Instant) -> bool {
+    fn take(&self, kind: PickerKind, original: &str, canonical: &Path, now: Instant) -> bool {
         let mut grants = self.0.lock();
         Self::prune(&mut grants, now);
-        grants
-            .iter_mut()
-            .any(|grant| grant.kind == kind && grant.files.remove(canonical).is_some())
+        grants.iter_mut().any(|grant| {
+            grant.matches(kind, original, canonical) && grant.files.remove(original).is_some()
+        })
     }
 
     fn forget(&self, kind: PickerKind, original: &str, now: Instant) {
         let mut grants = self.0.lock();
         for grant in grants.iter_mut().filter(|grant| grant.kind == kind) {
-            grant.files.retain(|_, name| name != original);
+            grant.files.remove(original);
         }
         Self::prune(&mut grants, now);
     }
 }
 
-fn allows_picked_file(app: &tauri::AppHandle, kind: PickerKind, canonical: &Path) -> bool {
+pub(super) fn take_picked_file(
+    app: &tauri::AppHandle,
+    kind: PickerKind,
+    original: &str,
+    canonical: &Path,
+) -> bool {
     app.state::<PickerGrants>()
-        .allows(kind, canonical, Instant::now())
-}
-
-pub(super) fn take_picked_file(app: &tauri::AppHandle, kind: PickerKind, canonical: &Path) -> bool {
-    app.state::<PickerGrants>()
-        .take(kind, canonical, Instant::now())
+        .take(kind, original, canonical, Instant::now())
 }
 
 #[tauri::command]
@@ -453,7 +461,8 @@ fn selected_input(path: &str, allowed: impl FnOnce(&Path) -> bool) -> Result<Pat
 
 pub(super) fn data_path(app: &tauri::AppHandle, path: &str) -> Result<PathBuf, AppError> {
     selected_input(path, |file| {
-        allows_picked_file(app, PickerKind::Data, file)
+        app.state::<PickerGrants>()
+            .allows(PickerKind::Data, path, file, Instant::now())
             || app.state::<DroppedSources>().allows(path, file)
     })
     .map_err(AppError::InvalidImportSource)
@@ -462,7 +471,7 @@ pub(super) fn data_path(app: &tauri::AppHandle, path: &str) -> Result<PathBuf, A
 pub(super) fn consume_data(app: &tauri::AppHandle, original: &str, canonical: &Path) {
     app.state::<DroppedSources>().consume(original);
     app.state::<PickerGrants>()
-        .take(PickerKind::Data, canonical, Instant::now());
+        .take(PickerKind::Data, original, canonical, Instant::now());
 }
 
 pub(super) fn picker_path(
@@ -470,7 +479,7 @@ pub(super) fn picker_path(
     path: &str,
     kind: PickerKind,
 ) -> Result<String, AppError> {
-    selected_input(path, |file| take_picked_file(app, kind, file))
+    selected_input(path, |file| take_picked_file(app, kind, path, file))
         .map_err(AppError::Message)?
         .into_os_string()
         .into_string()
