@@ -115,6 +115,8 @@ mod tests {
                 description: None,
                 delimiter: None,
                 restore_annotations: None,
+
+                preview_token: None,
             },
         )
         .unwrap()

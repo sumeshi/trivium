@@ -71,6 +71,8 @@ fn damaged_or_missing_project_metadata_does_not_block_unrelated_outputs() {
             delimiter: None,
             restore_annotations: None,
             import_options: None,
+
+            preview_token: None,
         },
     )
     .unwrap();

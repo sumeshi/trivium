@@ -86,6 +86,7 @@ fn spreadsheet_formula_candidates_keep_source_values_and_notes_on_csv_roundtrip(
                 description: None,
                 delimiter: None,
                 restore_annotations: Some(include_annotations),
+                preview_token: None,
             },
         )
         .unwrap();

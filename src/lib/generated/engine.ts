@@ -97,7 +97,12 @@ missingColumns?: { [key in number]?: Array<number> },
 /**
  * JSON strings that would otherwise look like literal values.
  */
-quotedColumns?: { [key in number]?: Array<number> }, encoding: string, bom: boolean, truncated: boolean, suggestedDelimiter: string | null, warnings: Array<string>, };
+quotedColumns?: { [key in number]?: Array<number> }, encoding: string, bom: boolean,
+/**
+ * Identifies the source snapshot sampled by preview. Pass it to
+ * `create_project` to reject a file replaced before import.
+ */
+previewToken: string, truncated: boolean, suggestedDelimiter: string | null, warnings: Array<string>, };
 export type ExportImportReportResult = { destination: string, issuesWritten: number,
 /**
  * Whether every recorded issue is present, independently of source recovery.

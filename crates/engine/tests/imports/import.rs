@@ -81,6 +81,7 @@ fn import(
             description: None,
             delimiter: delimiter.map(str::to_owned),
             restore_annotations: None,
+            preview_token: None,
         },
     )
 }

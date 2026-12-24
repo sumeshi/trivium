@@ -7,7 +7,7 @@ import type { ImportPreview } from '../types';
 import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 
 const result = (value: string): ImportPreview => ({ columnSchema: 'sample', columns: ['value'], rows: [[value]], encoding: 'utf-8',
-  bom: false, truncated: false, suggestedDelimiter: null, warnings: [] });
+  bom: false, previewToken: 'preview-token', truncated: false, suggestedDelimiter: null, warnings: [] });
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 function deferred<T>() {
   let resolve!: (value: T) => void;

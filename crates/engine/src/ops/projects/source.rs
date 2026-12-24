@@ -13,6 +13,12 @@ fn source_changed() -> AppError {
     AppError::Message("Source file changed during import. Try again.".into())
 }
 
+fn preview_changed() -> AppError {
+    AppError::InvalidImportSource(
+        "Source file changed since the preview. Preview the file again before importing.".into(),
+    )
+}
+
 pub(super) struct SourceSnapshot {
     pub(super) canonical_path: PathBuf,
     identity: Handle,
@@ -72,9 +78,17 @@ pub(super) fn copy(
     source: &Path,
     staging: &Path,
     job: &JobContext,
+    preview_token: Option<&str>,
 ) -> Result<CopiedSource, AppError> {
     job.check_cancelled()?;
     let snapshot = SourceSnapshot::capture(source)?;
+    if let Some(expected) = preview_token {
+        let actual = crate::source_identity::fingerprint(snapshot.identity.as_file())
+            .map_err(|_| preview_changed())?;
+        if actual != expected {
+            return Err(preview_changed());
+        }
+    }
     let mut input = snapshot.identity.as_file();
     let destination = staging.join("source");
     let mut output = File::create_new(&destination)

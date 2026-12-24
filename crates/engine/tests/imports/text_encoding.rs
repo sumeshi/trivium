@@ -313,6 +313,7 @@ fn csv_pipeline_preserves_a_literal_bom_in_headers_and_headerless_first_cells() 
                     description: None,
                     delimiter: None,
                     restore_annotations: None,
+                    preview_token: None,
                 },
             )
             .unwrap();

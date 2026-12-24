@@ -33,6 +33,7 @@ fn import(store: &ProjectsStore, path: &Path, restore: bool) -> Result<Uuid, Str
             description: None,
             delimiter: None,
             restore_annotations: Some(restore),
+            preview_token: None,
         },
     )
     .map(|project| project.meta.id)

@@ -59,6 +59,8 @@ fn run_fixture(fixture: &str) -> Result<(), AppError> {
         description: None,
         delimiter: None,
         restore_annotations: None,
+
+        preview_token: None,
     };
     let mut imports = Samples::new("import");
     let mut last_id = None;

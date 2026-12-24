@@ -160,6 +160,7 @@ fn utf16_bom_inputs_keep_quoted_cr_bytes_and_physical_record_starts() {
                     recover: true,
                     ..Default::default()
                 }),
+                preview_token: None,
             },
         )
         .unwrap();
@@ -259,6 +260,7 @@ fn incomplete_bom_candidates_before_terminators_do_not_shift_recovered_record_or
                     recover: true,
                     ..Default::default()
                 }),
+                preview_token: None,
             },
         )
         .unwrap();

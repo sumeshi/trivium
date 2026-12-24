@@ -196,6 +196,8 @@ fn open_generated<'a>(
             description: Some(description),
             delimiter: delimiter.map(str::to_owned),
             restore_annotations: Some(false),
+
+            preview_token: None,
         },
         job,
         columns,

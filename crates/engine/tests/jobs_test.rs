@@ -182,6 +182,8 @@ fn cancelled_query_stops_before_reading_project_data() {
             description: None,
             delimiter: None,
             restore_annotations: None,
+
+            preview_token: None,
         },
         &context,
     )

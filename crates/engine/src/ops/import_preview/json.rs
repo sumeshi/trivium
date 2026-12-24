@@ -15,11 +15,18 @@ use crate::{
     jobs::JobContext,
 };
 
-fn warn_parse_error(preview: &mut ImportPreview, error: serde_json::Error) {
-    let incomplete = error.is_eof() || error.io_error_kind() == Some(io::ErrorKind::UnexpectedEof);
-    if !preview.truncated || !incomplete {
+fn is_sample_cut(error: &serde_json::Error, complete: bool) -> bool {
+    !complete && (error.is_eof() || error.io_error_kind() == Some(io::ErrorKind::UnexpectedEof))
+}
+
+fn warn_parse_error(preview: &mut ImportPreview, error: serde_json::Error, complete: bool) {
+    if !is_sample_cut(&error, complete) {
         preview.warning(format!("JSON sample: {error}"));
     }
+}
+
+fn parse_error(error: serde_json::Error) -> AppError {
+    AppError::InvalidImportSource(format!("Failed to parse JSON: {error}"))
 }
 
 pub(super) fn lines(
@@ -51,17 +58,24 @@ pub(super) fn lines(
     ) {
         Ok((report, truncated)) => {
             preview.truncated |= truncated || report.unreadable_tail;
+            if complete && !truncated && report.imported_records == 0 && report.issue_count > 0 {
+                let first = &report.issues[0];
+                let position = first
+                    .source_record
+                    .map(|record| format!(" at source record {record}"))
+                    .unwrap_or_default();
+                return Err(AppError::InvalidImportSource(format!(
+                    "No readable JSON records were found. No project was created. First issue{position}: {}",
+                    first.reason
+                )));
+            }
             for issue in report.issues {
                 if let Some(line) = issue.source_record {
                     preview.warning(format!("JSONL line {line}: {}", issue.reason));
                 }
             }
         }
-        Err(error) => {
-            job.check_cancelled()?;
-            preview.truncated = true;
-            preview.warning(error.to_string());
-        }
+        Err(error) => return Err(error),
     }
     display(values, options, preview, job)
 }
@@ -102,13 +116,15 @@ impl<'de> Visitor<'de> for Array<'_> {
             match array_object(&raw, index - 1, self.job) {
                 Ok(value) => self.values.push((index, value)),
                 Err(error) => {
-                    self.preview
-                        .warning(format!("JSON array element {index}: {error}"));
                     if !self.recover {
-                        self.preview.truncated = true;
+                        *self.fatal = Some(AppError::InvalidImportSource(format!(
+                            "JSON array element {index}: {error}"
+                        )));
                         *self.stopped = true;
                         return Err(serde::de::Error::custom("invalid sampled record"));
                     }
+                    self.preview
+                        .warning(format!("JSON array element {index}: {error}"));
                 }
             }
         }
@@ -134,6 +150,7 @@ impl io::Read for ArraySample<'_> {
 fn array(
     text: &str,
     recover: bool,
+    complete: bool,
     preview: &mut ImportPreview,
     job: &JobContext,
 ) -> Result<Vec<(usize, Value)>, AppError> {
@@ -142,7 +159,7 @@ fn array(
     let mut fatal = None;
     let mut parser = serde_json::Deserializer::from_reader(ArraySample {
         bytes: text.as_bytes(),
-        truncated: preview.truncated,
+        truncated: !complete,
     });
     let parsed = parser.deserialize_seq(Array {
         values: &mut values,
@@ -157,8 +174,14 @@ fn array(
     }
     if !stopped {
         if let Err(error) = parsed.and_then(|()| parser.end()) {
-            warn_parse_error(preview, error);
-            preview.truncated = true;
+            if is_sample_cut(&error, complete) {
+                preview.truncated = true;
+            } else if recover {
+                warn_parse_error(preview, error, complete);
+                preview.truncated = true;
+            } else {
+                return Err(parse_error(error));
+            }
         }
     }
     Ok(values)
@@ -167,24 +190,36 @@ fn array(
 pub(super) fn preview(
     text: &str,
     options: &ImportOptions,
+    complete: bool,
     preview: &mut ImportPreview,
     job: &JobContext,
 ) -> Result<(), AppError> {
     let values = if text.trim_start().starts_with('[') {
-        array(text, options.recover, preview, job)?
+        array(text, options.recover, complete, preview, job)?
     } else {
         match parse_json_value(text.as_bytes()) {
             Ok(value) if value.is_object() => vec![(1, value)],
             Ok(_) => {
-                preview.warning("JSON sample: Record is not a JSON object.");
-                Vec::new()
+                return Err(AppError::InvalidImportSource(
+                    "The JSON file must contain an object or an array of objects.".into(),
+                ))
             }
             Err(error) => {
-                warn_parse_error(preview, error);
-                Vec::new()
+                if is_sample_cut(&error, complete) {
+                    preview.truncated = true;
+                    Vec::new()
+                } else {
+                    return Err(parse_error(error));
+                }
             }
         }
     };
+    if options.recover && complete && values.is_empty() && !preview.warnings.is_empty() {
+        let first = preview.warnings[0].clone();
+        return Err(AppError::InvalidImportSource(format!(
+            "No readable JSON records were found. No project was created. First issue: {first}"
+        )));
+    }
     display(values, options, preview, job)
 }
 

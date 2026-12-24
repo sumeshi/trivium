@@ -11,6 +11,7 @@ fn payload(path: &std::path::Path) -> CreateProjectPayload {
         description: None,
         delimiter: None,
         restore_annotations: None,
+        preview_token: None,
     }
 }
 

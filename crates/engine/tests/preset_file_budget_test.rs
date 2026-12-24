@@ -96,6 +96,8 @@ fn oversized_encoded_output_cannot_replace_a_saved_preset_or_publish_a_new_one()
             description: None,
             delimiter: None,
             restore_annotations: None,
+
+            preview_token: None,
         },
     )
     .unwrap();

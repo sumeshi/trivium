@@ -62,15 +62,15 @@ fn closing_quote_suffix_never_merges_evidence_and_recovery_resumes_at_the_next_r
             delimiter: None,
             import_options: Some(options.clone()),
             restore_annotations: None,
-        })
-        .unwrap();
-        assert_eq!(preview.rows.len(), if recover { 2 } else { 1 });
-        assert!(preview
-            .warnings
-            .iter()
-            .any(|w| w.contains("closing quote") && w.contains("line 4")));
+        });
         let result = read(&path, &options, limits());
         if recover {
+            let preview = preview.unwrap();
+            assert_eq!(preview.rows.len(), 2);
+            assert!(preview
+                .warnings
+                .iter()
+                .any(|w| w.contains("closing quote") && w.contains("line 4")));
             let (frame, summary) = result.unwrap();
             assert_eq!(summary.report.skipped_records, 1);
             assert_eq!(summary.report.issues[0].source_record, Some(4));
@@ -86,11 +86,13 @@ fn closing_quote_suffix_never_merges_evidence_and_recovery_resumes_at_the_next_r
             assert_eq!(text.get(0), Some("escaped \"q\""));
             assert_eq!(text.get(1), Some("bare\"quote"));
         } else {
+            let preview_error = preview.unwrap_err().to_string();
             let error = result.err().unwrap();
             assert!(
-                error.contains("closing quote") && error.contains("line 4"),
-                "{error}"
+                preview_error.contains("closing quote") && preview_error.contains("line 4"),
+                "{preview_error}"
             );
+            assert_eq!(preview_error, error);
         }
     }
     // Even a wider malformed first record cannot establish a headerless schema.
@@ -417,6 +419,7 @@ fn recovered_case_persists_diagnostics_and_roundtrips_annotations_through_csv() 
             delimiter: None,
             restore_annotations: None,
             import_options: Some(recovery()),
+            preview_token: None,
         },
     )
     .unwrap();
@@ -490,6 +493,7 @@ fn recovered_case_persists_diagnostics_and_roundtrips_annotations_through_csv() 
             delimiter: None,
             restore_annotations: Some(true),
             import_options: None,
+            preview_token: None,
         },
     )
     .unwrap();
@@ -539,6 +543,7 @@ fn csv_export_and_reimport_keep_trailing_nulls_distinct_from_empty_text() {
                     recover,
                     ..Default::default()
                 }),
+                preview_token: None,
             },
         )
     };

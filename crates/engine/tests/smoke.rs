@@ -92,6 +92,7 @@ fn setup_project() -> (
             description: Some("smoke".to_string()),
             delimiter: None,
             restore_annotations: None,
+            preview_token: None,
         },
     )
     .expect("failed to create project");
@@ -1182,6 +1183,7 @@ fn export_and_reimport_roundtrip() {
             description: None,
             delimiter: None,
             restore_annotations: Some(true),
+            preview_token: None,
         },
     )
     .expect("reimport failed");
@@ -1249,6 +1251,7 @@ ts,note,secret
             description: Some("around".to_string()),
             delimiter: None,
             restore_annotations: None,
+            preview_token: None,
         },
     )
     .expect("failed to create project")

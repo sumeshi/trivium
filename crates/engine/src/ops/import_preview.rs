@@ -64,6 +64,9 @@ pub struct ImportPreview {
     pub quoted_columns: BTreeMap<usize, Vec<usize>>,
     pub encoding: String,
     pub bom: bool,
+    /// Identifies the source snapshot sampled by preview. Pass it to
+    /// `create_project` to reject a file replaced before import.
+    pub preview_token: String,
     pub truncated: bool,
     pub suggested_delimiter: Option<String>,
     pub warnings: Vec<String>,
@@ -151,6 +154,8 @@ pub fn preview_import_from_path_with_job(
     let path = Path::new(&payload.path);
     let mut input = crate::source_file::open_regular(source)
         .map_err(|error| AppError::Message(format!("Failed to open preview source: {error}")))?;
+    let preview_token = crate::source_identity::fingerprint(&input)
+        .map_err(|error| AppError::Message(format!("Failed to inspect preview source: {error}")))?;
     let (encoding, skip, bom) =
         crate::import::text_encoding::resolve_encoding(&mut input, options.encoding)?;
     input
@@ -185,21 +190,23 @@ pub fn preview_import_from_path_with_job(
         quoted_columns: BTreeMap::new(),
         encoding: crate::import::text_encoding::label(encoding).into(),
         bom,
+        preview_token,
         truncated: !complete,
         suggested_delimiter: None,
         warnings: Vec::new(),
     };
     let format = crate::import::source_format(path);
     let decode_text = |result: &mut ImportPreview| {
-        let (text, decoded_complete) = decode::prefix(&bytes, encoding, complete, result, job)?;
+        let (text, decoded_complete) =
+            decode::prefix(&bytes, encoding, complete, skip, result, job)?;
         result.truncated |= !decoded_complete;
-        Ok::<_, AppError>(text)
+        Ok::<_, AppError>((text, complete && decoded_complete))
     };
     match format {
         "jsonl" | "ndjson" => json::lines(&bytes, encoding, complete, &options, &mut result, job)?,
         "json" => {
-            let text = decode_text(&mut result)?;
-            json::preview(&text, &options, &mut result, job)?;
+            let (text, text_complete) = decode_text(&mut result)?;
+            json::preview(&text, &options, text_complete, &mut result, job)?;
         }
         _ => {
             // Keep UTF-8 bytes intact so the CSV parser can recover at real
@@ -209,12 +216,14 @@ pub fn preview_import_from_path_with_job(
             } else {
                 None
             };
-            let sample = decoded
+            let (sample, sample_complete) = decoded
                 .as_ref()
-                .map_or(bytes.as_slice(), |text| text.as_bytes());
+                .map_or((bytes.as_slice(), complete), |(text, text_complete)| {
+                    (text.as_bytes(), *text_complete)
+                });
             csv::preview(
                 sample,
-                !result.truncated,
+                sample_complete,
                 payload.delimiter.as_deref(),
                 &options,
                 payload.restore_annotations.unwrap_or(false),

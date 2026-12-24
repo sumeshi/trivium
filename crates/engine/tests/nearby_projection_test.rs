@@ -65,6 +65,8 @@ fn check_batch_reads(case_name: &str, timestamps: &[usize]) {
             delimiter: None,
             restore_annotations: None,
             import_options: None,
+
+            preview_token: None,
         },
     )
     .unwrap();

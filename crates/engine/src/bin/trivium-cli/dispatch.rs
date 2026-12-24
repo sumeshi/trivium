@@ -73,6 +73,7 @@ static METHODS: &[Method] = &[
             "restore_annotations",
             "importOptions",
             "columnSelection",
+            "previewToken",
         ]],
         |store, params| operation(store, params, imports::create),
     ),

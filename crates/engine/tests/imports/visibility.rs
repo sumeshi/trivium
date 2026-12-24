@@ -118,6 +118,7 @@ fn malformed_input_is_distinct_from_a_failure_to_create_import_storage() {
                     recover,
                     ..Default::default()
                 }),
+                preview_token: None,
             },
             &JobContext::none(),
         )
