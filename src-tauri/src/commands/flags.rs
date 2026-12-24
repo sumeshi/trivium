@@ -1,8 +1,7 @@
 use tauri::State;
 
-use crate::commands::storage_worker::run_storage;
+use crate::commands::storage_worker::{run_storage_write, StorageWriteFailure};
 use crate::state::AppState;
-use trivium_engine::error::AppError;
 use trivium_engine::models::UpdateFlagResponse;
 use trivium_engine::ops::flags::{update_annotation_checked, UpdateAnnotationRequest};
 
@@ -11,14 +10,10 @@ use trivium_engine::ops::flags::{update_annotation_checked, UpdateAnnotationRequ
 pub async fn update_flag(
     state: State<'_, AppState>,
     payload: UpdateAnnotationRequest,
-) -> Result<UpdateFlagResponse, String> {
+) -> Result<UpdateFlagResponse, StorageWriteFailure> {
     let store = state.projects.clone();
-    run_storage(payload.edit.project_id, move || {
-        // A stale draft is a rejected edit, not a failed storage write.
-        match update_annotation_checked(&store, payload) {
-            Err(error @ AppError::MemoConflict) => Ok(Err(error.to_string())),
-            result => result.map(Ok),
-        }
+    run_storage_write(payload.edit.project_id, move || {
+        update_annotation_checked(&store, payload)
     })
-    .await?
+    .await
 }

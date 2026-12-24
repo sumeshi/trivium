@@ -295,6 +295,13 @@ fn unsupported_picker_paths_keep_the_native_error_string() {
 }
 
 #[test]
+fn picker_denial_is_reported_as_a_source_error() {
+    let error = authorize_source(Path::new("/missing/wallpaper.png"), |_| false).unwrap_err();
+    assert!(matches!(error, WallpaperImportError::Source { .. }));
+    assert!(serde_json::to_value(error).unwrap()["sourceError"].is_string());
+}
+
+#[test]
 fn oversized_files_are_refused_without_reading_them_into_memory() {
     let directory = Directory::new();
     let source = directory.0.join("oversized.png");

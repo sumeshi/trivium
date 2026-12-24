@@ -730,3 +730,13 @@ test("concurrent unique theme imports cannot both take the last remaining catalo
     await flushAllSaves();
   });
 });
+test("a denied wallpaper picker source does not block close", async () => {
+  await environment(async f => {
+    f.imageHandler(async command => {
+      assert.equal(command, "import_wallpaper");
+      throw { sourceError: "Choose the import file in the file picker first." };
+    });
+    await assert.rejects(importWallpaper("/source/denied.png"), /Choose the import file/);
+    await flushAllSaves();
+  });
+});

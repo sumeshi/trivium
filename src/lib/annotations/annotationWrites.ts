@@ -1,5 +1,5 @@
 import { acceptSave } from "../workspace/saveDrain.ts";
-import { ERROR_MESSAGES, isJobCancelled, isResultChanged, isStorageRejected } from "../errors.ts";
+import { ERROR_MESSAGES, isExpectedStorageFailure, isJobCancelled, isResultChanged } from "../errors.ts";
 
 interface AnnotationQueue {
   tail: Promise<void>;
@@ -11,6 +11,9 @@ interface AnnotationQueue {
 
 const queues = new Map<string, AnnotationQueue>();
 const idle = Promise.resolve();
+
+/** A read/export stopped because an earlier annotation write failed. */
+export class AnnotationSaveBlockedError extends Error {}
 
 function queueFor(projectId: string): AnnotationQueue {
   let queue = queues.get(projectId);
@@ -62,8 +65,9 @@ export function queueAnnotationWrite<T>(
 }
 
 export function queueAfterAnnotationWrites<T>(projectId: string, read: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-  return acceptSave(() => queueAnnotationRead([projectId], read, "Export", signal),
-    error => isJobCancelled(error) || isResultChanged(error) || isStorageRejected(error));
+  return acceptSave(() => queueAnnotationRead([projectId], read, "Export", signal), error =>
+    error instanceof AnnotationSaveBlockedError || isJobCancelled(error) || isResultChanged(error)
+      || isExpectedStorageFailure(error));
 }
 
 export type AnnotationReadLabel = "Extraction" | "Grouping" | "Nearby events" | "Log results" | "Project" | "Bookmark jump";
@@ -75,7 +79,7 @@ function checkAnnotationFailures(
   const failed = sources.filter(({ queue, acknowledgedFailures }) => queue.failures > acknowledgedFailures);
   if (!failed.length) return;
   for (const { queue } of failed) queue.acknowledgedFailures = queue.failures;
-  throw new Error(`${label} stopped because an annotation could not be saved. Check the annotations before retrying the ${label.toLowerCase()}.`);
+  throw new AnnotationSaveBlockedError(`${label} stopped because an annotation could not be saved. Check the annotations before retrying the ${label.toLowerCase()}.`);
 }
 
 /** Reserve all sources together, after earlier saves and before later edits. */

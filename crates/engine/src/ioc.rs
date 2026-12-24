@@ -178,11 +178,14 @@ fn push_ioc_entry(entries: &mut Vec<IocEntry>, entry: IocEntry) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn write_ioc_csv_to_writer(entries: &[IocEntry], mut writer: impl Write) -> Result<()> {
+pub(crate) fn write_ioc_csv_to_writer(
+    entries: &[IocEntry],
+    mut writer: impl Write,
+) -> Result<(), AppError> {
     write_limited(
         &mut writer,
         MAX_IOC_CSV_BYTES,
-        || anyhow::anyhow!(IOC_SIZE_MESSAGE),
+        || AppError::InvalidIocRules(IOC_SIZE_MESSAGE.into()),
         |output| {
             let mut writer = WriterBuilder::new().has_headers(true).from_writer(output);
             let width = if entries
@@ -195,7 +198,8 @@ pub(crate) fn write_ioc_csv_to_writer(entries: &[IocEntry], mut writer: impl Wri
             };
             writer
                 .write_record(&IOC_CSV_HEADERS[..width])
-                .context("failed to write IOC CSV header")?;
+                .context("failed to write IOC CSV header")
+                .map_err(AppError::from)?;
             for entry in entries {
                 let record = [
                     entry.flag.as_str(),
@@ -211,9 +215,13 @@ pub(crate) fn write_ioc_csv_to_writer(entries: &[IocEntry], mut writer: impl Wri
                 ];
                 writer
                     .write_record(&record[..width])
-                    .context("failed to write IOC CSV row")?;
+                    .context("failed to write IOC CSV row")
+                    .map_err(AppError::from)?;
             }
-            writer.flush().context("failed to flush IOC CSV writer")
+            writer
+                .flush()
+                .context("failed to flush IOC CSV writer")
+                .map_err(AppError::from)
         },
     )
 }
