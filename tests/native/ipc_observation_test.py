@@ -85,6 +85,19 @@ assert.deepEqual(errors.map(entry=>[entry.sequence,entry.name]),[[1,'query_proje
 assert.equal(errors[0].error,'Cancelled.');assert.match(errors[1].error,/late native transport failure/);
 """)
 
+    def test_only_matching_read_cancellations_are_expected(self):
+        self.check(WorkspaceView, self.workspace_cursor_api() + r"""
+const send=(name,requestId)=>fetch(`ipc://localhost/${name}`,{body:JSON.stringify({requestId})});
+status='error';value='Cancelled.';
+const tags=await send('list_project_tags','a'),other=await send('query_project_rows','b');
+status='ok';value=1;
+await(await send('cancel_request_jobs','a')).json();
+await(await send('cancel_operation_request','b')).json();
+await tags.json();await other.json();
+const errors=diagnostics().ipc.filter(entry=>'error' in entry);
+assert.deepEqual(errors.map(e=>[e.requestId,e.cancelledRead]),[['a',true],['b',false]]);
+""")
+
     def test_workspace_error_ledger_is_bounded_and_reports_overflow(self):
         self.check(WorkspaceView, self.workspace_cursor_api() + r"""
 status='error';value='Cancelled.';

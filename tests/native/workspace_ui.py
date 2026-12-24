@@ -25,7 +25,7 @@ from checks.analysis.datetime_group import verify_datetime_groups
 from checks.analysis.decimal_filter import verify_decimal_filters
 from checks.analysis.detail_timeline import verify_detail_timeline
 from checks.analysis.investigation import verify_investigation
-from checks.analysis.drawers import HEAVY, verify_analysis
+from checks.analysis.drawers import verify_analysis
 from checks.analysis.extract import verify_extract
 from checks.analysis.history_scroll import verify_history_scroll
 from checks.analysis.investigation_filter import verify_investigation_filters
@@ -261,6 +261,11 @@ class WorkspaceView(WebView):
             const detail=error?.sourceError??error?.deleteError??error?.rejection??error?.catalogError;
             entry.error=typeof detail==='string'?detail:String(error);
             if(typeof error?.rejection==='string')entry.rejected=true;
+            // Record the matching cancellation before the bounded trace evicts it.
+            if(entry.error==='Cancelled.'&&entry.requestId){
+              entry.cancelledRead=window.__workspaceIpc.some(item=>item!==entry&&item.dispatched
+                &&item.name==='cancel_request_jobs'&&item.requestId===entry.requestId);
+            }
             const errors=window.__workspaceIpcErrors;
             if(errors.has(entry.sequence)||errors.size<2000)errors.set(entry.sequence,entry);
             else window.__workspaceIpcLostErrors++;
@@ -655,7 +660,7 @@ def main() -> None:
             emit_workspace_js_errors(js_errors, report["stages"])
             assert not js_errors
             errors = [entry for session in sessions for entry in session["ipc"] if "error" in entry]
-            cancelled = [entry for entry in errors if entry["error"] == "Cancelled." and entry["name"] in HEAVY | {"count_log", "query_project_rows", "load_project", "load_column_kinds", "locate_project_row", "get_cell", "get_row_cells", "get_comparison_rows", "group_tree", "bulk_preview"}]
+            cancelled = [entry for entry in errors if entry.get("cancelledRead")]
             # The feedback scenario deliberately types one invalid timestamp;
             # its query must reject that exact literal rather than coerce it.
             expected_invalid = [entry for entry in errors if entry["name"] == "query_project_rows"
@@ -674,9 +679,10 @@ def main() -> None:
                 all(entry.get(key) == expected[key] for key in ("name", "request", "error"))
                 for expected in boundary_expected)]
             assert len(expected_boundary) == len(boundary_expected), expected_boundary
-            emit_unexpected_ipc_errors([entry for entry in errors if entry not in cancelled
-                and entry not in expected_invalid and entry not in expected_invalid_ioc and entry not in expected_boundary])
-            assert all(entry in cancelled or entry in expected_invalid or entry in expected_invalid_ioc or entry in expected_boundary for entry in errors), errors
+            unexpected = [entry for entry in errors if entry not in cancelled
+                and entry not in expected_invalid and entry not in expected_invalid_ioc and entry not in expected_boundary]
+            emit_unexpected_ipc_errors(unexpected)
+            assert not unexpected, unexpected
             report["expected_invalid_timestamp_queries"] = len(expected_invalid)
             report["expected_invalid_ioc_imports"] = len(expected_invalid_ioc)
             report["cancelled_superseded_queries"] = len(cancelled)
