@@ -20,6 +20,8 @@
   let error = '';
   let previousPage: HTMLButtonElement;
   let nextPage: HTMLButtonElement;
+  let panelEl: HTMLElement;
+  let retryFocus: HTMLElement | null = null;
 
   $: if ($backend && $currentProjectId) {
     reload($backend, $currentProjectId, offset, $annotationVersions[$currentProjectId]?.tags ?? 0);
@@ -45,12 +47,15 @@
       const result = await reads.run('tags', api, requestId =>
         api.listProjectTags({ projectId, offset: requestedOffset, requestId }));
       if (!isCurrent()) return;
+      const retryTarget = retryFocus;
+      retryFocus = null;
       inventory = result;
       loading = false;
       // The response already contains the page the engine clamped to.
       lastKey = pageKey(projectId, result.offset, revision);
       offset = result.offset;
       void keepPageFocus(result);
+      if (retryTarget) void restoreRetryFocus(retryTarget, result);
     } catch (cause) {
       if (isCurrent()) error = errorMessage(cause, 'Could not load tags.');
     } finally {
@@ -59,7 +64,7 @@
   }
 
   function movePage(direction: -1 | 1) {
-    if (loading || !inventory) return;
+    if (loading || error || !inventory) return;
     const next = inventory.offset + direction * inventory.pageSize;
     if (next >= 0 && next < inventory.total) offset = next;
   }
@@ -68,9 +73,22 @@
     const api = get(backend);
     const projectId = get(currentProjectId);
     if (!api || !projectId || loading) return;
+    retryFocus = typeof document !== 'undefined'
+      ? document.activeElement as HTMLElement | null : null;
     lastKey = '';
     error = '';
     reload(api, projectId, offset, get(annotationVersions)[projectId]?.tags ?? 0);
+  }
+
+  async function restoreRetryFocus(trigger: HTMLElement | null, page: TagInventory) {
+    await tick();
+    if (inventory !== page) return;
+    if (trigger?.isConnected && document.activeElement === trigger) return;
+    if (document.activeElement && document.activeElement !== document.body
+      && document.activeElement !== trigger) return;
+    const target = previousPage?.isConnected ? previousPage
+      : nextPage?.isConnected ? nextPage : panelEl;
+    target?.focus({ preventScroll: true });
   }
 
   async function keepPageFocus(page: TagInventory) {
@@ -91,7 +109,7 @@
   });
 </script>
 
-<section class="tags-panel" aria-label="Case tags" aria-busy={loading}>
+<section class="tags-panel" aria-label="Case tags" aria-busy={loading} bind:this={panelEl} tabindex="-1">
   {#if loading && !inventory}
     <p role="status">Loading tags…</p>
   {:else if inventory && inventory.tags.length > 0}
@@ -129,10 +147,10 @@
     {#if inventory.total > inventory.pageSize}
       <nav aria-label="Tag pages">
         <button type="button" class="ghost compact-action" bind:this={previousPage}
-          aria-disabled={loading || inventory.offset === 0} on:click={() => movePage(-1)}>Previous</button>
+          aria-disabled={loading || Boolean(error) || inventory.offset === 0} on:click={() => movePage(-1)}>Previous</button>
         <span>{(inventory.offset + 1).toLocaleString()}–{(inventory.offset + inventory.tags.length).toLocaleString()} of {inventory.total.toLocaleString()}</span>
         <button type="button" class="ghost compact-action" bind:this={nextPage}
-          aria-disabled={loading || inventory.offset + inventory.tags.length >= inventory.total} on:click={() => movePage(1)}>Next</button>
+          aria-disabled={loading || Boolean(error) || inventory.offset + inventory.tags.length >= inventory.total} on:click={() => movePage(1)}>Next</button>
       </nav>
     {/if}
     {#if error}

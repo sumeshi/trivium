@@ -21,5 +21,20 @@ select.$capture_state().updateMenuPosition();
 assert.deepEqual(select.$capture_state().menuPosition,{
  top:44,left:132,width:180,maxHeight:204,placement:'top',
 });
+const style={width:'100px',maxHeight:'60px',minWidth:'132px'};
+const clampedMenu={
+ style,
+ scrollWidth:180,
+ scrollHeight:120,
+ getBoundingClientRect(){return {
+  width:style.width ? parseFloat(style.width) : 180,
+  height:style.maxHeight ? Math.min(120,parseFloat(style.maxHeight)) : 120,
+ };}
+};
+select.$inject_state({menuEl:clampedMenu});
+select.$capture_state().updateMenuPosition();
+assert.equal(select.$capture_state().menuPosition.width,180,'natural menu width is measured without its previous clamp');
+assert.equal(select.$capture_state().menuPosition.left,132);
+assert.equal(style.width,'100px','measurement restores the rendered inline style');
 select.$destroy();
 `));

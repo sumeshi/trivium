@@ -134,13 +134,22 @@ test("successful case deletion releases remembered failures", async () => {
 });
 
 test("checked waits reject once for an unacknowledged annotation failure and allow a retry", async () => {
-  const projectId = "annotation-checked-wait";
-  await assert.rejects(queueAnnotationWrite(projectId, async () => { throw new Error("failed"); }));
-  await assert.rejects(awaitAnnotationWritesChecked([projectId], "Project"),
-    /Project stopped because an annotation could not be saved/);
-  await awaitAnnotationWritesChecked([projectId], "Project");
-  await assert.rejects(queueAnnotationWrite(projectId, async () => { throw new Error("failed again"); }));
-  await assert.rejects(awaitAnnotationWritesChecked([projectId], "Log results"),
-    /Log results stopped because an annotation could not be saved/);
-  await awaitAnnotationWritesChecked([projectId], "Project");
+    const projectId = "annotation-checked-wait";
+    await assert.rejects(queueAnnotationWrite(projectId, async () => { throw new Error("failed"); }));
+    await assert.rejects(awaitAnnotationWritesChecked([projectId], "Project"),
+        /Project stopped because an annotation could not be saved/);
+    await awaitAnnotationWritesChecked([projectId], "Project");
+    await assert.rejects(queueAnnotationWrite(projectId, async () => { throw new Error("failed again"); }));
+    await assert.rejects(awaitAnnotationWritesChecked([projectId], "Log results"),
+        /Log results stopped because an annotation could not be saved/);
+    await awaitAnnotationWritesChecked([projectId], "Project");
+});
+
+test("a cancelled checked wait does not acknowledge an annotation failure", async () => {
+    const projectId = "annotation-cancelled-wait";
+    await assert.rejects(queueAnnotationWrite(projectId, async () => { throw new Error("failed"); }));
+    await awaitAnnotationWritesChecked([projectId], "Bookmark jump", undefined, () => false);
+    await assert.rejects(awaitAnnotationWritesChecked([projectId], "Project"),
+        /Project stopped because an annotation could not be saved/);
+    await awaitAnnotationWritesChecked([projectId], "Project");
 });

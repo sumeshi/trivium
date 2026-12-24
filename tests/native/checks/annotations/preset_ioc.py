@@ -143,7 +143,7 @@ def _layout_presets(web, project_id: str, ids: dict[str, str], plain_path: Path,
     assert _order(web) == custom_order, "Omitted order preserves the destination layout"
     assert all(abs(width - custom_width) <= 1 for width in _width(web, ids["host"]).values())
     reset_path = root / "reset-layout-preset.json"
-    reset_path.write_text(json.dumps({**saved, "columnOrder": [], "columnWidths": {}}), encoding="utf-8")
+    reset_path.write_text(json.dumps({**saved, "columnOrder": [], "columnWidths": {}, "resetLayout": True}), encoding="utf-8")
     _load_preset(web, reset_path)
     wait_for(lambda: _order(web), lambda order: order == source_order, "explicit empty order restores source order")
     wait_for(lambda: _width(web, ids["host"]),

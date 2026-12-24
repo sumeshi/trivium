@@ -111,6 +111,7 @@ export function forgetAnnotationWrites(projectId: string): void {
 /** Wait for writes and reject once if an annotation write failed since it was last acknowledged. */
 export async function awaitAnnotationWritesChecked(
   projectIds: readonly string[], label: AnnotationReadLabel | "Export", signal?: AbortSignal,
+  isActive?: () => boolean,
 ): Promise<void> {
   const ids = [...new Set(projectIds)];
   const sources = ids.flatMap(id => {
@@ -119,8 +120,10 @@ export async function awaitAnnotationWritesChecked(
   });
   await Promise.all(sources.map(({ id }) => waitForAnnotationWrites(id)));
   if (signal?.aborted) throw new Error(ERROR_MESSAGES.cancelled);
+  if (isActive && !isActive()) return;
   for (const { id, queue } of sources) {
-    if (queue.tail === idle && queues.get(id) === queue) queues.delete(id);
+    if (queue.tail === idle && queue.failures === queue.acknowledgedFailures
+      && queues.get(id) === queue) queues.delete(id);
   }
   checkAnnotationFailures(sources, label);
 }

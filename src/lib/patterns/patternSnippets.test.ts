@@ -156,7 +156,8 @@ const Picker=await compileHeadless('patterns/PatternPicker');
 const picker=await mountHeadless(Picker);
 await picker.$capture_state().reload();await tick();
 const focused=[];
-const source={focus(){}};
+let restored=0;
+const source={focus(){restored++;}};
 const nextEdit={isConnected:true,focus(){focused.push('next');}};
 const newButton={isConnected:true,focus(){focused.push('new');}};
 picker.$inject_state({
@@ -172,6 +173,7 @@ confirmReply='Cancel';
 await picker.$capture_state().remove(formatsEntry('alpha'));
 assert.deepEqual(deleted,[],'cancel must not delete the pattern');
 assert.deepEqual(focused,[]);
+assert.equal(restored,1,'cancelling deletion restores the delete trigger');
 assert.equal(get(formats).length,2);
 assert.match(JSON.stringify(messages[0]),/Alpha rule/);
 confirmReply='Delete pattern';

@@ -57,6 +57,14 @@ pub struct PresetFile {
     /// Source identities make presets portable across reordered columns.
     #[serde(default)]
     pub columns: Vec<ColumnMeta>,
+    /// Distinguishes an intentional empty layout reset from legacy presets
+    /// that wrote empty layout fields even when the layout was unchanged.
+    #[serde(
+        default,
+        rename = "resetLayout",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub reset_layout: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -126,6 +134,11 @@ pub fn extract_columns(node: &Node) -> Vec<String> {
 /// Writes the current view as a portable preset file.
 pub fn save_preset(store: &ProjectsStore, payload: SavePresetPayload) -> Result<(), AppError> {
     let (meta, _) = store.project_data(&payload.project_id)?;
+    let reset_layout = payload.column_order.as_ref().is_some_and(Vec::is_empty)
+        || payload
+            .column_widths
+            .as_ref()
+            .is_some_and(HashMap::is_empty);
     let preset = PresetFile {
         version: Version::parse(env!("CARGO_PKG_VERSION")).expect("Cargo package version"),
         name: payload.name,
@@ -137,6 +150,7 @@ pub fn save_preset(store: &ProjectsStore, payload: SavePresetPayload) -> Result<
         column_order: payload.column_order,
         column_widths: payload.column_widths,
         columns: meta.columns,
+        reset_layout,
     };
     validate_preset(&preset)?;
     let destination = PathBuf::from(&payload.destination);
@@ -159,6 +173,14 @@ pub fn load_preset(
     let mut preset: PresetFile = serde_json::from_slice(json)
         .with_context(|| format!("failed to parse preset {}", payload.source))
         .map_err(AppError::from)?;
+    if !preset.reset_layout {
+        if preset.column_order.as_ref().is_some_and(Vec::is_empty) {
+            preset.column_order = None;
+        }
+        if preset.column_widths.as_ref().is_some_and(HashMap::is_empty) {
+            preset.column_widths = None;
+        }
+    }
     let current = Version::parse(env!("CARGO_PKG_VERSION")).expect("Cargo package version");
     if (preset.version.major, preset.version.minor) != (current.major, current.minor) {
         return Err(AppError::Message(format!(

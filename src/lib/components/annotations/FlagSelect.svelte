@@ -15,6 +15,7 @@
   let triggerEl: HTMLButtonElement | null = null;
   let menuEl: HTMLUListElement | null = null;
   let menuPosition: PopoverPosition | null = null;
+  let menuMinWidth = 0;
   const estimatedMenuHeight = () => FLAG_OPTIONS.length * 36 + Math.max(0, FLAG_OPTIONS.length - 1) * 4 + 12;
 
   const options = () => [...(menuEl?.querySelectorAll<HTMLButtonElement>('[role="option"]:not(:disabled)') ?? [])];
@@ -52,12 +53,37 @@
     if (event.target instanceof Node && !rootEl?.contains(event.target)) closeMenu();
   };
 
+  const measureMenu = () => {
+    if (!menuEl) return null;
+    const style = (menuEl as HTMLElement).style;
+    const previousWidth = style?.width;
+    const previousHeight = style?.maxHeight;
+    const previousMinWidth = style?.minWidth;
+    if (style) {
+      style.width = '';
+      style.maxHeight = '';
+      style.minWidth = '';
+    }
+    const computedMinWidth = typeof getComputedStyle === 'function'
+      ? parseFloat(getComputedStyle(menuEl).minWidth) || 0 : 0;
+    const rect = menuEl.getBoundingClientRect();
+    const width = Math.max(rect.width || 0, menuEl.scrollWidth || 0, computedMinWidth);
+    const height = Math.max(rect.height || 0, menuEl.scrollHeight || 0);
+    if (style) {
+      style.width = previousWidth ?? '';
+      style.maxHeight = previousHeight ?? '';
+      style.minWidth = previousMinWidth ?? '';
+    }
+    return width > 0 ? { width, height, minWidth: computedMinWidth } : null;
+  };
+
   const updateMenuPosition = () => {
     if (!triggerEl) return;
     const rect = triggerEl.getBoundingClientRect();
     const width = rect.width ?? Math.max(0, (rect.right ?? rect.left) - rect.left);
     const height = rect.height ?? Math.max(0, rect.bottom - (rect.top ?? rect.bottom));
-    const measured = menuEl?.getBoundingClientRect();
+    const measured = measureMenu();
+    menuMinWidth = measured?.minWidth ?? 0;
     const viewport = typeof window !== 'undefined'
       ? { width: window.innerWidth, height: window.innerHeight } : { width: 0, height: 0 };
     menuPosition = placePopover({
@@ -68,8 +94,8 @@
       width,
       height,
     }, {
-      width: measured?.width && measured.width > 0 ? measured.width : width,
-      height: measured?.height && measured.height > 0 ? measured.height : estimatedMenuHeight(),
+      width: measured?.width ?? width,
+      height: measured?.height ?? estimatedMenuHeight(),
     }, viewport, { gap: 6, margin: 8 });
   };
 
@@ -165,7 +191,7 @@
       aria-label="Flag options"
       bind:this={menuEl}
       on:keydown={handleListKey}
-      style={`top:${menuPosition.top}px; left:${menuPosition.left}px; width:${menuPosition.width}px; max-height:${Math.min(240, menuPosition.maxHeight)}px;`}
+      style={`top:${menuPosition.top}px; left:${menuPosition.left}px; width:${menuPosition.width}px; min-width:${Math.min(menuMinWidth, menuPosition.width)}px; max-height:${Math.min(240, menuPosition.maxHeight)}px;`}
     >
       {#each FLAG_OPTIONS as option}
         <li>
