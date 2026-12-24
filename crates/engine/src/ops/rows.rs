@@ -15,6 +15,7 @@ use std::{collections::HashMap, ops::Range};
 
 use serde::{Deserialize, Serialize};
 
+use super::query::{ANALYSIS_ALL_TOO_LARGE, MAX_ANALYSIS_ALL_ITEMS};
 use crate::{
     error::AppError,
     flags::normalize_flag_value,
@@ -53,9 +54,7 @@ pub struct AnalysisRowsResponse {
 const MAX_PAGE_ITEMS: usize = 100_000;
 const MAX_PAGE_BYTES: usize = 32 * 1024 * 1024;
 const PAGE_TOO_LARGE: &str = "Page exceeds 100,000 rows plus cells or 32 MiB of text. Use offset and limit or reduce pageColumns.";
-const MAX_ALL_ITEMS: usize = 200_000;
 const MAX_ALL_BYTES: usize = 64 * 1024 * 1024;
-const ALL_TOO_LARGE: &str = "Result exceeds 200,000 rows plus cells or 64 MiB of text. Use offset and limit or reduce pageColumns.";
 
 impl AnalysisPage {
     pub(super) fn read<I: Iterator<Item = usize>>(
@@ -96,8 +95,8 @@ impl AnalysisPage {
         job.check_cancelled()?;
         let ids = super::query::analysis_all_ids(store, meta, selection, job, resolve)?;
         let total = ids.len();
-        if total > MAX_ALL_ITEMS {
-            return Err(AppError::InvalidInput(ALL_TOO_LARGE.into()));
+        if total > MAX_ANALYSIS_ALL_ITEMS {
+            return Err(AppError::InvalidInput(ANALYSIS_ALL_TOO_LARGE.into()));
         }
         let mut rows = Vec::new();
         let mut offset = 0;
@@ -130,8 +129,8 @@ impl AnalysisPage {
             for row in &page_rows {
                 items = items.saturating_add(1 + row.cells.len());
                 bytes = bytes.saturating_add(text_bytes(row));
-                if items > MAX_ALL_ITEMS || bytes > MAX_ALL_BYTES {
-                    return Err(AppError::InvalidInput(ALL_TOO_LARGE.into()));
+                if items > MAX_ANALYSIS_ALL_ITEMS || bytes > MAX_ALL_BYTES {
+                    return Err(AppError::InvalidInput(ANALYSIS_ALL_TOO_LARGE.into()));
                 }
             }
             offset = range.start + page_rows.len();
