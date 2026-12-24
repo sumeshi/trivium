@@ -232,6 +232,7 @@ static METHODS: &[Method] = &[
         &[
             PROJECT,
             FILTERS,
+            SORT,
             &[
                 "groupColumns",
                 "groupGranularities",

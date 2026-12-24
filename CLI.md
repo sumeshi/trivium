@@ -175,12 +175,12 @@ Supply at least one column ID. The format may also specify `valueGroup`, `valida
 | `stats` | **`projectId`**, **`column`**, Filters, Sort, `rareMax` | `unique`, `missing`, up to 20 entries each in `top` and `rare` |
 | `histogram` | **`projectId`**, **`column`**, Filters, `buckets`, `range`, `focus`, `asDatetime`, `tagBreakdown` | `buckets`, `missing`, `invalid`, `outside`, optional `tags` |
 | `time_analysis` | **`projectId`**, **`column`**, Filters, `asDatetime`, `gapSeconds`, `sessionMinutes`, `burstWindowSeconds`, `burstMin` | `gaps`, `sessions`, `bursts`, `missing`, `invalid` |
-| `group_tree` | **`projectId`**, **`groupColumns`**, Filters, `groupGranularities`, `timeColumn`, `expectedResultToken` | Nested `nodes` with counts, optional `first`/`last` events, and `result_token` |
+| `group_tree` | **`projectId`**, **`groupColumns`**, Filters, Sort, `groupGranularities`, `timeColumn`, `expectedResultToken` | Nested `nodes` with counts, optional `first`/`last` events, and `result_token` |
 | `surround` | **`projectId`**, **`rowIndex`**, **`column`**, **`mode`**, **`count`**, Page | Nearby rows in time order, `total` |
 | `dupes` | **`projectId`**, **`columns`**, **`mode`**, Page | Rows in import order, `total` |
 | `diff` | **`projectIdA`**, **`projectIdB`**, **`keyColumns`**, `destination`, `allowOverwrite` | `entries`, `status_counts`, optional CSV |
 
-- Use column IDs for `column` and arrays of IDs for plural fields. For groups, specify one granularity per column (`exact`, `year`, `month`, `day`, `hour`, `minute`) or omit the array for exact grouping. Calendar groups use UTC. Pass `result_token` from a previous `group_tree` or `query` result as `expectedResultToken` to reject stale results.
+- Use column IDs for `column` and arrays of IDs for plural fields. For groups, specify one granularity per column (`exact`, `year`, `month`, `day`, `hour`, `minute`) or omit the array for exact grouping. Calendar groups use UTC. To reject stale results, repeat the filters and sort from `query` or `group_tree` and pass its `result_token` as `expectedResultToken`.
 - `rareMax` is a non-negative integer (default `1`). `rare` includes values that occur at most `rareMax` times in the current result, up to 20 entries. `rareMax: 0` returns no rare values.
 - Histogram `buckets` is an integer from `1` to `4096` (default `50`; `0` also selects the default). Larger values are rejected. `range` takes string bounds, e.g. `{"min":"0","max":"100"}`.
 - Time analysis defaults are `gapSeconds: 60`, `sessionMinutes: 30`, `burstWindowSeconds: 60`, and `burstMin: 10`. Gap counts are seconds; session and burst counts are events.
