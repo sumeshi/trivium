@@ -54,10 +54,10 @@ def deb_data_archive(source):
         if header[58:60] != b'`\n':
             raise SystemExit(f'Invalid Debian archive header: {source}')
         name = header[:16].decode('ascii', errors='replace').strip().rstrip('/')
-        try:
-            size = int(header[48:58].decode('ascii').strip())
-        except ValueError as error:
-            raise SystemExit(f'Invalid Debian archive member size: {source}') from error
+        size_field = header[48:58].strip()
+        if not size_field.isdigit():
+            raise SystemExit(f'Invalid Debian archive member size: {source}')
+        size = int(size_field)
         start = offset + 60
         end = start + size
         if end > len(data):

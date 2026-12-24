@@ -151,6 +151,15 @@ class ReleaseAssets(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('_CodeSignature/CodeResources', result.stderr)
 
+    def test_rejects_negative_deb_member_size(self):
+        deb = self.artifacts / 'trivium-deb' / 'Trivium_1.2.3_amd64.deb'
+        data = bytearray(deb.read_bytes())
+        data[56:66] = b'-1        '
+        deb.write_bytes(data)
+        result = self.prepare()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Invalid Debian archive member size', result.stderr)
+
     def test_rejects_deb_missing_copyright_notice(self):
         entries = dict(DEB_NOTICES)
         del entries['./usr/share/doc/trivium/copyright']
