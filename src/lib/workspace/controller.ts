@@ -20,7 +20,8 @@ export function createWorkspaceController(
     backend: () => get(state.backend),
     project: () => get(state.projectDetail),
     saved: (projectId, entries) => {
-      state.projectDetail.update(detail => detail?.project.meta.id === projectId ? { ...detail, iocs: entries } : detail);
+      state.projectDetail.update(detail => detail?.project.meta.id === projectId
+        ? { ...detail, iocs: entries, ioc_error: undefined } : detail);
       onIocsSaved(projectId, entries);
     },
   });

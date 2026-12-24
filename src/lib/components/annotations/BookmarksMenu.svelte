@@ -3,7 +3,7 @@
   import { createEventDispatcher, onDestroy } from 'svelte';
   import { get } from 'svelte/store';
   import { annotationVersions } from '../../annotations/annotationVersions';
-  import { waitForAnnotationWrites } from '../../annotations/annotationWrites';
+  import { awaitAnnotationWritesChecked } from '../../annotations/annotationWrites';
   import type { Backend, QueryProjectRowsArgs } from '../../backend';
   import { errorMessage } from '../../errors';
   import { useWorkspace } from '../../workspace/context';
@@ -44,7 +44,7 @@
     pending = true;
     error = '';
     try {
-      await waitForAnnotationWrites(query.projectId);
+      await awaitAnnotationWritesChecked([query.projectId], 'Bookmarks', undefined, isCurrent);
       if (!isCurrent()) return;
       const page = await reads.run('bookmarks', api, requestId => api.queryProjectRows({
         ...query, offset, limit: pageSize, requestId,

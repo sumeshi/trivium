@@ -65,6 +65,19 @@ pub(crate) fn connect_existing(project_dir: &Path) -> Result<Connection> {
     configure(db, false)
 }
 
+/// Evidence protection reads saved metadata independently of the project
+/// schema version. It must not make a future or unrecognized case openable.
+pub(crate) fn connect_read_only(project_dir: &Path) -> Result<Connection> {
+    let path = checked_database_path(project_dir)?;
+    let db = Connection::open_with_flags(
+        &path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .with_context(|| format!("failed to open existing project database {path:?}"))?;
+    db.busy_timeout(Duration::from_secs(5))?;
+    Ok(db)
+}
+
 fn configure(mut db: Connection, allow_initialization: bool) -> Result<Connection> {
     db.busy_timeout(Duration::from_secs(5))?;
     db.pragma_update(None, "cache_size", -2048)?;

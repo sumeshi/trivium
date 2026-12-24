@@ -69,7 +69,7 @@ export function queueAfterAnnotationWrites<T>(projectId: string, read: () => Pro
     error instanceof AnnotationSaveBlockedError || isJobCancelled(error) || isResultChanged(error));
 }
 
-export type AnnotationReadLabel = "Extraction" | "Grouping" | "Nearby events" | "Log results" | "Project" | "Bookmark jump";
+export type AnnotationReadLabel = "Extraction" | "Grouping" | "Nearby events" | "Log results" | "Project" | "Bookmark jump" | "Bookmarks";
 
 function checkAnnotationFailures(
   sources: ReadonlyArray<{ queue: AnnotationQueue; acknowledgedFailures: number }>,

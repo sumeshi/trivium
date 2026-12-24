@@ -52,6 +52,8 @@
   let inFlight = false;
   let destroyed = false;
   let error = "";
+  let refreshRevision = 0;
+  const retryTimeline = () => { error = ""; refreshRevision += 1; };
   const requests = createPanelRequest((busy, message) => {
     if (!busy) pauseGesture();
     loading = busy; error = message;
@@ -320,6 +322,7 @@
   $: requestKey = JSON.stringify([
     resetKey, $analysisQuery.sortKey, $analysisQuery.sortDirection, $analysisQuery.expectedResultToken,
     zoomRange, autoFocus, view, $resultAnnotationVersion, $annotationVersions[projectId]?.[view] ?? 0,
+    refreshRevision,
   ]);
   $: if (!resultReady) pauseGesture();
   $: if (!$backend || !projectId || !column || (!resultReady && loading)) {
@@ -394,7 +397,7 @@
     </div>
     {#if resultReady}
       {#if error}
-        <p class="condition-count" role="alert">{error}</p>
+        <div class="panel-error" role="alert"><span>{error}</span><button type="button" class="ghost compact-action" on:click={retryTimeline}>Retry</button></div>
       {:else if histogram && buckets.length > 0 && buckets[0].start}
         <div class="timeline-window-range" aria-label="Visible timeline period">
           <span>Window (UTC)</span><code>{shownRange?.min}</code><span>to</span><code>{shownRange?.max}</code>
@@ -550,6 +553,8 @@
 <style>
   .timeline-panel { padding: 0; min-width: 0; }
   .timeline-toolbar { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; }
+  .panel-error { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--danger); font-size: 11px; }
+  .panel-error span { min-width: 0; }
   .timeline-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
   .timeline-icon { flex: 0 0 27px; width: 27px; padding: 0; }
   .timeline-show-all { flex: 1 0 auto; white-space: nowrap; }

@@ -251,7 +251,11 @@ column_kinds: { [key in string]?: string },
 /**
  * Original kinds for columns whose type changed under a datetime override.
  */
-inferred_column_kinds?: { [key in string]?: string }, iocs: Array<IocEntry>, };
+inferred_column_kinds?: { [key in string]?: string }, iocs: Array<IocEntry>,
+/**
+ * Set when saved IOC rules are unreadable; the rest of the project still opens.
+ */
+ioc_error?: string, };
 export type DateTimeFormatRequest = { projectId: string, columnId: string, pattern: string | null, };
 export type DateTimeFormatSample = { text: string, iso: string | null, };
 export type DateTimeFormatPreview = { samples: Array<DateTimeFormatSample>, };

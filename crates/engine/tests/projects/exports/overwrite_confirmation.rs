@@ -188,6 +188,49 @@ fn source_evidence_remains_protected_when_case_metadata_id_is_mismatched() {
 }
 
 #[test]
+fn source_evidence_remains_protected_when_case_schema_is_unreadable() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("store")).unwrap();
+    let first_source = root.path().join("a.csv");
+    let second_source = root.path().join("b.csv");
+    let first = create(&store, &first_source);
+    let second = create(&store, &second_source);
+
+    for version in [2, 0] {
+        let db = rusqlite::Connection::open(store.database_path(&first)).unwrap();
+        db.pragma_update(None, "user_version", version).unwrap();
+        drop(db);
+        let before = fs::read(&first_source).unwrap();
+        let error = output("CSV", &store, second, first, &first_source, true).unwrap_err();
+        assert!(
+            error.to_string().contains("original evidence file"),
+            "schema version {version}: {error}"
+        );
+        assert_eq!(fs::read(&first_source).unwrap(), before);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn managed_export_guard_skips_symlinked_directories() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("store")).unwrap();
+    let first_source = root.path().join("a.csv");
+    let second_source = root.path().join("b.csv");
+    let first = create(&store, &first_source);
+    let second = create(&store, &second_source);
+    let destination = root.path().join("existing.csv");
+    fs::write(&destination, b"previous output").unwrap();
+    let outside = root.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::hard_link(&destination, outside.join("destination-alias.csv")).unwrap();
+    std::os::unix::fs::symlink(&outside, store.project_dir(&first).join("escape")).unwrap();
+
+    output("CSV", &store, second, first, &destination, true).unwrap();
+    assert_ne!(fs::read(&destination).unwrap(), b"previous output");
+}
+
+#[test]
 fn existing_aliases_require_consent_and_managed_aliases_remain_blocked() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("store")).unwrap();

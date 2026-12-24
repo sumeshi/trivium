@@ -48,3 +48,30 @@ assert.deepEqual(offsets, [0, 50, 100, 50, 0, 50, 0]);
 menu.$destroy();
 workspace.dispose();
 `));
+
+test('bookmark menu reports an unacknowledged annotation save failure before reading rows', () => runSvelteTest(String.raw`
+import { createWorkspaceController } from './src/lib/workspace/controller.ts';
+import { queueAnnotationWrite } from './src/lib/annotations/annotationWrites.ts';
+const workspace = createWorkspaceController();
+globalThis.__workspace = workspace;
+globalThis.__annotations = (await import('./src/lib/annotations/annotationVersions.ts')).annotationVersions;
+workspace.currentProjectId.set('case');
+workspace.observeAnnotationRevision(0);
+let queries = 0;
+workspace.backend.set({
+  async queryProjectRows() {
+    queries += 1;
+    return { rows: [], total_filtered_rows: 0, annotation_revision: 0 };
+  },
+});
+await queueAnnotationWrite('case', async () => { throw new Error('Disk full.'); }).catch(() => {});
+const menu = await mountHeadless(await compileHeadless('annotations/BookmarksMenu'));
+const view = () => menu.$capture_state();
+for (let index = 0; index < 5; index += 1) await new Promise(resolve => setImmediate(resolve));
+assert.equal(queries, 0, 'stale annotations must not be read after a failed write');
+assert.equal(view().pending, false);
+assert.match(view().error, /Bookmarks stopped because an annotation could not be saved/);
+assert.deepEqual(view().bookmarks, []);
+menu.$destroy();
+workspace.dispose();
+`));

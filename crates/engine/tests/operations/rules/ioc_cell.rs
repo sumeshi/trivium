@@ -14,7 +14,7 @@ use trivium_engine::{
         },
         projects::create_project,
     },
-    storage::{load_flags, load_setting_bytes, project_revision},
+    storage::{load_flags, load_setting_bytes, project_revision, save_setting_bytes},
     store::ProjectsStore,
 };
 use uuid::Uuid;
@@ -336,6 +336,60 @@ fn noncanonical_csv_headers_do_not_replace_saved_rules() {
         assert!(f.import(&source).is_err(), "blank query {query:?}");
         assert_eq!(f.rules_bytes(), saved);
     }
+}
+
+#[test]
+fn unreadable_saved_ioc_rules_do_not_block_project_load_and_can_be_replaced() {
+    let f = Fixture::new();
+    let dir = f.store.project_dir(&f.id);
+    let request = || trivium_engine::ops::projects::ProjectRequest { project_id: f.id };
+    save_setting_bytes(&dir, "iocs", b"{not json").unwrap();
+
+    let loaded = trivium_engine::ops::projects::load_project(&f.store, request()).unwrap();
+    assert!(loaded.iocs.is_empty());
+    assert!(loaded
+        .ioc_error
+        .as_deref()
+        .is_some_and(|message| message.contains("Import or save new rules")));
+    assert_eq!(
+        load_setting_bytes(&dir, "iocs").unwrap().unwrap(),
+        b"{not json"
+    );
+
+    let save_rule = query_rule("recovered-save");
+    save_iocs(
+        &f.store,
+        SaveIocsPayload {
+            project_id: f.id,
+            expected: vec![],
+            entries: vec![save_rule],
+        },
+    )
+    .unwrap();
+    let loaded = trivium_engine::ops::projects::load_project(&f.store, request()).unwrap();
+    assert_eq!(loaded.iocs.len(), 1);
+    assert!(loaded.ioc_error.is_none());
+
+    save_setting_bytes(&dir, "iocs", b"not even json").unwrap();
+    let source = f.root.path().join("recovery.csv");
+    std::fs::write(
+        &source,
+        "flag,tag,query,column,value\nsafe,recovered-import,beta,,\n",
+    )
+    .unwrap();
+    let imported = import_iocs(
+        &f.store,
+        ImportIocsPayload {
+            project_id: f.id,
+            expected: vec![],
+            path: source.to_string_lossy().into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(imported.len(), 1);
+    let loaded = trivium_engine::ops::projects::load_project(&f.store, request()).unwrap();
+    assert_eq!(loaded.iocs.len(), 1);
+    assert!(loaded.ioc_error.is_none());
 }
 
 #[test]

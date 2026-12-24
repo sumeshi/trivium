@@ -289,3 +289,20 @@ assert.equal(state().activeTool,'timeline');
 assert.equal(workspace.snapshotHistory().index,0);
 tools.$destroy();project.$destroy();
 `));
+
+test('Escape consumes closing bookmarks and analysis drawers before global handlers', () => runSvelteTest(projectFixture + String.raw`
+document.getElementById=()=>null;document.removeEventListener=()=>{};
+const tools=await mountHeadless(await compileHeadless('filters/FilterControls'));
+const state=()=>tools.$capture_state();
+const press=()=>{const event={key:'Escape',defaultPrevented:false,prevented:false,stopped:false,
+ preventDefault(){this.prevented=true;},stopPropagation(){this.stopped=true;}};state().handleEscape(event);return event;};
+tools.$inject_state({bookmarkMenuOpen:true});
+let event=press();
+assert.equal(state().bookmarkMenuOpen,false);
+assert.deepEqual([event.prevented,event.stopped],[true,true]);
+tools.$inject_state({activeTool:'stats'});
+event=press();
+assert.equal(state().activeTool,null);
+assert.deepEqual([event.prevented,event.stopped],[true,true]);
+tools.$destroy();project.$destroy();
+`));

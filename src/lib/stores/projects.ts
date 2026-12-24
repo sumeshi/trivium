@@ -725,7 +725,7 @@ export function createProjectController(
 
   function updateIocs(projectId: string, entries: readonly IocEntry[]) {
     state.update(value => value.projectDetail?.project.meta.id === projectId
-      ? { ...value, projectDetail: { ...value.projectDetail, iocs: structuredClone([...entries]) } } : value);
+      ? { ...value, projectDetail: { ...value.projectDetail, iocs: structuredClone([...entries]), ioc_error: undefined } } : value);
   }
 
   async function saveDateTimeFormat(edit: DateTimeFormatEdit) {

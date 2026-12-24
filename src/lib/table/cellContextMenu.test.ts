@@ -298,3 +298,68 @@ for(const [name,invoke] of [
  }
 }
 `));
+
+test('cell action load failures restore keyboard focus to the cell', () => runSvelteTest(String.raw`
+globalThis.document={dispatchEvent:()=>true,activeElement:null,body:{}};
+globalThis.HTMLElement=class {};
+console.error=()=>{};
+let reads=0;
+globalThis.__workspace={
+ backend:writable({getCell:async()=>{reads++;throw Error('read failed');}}),
+ projectDetail:writable({project:{meta:{id:'case'}}}),
+ addFilterCondition(){throw Error('must not filter');},
+ createReadScope:()=>({run:(_key,_api,work)=>work('request'),dispose(){}}),
+};
+const Menu=await compileHeadless('table/CellContextMenu');
+for(const [detail,restoreFocus] of [[0,true],[1,false]]){
+ const cell={};
+ const menu=await mountHeadless(Menu,{projectId:'case',rowIndex:1,columnId:'c1',preview:{text:'preview',kind:'string',truncated:true},x:0,y:0});
+ menu.$inject_state({menuEl:{contains:target=>target===cell}});
+ document.activeElement=cell;
+ const closes=[],notices=[];
+ menu.$on('close',event=>closes.push(event.detail));
+ menu.$on('notify',event=>notices.push(event.detail.message));
+ await menu.$capture_state().copyValue({detail});
+ assert.deepEqual(closes,[{restoreFocus}]);
+ assert.deepEqual(notices,['Failed to load the full cell value.']);
+ menu.$destroy();
+}
+assert.equal(reads,2);
+`));
+
+test('context menu ArrowUp from the menu container reaches the last enabled item', () => runSvelteTest(String.raw`
+globalThis.document={dispatchEvent:()=>true,activeElement:null,body:{}};
+globalThis.HTMLElement=class {};
+globalThis.Node=class {};
+globalThis.window={innerWidth:800,innerHeight:600};
+globalThis.__workspace={createReadScope:()=>({dispose(){}})};
+const buttons=()=>['first','last'].map(label=>{const button={label,focus(){document.activeElement=button;}};return button;});
+const menu=(items)=>({isConnected:true,getBoundingClientRect:()=>({width:180,height:100}),
+ querySelector:()=>items[0],querySelectorAll:()=>items,contains:()=>true});
+const press=event=>({key:'ArrowUp',preventDefault(){},stopPropagation(){}});
+const Column=await compileHeadless('table/ColumnContextMenu');
+{
+ const items=buttons(),element=menu(items);
+ const panel=await mountHeadless(Column,{columnId:'c1',label:'Evidence',x:0,y:0},{inject:{menu:element}});
+ await tick();document.activeElement=element;
+ panel.$capture_state().keydown(press());
+ assert.equal(document.activeElement,items[1]);panel.$destroy();
+}
+const Tags=await compileHeadless('annotations/RowTagsMenu');
+{
+ const items=buttons(),element=menu(items);
+ const trigger={isConnected:true,contains:()=>false,getBoundingClientRect:()=>({right:300,bottom:100})};
+ const menuEl=await mountHeadless(Tags,{projectId:'case',rowIndex:0,tags:['tag'],trigger,menuId:'tag-menu'},{inject:{menu:element}});
+ await tick();document.activeElement=element;
+ menuEl.$capture_state().keydown(press());
+ assert.equal(document.activeElement,items[1]);menuEl.$destroy();
+}
+const Tabs=await compileHeadless('app/ProjectTabContextMenu');
+{
+ const items=buttons(),element=menu(items);
+ const panel=await mountHeadless(Tabs,{label:'case.csv',x:0,y:0},{inject:{menu:element}});
+ await tick();document.activeElement=element;
+ panel.$capture_state().keydown(press());
+ assert.equal(document.activeElement,items[1]);panel.$destroy();
+}
+`));
