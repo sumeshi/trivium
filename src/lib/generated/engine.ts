@@ -21,7 +21,7 @@ flag?: string | null,
 /**
  * `None` keeps the stored memo; `Some(None)` or an empty string clears it.
  */
-memo?: string | null | null,
+memo?: string | null,
 /**
  * `None` keeps the stored tags; `Some(vec![])` clears them.
  */
@@ -30,11 +30,11 @@ tags?: Array<string> | null,
  * Tags appended after any `tags` replacement. Existing tags are kept and
  * duplicates are not added.
  */
-add_tags: Array<string>,
+add_tags?: Array<string>,
 /**
  * Tags removed after any `tags` replacement and `add_tags` additions.
  */
-remove_tags: Array<string>,
+remove_tags?: Array<string>,
 /**
  * `None` keeps the stored bookmark state; `Some(false)` clears it.
  */
@@ -277,12 +277,14 @@ change: AnnotationChange | null,
  * Only valid for the tag predicates supplied with the edit.
  */
 tagMatchChanged?: boolean, };
-export type ViewStateLoad = { state: ViewState | null, status: string, revision: string, };
+export type ViewStateLoad = { state: ViewState | null, status: ViewStateStatus, revision: string, };
+export type ViewStateStatus = "ok" | "missing" | "unreadable" | "newer";
 export type ViewStateRequest = { projectId: string, };
-export type SaveViewStatePayload = { projectId: string, state: ViewState, expectedRevision?: string, };
+export type SaveViewStatePayload = { projectId: string, state: ViewState, expectedRevision?: string | null, };
 export type QueryFilters = { search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
 export type QuerySpec = { sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
 export type QueryRowsPayload = { projectId: string, offset?: number | null, limit?: number | null, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
+export type PageRequest = { pageColumns?: Array<string> | null, projectId: string, offset?: number | null, limit?: number | null, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
 export type QueryRowsResponse = {
 /**
  * Identifies the ordered result when annotations or datetime settings can affect it.
@@ -326,6 +328,152 @@ position: number | null,
  * Same ordered result identifier as the corresponding page.
  */
 result_token?: string, annotation_revision: number, total_rows: number, total_filtered_rows: number, };
+export type AnalysisPage = { offset?: number | null, limit?: number | null, pageColumns?: Array<string> | null, };
+export type AnalysisRowsResponse = { rows: Array<ProjectRow>, offset: number, total: number, };
+export type GetCellPayload = { projectId: string,
+/**
+ * Original row id, not a position in the current query result.
+ */
+rowIndex: number, columnId: string, };
+export type GetRowCellsPayload = { projectId: string,
+/**
+ * Original row id, not a position in the current query result.
+ */
+rowIndex: number,
+/**
+ * Omit for the full row. Explicit requests may include hidden data columns.
+ */
+columnIds?: Array<string> | null, };
+export type DupeMode = "duplicates" | "unique";
+export type DupesPayload = { projectId: string, columns: Array<string>, mode: DupeMode, };
+export type DupesRequest = { projectId: string, columns: Array<string>, mode: DupeMode, offset?: number | null, limit?: number | null, pageColumns?: Array<string> | null, };
+export type SurroundMode = "neighbors" | "window";
+export type SurroundingRowsPayload = { projectId: string, rowIndex: number, column: string, mode: SurroundMode, count: number, };
+export type SurroundRequest = { projectId: string, rowIndex: number, column: string, mode: SurroundMode, count: number, offset?: number | null, limit?: number | null, pageColumns?: Array<string> | null, };
+export type DiffProjectsPayload = { projectIdA: string, projectIdB: string, keyColumns: Array<string>, destination?: string | null, allowOverwrite?: boolean, };
+export type DiffEntry = {
+/**
+ * First encountered values for the key columns.
+ */
+key: { [key in string]?: JsonValue }, key_kinds?: { [key in string]?: string }, count_a: number, count_b: number,
+/**
+ * "only_a" | "only_b" | "changed" | "same"
+ */
+status: "only_a" | "only_b" | "changed" | "same", };
+export type DiffResult = { entries: Array<DiffEntry>, status_counts: { [key in string]?: number }, };
+export type ExportProjectPayload = { projectId: string, destination: string, allowOverwrite?: boolean, scope?: string | null,
+/**
+ * Output only these base columns (derived trivium columns are kept).
+ */
+columns?: Array<string> | null,
+/**
+ * Included source IDs for "selected" or exclusions for "filteredExcept".
+ */
+rowIndices?: Array<number> | null,
+/**
+ * Whether to add the derived annotation columns.
+ */
+includeAnnotations?: boolean | null, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
+export type ExportResult = {
+/**
+ * Number of data rows written (excluding the header).
+ */
+rows: number,
+/**
+ * Header labels in output order.
+ */
+columns: Array<string>,
+/**
+ * Non-fatal notes, such as an annotation column renamed to avoid a
+ * collision with a data column.
+ */
+warnings: Array<string>, };
+export type ExportRequest = { expectedResultToken?: string | null, projectId: string, destination: string, allowOverwrite?: boolean, scope?: string | null,
+/**
+ * Output only these base columns (derived trivium columns are kept).
+ */
+columns?: Array<string> | null,
+/**
+ * Included source IDs for "selected" or exclusions for "filteredExcept".
+ */
+rowIndices?: Array<number> | null,
+/**
+ * Whether to add the derived annotation columns.
+ */
+includeAnnotations?: boolean | null, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
+export type CreateProjectPayload = { path: string, description?: string | null, delimiter?: string | null,
+/**
+ * Only an explicit Trivium export re-import lifts `trivium-*` columns into
+ * annotations. The columns themselves stay in the data either way.
+ */
+restore_annotations?: boolean | null, importOptions?: ImportOptions | null, };
+export type Selection = { schema: string, exclude?: Array<number>, };
+export type ImportRequest = { columnSelection?: Selection | null, path: string, description?: string | null, delimiter?: string | null,
+/**
+ * Only an explicit Trivium export re-import lifts `trivium-*` columns into
+ * annotations. The columns themselves stay in the data either way.
+ */
+restore_annotations?: boolean | null, importOptions?: ImportOptions | null, };
+export type ProjectRequest = { projectId: string, };
+export type UpdateAnnotationPayload = { projectId: string, row_index: number,
+/**
+ * `None` keeps the stored flag; `Some("")` clears it.
+ */
+flag?: string | null,
+/**
+ * `None` keeps the stored memo; `Some(None)` or an empty string clears it.
+ */
+memo?: string | null,
+/**
+ * `None` keeps the stored tags; `Some(vec![])` clears them.
+ */
+tags?: Array<string> | null,
+/**
+ * Tags appended after any `tags` replacement. Existing tags are kept and
+ * duplicates are not added.
+ */
+add_tags?: Array<string>,
+/**
+ * Tags removed after any `tags` replacement and `add_tags` additions.
+ */
+remove_tags?: Array<string>,
+/**
+ * `None` keeps the stored bookmark state; `Some(false)` clears it.
+ */
+bookmarked?: boolean | null, };
+export type UpdateFlagRequest = {
+/**
+ * Omission opts out. Null and empty text both expect no saved note.
+ */
+expectedMemo?: string | null, projectId: string, row_index: number,
+/**
+ * `None` keeps the stored flag; `Some("")` clears it.
+ */
+flag?: string | null,
+/**
+ * `None` keeps the stored memo; `Some(None)` or an empty string clears it.
+ */
+memo?: string | null,
+/**
+ * `None` keeps the stored tags; `Some(vec![])` clears them.
+ */
+tags?: Array<string> | null,
+/**
+ * Tags appended after any `tags` replacement. Existing tags are kept and
+ * duplicates are not added.
+ */
+add_tags?: Array<string>,
+/**
+ * Tags removed after any `tags` replacement and `add_tags` additions.
+ */
+remove_tags?: Array<string>,
+/**
+ * `None` keeps the stored bookmark state; `Some(false)` clears it.
+ */
+bookmarked?: boolean | null, };
+export type ExportImportReportPayload = { projectId: string, destination: string, allowOverwrite?: boolean, };
+export type PreviewSkippedRecordsPayload = { projectId: string, cursor?: number | null, };
+export type PreviewImportPayload = { path: string, delimiter?: string | null, importOptions?: ImportOptions | null, restore_annotations?: boolean | null, };
 export type ValueCount = { valueKind?: CellKind, quoted?: boolean, value: string, count: number, };
 export type ColumnStats = { column: string, kind: string, missing: number, unique: number, top: Array<ValueCount>, rare: Array<ValueCount>, };
 export type ColumnStatsPayload = { projectId: string, column: string, rareMax?: number, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
@@ -341,6 +489,7 @@ export type TimeAnalysisPayload = { projectId: string, column: string,
  */
 asDatetime?: boolean, gapSeconds?: number, sessionMinutes?: number, burstWindowSeconds?: number, burstMin?: number, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
 export type GroupTreePayload = { projectId: string, groupColumns: Array<string>, groupGranularities?: Array<GroupGranularity>, timeColumn?: string | null, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
+export type GroupTreeRequest = { expectedResultToken?: string | null, projectId: string, groupColumns: Array<string>, groupGranularities?: Array<GroupGranularity>, timeColumn?: string | null, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
 export type TagCount = { tag: string, count: number, };
 export type TagInventory = { tags: Array<TagCount>, total: number, offset: number, pageSize: number, };
 export type ExtractScope = "all" | "filtered";
@@ -394,13 +543,158 @@ export type GroupGranularity = "exact" | "year" | "month" | "day" | "hour" | "mi
 export type GroupTimeRange = { start: string, end: string, };
 export type GroupOccurrence = { timestamp: string, rowIndex: number, };
 export type GroupTreeNode = { valueKind?: CellKind, quoted?: boolean, value: JsonValue, label: string, count: number, children: Array<GroupTreeNode>, range?: GroupTimeRange, first?: GroupOccurrence, last?: GroupOccurrence, };
-export type GroupTreeResponse = { columns: Array<string>, nodes: Array<GroupTreeNode>, total: number, resultToken?: string, datetimeFormats?: { [key in string]?: string | null }, };
+export type GroupTreeResponse = { columns: Array<string>, nodes: Array<GroupTreeNode>, total: number, result_token?: string, datetimeFormats?: { [key in string]?: string | null }, };
+export type BulkAnnotatePayload = { projectId: string,
+/**
+ * "selection" | "filtered" | "filteredExcept" | "all"
+ */
+target: "selection" | "filtered" | "filteredExcept" | "all",
+/**
+ * Included source IDs for "selection" or exclusions for "filteredExcept".
+ */
+rowIndices?: Array<number> | null,
+/**
+ * Required by bulk_update.
+ */
+previewToken?: string | null, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null,
+/**
+ * `None` keeps the stored flag; `Some("")` clears it.
+ */
+flag?: string | null,
+/**
+ * `None` keeps the stored memo; `Some(None)` or an empty string clears it.
+ */
+memo?: string | null,
+/**
+ * `None` keeps the stored tags; `Some(vec![])` clears them.
+ */
+tags?: Array<string> | null,
+/**
+ * Tags appended after any `tags` replacement. Existing tags are kept and
+ * duplicates are not added.
+ */
+add_tags?: Array<string>,
+/**
+ * Tags removed after any `tags` replacement and `add_tags` additions.
+ */
+remove_tags?: Array<string>,
+/**
+ * `None` keeps the stored bookmark state; `Some(false)` clears it.
+ */
+bookmarked?: boolean | null, };
+export type BulkApplyPayload = { projectId: string,
+/**
+ * "selection" | "filtered" | "filteredExcept" | "all"
+ */
+target: "selection" | "filtered" | "filteredExcept" | "all",
+/**
+ * Included source IDs for "selection" or exclusions for "filteredExcept".
+ */
+rowIndices?: Array<number> | null, previewToken: string, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null,
+/**
+ * `None` keeps the stored flag; `Some("")` clears it.
+ */
+flag?: string | null,
+/**
+ * `None` keeps the stored memo; `Some(None)` or an empty string clears it.
+ */
+memo?: string | null,
+/**
+ * `None` keeps the stored tags; `Some(vec![])` clears them.
+ */
+tags?: Array<string> | null,
+/**
+ * Tags appended after any `tags` replacement. Existing tags are kept and
+ * duplicates are not added.
+ */
+add_tags?: Array<string>,
+/**
+ * Tags removed after any `tags` replacement and `add_tags` additions.
+ */
+remove_tags?: Array<string>,
+/**
+ * `None` keeps the stored bookmark state; `Some(false)` clears it.
+ */
+bookmarked?: boolean | null, };
+export type BulkPreviewRequest = { expectedResultToken?: string | null, projectId: string,
+/**
+ * "selection" | "filtered" | "filteredExcept" | "all"
+ */
+target: "selection" | "filtered" | "filteredExcept" | "all",
+/**
+ * Included source IDs for "selection" or exclusions for "filteredExcept".
+ */
+rowIndices?: Array<number> | null,
+/**
+ * Required by bulk_update.
+ */
+previewToken?: string | null, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null,
+/**
+ * `None` keeps the stored flag; `Some("")` clears it.
+ */
+flag?: string | null,
+/**
+ * `None` keeps the stored memo; `Some(None)` or an empty string clears it.
+ */
+memo?: string | null,
+/**
+ * `None` keeps the stored tags; `Some(vec![])` clears them.
+ */
+tags?: Array<string> | null,
+/**
+ * Tags appended after any `tags` replacement. Existing tags are kept and
+ * duplicates are not added.
+ */
+add_tags?: Array<string>,
+/**
+ * Tags removed after any `tags` replacement and `add_tags` additions.
+ */
+remove_tags?: Array<string>,
+/**
+ * `None` keeps the stored bookmark state; `Some(false)` clears it.
+ */
+bookmarked?: boolean | null, };
+export type BulkApplyRequest = { expectedResultToken?: string | null, projectId: string,
+/**
+ * "selection" | "filtered" | "filteredExcept" | "all"
+ */
+target: "selection" | "filtered" | "filteredExcept" | "all",
+/**
+ * Included source IDs for "selection" or exclusions for "filteredExcept".
+ */
+rowIndices?: Array<number> | null, previewToken: string, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null,
+/**
+ * `None` keeps the stored flag; `Some("")` clears it.
+ */
+flag?: string | null,
+/**
+ * `None` keeps the stored memo; `Some(None)` or an empty string clears it.
+ */
+memo?: string | null,
+/**
+ * `None` keeps the stored tags; `Some(vec![])` clears them.
+ */
+tags?: Array<string> | null,
+/**
+ * Tags appended after any `tags` replacement. Existing tags are kept and
+ * duplicates are not added.
+ */
+add_tags?: Array<string>,
+/**
+ * Tags removed after any `tags` replacement and `add_tags` additions.
+ */
+remove_tags?: Array<string>,
+/**
+ * `None` keeps the stored bookmark state; `Some(false)` clears it.
+ */
+bookmarked?: boolean | null, };
 export type BulkCount = { count: number,
 /**
  * Binds the edit, reviewed result, row set, and annotation version.
  */
 previewToken: string, };
 export type BulkApplied = { updated: number, revision: number, };
+export type BulkUndoPayload = { projectId: string, };
 export type ValidateConditionValuesPayload = { kind: string, op: Op, values: Array<string>, };
 export type ConditionValueValidation = { valid: boolean, error: string | null,
 /**
@@ -432,6 +726,12 @@ export const ERROR_MESSAGES = {
 export const MAX_COMPARE_ROWS = 100;
 
 export const MAX_GROUP_LEVELS = 8;
+
+export const MIN_HISTOGRAM_BUCKETS = 1;
+
+export const MAX_HISTOGRAM_BUCKETS = 4096;
+
+export const MIN_RARE_MAX = 0;
 
 export const MAX_FORMAT_BYTES = 262144;
 

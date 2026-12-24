@@ -24,7 +24,7 @@ use crate::project_io::{
 use crate::store::ProjectsStore;
 use crate::value_utils::CellColumns;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ts_rs::TS)]
 pub struct GetCellPayload {
     #[serde(rename = "projectId")]
     pub project_id: Uuid,
@@ -35,8 +35,9 @@ pub struct GetCellPayload {
     pub column_id: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct GetRowCellsPayload {
     pub project_id: Uuid,
     /// Original row id, not a position in the current query result.

@@ -20,6 +20,7 @@ pub struct AnnotationPatch {
         deserialize_with = "deserialize_double_option",
         skip_serializing_if = "Option::is_none"
     )]
+    #[ts(as = "Option<String>")]
     pub memo: Option<Option<String>>,
     /// `None` keeps the stored tags; `Some(vec![])` clears them.
     #[serde(default)]
@@ -27,9 +28,11 @@ pub struct AnnotationPatch {
     /// Tags appended after any `tags` replacement. Existing tags are kept and
     /// duplicates are not added.
     #[serde(default)]
+    #[ts(as = "Option<Vec<String>>", optional)]
     pub add_tags: Vec<String>,
     /// Tags removed after any `tags` replacement and `add_tags` additions.
     #[serde(default)]
+    #[ts(as = "Option<Vec<String>>", optional)]
     pub remove_tags: Vec<String>,
     /// `None` keeps the stored bookmark state; `Some(false)` clears it.
     #[serde(default)]

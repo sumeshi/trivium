@@ -8,22 +8,41 @@ use crate::project_io::ProjectBatchReader;
 use crate::store::ProjectsStore;
 use crate::value_utils::{json_kind, CellColumns};
 
-use super::rows::AnalysisRequest;
 pub use super::rows::AnalysisRowsResponse as DupesResponse;
+use super::rows::{AnalysisPage, AnalysisRequest};
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, ts_rs::TS)]
 #[serde(rename_all = "lowercase")]
 pub enum DupeMode {
     Duplicates,
     Unique,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ts_rs::TS)]
 pub struct DupesPayload {
     #[serde(rename = "projectId")]
     pub project_id: Uuid,
     pub columns: Vec<String>,
     pub mode: DupeMode,
+}
+
+/// Paged duplicate-row request used by the CLI.
+#[derive(Debug, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
+pub struct DupesRequest {
+    #[serde(flatten)]
+    pub payload: DupesPayload,
+    #[serde(flatten)]
+    pub page: AnalysisPage,
+}
+
+impl From<DupesRequest> for AnalysisRequest<DupesPayload> {
+    fn from(request: DupesRequest) -> Self {
+        Self {
+            selection: request.payload,
+            page: request.page,
+        }
+    }
 }
 
 /// Rows whose key is repeated, or rows whose key appears once. Repeated keys keep every row.

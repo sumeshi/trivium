@@ -19,11 +19,13 @@ use super::query::{
     SelectionMode,
 };
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
 pub struct BulkAnnotatePayload {
     #[serde(rename = "projectId")]
     pub project_id: Uuid,
     /// "selection" | "filtered" | "filteredExcept" | "all"
+    #[ts(type = "\"selection\" | \"filtered\" | \"filteredExcept\" | \"all\"")]
     pub target: String,
     /// Included source IDs for "selection" or exclusions for "filteredExcept".
     #[serde(default, rename = "rowIndices")]
@@ -37,6 +39,77 @@ pub struct BulkAnnotatePayload {
     pub preview_token: Option<String>,
 }
 
+/// Bulk apply request requires the token returned by `bulk_preview`.
+#[derive(Debug, Clone, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
+pub struct BulkApplyPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: Uuid,
+    /// "selection" | "filtered" | "filteredExcept" | "all"
+    #[ts(type = "\"selection\" | \"filtered\" | \"filteredExcept\" | \"all\"")]
+    pub target: String,
+    /// Included source IDs for "selection" or exclusions for "filteredExcept".
+    #[serde(default, rename = "rowIndices")]
+    pub row_indices: Option<Vec<usize>>,
+    #[serde(flatten)]
+    pub spec: QuerySpec,
+    #[serde(flatten)]
+    pub patch: AnnotationPatch,
+    #[serde(rename = "previewToken")]
+    pub preview_token: String,
+}
+
+impl From<BulkApplyPayload> for BulkAnnotatePayload {
+    fn from(payload: BulkApplyPayload) -> Self {
+        Self {
+            project_id: payload.project_id,
+            target: payload.target,
+            row_indices: payload.row_indices,
+            spec: payload.spec,
+            patch: payload.patch,
+            preview_token: Some(payload.preview_token),
+        }
+    }
+}
+
+/// CLI bulk preview request with the optional stale-result token.
+#[derive(Debug, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
+pub struct BulkPreviewRequest {
+    #[serde(flatten)]
+    pub payload: BulkAnnotatePayload,
+    #[serde(rename = "expectedResultToken")]
+    pub expected_result_token: Option<String>,
+}
+
+impl From<BulkPreviewRequest> for ResultRequest<BulkAnnotatePayload> {
+    fn from(request: BulkPreviewRequest) -> Self {
+        Self {
+            action: request.payload,
+            expected_result_token: request.expected_result_token,
+        }
+    }
+}
+
+/// CLI bulk apply request with required preview token and optional stale-result token.
+#[derive(Debug, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
+pub struct BulkApplyRequest {
+    #[serde(flatten)]
+    pub payload: BulkApplyPayload,
+    #[serde(rename = "expectedResultToken")]
+    pub expected_result_token: Option<String>,
+}
+
+impl From<BulkApplyRequest> for ResultRequest<BulkAnnotatePayload> {
+    fn from(request: BulkApplyRequest) -> Self {
+        Self {
+            action: request.payload.into(),
+            expected_result_token: request.expected_result_token,
+        }
+    }
+}
+
 #[derive(Debug, Serialize, ts_rs::TS)]
 pub struct BulkCount {
     pub count: usize,
@@ -45,7 +118,7 @@ pub struct BulkCount {
     pub preview_token: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ts_rs::TS)]
 pub struct BulkUndoPayload {
     #[serde(rename = "projectId")]
     pub project_id: Uuid,

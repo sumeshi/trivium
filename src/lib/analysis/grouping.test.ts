@@ -268,7 +268,7 @@ globalThis.__annotations=writable({});
 globalThis.__workspace={
  annotationResultPending:()=>pending,
  backend:writable({groupTree:async request=>{calls.push(request);return {columns:request.groupColumns,
-  resultToken:'displayed',datetimeFormats:{timestamp:null},
+  result_token:'displayed',datetimeFormats:{timestamp:null},
   nodes:[{label:'alpha',value:'alpha',count:2,children:[],first:occurrence,last:occurrence}],total:2};}}),
  columnFormats:writable({}),columnLabels:writable(new Map()),analysisQuery:filters,
  projectDetail:writable({project:{meta:{id:'case'}},columns:['host','timestamp','message'],column_kinds:{timestamp:'datetime'}}),

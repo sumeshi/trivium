@@ -59,7 +59,8 @@ impl Drop for StagingDir {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
 pub struct CreateProjectPayload {
     pub path: String,
     pub description: Option<String>,
@@ -71,6 +72,26 @@ pub struct CreateProjectPayload {
     pub restore_annotations: Option<bool>,
     #[serde(default, rename = "importOptions")]
     pub import_options: Option<crate::import::options::ImportOptions>,
+}
+
+/// Column selection confirmed from `preview_import`.
+#[derive(Debug, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+pub struct Selection {
+    pub schema: String,
+    #[serde(default)]
+    #[ts(as = "Option<Vec<usize>>", optional)]
+    pub exclude: Vec<usize>,
+}
+
+/// CLI import request combining source settings with an optional previewed column selection.
+#[derive(Debug, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
+pub struct ImportRequest {
+    #[serde(flatten)]
+    pub payload: CreateProjectPayload,
+    #[serde(default, rename = "columnSelection")]
+    pub column_selection: Option<Selection>,
 }
 
 /// Lists saved projects ordered by creation time (newest first).
@@ -335,7 +356,7 @@ fn create_project_impl(
     Ok(ProjectSummary { meta: metadata })
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ts_rs::TS)]
 pub struct ProjectRequest {
     #[serde(rename = "projectId")]
     pub project_id: Uuid,
