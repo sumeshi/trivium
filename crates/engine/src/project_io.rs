@@ -9,6 +9,7 @@ use polars::prelude::{
 };
 
 use crate::models::{ColumnMeta, ProjectMeta};
+use crate::source_file::open_data_file;
 
 mod footer;
 mod page;
@@ -62,18 +63,6 @@ pub fn is_internal_column(name: &str) -> bool {
 /// This reads the parquet footer only; it never materializes rows.
 pub fn read_project_schema_columns(path: &Path) -> Result<Vec<String>> {
     Ok(read_project_schema_and_row_count(path)?.0)
-}
-
-/// Open managed project data without following links or blocking on special files.
-pub(crate) fn open_data_file(path: &Path) -> std::io::Result<File> {
-    let metadata = std::fs::symlink_metadata(path)?;
-    if !metadata.file_type().is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "Project data must be an ordinary file.",
-        ));
-    }
-    crate::source_file::open_regular(path)
 }
 
 /// Schema names and row count from one cached Parquet footer.

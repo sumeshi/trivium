@@ -259,11 +259,12 @@ impl ProjectsStore {
     }
 
     pub(crate) fn scan_projects(&self) -> Result<(Vec<ProjectMeta>, Vec<ProjectWarning>)> {
+        let root = self.checked_projects_root()?;
         self.cleanup_staging_workspaces();
         self.cleanup_temporary_leases();
         let mut projects = Vec::new();
         let mut warnings = Vec::new();
-        for entry in fs::read_dir(self.checked_projects_root()?)? {
+        for entry in fs::read_dir(root)? {
             let entry = entry?;
             match read_saved_case(&entry) {
                 Ok(Some(meta)) => projects.push(meta),

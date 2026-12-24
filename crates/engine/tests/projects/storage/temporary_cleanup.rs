@@ -23,6 +23,8 @@ fn orphaned_temporary_leases_without_cases_are_swept_while_locked_markers_remain
     fs::create_dir_all(&leases).unwrap();
     let orphan = leases.join(Uuid::new_v4().to_string());
     let active = leases.join(Uuid::new_v4().to_string());
+    let unrelated = leases.join(format!("derived-result-{}", Uuid::new_v4()));
+    fs::write(&unrelated, b"keep").unwrap();
     fs::write(&orphan, b"lease").unwrap();
     fs::write(&active, b"lease").unwrap();
     let lock = fs::OpenOptions::new()
@@ -32,13 +34,23 @@ fn orphaned_temporary_leases_without_cases_are_swept_while_locked_markers_remain
         .unwrap();
     lock.lock().unwrap();
 
-    let store = ProjectsStore::new(workspace).unwrap();
+    let store = ProjectsStore::new(workspace.clone()).unwrap();
     assert!(!orphan.exists());
     assert!(active.is_file(), "an active lease marker must be preserved");
 
     drop(lock);
+    let projects = workspace.join("projects");
+    fs::remove_dir(&projects).unwrap();
+    assert!(list_projects(&store).is_err());
+    assert!(
+        active.is_file(),
+        "a missing project root cannot establish abandonment"
+    );
+
+    fs::create_dir(&projects).unwrap();
     list_projects(&store).unwrap();
     assert!(!active.exists());
+    assert_eq!(fs::read(unrelated).unwrap(), b"keep");
 }
 
 fn open_result(store: &ProjectsStore, source: Uuid) -> Uuid {

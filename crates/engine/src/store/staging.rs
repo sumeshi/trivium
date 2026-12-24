@@ -53,15 +53,15 @@ impl Drop for StagingLease {
     fn drop(&mut self) {
         self.file.take();
         if !self.retain_marker {
-            remove_staging_lease(&self.path);
+            remove_lease(&self.path);
         }
     }
 }
 
-fn remove_staging_lease(path: &Path) {
+fn remove_lease(path: &Path) {
     if let Err(error) = fs::remove_file(path) {
         if error.kind() != std::io::ErrorKind::NotFound {
-            eprintln!("[workspace] failed to remove staging lease {path:?}: {error}");
+            eprintln!("[workspace] failed to remove lease {path:?}: {error}");
         }
     }
 }
@@ -134,11 +134,39 @@ pub(crate) fn remove_workspace_directory(path: &Path, label: &str) -> bool {
     }
 }
 
-fn is_owned_staging_workspace_name(name: &str) -> bool {
-    Uuid::parse_str(name).is_ok()
-        || name
-            .strip_prefix("derived-result-")
-            .is_some_and(|id| Uuid::parse_str(id).is_ok())
+fn lease_id(name: &str) -> Option<Uuid> {
+    Uuid::parse_str(name)
+        .ok()
+        .filter(|id| id.to_string() == name)
+}
+
+fn visit_leases(directory: &Path, visit: impl Fn(&str, &Path)) {
+    if !ordinary_directory_exists(directory).unwrap_or(false) {
+        return;
+    }
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => {
+            eprintln!("[workspace] failed to list leases at {directory:?}: {error}");
+            return;
+        }
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                eprintln!("[workspace] failed to read a lease entry: {error}");
+                continue;
+            }
+        };
+        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            continue;
+        }
+        if let Some(name) = entry.file_name().to_str() {
+            visit(name, &entry.path());
+        }
+    }
 }
 
 impl ProjectsStore {
@@ -154,115 +182,36 @@ impl ProjectsStore {
     /// processes hold an exclusive lease, so their directories are skipped.
     pub(crate) fn cleanup_staging_workspaces(&self) {
         let staging = self.staging_root();
-        let lease_directory = self.staging_leases_dir();
         if let Err(error) = ordinary_directory_exists(&staging) {
             eprintln!("[workspace] skipped staging cleanup for {staging:?}: {error}");
             return;
         }
-        if !ordinary_directory_exists(&lease_directory).unwrap_or(false) {
-            return;
-        }
-        let entries = match fs::read_dir(&lease_directory) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
-            Err(error) => {
-                eprintln!(
-                    "[workspace] failed to list staging leases at {lease_directory:?}: {error}"
-                );
-                return;
+        visit_leases(&self.staging_leases_dir(), |name, lease_path| {
+            if lease_id(name.strip_prefix("derived-result-").unwrap_or(name)).is_some() {
+                self.cleanup_leased_staging_workspace(&staging.join(name), lease_path);
             }
-        };
-        for entry in entries {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(error) => {
-                    eprintln!("[workspace] failed to read a staging lease entry: {error}");
-                    continue;
-                }
-            };
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else {
-                continue;
-            };
-            if !is_owned_staging_workspace_name(name) {
-                continue;
-            }
-            let lease_path = entry.path();
-            match fs::symlink_metadata(&lease_path) {
-                Ok(metadata) if metadata.file_type().is_file() => {}
-                Ok(_) => continue,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(error) => {
-                    eprintln!(
-                        "[workspace] failed to inspect staging lease {lease_path:?}: {error}"
-                    );
-                    continue;
-                }
-            }
-            self.cleanup_leased_staging_workspace(&staging.join(name), &lease_path);
-        }
+        });
     }
 
     pub(crate) fn cleanup_temporary_leases(&self) {
-        let lease_directory = self.temporary_leases_dir();
-        if !ordinary_directory_exists(&lease_directory).unwrap_or(false) {
-            return;
-        }
-        let entries = match fs::read_dir(&lease_directory) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
-            Err(error) => {
-                eprintln!(
-                    "[workspace] failed to list temporary leases at {lease_directory:?}: {error}"
-                );
+        visit_leases(&self.temporary_leases_dir(), |name, lease_path| {
+            let Some(id) = lease_id(name) else {
+                return;
+            };
+            let project = self.project_dir(&id);
+            let absent = || matches!(fs::symlink_metadata(&project), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+            if !absent() {
                 return;
             }
-        };
-        for entry in entries {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(error) => {
-                    eprintln!("[workspace] failed to read a temporary lease entry: {error}");
-                    continue;
-                }
+            let Some(lease) = try_lock_lease(lease_path) else {
+                return;
             };
-            let Some(id) = entry
-                .file_name()
-                .to_str()
-                .and_then(|name| Uuid::parse_str(name).ok())
-            else {
-                continue;
-            };
-            let lease_path = entry.path();
-            match fs::symlink_metadata(&lease_path) {
-                Ok(metadata) if metadata.file_type().is_file() => {}
-                Ok(_) => continue,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(error) => {
-                    eprintln!(
-                        "[workspace] failed to inspect temporary lease {lease_path:?}: {error}"
-                    );
-                    continue;
-                }
+            // A publisher may have renamed its project into place before we locked the marker.
+            if absent() {
+                drop(lease);
+                remove_lease(lease_path);
             }
-            match fs::symlink_metadata(self.project_dir(&id)) {
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                _ => continue,
-            }
-            let Some(lease) = try_lock_lease(&lease_path) else {
-                continue;
-            };
-            match fs::symlink_metadata(self.project_dir(&id)) {
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                _ => continue,
-            }
-            drop(lease);
-            if let Err(error) = fs::remove_file(&lease_path) {
-                eprintln!(
-                    "[workspace] failed to remove orphaned temporary lease {lease_path:?}: {error}"
-                );
-            }
-        }
+        });
     }
 
     fn cleanup_leased_staging_workspace(&self, path: &Path, lease_path: &Path) {
@@ -273,7 +222,7 @@ impl ProjectsStore {
             Ok(metadata) if metadata.file_type().is_dir() => {
                 if remove_workspace_directory(path, "abandoned staging workspace") {
                     drop(lease);
-                    remove_staging_lease(lease_path);
+                    remove_lease(lease_path);
                 }
                 // A failed cleanup leaves the unlocked lease marker so the
                 // next sweep can retry.
@@ -281,7 +230,7 @@ impl ProjectsStore {
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 drop(lease);
-                remove_staging_lease(lease_path);
+                remove_lease(lease_path);
             }
             Err(error) => {
                 eprintln!("[workspace] failed to inspect staging workspace {path:?}: {error}");
@@ -302,7 +251,7 @@ fn try_lock_lease(lease_path: &Path) -> Option<File> {
         Ok(lease) => lease,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
         Err(error) => {
-            eprintln!("[workspace] failed to open staging lease {lease_path:?}: {error}");
+            eprintln!("[workspace] failed to open lease {lease_path:?}: {error}");
             return None;
         }
     };
@@ -313,7 +262,7 @@ fn try_lock_lease(lease_path: &Path) -> Option<File> {
         Ok(()) => Some(lease),
         Err(fs::TryLockError::WouldBlock) => None,
         Err(fs::TryLockError::Error(error)) => {
-            eprintln!("[workspace] failed to lock staging lease {lease_path:?}: {error}");
+            eprintln!("[workspace] failed to lock lease {lease_path:?}: {error}");
             None
         }
     }

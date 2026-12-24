@@ -2,7 +2,7 @@
 use std::fs;
 
 use trivium_engine::{
-    ops::projects::{create_project, delete_project, list_projects, load_project, ProjectRequest},
+    ops::projects::{create_project, delete_project, ProjectRequest},
     store::ProjectsStore,
 };
 
@@ -44,6 +44,7 @@ fn normal_workspace_creates_and_reuses_managed_directories() {
 #[test]
 fn non_regular_project_data_is_rejected_without_blocking() {
     use std::{process::Command, sync::mpsc, time::Duration};
+    use trivium_engine::ops::projects::{list_projects, load_project};
 
     let root = tempfile::tempdir().unwrap();
     let workspace = root.path().join("workspace");

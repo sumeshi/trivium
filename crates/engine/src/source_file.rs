@@ -1,35 +1,47 @@
-//! Open user-selected data/configuration files without accepting devices or pipes.
+//! Open input files without accepting devices or pipes.
 use std::{
     fs::{self, File, OpenOptions},
     io,
     path::Path,
 };
 
-fn not_regular() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::InvalidInput,
-        "Selected path is not a regular file.",
-    )
+/// User-selected files may be reached through links.
+pub fn open_regular(path: &Path) -> io::Result<File> {
+    open_file(path, false)
 }
 
-/// Follow ordinary file symlinks, but reject directories, FIFOs and devices.
-/// The preflight avoids opening a known device; checking the opened handle
-/// also covers a file replaced between metadata lookup and open. On Unix,
-/// O_NONBLOCK prevents a replacement FIFO from blocking before that check.
-pub fn open_regular(path: &Path) -> io::Result<File> {
-    if !fs::metadata(path)?.is_file() {
-        return Err(not_regular());
+pub(crate) fn open_data_file(path: &Path) -> io::Result<File> {
+    open_file(path, true)
+}
+
+fn open_file(path: &Path, managed: bool) -> io::Result<File> {
+    let (metadata, message) = if managed {
+        (
+            fs::symlink_metadata(path)?,
+            "Project data must be an ordinary file.",
+        )
+    } else {
+        (fs::metadata(path)?, "Selected path is not a regular file.")
+    };
+    // Avoid opening known devices, then check the actual handle in case of replacement.
+    if !metadata.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
     }
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK);
+        options.custom_flags(libc::O_NONBLOCK | if managed { libc::O_NOFOLLOW } else { 0 });
+    }
+    #[cfg(windows)]
+    if managed {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
     }
     let file = options.open(path)?;
     if !file.metadata()?.is_file() {
-        return Err(not_regular());
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
     }
     Ok(file)
 }
