@@ -149,26 +149,24 @@ pub(super) fn preview(
         job.check_cancelled()?;
         let raw = match record {
             Ok(raw) => raw,
-            Err(error)
-                if matches!(error.kind(), csv::ErrorKind::Io(error) if error.kind() == std::io::ErrorKind::InvalidData)
-                    && !(options.recover && unreadable_tail(&error).is_some()) =>
-            {
-                return Err(positions.parse_error("CSV data", &error));
-            }
             Err(error) => {
-                result.warning(positions.error(&error));
-                result.truncated = true;
-                break;
+                if options.recover && unreadable_tail(&error).is_some() {
+                    result.warning(positions.error(&error));
+                    result.truncated = true;
+                    break;
+                }
+                return Err(positions.parse_error("CSV data", &error));
             }
         };
         let start = positions.record(raw.position())?;
         let record_width = raw.len();
-        let record = csv::StringRecord::from_byte_record(raw)
-            .map_err(|error| PhysicalPositions::utf8_error(start.line, error.utf8_error()))
-            .and_then(|record| match start.quote_error() {
-                Some(error) => Err(error.to_string()),
-                None => Ok(record),
-            });
+        let record = match csv::StringRecord::from_byte_record(raw) {
+            Ok(record) => start.quote_error().map_or(Ok(record), Err),
+            Err(error) => Err(AppError::InvalidImportSource(format!(
+                "Failed to parse the CSV data: {}",
+                PhysicalPositions::utf8_error(start.line, error.utf8_error())
+            ))),
+        };
         if options.recover {
             if let Some(error) = validate_recovery_record(
                 record.as_ref().ok(),
@@ -186,13 +184,12 @@ pub(super) fn preview(
         }
         let record = match record {
             Ok(record) => record,
-            Err(warning) => {
-                result.warning(warning);
-                if options.recover {
-                    continue;
+            Err(error) => {
+                if !options.recover {
+                    return Err(error);
                 }
-                result.truncated = true;
-                break;
+                result.warning(error.to_string());
+                continue;
             }
         };
         if rows.len() == MAX_ROWS {
@@ -206,22 +203,18 @@ pub(super) fn preview(
         let unequal_for_strict = !(minimum..=expected).contains(&record_width);
         if !options.recover {
             if unequal_for_strict {
-                result.warning(format!(
-                    "CSV record at line {} has {record_width} fields; expected {expected}.",
+                return Err(AppError::InvalidImportSource(format!(
+                    "Failed to parse the CSV data: CSV record at line {} has {record_width} fields; expected {expected}.",
                     start.line
-                ));
-                result.truncated = true;
-                break;
+                )));
             }
             if restore {
                 if let Err(error) = flag_entry(&record) {
-                    result.warning(format!(
+                    return Err(AppError::InvalidImportSource(format!(
                         "Invalid annotation at CSV record {} (line {}): {error}",
                         rows.len() + 1,
                         start.line
-                    ));
-                    result.truncated = true;
-                    break;
+                    )));
                 }
             }
             validate_width(

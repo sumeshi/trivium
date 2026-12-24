@@ -17,6 +17,7 @@ fn payload(path: &Path, recover: bool) -> CreateProjectPayload {
             recover,
             ..Default::default()
         }),
+        preview_token: None,
     }
 }
 

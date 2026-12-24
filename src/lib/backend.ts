@@ -67,6 +67,8 @@ interface ImportArgs extends RequestOwned {
 export interface CreateProjectArgs extends ImportArgs {
   description?: string | null;
   path?: string;
+  /** Source snapshot token from `previewImport`; rejects a changed file. */
+  previewToken?: string;
 }
 
 export interface PreviewImportArgs extends ImportArgs {
@@ -445,6 +447,7 @@ class NativeBackend implements Backend {
         delimiter: args.delimiter ?? null,
         restore_annotations: args.restoreAnnotations === true,
         ...(args.importOptions ? { importOptions: { ...args.importOptions } } : {}),
+        ...(args.previewToken ? { previewToken: args.previewToken } : {}),
       },
     }, args), error => importSourceErrorMessage(error) !== null || isJobCancelled(error)).catch((error: unknown) => {
       const message = importSourceErrorMessage(error);

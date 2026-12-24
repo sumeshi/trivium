@@ -21,6 +21,7 @@ fn payload(path: &Path, delimiter: Option<String>) -> CreateProjectPayload {
         description: None,
         delimiter,
         restore_annotations: None,
+        preview_token: None,
     }
 }
 

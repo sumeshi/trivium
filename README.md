@@ -28,7 +28,7 @@ The macOS builds are ad-hoc signed and haven’t been notarized by Apple. If mac
 ### Log viewer
 
 Open multiple logs in separate tabs. Pin, hide, resize, or reorder columns to keep important fields in view. Inspect a full record, including nested JSON, without scrolling across a wide table.  
-Preview files and choose which columns to keep. Reuse the selection across files with the same column names and order. Fields that first appear after the sample are kept. You can also set the encoding, CSV delimiter, and headers, or recover readable rows from malformed files.
+Preview files and choose which columns to keep. Reuse the selection across files with the same column names and order. Fields that first appear after the sample are kept. You can also set the encoding, CSV delimiter, and headers, or recover readable rows from malformed files. If a file changes after you preview it, import asks you to preview it again.
 
 ### Search & filter
 

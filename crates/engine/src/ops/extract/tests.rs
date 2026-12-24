@@ -52,6 +52,8 @@ impl Case {
                 description: None,
                 delimiter: None,
                 restore_annotations: None,
+
+                preview_token: None,
             },
         )
         .unwrap()

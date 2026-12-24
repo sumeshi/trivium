@@ -1566,6 +1566,36 @@ fn compact_selection_distinguishes_generated_and_literal_headers() {
 }
 
 #[test]
+fn cli_preview_token_rejects_a_changed_source_until_refreshed() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("events.csv");
+    fs::write(&path, "value\nfirst\n").unwrap();
+    let mut cli = Session::start(&root.path().join("cases"));
+    let sample = cli.call("preview_import", json!({"path":path}));
+    let token = sample["previewToken"].as_str().unwrap().to_owned();
+    assert!(!token.is_empty());
+    fs::write(&path, "value\nsecond\n").unwrap();
+    let rejected = cli.request("import", json!({"path":path,"previewToken":token}));
+    assert_eq!(rejected["ok"], false, "{rejected}");
+    assert!(
+        rejected["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("changed since the preview"),
+        "{rejected}"
+    );
+    assert!(cli.call("list", json!({})).as_array().unwrap().is_empty());
+    let refreshed = cli.call("preview_import", json!({"path":path}));
+    assert_ne!(refreshed["previewToken"], sample["previewToken"]);
+    let imported = cli.call(
+        "import",
+        json!({"path":path,"previewToken":refreshed["previewToken"]}),
+    );
+    assert_eq!(imported["meta"]["total_records"], 1);
+    cli.finish();
+}
+
+#[test]
 fn compact_selection_checks_wide_json_schema_and_indices() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("wide.jsonl");

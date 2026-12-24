@@ -127,6 +127,7 @@ impl Fixture {
                 delimiter: None,
                 restore_annotations: Some(annotated),
                 import_options: None,
+                preview_token: None,
             },
         )
         .unwrap()

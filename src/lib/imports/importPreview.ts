@@ -19,6 +19,7 @@ export function createImportPreview(backend: Pick<Backend, 'previewImport' | 'ca
   let signature = '';
   let disposed = false;
   let current: PreviewImportArgs | null = null;
+  const sourceTokens = new Map<string, string>();
 
   function configure(request: Omit<PreviewImportArgs, 'requestId'> | null, selectionRevision = 0): void {
     if (disposed) return;
@@ -35,11 +36,19 @@ export function createImportPreview(backend: Pick<Backend, 'previewImport' | 'ca
     sample = reads.run('import-preview', backend,
       requestId => backend.previewImport({ ...snapshot, requestId }));
     void sample.then(result => {
-      if (!disposed && current === snapshot) state.set({ loading: false, result, error: '' });
+      if (!disposed && current === snapshot) {
+        if (result.previewToken) sourceTokens.set(snapshot.path, result.previewToken);
+        else sourceTokens.delete(snapshot.path);
+        state.set({ loading: false, result, error: '' });
+      }
     }, error => {
-      if (!disposed && current === snapshot) state.set({
-        loading: false, result: null, error: errorMessage(error, 'Preview unavailable.'),
-      });
+      if (!disposed && current === snapshot) {
+        // Keep any earlier token for this path: a failed refresh must not
+        // turn a changed source into an unbound import.
+        state.set({
+          loading: false, result: null, error: errorMessage(error, 'Preview unavailable.'),
+        });
+      }
     });
   }
 
@@ -71,6 +80,8 @@ export function createImportPreview(backend: Pick<Backend, 'previewImport' | 'ca
         const sample = await reads.run('match-columns', backend, requestId => backend.previewImport({
           path, requestId, columnsOnly: true, delimiter: delimiters.get(path) ?? '', importOptions, restoreAnnotations: source.restoreAnnotations,
         }));
+        if (sample.previewToken) sourceTokens.set(path, sample.previewToken);
+        else sourceTokens.delete(path);
         if (sameSources(layout, columnLayout(sample))) matches.push(path);
       } catch {
         failed++;
@@ -83,10 +94,14 @@ export function createImportPreview(backend: Pick<Backend, 'previewImport' | 'ca
   return {
     state: { subscribe: state.subscribe },
     configure, matchingFiles, visibleSample,
+    sourceToken(path: string): string | undefined {
+      return sourceTokens.get(path);
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
       current = null;
+      sourceTokens.clear();
       reads.dispose();
     },
   };

@@ -23,6 +23,7 @@ fn import(store: &ProjectsStore, path: &Path, restore: bool) -> Uuid {
             delimiter: None,
             import_options: None,
             restore_annotations: Some(restore),
+            preview_token: None,
         },
     )
     .unwrap()

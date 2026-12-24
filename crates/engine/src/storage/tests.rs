@@ -51,6 +51,8 @@ impl Fixture {
                 delimiter: None,
                 restore_annotations: None,
                 import_options: None,
+
+                preview_token: None,
             },
         )
         .unwrap();

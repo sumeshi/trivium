@@ -84,6 +84,7 @@ fn export_applies_the_import_width_to_the_final_annotation_prefix() {
                 delimiter: None,
                 restore_annotations: Some(true),
                 import_options: None,
+                preview_token: None,
             },
         )
         .unwrap()

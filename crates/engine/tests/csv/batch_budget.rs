@@ -29,6 +29,7 @@ fn payload(path: &Path, restore: bool) -> CreateProjectPayload {
         description: None,
         delimiter: None,
         restore_annotations: Some(restore),
+        preview_token: None,
     }
 }
 

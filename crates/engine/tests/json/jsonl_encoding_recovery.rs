@@ -64,6 +64,7 @@ fn payload(path: &Path, encoding: TextEncoding, recover: bool) -> CreateProjectP
             recover,
             ..Default::default()
         }),
+        preview_token: None,
     }
 }
 

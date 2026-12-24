@@ -349,6 +349,7 @@ fn note_text_survives_update_reopen_query_export_and_restore() {
                 description: None,
                 delimiter: None,
                 restore_annotations: Some(true),
+                preview_token: None,
             },
         )
         .expect("restore exported annotations");

@@ -368,6 +368,7 @@ fn export_writes_user_tags_as_a_separate_column_and_reimport_restores_them() {
             description: None,
             delimiter: None,
             restore_annotations: Some(true),
+            preview_token: None,
         },
     )
     .expect("reimport failed");

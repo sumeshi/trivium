@@ -135,6 +135,8 @@ fn excessive_column_union_is_rejected_without_registering_or_leaving_staging() {
         description: None,
         delimiter: None,
         restore_annotations: None,
+
+        preview_token: None,
     };
     let error = create_project(&store, payload()).unwrap_err();
     assert_eq!(

@@ -104,6 +104,8 @@ fn run_fixture(fixture: &str) -> Result<()> {
                 description: None,
                 delimiter: None,
                 restore_annotations: None,
+
+                preview_token: None,
             },
         )?;
         imported_ids.push(summary.meta.id);

@@ -177,7 +177,7 @@ test("a changed header blocks import even when excluded names still match, and r
   const { controller, backend, calls } = fixture();
   backend.previewImport = async ({ importOptions }) => ({
     columnSchema: importOptions?.hasHeaders ? "header" : "no-header", columnSources: ["column 1", "column 2"], csvHeaderWidth: importOptions?.hasHeaders ? 2 : 0,
-    columns: [], rows: [], truncated: false, warnings: [], encoding: "utf-8", bom: false, suggestedDelimiter: null,
+    columns: [], rows: [], previewToken: "token", truncated: false, warnings: [], encoding: "utf-8", bom: false, suggestedDelimiter: null,
   });
   controller.setPendingFiles(["a.csv"]);
   controller.setPendingColumns(["a.csv"], { columnSchema: "header", sources: ["column 1", "column 2"], csvHeaderWidth: 2, excluded: [[1, "column 2"]] });
@@ -598,6 +598,29 @@ test("an import batch only checks duplicates against tabs that are still open", 
   controller.dispose();
 });
 
+test("create forwards the latest preview token for the reviewed source", async () => {
+  const f = fixture();
+  let token = "preview-v1";
+  f.backend.previewImport = async () => ({
+    columnSchema: "schema", columnSources: ["value"], columns: ["value"], rows: [], warnings: [],
+    encoding: "utf-8", bom: false, previewToken: token, truncated: false, suggestedDelimiter: null,
+  });
+  f.controller.setPendingFiles(["a.csv"]);
+  f.controller.preview.configure({ path: "a.csv" });
+  await turn();
+  await f.controller.createProjects();
+  assert.equal(f.calls[0].previewToken, "preview-v1");
+
+  token = "preview-v2";
+  f.controller.preview.configure(null);
+  f.controller.preview.configure({ path: "a.csv" });
+  await turn();
+  f.controller.setPendingFiles(["a.csv"]);
+  await f.controller.createProjects();
+  assert.equal(f.calls[1].previewToken, "preview-v2");
+  f.controller.dispose();
+});
+
 test("recovery refreshes selected source widths without losing exclusions or overriding a newer choice", async () => {
   const { controller, backend } = fixture();
   const held = deferred<void>();
@@ -607,7 +630,7 @@ test("recovery refreshes selected source widths without losing exclusions or ove
     assert.equal(args.importOptions?.recover, true);
     await held.promise;
     return { columnSchema: "wide", columnSources: ["role", "host", "column 3"], columns: [], rows: [],
-      truncated: false, warnings: [], encoding: "utf-8", bom: false, suggestedDelimiter: null };
+      previewToken: "token", truncated: false, warnings: [], encoding: "utf-8", bom: false, suggestedDelimiter: null };
   };
   controller.setPendingFiles(files);
   controller.setPendingColumns(files, { columnSchema: "pair", sources: ["role", "host"], excluded: [[0, "role"], [1, "host"]] });
@@ -635,7 +658,7 @@ test("batch rechecks share identical schemas, including resized ones, without me
   backend.previewImport = async ({ path }) => ({
     columnSchema: JSON.stringify(schemas[files.indexOf(path)]),
     columnSources: [...schemas[files.indexOf(path)]], columns: [], rows: [],
-    truncated: false, warnings: [], encoding: "utf-8", bom: false, suggestedDelimiter: null,
+    previewToken: "token", truncated: false, warnings: [], encoding: "utf-8", bom: false, suggestedDelimiter: null,
   });
   controller.setPendingFiles(files);
   controller.setPendingColumns(files, { columnSchema: JSON.stringify(sources), sources, excluded: [[0, "/role"]] });

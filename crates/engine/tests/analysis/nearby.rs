@@ -47,6 +47,7 @@ fn nearby_csv_keeps_unnamed_headers_null_fields_and_existing_ioc_bindings() {
                 recover: true,
                 ..Default::default()
             }),
+            preview_token: None,
         },
     )
     .unwrap()
@@ -376,6 +377,7 @@ fn nearby_csv_keeps_exact_time_order_source_values_annotations_and_normal_export
             delimiter: None,
             restore_annotations: Some(true),
             import_options: None,
+            preview_token: None,
         },
     )
     .unwrap();
@@ -522,6 +524,7 @@ fn nearby_preserves_source_columns_at_the_derived_limit_and_exports_reimportable
             delimiter: None,
             restore_annotations: Some(false),
             import_options: None,
+            preview_token: None,
         },
     )
     .unwrap();
@@ -585,6 +588,7 @@ fn nearby_preserves_source_columns_at_the_derived_limit_and_exports_reimportable
                 delimiter: None,
                 restore_annotations: Some(include_annotations),
                 import_options: None,
+                preview_token: None,
             },
         )
         .unwrap();

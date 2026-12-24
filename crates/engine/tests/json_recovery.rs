@@ -54,6 +54,7 @@ fn payload(path: &Path, options: Option<ImportOptions>) -> CreateProjectPayload 
         delimiter: None,
         restore_annotations: None,
         import_options: options,
+        preview_token: None,
     }
 }
 
@@ -156,21 +157,21 @@ fn strict_import_preview_and_recovery_agree_on_jsonl_whitespace() {
     let (summary, frames) = read(&path, RecordFormat::JsonLines);
     assert_eq!(summary.report.skipped_records, 3);
     assert_eq!(ids(&frames, INTERNAL_SOURCE_RECORD), [1, 6]);
-    for recover in [false, true] {
-        let preview = preview_import(PreviewImportPayload {
-            path: path.to_string_lossy().into_owned(),
-            delimiter: None,
-            import_options: Some(ImportOptions {
-                recover,
-                ..Default::default()
-            }),
-            restore_annotations: None,
-        })
-        .unwrap();
-        assert_eq!(preview.rows.len(), if recover { 2 } else { 1 });
-        assert_eq!(preview.warnings.len(), if recover { 3 } else { 1 });
-        assert!(preview.warnings[0].contains("line 3") && preview.warnings[0].contains("column 4"));
-    }
+    let request = |recover| PreviewImportPayload {
+        path: path.to_string_lossy().into_owned(),
+        delimiter: None,
+        import_options: Some(ImportOptions {
+            recover,
+            ..Default::default()
+        }),
+        restore_annotations: None,
+    };
+    let strict = preview_import(request(false)).unwrap_err().to_string();
+    assert_eq!(strict, error);
+    let recovered = preview_import(request(true)).unwrap();
+    assert_eq!(recovered.rows.len(), 2);
+    assert_eq!(recovered.warnings.len(), 3);
+    assert!(recovered.warnings[0].contains("line 3") && recovered.warnings[0].contains("column 4"));
 }
 
 #[test]

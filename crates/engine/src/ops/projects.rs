@@ -71,6 +71,10 @@ pub struct CreateProjectPayload {
     pub restore_annotations: Option<bool>,
     #[serde(default, rename = "importOptions")]
     pub import_options: Option<crate::import::options::ImportOptions>,
+    /// Optional snapshot token from `preview_import`; when supplied, a file
+    /// changed since that preview is rejected before import.
+    #[serde(default, rename = "previewToken")]
+    pub preview_token: Option<String>,
 }
 
 /// Lists saved projects ordered by creation time (newest first).
@@ -181,7 +185,12 @@ fn create_project_impl(
         .context("failed to create import workspace")?;
     let mut staging = StagingDir::create(store.staging_dir(&project_id))?;
     job.report_progress(0, Some(4), Some("Copying source".into()));
-    let copied = source::copy(source, staging.path(), job)?;
+    let copied = source::copy(
+        source,
+        staging.path(),
+        job,
+        payload.preview_token.as_deref(),
+    )?;
     job.check_cancelled()?;
 
     // Parse the copied snapshot, not the source path, so the hash recorded in

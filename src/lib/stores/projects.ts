@@ -470,8 +470,10 @@ export function createProjectController(
         try {
           const csv = isCsvSource(path);
           const columns = current.pendingColumns.get(path);
+          const previewToken = preview.sourceToken(path);
           const summary = await backend.createProject({
             path, requestId, description: current.pendingDescription || null,
+            ...(previewToken ? { previewToken } : {}),
             delimiter: current.pendingDelimiters.get(path) ?? "",
             restoreAnnotations: current.pendingRestoreAnnotations && csv && importOptions.hasHeaders,
             importOptions: {

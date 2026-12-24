@@ -22,6 +22,7 @@ fn payload(path: &Path, options: Option<ImportOptions>) -> CreateProjectPayload 
         delimiter: None,
         restore_annotations: None,
         import_options: options,
+        preview_token: None,
     }
 }
 

@@ -41,6 +41,7 @@ fn input_format_changes_sort_locate_and_filter_without_reusing_old_membership() 
             delimiter: None,
             restore_annotations: None,
             import_options: None,
+            preview_token: None,
         },
     )
     .unwrap()

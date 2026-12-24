@@ -572,6 +572,7 @@ fn export_then_restore_roundtrips_tags_bookmark_and_memo() {
             description: None,
             delimiter: None,
             restore_annotations: Some(true),
+            preview_token: None,
         },
     )
     .expect("reimport failed");

@@ -58,12 +58,12 @@ Put all fields directly in `params`. Spelling and case matter. **Bold** fields a
 | --- | --- | --- |
 | `hello` | None | `protocolVersion`, `engineVersion`, `methods` |
 | `list` | None | Array of cases, newest first |
-| `preview_import` | **`path`**, `delimiter`, `restore_annotations`, `importOptions` | Sample columns and rows, `columnSchema`, `suggestedDelimiter`, `warnings` |
-| `import` | **`path`**, `description`, `delimiter`, `restore_annotations`, `importOptions`, `columnSelection` | `meta.id`, `meta.import_report` |
+| `preview_import` | **`path`**, `delimiter`, `restore_annotations`, `importOptions` | Sample columns and rows, `columnSchema`, `previewToken`, `suggestedDelimiter`, `warnings` |
+| `import` | **`path`**, `description`, `delimiter`, `restore_annotations`, `importOptions`, `columnSelection`, `previewToken` | `meta.id`, `meta.import_report` |
 | `load` | **`projectId`** | Case metadata, `project.meta.columns`, `column_kinds`, saved rules |
 | `export_import_report` | **`projectId`**, **`destination`**, `allowOverwrite` | JSONL report on disk, `issuesWritten`, `complete` |
 
-Use absolute paths. Preview before importing unfamiliar data. Pass the chosen delimiter explicitly to both calls. CSV defaults to a comma.
+Use absolute paths. Preview before importing unfamiliar data. Pass the chosen delimiter explicitly to both calls. CSV defaults to a comma. To reject a file replaced after preview, pass `previewToken` from `preview_import` to `import`; run `preview_import` again to accept the new file. The token is optional when no preview was shown.
 
 ```jsonl
 {"version":1,"id":6,"method":"import","params":{"path":"/data/events.csv","delimiter":",","importOptions":{"encoding":"auto","hasHeaders":true,"recover":false}}}

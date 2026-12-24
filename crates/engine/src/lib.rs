@@ -16,6 +16,7 @@ pub mod ops;
 pub mod project_io;
 pub mod search;
 pub mod source_file;
+mod source_identity;
 pub mod storage;
 pub mod store;
 pub mod value_utils;

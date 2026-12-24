@@ -3,9 +3,20 @@ use encoding_rs::DecoderResult;
 use super::{ImportPreview, MAX_PREVIEW_BYTES};
 use crate::{
     error::AppError,
-    import::{options::TextEncoding, text_encoding::decoder_encoding},
+    import::{
+        options::TextEncoding,
+        text_encoding::{decoder_encoding, label},
+    },
     jobs::JobContext,
 };
+
+fn invalid_encoding(encoding: TextEncoding, offset: u64) -> AppError {
+    AppError::InvalidImportSource(format!(
+        "Invalid {} data near source byte {}. No replacement characters were inserted.",
+        label(encoding),
+        offset,
+    ))
+}
 
 fn append(text: &mut String, decoded: &str, preview: &mut ImportPreview) -> bool {
     let mut end = (MAX_PREVIEW_BYTES - text.len()).min(decoded.len());
@@ -24,24 +35,28 @@ pub(super) fn prefix(
     bytes: &[u8],
     encoding: TextEncoding,
     complete: bool,
+    source_offset: u64,
     preview: &mut ImportPreview,
     job: &JobContext,
 ) -> Result<(String, bool), AppError> {
     if encoding == TextEncoding::Utf8 {
-        return Ok(match std::str::from_utf8(bytes) {
-            Ok(text) => (text.into(), complete),
+        return match std::str::from_utf8(bytes) {
+            Ok(text) => Ok((text.into(), complete)),
             Err(error) => {
+                // An incomplete sequence is only sample truncation when the
+                // preview stopped at the byte budget. At EOF it is invalid
+                // source data, matching import.
                 if error.error_len().is_some() || complete {
-                    preview.warning(format!("Invalid UTF-8 near sample byte {}. Preview stops before invalid characters.", error.valid_up_to()));
+                    return Err(invalid_encoding(
+                        encoding,
+                        source_offset + error.valid_up_to() as u64,
+                    ));
                 }
-                (
-                    std::str::from_utf8(&bytes[..error.valid_up_to()])
-                        .unwrap()
-                        .into(),
-                    false,
-                )
+                let prefix = std::str::from_utf8(&bytes[..error.valid_up_to()])
+                    .expect("valid_up_to marks a valid UTF-8 prefix");
+                Ok((prefix.into(), false))
             }
-        });
+        };
     }
     let mut text = String::new();
     if matches!(encoding, TextEncoding::Utf32Le | TextEncoding::Utf32Be) {
@@ -56,9 +71,10 @@ pub(super) fn prefix(
                 u32::from_le_bytes(unit)
             };
             let Some(ch) = char::from_u32(value) else {
-                preview
-                    .warning("Invalid UTF-32 code point. Preview stops before invalid characters.");
-                return Ok((text, false));
+                return Err(invalid_encoding(
+                    encoding,
+                    source_offset + (index * 4) as u64,
+                ));
             };
             if !append(&mut text, ch.encode_utf8(&mut [0; 4]), preview) {
                 return Ok((text, false));
@@ -66,14 +82,17 @@ pub(super) fn prefix(
         }
         if !remainder.is_empty() {
             if complete {
-                preview.warning("Incomplete UTF-32 code unit in the source sample.");
+                return Err(invalid_encoding(
+                    encoding,
+                    source_offset + (units.len() * 4) as u64,
+                ));
             }
             return Ok((text, false));
         }
         return Ok((text, complete));
     }
     let mut decoder = decoder_encoding(encoding).new_decoder_without_bom_handling();
-    let mut offset = 0;
+    let mut offset = 0usize;
     let mut output = [0u8; 16 * 1024];
     loop {
         job.check_cancelled()?;
@@ -91,8 +110,7 @@ pub(super) fn prefix(
             DecoderResult::InputEmpty => return Ok((text, complete)),
             DecoderResult::OutputFull => {}
             DecoderResult::Malformed(..) => {
-                preview.warning(format!("Invalid {} data in the source sample. Preview stops before invalid characters.", preview.encoding));
-                return Ok((text, false));
+                return Err(invalid_encoding(encoding, source_offset + offset as u64));
             }
         }
     }
