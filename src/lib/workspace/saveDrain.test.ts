@@ -154,6 +154,24 @@ test("expected failures remain tracked without blocking close", async () => {
   await flushAllSaves();
 });
 
+test("direct tracked saves ignore storage rejections but still report write failures", async () => {
+  await assert.rejects(
+    trackAcceptedSave(Promise.reject({ rejection: "Invalid preference." })),
+    (error: unknown) => (error as { rejection?: string }).rejection === "Invalid preference.",
+  );
+  await assert.rejects(
+    trackAcceptedSave(Promise.reject("The storage queue is full. Wait for a save to finish.")),
+    /storage queue is full/,
+  );
+  await flushAllSaves();
+  await assert.rejects(
+    trackAcceptedSave(Promise.reject(new Error("disk full"))),
+    /disk full/,
+  );
+  await assert.rejects(flushAllSaves(), /save or export failed/);
+  await flushAllSaves();
+});
+
 test("an acknowledged annotation failure still rejects export without poisoning a later close", async () => {
   const projectId = "annotation-acked-export";
   await assert.rejects(queueAnnotationWrite(projectId, async () => {

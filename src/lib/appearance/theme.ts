@@ -181,9 +181,9 @@ async function storeUserTheme(
     if (maySelect()) {
       try {
         await writePreference("theme.json", preference);
-      } catch {
+      } catch (error) {
         if (maySelect() && get(theme) === value) applyThemeAttr(value);
-        throw new Error("Theme saved, but its selection preference could not be stored.");
+        throw new Error("Theme saved, but its selection preference could not be stored.", { cause: error });
       }
       selected = maySelect();
     }

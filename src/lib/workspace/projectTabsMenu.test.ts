@@ -28,6 +28,25 @@ assert.deepEqual(emitted,[['select','b']]);
 tabs.$destroy();
 `));
 
+test('tab navigation moves focus only after the selection is accepted', () => runSvelteTest(tabsFixture + String.raw`
+const focused=[];
+document.getElementById=id=>id==='project-tab-b'?{focus(){focused.push('b');}}:null;
+let accepted=false;
+tabs.$on('select',event=>{if(accepted)tabs.$set({selectedProjectId:event.detail});});
+emitted.length=0;
+tabs.$capture_state().navigate(key('ArrowRight'),0);
+await tick();await tick();
+assert.deepEqual(focused,[]);
+assert.equal(tabs.$capture_state().selectedProjectId,'a');
+assert.deepEqual(emitted,[['select','b']]);
+accepted=true;
+tabs.$capture_state().navigate(key('ArrowRight'),0);
+await tick();await tick();
+assert.deepEqual(focused,['b']);
+assert.equal(tabs.$capture_state().selectedProjectId,'b');
+tabs.$destroy();
+`));
+
 test('tab context actions target the clicked inactive tab without selecting it', () => runSvelteTest(tabsFixture + String.raw`
 for(const [action,name,detail] of [['close','keyboardClose','b'],['others','closeOthers','b'],['right','closeRight','b'],['all','closeAll',null]]){
  tabs.$capture_state().openMenu(pointer(),'b');

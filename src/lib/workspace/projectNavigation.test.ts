@@ -398,7 +398,7 @@ await state.handleRefreshRequest();
 assert.deepEqual(state.sessions.get('a'),fallback);
 assert.match(get(state.projectState).detailError,/metadata offline/);
 fail=false;
-await state.handleRefreshRequest();
+await state.handleSelectProject('a');
 assert.equal(get(state.projectState).retrySavedView,true);
 assert.deepEqual(state.sessions.get('a'),fallback,'the cached view remains available until the replacement initializes');
 assert.equal(get(state.projectState).projectDetail.project.meta.id,'a');

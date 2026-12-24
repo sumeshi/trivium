@@ -333,7 +333,7 @@ export function createProjectController(
       claimNavigation();
       return current.projectDetail !== null;
     }
-    return loadProjectDetail(projectId);
+    return loadProjectDetail(projectId, current.selectedProjectId === projectId && current.retrySavedView);
   }
 
   /** Only the first accepted tab needs a detail read. */
