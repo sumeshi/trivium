@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/debian.yml'
+      - '.node-version'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'LICENSE'

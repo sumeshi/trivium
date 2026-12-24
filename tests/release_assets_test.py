@@ -34,7 +34,18 @@ def write_zip_entry(archive, name, content, mode=0o100644):
     archive.writestr(info, content)
 
 
-def write_deb(path, entries=None):
+def write_ar(path, members, *, pad_last=True):
+    package = bytearray(b'!<arch>\n')
+    for index, (name, payload) in enumerate(members):
+        header = f'{name:<16}{0:<12}{0:<6}{0:<6}{"100644":<8}{len(payload):<10}`\n'.encode('ascii')
+        package.extend(header)
+        package.extend(payload)
+        if len(payload) % 2 and (index < len(members) - 1 or pad_last):
+            package.extend(b'\n')
+    path.write_bytes(bytes(package))
+
+
+def write_deb(path, entries=None, *, debian_binary=b'2.0\n', control=True, trailing=None, pad_last=True):
     entries = DEB_NOTICES if entries is None else entries
     data_buffer = io.BytesIO()
     with tarfile.open(fileobj=data_buffer, mode='w:gz') as archive:
@@ -44,15 +55,22 @@ def write_deb(path, entries=None):
             info.size = len(payload)
             info.mode = 0o644
             archive.addfile(info, io.BytesIO(payload))
-    members = [('debian-binary', b'2.0\n'), ('data.tar.gz', data_buffer.getvalue())]
-    package = bytearray(b'!<arch>\n')
-    for name, payload in members:
-        header = f'{name:<16}{0:<12}{0:<6}{0:<6}{"100644":<8}{len(payload):<10}`\n'.encode('ascii')
-        package.extend(header)
-        package.extend(payload)
-        if len(payload) % 2:
-            package.extend(b'\n')
-    path.write_bytes(bytes(package))
+    members = []
+    if debian_binary is not None:
+        members.append(('debian-binary', debian_binary))
+    if control:
+        control_buffer = io.BytesIO()
+        with tarfile.open(fileobj=control_buffer, mode='w:gz') as archive:
+            payload = b'Package: trivium\nVersion: 1.2.3\n'
+            info = tarfile.TarInfo('./control')
+            info.size = len(payload)
+            info.mode = 0o644
+            archive.addfile(info, io.BytesIO(payload))
+        members.append(('control.tar.gz', control_buffer.getvalue()))
+    members.append(('data.tar.gz', data_buffer.getvalue()))
+    if trailing is not None:
+        members.append(('_trailing', trailing))
+    write_ar(path, members, pad_last=pad_last)
 
 
 class ReleaseAssets(unittest.TestCase):
@@ -181,6 +199,27 @@ class ReleaseAssets(unittest.TestCase):
         result = self.prepare()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('usr/lib/Trivium/THIRD_PARTY_LICENSES.txt', result.stderr)
+
+    def test_rejects_deb_missing_or_invalid_control_structure(self):
+        deb = self.artifacts / 'trivium-deb' / 'Trivium_1.2.3_amd64.deb'
+        write_deb(deb, control=False)
+        result = self.prepare()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Expected one control archive', result.stderr)
+        for binary in (None, b'1.0\n'):
+            with self.subTest(binary=binary):
+                shutil.rmtree(self.root / 'release-assets', ignore_errors=True)
+                write_deb(deb, debian_binary=binary)
+                result = self.prepare()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Invalid Debian binary marker', result.stderr)
+
+    def test_rejects_deb_odd_final_member_without_padding(self):
+        write_deb(self.artifacts / 'trivium-deb' / 'Trivium_1.2.3_amd64.deb',
+                  trailing=b'x', pad_last=False)
+        result = self.prepare()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Invalid Debian archive member padding', result.stderr)
 
 
 if __name__ == '__main__':
