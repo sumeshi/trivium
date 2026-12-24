@@ -5,7 +5,7 @@ use super::AGGREGATION_LIMITS;
 use crate::{error::AppError, jobs::JobContext, value_utils::CellColumns};
 
 fn limit_error() -> AppError {
-    AppError::Message(format!("Exact duplicate index exceeds {} MiB. Choose fewer or shorter key columns or use a smaller source.", AGGREGATION_LIMITS.bytes >> 20))
+    AppError::InvalidInput(format!("Exact duplicate index exceeds {} MiB. Choose fewer or shorter key columns or use a smaller source.", AGGREGATION_LIMITS.bytes >> 20))
 }
 
 /// Keep one source ID per distinct key. The bitmap marks every occurrence, including the first.

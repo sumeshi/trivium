@@ -310,7 +310,7 @@ pub(super) fn resolve_ordered(
             .map_err(AppError::from)?
             .is_none()
         {
-            return Err(AppError::Message("Project not found.".into()));
+            return Err(AppError::NotFound("Project not found.".into()));
         }
         let mut result = CachedResult::new(filtered, annotated_filtered, version);
         result.membership = membership;

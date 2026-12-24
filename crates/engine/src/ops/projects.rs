@@ -338,7 +338,7 @@ fn create_project_impl(
     store.checked_projects_root()?;
     let project_dir = store.project_dir(&project_id);
     if project_dir.exists() {
-        return Err(AppError::Message(format!(
+        return Err(AppError::Conflict(format!(
             "Project directory already exists: {:?}",
             project_dir
         )));
@@ -369,7 +369,7 @@ pub fn save_project_description(
     description: Option<&str>,
 ) -> Result<(), AppError> {
     if is_temporary_project(store, &project_id) {
-        return Err(AppError::Message(
+        return Err(AppError::InvalidInput(
             "Temporary descriptions are read-only.".into(),
         ));
     }

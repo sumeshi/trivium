@@ -274,7 +274,7 @@ impl StatsAccumulator {
         } else {
             format!("{} bytes", self.limits.bytes)
         };
-        AppError::Message(format!("Exact column statistics exceed the limit ({} distinct values / {} aggregation memory). Narrow the current filters and try again.", self.limits.distinct, bytes))
+        AppError::InvalidInput(format!("Exact column statistics exceed the limit ({} distinct values / {} aggregation memory). Narrow the current filters and try again.", self.limits.distinct, bytes))
     }
 }
 

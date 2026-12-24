@@ -106,7 +106,11 @@ pub fn export_project_with_job(
             }
             source
         }
-        other => return Err(AppError::Message(format!("Unknown export scope: {other}."))),
+        other => {
+            return Err(AppError::InvalidInput(format!(
+                "Unknown export scope: {other}."
+            )))
+        }
     };
     let destination = PathBuf::from(&payload.destination);
     let validate = || validate_destination(&destination, store, payload.allow_overwrite);
@@ -117,7 +121,7 @@ pub fn export_project_with_job(
             .unzip();
     let include_annotations = payload.include_annotations.unwrap_or(true);
     if columns.is_empty() && !include_annotations {
-        return Err(AppError::Message(
+        return Err(AppError::InvalidInput(
             "Select at least one output column.".into(),
         ));
     }
@@ -157,7 +161,7 @@ pub fn export_project_with_job(
         format_args!("Exported CSV header"),
     )
     .map_err(|error| {
-        AppError::Message(format!(
+        AppError::InvalidInput(format!(
             "{error} Select fewer columns or keep existing leading Trivium annotation blocks intact."
         ))
     })?;
@@ -280,7 +284,7 @@ pub fn export_project_with_job(
             job.check_cancelled()?;
         }
         if written != source.ids.len() {
-            return Err(AppError::Message(
+            return Err(AppError::Conflict(
                 "Export rows changed while reading source data.".into(),
             ));
         }

@@ -48,7 +48,7 @@ impl CsvRecords {
 
     pub(super) fn check_limit(&self) -> Result<(), AppError> {
         if self.exceeded {
-            return Err(AppError::Message(format!(
+            return Err(AppError::InvalidInput(format!(
                 "A CSV record exceeds the {}-byte import limit. No output was published.",
                 self.limit
             )));

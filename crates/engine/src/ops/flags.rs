@@ -87,7 +87,7 @@ pub fn update_annotation_checked(
         .transpose()?;
     let (meta, _) = store.project_data(&payload.project_id)?;
     if payload.row_index >= meta.total_records {
-        return Err(AppError::Message("Row index out of range.".into()));
+        return Err(AppError::NotFound("Row index out of range.".into()));
     }
 
     let mut saved = patch_flag_if_current(

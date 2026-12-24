@@ -150,8 +150,17 @@ pub fn preview_import_from_path_with_job(
     job.check_cancelled()?;
     let options = payload.import_options.clone().unwrap_or_default();
     let path = Path::new(&payload.path);
-    let mut input = crate::source_file::open_regular(source)
-        .map_err(|error| AppError::Message(format!("Failed to open preview source: {error}")))?;
+    let mut input = crate::source_file::open_regular(source).map_err(|error| {
+        let message = format!("Failed to open preview source: {error}");
+        if matches!(
+            error.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidInput
+        ) {
+            AppError::InvalidInput(message)
+        } else {
+            AppError::Message(message)
+        }
+    })?;
     let (encoding, skip, bom) =
         crate::import::text_encoding::resolve_encoding(&mut input, options.encoding)?;
     input

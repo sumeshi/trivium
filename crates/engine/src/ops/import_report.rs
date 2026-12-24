@@ -77,10 +77,10 @@ pub fn preview_skipped_records(
     job.check_cancelled()?;
     let meta = store
         .try_find(&payload.project_id)?
-        .ok_or_else(|| AppError::Message("Project not found.".into()))?;
+        .ok_or_else(|| AppError::NotFound("Project not found.".into()))?;
     let report = meta
         .import_report
-        .ok_or_else(|| AppError::Message("This case has no saved import report.".into()))?;
+        .ok_or_else(|| AppError::NotFound("This case has no saved import report.".into()))?;
     let offset = payload.cursor.unwrap_or_default();
     let mut records = Vec::new();
     let mut next_cursor = None;
@@ -103,7 +103,7 @@ pub fn preview_skipped_records(
                 .context("failed to seek within saved import diagnostics")?;
             let mut boundary = [0];
             if reader.read_exact(&mut boundary).is_err() || boundary[0] != b'\n' {
-                return Err(AppError::Message(
+                return Err(AppError::InvalidInput(
                     "Invalid skipped record preview cursor.".into(),
                 ));
             }
@@ -156,11 +156,11 @@ pub fn export_import_report_with_job(
     let meta = store
         .try_find(&payload.project_id)
         .map_err(AppError::from)?
-        .ok_or_else(|| AppError::Message("Project not found.".into()))?;
+        .ok_or_else(|| AppError::NotFound("Project not found.".into()))?;
     let report = meta
         .import_report
         .as_ref()
-        .ok_or_else(|| AppError::Message("This case has no saved import report.".into()))?;
+        .ok_or_else(|| AppError::NotFound("This case has no saved import report.".into()))?;
     if report.full_diagnostics != Some(true) || report.issues.len() > report.issue_count {
         return Err(invalid_journal());
     }

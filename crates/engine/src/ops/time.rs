@@ -87,5 +87,11 @@ pub fn time_analysis_with_job(
         column.datetime_format.as_ref(),
         job,
     )
-    .map_err(AppError::Message)
+    .map_err(|message| {
+        if job.is_cancelled() {
+            AppError::Cancelled
+        } else {
+            AppError::InvalidInput(message)
+        }
+    })
 }

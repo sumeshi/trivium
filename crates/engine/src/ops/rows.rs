@@ -130,7 +130,7 @@ impl PageMode {
         let default = super::util::DEFAULT_PAGE_SIZE.min(max_rows);
         let count = limit.unwrap_or(default).max(1).min(available);
         if count > max_rows {
-            return Err(AppError::Message(PAGE_TOO_LARGE.into()));
+            return Err(AppError::InvalidInput(PAGE_TOO_LARGE.into()));
         }
         Ok(count)
     }
@@ -303,7 +303,11 @@ impl PageRows {
             return Ok(true);
         }
         while self.bytes > self.max_bytes {
-            anyhow::ensure!(self.automatic && self.rows.len() > 1, PAGE_TOO_LARGE);
+            if !self.automatic || self.rows.len() <= 1 {
+                return Err(anyhow::Error::new(AppError::InvalidInput(
+                    PAGE_TOO_LARGE.into(),
+                )));
+            }
             self.bytes -= text_bytes(&self.rows.pop().unwrap());
         }
         Ok(false)

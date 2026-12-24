@@ -79,7 +79,7 @@ fn serve(store: &ProjectsStore, mut input: impl BufRead, mut output: impl Write)
         let response = if oversized {
             protocol::error(
                 None,
-                "request_too_large",
+                protocol::codes::REQUEST_TOO_LARGE,
                 "Request exceeds the 8 MiB limit.",
             )
         } else {

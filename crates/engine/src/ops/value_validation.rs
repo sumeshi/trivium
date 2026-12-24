@@ -46,7 +46,9 @@ pub fn validate_condition_values(
         payload.kind.as_str(),
         "null" | "int" | "float" | "datetime" | "string"
     ) {
-        return Err(AppError::Message("Unknown condition column kind.".into()));
+        return Err(AppError::InvalidInput(
+            "Unknown condition column kind.".into(),
+        ));
     }
     let ordered = matches!(payload.op, Op::Gt | Op::Ge | Op::Lt | Op::Le);
     let hint = match (payload.op, payload.kind.as_str()) {

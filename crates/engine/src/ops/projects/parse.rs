@@ -98,7 +98,7 @@ fn import_csv(
             json_types,
         }) => (options, json_types),
         Some(GeneratedColumns::Json(_)) => {
-            return Err(AppError::Message(
+            return Err(AppError::InvalidInput(
                 "An explicit JSON schema requires JSON input.".into(),
             ))
         }

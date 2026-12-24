@@ -68,7 +68,7 @@ pub(super) fn preview(
 ) -> Result<(), AppError> {
     let has_headers = options.has_headers;
     if restore_annotations && !has_headers {
-        return Err(AppError::Message(
+        return Err(AppError::InvalidInput(
             "Restoring Trivium annotations requires a header row.".into(),
         ));
     }
@@ -101,10 +101,9 @@ pub(super) fn preview(
     result.csv_header_width = Some(0);
     if has_headers {
         let mut record = csv::StringRecord::new();
-        if reader
-            .read_record(&mut record)
-            .map_err(|error| AppError::Message(format!("Failed to preview CSV header: {error}")))?
-        {
+        if reader.read_record(&mut record).map_err(|error| {
+            AppError::InvalidInput(format!("Failed to preview CSV header: {error}"))
+        })? {
             let start = positions.record(record.position())?;
             if let Some(error) = start.quote_error() {
                 return Err(error);

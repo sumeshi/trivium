@@ -232,7 +232,7 @@ fn query_rows(
             .try_exists()
             .map_err(anyhow::Error::from)?
         {
-            return Err(AppError::Message("Project not found.".into()));
+            return Err(AppError::NotFound("Project not found.".into()));
         }
         job.report_progress(3, Some(3), Some("Rows ready".into()));
         Ok(rows)
@@ -393,12 +393,12 @@ pub(crate) fn scope_rows(
     expected: Option<&str>,
 ) -> Result<Vec<usize>, AppError> {
     if scope == "all" && expected.is_some() {
-        return Err(AppError::Message(
+        return Err(AppError::InvalidInput(
             "expectedResultToken requires a result-based scope.".into(),
         ));
     }
     if rows.is_some() && matches!(scope, "filtered" | "all") {
-        return Err(AppError::Message(
+        return Err(AppError::InvalidInput(
             "rowIndices requires export scope 'selected', bulk target 'selection', or 'filteredExcept' for exclusions.".into(),
         ));
     }
@@ -406,10 +406,12 @@ pub(crate) fn scope_rows(
     if rows.is_empty() {
         match scope {
             "selected" | "selection" => {
-                return Err(AppError::Message("Select at least one row.".into()))
+                return Err(AppError::InvalidInput("Select at least one row.".into()))
             }
             "filteredExcept" => {
-                return Err(AppError::Message("Missing excluded row indices.".into()))
+                return Err(AppError::InvalidInput(
+                    "Missing excluded row indices.".into(),
+                ))
             }
             _ => {}
         }
@@ -449,8 +451,8 @@ pub(crate) fn select_result_rows(
         }
     }
     if !unchecked.is_empty() && !matches!(mode, SelectionMode::Reconcile) {
-        return Err(AppError::Message(
-            crate::error::messages::SELECTION_CHANGED.into(),
+        return Err(AppError::StaleResult(
+            crate::error::messages::SELECTION_CHANGED,
         ));
     }
     Ok(rows)
@@ -460,7 +462,7 @@ pub(super) fn source_rows(mut rows: Vec<usize>, total: usize) -> Result<Vec<usiz
     rows.sort_unstable();
     rows.dedup();
     if let Some(index) = rows.last().filter(|&&index| index >= total) {
-        return Err(AppError::Message(format!(
+        return Err(AppError::NotFound(format!(
             "Row index out of range: {index}."
         )));
     }

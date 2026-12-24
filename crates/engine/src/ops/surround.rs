@@ -116,10 +116,10 @@ pub(super) fn surrounding_indices(
     job: &JobContext,
 ) -> Result<Vec<usize>, AppError> {
     if row_index >= meta.total_records {
-        return Err(AppError::Message("Row not found.".into()));
+        return Err(AppError::NotFound("Row not found.".into()));
     }
     let invalid_anchor =
-        || AppError::Message("This row has no valid datetime in the chosen column.".into());
+        || AppError::InvalidInput("This row has no valid datetime in the chosen column.".into());
     let format = meta.datetime_format(&field.id)?;
     let window = match mode {
         SurroundMode::Neighbors => None,

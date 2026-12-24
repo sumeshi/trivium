@@ -6,7 +6,7 @@ use serde_json::{
 };
 use trivium_engine::{error::AppError, jobs::JobContext, ops, store::ProjectsStore};
 
-use super::protocol::Failure;
+use super::protocol::{codes as protocol_codes, Failure};
 
 mod imports;
 
@@ -290,14 +290,14 @@ fn save_view(
 ) -> Result<Option<String>, AppError> {
     let checked = payload.expected_revision.is_some();
     let revision = ops::view::save_view_state(store, payload)?.ok_or_else(|| {
-        AppError::Message("The saved view changed. Reload before saving again.".into())
+        AppError::Conflict("The saved view changed. Reload before saving again.".into())
     })?;
     Ok(checked.then_some(revision))
 }
 
 fn encode(result: impl Serialize) -> Result<Output, Failure> {
     let result = to_raw_value(&result)
-        .map_err(|error| Failure::new("encoding_failed", error.to_string()))?;
+        .map_err(|error| Failure::new(protocol_codes::ENCODING_FAILED, error.to_string()))?;
     Ok(Output {
         result,
         warnings: Vec::new(),
@@ -305,7 +305,12 @@ fn encode(result: impl Serialize) -> Result<Output, Failure> {
 }
 
 fn operation_error(error: AppError) -> Failure {
-    Failure::new("operation_failed", error.to_string())
+    Failure::new(error.code().as_str(), error.to_string())
+}
+
+fn parse_params<P: DeserializeOwned>(params: Value) -> Result<P, Failure> {
+    serde_json::from_value(params)
+        .map_err(|error| Failure::new(protocol_codes::INVALID_PARAMS, error.to_string()))
 }
 
 fn operation<P: DeserializeOwned, R: Serialize>(
@@ -313,8 +318,7 @@ fn operation<P: DeserializeOwned, R: Serialize>(
     params: Value,
     call: impl FnOnce(&ProjectsStore, P) -> Result<R, AppError>,
 ) -> Result<Output, Failure> {
-    let payload = serde_json::from_value(params)
-        .map_err(|error| Failure::new("invalid_params", error.to_string()))?;
+    let payload = parse_params(params)?;
     encode(call(store, payload).map_err(operation_error)?)
 }
 
@@ -326,16 +330,24 @@ pub(super) fn dispatch(
     let (_, fields, call) = METHODS
         .iter()
         .find(|entry| entry.0 == method)
-        .ok_or_else(|| Failure::new("unknown_method", format!("Unknown method: {method}")))?;
-    let keys = params
-        .as_object()
-        .ok_or_else(|| Failure::new("invalid_params", "params must be a JSON object."))?;
+        .ok_or_else(|| {
+            Failure::new(
+                protocol_codes::UNKNOWN_METHOD,
+                format!("Unknown method: {method}"),
+            )
+        })?;
+    let keys = params.as_object().ok_or_else(|| {
+        Failure::new(
+            protocol_codes::INVALID_PARAMS,
+            "params must be a JSON object.",
+        )
+    })?;
     if let Some(key) = keys
         .keys()
         .find(|key| fields.iter().all(|group| !group.contains(&key.as_str())))
     {
         return Err(Failure::new(
-            "invalid_params",
+            protocol_codes::INVALID_PARAMS,
             format!("Unknown parameter for {method}: {key:?}."),
         ));
     }
@@ -345,9 +357,12 @@ pub(super) fn dispatch(
 
 // Serde also accepts structs as positional arrays, even inside an untagged condition.
 fn check_objects(name: &str, value: &Value) -> Result<(), Failure> {
-    let fields = value
-        .as_object()
-        .ok_or_else(|| Failure::new("invalid_params", format!("{name} must be a JSON object.")))?;
+    let fields = value.as_object().ok_or_else(|| {
+        Failure::new(
+            protocol_codes::INVALID_PARAMS,
+            format!("{name} must be a JSON object."),
+        )
+    })?;
     for (key, field) in fields {
         match key.as_str() {
             "importOptions" | "columnSelection" | "state" | "condition" | "groupPanel"

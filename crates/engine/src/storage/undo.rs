@@ -1,11 +1,11 @@
 use std::path::Path;
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 use rusqlite::{params, OptionalExtension};
 
 use crate::{
     annotation::{apply_annotation_patch, AnnotationPatch},
-    error::BulkUndoRejection,
+    error::{messages, AppError, BulkUndoRejection},
     jobs::JobContext,
     models::{BulkApplied, FlagEntry},
 };
@@ -71,7 +71,7 @@ pub(super) fn apply_bulk_patch_with_limit(
     let mut db = connection(path)?;
     let (tx, state) = annotation_write(&mut db)?;
     if state.version != expected_version {
-        bail!(crate::error::messages::PREVIEW_ANNOTATIONS_CHANGED);
+        return Err(AppError::StalePreview(messages::PREVIEW_ANNOTATIONS_CHANGED).into());
     }
     let mut changed = 0usize;
     let mut undo_bytes = 0usize;
@@ -103,7 +103,9 @@ pub(super) fn apply_bulk_patch_with_limit(
             .saturating_add(previous_json.as_ref().map_or(0, String::len))
             .saturating_add(applied_json.as_ref().map_or(0, String::len));
         if undo_bytes > max_bytes {
-            bail!("Bulk annotation exceeds the configured undo budget ({max_bytes} bytes); select fewer rows or increase bulk_undo_limit_bytes.");
+            return Err(AppError::InvalidInput(format!(
+                "Bulk annotation exceeds the configured undo budget ({max_bytes} bytes); select fewer rows or increase bulk_undo_limit_bytes."
+            )).into());
         }
         tx.execute(
             "INSERT INTO bulk_undo(row_id,previous_entry,applied_entry) VALUES(?1,?2,?3)",

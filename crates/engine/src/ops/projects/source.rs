@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use crate::{error::AppError, jobs::JobContext, source_file::open_regular};
 
 fn source_changed() -> AppError {
-    AppError::Message("Source file changed during import. Try again.".into())
+    AppError::Conflict("Source file changed during import. Try again.".into())
 }
 
 pub(super) struct SourceSnapshot {
@@ -25,7 +25,16 @@ fn open_source(path: &Path) -> std::io::Result<Handle> {
 
 impl SourceSnapshot {
     fn capture(path: &Path) -> Result<Self, AppError> {
-        let open_error = |e| AppError::Message(format!("Failed to open file: {e}"));
+        let open_error = |e: std::io::Error| {
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidInput
+            ) {
+                AppError::InvalidInput(format!("Failed to open file: {e}"))
+            } else {
+                AppError::Message(format!("Failed to open file: {e}"))
+            }
+        };
         let canonical_path = fs::canonicalize(path).map_err(open_error)?;
         let identity = open_source(&canonical_path).map_err(open_error)?;
         let metadata = identity

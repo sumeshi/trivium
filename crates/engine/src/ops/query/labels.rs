@@ -46,7 +46,7 @@ impl QuerySpec {
 }
 
 pub(super) fn unknown_sort_column(key: &str) -> AppError {
-    AppError::Message(format!("Unknown sort column: {key:?}."))
+    AppError::NotFound(format!("Unknown sort column: {key:?}."))
 }
 
 /// Shared for a complete query or rule set. Source names for cell rules
@@ -109,7 +109,7 @@ impl<'a> ColumnIndex<'a> {
             return Ok(Some(c));
         }
         match self.names.get(&fold_case(name)) {
-            Some((first, Some(other))) => Err(AppError::Message(format!(
+            Some((first, Some(other))) => Err(AppError::InvalidInput(format!(
                 "Ambiguous search column: {name}. Use an internal ID such as {} or {}.",
                 first.id, other.id
             ))),

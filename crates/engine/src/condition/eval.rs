@@ -356,7 +356,7 @@ impl std::error::Error for EvalError {}
 
 impl From<EvalError> for AppError {
     fn from(error: EvalError) -> Self {
-        AppError::Message(error.to_string())
+        AppError::InvalidInput(error.to_string())
     }
 }
 

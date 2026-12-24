@@ -34,7 +34,8 @@ pub struct BulkAnnotatePayload {
     pub spec: QuerySpec,
     #[serde(flatten)]
     pub patch: AnnotationPatch,
-    /// Required by bulk_update.
+    /// Required by bulk_update. The CLI rejects a missing or empty value as
+    /// invalid_params before calling the engine.
     #[serde(default, rename = "previewToken")]
     pub preview_token: Option<String>,
 }
@@ -55,8 +56,15 @@ pub struct BulkApplyPayload {
     pub spec: QuerySpec,
     #[serde(flatten)]
     pub patch: AnnotationPatch,
-    #[serde(rename = "previewToken")]
+    #[serde(rename = "previewToken", deserialize_with = "read_preview_token")]
     pub preview_token: String,
+}
+
+fn read_preview_token<'de, D: serde::Deserializer<'de>>(input: D) -> Result<String, D::Error> {
+    String::deserialize(input)
+        .ok()
+        .filter(|token| !token.trim().is_empty())
+        .ok_or_else(|| serde::de::Error::custom("previewToken must be a nonempty string"))
 }
 
 impl From<BulkApplyPayload> for BulkAnnotatePayload {
@@ -219,7 +227,7 @@ fn resolve_bulk_target(
             }
             (BulkRows::Ids(resolved.ids), resolved.annotation_version)
         }
-        _ => return Err(AppError::Message("Unknown bulk target.".into())),
+        _ => return Err(AppError::InvalidInput("Unknown bulk target.".into())),
     };
     hash.update(version.to_bytes());
     let token = match &rows {
@@ -273,8 +281,8 @@ pub fn bulk_update_with_job(
     let target = resolve_bulk_target(store, &mut request, job)?;
     let payload = request.action;
     if payload.preview_token.as_deref() != Some(target.token.as_str()) {
-        return Err(AppError::Message(
-            crate::error::messages::PREVIEW_TARGET_CHANGED.into(),
+        return Err(AppError::StalePreview(
+            crate::error::messages::PREVIEW_TARGET_CHANGED,
         ));
     }
     job.check_cancelled()?;
