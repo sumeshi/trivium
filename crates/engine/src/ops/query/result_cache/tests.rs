@@ -8,8 +8,7 @@ fn key(project_id: Uuid, spec: &str) -> QueryCacheKey {
         within: None,
         data_revision: DataRevision {
             path: Path::new("data.parquet").into(),
-            len: 10,
-            modified_nanos: 20,
+            identity: [0; 32],
         },
         datetime_formats: None,
         annotation_token: None,
@@ -188,10 +187,10 @@ fn retained_history_cannot_cross_data_or_annotation_revisions() {
     );
     assert_eq!(cache.get(&first).unwrap().ids.as_slice(), &[3]);
     assert_eq!(cache.get(&next).unwrap().ids.as_slice(), &[9]);
-    next.data_revision.modified_nanos += 1;
+    next.data_revision.identity[0] += 1;
     assert!(cache.get(&next).is_none());
     next.data_revision = first.data_revision.clone();
-    next.data_revision.len += 1;
+    next.data_revision.path = Path::new("copy.parquet").into();
     assert!(cache.get(&next).is_none());
 }
 

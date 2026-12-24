@@ -1,4 +1,4 @@
-use std::{collections::HashMap, fs, path::Path, time::UNIX_EPOCH};
+use std::{collections::HashMap, path::Path};
 
 use polars::prelude::DataFrame;
 use serde::{Deserialize, Serialize};
@@ -21,91 +21,17 @@ const PROFILE_KEY: &str = "column_profile";
 // Increment when a parser change can alter column classification.
 const INFERENCE_VERSION: u32 = 5;
 
-// Platform identity and change time distinguish a replacement that keeps the
-// old size and modification time.
-#[cfg(unix)]
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct FileIdentity {
-    device: u64,
-    inode: u64,
-    changed_seconds: i64,
-    changed_nanos: i64,
-}
-
-#[cfg(unix)]
-impl FileIdentity {
-    fn read(metadata: &fs::Metadata) -> Self {
-        use std::os::unix::fs::MetadataExt;
-        Self {
-            device: metadata.dev(),
-            inode: metadata.ino(),
-            changed_seconds: metadata.ctime(),
-            changed_nanos: metadata.ctime_nsec(),
-        }
-    }
-}
-
-#[cfg(windows)]
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct FileIdentity {
-    volume: Option<u32>,
-    index: Option<u64>,
-    changed: Option<u64>,
-}
-
-#[cfg(windows)]
-impl FileIdentity {
-    fn read(metadata: &fs::Metadata) -> Self {
-        use std::os::windows::fs::MetadataExt;
-        Self {
-            volume: metadata.volume_serial_number(),
-            index: metadata.file_index(),
-            changed: metadata.change_time(),
-        }
-    }
-}
-
-#[cfg(not(any(unix, windows)))]
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct FileIdentity {}
-
-#[cfg(not(any(unix, windows)))]
-impl FileIdentity {
-    fn read(_metadata: &fs::Metadata) -> Self {
-        Self {}
-    }
-}
-
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Signature {
-    bytes: u64,
-    modified_nanos: String,
-    created_nanos: Option<String>,
-    identity: FileIdentity,
+    revision: [u8; 32],
     rows: usize,
     schema: Vec<String>,
 }
 
-fn epoch_nanos(time: std::time::SystemTime, label: &str) -> Result<String, AppError> {
-    time.duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos().to_string())
-        .map_err(|error| AppError::Message(format!("Invalid data {label} time: {error}")))
-}
-
 impl Signature {
     fn read(path: &Path, rows: usize, schema: &[String]) -> Result<Self, AppError> {
-        let metadata = fs::metadata(path).map_err(anyhow::Error::from)?;
-        let modified = metadata.modified().map_err(anyhow::Error::from)?;
-        let created_nanos = metadata
-            .created()
-            .ok()
-            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-            .map(|duration| duration.as_nanos().to_string());
         Ok(Self {
-            bytes: metadata.len(),
-            modified_nanos: epoch_nanos(modified, "modification")?,
-            created_nanos,
-            identity: FileIdentity::read(&metadata),
+            revision: crate::source_identity::revision(path).map_err(anyhow::Error::from)?,
             rows,
             schema: schema.to_vec(),
         })

@@ -12,8 +12,7 @@ fn key(spec: &QuerySpec) -> QueryCacheKey {
         within: None,
         data_revision: DataRevision {
             path: std::path::Path::new("data.parquet").into(),
-            len: 100,
-            modified_nanos: 200,
+            identity: [0; 32],
         },
         datetime_formats: None,
         annotation_token: None,
@@ -249,8 +248,8 @@ fn project_data_and_annotation_revisions_must_be_compatible() {
         let mut new = key(&search("alpha beta"));
         match change {
             0 => new.project_id = Uuid::from_u128(99),
-            1 => new.data_revision.len += 1,
-            2 => new.data_revision.modified_nanos += 1,
+            1 => new.data_revision.path = std::path::Path::new("copy.parquet").into(),
+            2 => new.data_revision.identity[0] += 1,
             3 => {
                 cache.entries[0].0.annotation_token = Some(version(7));
                 new.annotation_token = Some(version(8));

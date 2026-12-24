@@ -383,7 +383,10 @@ fn saving_datetime_format_never_rebuilds_the_profile() {
 }
 
 #[test]
-fn same_size_same_mtime_replacement_invalidates_cached_profile() {
+fn same_size_same_mtime_replacement_invalidates_profile_and_query() {
+    use trivium_engine::ops::rows::{
+        query_project_rows, QueryFilters, QueryRowsPayload, QuerySpec,
+    };
     let _guard = guard();
     let (fixture, store) = common::workspace();
     let path = fixture.path().join("replace.csv");
@@ -398,6 +401,26 @@ fn same_size_same_mtime_replacement_invalidates_cached_profile() {
 
     let data_path = dir.join("data.parquet");
     let before = fs::metadata(&data_path).unwrap();
+    let search = || {
+        query_project_rows(
+            &store,
+            QueryRowsPayload {
+                project_id: meta.id,
+                spec: QuerySpec {
+                    filters: QueryFilters {
+                        search: Some("1".into()),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                offset: None,
+                limit: None,
+            },
+        )
+        .unwrap()
+        .total_filtered_rows
+    };
+    assert_eq!(search(), 1);
     let replacement_path = dir.join("replacement.parquet");
     let values = ["a", "b", "c"];
     let originals: Vec<String> = values
@@ -431,6 +454,7 @@ fn same_size_same_mtime_replacement_invalidates_cached_profile() {
     let after = fs::metadata(&data_path).unwrap();
     assert_eq!(after.len(), before.len());
     assert_eq!(after.modified().unwrap(), before.modified().unwrap());
+    assert_eq!(search(), 0);
 
     reset_project_read_counters();
     let refreshed = load_project_with_job(

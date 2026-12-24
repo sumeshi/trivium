@@ -184,56 +184,11 @@ fn regular_file_identity(path: &Path) -> io::Result<same_file::Handle> {
     }
 }
 
-// Snapshot identity metadata instead of retaining open handles in parked
-// approvals. Unix revalidates by opening the path again and comparing dev/ino.
-#[cfg(unix)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct SelectionIdentity {
-    device: u64,
-    inode: u64,
-}
-
-#[cfg(unix)]
-impl SelectionIdentity {
-    fn from_metadata(metadata: &fs::Metadata) -> Self {
-        use std::os::unix::fs::MetadataExt;
-        Self {
-            device: metadata.dev(),
-            inode: metadata.ino(),
-        }
-    }
-}
-
-// MoveFileExW can refuse to replace a destination held open even with
-// FILE_SHARE_DELETE. Snapshot the same volume/file ID used by same-file,
-// plus the creation FILETIME to distinguish a reused ID on the same volume.
-#[cfg(windows)]
-#[derive(Debug, PartialEq, Eq)]
-struct SelectionIdentity {
-    volume: u64,
-    file_index: u64,
-    created: Option<u64>,
-}
+#[cfg(any(unix, windows))]
+use crate::source_identity::FileIdentity as SelectionIdentity;
 
 #[cfg(not(any(unix, windows)))]
 type SelectionIdentity = same_file::Handle;
-
-#[cfg(windows)]
-impl SelectionIdentity {
-    fn from_handle(handle: same_file::Handle) -> io::Result<Self> {
-        let info = winapi_util::file::information(handle.as_file())?;
-        if info.file_index() == 0 {
-            return Err(io::Error::other(
-                "Cannot verify the identity of the selected output.",
-            ));
-        }
-        Ok(Self {
-            volume: info.volume_serial_number(),
-            file_index: info.file_index(),
-            created: info.creation_time(),
-        })
-    }
-}
 
 /// The directory and file approved by the native Save dialog.
 #[derive(Debug)]

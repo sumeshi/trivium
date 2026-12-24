@@ -4,7 +4,7 @@
 //! output columns, and cell values never enter this cache. The key omits
 //! offset/limit so moving between pages of the same result is a hit.
 
-use std::{collections::BTreeMap, fs, mem::size_of, path::Path, sync::OnceLock, time::UNIX_EPOCH};
+use std::{collections::BTreeMap, mem::size_of, path::Path, sync::OnceLock};
 
 use crate::{
     condition::eval::TagPredicate,
@@ -170,8 +170,7 @@ pub struct ResultCacheStats {
 struct DataRevision {
     // Portable copies can share a case UUID and revisions in different workspaces.
     path: Box<Path>,
-    len: u64,
-    modified_nanos: u128,
+    identity: [u8; 32],
 }
 
 /// Cache key: project, normalized spec, data revision, saved input formats,
@@ -339,13 +338,9 @@ impl ResultCache {
 }
 
 fn data_revision(path: &Path) -> Option<DataRevision> {
-    let metadata = fs::metadata(path).ok()?;
-    let modified = metadata.modified().ok()?;
-    let modified_nanos = modified.duration_since(UNIX_EPOCH).ok()?.as_nanos();
     Some(DataRevision {
         path: path.into(),
-        len: metadata.len(),
-        modified_nanos,
+        identity: crate::source_identity::revision(path).ok()?,
     })
 }
 
