@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
-import { ensureFormatsLoaded, formats, formatCatalogError, formatCatalogLoaded, formatCatalogLoading, saveCustomFormat, deleteCustomFormat } from "./patternCatalog.ts";
+import { ensureFormatsLoaded, formats, formatCatalogError, formatCatalogWarnings, formatCatalogLoaded, formatCatalogLoading, saveCustomFormat, deleteCustomFormat } from "./patternCatalog.ts";
 import type { FormatCatalogBackend } from "./patternCatalog.ts";
 import type { FormatCatalog, FormatCatalogEntry, FormatDefinition } from "./formats.ts";
 
@@ -30,7 +30,8 @@ test("catalog loading is shared and late backend responses cannot replace the cu
   await ensureFormatsLoaded(b);
   first.resolve(catalog); await loading;
   assert.equal(get(formats)[0].definition.name, "New backend");
-  assert.equal(get(formatCatalogError), "Ignored broken.json");
+  assert.equal(get(formatCatalogError), null);
+  assert.deepEqual(get(formatCatalogWarnings), ["Ignored broken.json"]);
 });
 
 test("catalog mutations serialize without changing frozen definitions already applied to a case", async () => {
@@ -61,6 +62,19 @@ test("a failed reload reports its reason and retains the last valid definitions"
   await assert.rejects(ensureFormatsLoaded(service, true), /Invalid pattern regex/);
   assert.equal(get(formats)[0].definition.id, definition.id);
   assert.equal(get(formatCatalogError), "Invalid pattern regex");
+  assert.deepEqual(get(formatCatalogWarnings), []);
+});
+
+test("successful catalog loads separate warnings from load errors", async () => {
+  const warnings = ["broken.json: Invalid JSON", "bad.json: Not ordinary"];
+  const service = backend({ listFormats: async () => ({ entries: [entry], warnings }) });
+  await ensureFormatsLoaded(service);
+  assert.equal(get(formatCatalogError), null);
+  assert.deepEqual(get(formatCatalogWarnings), warnings);
+  assert.deepEqual(get(formats), [entry]);
+  await saveCustomFormat(service, { ...definition, name: "Saved" }, definition);
+  assert.deepEqual(get(formatCatalogWarnings), warnings, "a save clears reload errors but keeps unrelated catalog warnings");
+  assert.equal(get(formatCatalogError), null);
 });
 
 test("catalog loading is shared and clears after success or failure", async () => {

@@ -380,14 +380,71 @@ fn managed_directory_and_definition_symlinks_are_rejected() {
     assert!(list_formats(&root_link).is_err());
     let root = directory.0.join("formats");
     fs::create_dir(&root).unwrap();
+    save_format(&root, &custom("healthy"), None).unwrap();
     let original = outside.join("source.json");
     let bytes = serde_json::to_vec(&custom("marker")).unwrap();
     fs::write(&original, &bytes).unwrap();
     symlink(&original, root.join("marker.json")).unwrap();
-    assert!(list_formats(&root).is_err());
+    let catalog = list_formats(&root).unwrap();
+    assert!(catalog.entries.iter().any(|entry| entry.builtin));
+    assert!(catalog
+        .entries
+        .iter()
+        .any(|entry| entry.definition.id == "healthy"));
+    assert!(!catalog
+        .entries
+        .iter()
+        .any(|entry| entry.definition.id == "marker"));
+    let warnings = catalog.warnings.join(" ");
+    assert!(warnings.contains("marker.json"), "{warnings}");
+    assert!(warnings.contains("ordinary JSON files"), "{warnings}");
     assert!(save_format(&root, &custom("marker"), None).is_err());
     assert!(delete_format(&root, &custom("marker")).is_err());
     assert_eq!(fs::read(&original).unwrap(), bytes);
+}
+
+#[test]
+fn nonregular_and_excess_entries_are_skipped_with_warnings() {
+    let directory = Directory::new();
+    let root = directory.0.join("formats");
+    fs::create_dir_all(&root).unwrap();
+    save_format(&root, &custom("healthy"), None).unwrap();
+    fs::create_dir(root.join("directory.json")).unwrap();
+    let catalog = list_formats(&root).unwrap();
+    assert!(catalog
+        .entries
+        .iter()
+        .any(|entry| entry.definition.id == "healthy"));
+    assert!(catalog
+        .warnings
+        .iter()
+        .any(|warning| warning.contains("directory.json")));
+    assert!(!catalog
+        .entries
+        .iter()
+        .any(|entry| entry.definition.id == "directory"));
+    for index in 0..MAX_CUSTOM_FORMATS {
+        let id = format!("custom-{index}");
+        fs::write(
+            root.join(format!("{id}.json")),
+            serde_json::to_vec(&custom(&id)).unwrap(),
+        )
+        .unwrap();
+    }
+    let catalog = list_formats(&root).unwrap();
+    assert_eq!(
+        catalog
+            .entries
+            .iter()
+            .filter(|entry| !entry.builtin)
+            .count(),
+        MAX_CUSTOM_FORMATS
+    );
+    assert!(catalog
+        .warnings
+        .iter()
+        .any(|warning| warning.contains("Too many custom formats")));
+    assert!(save_format(&root, &custom("overflow"), None).is_err());
 }
 
 #[test]
