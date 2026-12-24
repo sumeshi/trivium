@@ -1,4 +1,4 @@
-"""Reject stale license override entries without flagging shared license keys."""
+"""Verify license notice fails closed on input drift, body changes and system notices."""
 import importlib.util
 import io
 import json
@@ -16,11 +16,17 @@ _spec = importlib.util.spec_from_file_location(
 licenses = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(licenses)
 
+BODY = licenses.BODY_INTRO + "\n\n=== Rust: example ===\nLicense: MIT\n"
 
-def write_check_workspace(root, overrides):
+
+def write_check_workspace(root, overrides, body=BODY):
     (root / "scripts").mkdir()
     (root / "Cargo.lock").write_text(
         'version = 3\n\n[[package]]\nname = "active-crate"\nversion = "1.0.0"\n',
+        encoding="utf-8",
+    )
+    (root / "Cargo.toml").write_text(
+        '[package]\nname = "fixture"\nversion = "1.0.0"\n',
         encoding="utf-8",
     )
     (root / "package-lock.json").write_text(json.dumps({
@@ -29,11 +35,12 @@ def write_check_workspace(root, overrides):
             "node_modules/@scope/npm-package": {"version": "2.0.0"},
         }
     }), encoding="utf-8")
+    (root / "package.json").write_text(json.dumps({"name": "app", "version": "1.0.0"}), encoding="utf-8")
     (root / "rust-toolchain.toml").write_text('channel = "stable"\n', encoding="utf-8")
     (root / "scripts/license_overrides.json").write_text(json.dumps(overrides), encoding="utf-8")
     output = root / "THIRD_PARTY_LICENSES.txt"
     with mock.patch.object(licenses, "ROOT", root), mock.patch.object(licenses, "OUTPUT", output):
-        output.write_text(licenses.dependency_header() + "\n", encoding="utf-8")
+        output.write_text(licenses.output_for_body(body), encoding="utf-8")
 
 
 class LicenseOverridesTest(unittest.TestCase):
@@ -79,9 +86,60 @@ class LicenseOverridesTest(unittest.TestCase):
             code, stderr = self.run_check(root)
             self.assertEqual(code, 0, stderr)
 
+    def test_check_rejects_body_tampering(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_check_workspace(root, {})
+            output = root / "THIRD_PARTY_LICENSES.txt"
+            output.write_text(output.read_text(encoding="utf-8").replace(
+                "=== Rust: example ===", "=== Rust: tampered ==="
+            ), encoding="utf-8")
+            code, stderr = self.run_check(root)
+            self.assertEqual(code, 2)
+            self.assertIn("body is modified", stderr)
+
+    def test_check_rejects_override_content_drift(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_check_workspace(root, {
+                "active-crate@1.0.0": {"source": "https://example.invalid/LICENSE", "text": "original"},
+            })
+            (root / "scripts/license_overrides.json").write_text(json.dumps({
+                "active-crate@1.0.0": {"source": "https://example.invalid/LICENSE", "text": "changed"},
+            }), encoding="utf-8")
+            code, stderr = self.run_check(root)
+            self.assertEqual(code, 2)
+            self.assertIn("metadata is stale", stderr)
+
+    def test_check_rejects_manifest_drift(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_check_workspace(root, {})
+            (root / "Cargo.toml").write_text(
+                '[package]\nname = "fixture"\nversion = "1.0.1"\n', encoding="utf-8"
+            )
+            code, stderr = self.run_check(root)
+            self.assertEqual(code, 2)
+            self.assertIn("metadata is stale", stderr)
+
+    def test_check_rejects_include_system_contamination(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_check_workspace(root, {})
+            output = root / "THIRD_PARTY_LICENSES.txt"
+            output.write_text(output.read_text(encoding="utf-8") + licenses.SYSTEM_MARKER + "libfoo\n", encoding="utf-8")
+            code, stderr = self.run_check(root)
+            self.assertEqual(code, 2)
+            self.assertIn("Linux system components", stderr)
+            self.assertIn("--include-system", stderr)
+
     def test_current_overrides_match_current_lockfiles(self):
         overrides = json.loads((ROOT / "scripts/license_overrides.json").read_text(encoding="utf-8"))
         self.assertEqual(licenses.stale_overrides(overrides), [])
+
+    def test_current_committed_notices_are_current(self):
+        code, stderr = self.run_check(ROOT)
+        self.assertEqual(code, 0, stderr)
 
 
 if __name__ == "__main__":

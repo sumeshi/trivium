@@ -4,6 +4,7 @@ import argparse
 import hashlib
 from html.parser import HTMLParser
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -11,10 +12,24 @@ import tomllib
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = Path(__file__).resolve()
 OUTPUT = ROOT / 'THIRD_PARTY_LICENSES.txt'
+TITLE = 'Trivium third-party copyright notices and license terms'
+BODY_INTRO = (
+    'Includes Rust dependencies (including build tools) and npm production dependencies.\n'
+    'License alternatives are reproduced as supplied; inclusion does not imply that every component is used on every platform.\n'
+    'Source archives are available from https://crates.io/crates/<name>/<version> and https://www.npmjs.com/package/<name>/v/<version>.'
+)
 SYSTEM_MARKER = '\n=== Linux distribution components ===\n'
 RUST_TARGETS = ('x86_64-unknown-linux-gnu', 'x86_64-pc-windows-msvc', 'aarch64-apple-darwin', 'x86_64-apple-darwin')
 PACKAGE_OVERRIDE_KEY = re.compile(r'^(?:@[^/@\s]+/)?[^/@\s]+@[^/@\s]+$')
+GENERATION_FILES = (
+    'Cargo.lock',
+    'package-lock.json',
+    'package.json',
+    'rust-toolchain.toml',
+    'scripts/license_overrides.json',
+)
 
 
 class LicenseHTML(HTMLParser):
@@ -30,10 +45,40 @@ class LicenseHTML(HTMLParser):
             self.parts.append('\n')
 
 
+def manifest_paths():
+    manifests = []
+    for directory, subdirectories, filenames in os.walk(ROOT):
+        subdirectories[:] = sorted(
+            name for name in subdirectories if name not in {'.git', 'node_modules', 'target'}
+        )
+        if 'Cargo.toml' in filenames:
+            manifests.append(Path(directory) / 'Cargo.toml')
+    return sorted(manifests, key=lambda path: path.relative_to(ROOT).as_posix())
+
+
+def generation_inputs():
+    inputs = [(name, ROOT / name) for name in GENERATION_FILES]
+    inputs.extend((manifest.relative_to(ROOT).as_posix(), manifest) for manifest in manifest_paths())
+    inputs.append(('scripts/third_party_licenses.py', SCRIPT))
+    return sorted(inputs)
+
+
+def input_digest(path):
+    return hashlib.sha256(path.read_text(encoding='utf-8').encode('utf-8')).hexdigest()
+
+
 def dependency_header():
-    hashes = [f'{name} SHA256: {hashlib.sha256((ROOT / name).read_text(encoding="utf-8").encode()).hexdigest()}'
-              for name in ('Cargo.lock', 'package-lock.json', 'rust-toolchain.toml')]
+    hashes = []
+    for name, path in generation_inputs():
+        if not path.is_file():
+            raise FileNotFoundError(f'License generation input is missing: {name}')
+        hashes.append(f'{name} SHA256: {input_digest(path)}')
     return '\n'.join([*hashes, 'Rust targets: ' + ', '.join(RUST_TARGETS)])
+
+
+def output_for_body(body):
+    digest = hashlib.sha256(body.encode('utf-8')).hexdigest()
+    return f'{TITLE}\n{dependency_header()}\nBody SHA256: {digest}\n{body}'
 
 
 def license_files(directory):
@@ -84,12 +129,9 @@ def stale_overrides(overrides, locked=None):
                   if PACKAGE_OVERRIDE_KEY.fullmatch(name) and name not in locked)
 
 
-def generate():
+def render():
     overrides = json.loads((ROOT / 'scripts/license_overrides.json').read_text(encoding='utf-8'))
-    sections = ['Trivium third-party copyright notices and license terms', dependency_header(),
-                'Includes Rust dependencies (including build tools) and npm production dependencies.\n'
-                'License alternatives are reproduced as supplied; inclusion does not imply that every component is used on every platform.\n'
-                'Source archives are available from https://crates.io/crates/<name>/<version> and https://www.npmjs.com/package/<name>/v/<version>.']
+    sections = [BODY_INTRO]
     sysroot = Path(subprocess.check_output(['rustc', '--print', 'sysroot'], text=True).strip())
     rust_notice = sysroot / 'share/doc/rust/COPYRIGHT-library.html'
     if not rust_notice.is_file():
@@ -131,7 +173,36 @@ def generate():
             sections.append(f"\nUpstream license: {notice['source']}\n\n{notice['text']}\n")
         for file in files:
             sections.append(f'\n--- {file.relative_to(directory)} ---\n' + file.read_text(encoding='utf-8', errors='replace'))
-    OUTPUT.write_text('\n'.join(sections) + '\n', encoding='utf-8')
+    return output_for_body('\n'.join(sections) + '\n')
+
+
+def generate():
+    OUTPUT.write_text(render(), encoding='utf-8')
+
+
+def verify():
+    if not OUTPUT.is_file():
+        raise ValueError('Dependency notices are missing; run npm ci, cargo fetch, and python scripts/third_party_licenses.py')
+    content = OUTPUT.read_text(encoding='utf-8')
+    if SYSTEM_MARKER in content:
+        raise ValueError('Dependency notices include Linux system components; regenerate without --include-system')
+    try:
+        header = dependency_header()
+    except OSError as error:
+        raise ValueError(f'Cannot read license generation inputs: {error}') from error
+    prefix = f'{TITLE}\n{header}\nBody SHA256: '
+    if not content.startswith(prefix):
+        raise ValueError('Dependency notices metadata is stale; run npm ci, cargo fetch, and python scripts/third_party_licenses.py')
+    declared, separator, body = content[len(prefix):].partition('\n')
+    if not separator or not re.fullmatch(r'[0-9a-f]{64}', declared):
+        raise ValueError('Dependency notices checksum is missing or malformed; regenerate with python scripts/third_party_licenses.py')
+    if not body.startswith(BODY_INTRO + '\n'):
+        raise ValueError('Dependency notices body has an unexpected start; regenerate with python scripts/third_party_licenses.py')
+    if hashlib.sha256(body.encode('utf-8')).hexdigest() != declared:
+        raise ValueError('Dependency notices body is modified or stale; run npm ci, cargo fetch, and python scripts/third_party_licenses.py')
+    overrides = json.loads((ROOT / 'scripts/license_overrides.json').read_text(encoding='utf-8'))
+    if stale := stale_overrides(overrides):
+        raise ValueError('Stale license overrides for packages absent from the lockfiles: ' + ', '.join(stale))
 
 
 def include_system():
@@ -169,15 +240,14 @@ def include_system():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument('--check', action='store_true', help='Check dependency lockfiles, toolchain and target coverage')
+    mode.add_argument('--check', action='store_true', help='Check generation inputs, body checksum, target coverage and override freshness')
     mode.add_argument('--include-system', action='store_true', help='Append original Linux runtime component notices before bundling')
     args = parser.parse_args()
     if args.check:
-        if not OUTPUT.is_file() or dependency_header() not in OUTPUT.read_text(encoding='utf-8'):
-            parser.error('Dependency notices are missing or stale; run npm ci, cargo fetch, and python scripts/third_party_licenses.py')
-        overrides = json.loads((ROOT / 'scripts/license_overrides.json').read_text(encoding='utf-8'))
-        if stale := stale_overrides(overrides):
-            parser.error('Stale license overrides for packages absent from the lockfiles: ' + ', '.join(stale))
+        try:
+            verify()
+        except (OSError, ValueError, json.JSONDecodeError) as error:
+            parser.error(str(error))
     elif args.include_system:
         include_system()
     else:

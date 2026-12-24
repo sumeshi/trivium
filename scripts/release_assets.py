@@ -1,10 +1,19 @@
 #!/usr/bin/env python3
 """Assemble release downloads from the tested platform artifacts."""
 import argparse
+import io
 from pathlib import Path
 import plistlib
 import shutil
+import tarfile
 import zipfile
+
+DEB_NOTICE_ENTRIES = (
+    'usr/share/doc/trivium/copyright',
+    'usr/share/doc/trivium/LICENSE',
+    'usr/lib/Trivium/LICENSE',
+    'usr/lib/Trivium/THIRD_PARTY_LICENSES.txt',
+)
 
 
 def package_binary(root, pattern, target):
@@ -18,6 +27,7 @@ def package_binary(root, pattern, target):
     if set(root.iterdir()) != set(files):
         raise SystemExit(f'Unexpected files in {root}')
     if target.suffix == '.deb':
+        validate_deb(binary)
         shutil.copyfile(binary, target)
         return
     with zipfile.ZipFile(target, 'w') as archive:
@@ -31,18 +41,91 @@ def package_binary(root, pattern, target):
                 shutil.copyfileobj(source, destination)
 
 
+def deb_data_archive(source):
+    data = Path(source).read_bytes()
+    if not data.startswith(b'!<arch>\n'):
+        raise SystemExit(f'Invalid Debian archive: {source}')
+    offset = 8
+    archives = []
+    while offset < len(data):
+        if offset + 60 > len(data):
+            raise SystemExit(f'Truncated Debian archive: {source}')
+        header = data[offset:offset + 60]
+        if header[58:60] != b'`\n':
+            raise SystemExit(f'Invalid Debian archive header: {source}')
+        name = header[:16].decode('ascii', errors='replace').strip().rstrip('/')
+        try:
+            size = int(header[48:58].decode('ascii').strip())
+        except ValueError as error:
+            raise SystemExit(f'Invalid Debian archive member size: {source}') from error
+        start = offset + 60
+        end = start + size
+        if end > len(data):
+            raise SystemExit(f'Truncated Debian archive member: {source}')
+        if name.startswith('data.tar'):
+            archives.append(data[start:end])
+        offset = end + (size % 2)
+    if len(archives) != 1:
+        raise SystemExit(f'Expected one data archive in Debian package: {source}')
+    return archives[0]
+
+
+def validate_deb(source):
+    payload = deb_data_archive(source)
+    try:
+        with tarfile.open(fileobj=io.BytesIO(payload), mode='r:*') as archive:
+            members = {}
+            for member in archive.getmembers():
+                if not member.isfile():
+                    continue
+                name = member.name
+                while name.startswith('./'):
+                    name = name[2:]
+                members[name.lstrip('/')] = member
+    except (tarfile.TarError, OSError, EOFError) as error:
+        raise SystemExit(f'Invalid Debian data archive: {source}') from error
+    for required in DEB_NOTICE_ENTRIES:
+        member = members.get(required)
+        if member is None or member.size <= 0:
+            raise SystemExit(f'Debian package is missing required notice {required}: {source}')
+
+
+def require_archive_file(archive, name, source, description):
+    try:
+        info = archive.getinfo(name)
+    except KeyError as error:
+        raise SystemExit(f'Missing {description} ({name}) in {source}') from error
+    if info.is_dir() or info.file_size <= 0:
+        raise SystemExit(f'Empty or invalid {description} ({name}) in {source}')
+    return info
+
+
 def copy_macos_app(root, target, version):
     source = root / f'{root.name}-v{version}.zip'
     if not source.is_file() or list(root.iterdir()) != [source]:
         raise SystemExit(f'Expected only {source} in {root}')
     contents = 'Trivium.app/Contents/'
     with zipfile.ZipFile(source) as archive:
-        plist = plistlib.loads(archive.read(contents + 'Info.plist'))
-        if plist['CFBundleShortVersionString'] != version:
+        if (corrupt := archive.testzip()) is not None:
+            raise SystemExit(f'Corrupt entry {corrupt} in {source}')
+        plist_name = contents + 'Info.plist'
+        require_archive_file(archive, plist_name, source, 'Info.plist')
+        try:
+            plist = plistlib.loads(archive.read(plist_name))
+        except (plistlib.InvalidFileException, ValueError, KeyError) as error:
+            raise SystemExit(f'Invalid Info.plist in {source}') from error
+        if plist.get('CFBundleShortVersionString') != version:
             raise SystemExit(f'Wrong application version in {source}')
-        binary = archive.getinfo(contents + 'MacOS/' + plist['CFBundleExecutable'])
-        if not binary.file_size or archive.testzip() is not None:
-            raise SystemExit(f'Invalid app bundle in {source}')
+        executable = plist.get('CFBundleExecutable')
+        if not executable or '/' in executable or '\\' in executable or executable in {'.', '..'}:
+            raise SystemExit(f'Invalid CFBundleExecutable in {source}')
+        binary_name = contents + 'MacOS/' + executable
+        binary = require_archive_file(archive, binary_name, source, 'application executable')
+        if not (binary.external_attr >> 16) & 0o111:
+            raise SystemExit(f'Application executable is not executable ({binary_name}) in {source}')
+        for resource in ('Resources/LICENSE', 'Resources/THIRD_PARTY_LICENSES.txt'):
+            require_archive_file(archive, contents + resource, source, 'license resource')
+        require_archive_file(archive, contents + '_CodeSignature/CodeResources', source, 'code signature')
     shutil.copyfile(source, target)
 
 
