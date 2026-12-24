@@ -112,3 +112,34 @@ fn unsupported_parent_directory_sync_errors_are_best_effort() {
         &std::io::Error::from_raw_os_error(libc::EIO)
     ));
 }
+#[cfg(unix)]
+#[test]
+fn failed_stale_cleanup_is_retried_on_the_next_write() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, SystemTime};
+
+    let fixture = Fixture::new();
+    for (name, mode) in [("scan", 0o000), ("remove", 0o500)] {
+        let directory = fixture.path().join(name);
+        fs::create_dir(&directory).unwrap();
+        let target = directory.join("theme.json");
+        let stale = directory.join(format!(".theme.json.trivium-tmp.123.{}", Uuid::new_v4()));
+        fs::write(&stale, b"unpublished").unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&stale)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(2 * 60 * 60))
+            .unwrap();
+        fs::set_permissions(&directory, fs::Permissions::from_mode(mode)).unwrap();
+        cleanup_stale_temporary_files(&target);
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(stale.exists(), "{name} failure must leave cleanup pending");
+        // A failed scan or removal must not mark the path as recently cleaned.
+        cleanup_stale_temporary_files(&target);
+        assert!(
+            !stale.exists(),
+            "{name} cleanup must be retried after the fault clears"
+        );
+    }
+}

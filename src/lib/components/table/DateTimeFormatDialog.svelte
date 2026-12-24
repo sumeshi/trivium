@@ -24,6 +24,7 @@
   let active = false;
   let previewing = false;
   let previewTimer: ReturnType<typeof setTimeout> | undefined;
+  let previewRequestId: string | null = null;
   let previewRevision = 0;
   let samples: DateTimeFormatPreview['samples'] = [];
   let previewError = '';
@@ -42,9 +43,19 @@
     (mode === 'custom' ? patternInput ?? modeSelect : modeSelect)?.focus({ preventScroll: true });
   }
 
+  function cancelPendingPreview() {
+    const requestId = previewRequestId;
+    previewRequestId = null;
+    const api = get(backend);
+    if (requestId && api && typeof api.cancelRequest === 'function') {
+      void api.cancelRequest(requestId).catch(() => {});
+    }
+  }
+
   function queuePreview(value: string | null) {
     const revision = ++previewRevision;
     clearTimeout(previewTimer);
+    cancelPendingPreview();
     samples = [];
     previewError = saveError = '';
     previewing = value !== '';
@@ -53,14 +64,17 @@
 
   const preview = async (value: string | null, revision: number) => {
     const isCurrent = () => active && revision === previewRevision;
+    const requestId = crypto.randomUUID();
+    previewRequestId = requestId;
     try {
       const api = get(backend);
       if (!api) throw new Error('Could not preview timestamps.');
-      const result = await api.previewDateTimeFormat(projectId, columnId, value);
+      const result = await api.previewDateTimeFormat(projectId, columnId, value, requestId);
       if (isCurrent()) samples = result.samples;
     } catch (reason) {
       if (isCurrent()) previewError = errorMessage(reason, 'Could not preview timestamps.');
     } finally {
+      if (previewRequestId === requestId) previewRequestId = null;
       if (isCurrent()) previewing = false;
     }
   };
@@ -68,6 +82,7 @@
   const closeDialog = () => {
     active = false;
     clearTimeout(previewTimer);
+    cancelPendingPreview();
     if (dialog?.open) dialog.close();
   };
 

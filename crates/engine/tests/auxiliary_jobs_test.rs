@@ -12,7 +12,10 @@ use trivium_engine::{
         self,
         diff::DiffProjectsPayload,
         dupes::{DupeMode, DupesPayload},
-        rows::{query_project_rows_with_job, QueryFilters, QueryRowsPayload, QuerySpec},
+        rows::{
+            clear_result_cache, query_project_rows_with_job, AnalysisPage, AnalysisRequest,
+            QueryFilters, QueryRowsPayload, QuerySpec,
+        },
         surround::{SurroundMode, SurroundingRowsPayload},
     },
     project_io::{
@@ -231,16 +234,35 @@ fn non_paged_analysis_helpers_apply_a_total_result_budget() {
     let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
     let id = common::import(&store, &source);
     let key = common::id(&common::column_ids(&store, id), "key");
-    let error = ops::dupes::duplicate_rows(
-        &store,
-        DupesPayload {
-            project_id: id,
-            columns: vec![key],
-            mode: DupeMode::Duplicates,
-        },
-    )
-    .unwrap_err();
+    let payload = || DupesPayload {
+        project_id: id,
+        columns: vec![key.clone()],
+        mode: DupeMode::Duplicates,
+    };
+    let error = ops::dupes::duplicate_rows(&store, payload()).unwrap_err();
     assert!(error.to_string().contains("Result exceeds"), "{error}");
+
+    // A bounded page for one projected column may populate the shared ID cache
+    // above the full-result budget; the cached read_all path must reject it too.
+    clear_result_cache();
+    let page = ops::dupes::duplicate_rows_page(
+        &store,
+        AnalysisRequest {
+            selection: payload(),
+            page: AnalysisPage {
+                offset: Some(0),
+                limit: Some(1),
+                page_columns: Some(vec![key.clone()]),
+            },
+        },
+        &JobContext::none(),
+    )
+    .unwrap();
+    assert_eq!(page.rows.len(), 1);
+    assert_eq!(page.total, rows);
+    let cached = ops::dupes::duplicate_rows(&store, payload()).unwrap_err();
+    assert!(cached.to_string().contains("Result exceeds"), "{cached}");
+    clear_result_cache();
 }
 
 #[test]

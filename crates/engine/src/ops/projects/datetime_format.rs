@@ -56,6 +56,15 @@ pub fn preview_datetime_format(
     store: &ProjectsStore,
     request: DateTimeFormatRequest,
 ) -> Result<DateTimeFormatPreview, AppError> {
+    preview_datetime_format_with_job(store, request, &JobContext::none())
+}
+
+pub fn preview_datetime_format_with_job(
+    store: &ProjectsStore,
+    request: DateTimeFormatRequest,
+    job: &JobContext,
+) -> Result<DateTimeFormatPreview, AppError> {
+    job.check_cancelled()?;
     let format = request
         .pattern
         .as_deref()
@@ -65,19 +74,31 @@ pub fn preview_datetime_format(
     let field = meta.require_column(&request.column_id)?;
     let path = store.project_dir(&meta.id).join("data.parquet");
     let mut samples = Vec::with_capacity(SAMPLE_LIMIT);
+    job.report_progress(0, Some(3), Some("Previewing date/time format".into()));
     // Probe at most three projected batches, even when the column is entirely empty.
     let rows = meta.total_records;
     let probes = [0, rows / 2, rows.saturating_sub(1)];
     let mut reader = ProjectBatchReader::open(&path, std::slice::from_ref(&field.id))?;
     let mut checked = 0;
+    let mut probe_index = 0u64;
     for position in probes {
+        job.check_cancelled()?;
+        probe_index += 1;
+        job.report_progress(
+            probe_index,
+            Some(3),
+            Some("Previewing date/time format".into()),
+        );
         if position < checked || position >= reader.total_rows() {
             continue;
         }
-        let batch = reader.batch_at_row(position, &JobContext::none())?;
+        let batch = reader.batch_at_row(position, job)?;
         checked = batch.offset + batch.frame.height();
         let series = analysis_values(&batch.frame, field)?;
         for row in 0..batch.frame.height() {
+            if row.is_multiple_of(256) {
+                job.check_cancelled()?;
+            }
             let value = series.get(row).map_err(anyhow::Error::from)?;
             let Some(text) = anyvalue_text(&value).filter(|text| !text.trim().is_empty()) else {
                 continue;
