@@ -1,5 +1,5 @@
 Trivium third-party copyright notices and license terms
-Cargo.lock SHA256: 9694625bf6e39687c48534d5d1d7bf3bdbe5639afbe6c24ef99f2256b86d2b76
+Cargo.lock SHA256: d5919287ff283ecf810f708261cd5474871fc73c7efb3c781018b380dee6cf7f
 package-lock.json SHA256: 2857e1f61e1013b408a2e835d06ebfad8b7004cf5a7ef0283f9c8a3d902209bb
 rust-toolchain.toml SHA256: f715f440167e20fd8ea9afa0498c3d1ab80174cfcb8cbc895f106a34d907a1e1
 Rust targets: x86_64-unknown-linux-gnu, x86_64-pc-windows-msvc, aarch64-apple-darwin, x86_64-apple-darwin
@@ -88326,9 +88326,9 @@ DEALINGS IN THE SOFTWARE.
 
 
 
-=== Rust: serde_json@1.0.154 ===
+=== Rust: serde_json@1.0.157 ===
 License: MIT OR Apache-2.0
-Source: https://crates.io/crates/serde_json/1.0.154
+Source: https://crates.io/crates/serde_json/1.0.157
 
 --- LICENSE-APACHE ---
                               Apache License
