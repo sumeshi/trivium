@@ -186,6 +186,7 @@ export function createProjectController(
 
   function setPendingFiles(paths: string[]) {
     columnReads.cancelAll();
+    preview.reset();
     const pendingFilePaths = [...new Set(paths.filter((path) => path.length > 0))];
     state.update((value) => ({
       ...value, pendingFilePaths,
@@ -198,6 +199,7 @@ export function createProjectController(
 
   function resetPending() {
     columnReads.cancelAll();
+    preview.reset();
     state.update((value) => ({
       ...value, pendingDescription: "", pendingFilePaths: [],
       pendingDelimiters: new Map(), pendingColumns: new Map(), pendingRestoreAnnotations: false, importFailures: [],
@@ -524,6 +526,7 @@ export function createProjectController(
       const pendingFilePaths = [...result.failures.map((failure) => failure.path), ...remaining];
       importProgress.set(null);
       if (pendingFilePaths.length) {
+        preview.reset(pendingFilePaths);
         state.update((value) => ({
           ...value, pendingFilePaths,
           pendingDelimiters: retainFiles(current.pendingDelimiters, pendingFilePaths),

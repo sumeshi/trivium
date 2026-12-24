@@ -598,27 +598,38 @@ test("an import batch only checks duplicates against tabs that are still open", 
   controller.dispose();
 });
 
-test("create forwards the latest preview token for the reviewed source", async () => {
-  const f = fixture();
+test("preview tokens belong to the current selection and survive failed imports for retry", async () => {
+  let fail = true;
+  const f = fixture(async ({ path }) => { if (fail && path === "a.csv") throw new Error("retry"); });
   let token = "preview-v1";
   f.backend.previewImport = async () => ({
     columnSchema: "schema", columnSources: ["value"], columns: ["value"], rows: [], warnings: [],
     encoding: "utf-8", bom: false, previewToken: token, truncated: false, suggestedDelimiter: null,
   });
-  f.controller.setPendingFiles(["a.csv"]);
-  f.controller.preview.configure({ path: "a.csv" });
-  await turn();
-  await f.controller.createProjects();
+  const { controller } = f;
+  controller.setPendingFiles(["a.csv", "b.csv"]);
+  for (const path of ["a.csv", "b.csv"]) {
+    controller.preview.configure({ path });
+    await turn();
+  }
+  controller.preview.configure(null);
+  await controller.createProjects();
   assert.equal(f.calls[0].previewToken, "preview-v1");
+  assert.equal(controller.preview.sourceToken("b.csv"), undefined);
+  fail = false;
+  await controller.createProjects();
+  assert.equal(f.calls[2].previewToken, "preview-v1");
+  assert.equal(controller.preview.sourceToken("a.csv"), undefined);
 
   token = "preview-v2";
-  f.controller.preview.configure(null);
-  f.controller.preview.configure({ path: "a.csv" });
+  controller.setPendingFiles(["a.csv"]);
+  controller.preview.configure({ path: "a.csv" });
   await turn();
-  f.controller.setPendingFiles(["a.csv"]);
-  await f.controller.createProjects();
-  assert.equal(f.calls[1].previewToken, "preview-v2");
-  f.controller.dispose();
+  assert.equal(controller.preview.sourceToken("a.csv"), "preview-v2");
+  controller.setPendingFiles(["a.csv"]);
+  await controller.createProjects();
+  assert.equal(f.calls[3].previewToken, undefined);
+  controller.dispose();
 });
 
 test("recovery refreshes selected source widths without losing exclusions or overriding a newer choice", async () => {
