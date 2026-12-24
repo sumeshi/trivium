@@ -63,23 +63,16 @@ fn stale_temporary_files_are_removed_without_touching_active_or_unrelated_files(
     use std::time::{Duration, SystemTime};
 
     let fixture = Fixture::new();
-    let path = fixture.path().join("theme.json");
+    let directory = fixture.path().join("themes");
+    let path = directory.join("theme.json");
+    assert!(write_file_atomic(&path, b"missing parent").is_err());
+    fs::create_dir(&directory).unwrap();
     let old = SystemTime::now() - Duration::from_secs(2 * 60 * 60);
-    let stale = fixture
-        .path()
-        .join(format!(".theme.json.trivium-tmp.123.{}", Uuid::new_v4()));
-    let recent = fixture
-        .path()
-        .join(format!(".theme.json.trivium-tmp.456.{}", Uuid::new_v4()));
-    let unrelated = fixture
-        .path()
-        .join(format!(".other.json.trivium-tmp.123.{}", Uuid::new_v4()));
-    let other_extension = fixture
-        .path()
-        .join(format!(".theme.csv.trivium-tmp.123.{}", Uuid::new_v4()));
-    let legacy_name = fixture
-        .path()
-        .join(format!("theme.tmp.123.{}", Uuid::new_v4()));
+    let stale = directory.join(format!(".theme.json.trivium-tmp.123.{}", Uuid::new_v4()));
+    let recent = directory.join(format!(".theme.json.trivium-tmp.456.{}", Uuid::new_v4()));
+    let unrelated = directory.join(format!(".other.json.trivium-tmp.123.{}", Uuid::new_v4()));
+    let other_extension = directory.join(format!(".theme.csv.trivium-tmp.123.{}", Uuid::new_v4()));
+    let legacy_name = directory.join(format!("theme.tmp.123.{}", Uuid::new_v4()));
     for temporary in [&stale, &recent, &unrelated, &other_extension, &legacy_name] {
         fs::write(temporary, b"unpublished").unwrap();
     }
@@ -101,7 +94,7 @@ fn stale_temporary_files_are_removed_without_touching_active_or_unrelated_files(
     assert!(other_extension.exists());
     assert!(legacy_name.exists());
 
-    write_file_atomic(&fixture.path().join("other.json"), b"next").unwrap();
+    write_file_atomic(&directory.join("other.json"), b"next").unwrap();
     assert!(!unrelated.exists());
     assert!(other_extension.exists());
 }

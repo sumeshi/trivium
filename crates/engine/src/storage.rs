@@ -123,20 +123,14 @@ fn temporary_path(path: &Path) -> PathBuf {
 fn cleanup_stale_temporary_files(path: &Path) {
     const MAX_RECENT_PATHS: usize = 64;
     static RECENT: Mutex<VecDeque<(PathBuf, Instant)>> = Mutex::new(VecDeque::new());
-    fn prune(recent: &mut VecDeque<(PathBuf, Instant)>) {
-        while recent
-            .front()
-            .is_some_and(|(_, at)| at.elapsed() >= STALE_TEMPORARY_AGE)
-        {
-            recent.pop_front();
-        }
-    }
     if path.file_name().is_none() {
         return;
     }
-    if let Ok(mut recent) = RECENT.lock() {
-        prune(&mut recent);
-        if recent.iter().any(|(target, _)| target == path) {
+    if let Ok(recent) = RECENT.lock() {
+        if recent
+            .iter()
+            .any(|(target, at)| target == path && at.elapsed() < STALE_TEMPORARY_AGE)
+        {
             return;
         }
     }
@@ -195,11 +189,13 @@ fn cleanup_stale_temporary_files(path: &Path) {
         if !metadata.file_type().is_file() {
             continue;
         }
-        let stale = metadata
-            .modified()
-            .ok()
-            .and_then(|modified| SystemTime::now().duration_since(modified).ok())
-            .is_some_and(|elapsed| elapsed >= STALE_TEMPORARY_AGE);
+        let Ok(modified) = metadata.modified() else {
+            failed = true;
+            continue;
+        };
+        let stale = SystemTime::now()
+            .duration_since(modified)
+            .is_ok_and(|elapsed| elapsed >= STALE_TEMPORARY_AGE);
         if !stale {
             continue;
         }
@@ -214,16 +210,14 @@ fn cleanup_stale_temporary_files(path: &Path) {
         return;
     }
     if let Ok(mut recent) = RECENT.lock() {
-        prune(&mut recent);
-        if recent.iter().any(|(target, _)| target == path) {
-            return;
-        }
+        recent.retain(|(target, at)| target != path && at.elapsed() < STALE_TEMPORARY_AGE);
         if recent.len() == MAX_RECENT_PATHS {
             recent.pop_front();
         }
         recent.push_back((path.to_owned(), Instant::now()));
     }
 }
+
 #[cfg(unix)]
 fn unsupported_directory_sync(error: &std::io::Error) -> bool {
     error.kind() == std::io::ErrorKind::Unsupported
