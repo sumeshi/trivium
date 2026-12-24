@@ -22,7 +22,10 @@ export function trackAcceptedSave<T>(operation: Promise<T>, expectedFailure?: (e
   pending.add(operation);
   void operation.then(
     () => { pending.delete(operation); },
-    (error) => { if (!expectedFailure?.(error)) failures += 1; pending.delete(operation); },
+    (error) => {
+      if (!isExpectedStorageFailure(error, expectedFailure)) failures += 1;
+      pending.delete(operation);
+    },
   );
   return operation;
 }
@@ -36,7 +39,7 @@ export function acceptSave<T>(start: () => Promise<T>, expectedFailure?: (error:
   } catch (error) {
     operation = Promise.reject(error);
   }
-  return trackAcceptedSave(operation, error => isExpectedStorageFailure(error, expectedFailure));
+  return trackAcceptedSave(operation, expectedFailure);
 }
 
 /** Wait for an accepted picker or validation, and track its actual writes separately. */

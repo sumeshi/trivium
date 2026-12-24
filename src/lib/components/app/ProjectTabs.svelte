@@ -145,9 +145,12 @@
       : event.key === 'Home' ? 0 : event.key === 'End' ? projects.length - 1 : -1;
     if (next < 0) return;
     event.preventDefault();
-    const tabs = (event.currentTarget as HTMLElement).closest('[role=tablist]')?.querySelectorAll<HTMLButtonElement>('[role=tab]');
-    tabs?.[next]?.focus();
-    selectProject(projects[next].meta.id);
+    const target = projects[next].meta.id;
+    selectProject(target);
+    void tick().then(() => {
+      if (disposed || selectedProjectId !== target) return;
+      document.getElementById(`project-tab-${target}`)?.focus({ preventScroll: true });
+    });
   };
 </script>
 

@@ -544,6 +544,8 @@ fn cli_rejects_malformed_nested_options_and_preserves_saved_views() {
         json!([1]),
         json!({"serach":"x"}),
         json!({"condition":["and",[]]}),
+        json!({"condition":{"type":"group","kind":"and","id":"root","collapsed":false,
+            "children":[],"snippets":[["bad"]]}}),
         json!({"groupPanel":[]}),
     ] {
         let reply = cli.request("save_view", json!({"projectId":id,"state":state}));
@@ -636,6 +638,17 @@ fn cli_rejects_malformed_nested_options_and_preserves_saved_views() {
         );
         assert_eq!(reply["error"]["code"], "invalid_params", "{reply}");
     }
+    let valid_snippet = cli.request(
+        "save_view",
+        json!({"projectId":id,"state":{"condition":{
+            "type":"group","kind":"and","id":"root","collapsed":false,"children":[],
+            "snippets":[{"id":"s1","format":{
+                "id":"x","name":"X","pattern":"x",
+                "examples":[{"text":"x","values":["x"]}]
+            }}]
+        }}}),
+    );
+    assert_eq!(valid_snippet["ok"], true, "{valid_snippet}");
     cli.finish();
 }
 
@@ -1419,8 +1432,10 @@ fn restored_copies_with_the_same_revision_cannot_reuse_membership_counts_or_bulk
     assert_eq!(page["annotation_revision"], 1);
     assert_eq!(page["rows"][0]["row_index"], 1);
     assert_eq!(cli.call("query", alice)["annotated_filtered"], 0);
+    let mut preview = bulk.clone();
+    preview.as_object_mut().unwrap().remove("previewToken");
     let mut current = bulk.clone();
-    current["previewToken"] = cli.call("bulk_preview", current.clone())["previewToken"].clone();
+    current["previewToken"] = cli.call("bulk_preview", preview)["previewToken"].clone();
     assert_eq!(cli.call("bulk_apply", current)["updated"], 1);
     assert_eq!(
         cli.call("query", critical.clone())["rows"][0]["memo"],
@@ -1548,6 +1563,35 @@ fn bulk_apply_requires_a_nonempty_preview_token_at_the_cli_boundary() {
         cli.call("query", json!({"projectId": id}))["annotated_total"],
         0
     );
+    cli.finish();
+}
+
+#[test]
+fn bulk_preview_rejects_preview_token_at_the_cli_boundary() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("events.csv");
+    fs::write(&source, "event\nalpha\nbeta\n").unwrap();
+    let mut cli = Session::start(&root.path().join("workspace"));
+    let id = cli.call("import", json!({"path": source}))["meta"]["id"].clone();
+    for value in [Value::Null, json!(""), json!("unused")] {
+        let reply = cli.request(
+            "bulk_preview",
+            json!({"projectId":id,"target":"all","flag":"safe","previewToken":value}),
+        );
+        assert_eq!(reply["error"]["code"], "invalid_params", "{reply}");
+        assert!(
+            reply["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("previewToken"),
+            "{reply}"
+        );
+    }
+    let preview = cli.call(
+        "bulk_preview",
+        json!({"projectId":id,"target":"all","flag":"safe"}),
+    );
+    assert!(preview["previewToken"].is_string(), "{preview}");
     cli.finish();
 }
 

@@ -36,7 +36,7 @@ pub struct TimeAnalysis {
 
 struct Event {
     nanos: i64,
-    text: String,
+    row: usize,
 }
 
 const MAX_SPANS: usize = super::MAX_PANEL_ITEMS;
@@ -60,14 +60,16 @@ impl SpanBudget {
     fn push(
         &mut self,
         spans: &mut Vec<TimeSpan>,
-        start: &Event,
-        end: &Event,
+        start: &str,
+        end: &str,
+        start_nanos: i64,
+        end_nanos: i64,
         count: u64,
     ) -> Result<(), String> {
         let bytes = self
             .bytes
-            .saturating_add(start.text.len())
-            .saturating_add(end.text.len())
+            .saturating_add(start.len())
+            .saturating_add(end.len())
             // Two UTC timestamps (at most 30 bytes each), a duration of at
             // most 20 digits, and overhead for all five string allocations.
             .saturating_add(std::mem::size_of::<TimeSpan>() + 80 + 5 * 32);
@@ -79,13 +81,13 @@ impl SpanBudget {
         self.count += 1;
         self.bytes = bytes;
         spans.push(TimeSpan {
-            start: start.text.clone(),
-            end: end.text.clone(),
-            start_utc: chrono::DateTime::from_timestamp_nanos(start.nanos)
+            start: start.to_owned(),
+            end: end.to_owned(),
+            start_utc: chrono::DateTime::from_timestamp_nanos(start_nanos)
                 .to_rfc3339_opts(SecondsFormat::AutoSi, true),
-            end_utc: chrono::DateTime::from_timestamp_nanos(end.nanos)
+            end_utc: chrono::DateTime::from_timestamp_nanos(end_nanos)
                 .to_rfc3339_opts(SecondsFormat::AutoSi, true),
-            duration_nanos: (i128::from(end.nanos) - i128::from(start.nanos)).to_string(),
+            duration_nanos: (i128::from(end_nanos) - i128::from(start_nanos)).to_string(),
             count,
         });
         Ok(())
@@ -158,16 +160,23 @@ pub(crate) fn analyze_series_with_job(
             }
         }
     }
-    let events = sorted_events(events, job)?;
+    let events = sorted_events(events, series, job)?;
     job.check_cancelled().map_err(|e| e.to_string())?;
     let mut budget = SpanBudget::default();
     let result = TimeAnalysis {
         column: column.to_string(),
         missing,
         invalid,
-        gaps: gaps(&events, gap_seconds, job, &mut budget)?,
-        sessions: sessions(&events, session_minutes, job, &mut budget)?,
-        bursts: bursts(&events, burst_window_seconds, burst_min, job, &mut budget)?,
+        gaps: gaps(&events, series, gap_seconds, job, &mut budget)?,
+        sessions: sessions(&events, series, session_minutes, job, &mut budget)?,
+        bursts: bursts(
+            &events,
+            series,
+            burst_window_seconds,
+            burst_min,
+            job,
+            &mut budget,
+        )?,
     };
     job.check_cancelled().map_err(|e| e.to_string())?;
     Ok(result)
@@ -175,15 +184,19 @@ pub(crate) fn analyze_series_with_job(
 
 fn sorted_events(
     mut events: Vec<Event>,
+    series: &Series,
     job: &crate::jobs::JobContext,
 ) -> Result<Vec<Event>, String> {
     let order = crate::ops::query::cancellable_order(
         events.len(),
         |left, right| {
-            events[left]
-                .nanos
-                .cmp(&events[right].nanos)
-                .then_with(|| events[left].text.cmp(&events[right].text))
+            let left = &events[left];
+            let right = &events[right];
+            left.nanos.cmp(&right.nanos).then_with(|| {
+                event_label(series, left)
+                    .unwrap_or_default()
+                    .cmp(&event_label(series, right).unwrap_or_default())
+            })
         },
         || job.check_cancelled(),
     )
@@ -197,21 +210,26 @@ fn event_at(series: &Series, idx: usize, format: Option<&DateTimeFormat>) -> Opt
     // Keep this analysis's existing i64 nanosecond range. Native date/unit
     // scaling is exact and never inferred from a numeric string.
     let nanos = datetime_value_nanos(&value, format)?;
-    let text = match value {
-        AnyValue::Date(_) => chrono::DateTime::from_timestamp_nanos(nanos)
+    Some(Event { nanos, row: idx })
+}
+
+fn event_label(series: &Series, event: &Event) -> Option<String> {
+    let value = series.get(event.row).ok()?;
+    Some(match value {
+        AnyValue::Date(_) => chrono::DateTime::from_timestamp_nanos(event.nanos)
             .format("%Y-%m-%d")
             .to_string(),
         AnyValue::Datetime(_, _, _) | AnyValue::DatetimeOwned(_, _, _) => {
-            chrono::DateTime::from_timestamp_nanos(nanos)
+            chrono::DateTime::from_timestamp_nanos(event.nanos)
                 .to_rfc3339_opts(SecondsFormat::AutoSi, true)
         }
         _ => anyvalue_to_search_string(&value)?,
-    };
-    Some(Event { nanos, text })
+    })
 }
 
 fn gaps(
     events: &[Event],
+    series: &Series,
     gap_seconds: u64,
     job: &crate::jobs::JobContext,
     budget: &mut SpanBudget,
@@ -224,10 +242,16 @@ fn gaps(
         }
         let delta = i128::from(pair[1].nanos) - i128::from(pair[0].nanos);
         if delta >= minimum {
+            let start = event_label(series, &pair[0])
+                .ok_or_else(|| "Timestamp label unavailable.".to_string())?;
+            let end = event_label(series, &pair[1])
+                .ok_or_else(|| "Timestamp label unavailable.".to_string())?;
             budget.push(
                 &mut spans,
-                &pair[0],
-                &pair[1],
+                &start,
+                &end,
+                pair[0].nanos,
+                pair[1].nanos,
                 (delta / 1_000_000_000) as u64,
             )?;
         }
@@ -237,6 +261,7 @@ fn gaps(
 
 fn sessions(
     events: &[Event],
+    series: &Series,
     session_minutes: u64,
     job: &crate::jobs::JobContext,
     budget: &mut SpanBudget,
@@ -253,16 +278,17 @@ fn sessions(
         }
         let delta = i128::from(events[index].nanos) - i128::from(events[index - 1].nanos);
         if delta >= minimum {
-            push_span(&events[start..index], &mut spans, budget)?;
+            push_span(&events[start..index], series, &mut spans, budget)?;
             start = index;
         }
     }
-    push_span(&events[start..], &mut spans, budget)?;
+    push_span(&events[start..], series, &mut spans, budget)?;
     Ok(spans)
 }
 
 fn bursts(
     events: &[Event],
+    series: &Series,
     window_seconds: u64,
     burst_min: u64,
     job: &crate::jobs::JobContext,
@@ -302,20 +328,29 @@ fn bursts(
         if index.is_multiple_of(1024) {
             job.check_cancelled().map_err(|e| e.to_string())?;
         }
-        push_span(&events[start..=end], &mut spans, budget)?;
+        push_span(&events[start..=end], series, &mut spans, budget)?;
     }
     Ok(spans)
 }
 
 fn push_span(
     events: &[Event],
+    series: &Series,
     spans: &mut Vec<TimeSpan>,
     budget: &mut SpanBudget,
 ) -> Result<(), String> {
+    let start = &events[0];
+    let end = &events[events.len() - 1];
+    let start_label =
+        event_label(series, start).ok_or_else(|| "Timestamp label unavailable.".to_string())?;
+    let end_label =
+        event_label(series, end).ok_or_else(|| "Timestamp label unavailable.".to_string())?;
     budget.push(
         spans,
-        &events[0],
-        &events[events.len() - 1],
+        &start_label,
+        &end_label,
+        start.nanos,
+        end.nanos,
         events.len() as u64,
     )
 }

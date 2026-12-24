@@ -81,8 +81,8 @@ export async function initTheme() {
     const directory = await themeDirectory();
     await mkdir(directory, { recursive: true });
     const files = (await readDir(directory)).filter(entry => entry.isFile && entry.name.endsWith(".json")).sort((a, b) => a.name.localeCompare(b.name));
-    if (files.length > MAX_USER_THEMES) throw new Error(`The theme folder contains more than ${MAX_USER_THEMES} theme files.`);
-    for (const entry of files) {
+    const skipped = Math.max(0, files.length - MAX_USER_THEMES);
+    for (const entry of files.slice(0, MAX_USER_THEMES)) {
       try {
         const text = await readImportText(await join(directory, entry.name), "theme");
         const definition = parseUserTheme(text);
@@ -90,7 +90,12 @@ export async function initTheme() {
       }
       catch { invalid.push(entry.name); }
     }
-    if (load === catalogLoad) themeCatalogWarning.set(invalid.length ? `Could not load themes: ${invalid.join(", ")}` : "");
+    if (load === catalogLoad) {
+      const warnings = [];
+      if (invalid.length) warnings.push(`Could not load themes: ${invalid.join(", ")}`);
+      if (skipped) warnings.push(`Too many theme files (limit: ${MAX_USER_THEMES}); skipped ${skipped} files.`);
+      themeCatalogWarning.set(warnings.join(" "));
+    }
   } catch (error) {
     catalogFailed = true;
     if (load === catalogLoad) themeCatalogWarning.set(error instanceof Error ? error.message : "Could not load custom themes.");
@@ -181,9 +186,9 @@ async function storeUserTheme(
     if (maySelect()) {
       try {
         await writePreference("theme.json", preference);
-      } catch {
+      } catch (error) {
         if (maySelect() && get(theme) === value) applyThemeAttr(value);
-        throw new Error("Theme saved, but its selection preference could not be stored.");
+        throw new Error("Theme saved, but its selection preference could not be stored.", { cause: error });
       }
       selected = maySelect();
     }

@@ -10,7 +10,7 @@ import { conditionTags, markAnnotationsChanged, markBulkAnnotationsChanged, forg
 import { acceptSave, trackAcceptedSave } from "./workspace/saveDrain.ts";
 import { waitForWorkspaceSave } from "./workspace/session.ts";
 import { applyBulkAnnotation } from "./annotations/bulkAnnotation.ts";
-import { CatalogRejectedError, rethrowCatalogError, BulkUndoRejectedError, importSourceErrorMessage, isBulkUndoRejected, isExpectedStorageFailure, isJobCancelled, isMemoConflict, isResultChanged, rethrowStorageRejection } from "./errors.ts";
+import { CatalogRejectedError, rethrowCatalogError, BulkUndoRejectedError, importSourceErrorMessage, isBulkUndoRejected, isJobCancelled, isMemoConflict, isResultChanged, rethrowStorageRejection } from "./errors.ts";
 import { IocRuleSourceError, isIocRuleSourceError, persistAndApplyIocRule, type ApplyIocRuleArgs, type IocApplyProgress, type IocApplyResult } from "./annotations/iocRules.ts";
 import type {
   IocEntry,
@@ -759,7 +759,6 @@ class NativeBackend implements Backend {
     // View callbacks may already be accepted by saveWorkspaceView's queue.
     return trackAcceptedSave(
       invoke<string | null>("save_view_state", { payload: args }).catch(rethrowStorageRejection),
-      isExpectedStorageFailure,
     );
   }
 

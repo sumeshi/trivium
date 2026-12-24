@@ -109,9 +109,10 @@ impl AnalysisSource {
         expected: Option<&str>,
         job: &JobContext,
     ) -> Result<Self, AppError> {
-        Self::open_matching(store, project_id, spec, "", None, expected, job)
+        Self::open_matching(store, project_id, spec, "", None, expected, true, job)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn open_matching(
         store: &ProjectsStore,
         project_id: Uuid,
@@ -119,6 +120,7 @@ impl AnalysisSource {
         literal: &str,
         extra: Option<crate::condition::Node>,
         expected: Option<&str>,
+        fold_extra: bool,
         job: &JobContext,
     ) -> Result<Self, AppError> {
         job.check_cancelled()?;
@@ -130,7 +132,8 @@ impl AnalysisSource {
                 "A cell match cannot refer to tags.".into(),
             ));
         }
-        let extra = if expected.is_none()
+        let extra = if fold_extra
+            && expected.is_none()
             && spec.filters.condition.is_none()
             && extra.is_some()
             && checked_search_node(spec.filters.search.as_deref(), extra.as_ref()).is_ok()
@@ -163,6 +166,7 @@ impl AnalysisSource {
         let ordered = query::ordered_rows(store, &meta, &spec, db, matches.as_ref(), job)?;
         // Check the table before narrowing it to a single observed value.
         check_result(ordered.result.result_token.as_deref(), expected)?;
+        let result_token = ordered.result.result_token.clone();
         let result = match extra {
             Some(node) => filter(QuerySpec::condition(node), Some(&ordered.result))?,
             None => ordered.result,
@@ -171,7 +175,7 @@ impl AnalysisSource {
             path,
             meta,
             ids: result.ids,
-            result_token: result.result_token,
+            result_token,
             annotation_version: ordered.version,
             flags: ordered.flags,
         })

@@ -64,9 +64,21 @@ pub fn read_project_schema_columns(path: &Path) -> Result<Vec<String>> {
     Ok(read_project_schema_and_row_count(path)?.0)
 }
 
+/// Open managed project data without following links or blocking on special files.
+pub(crate) fn open_data_file(path: &Path) -> std::io::Result<File> {
+    let metadata = std::fs::symlink_metadata(path)?;
+    if !metadata.file_type().is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Project data must be an ordinary file.",
+        ));
+    }
+    crate::source_file::open_regular(path)
+}
+
 /// Schema names and row count from one cached Parquet footer.
 pub fn read_project_schema_and_row_count(path: &Path) -> Result<(Vec<String>, usize)> {
-    let mut reader = ParquetReader::new(File::open(path)?);
+    let mut reader = ParquetReader::new(open_data_file(path)?);
     let columns = reader
         .schema()
         .context("failed to read parquet schema")?
@@ -84,7 +96,7 @@ pub(crate) fn project_data_schema(
     path: &Path,
     meta: &ProjectMeta,
 ) -> Result<std::sync::Arc<[String]>> {
-    let mut file = match File::open(path) {
+    let mut file = match open_data_file(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             bail!("Project data file missing.")
         }

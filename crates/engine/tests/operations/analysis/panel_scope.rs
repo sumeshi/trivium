@@ -758,6 +758,35 @@ fn timeline_reuses_bookmarked_matches_only_for_the_same_literal_and_revision() {
 }
 
 #[test]
+fn timestamp_less_single_log_with_no_matches_is_rejected() {
+    let (_root, store, project_id, _) = setup();
+    let query = || LogQuery {
+        project_id,
+        filters: QueryFilters::default(),
+        literal: "no-such-value".into(),
+        time: None,
+    };
+    let count = count_log(&store, query(), &JobContext::none()).unwrap();
+    assert_eq!(count.expected_count, 0);
+    let payload = OpenLogsPayload {
+        project_id,
+        logs: vec![LogInput {
+            query: query(),
+            count,
+            name: "events".into(),
+            fields: Vec::new(),
+        }],
+    };
+    let error = open_logs_csv(&store, payload, &JobContext::none()).unwrap_err();
+    assert_eq!(error.to_string(), "No matching events.");
+    assert_eq!(
+        ops::projects::list_projects(&store).unwrap().projects.len(),
+        1,
+        "an empty timeline must not create a temporary case"
+    );
+}
+
+#[test]
 fn opening_matches_copies_the_annotations_that_selected_the_rows() {
     use trivium_engine::jobs::{queue_job, JobKind, ProgressFn};
 

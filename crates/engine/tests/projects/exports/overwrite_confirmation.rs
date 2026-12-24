@@ -163,6 +163,31 @@ fn source_evidence_is_never_replaced_even_with_consent() {
 }
 
 #[test]
+fn source_evidence_remains_protected_when_case_metadata_id_is_mismatched() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("store")).unwrap();
+    let first_source = root.path().join("a.csv");
+    let second_source = root.path().join("b.csv");
+    let first = create(&store, &first_source);
+    let second = create(&store, &second_source);
+    let db = rusqlite::Connection::open(store.database_path(&first)).unwrap();
+    db.execute(
+        "UPDATE project_state SET metadata=json_set(metadata,'$.id',?1) WHERE singleton=1",
+        [Uuid::new_v4().to_string()],
+    )
+    .unwrap();
+    drop(db);
+
+    let before = fs::read(&first_source).unwrap();
+    let error = output("CSV", &store, second, first, &first_source, true).unwrap_err();
+    assert!(
+        error.to_string().contains("original evidence file"),
+        "{error}"
+    );
+    assert_eq!(fs::read(&first_source).unwrap(), before);
+}
+
+#[test]
 fn existing_aliases_require_consent_and_managed_aliases_remain_blocked() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("store")).unwrap();

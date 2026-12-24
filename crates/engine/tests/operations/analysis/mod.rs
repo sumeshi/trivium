@@ -1,5 +1,6 @@
 mod diff;
 mod dupes_null;
+mod extraction_snapshot;
 mod group;
 mod group_time;
 mod group_values;

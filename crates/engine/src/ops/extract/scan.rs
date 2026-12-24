@@ -1,4 +1,4 @@
-use std::{fs, path::Path, sync::Arc, time::SystemTime};
+use std::{path::Path, sync::Arc};
 
 use crate::{
     error::AppError,
@@ -52,7 +52,7 @@ pub(super) fn build(
     validate_metadata_size(&payload)?;
     let matcher = CompiledFormat::new(&payload.format)?;
     let path = store.project_dir(&payload.project_id).join("data.parquet");
-    let before = revision(&path)?;
+    let before = source_revision(&path)?;
     // Verify in display order. The scan below uses only membership.
     let (spec, expected) = match payload.scope {
         ExtractScope::All => (QuerySpec::default(), None),
@@ -107,7 +107,7 @@ pub(super) fn build(
         &mut accumulator,
         job,
     )?;
-    if before != revision(&path)? {
+    if before != source_revision(&path)? {
         return Err(AppError::Message(
             "The source data changed. Run extraction again.".into(),
         ));
@@ -121,15 +121,9 @@ pub(super) fn build(
     })
 }
 
-fn revision(path: &Path) -> Result<(u64, SystemTime), AppError> {
-    let metadata = fs::metadata(path)
-        .map_err(|error| AppError::Message(format!("Could not read extraction source: {error}")))?;
-    Ok((
-        metadata.len(),
-        metadata
-            .modified()
-            .map_err(|error| AppError::Message(error.to_string()))?,
-    ))
+fn source_revision(path: &Path) -> Result<[u8; 32], AppError> {
+    crate::source_identity::revision(path)
+        .map_err(|error| AppError::Message(format!("Could not read extraction source: {error}")))
 }
 
 fn walk(
