@@ -675,3 +675,32 @@ test("bulk deletion publishes the remaining tabs together and keeps every failed
   unsubscribe();
   controller.dispose();
 });
+test("failed datetime refresh derives effective kinds in both directions from inferred metadata", async () => {
+  const inferred = { c1: "string", c2: "datetime", c3: "string" } as const;
+  let formats: Record<string, string> = { c1: "yyyy", c2: "dd/MM/yyyy" };
+  const base = detail("a");
+  const { controller } = fixture({
+    loadProject: async id => ({
+      ...base, columns: ["c1", "c2", "c3"],
+      column_kinds: { c1: "datetime", c2: "datetime", c3: "string" },
+      inferred_column_kinds: { ...inferred },
+      project: { ...summary(id), meta: { ...summary(id).meta, datetime_formats: formats } },
+    }),
+    saveDateTimeFormat: async ({ columnId, pattern }) => {
+      const next = { ...formats };
+      if (pattern === null) delete next[columnId];
+      else next[columnId] = pattern;
+      formats = next;
+      return { datetimeFormats: Object.keys(next).length ? next : null, columnKinds: undefined };
+    },
+    loadColumnKinds: async () => { throw new Error("Job queue full."); },
+  });
+  await controller.selectProject("a");
+  await controller.saveDateTimeFormat({ projectId: "a", columnId: "c2", pattern: null, expected: "dd/MM/yyyy" });
+  assert.deepEqual(get(controller.state).projectDetail?.column_kinds,
+    { c1: "datetime", c2: "datetime", c3: "string" }, "clearing an override retains an inferred datetime");
+  await controller.saveDateTimeFormat({ projectId: "a", columnId: "c1", pattern: null, expected: "yyyy" });
+  assert.deepEqual(get(controller.state).projectDetail?.column_kinds,
+    { c1: "string", c2: "datetime", c3: "string" }, "clearing an override on a string column returns to string");
+  controller.dispose();
+});

@@ -18,7 +18,7 @@ export function appendConditionsAnd(
 ): EditorGroup {
   if (children.length === 0) return root;
   if (root.kind === "and" || (root.children.length === 0 && !root.literalEmpty)) {
-    return { ...root, kind: "and", children: [...root.children, ...children] };
+    return { ...root, kind: "and", collapsed: false, children: [...root.children, ...children] };
   }
   const { snippets: _snippets, ...manualRoot } = root;
   return {

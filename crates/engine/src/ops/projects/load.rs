@@ -49,12 +49,14 @@ pub fn load_project_with_job(
     let iocs = load_ioc_entries(&dir).map_err(AppError::from)?;
     job.check_cancelled()?;
     let annotations = crate::annotation_columns::annotation_sources(&meta);
+    let inferred_column_kinds = profile.kinds.clone();
     Ok(LoadProjectResponse {
         columns: meta.column_ids(),
         annotation_source_columns: annotations.known,
         possible_annotation_columns: annotations.possible,
         column_max_chars: profile.widths,
         column_kinds: effective_kinds(&meta, profile.kinds),
+        inferred_column_kinds,
         project: ProjectSummary { meta },
         iocs,
     })

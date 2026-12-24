@@ -123,6 +123,12 @@ menu.$capture_state().keydown(key('Escape'));
 assert.deepEqual(events.pop(),['close',{restoreFocus:true}]);assert.equal(prevented,5);
 menu.$capture_state().keydown(key('Tab'));
 assert.deepEqual(events.pop(),['close',{restoreFocus:true}]);assert.equal(prevented,5,'Tab retains normal focus traversal');
+let webkitStopped=0;
+menu.$capture_state().keydown({key:'Unidentified',code:'Tab',shiftKey:true,
+  preventDefault(){prevented++;},stopPropagation(){webkitStopped++;}});
+assert.deepEqual(events.pop(),['close',{restoreFocus:true}],'WebKit Shift+Tab dismisses the menu');
+assert.equal(webkitStopped,1);
+assert.equal(prevented,5,'WebKit Shift+Tab retains normal focus traversal');
 menu.$capture_state().outside({target:inside});menu.$capture_state().scrolling({target:inside});
 assert.deepEqual(events,[]);
 menu.$capture_state().outside({target:outside});menu.$capture_state().scrolling({target:outside});

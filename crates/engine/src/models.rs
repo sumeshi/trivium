@@ -307,7 +307,12 @@ pub struct LoadProjectResponse {
     #[ts(as = "Option<Vec<String>>", optional)]
     pub possible_annotation_columns: Vec<String>,
     pub column_max_chars: HashMap<String, usize>,
+    /// Effective kinds after applying explicit datetime formats.
     pub column_kinds: HashMap<String, String>,
+    /// Profile-inferred kinds before explicit datetime formats are applied.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    #[ts(as = "Option<HashMap<String, String>>", optional)]
+    pub inferred_column_kinds: HashMap<String, String>,
     pub iocs: Vec<IocEntry>,
 }
 

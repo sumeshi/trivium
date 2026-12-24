@@ -2,6 +2,7 @@
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import PanelAction from '../PanelAction.svelte';
   import { copyWithFeedback } from '../../utils/clipboard';
+  import { isTabKey } from '../../utils/keyboard';
 
   export let label: string;
   export let sourcePath: string | null = null;
@@ -39,7 +40,7 @@
     if (!(event.target instanceof Node) || !menu?.contains(event.target)) close();
   };
   const keydown = (event: KeyboardEvent) => {
-    if (event.key === 'Escape' || event.key === 'Tab') {
+    if (event.key === 'Escape' || isTabKey(event)) {
       if (event.key === 'Escape') event.preventDefault();
       event.stopPropagation();
       close(true);

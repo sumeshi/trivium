@@ -42,10 +42,11 @@ export interface PresetData {
   unknown_columns: string[];
 }
 export type LoadProjectResponse = Omit<Wire.LoadProjectResponse,
-  "project" | "column_max_chars" | "column_kinds" | "iocs"> & {
+  "project" | "column_max_chars" | "column_kinds" | "inferred_column_kinds" | "iocs"> & {
   project: ProjectSummary;
   column_max_chars: Record<string, number>;
   column_kinds: Record<string, ColumnKind>;
+  inferred_column_kinds?: Record<string, ColumnKind>;
   iocs: IocEntry[];
 };
 export type ViewState = Omit<Wire.ViewState,

@@ -722,20 +722,31 @@ export function createProjectController(
     if (!isCurrent()) return;
     let kinds = columnKinds;
     if (!kinds) {
-      const currentKinds = get(state).projectDetail?.column_kinds ?? {};
-      if (edit.pattern !== null) {
-        kinds = { ...currentKinds, [edit.columnId]: "datetime" };
-      } else {
-        try {
-          kinds = await backend.loadColumnKinds(edit.projectId);
-        } catch {
-          // Only an explicit override hides the column's inferred kind.
-          if (edit.expected !== null) {
-            kinds = { ...currentKinds };
-            delete kinds[edit.columnId];
-          }
+      const detail = get(state).projectDetail;
+      const inferred = detail?.inferred_column_kinds;
+      if (inferred) {
+        // Derive effective kinds from the profile baseline so clearing or adding
+        // a format does not depend on a profile refresh.
+        kinds = { ...inferred };
+        for (const [columnId, format] of Object.entries(datetimeFormats ?? {})) {
+          if (format && columnId in kinds) kinds[columnId] = "datetime";
         }
-        if (!isCurrent()) return;
+      } else {
+        const currentKinds = detail?.column_kinds ?? {};
+        if (edit.pattern !== null) {
+          kinds = { ...currentKinds, [edit.columnId]: "datetime" };
+        } else {
+          try {
+            kinds = await backend.loadColumnKinds(edit.projectId);
+          } catch {
+            // Only an explicit override hides the column's inferred kind.
+            if (edit.expected !== null) {
+              kinds = { ...currentKinds };
+              delete kinds[edit.columnId];
+            }
+          }
+          if (!isCurrent()) return;
+        }
       }
     }
     patchActiveProject(edit.projectId, { datetime_formats: datetimeFormats ?? undefined }, kinds);

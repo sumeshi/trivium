@@ -39,6 +39,7 @@
   let dialogEl: HTMLDivElement | null = null;
   let scrollEl: HTMLDivElement | null = null;
   let previousFocus: HTMLElement | null = null;
+  let restoringFocus = false;
   let focusProject = '';
   let focusRow: string | undefined;
   let focusColumn: string | undefined;
@@ -116,7 +117,12 @@
     dispatch('jump', destination);
   }
 
-  const closeCell = () => { expandedCell.set(null); restoreFocus(); };
+  const closeCell = () => {
+    restoringFocus = true;
+    expandedCell.set(null);
+    restoreFocus();
+    restoringFocus = false;
+  };
   async function toggleBookmark() {
     const target = $expandedCell;
     if (!target) return;
@@ -160,15 +166,45 @@
         : scrollEl.scrollTop + (event.key === 'PageDown' ? page : -page);
       scrollEl.focus({ preventScroll: true });
     } else if (isTabKey(event) && dialogEl) {
-      const items = [...dialogEl.querySelectorAll<HTMLElement>('a[href], button:not(:disabled), select:not(:disabled), [tabindex="0"]')];
-      const first = items[0], last = items.at(-1);
-      if (event.shiftKey && document.activeElement === first && last) {
+      const items = [...dialogEl.querySelectorAll<HTMLElement>(
+        'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]',
+      )];
+      if (!items.length) {
+        event.preventDefault();
+        dialogEl.focus({ preventScroll: true });
+        return;
+      }
+      const first = items[0], last = items[items.length - 1];
+      const active = items.indexOf(document.activeElement as HTMLElement);
+      if (event.shiftKey && (active === 0 || active < 0)) {
         event.preventDefault(); last.focus();
-      } else if (!event.shiftKey && document.activeElement === last && first) {
+      } else if (!event.shiftKey && (active === items.length - 1 || active < 0)) {
         event.preventDefault(); first.focus();
       }
     }
   };
+
+  const keepDialogFocus = (event: FocusEvent) => {
+    if (restoringFocus || !$expandedCell || !dialogEl?.isConnected) return;
+    const target = event.target;
+    if (target instanceof Node && dialogEl.contains(target)) return;
+    (scrollEl?.isConnected ? scrollEl : dialogEl).focus({ preventScroll: true });
+  };
+
+  async function retryField(column: string) {
+    const target = $expandedCell;
+    if (!target) return;
+    details.retry(column);
+    await tick();
+    if (!alive || !$expandedCell || !dialogEl?.isConnected) return;
+    if (document.activeElement && document.activeElement !== document.body
+      && dialogEl.contains(document.activeElement)) return;
+    const field = [...dialogEl.querySelectorAll<HTMLElement>('.row-detail-field')]
+      .find(node => node.dataset.columnId === column);
+    const retry = field?.querySelector<HTMLButtonElement>('button[aria-label^="Retry "]');
+    const focusTarget = retry?.isConnected ? retry : scrollEl?.isConnected ? scrollEl : dialogEl;
+    focusTarget.focus({ preventScroll: true });
+  }
 
   const visibleFields = () => {
     if (!scrollEl) return;
@@ -356,7 +392,7 @@
   };
 </script>
 
-<svelte:window on:keydown|capture={blockHistoryShortcut} />
+<svelte:window on:keydown|capture={blockHistoryShortcut} on:focusin|capture={keepDialogFocus} />
 
 {#if $expandedCell}
   <div class="dialog-backdrop cell-dialog-backdrop" role="presentation" use:dismissOnBackdrop={closeCell}>
@@ -424,7 +460,7 @@
               <dd class="row-field-body">
                 {#if field?.state === 'error'}
                   <p class="memo-error">Failed to load the full field value: {field.error}</p>
-                  <button type="button" class="ghost compact-action" aria-label={`Retry ${label}`} on:click={() => details.retry(column)}>Retry</button>
+                  <button type="button" class="ghost compact-action" aria-label={`Retry ${label}`} on:click={() => retryField(column)}>Retry</button>
                 {:else if value}
                   {#if value.kind === 'missing'}
                     <span class="row-field-value row-field-empty" data-value-kind="missing">Missing field</span>
