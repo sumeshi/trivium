@@ -190,9 +190,9 @@
   .bulk-flag-critical { color: var(--danger); }
   .bulk-unflag { min-width: 25px; color: var(--muted); }
   .bulk-flag:hover, .bulk-unflag.selected { background: var(--accent-soft); border-color: var(--accent-border); }
-  .bulk-flag-safe.selected { background: var(--flag-safe-selected-bg, var(--positive)); color: var(--flag-safe-selected-fg, var(--flag-selected-text)); border-color: var(--flag-safe-selected-border, var(--positive)); }
-  .bulk-flag-suspicious.selected { background: var(--flag-suspicious-selected-bg, var(--warning)); color: var(--flag-suspicious-selected-fg, var(--flag-selected-text)); border-color: var(--flag-suspicious-selected-border, var(--warning)); }
-  .bulk-flag-critical.selected { background: var(--flag-critical-selected-bg, var(--danger)); color: var(--flag-critical-selected-fg, var(--flag-selected-text)); border-color: var(--flag-critical-selected-border, var(--danger)); }
+  .bulk-flag-safe.selected { background: var(--flag-safe-selected-bg, var(--positive)); color: var(--flag-safe-selected-fg, var(--flag-selected-text)); border-color: var(--flag-safe-selected-border); }
+  .bulk-flag-suspicious.selected { background: var(--flag-suspicious-selected-bg, var(--warning)); color: var(--flag-suspicious-selected-fg, var(--flag-selected-text)); border-color: var(--flag-suspicious-selected-border); }
+  .bulk-flag-critical.selected { background: var(--flag-critical-selected-bg, var(--danger)); color: var(--flag-critical-selected-fg, var(--flag-selected-text)); border-color: var(--flag-critical-selected-border); }
   .bulk-flag:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
   .bulk-clear { display: inline-flex; justify-self: start; align-items: center; gap: 5px; white-space: nowrap; }
   .bulk-tag { display: flex; align-items: center; min-width: 0; gap: 5px; }

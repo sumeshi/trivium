@@ -83,8 +83,36 @@ test("six theme controls retain inherited colors without changing built-in or se
   assert.equal(normalizeThemeHex("#12345678"), null);
   assert.equal(validThemeDraft({ ...draft, colors: { ...draft.colors, fg: "#1" } }), null);
   assert.equal(validThemeDraft({ ...draft, name: " " }), null);
+  assert.ok(validThemeDraft(draft));
   assert.equal(themeContrastWarning(draft), "");
-  assert.match(themeContrastWarning({ ...draft, colors: { ...draft.colors, fg: draft.colors.surface } }), /Main text.*low contrast/);
+  assert.match(themeContrastWarning({ ...draft, colors: { ...draft.colors, surface: draft.colors.fg } }), /Main text.*table background/);
+  const sameBackground = { ...draft, colors: { ...draft.colors, fg: draft.colors.bg } };
+  assert.match(themeContrastWarning(sameBackground), /Main text.*window background/);
+  assert.equal(validThemeDraft(sameBackground), null);
+  assert.match(themeContrastWarning({ ...draft, colors: { ...draft.colors, "surface-weak": draft.colors.fg } }), /Main text.*weak surface/);
+  assert.match(themeContrastWarning({ ...draft, colors: { ...draft.colors, muted: draft.colors["surface-weak"] } }), /Secondary text.*low contrast/);
+  assert.match(themeContrastWarning({ ...draft, colors: { ...draft.colors, accent: draft.colors.bg } }), /Accent has low contrast/);
+  assert.match(themeContrastWarning({ ...draft, colors: { ...draft.colors, "accent-contrast": draft.colors.accent } }), /Accent text.*low contrast/);
+});
+
+test("low-contrast drafts and imports are rejected before writing", async () => {
+  await environment(async f => {
+    const draft = createThemeDraft("dark", "editor-contrast-copy");
+    const sameBackground = { ...draft, colors: { ...draft.colors, fg: draft.colors.bg } };
+    const weakSurface = { ...draft, colors: { ...draft.colors, "surface-weak": draft.colors.fg } };
+    const preview = beginThemePreview();
+    assert.ok(preview.apply(sameBackground), "editor preview still paints the warning draft");
+    assert.throws(() => preview.save(sameBackground), /Main text.*low contrast/);
+    preview.cancel();
+    for (const [id, definition] of [["low-contrast-bg", sameBackground], ["low-contrast-weak", weakSurface]] as const) {
+      const path = `/source/${id}.json`;
+      f.files.set(path, JSON.stringify({ ...definition, id }));
+      await assert.rejects(importThemeFile(path), /low contrast/);
+      assert.equal(getUserTheme(`user:${id}`), null);
+      assert.equal(f.files.has(`/managed/themes/${id}.json`), false);
+    }
+    assert.deepEqual(f.writes, []);
+  });
 });
 
 test("editing previews paint only and cancel restores the selected theme without writing preferences", async () => {
@@ -135,21 +163,21 @@ test("saving a builtin copy and editing the saved profile retain its ID and pers
   await environment(async f => {
     await setTheme("dark");
     const draft = createThemeDraft("dark", "editor-roundtrip-copy");
-    draft.name = "Investigation palette"; draft.colors.accent = "#345678";
+    draft.name = "Investigation palette"; draft.colors.accent = "#bbddff";
     const preview = beginThemePreview(); preview.apply(draft);
     assert.equal(await preview.save(draft), "user:editor-roundtrip-copy");
     assert.equal(get(theme), "user:editor-roundtrip-copy");
     assert.equal(JSON.parse(f.files.get("/managed/theme.json")!).theme, get(theme));
     assert.equal(JSON.parse(f.cache.get("trivium:theme")!).theme, get(theme));
     const saved = JSON.parse(f.files.get("/managed/themes/editor-roundtrip-copy.json")!);
-    assert.equal(saved.name, draft.name); assert.equal(saved.colors.accent, "#345678");
+    assert.equal(saved.name, draft.name); assert.equal(saved.colors.accent, "#bbddff");
     assert.equal(Object.hasOwn(saved.colors, "accent-border"), false);
     const editing = createThemeDraft(get(theme), "unused-new-id");
     assert.equal(editing.id, draft.id);
-    editing.colors.accent = "#654321";
+    editing.colors.accent = "#aaccee";
     const next = beginThemePreview(); await next.save(editing);
     assert.equal(get(theme), "user:editor-roundtrip-copy");
-    assert.equal(getUserTheme(get(theme))?.colors.accent, "#654321");
+    assert.equal(getUserTheme(get(theme))?.colors.accent, "#aaccee");
     assert.equal([...f.files.keys()].filter(path => path.startsWith("/managed/themes/")).length, 1);
   });
 });
@@ -159,7 +187,7 @@ test("accent edits inherit focus color unless the imported profile specifies one
     for (const [id, border] of [["editor-auto-focus", undefined], ["editor-fixed-focus", "#729ace"]]) {
       const path = `/source/${id}.json`;
       f.files.set(path, JSON.stringify({ type: "trivium-theme", version: 1, id, name: id, base: "trivium",
-        colors: { accent: "#123456", "accent-border": border, "surface-weak": "#223344" } }));
+        colors: { accent: "#9ec5ef", "accent-border": border, "surface-weak": "#223344" } }));
       const imported = await importThemeFile(path);
       assert.ok(imported);
       const draft = createThemeDraft(imported, "unused-new-id");
@@ -243,7 +271,7 @@ test("stale edits and confirmed imports protect a newer theme without blocking c
     f.files.set("/source/theme.json", JSON.stringify(original));
     await importThemeFile("/source/theme.json");
     const preview = beginThemePreview();
-    const edited = withPreviewColor(original, "accent", "#654321");
+    const edited = withPreviewColor(original, "accent", "#aaccee");
     const newer = JSON.stringify({ ...original, name: "Newer" });
     f.files.set(path, newer);
     await assert.rejects(preview.save(edited), /theme changed/);
@@ -265,7 +293,7 @@ test("a failed replacement retains the saved profile and its selected palette", 
     const draft = createThemeDraft("dark", "editor-preserved-copy");
     const first = beginThemePreview(); await first.save(draft);
     const path = "/managed/themes/editor-preserved-copy.json", original = f.files.get(path);
-    const editing = withPreviewColor(createThemeDraft(get(theme), "unused"), "accent", "#654321");
+    const editing = withPreviewColor(createThemeDraft(get(theme), "unused"), "accent", "#aaccee");
     f.fail(true);
     const preview = beginThemePreview(); preview.apply(editing);
     await assert.rejects(preview.save(editing), /Theme disk failure/);
@@ -282,15 +310,15 @@ test("a preference-only failure reports the committed profile and keeps its pale
     await setTheme("dark");
     const draft = createThemeDraft("dark", "editor-preference-failure");
     await beginThemePreview().save(draft);
-    const changed = withPreviewColor(draft, "accent", "#654321");
+    const changed = withPreviewColor(draft, "accent", "#aaccee");
     f.fail(destination => destination === "/managed/theme.json");
     const preview = beginThemePreview(); preview.apply(changed);
     await assert.rejects(preview.save(changed), /Theme saved, but its selection preference could not be stored/);
-    assert.equal(JSON.parse(f.files.get("/managed/themes/editor-preference-failure.json")!).colors.accent, "#654321");
-    assert.equal(getUserTheme(get(theme))?.colors.accent, "#654321");
-    assert.equal(f.styles.get("--accent"), "#654321");
+    assert.equal(JSON.parse(f.files.get("/managed/themes/editor-preference-failure.json")!).colors.accent, "#aaccee");
+    assert.equal(getUserTheme(get(theme))?.colors.accent, "#aaccee");
+    assert.equal(f.styles.get("--accent"), "#aaccee");
     preview.cancel();
-    assert.equal(f.styles.get("--accent"), "#654321", "Cancel cannot paint a stale definition over the committed profile");
+    assert.equal(f.styles.get("--accent"), "#aaccee", "Cancel cannot paint a stale definition over the committed profile");
     await assert.rejects(flushAllSaves(), /save or export failed/);
   });
 });
