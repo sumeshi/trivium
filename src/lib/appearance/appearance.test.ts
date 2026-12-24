@@ -6,7 +6,7 @@ import { DEFAULT_THEME, EDITABLE_THEME_COLORS, exportTheme, getUserTheme, parseC
   registerUserTheme, THEME_OPTIONS, themeBase, themeTokens } from "./themeModel.ts";
 import type { UserTheme } from "./themeModel.ts";
 import { MAX_THEME_BYTES, MAX_USER_THEMES } from "../generated/engine.ts";
-import { initTheme, importThemeFile, setTheme, theme } from "./theme.ts";
+import { initTheme, importThemeFile, setTheme, theme, themeCatalogWarning, themeSelectionWarning } from "./theme.ts";
 import { clearWallpaper, importWallpaper, initWallpaper, setWallpaperSettings, wallpaper, wallpaperWarning } from "./appearance.ts";
 import { DEFAULT_WALLPAPER, parseWallpaperImage, parseWallpaperSettings, wallpaperVisible } from "./appearanceModel.ts";
 import { flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from "../workspace/saveDrain.ts";
@@ -252,6 +252,33 @@ test("invalid native settings cannot revive stale cached preferences", async () 
     assert.equal(get(theme), DEFAULT_THEME);
     assert.deepEqual(get(wallpaper).settings, DEFAULT_WALLPAPER);
     assert.equal(f.writes.length, 0);
+    assert.equal(parseSavedTheme(f.cache.get("trivium:theme")), DEFAULT_THEME);
+    assert.equal(parseCachedThemePaint(f.cache.get("trivium:theme"), f.cache.get("trivium:theme-paint"))?.theme, DEFAULT_THEME);
+    assert.match(get(themeSelectionWarning), /selected theme/);
+    f.readHandler(async () => { throw new Error("Native preferences are not available"); });
+    await Promise.all([initTheme(), initWallpaper()]);
+    assert.equal(get(theme), DEFAULT_THEME, "a later native read failure must not revive the invalid theme");
+    assert.deepEqual(get(wallpaper).settings, DEFAULT_WALLPAPER);
+  });
+});
+
+test("theme selection warnings are separate from catalog warnings and clear on selection", async () => {
+  await environment(async f => {
+    f.cache.set("trivium:theme", JSON.stringify({ theme: "dark" }));
+    f.files.set("/managed/theme.json", JSON.stringify({ theme: "absent" }));
+    await initTheme();
+    assert.equal(get(theme), DEFAULT_THEME);
+    assert.match(get(themeSelectionWarning), /selected theme/);
+    assert.equal(get(themeCatalogWarning), "");
+    await setTheme("dark");
+    assert.equal(get(themeSelectionWarning), "");
+    assert.equal(get(themeCatalogWarning), "");
+    f.files.set("/managed/themes/broken.json", "{");
+    await initTheme();
+    assert.match(get(themeCatalogWarning), /broken\.json/);
+    await setTheme("light");
+    assert.match(get(themeCatalogWarning), /broken\.json/);
+    assert.equal(get(themeSelectionWarning), "");
   });
 });
 

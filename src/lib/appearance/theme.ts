@@ -1,11 +1,11 @@
 import { mkdir, readDir } from "@tauri-apps/plugin-fs";
-import { readPreference, writePreference } from "../preferences.ts";
+import { readPreferenceState, writePreference } from "../preferences.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { appLocalDataDir, join } from "@tauri-apps/api/path";
 import { get, writable } from "svelte/store";
 import { createCachedTheme, createThemePreference, DEFAULT_THEME, EDITABLE_THEME_COLORS, getUserTheme, parseSavedTheme,
-  parseTheme, parseUserTheme, registerUserTheme, THEME_OPTIONS, THEME_PAINT_STORAGE_KEY, THEME_STORAGE_KEY,
-  themeBase } from "./themeModel.ts";
+  parseSavedThemeReference, parseTheme, parseUserTheme, registerUserTheme, THEME_OPTIONS, THEME_PAINT_STORAGE_KEY,
+  THEME_STORAGE_KEY, themeBase } from "./themeModel.ts";
 import type { Theme, UserTheme } from "./themeModel.ts";
 import { acceptSave, acceptSavePreparation, trackAcceptedSave } from "../workspace/saveDrain.ts";
 import { CatalogRejectedError, rethrowCatalogError } from "../errors.ts";
@@ -26,6 +26,7 @@ let pendingWrite = Promise.resolve();
 export const theme = writable<Theme>(DEFAULT_THEME);
 export const themeOptions = writable<Array<{ value: Theme; label: string }>>([...THEME_OPTIONS]);
 export const themeCatalogWarning = writable("");
+export const themeSelectionWarning = writable("");
 
 function applyThemeAttr(next: Theme) {
   applyDefinition(themeBase(next), getUserTheme(next)?.colors ?? {});
@@ -33,6 +34,7 @@ function applyThemeAttr(next: Theme) {
 function selectTheme(next: Theme) {
   themeRevision += 1;
   previewOwner = null;
+  themeSelectionWarning.set("");
   applyThemeAttr(next);
   theme.set(next);
 }
@@ -88,14 +90,27 @@ export async function initTheme() {
     if (load === catalogLoad) themeCatalogWarning.set(error instanceof Error ? error.message : "Could not load custom themes.");
   }
   await pendingWrite;
-  const raw = await readPreference("theme.json", THEME_KEY);
+  const read = await readPreferenceState("theme.json", THEME_KEY);
   if (revision !== themeRevision) return;
+  const raw = read.text;
   const saved = parseSavedTheme(raw);
   const next = saved ?? DEFAULT_THEME;
+  const catalogWarning = get(themeCatalogWarning);
+  const reference = raw === null ? null : parseSavedThemeReference(raw);
   if (saved || raw === null) {
     cacheThemePreference(next, JSON.stringify(createThemePreference(next)));
-  } else if (!get(themeCatalogWarning)) {
-    themeCatalogWarning.set("Could not load the selected theme. Using the default theme.");
+    themeSelectionWarning.set("");
+  } else if (reference === null) {
+    // A malformed or unknown saved preference must replace stale browser cache.
+    cacheThemePreference(next, JSON.stringify(createThemePreference(next)));
+    themeSelectionWarning.set("Could not load the selected theme. Using the default theme.");
+  } else {
+    // A valid reference to an unavailable user theme may still load after the
+    // catalog recovers; preserve cached paint only while catalog loading failed.
+    if (!catalogWarning) {
+      cacheThemePreference(next, JSON.stringify(createThemePreference(next)));
+    }
+    themeSelectionWarning.set("Could not load the selected theme. Using the default theme.");
   }
   if (previewOwner === null) applyThemeAttr(next);
   theme.set(next);
