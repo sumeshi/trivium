@@ -220,30 +220,6 @@ fn saved_views_validate_search_syntax_and_size_before_replacing_the_view() {
 }
 
 #[test]
-fn legacy_invalid_search_is_cleared_on_load_and_can_be_saved() {
-    let (_root, store, id, _) = setup();
-    let directory = store.project_dir(&id);
-    let mut invalid = sample_state();
-    invalid.search = "|".into();
-    save_setting_bytes(
-        &directory,
-        "view_state",
-        &serde_json::to_vec(&invalid).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(load_status(&store, id), "ok");
-    let loaded = load(&store, id).expect("legacy invalid search should still load");
-    assert_eq!(loaded.search, "");
-    assert_eq!(loaded.search_columns, invalid.search_columns);
-    assert_eq!(loaded.flag_filter, invalid.flag_filter);
-    assert_eq!(loaded.condition, invalid.condition);
-    let mut repaired = loaded;
-    repaired.search = "powershell".into();
-    save(&store, id, &repaired);
-    assert_eq!(load(&store, id), Some(repaired));
-}
-
-#[test]
 fn saved_views_validate_pattern_rules_before_replacing_the_view() {
     let (_root, store, id, _) = setup();
     let state = |pattern: &str| ViewState {
@@ -353,6 +329,7 @@ fn unsupported_saved_view_shapes_are_unreadable_and_preserved() {
     for value in [
         json!({"version": 0, "search": "old"}),
         json!({"search": "unknown"}),
+        json!({"version": VIEW_STATE_VERSION, "search": "|"}),
         json!({"version": VIEW_STATE_VERSION, "flagFilter": ""}),
         json!({"version": VIEW_STATE_VERSION, "flagFilter": "future"}),
         json!({"version": VIEW_STATE_VERSION, "searchColumns": ["unknown"]}),

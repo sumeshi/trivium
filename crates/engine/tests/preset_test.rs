@@ -662,17 +662,6 @@ fn preset_layout_remaps_reordered_sources_and_preserves_omission_and_resets() {
     let loaded = load_preset(&store, load_payload(Some(target), &destination)).unwrap();
     assert_eq!(loaded.column_order, Some(Vec::new()));
     assert_eq!(loaded.column_widths, Some(Default::default()));
-    let saved_reset: serde_json::Value =
-        serde_json::from_slice(&fs::read(&destination).unwrap()).unwrap();
-    assert_eq!(saved_reset["resetLayout"], true);
-
-    // Presets from older builds wrote empty layout fields without the marker.
-    let mut legacy_reset = saved_reset.clone();
-    legacy_reset.as_object_mut().unwrap().remove("resetLayout");
-    fs::write(&destination, serde_json::to_vec(&legacy_reset).unwrap()).unwrap();
-    let loaded = load_preset(&store, load_payload(Some(target), &destination)).unwrap();
-    assert!(loaded.column_order.is_none());
-    assert!(loaded.column_widths.is_none());
 
     let mut payload = save_payload(source, &ids, &destination);
     payload.allow_overwrite = true;
