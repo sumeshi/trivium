@@ -10,7 +10,7 @@ import { conditionTags, markAnnotationsChanged, markBulkAnnotationsChanged, forg
 import { acceptSave, trackAcceptedSave } from "./workspace/saveDrain.ts";
 import { waitForWorkspaceSave } from "./workspace/session.ts";
 import { applyBulkAnnotation } from "./annotations/bulkAnnotation.ts";
-import { CatalogRejectedError, rethrowCatalogError, BulkUndoRejectedError, importSourceErrorMessage, isBulkUndoRejected, isDateTimeFormatRejection, isJobCancelled, isMemoConflict, isResultChanged, isStorageRejected, rethrowStorageRejection } from "./errors.ts";
+import { CatalogRejectedError, rethrowCatalogError, BulkUndoRejectedError, importSourceErrorMessage, isBulkUndoRejected, isJobCancelled, isMemoConflict, isResultChanged, isStorageRejected, rethrowStorageRejection } from "./errors.ts";
 import { IocRuleSourceError, isIocRuleSourceError, persistAndApplyIocRule, type ApplyIocRuleArgs, type IocApplyProgress, type IocApplyResult } from "./annotations/iocRules.ts";
 import type {
   IocEntry,
@@ -529,7 +529,7 @@ class NativeBackend implements Backend {
   saveDateTimeFormat({ expected, ...request }: DateTimeFormatEdit): Promise<DateTimeFormatSetting> {
     return acceptSave(
       () => invoke<DateTimeFormatSetting>("save_datetime_format", { request, expected }).catch(rethrowStorageRejection),
-      isDateTimeFormatRejection,
+      isStorageRejected,
     );
   }
 

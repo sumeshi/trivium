@@ -65,59 +65,9 @@ export function rethrowStorageRejection(error: unknown): never {
   throw error;
 }
 
-const STORAGE_REJECTION_MESSAGES = new Set<string>([
-  "Project not found.",
-  "Column not found.",
-  "Choose a regular file as the output destination.",
-  "Unsupported view state version.",
-  "View row is outside the supported range.",
-  "View column widths must be positive.",
-  "Duplicate view column.",
-  "Invalid preset search columns.",
-  "Invalid preset column order.",
-  "Invalid preset column widths.",
-]);
-const STORAGE_REJECTION_PREFIXES = [
-  "The description changed.",
-  "The date/time format changed.",
-  "Overwrite confirmation required: ",
-  "Choose a different file name: ",
-  "Unknown view column: ",
-  "Duplicate view column.",
-  "Invalid column format. ",
-  "Invalid grouping settings ",
-  "View condition must be ",
-  "Existing view state is ",
-  "Unknown preset search column: ",
-  "Preset search column ",
-];
-
 export function isStorageRejected(error: unknown): boolean {
-  return matchesError(error, (current, message) =>
-    current instanceof StorageRejectedError
-    || STORAGE_REJECTION_MESSAGES.has(message)
-    || STORAGE_REJECTION_PREFIXES.some(prefix => message.startsWith(prefix)));
-}
-
-const DATE_TIME_FORMAT_REJECTION_MESSAGES = new Set<string>([
-  "Enter a valid date/time format.",
-  "Include yyyy, MM, and dd in the format.",
-  "Column not found.",
-  "Project not found.",
-]);
-const DATE_TIME_FORMAT_REJECTION_PREFIXES = [
-  "Unknown format token: ",
-  "The format repeats the ",
-  "Include HH and mm together",
-  "Close the quoted literal",
-  "The date/time format changed.",
-];
-
-export function isDateTimeFormatRejection(error: unknown): boolean {
-  return matchesError(error, (current, message) =>
-    current instanceof StorageRejectedError
-    || DATE_TIME_FORMAT_REJECTION_MESSAGES.has(message)
-    || DATE_TIME_FORMAT_REJECTION_PREFIXES.some(prefix => message.startsWith(prefix)));
+  return matchesError(error, current =>
+    current instanceof StorageRejectedError || rejectionMessage(current) !== null);
 }
 
 export function isMemoConflict(error: unknown): boolean {

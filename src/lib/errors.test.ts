@@ -11,7 +11,6 @@ import {
   importSourceErrorMessage,
   isBulkPreviewStale,
   isBulkUndoRejected,
-  isDateTimeFormatRejection,
   isJobCancelled,
   isJobLimitError,
   isMemoConflict,
@@ -132,14 +131,12 @@ test("storage rejections preserve their message and classify expected failures",
   const rejection = new StorageRejectedError("Invalid format regex: bad");
   assert.equal(isStorageRejected(rejection), true);
   assert.equal(isStorageRejected(wrapped(rejection)), true);
-  assert.equal(isDateTimeFormatRejection(rejection), true);
-  assert.equal(isDateTimeFormatRejection("Unknown format token: q."), true);
-  assert.equal(isDateTimeFormatRejection("Disk full."), false);
-  assert.equal(isStorageRejected("Invalid preset search columns."), true);
+  assert.equal(isStorageRejected("Unknown format token: q."), false);
+  assert.equal(isStorageRejected("Invalid preset search columns."), false);
   assert.equal(isStorageRejected({ catalogError: "Unknown view column: c9." }), true);
   assert.equal(isStorageRejected("Disk full."), false);
   assert.equal(errorMessage({ rejection: "Enter a valid date/time format." }), "Enter a valid date/time format.");
-  assert.equal(isDateTimeFormatRejection({ rejection: "Enter a valid date/time format." }), true);
+  assert.equal(isStorageRejected({ rejection: "Enter a valid date/time format." }), true);
   const plain = new Error("Disk full.");
   assert.throws(() => rethrowStorageRejection(plain), error => error === plain);
   const malformed = { rejection: 1 };

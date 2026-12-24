@@ -105,6 +105,7 @@ test("format validation rejections keep close available while actual save failur
   const validation = "Enter a valid date/time format.";
   for (const [rejection, blocksClose] of [
     [{ rejection: validation }, false],
+    [validation, true],
     ["Disk full.", true],
   ] as const) {
     const message = typeof rejection === "string" ? rejection : rejection.rejection;
