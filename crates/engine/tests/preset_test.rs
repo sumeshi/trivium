@@ -1293,7 +1293,7 @@ fn qualified_internal_ids_cannot_silently_target_another_source_after_reordering
         }
         fs::write(&destination, preset.to_string()).unwrap();
         let error = load_preset(&store, load_payload(Some(swapped), &destination)).unwrap_err();
-        assert!(String::from(error).contains("Unknown preset search column"));
+        assert!(String::from(error).contains("Unknown search column"));
     }
 }
 
