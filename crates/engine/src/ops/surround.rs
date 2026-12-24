@@ -11,8 +11,10 @@ use anyhow::Context;
 
 pub use super::rows::AnalysisRowsResponse as SurroundingRowsResponse;
 use super::{
-    analysis_data::analysis_values, cell::get_cell_with_meta, query::cancellable_order,
-    rows::AnalysisRequest,
+    analysis_data::analysis_values,
+    cell::get_cell_with_meta,
+    query::cancellable_order,
+    rows::{AnalysisPage, AnalysisRequest},
 };
 
 /// `neighbors` takes `count` parsed rows before and after the anchor in time order.
@@ -48,7 +50,7 @@ pub fn surrounding_rows_with_job(
     payload: SurroundingRowsPayload,
     job: &JobContext,
 ) -> Result<SurroundingRowsResponse, AppError> {
-    surrounding_rows_page(store, payload.into(), job)
+    surrounding_rows_read(store, payload, AnalysisPage::default(), true, job)
 }
 
 pub fn surrounding_rows_page(
@@ -60,6 +62,16 @@ pub fn surrounding_rows_page(
         selection: payload,
         page,
     } = request;
+    surrounding_rows_read(store, payload, page, false, job)
+}
+
+fn surrounding_rows_read(
+    store: &ProjectsStore,
+    payload: SurroundingRowsPayload,
+    page: AnalysisPage,
+    all: bool,
+    job: &JobContext,
+) -> Result<SurroundingRowsResponse, AppError> {
     job.check_cancelled()?;
     let (meta, _) = store.project_data(&payload.project_id)?;
     let field = meta.require_column(&payload.column)?;
@@ -70,7 +82,7 @@ pub fn surrounding_rows_page(
         payload.mode,
         payload.count,
     );
-    page.read(store, &meta, &key, job, || {
+    let resolve = || {
         let rows = surrounding_indices(
             store,
             &meta,
@@ -81,7 +93,12 @@ pub fn surrounding_rows_page(
             job,
         )?;
         Ok((rows.len(), rows.into_iter()))
-    })
+    };
+    if all {
+        page.read_all(store, &meta, &key, job, resolve)
+    } else {
+        page.read(store, &meta, &key, job, resolve)
+    }
 }
 
 pub(super) fn surrounding_indices(

@@ -8,8 +8,8 @@ use crate::project_io::ProjectBatchReader;
 use crate::store::ProjectsStore;
 use crate::value_utils::{json_kind, CellColumns};
 
-use super::rows::AnalysisRequest;
 pub use super::rows::AnalysisRowsResponse as DupesResponse;
+use super::rows::{AnalysisPage, AnalysisRequest};
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -39,7 +39,7 @@ pub fn duplicate_rows_with_job(
     payload: DupesPayload,
     job: &JobContext,
 ) -> Result<DupesResponse, AppError> {
-    duplicate_rows_page(store, payload.into(), job)
+    duplicate_rows_read(store, payload, AnalysisPage::default(), true, job)
 }
 
 pub fn duplicate_rows_page(
@@ -51,6 +51,16 @@ pub fn duplicate_rows_page(
         selection: payload,
         page,
     } = request;
+    duplicate_rows_read(store, payload, page, false, job)
+}
+
+fn duplicate_rows_read(
+    store: &ProjectsStore,
+    payload: DupesPayload,
+    page: AnalysisPage,
+    all: bool,
+    job: &JobContext,
+) -> Result<DupesResponse, AppError> {
     job.check_cancelled()?;
     if payload.columns.is_empty() {
         return Err(AppError::Message("Column not found.".into()));
@@ -64,33 +74,44 @@ pub fn duplicate_rows_page(
         .filter(|field| selected.contains(field.id.as_str()))
         .collect();
     let projection = CellColumns::projection(&meta, fields.iter().copied());
-    page.read(
-        store,
-        &meta,
-        &("dupes", payload.mode, &projection),
-        job,
-        || {
-            let mut keys =
-                ProjectBatchReader::open(&parquet_path, &projection).map_err(AppError::from)?;
-            let mut index = DuplicateIndex::new(keys.total_rows())?;
-            while let Some(batch) = keys.next_with_job(job) {
-                let batch = batch.map_err(AppError::from)?;
-                let columns = CellColumns::with_types(
-                    &batch.frame,
-                    fields.iter().copied(),
-                    json_kind::typed_width(&meta),
-                );
-                index.push_batch(&columns, batch.frame.height(), batch.offset, job)?;
-                job.report_progress(
-                    (batch.offset + batch.frame.height()) as u64,
-                    Some(keys.total_rows() as u64),
-                    Some("Finding duplicate keys".into()),
-                );
-            }
-            drop(keys);
-            job.check_cancelled()?;
-            let (total, selected) = index.finish(payload.mode == DupeMode::Duplicates, job)?;
-            Ok((total, selected.take(total)))
-        },
-    )
+    let resolve = || {
+        let mut keys =
+            ProjectBatchReader::open(&parquet_path, &projection).map_err(AppError::from)?;
+        let mut index = DuplicateIndex::new(keys.total_rows())?;
+        while let Some(batch) = keys.next_with_job(job) {
+            let batch = batch.map_err(AppError::from)?;
+            let columns = CellColumns::with_types(
+                &batch.frame,
+                fields.iter().copied(),
+                json_kind::typed_width(&meta),
+            );
+            index.push_batch(&columns, batch.frame.height(), batch.offset, job)?;
+            job.report_progress(
+                (batch.offset + batch.frame.height()) as u64,
+                Some(keys.total_rows() as u64),
+                Some("Finding duplicate keys".into()),
+            );
+        }
+        drop(keys);
+        job.check_cancelled()?;
+        let (total, selected) = index.finish(payload.mode == DupeMode::Duplicates, job)?;
+        Ok((total, selected.take(total)))
+    };
+    if all {
+        page.read_all(
+            store,
+            &meta,
+            &("dupes", payload.mode, &projection),
+            job,
+            resolve,
+        )
+    } else {
+        page.read(
+            store,
+            &meta,
+            &("dupes", payload.mode, &projection),
+            job,
+            resolve,
+        )
+    }
 }

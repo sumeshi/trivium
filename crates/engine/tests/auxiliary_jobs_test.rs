@@ -208,3 +208,64 @@ fn bounded_duplicate_scan_preserves_ids_and_hidden_cells_across_batches() {
     assert_eq!(project_full_reads(), 0);
     assert!(project_read_stats().max_batch_rows <= PROJECT_BATCH_ROWS as u64);
 }
+
+#[test]
+fn non_paged_analysis_helpers_return_results_above_one_page_cap() {
+    let _lock = LOCK.lock().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("wide.csv");
+    let extra_columns = 98;
+    let rows = 1001;
+    let column_count = extra_columns + 2;
+    assert!(rows > 100_000 / (1 + column_count));
+
+    let mut header = vec!["time".to_owned(), "key".to_owned()];
+    header.extend((0..extra_columns).map(|index| format!("c{index}")));
+    let mut csv = header.join(",");
+    csv.push('\n');
+    for row in 0..rows {
+        csv.push_str(&format!("2025-01-01T00:00:00.{row:09}Z,same"));
+        for _ in 0..extra_columns {
+            csv.push_str(",x");
+        }
+        csv.push('\n');
+    }
+    fs::write(&source, csv).unwrap();
+    let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
+    let id = common::import(&store, &source);
+    let columns = common::column_ids(&store, id);
+    let key = common::id(&columns, "key");
+    let time = common::id(&columns, "time");
+
+    let duplicates = ops::dupes::duplicate_rows(
+        &store,
+        DupesPayload {
+            project_id: id,
+            columns: vec![key],
+            mode: DupeMode::Duplicates,
+        },
+    )
+    .unwrap();
+    assert_eq!(duplicates.offset, 0);
+    assert_eq!(duplicates.total, rows);
+    assert_eq!(duplicates.rows.len(), rows);
+    assert_eq!(duplicates.rows.first().unwrap().row_index, 0);
+    assert_eq!(duplicates.rows.last().unwrap().row_index, rows - 1);
+
+    let neighbors = ops::surround::surrounding_rows(
+        &store,
+        SurroundingRowsPayload {
+            project_id: id,
+            row_index: 0,
+            column: time,
+            mode: SurroundMode::Neighbors,
+            count: u64::MAX,
+        },
+    )
+    .unwrap();
+    assert_eq!(neighbors.offset, 0);
+    assert_eq!(neighbors.total, rows);
+    assert_eq!(neighbors.rows.len(), rows);
+    assert_eq!(neighbors.rows.first().unwrap().row_index, 0);
+    assert_eq!(neighbors.rows.last().unwrap().row_index, rows - 1);
+}

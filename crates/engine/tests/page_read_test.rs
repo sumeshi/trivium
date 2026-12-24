@@ -11,8 +11,9 @@ use uuid::Uuid;
 
 use trivium_engine::jobs::JobContext;
 use trivium_engine::ops::rows::{
-    clear_result_cache, query_project_rows, query_project_rows_with_projection,
-    reset_resolve_count, resolve_count, QueryRowsPayload, QueryRowsResponse, QuerySpec,
+    clear_result_cache, query_project_rows, query_project_rows_bounded,
+    query_project_rows_with_projection, reset_resolve_count, resolve_count, QueryRowsPayload,
+    QueryRowsResponse, QuerySpec,
 };
 use trivium_engine::project_io::{
     last_column_read_projection, last_page_projection, project_full_reads, project_page_reads,
@@ -92,7 +93,7 @@ fn filtered_pages_clamp_large_offsets_and_limits_on_misses_and_hits() {
         sort_direction: Some("desc".into()),
     };
     for (offset, limit, expected) in [
-        (0, 0, &[77][..]),
+        (0, 0, &[][..]),
         (1, usize::MAX, &[42, 7]),
         (3, 1, &[]),
         (4, 1, &[]),
@@ -111,6 +112,37 @@ fn filtered_pages_clamp_large_offsets_and_limits_on_misses_and_hits() {
             1,
             "second page request should reuse the result"
         );
+    }
+}
+
+#[test]
+fn zero_limit_returns_an_empty_page_in_table_and_bounded_modes() {
+    let _guard = page_test_guard();
+    let (_root, store, id, _) = setup_project();
+    for bounded in [false, true] {
+        let query = |offset, limit| {
+            let payload = QueryRowsPayload {
+                project_id: id,
+                spec: QuerySpec::default(),
+                offset: Some(offset),
+                limit,
+            };
+            if bounded {
+                query_project_rows_bounded(&store, payload, None, &JobContext::none())
+            } else {
+                query_project_rows(&store, payload)
+            }
+            .unwrap()
+        };
+        let default = query(0, None);
+        assert_eq!(default.rows.len(), ROWS);
+        for offset in [0, 1, ROWS, ROWS + 5] {
+            let empty = query(offset, Some(0));
+            assert!(empty.rows.is_empty(), "bounded={bounded}, offset={offset}");
+            assert_eq!(empty.offset, offset);
+            assert_eq!(empty.total_rows, ROWS);
+            assert_eq!(empty.total_filtered_rows, ROWS);
+        }
     }
 }
 

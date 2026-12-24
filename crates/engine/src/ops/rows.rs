@@ -37,10 +37,7 @@ impl<T> From<T> for AnalysisRequest<T> {
     fn from(selection: T) -> Self {
         Self {
             selection,
-            page: AnalysisPage {
-                limit: Some(usize::MAX),
-                ..Default::default()
-            },
+            page: AnalysisPage::default(),
         }
     }
 }
@@ -84,28 +81,75 @@ impl AnalysisPage {
         let (total, ids) =
             super::query::analysis_page_ids(store, meta, selection, &page, job, resolve)?;
         job.check_cancelled()?;
-        let rows = if ids.is_empty() {
-            Vec::new()
-        } else {
-            let prepared = page.prepare(
-                store,
-                meta,
-                &ids,
-                PageAnnotations::Stored(
-                    &existing_annotation_connection(&store.database_path(&meta.id))?
-                        .transaction()
-                        .map_err(anyhow::Error::from)?,
-                ),
-                job,
-            )?;
-            page.read_response(store, meta, &ids, prepared, job)?
-        };
+        let rows = read_page_rows(store, meta, &page, &ids, job)?;
         Ok(AnalysisRowsResponse {
             rows,
             offset: page.offset,
             total,
         })
     }
+
+    pub(super) fn read_all<I: Iterator<Item = usize>>(
+        self,
+        store: &ProjectsStore,
+        meta: &ProjectMeta,
+        selection: &impl Serialize,
+        job: &JobContext,
+        resolve: impl FnOnce() -> Result<(usize, I), AppError>,
+    ) -> Result<AnalysisRowsResponse, AppError> {
+        job.check_cancelled()?;
+        let ids = super::query::analysis_all_ids(store, meta, selection, job, resolve)?;
+        let total = ids.len();
+        let mut rows = Vec::new();
+        let mut offset = 0;
+        let mut page = RowPage::new(
+            meta,
+            self.page_columns.as_deref(),
+            Some(0),
+            None,
+            PageMode::Bounded,
+        )?;
+        while offset < total {
+            job.check_cancelled()?;
+            page.offset = offset;
+            let range = page.range(total)?;
+            if range.is_empty() {
+                return Err(AppError::Message(PAGE_TOO_LARGE.into()));
+            }
+            let page_rows = read_page_rows(store, meta, &page, &ids[range.clone()], job)?;
+            offset = range.start + page_rows.len();
+            rows.extend(page_rows);
+        }
+        Ok(AnalysisRowsResponse {
+            rows,
+            offset: 0,
+            total,
+        })
+    }
+}
+
+fn read_page_rows(
+    store: &ProjectsStore,
+    meta: &ProjectMeta,
+    page: &RowPage,
+    ids: &[usize],
+    job: &JobContext,
+) -> Result<Vec<ProjectRow>, AppError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let prepared = page.prepare(
+        store,
+        meta,
+        ids,
+        PageAnnotations::Stored(
+            &existing_annotation_connection(&store.database_path(&meta.id))?
+                .transaction()
+                .map_err(anyhow::Error::from)?,
+        ),
+        job,
+    )?;
+    page.read_response(store, meta, ids, prepared, job)
 }
 
 #[derive(Clone, Copy)]
@@ -126,7 +170,10 @@ impl PageMode {
             Self::Bounded => MAX_PAGE_ITEMS / (1 + columns),
         };
         let default = super::util::DEFAULT_PAGE_SIZE.min(max_rows);
-        let count = limit.unwrap_or(default).max(1).min(available);
+        let count = match limit {
+            Some(limit) => limit.min(available),
+            None => default.min(available),
+        };
         if count > max_rows {
             return Err(AppError::Message(PAGE_TOO_LARGE.into()));
         }
@@ -328,7 +375,10 @@ fn wide_columns_reduce_only_the_default_response_size() {
     assert_eq!(page.count(1024, None, 250).unwrap(), 97);
     assert_eq!(page.count(1, None, 250).unwrap(), 250);
     assert!(page.count(1024, Some(98), 250).is_err());
+    assert_eq!(page.count(1024, Some(0), 250).unwrap(), 0);
+    assert_eq!(page.count(1, Some(0), 250).unwrap(), 0);
     assert_eq!(PageMode::Table.count(1024, None, 250).unwrap(), 250);
+    assert_eq!(PageMode::Table.count(1024, Some(0), 250).unwrap(), 0);
 }
 
 #[test]
