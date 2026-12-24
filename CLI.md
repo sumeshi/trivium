@@ -182,7 +182,7 @@ Supply at least one column ID. The format may also specify `valueGroup`, `valida
 
 - Use column IDs for `column` and arrays of IDs for plural fields. For groups, specify one granularity per column (`exact`, `year`, `month`, `day`, `hour`, `minute`) or omit the array for exact grouping. Calendar groups use UTC. To reject stale results, repeat the filters and sort from `query` or `group_tree` and pass its `result_token` as `expectedResultToken`.
 - `rareMax` is a non-negative integer (default `1`). `rare` includes values that occur at most `rareMax` times in the current result, up to 20 entries. `rareMax: 0` returns no rare values.
-- Histogram `buckets` is an integer from `1` to `4096` (default `50`; `0` also selects the default). Larger values are rejected. `range` takes string bounds, e.g. `{"min":"0","max":"100"}`.
+- Histogram `buckets` is an integer from `1` to `4096` (default `50`). Values outside that range are rejected. `range` takes string bounds, e.g. `{"min":"0","max":"100"}`.
 - Time analysis defaults are `gapSeconds: 60`, `sessionMinutes: 30`, `burstWindowSeconds: 60`, and `burstMin: 10`. Gap counts are seconds; session and burst counts are events.
 - For `surround`, the anchor must have a valid timestamp. Rows with missing or invalid timestamps are skipped. `neighbors` counts events on each side and `window` counts seconds on each side. Both include the anchor.
 - Exact groups, `dupes` and `diff` preserve types and whitespace. Only groups combine missing fields and nulls. For groups or stats with `valueKind`, combine `eq` on the original text (`label` or `value`) with `kind` on `valueKind`.

@@ -82,7 +82,7 @@ fn duplicate_rows_read(
 ) -> Result<DupesResponse, AppError> {
     job.check_cancelled()?;
     if payload.columns.is_empty() {
-        return Err(AppError::InvalidInput("Column not found.".into()));
+        return Err(AppError::InvalidInput("Select at least one column.".into()));
     }
     let (meta, _) = store.project_data(&payload.project_id)?;
     let parquet_path = store.project_dir(&meta.id).join("data.parquet");

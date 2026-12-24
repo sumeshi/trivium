@@ -338,6 +338,10 @@ fn import_query_annotations_bulk_export_view_and_reopen_use_the_real_engine() {
     bulk["previewToken"] = preview["previewToken"].clone();
     assert_eq!(cli.call("bulk_apply", bulk)["updated"], 1);
     assert_eq!(cli.call("bulk_undo", json!({"projectId":id}))["updated"], 1);
+    let no_undo = cli.request("bulk_undo", json!({"projectId":id}));
+    assert_eq!(no_undo["ok"], false);
+    assert_eq!(no_undo["error"]["code"], "invalid_input");
+    assert_eq!(no_undo["error"]["message"], "No bulk operation to undo.");
     let retagged = cli.call(
         "update_flag",
         json!({"projectId":id,"row_index":0,"add_tags":["incident"],"remove_tags":["manual"]}),
@@ -638,6 +642,11 @@ fn protocol_errors_are_structured_and_do_not_desynchronize_following_requests() 
             "{\"id\":7,\"method\":\"hello\",\"method\":\"list\"}\n",
             "invalid_request",
             json!(7),
+        ),
+        (
+            "{\"id\":11,\"id\":12,\"method\":\"hello\"}\n",
+            "invalid_request",
+            Value::Null,
         ),
         (
             "{\"id\":8,\"method\":\"hello\",\"params\":{},\"params\":{}}\n",
@@ -966,10 +975,18 @@ fn excessive_histogram_buckets_fail_without_interrupting_following_cli_requests(
             .unwrap()
             .contains(&MAX_HISTOGRAM_BUCKETS.to_string()));
 
-        let valid = cli.call(
+        let invalid = cli.request(
             "histogram",
             json!({"projectId": id, "column": column, "buckets": 0}),
         );
+        assert_eq!(invalid["ok"], false);
+        assert_eq!(invalid["error"]["code"], "invalid_input");
+        assert!(invalid["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("at least 1 bucket"));
+
+        let valid = cli.call("histogram", json!({"projectId": id, "column": column}));
         let buckets = valid["buckets"].as_array().unwrap();
         assert_eq!(buckets.len(), DEFAULT_BUCKETS);
         assert_eq!(
@@ -1026,14 +1043,16 @@ fn analysis_limits_accept_documented_boundaries() {
         max_histogram["buckets"].as_array().unwrap().len(),
         MAX_HISTOGRAM_BUCKETS
     );
-    let default_histogram = cli.call(
-        "histogram",
-        json!({"projectId": id, "column": column, "buckets": 0}),
-    );
+    let default_histogram = cli.call("histogram", json!({"projectId": id, "column": column}));
     assert_eq!(
         default_histogram["buckets"].as_array().unwrap().len(),
         DEFAULT_BUCKETS
     );
+    let zero_histogram = cli.request(
+        "histogram",
+        json!({"projectId": id, "column": column, "buckets": 0}),
+    );
+    assert_eq!(zero_histogram["error"]["code"], "invalid_input");
     cli.finish();
     root.close().unwrap();
 }

@@ -24,6 +24,82 @@ struct Request<'a> {
     params: &'a RawValue,
 }
 
+/// Recover an identifier only when the JSON object has one top-level `id`.
+/// Untyped parsing would collapse duplicate keys and echo an ambiguous value.
+struct RecoveredEnvelope {
+    id: Option<Value>,
+}
+
+impl<'de> Deserialize<'de> for RecoveredEnvelope {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct RecoveredVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for RecoveredVisitor {
+            type Value = RecoveredEnvelope;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("a JSON value")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let mut id = None;
+                let mut duplicate = false;
+                while let Some(key) = map.next_key::<String>()? {
+                    if key == "id" {
+                        let value = map.next_value::<Value>()?;
+                        if id.is_some() || duplicate {
+                            duplicate = true;
+                            id = None;
+                        } else {
+                            id = Some(value);
+                        }
+                    } else {
+                        let _: serde::de::IgnoredAny = map.next_value()?;
+                    }
+                }
+                Ok(RecoveredEnvelope {
+                    id: if duplicate { None } else { id },
+                })
+            }
+
+            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::SeqAccess<'de>,
+            {
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(RecoveredEnvelope { id: None })
+            }
+
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(RecoveredEnvelope { id: None })
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(RecoveredEnvelope { id: None })
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(RecoveredEnvelope { id: None })
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(RecoveredEnvelope { id: None })
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(RecoveredEnvelope { id: None })
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(RecoveredEnvelope { id: None })
+            }
+        }
+
+        deserializer.deserialize_any(RecoveredVisitor)
+    }
+}
+
 pub(super) struct Failure {
     pub code: &'static str,
     pub message: String,
@@ -86,11 +162,11 @@ pub(super) fn respond(store: &ProjectsStore, line: &[u8]) -> Response {
             )
         }
         Err(failure) => {
-            // Recover the identifier only for well-formed JSON, without
-            // using the untyped value to dispatch a request.
-            return match serde_json::from_slice::<Value>(line) {
-                Ok(value) => error(
-                    value.get("id").filter(|id| valid_id(id)).cloned(),
+            // Recover the identifier only for well-formed JSON with a single
+            // top-level id, without using the untyped value to dispatch a request.
+            return match serde_json::from_slice::<RecoveredEnvelope>(line) {
+                Ok(envelope) => error(
+                    envelope.id.filter(valid_id),
                     codes::INVALID_REQUEST,
                     &failure.to_string(),
                 ),

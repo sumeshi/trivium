@@ -85,7 +85,9 @@ impl AppError {
             Self::NotFound(_) => ErrorCode::NotFound,
             Self::StaleResult(_) => ErrorCode::StaleResult,
             Self::StalePreview(_) => ErrorCode::StalePreview,
-            Self::Conflict(_) | Self::BulkUndoRejected(_) => ErrorCode::Conflict,
+            Self::Conflict(_) => ErrorCode::Conflict,
+            Self::BulkUndoRejected(BulkUndoRejection::NoOperation) => ErrorCode::InvalidInput,
+            Self::BulkUndoRejected(BulkUndoRejection::AnnotationChanged) => ErrorCode::Conflict,
             Self::MemoConflict => ErrorCode::MemoConflict,
             Self::OverwriteRequired(_) => ErrorCode::OverwriteRequired,
             Self::JobLimit(_) => ErrorCode::JobLimit,
@@ -178,6 +180,12 @@ mod tests {
         }
         assert_eq!(
             AppError::InvalidImportSource("bad import".into())
+                .code()
+                .as_str(),
+            "invalid_input"
+        );
+        assert_eq!(
+            AppError::BulkUndoRejected(BulkUndoRejection::NoOperation)
                 .code()
                 .as_str(),
             "invalid_input"
