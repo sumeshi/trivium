@@ -11,7 +11,7 @@ use trivium_engine::ops::value_validation::{
 use trivium_engine::search::validate_search_query;
 
 #[path = "support/bound_eval.rs"]
-mod bound_eval;
+pub mod bound_eval;
 use bound_eval::{eval_prepared, search_to_node};
 
 // Every test in this integration binary shares the process-wide compile hook.

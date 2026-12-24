@@ -13,7 +13,6 @@
   import PatternLabel from './PatternLabel.svelte';
   const { backend, projectDetail, columnLabels, appliedFilters, resultStatus, totalFilteredRows,
     sortKey, sortDirection, resultToken, filterByFormat, annotationResultPending } = useWorkspace();
-  export let open = false;
   export let pending: ExtractPending | null = null;
   export let error: string | null = null;
   export let selectedColumns: string[] | null = null;
@@ -25,7 +24,7 @@
   $: selection = new Set(selectedColumns ?? columns);
   $: selected = selectedColumns === null ? columns : columns.filter(column => selection.has(column));
   $: patterns = $formats.filter(entry => entry.definition.name.toLocaleLowerCase().includes(patternSearch.trim().toLocaleLowerCase()));
-  $: if (open && $backend) void ensureFormatsLoaded($backend).catch(() => {});
+  $: if ($backend) void ensureFormatsLoaded($backend).catch(() => {});
   $: blocked = !selected.length ? 'No columns selected.'
     : scope === 'filtered' && $resultStatus !== 'ready' ? 'Current results are not ready.' : '';
   $: cannotRun = Boolean(pending || blocked);

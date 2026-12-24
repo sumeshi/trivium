@@ -25,6 +25,10 @@ npm run tauri dev
 
 After editing `definitions/themes/*.json`, run `npm run definitions:generate` and commit the generated catalog.
 
+After changing exported engine contract types, run `npm run contracts:generate` and commit the generated TypeScript contracts (`src/lib/generated/engine.ts`).
+
+Desktop app icons in `src-tauri/icons/` are exported from `assets/branding/icon-source.png`; update that source image when changing the icon. The README banner comes from `assets/branding/banner.png`.
+
 ## Before opening a pull request
 
 Use the [design principles](DESIGN.md) to review your change and run the relevant checks above.

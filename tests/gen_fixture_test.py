@@ -2,6 +2,7 @@
 import csv
 import importlib.util
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -30,6 +31,18 @@ class FixtureTest(unittest.TestCase):
         for row in shuffled:
             row.pop("sort_key")
         self.assertEqual(normal, shuffled)
+
+    def test_timestamps_alternate_nonzero_millisecond_and_nanosecond_fractions(self):
+        rows = list(fixture.iter_rows(20, 42, "ascii"))
+        self.assertEqual(rows, list(fixture.iter_rows(20, 42, "ascii")))
+        for index, row in enumerate(rows):
+            match = re.fullmatch(
+                r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.(\d+)", row["ts"]
+            )
+            self.assertIsNotNone(match, row["ts"])
+            fraction = match.group(1)
+            self.assertEqual(len(fraction), 3 if index % 2 == 0 else 9, row["ts"])
+            self.assertGreater(int(fraction), 0, row["ts"])
 
     def test_long_csv_and_jsonl_have_identical_source_values(self):
         with tempfile.TemporaryDirectory() as directory:

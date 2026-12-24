@@ -457,7 +457,7 @@
         {#if activeTool === 'conditions'}
           <ConditionEditor on:convertGroups={convertGroupsToRules} />
         {:else if activeTool === 'extract'}
-          <ExtractPanel open={true} pending={extractPending} error={extractError}
+          <ExtractPanel pending={extractPending} error={extractError}
             bind:selectedColumns={extractColumns} bind:scope={extractScope}
             on:extract={(event) => dispatch('extract', event.detail)} />
         {:else if activeTool === 'stats'}

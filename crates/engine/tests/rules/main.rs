@@ -1,5 +1,5 @@
 #[path = "../support/bound_eval.rs"]
-mod bound_eval;
+pub mod bound_eval;
 #[path = "../common/mod.rs"]
 mod common;
 

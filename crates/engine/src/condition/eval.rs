@@ -17,6 +17,7 @@ mod formats;
 mod ordered;
 mod tags;
 mod text;
+#[cfg(feature = "test-support")]
 pub use bound::BoundNode;
 pub(crate) use bound::RowSource;
 pub use formats::PreparedFormat;

@@ -192,7 +192,7 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
         assert settings["delimiter"] == "\t" and settings["recover"] is False and settings["restoreAnnotations"] is False, settings
         fields = _open_report(web)
         assert fields["Excluded columns"] == "1"
-        assert fields["CSV delimiter"] == "Tab" and fields["Mode"] == "Strict" and fields["Restore annotations"] == "Off", fields
+        assert fields["CSV delimiter"] == "tab" and fields["Mode"] == "Strict" and fields["Restore annotations"] == "Off", fields
         assert not web.script("return [...document.querySelectorAll('.import-report-dialog button')].some(button=>button.textContent.trim()==='Preview skipped');"), "A clean import has no skipped record preview"
         _dismiss_report_from_outside(web)
 

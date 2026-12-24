@@ -5,6 +5,7 @@
   import { cycleFocus, isTabKey } from '../../utils/keyboard';
   import { acceptSavePreparation } from '../../workspace/saveDrain';
   import { errorMessage } from '../../errors';
+  import { delimiterLabel } from '../../imports/importOptions';
   import { createOwnedRequests } from '../../workspace/requests';
   import { showToast } from '../../utils/toast';
   import type { Backend } from '../../backend';
@@ -55,7 +56,6 @@
       cycleFocus([closeButton, reportBody, ...buttons], event.shiftKey);
     }
   };
-  const delimiterName = (value: string) => value === '\t' ? 'Tab' : value === ',' ? 'Comma (,)' : JSON.stringify(value);
   const loadSkipped = async (pageIndex: number) => {
     if (!backend || !projectId || previewLoading) return;
     const service = backend, owner = projectId;
@@ -166,7 +166,7 @@
       {:else}
         <dl>
           <dt>Encoding</dt><dd>{report.encoding}{report.bom ? ' (BOM)' : ''}</dd>
-          {#if report.delimiter !== undefined && report.delimiter !== null}<dt>CSV delimiter</dt><dd>{delimiterName(report.delimiter)}</dd>{/if}
+          {#if report.delimiter !== undefined && report.delimiter !== null}<dt>CSV delimiter</dt><dd>{delimiterLabel(report.delimiter)}</dd>{/if}
           {#if report.hasHeaders !== null}<dt>CSV header</dt><dd>{report.hasHeaders ? 'First row' : 'Generated column names'}</dd>{/if}
           {#if report.recover !== undefined && report.recover !== null}<dt>Mode</dt><dd>{report.recover ? 'Recovery' : 'Strict'}</dd>{/if}
           {#if report.restoreAnnotations !== undefined && report.restoreAnnotations !== null}<dt>Restore annotations</dt><dd>{report.restoreAnnotations ? 'On' : 'Off'}</dd>{/if}

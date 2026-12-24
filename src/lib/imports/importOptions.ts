@@ -5,6 +5,17 @@ import type { ImportOptions, ImportPreview, ImportReport } from '../types';
 
 export const isCsvSource = (path: string) => /\.csv$/i.test(path);
 
+const DELIMITER_LABELS: Record<string, string> = {
+  ',': 'comma (,)',
+  '\t': 'tab',
+  ';': 'semicolon (;)',
+  '|': 'pipe (|)',
+};
+
+export function delimiterLabel(value: string): string {
+  return DELIMITER_LABELS[value] ?? JSON.stringify(value);
+}
+
 export function importFileName(path: string): string {
   const slash = path.lastIndexOf('/');
   // Windows accepts both separators. Outside the desktop, fixtures can use either style.

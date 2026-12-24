@@ -7,7 +7,7 @@ use trivium_engine::ops::rows::QueryFilters;
 
 use trivium_engine::error::AppError;
 use trivium_engine::jobs::{queue_job, request_cancel, JobContext, JobKind};
-use trivium_engine::ops::export::{export_project_with_job, ExportProjectPayload};
+use trivium_engine::ops::export::{export_project_with_job, ExportProjectPayload, ExportResult};
 use trivium_engine::ops::rows::{
     query_project_rows, QueryRowsPayload, QueryRowsResponse, QuerySpec,
 };
@@ -199,7 +199,7 @@ pub fn export(
     spec: QuerySpec,
     rows: Option<Vec<usize>>,
     context: &JobContext,
-) -> Result<(), AppError> {
+) -> Result<ExportResult, AppError> {
     export_project_with_job(
         store,
         ExportProjectPayload {
@@ -214,7 +214,6 @@ pub fn export(
         },
         context,
     )
-    .map(|_| ())
 }
 
 pub fn timed_cancel(
