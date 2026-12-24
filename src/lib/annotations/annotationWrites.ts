@@ -10,11 +10,12 @@ interface AnnotationQueue {
 }
 
 const queues = new Map<string, AnnotationQueue>();
+const idle = Promise.resolve();
 
 function queueFor(projectId: string): AnnotationQueue {
   let queue = queues.get(projectId);
   if (!queue) {
-    queue = { tail: Promise.resolve(), filterWrites: 0, failures: 0, acknowledgedFailures: 0 };
+    queue = { tail: idle, filterWrites: 0, failures: 0, acknowledgedFailures: 0 };
     queues.set(projectId, queue);
   }
   return queue;
@@ -24,9 +25,9 @@ function reserve(projectId: string, queue: AnnotationQueue, done: Promise<void>)
   queue.tail = done;
   void done.then(() => {
     if (queue.lastWrite === done) queue.lastWrite = undefined;
-    if (queue.tail === done && queues.get(projectId) === queue && queue.failures === queue.acknowledgedFailures) {
-      queues.delete(projectId);
-    }
+    if (queue.tail !== done) return;
+    queue.tail = idle;
+    if (queues.get(projectId) === queue && queue.failures === queue.acknowledgedFailures) queues.delete(projectId);
   });
 }
 
@@ -112,12 +113,15 @@ export async function awaitAnnotationWritesChecked(
   projectIds: readonly string[], label: AnnotationReadLabel | "Export", signal?: AbortSignal,
 ): Promise<void> {
   const ids = [...new Set(projectIds)];
-  const sources = ids.map(id => {
-    const queue = queueFor(id);
-    return { id, queue, acknowledgedFailures: queue.acknowledgedFailures };
+  const sources = ids.flatMap(id => {
+    const queue = queues.get(id);
+    return queue ? [{ id, queue, acknowledgedFailures: queue.acknowledgedFailures }] : [];
   });
   await Promise.all(sources.map(({ id }) => waitForAnnotationWrites(id)));
   if (signal?.aborted) throw new Error(ERROR_MESSAGES.cancelled);
+  for (const { id, queue } of sources) {
+    if (queue.tail === idle && queues.get(id) === queue) queues.delete(id);
+  }
   checkAnnotationFailures(sources, label);
 }
 

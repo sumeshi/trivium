@@ -319,7 +319,6 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
             if (published !== false) return;
             if (attempt === 2) throw new Error("Annotations keep changing while rows load. Refresh the project to retry.");
           } catch (error) {
-            request.running = false;
             if (attempt < 2 && isJobLimitError(error) && !request.cancelled && isCurrent()) {
               await waitBackoff(request, 250 * (attempt + 1));
             } else throw error;
