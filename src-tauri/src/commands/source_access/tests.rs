@@ -187,6 +187,22 @@ fn picker_grants_are_purpose_scoped_consumed_replaced_and_expiring() {
 }
 
 #[test]
+fn picker_bounds_abandoned_dialogs_without_losing_files_from_a_large_selection() {
+    let grants = PickerGrants::default();
+    let now = Instant::now();
+    let entry = |i: usize| (i.to_string(), PathBuf::from(i.to_string()));
+    for i in 0..MAX_DATA_SELECTIONS {
+        grants.replace(PickerKind::Data, [entry(i)], now);
+    }
+    grants.replace(PickerKind::Data, (100..1100).map(entry), now);
+    assert!(!grants.allows(PickerKind::Data, Path::new("0"), now));
+    assert!(grants.allows(PickerKind::Data, Path::new("1"), now));
+    for (_, path) in (100..1100).map(entry) {
+        assert!(grants.take(PickerKind::Data, &path, now));
+    }
+}
+
+#[test]
 fn picker_filters_cover_mixed_case_spellings() {
     for extension in DATA_EXTENSIONS
         .iter()
