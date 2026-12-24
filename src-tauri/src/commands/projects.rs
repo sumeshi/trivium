@@ -5,7 +5,9 @@ use tauri::State;
 
 use crate::commands::job::{run_blocking, run_job_with_request};
 use crate::commands::source_access::ImportFailure;
-use crate::commands::storage_worker::{run_storage, run_storage_read};
+use crate::commands::storage_worker::{
+    run_storage, run_storage_read, run_storage_write, StorageWriteFailure,
+};
 use crate::state::AppState;
 use trivium_engine::error::AppError;
 use trivium_engine::jobs::JobKind;
@@ -132,9 +134,9 @@ pub async fn save_project_description(
     project_id: uuid::Uuid,
     expected: Option<String>,
     description: Option<String>,
-) -> Result<(), String> {
+) -> Result<(), StorageWriteFailure> {
     let store = state.projects.clone();
-    run_storage(project_id, move || {
+    run_storage_write(project_id, move || {
         ops::projects::save_project_description(
             &store,
             project_id,
@@ -159,9 +161,9 @@ pub async fn save_datetime_format(
     state: State<'_, AppState>,
     request: DateTimeFormatRequest,
     expected: Option<String>,
-) -> Result<DateTimeFormatSetting, String> {
+) -> Result<DateTimeFormatSetting, StorageWriteFailure> {
     let store = state.projects.clone();
-    run_storage(request.project_id, move || {
+    run_storage_write(request.project_id, move || {
         datetime_format::save_datetime_format(&store, request, expected.as_deref())
     })
     .await

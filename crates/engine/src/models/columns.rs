@@ -146,7 +146,7 @@ impl ProjectMeta {
 
     pub(crate) fn require_column(&self, id: &str) -> Result<&ColumnMeta, AppError> {
         self.column(id)
-            .ok_or_else(|| AppError::Message("Column not found.".into()))
+            .ok_or_else(|| AppError::Rejected("Column not found.".into()))
     }
 
     pub(crate) fn column_set<'a>(

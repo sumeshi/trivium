@@ -10,7 +10,7 @@ import { conditionTags, markAnnotationsChanged, markBulkAnnotationsChanged, forg
 import { acceptSave, trackAcceptedSave } from "./workspace/saveDrain.ts";
 import { waitForWorkspaceSave } from "./workspace/session.ts";
 import { applyBulkAnnotation } from "./annotations/bulkAnnotation.ts";
-import { CatalogRejectedError, rethrowCatalogError, BulkUndoRejectedError, importSourceErrorMessage, isBulkUndoRejected, isJobCancelled, isMemoConflict, isResultChanged } from "./errors.ts";
+import { CatalogRejectedError, rethrowCatalogError, BulkUndoRejectedError, importSourceErrorMessage, isBulkUndoRejected, isDateTimeFormatRejection, isJobCancelled, isMemoConflict, isResultChanged, isStorageRejected, rethrowStorageRejection } from "./errors.ts";
 import { IocRuleSourceError, isIocRuleSourceError, persistAndApplyIocRule, type ApplyIocRuleArgs, type IocApplyProgress, type IocApplyResult } from "./annotations/iocRules.ts";
 import type {
   IocEntry,
@@ -512,7 +512,10 @@ class NativeBackend implements Backend {
   }
 
   saveProjectDescription(projectId: string, expected: string | null, description: string | null): Promise<void> {
-    return acceptSave(() => invoke("save_project_description", { projectId, expected, description }));
+    return acceptSave(
+      () => invoke<void>("save_project_description", { projectId, expected, description }).catch(rethrowStorageRejection),
+      isStorageRejected,
+    );
   }
 
   validateConditionValues(args: ValidateConditionValuesArgs): Promise<ConditionValuesValidation> {
@@ -524,7 +527,10 @@ class NativeBackend implements Backend {
   }
 
   saveDateTimeFormat({ expected, ...request }: DateTimeFormatEdit): Promise<DateTimeFormatSetting> {
-    return acceptSave(() => invoke("save_datetime_format", { request, expected }));
+    return acceptSave(
+      () => invoke<DateTimeFormatSetting>("save_datetime_format", { request, expected }).catch(rethrowStorageRejection),
+      isDateTimeFormatRejection,
+    );
   }
 
   columnStats(args: ColumnStatsArgs): Promise<ColumnStats> {
@@ -684,21 +690,24 @@ class NativeBackend implements Backend {
   }
 
   savePreset(args: SavePresetArgs): Promise<void> {
-    return acceptSave(() => invoke<void>("save_preset", {
-      payload: {
-        projectId: args.projectId,
-        name: args.name ?? null,
-        condition: args.condition ?? null,
-        hiddenColumns: args.hiddenColumns,
-        sortKey: args.sortKey ?? null,
-        sortDirection: args.sortDirection ?? null,
-        ...(args.columnOrder !== undefined ? { columnOrder: args.columnOrder } : {}),
-        ...(args.columnWidths !== undefined ? { columnWidths: args.columnWidths } : {}),
-        ...(args.filters !== undefined ? { filters: args.filters } : {}),
-        destination: args.destination,
-        allowOverwrite: args.allowOverwrite ?? false,
-      },
-    }));
+    return acceptSave(
+      () => invoke<void>("save_preset", {
+        payload: {
+          projectId: args.projectId,
+          name: args.name ?? null,
+          condition: args.condition ?? null,
+          hiddenColumns: args.hiddenColumns,
+          sortKey: args.sortKey ?? null,
+          sortDirection: args.sortDirection ?? null,
+          ...(args.columnOrder !== undefined ? { columnOrder: args.columnOrder } : {}),
+          ...(args.columnWidths !== undefined ? { columnWidths: args.columnWidths } : {}),
+          ...(args.filters !== undefined ? { filters: args.filters } : {}),
+          destination: args.destination,
+          allowOverwrite: args.allowOverwrite ?? false,
+        },
+      }).catch(rethrowStorageRejection),
+      isStorageRejected,
+    );
   }
 
   loadPreset(args: LoadPresetArgs): Promise<PresetData> {
@@ -745,7 +754,10 @@ class NativeBackend implements Backend {
 
   saveViewState(args: SaveViewStateArgs): Promise<string | null> {
     // View callbacks may already be accepted by saveWorkspaceView's queue.
-    return trackAcceptedSave(invoke<string | null>("save_view_state", { payload: args }));
+    return trackAcceptedSave(
+      invoke<string | null>("save_view_state", { payload: args }).catch(rethrowStorageRejection),
+      isStorageRejected,
+    );
   }
 
   exportProject(args: ExportProjectArgs): Promise<ExportResult> {

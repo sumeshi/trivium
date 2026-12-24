@@ -101,6 +101,48 @@ test("pattern catalog reads and invalid definitions do not poison close, but act
   }
 });
 
+test("format validation rejections keep close available while actual save failures block it", async () => {
+  const validation = "Enter a valid date/time format.";
+  for (const [rejection, blocksClose] of [
+    [{ rejection: validation }, false],
+    ["Disk full.", true],
+  ] as const) {
+    const message = typeof rejection === "string" ? rejection : rejection.rejection;
+    await withBackend(async command => {
+      assert.equal(command, "save_datetime_format");
+      throw rejection;
+    }, async backend => {
+      await assert.rejects(
+        backend.saveDateTimeFormat({ projectId: "format-case", columnId: "c1", pattern: "x", expected: null }),
+        new RegExp(message.replace(/[.]/g, "\\.")),
+      );
+      if (blocksClose) await assert.rejects(flushAllSaves(), /save or export failed/);
+      else await flushAllSaves();
+    });
+  }
+});
+
+test("preset and view validation rejections do not block close", async () => {
+  const state: ViewState = { version: 1, search: "", searchColumns: [], condition: null,
+    flagFilter: "all", bookmarkedOnly: false, sortKey: null, sortDirection: "asc",
+    hiddenColumns: [], columnWidths: {}, logicalRow: 0 };
+  await withBackend(async command => {
+    if (command === "save_preset") throw { rejection: "Invalid preset search columns." };
+    if (command === "save_view_state") throw { rejection: "Unknown view column." };
+    throw new Error(`Unexpected IPC ${command}`);
+  }, async backend => {
+    await assert.rejects(
+      backend.savePreset({ projectId: "preset-case", hiddenColumns: [], destination: "/synthetic/view.json" }),
+      /Invalid preset search columns/,
+    );
+    await assert.rejects(
+      saveWorkspaceView(backend, "view-case", state),
+      /Unknown view column/,
+    );
+    await flushAllSaves();
+  });
+});
+
 for (const mutation of directMutations) {
   test(`normal close awaits accepted ${mutation.command} and rejects a new request`, async () => {
     const gate = deferred();

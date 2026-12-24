@@ -18,6 +18,10 @@ fn error(message: impl Into<String>) -> AppError {
     AppError::Message(message.into())
 }
 
+fn rejected(message: impl Into<String>) -> AppError {
+    AppError::Rejected(message.into())
+}
+
 fn validate_profile(id: &str, text: &str) -> Result<(), AppError> {
     let device = matches!(id, "con" | "prn" | "aux" | "nul")
         || ["com", "lpt"].iter().any(|prefix| {
@@ -34,22 +38,22 @@ fn validate_profile(id: &str, text: &str) -> Result<(), AppError> {
         || device
         || matches!(id, "__proto__" | "constructor" | "prototype")
     {
-        return Err(error("Invalid theme ID."));
+        return Err(rejected("Invalid theme ID."));
     }
     if text.len() > MAX_THEME_BYTES {
-        return Err(error(format!(
+        return Err(rejected(format!(
             "Theme JSON must be {} KiB or smaller.",
             MAX_THEME_BYTES / 1024
         )));
     }
     let definition: serde_json::Value =
-        serde_json::from_str(text).map_err(|_| error("Invalid theme JSON."))?;
+        serde_json::from_str(text).map_err(|_| rejected("Invalid theme JSON."))?;
     if !definition.is_object()
         || definition.get("type").and_then(|value| value.as_str()) != Some("trivium-theme")
         || definition.get("version").and_then(|value| value.as_u64()) != Some(1)
         || definition.get("id").and_then(|value| value.as_str()) != Some(id)
     {
-        return Err(error(
+        return Err(rejected(
             "Expected a version 1 Trivium theme with the same ID.",
         ));
     }
@@ -76,7 +80,7 @@ fn save_profile(
         Ok(metadata) if metadata.file_type().is_file() => {
             Some(read_text(&destination, ImportTextKind::Theme).map_err(error)?)
         }
-        Ok(_) => return Err(error("A theme profile must be an ordinary JSON file.")),
+        Ok(_) => return Err(rejected("A theme profile must be an ordinary JSON file.")),
         Err(failure) if failure.kind() == std::io::ErrorKind::NotFound => None,
         Err(failure) => return Err(AppError::Other(failure.into())),
     };
@@ -103,7 +107,7 @@ fn save_profile(
             {
                 count += 1;
                 if count >= MAX_USER_THEMES {
-                    return Err(error(format!(
+                    return Err(rejected(format!(
                         "The theme folder already contains {MAX_USER_THEMES} theme files. Replace an existing theme to import another."
                     )));
                 }

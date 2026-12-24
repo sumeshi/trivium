@@ -39,7 +39,7 @@ pub(super) fn write(value: &impl Serialize, output: &mut impl Write) -> Result<(
     write_limited(
         output,
         MAX_PRESET_BYTES as u64,
-        || anyhow::anyhow!(LIMIT_MESSAGE),
+        || anyhow::Error::new(AppError::Rejected(LIMIT_MESSAGE.into())),
         |writer| serde_json::to_writer_pretty(writer, value).context("failed to write preset"),
     )
     .map_err(AppError::from)

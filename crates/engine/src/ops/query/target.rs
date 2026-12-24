@@ -58,7 +58,7 @@ impl QueryFilters {
     fn validate(&self) -> Result<(), AppError> {
         FlagFilterMask::parse(self.flag_filter.as_deref())?;
         crate::search::validate_search_query(self.search.as_deref().unwrap_or_default())
-            .map_err(AppError::Message)
+            .map_err(AppError::Rejected)
     }
 }
 
@@ -86,7 +86,7 @@ impl QuerySpec {
     pub fn validate_filter(&self) -> Result<(), AppError> {
         if let Some(direction) = self.sort_direction.as_deref() {
             if !matches!(direction, "asc" | "desc") {
-                return Err(AppError::Message(format!(
+                return Err(AppError::Rejected(format!(
                     "Invalid sort direction {direction:?}. Use 'asc' or 'desc'."
                 )));
             }

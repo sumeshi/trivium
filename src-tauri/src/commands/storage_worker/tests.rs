@@ -76,6 +76,48 @@ fn read_errors_do_not_poison_the_save_failure_ledger() {
 }
 
 #[test]
+fn expected_rejections_do_not_poison_the_save_failure_ledger() {
+    let pool = StorageWorker::new(1, 8).unwrap();
+    for rejection in [
+        AppError::Rejected("Enter a valid date/time format.".into()),
+        AppError::CatalogRejected("This pattern changed.".into()),
+        AppError::Other(anyhow::Error::new(AppError::Rejected(
+            "The date/time format changed.".into(),
+        ))),
+        AppError::MemoConflict,
+        AppError::InvalidIocRules("Invalid IOC rule.".into()),
+        AppError::BulkUndoRejected(trivium_engine::error::BulkUndoRejection::NoOperation),
+    ] {
+        let mut reply = pool
+            .submit::<(), _>(Uuid::new_v4(), move || Err(rejection))
+            .unwrap();
+        assert!(receive(&mut reply).is_err());
+    }
+    let mut drained = pool.seal_and_drain().unwrap();
+    assert!(receive_value(&mut drained).result.is_ok());
+}
+
+#[test]
+fn genuine_write_failure_still_blocks_close_after_an_expected_rejection() {
+    let pool = StorageWorker::new(1, 8).unwrap();
+    let mut rejection = pool
+        .submit::<(), _>(Uuid::new_v4(), || {
+            Err(AppError::Rejected("Invalid format.".into()))
+        })
+        .unwrap();
+    assert!(receive(&mut rejection).is_err());
+    let mut failed = pool
+        .submit::<(), _>(Uuid::new_v4(), || {
+            Err(AppError::Message("disk full".into()))
+        })
+        .unwrap();
+    assert!(receive(&mut failed).is_err());
+    let mut drained = pool.seal_and_drain().unwrap();
+    let failure = receive_value(&mut drained);
+    assert!(failure.result.unwrap_err().contains("disk full"));
+}
+
+#[test]
 fn acknowledging_one_close_attempt_never_clears_a_later_failure() {
     let pool = StorageWorker::new(1, 8).unwrap();
     let mut first = pool

@@ -15,6 +15,15 @@ const JOB_LIMIT_MESSAGES = new Set<string>([
 ]);
 
 /** One error-normalization rule for Tauri's string rejections and JS errors. */
+function rejectionMessage(error: unknown): string | null {
+  if (typeof error !== "object" || error === null) return null;
+  for (const key of ["rejection", "catalogError"] as const) {
+    const value = (error as Record<string, unknown>)[key];
+    if (typeof value === "string" && value.trim().length > 0) return value;
+  }
+  return null;
+}
+
 export function errorMessage(error: unknown, fallback = "Operation failed."): string {
   if (typeof error === "string" && error.trim().length > 0) {
     return error;
@@ -22,7 +31,7 @@ export function errorMessage(error: unknown, fallback = "Operation failed."): st
   if (error instanceof Error && error.message) {
     return error.message;
   }
-  return fallback;
+  return rejectionMessage(error) ?? fallback;
 }
 
 function matchesError(error: unknown, predicate: (error: unknown, message: string) => boolean): boolean {
@@ -46,6 +55,69 @@ export function rethrowCatalogError(error: unknown): never {
     throw new CatalogRejectedError(error.catalogError);
   }
   throw error;
+}
+
+export class StorageRejectedError extends Error {}
+
+export function rethrowStorageRejection(error: unknown): never {
+  const message = rejectionMessage(error);
+  if (message !== null) throw new StorageRejectedError(message);
+  throw error;
+}
+
+const STORAGE_REJECTION_MESSAGES = new Set<string>([
+  "Project not found.",
+  "Column not found.",
+  "Choose a regular file as the output destination.",
+  "Unsupported view state version.",
+  "View row is outside the supported range.",
+  "View column widths must be positive.",
+  "Duplicate view column.",
+  "Invalid preset search columns.",
+  "Invalid preset column order.",
+  "Invalid preset column widths.",
+]);
+const STORAGE_REJECTION_PREFIXES = [
+  "The description changed.",
+  "The date/time format changed.",
+  "Overwrite confirmation required: ",
+  "Choose a different file name: ",
+  "Unknown view column: ",
+  "Duplicate view column.",
+  "Invalid column format. ",
+  "Invalid grouping settings ",
+  "View condition must be ",
+  "Existing view state is ",
+  "Unknown preset search column: ",
+  "Preset search column ",
+];
+
+export function isStorageRejected(error: unknown): boolean {
+  return matchesError(error, (current, message) =>
+    current instanceof StorageRejectedError
+    || STORAGE_REJECTION_MESSAGES.has(message)
+    || STORAGE_REJECTION_PREFIXES.some(prefix => message.startsWith(prefix)));
+}
+
+const DATE_TIME_FORMAT_REJECTION_MESSAGES = new Set<string>([
+  "Enter a valid date/time format.",
+  "Include yyyy, MM, and dd in the format.",
+  "Column not found.",
+  "Project not found.",
+]);
+const DATE_TIME_FORMAT_REJECTION_PREFIXES = [
+  "Unknown format token: ",
+  "The format repeats the ",
+  "Include HH and mm together",
+  "Close the quoted literal",
+  "The date/time format changed.",
+];
+
+export function isDateTimeFormatRejection(error: unknown): boolean {
+  return matchesError(error, (current, message) =>
+    current instanceof StorageRejectedError
+    || DATE_TIME_FORMAT_REJECTION_MESSAGES.has(message)
+    || DATE_TIME_FORMAT_REJECTION_PREFIXES.some(prefix => message.startsWith(prefix)));
 }
 
 export function isMemoConflict(error: unknown): boolean {
