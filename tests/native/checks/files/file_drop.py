@@ -353,7 +353,7 @@ def verify_file_drop(web, data, root: Path, evidence: Path, report: dict) -> Non
       const previous=window.fetch;window.__fileDropAudit={pickers:0,restore:()=>{window.fetch=previous;}};
       window.fetch=function(input,options,...rest){
     """ + IPC_COMMAND_JS + """
-        if(name==='plugin:dialog|open')window.__fileDropAudit.pickers++;
+        if(name==='choose_import_files')window.__fileDropAudit.pickers++;
         return previous.call(window,input,options,...rest);
       };return true;
     """), "Observe picker calls without substituting native drag events or selection data"

@@ -230,6 +230,59 @@ fn symlinked_files_and_directory_aliases_preserve_managed_storage() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn parked_selections_do_not_retain_directory_or_file_descriptors() {
+    let fixture = Fixture::new(false);
+    let folder = fixture.root.join("descriptor-folder");
+    fs::create_dir(&folder).unwrap();
+    let path = folder.join("selected.csv");
+    fs::write(&path, b"existing output").unwrap();
+    let canonical_folder = fs::canonicalize(&folder).unwrap();
+    let canonical_path = fs::canonicalize(&path).unwrap();
+
+    let parked: Vec<_> = (0..64)
+        .map(|_| SelectedOutput::capture(&path).unwrap())
+        .collect();
+    let retained: Vec<_> = fs::read_dir("/proc/self/fd")
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| fs::read_link(entry.path()).ok())
+        .filter(|target| {
+            target == &canonical_folder
+                || target == &canonical_path
+                || target.starts_with(&canonical_folder)
+        })
+        .collect();
+    assert!(
+        retained.is_empty(),
+        "parked selections retained open descriptors: {retained:?}"
+    );
+    drop(parked);
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_selection_identity_is_revalidated_from_metadata_before_publication() {
+    let fixture = Fixture::new(false);
+    let folder = fixture.root.join("identity-folder");
+    fs::create_dir(&folder).unwrap();
+    let path = folder.join("result.csv");
+    fs::write(&path, b"original").unwrap();
+    let selection = SelectedOutput::capture(&path).unwrap();
+    assert!(selection.check(&path).unwrap());
+
+    fs::rename(&path, folder.join("original.csv")).unwrap();
+    fs::write(&path, b"replacement").unwrap();
+    assert!(selection.check(&path).is_err());
+
+    let replacement = SelectedOutput::capture(&path).unwrap();
+    fs::rename(&folder, fixture.root.join("old-folder")).unwrap();
+    fs::create_dir(&folder).unwrap();
+    fs::write(&path, b"new directory").unwrap();
+    assert!(replacement.check(&path).is_err());
+}
+
 #[cfg(windows)]
 #[test]
 fn windows_managed_names_are_protected_before_creation_regardless_of_casing() {

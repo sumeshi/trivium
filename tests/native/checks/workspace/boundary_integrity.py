@@ -58,7 +58,7 @@ def _ioc_queries(web, owner: str, root: Path, report: dict) -> None:
             writer = csv.writer(handle)
             writer.writerow(["flag", "tag", "query", "column", "value"])
             writer.writerow(["critical", "broken", query, "", ""])
-        approve_test_input(web, source)
+        approve_test_input(web, source, "iocs")
         _rejected(web, "import_iocs", {"projectId": owner, "path": str(source), "expected": saved}, expected_errors)
         args = {**preview_args, "search": query}
         _rejected(web, "bulk_preview", args, expected_errors)

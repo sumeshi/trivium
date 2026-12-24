@@ -120,7 +120,7 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
       window.__annotationRestorePicker={path:null,matches:[],restore:()=>{window.fetch=previous;}};
       window.fetch=function(input,options,...rest){
     """ + IPC_COMMAND_JS + """
-        if((name==='plugin:dialog|open'||name==='choose_save_destination')&&window.__annotationRestorePicker.path!==null){
+        if((name==='choose_import_files'||name==='choose_save_destination')&&window.__annotationRestorePicker.path!==null){
           const path=window.__annotationRestorePicker.path;window.__annotationRestorePicker.path=null;
           return Promise.resolve(new Response(JSON.stringify(path),{headers:{'Tauri-Response':'ok','Content-Type':'application/json'}}));
         }

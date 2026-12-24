@@ -2,7 +2,7 @@
   import PanelHeader from '../PanelHeader.svelte';
   import { chooseSaveDestination, exportDefinitionFile } from '../../saveDestination';
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
-  import { confirm, open } from '@tauri-apps/plugin-dialog';
+  import { confirm } from '@tauri-apps/plugin-dialog';
   import { beginThemePreview, theme, themeOptions, setTheme, importThemeFile, themeCatalogWarning } from '../../appearance/theme';
   import { exportTheme, parseTheme, themeBase } from '../../appearance/themeModel';
   import type { ThemeColor, UserTheme } from '../../appearance/themeModel';
@@ -11,7 +11,7 @@
   import { wallpaper, wallpaperWarning, importWallpaper, clearWallpaper, setWallpaperSettings } from '../../appearance/appearance';
   import { acceptSavePreparation } from '../../workspace/saveDrain';
   import { errorMessage } from '../../errors';
-  import { caseInsensitivePickerExtensions } from '../../utils/pickerExtensions';
+  import { chooseImportFile, forgetImportFile } from '../../utils/filePicker';
   import type { WallpaperSettings } from '../../appearance/appearanceModel';
   import { createCompositionGuard, isTabKey } from '../../utils/keyboard';
 
@@ -118,9 +118,15 @@
     if (next) void run(() => setTheme(next));
   };
   const importTheme = () => run(() => acceptSavePreparation(async () => {
-    const selected = await open({ multiple: false, filters: [{ name: 'Trivium theme JSON', extensions: caseInsensitivePickerExtensions(['json']) }] });
-    if (typeof selected !== 'string') return;
-    const imported = await importThemeFile(selected, name => confirm(`Replace the existing theme “${name}”?`));
+    const selected = await chooseImportFile('theme');
+    if (!selected) return;
+    let imported: Awaited<ReturnType<typeof importThemeFile>>;
+    try {
+      imported = await importThemeFile(selected, name => confirm(`Replace the existing theme “${name}”?`));
+    } catch (error) {
+      await forgetImportFile('theme', selected);
+      throw error;
+    }
     if (imported) message = 'Theme imported.';
   }));
   const exportCurrent = () => run(() => acceptSavePreparation(async () => {
@@ -131,8 +137,14 @@
     message = 'Theme JSON exported.';
   }));
   const chooseWallpaper = () => run(() => acceptSavePreparation(async () => {
-    const selected = await open({ multiple: false, filters: [{ name: 'Background image', extensions: caseInsensitivePickerExtensions(['png', 'jpg', 'jpeg', 'webp']) }] });
-    if (typeof selected === 'string') await importWallpaper(selected);
+    const selected = await chooseImportFile('wallpaper');
+    if (!selected) return;
+    try {
+      await importWallpaper(selected);
+    } catch (error) {
+      await forgetImportFile('wallpaper', selected);
+      throw error;
+    }
   }));
   const changeWallpaper = (patch: Partial<WallpaperSettings>) => {
     const revision = resetMessage();

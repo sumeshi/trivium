@@ -273,10 +273,11 @@ const {flushAllSaves}=await import('./src/lib/workspace/saveDrain.ts');
 const commands=[];
 let finishRead, startRead;
 const reading=new Promise(resolve=>{startRead=resolve;});
-mockIPC(command=>{
+mockIPC((command,args)=>{
  commands.push(command);
- if(command==='plugin:dialog|open') return '/source/invalid.json';
+ if(command==='choose_import_files'){assert.equal(args.kind,'theme');return ['/source/invalid.json'];}
  if(command==='read_import_text') return new Promise(resolve=>{finishRead=resolve;startRead();});
+ if(command==='forget_import_file') return;
  throw new Error('Unexpected IPC '+command);
 });
 const Appearance=await compileHeadless('app/AppearanceDialog');
@@ -291,7 +292,7 @@ finishRead('{ broken json');
 await Promise.all([importing,closing]);
 assert.equal(closed,true);
 assert.equal(dialog.$capture_state().failed,true);
-assert.deepEqual(commands,['plugin:dialog|open','read_import_text']);
+assert.deepEqual(commands,['choose_import_files','read_import_text','forget_import_file']);
 dialog.$destroy();clearMocks();
 `));
 

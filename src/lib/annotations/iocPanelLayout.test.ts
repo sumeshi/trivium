@@ -21,7 +21,7 @@ const controls=await mountHeadless(Filters);
 controls.$inject_state({iocPanel:panel});
 for(const [action,chooser,command,path] of [
  ['export','choose_save_destination','export_iocs','/approved/export.csv'],
- ['import','plugin:dialog|open','import_iocs','/approved/import.csv'],
+ ['import','choose_import_files','import_iocs','/approved/import.csv'],
 ]){
  let resolvePicker, enterPicker, finishWork, enterWork;
  const pickerStarted=new Promise(resolve=>{enterPicker=resolve;});
@@ -34,6 +34,7 @@ for(const [action,chooser,command,path] of [
    assert.equal(args.title,'Replace IOC rules?');
    return 'Replace rules';
   }
+  if(name==='forget_import_file') return;
   assert.equal(name,command);assert.equal(args.payload.projectId,owner);
   assert.equal(action==='export' ? args.payload.destination : args.payload.path,path);
   return new Promise(resolve=>{finishWork=()=>resolve(action==='import'?rules:undefined);enterWork();});
@@ -52,15 +53,18 @@ for(const [action,chooser,command,path] of [
 const editor=workspace.iocEditor;
 const before=get(editor.state).entries;
 const declined=[];
-mockIPC(name=>{
+mockIPC((name,args)=>{
  declined.push(name);
- return name==='plugin:dialog|open'?'/approved/import.csv':'Keep rules';
+ if(name==='choose_import_files'){assert.equal(args.kind,'iocs');return '/approved/import.csv';}
+ if(name==='plugin:dialog|message')return 'Keep rules';
+ if(name==='forget_import_file')return;
+ throw new Error('Unexpected IPC '+name);
 });
 await panel.$capture_state().pick('import');
-assert.deepEqual(declined,['plugin:dialog|open','plugin:dialog|message']);
+assert.deepEqual(declined,['choose_import_files','plugin:dialog|message','forget_import_file']);
 assert.deepEqual(get(editor.state).entries,before);
 mockIPC(name=>{
- if(name==='plugin:dialog|open')throw new Error('Picker failed');
+ if(name==='choose_import_files')throw new Error('Picker failed');
  assert.equal(name,'save_iocs');
 });
 await panel.$capture_state().pick('import');

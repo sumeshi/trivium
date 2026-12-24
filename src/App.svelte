@@ -6,7 +6,7 @@
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import type { UnlistenFn } from '@tauri-apps/api/event';
-  import { confirm, open } from '@tauri-apps/plugin-dialog';
+  import { confirm } from '@tauri-apps/plugin-dialog';
   import { createBulkEditor } from './lib/annotations/bulkAnnotation';
   import { annotationVersions } from './lib/annotations/annotationVersions';
   import { createBackend } from './lib/backend';
@@ -24,7 +24,8 @@
   import { initWallpaper } from './lib/appearance/appearance';
   import { createResultTabs } from './lib/workspace/resultTabs';
   import { createProjectExports } from './lib/exports/exportFlow';
-  import { createFileDrop, DATA_FILE_TYPES, DATA_PICKER_EXTENSIONS } from './lib/imports/fileDrop';
+  import { createFileDrop } from './lib/imports/fileDrop';
+  import { chooseImportFiles, forgetImportFile } from './lib/utils/filePicker';
   import type { FileDropEvent } from './lib/imports/fileDrop';
   import { createAppClose, installAppCloseListener } from './lib/workspace/appClose';
   import { acceptSave, flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from './lib/workspace/saveDrain';
@@ -129,6 +130,10 @@ The project stays in Recent either way.`,
   let importSelectionRevision = 0;
   const selectImportFiles = (paths: string[]) => {
     importSelectionRevision++;
+    const previous = get(projectState).pendingFilePaths;
+    for (const path of previous) {
+      if (!paths.includes(path)) void forgetImportFile('data', path);
+    }
     projectController.setPendingFiles(paths);
   };
   const fileDrop = createFileDrop({
@@ -284,23 +289,15 @@ The project stays in Recent either way.`,
     if (editsBlocked()) return;
     const owner = claimSidebar();
     try {
-      const selected = await open({
-        multiple: true,
-        filters: [
-          {
-            name: `Data files (${DATA_FILE_TYPES})`,
-            extensions: DATA_PICKER_EXTENSIONS
-          }
-        ]
-      });
-      if (!selected || owner !== sidebarOwner || appDestroyed || editsBlocked() || $projectState.creating) {
+      const selected = await chooseImportFiles();
+      const paths = (selected ?? []).filter((path): path is string => typeof path === 'string' && path.length > 0);
+      if (!paths.length) return;
+      if (owner !== sidebarOwner || appDestroyed || editsBlocked() || $projectState.creating) {
+        for (const path of paths) void forgetImportFile('data', path);
         return;
       }
-      const paths = Array.isArray(selected) ? selected : [selected];
-      if (paths.length) {
-        fileDrop.release();
-        selectImportFiles(paths);
-      }
+      fileDrop.release();
+      selectImportFiles(paths);
     } catch (error) {
       if (owner !== sidebarOwner || appDestroyed) return;
       console.error(error);

@@ -12,6 +12,7 @@ const saveStarted=new Promise(resolve=>{startSave=resolve;});
 const {toast}=await import('./src/lib/utils/toast.ts');
 mockIPC((command,args)=>{
  if(command==='choose_save_destination') return new Promise(resolve=>{finishPicker=resolve;});
+ if(command==='forget_save_destination') return;
  assert.equal(command,'save_preset'); saved=args.payload;
  return new Promise(resolve=>{finishSave=resolve;startSave();});
 });
@@ -78,6 +79,7 @@ for (const stage of ['picker','write']) {
     : resolve('/chosen/preset.json');
   });
   if(command==='save_preset') return new Promise((_resolve,reject)=>{rejectWrite=reject;startWrite();});
+  if(command==='forget_save_destination') return;
   throw new Error('Unexpected IPC '+command);
  });
  const saving=panel.$capture_state().savePreset();
@@ -97,7 +99,7 @@ for (const stage of ['picker','write']) {
   assert.match(panel.$capture_state().error,/Could not inspect the selected output file/);
   assert.equal(finished,true);
  } else {
-  assert.deepEqual(commands,['choose_save_destination','save_preset']);
+  assert.deepEqual(commands,['choose_save_destination','save_preset','forget_save_destination']);
   assert.match(panel.$capture_state().error,/Disk failure/);
   assert.equal(finished,false);
   assert.equal(get(close.state).phase,'failed');
@@ -124,9 +126,12 @@ globalThis.__workspace=workspace;
 let rejectRead,started;
 const entered=new Promise(resolve=>{started=resolve;});
 const commands=[];
-mockIPC(command=>{
+mockIPC((command,args)=>{
  commands.push(command);
- if(command==='plugin:dialog|open')return '/chosen/preset.json';
+ if(command==='choose_import_files'){
+  assert.equal(args.kind,'preset');
+  return ['/chosen/preset.json'];
+ }
  assert.equal(command,'load_preset');
  return new Promise((_,reject)=>{rejectRead=reject;started();});
 });
@@ -140,7 +145,7 @@ assert.equal(drained,false);
 rejectRead(Error('Invalid preset JSON'));
 await applying;
 await closing;
-assert.deepEqual(commands,['plugin:dialog|open','load_preset']);
+assert.deepEqual(commands,['choose_import_files','load_preset']);
 assert.equal(panel.$capture_state().error,'Invalid preset JSON');
 assert.equal(get(workspace.search),'original search');
 panel.$destroy();workspace.dispose();clearMocks();
@@ -178,8 +183,8 @@ assert.equal(project.$capture_state().initialized,false);
 const original={...state.view.buildViewState(),search:'saved-original'};
 globalThis.__workspace=workspace;
 mockIPC(command=>{
- assert.ok(['choose_save_destination','plugin:dialog|open'].includes(command));pickers++;
- if(command==='plugin:dialog|open') return new Promise(resolve=>{choosePreset=resolve;startPicker();});
+ assert.ok(['choose_save_destination','choose_import_files'].includes(command));pickers++;
+ if(command==='choose_import_files') return new Promise(resolve=>{choosePreset=resolve;startPicker();});
  return '/chosen/preset.json';
 });
 const Presets=await compileHeadless('filters/PresetControls');
