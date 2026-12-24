@@ -1,9 +1,5 @@
 //! A bounded, read-only sample. Preview never creates or hashes a project.
-use std::{
-    collections::BTreeMap,
-    io::{Read, Seek, SeekFrom},
-    path::Path,
-};
+use std::{collections::BTreeMap, path::Path};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -168,39 +164,13 @@ pub fn preview_import_from_path_with_job(
             AppError::Message(message)
         }
     })?;
-    let preview_token = crate::source_identity::fingerprint(&input)
-        .map_err(|error| AppError::Message(format!("Failed to inspect preview source: {error}")))?;
+    let (prefix, len, preview_token) =
+        crate::source_identity::read_preview(&mut input, source, job)?;
     let (encoding, skip, bom) =
-        crate::import::text_encoding::resolve_encoding(&mut input, options.encoding)?;
-    input
-        .seek(SeekFrom::Start(skip))
-        .map_err(|error| AppError::Message(format!("Failed to read preview: {error}")))?;
-    let mut bytes = Vec::new();
-    let mut buffer = [0; 16 * 1024];
-    while bytes.len() <= MAX_PREVIEW_BYTES {
-        job.check_cancelled()?;
-        let remaining = (MAX_PREVIEW_BYTES + 1 - bytes.len()).min(buffer.len());
-        let count = match input.read(&mut buffer[..remaining]) {
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            result => result
-                .map_err(|error| AppError::Message(format!("Failed to read preview: {error}")))?,
-        };
-        if count == 0 {
-            break;
-        }
-        bytes.extend_from_slice(&buffer[..count]);
-    }
-    let complete = bytes.len() <= MAX_PREVIEW_BYTES;
-    bytes.truncate(MAX_PREVIEW_BYTES);
-    // The sample must describe the same source snapshot the token represents,
-    // even if the file changed while it was being read.
-    let current_token = crate::source_identity::fingerprint(&input)
-        .map_err(|error| AppError::Message(format!("Failed to inspect preview source: {error}")))?;
-    if current_token != preview_token {
-        return Err(AppError::InvalidImportSource(
-            "Source file changed while previewing. Preview the file again.".into(),
-        ));
-    }
+        crate::import::text_encoding::resolve_encoding(&mut prefix.as_slice(), options.encoding)?;
+    let complete = len <= skip + MAX_PREVIEW_BYTES as u64;
+    let bytes = &prefix[skip as usize..];
+    let bytes = &bytes[..bytes.len().min(MAX_PREVIEW_BYTES)];
     let mut result = ImportPreview {
         columns_only,
         column_schema: String::new(),
@@ -219,7 +189,7 @@ pub fn preview_import_from_path_with_job(
         warnings: Vec::new(),
     };
     let format = crate::import::source_format(path);
-    let (text, complete) = decode::prefix(&bytes, encoding, complete, skip, &mut result, job)?;
+    let (text, complete) = decode::prefix(bytes, encoding, complete, skip, &mut result, job)?;
     result.truncated |= !complete;
     match format {
         "jsonl" | "ndjson" => json::lines(&text, complete, &options, &mut result, job)?,

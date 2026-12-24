@@ -1,3 +1,5 @@
+import { isExpectedStorageFailure } from "../errors.ts";
+
 /** Accepted saves outlive components and tabs; closing drains this shared set. */
 const pending = new Set<Promise<unknown>>();
 let sealed = false;
@@ -28,11 +30,13 @@ export function trackAcceptedSave<T>(operation: Promise<T>, expectedFailure?: (e
 /** Gate at enqueue time. Its accepted callback may execute after admission seals. */
 export function acceptSave<T>(start: () => Promise<T>, expectedFailure?: (error: unknown) => boolean): Promise<T> {
   if (sealed) return Promise.reject(new Error("The app is closing. Wait for it to finish saving."));
+  let operation: Promise<T>;
   try {
-    return trackAcceptedSave(start(), expectedFailure);
+    operation = start();
   } catch (error) {
-    return trackAcceptedSave(Promise.reject(error), expectedFailure);
+    operation = Promise.reject(error);
   }
+  return trackAcceptedSave(operation, error => isExpectedStorageFailure(error, expectedFailure));
 }
 
 /** Wait for an accepted picker or validation, and track its actual writes separately. */

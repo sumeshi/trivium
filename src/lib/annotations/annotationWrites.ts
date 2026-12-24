@@ -13,7 +13,7 @@ const queues = new Map<string, AnnotationQueue>();
 const idle = Promise.resolve();
 
 /** A read/export stopped because an earlier annotation write failed. */
-export class AnnotationSaveBlockedError extends Error {}
+class AnnotationSaveBlockedError extends Error {}
 
 function queueFor(projectId: string): AnnotationQueue {
   let queue = queues.get(projectId);
@@ -52,7 +52,7 @@ export function queueAnnotationWrite<T>(
       try {
         return await write();
       } catch (error) {
-        if (!expectedFailure?.(error)) queue.failures += 1;
+        if (!isExpectedStorageFailure(error, expectedFailure)) queue.failures += 1;
         throw error;
       } finally {
         if (affectsFilters) queue.filterWrites--;
@@ -66,8 +66,7 @@ export function queueAnnotationWrite<T>(
 
 export function queueAfterAnnotationWrites<T>(projectId: string, read: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   return acceptSave(() => queueAnnotationRead([projectId], read, "Export", signal), error =>
-    error instanceof AnnotationSaveBlockedError || isJobCancelled(error) || isResultChanged(error)
-      || isExpectedStorageFailure(error));
+    error instanceof AnnotationSaveBlockedError || isJobCancelled(error) || isResultChanged(error));
 }
 
 export type AnnotationReadLabel = "Extraction" | "Grouping" | "Nearby events" | "Log results" | "Project" | "Bookmark jump";

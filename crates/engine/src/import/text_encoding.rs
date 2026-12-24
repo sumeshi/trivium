@@ -96,7 +96,7 @@ pub fn inspect_source(
 }
 
 pub(crate) fn resolve_encoding(
-    input: &mut File,
+    input: &mut impl Read,
     requested: TextEncoding,
 ) -> Result<(TextEncoding, u64, bool), AppError> {
     let (marked, skip) =
@@ -135,7 +135,7 @@ impl Drop for DecodedCopy {
     }
 }
 
-fn detect_bom(input: &mut File) -> io::Result<(Option<TextEncoding>, u64)> {
+fn detect_bom(input: &mut impl Read) -> io::Result<(Option<TextEncoding>, u64)> {
     let mut prefix = [0; 4];
     let mut length = 0;
     while length < prefix.len() {

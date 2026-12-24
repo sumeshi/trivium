@@ -262,7 +262,7 @@ test("saving one field preserves independently refreshed metadata in Recent", as
   const datetimeFormats = { c1: "yyyyMMdd", c2: "dd/MM/yyyy" };
   const { controller, projects } = fixture({
     loadProject: async id => ({ ...detail(id), columns: ["c1", "c2"], column_kinds: { c1: "string", c2: "string" } }),
-    saveDateTimeFormat: async () => ({ datetimeFormats, columnKinds: { c1: "datetime", c2: "datetime" } }),
+    saveDateTimeFormat: async () => ({ datetimeFormats }),
   });
   await controller.selectProject("a");
   projects[0].meta.description = "From another window";
@@ -278,53 +278,19 @@ test("saving one field preserves independently refreshed metadata in Recent", as
   controller.dispose();
 });
 
-test("datetime format saves keep column kinds current without a cached profile", async () => {
-  const { controller, backend } = fixture({
-    loadProject: async id => ({ ...detail(id), columns: ["c1", "c2"], column_kinds: { c1: "string", c2: "int" } }),
-    saveDateTimeFormat: async () => ({ datetimeFormats: { c1: "yyyyMMdd" }, columnKinds: undefined }),
-    loadColumnKinds: async () => ({ c1: "string", c2: "int" }),
-  });
-  await controller.selectProject("a");
-  await controller.saveDateTimeFormat({ projectId: "a", columnId: "c1", pattern: "yyyyMMdd", expected: null });
-  assert.deepEqual(get(controller.state).projectDetail?.column_kinds, { c1: "datetime", c2: "int" });
-
-  backend.saveDateTimeFormat = async () => ({ datetimeFormats: {}, columnKinds: undefined });
-  await controller.saveDateTimeFormat({ projectId: "a", columnId: "c1", pattern: null, expected: "yyyyMMdd" });
-  assert.deepEqual(get(controller.state).projectDetail?.column_kinds, { c1: "string", c2: "int" });
-  controller.dispose();
-});
-
-test("a failed datetime reset refresh preserves inferred kinds and drops only the removed override", async () => {
-  const { controller } = fixture({
-    loadProject: async id => ({ ...detail(id), columns: ["c1", "c2"], column_kinds: { c1: "datetime", c2: "int" } }),
-    saveDateTimeFormat: async ({ columnId, pattern }) => ({ datetimeFormats: pattern ? { [columnId]: pattern } : null }),
-    loadColumnKinds: async () => { throw new Error("Job queue full."); },
-  });
-  await controller.selectProject("a");
-  await controller.saveDateTimeFormat({ projectId: "a", columnId: "c1", pattern: null, expected: null });
-  assert.deepEqual(get(controller.state).projectDetail?.column_kinds, { c1: "datetime", c2: "int" });
-  await controller.saveDateTimeFormat({ projectId: "a", columnId: "c2", pattern: "yyyyMMdd", expected: null });
-  assert.equal(get(controller.state).projectDetail?.column_kinds.c2, "datetime");
-  await controller.saveDateTimeFormat({ projectId: "a", columnId: "c2", pattern: null, expected: "yyyyMMdd" });
-  assert.deepEqual(get(controller.state).projectDetail?.column_kinds, { c1: "datetime" });
-  assert.equal(get(controller.state).projectDetail?.project.meta.datetime_formats, undefined);
-  controller.dispose();
-});
-
 test("a late datetime reset cannot replace a reopened tab's column kinds", async () => {
-  const pending = deferred<LoadProjectResponse["column_kinds"]>();
+  const pending = deferred<{ datetimeFormats: null }>();
   const started = deferred<void>();
   const { controller } = fixture({
     loadProject: async id => ({ ...detail(id), column_kinds: { c1: "datetime" } }),
-    saveDateTimeFormat: async () => ({ datetimeFormats: {}, columnKinds: undefined }),
-    loadColumnKinds: async () => { started.resolve(); return pending.promise; },
+    saveDateTimeFormat: async () => { started.resolve(); return pending.promise; },
   });
   await controller.selectProject("a");
   const saving = controller.saveDateTimeFormat({ projectId: "a", columnId: "c1", pattern: null, expected: null });
   await started.promise;
   await controller.selectProject("b");
   await controller.selectProject("a");
-  pending.resolve({ c1: "int" });
+  pending.resolve({ datetimeFormats: null });
   await saving;
   assert.equal(get(controller.state).projectDetail?.column_kinds.c1, "datetime");
   controller.dispose();
@@ -675,15 +641,15 @@ test("bulk deletion publishes the remaining tabs together and keeps every failed
   unsubscribe();
   controller.dispose();
 });
-test("failed datetime refresh derives effective kinds in both directions from inferred metadata", async () => {
-  const inferred = { c1: "string", c2: "datetime", c3: "string" } as const;
+
+test("datetime edits preserve inferred dates and restore overridden types without rereading the profile", async () => {
   let formats: Record<string, string> = { c1: "yyyy", c2: "dd/MM/yyyy" };
   const base = detail("a");
   const { controller } = fixture({
     loadProject: async id => ({
       ...base, columns: ["c1", "c2", "c3"],
       column_kinds: { c1: "datetime", c2: "datetime", c3: "string" },
-      inferred_column_kinds: { ...inferred },
+      inferred_column_kinds: { c1: "string" },
       project: { ...summary(id), meta: { ...summary(id).meta, datetime_formats: formats } },
     }),
     saveDateTimeFormat: async ({ columnId, pattern }) => {
@@ -691,9 +657,8 @@ test("failed datetime refresh derives effective kinds in both directions from in
       if (pattern === null) delete next[columnId];
       else next[columnId] = pattern;
       formats = next;
-      return { datetimeFormats: Object.keys(next).length ? next : null, columnKinds: undefined };
+      return { datetimeFormats: Object.keys(next).length ? next : null };
     },
-    loadColumnKinds: async () => { throw new Error("Job queue full."); },
   });
   await controller.selectProject("a");
   await controller.saveDateTimeFormat({ projectId: "a", columnId: "c2", pattern: null, expected: "dd/MM/yyyy" });
@@ -702,5 +667,9 @@ test("failed datetime refresh derives effective kinds in both directions from in
   await controller.saveDateTimeFormat({ projectId: "a", columnId: "c1", pattern: null, expected: "yyyy" });
   assert.deepEqual(get(controller.state).projectDetail?.column_kinds,
     { c1: "string", c2: "datetime", c3: "string" }, "clearing an override on a string column returns to string");
+  await controller.saveDateTimeFormat({ projectId: "a", columnId: "c3", pattern: "yyyy", expected: null });
+  assert.equal(get(controller.state).projectDetail?.column_kinds.c3, "datetime");
+  await controller.saveDateTimeFormat({ projectId: "a", columnId: "c3", pattern: null, expected: "yyyy" });
+  assert.equal(get(controller.state).projectDetail?.column_kinds.c3, "string");
   controller.dispose();
 });

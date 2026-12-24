@@ -345,6 +345,27 @@ for (const undoRejection of [
   });
 }
 
+test("queue limits reject bulk edits and IOC undo without blocking export or close", async () => {
+  const projectId = "queue-admission";
+  await withBackend(command => {
+    if (command === "export_project") return { rows: 2 };
+    assert.ok(["bulk_preview", "bulk_update", "bulk_undo"].includes(command));
+    throw ERROR_MESSAGES.operationQueueFull;
+  }, async backend => {
+    const args = { projectId, target: "all", flag: "safe" } as const;
+    await assert.rejects(backend.bulkApply(args, () => true), /operation queue is full/);
+    await assert.rejects(backend.bulkUpdate(args), /operation queue is full/);
+    const project = { project: { meta: { id: projectId } } } as LoadProjectResponse;
+    const editor = createIocEditor({ backend: () => backend, project: () => project, saved() {} });
+    editor.initialize(projectId, []);
+    assert.equal(await editor.undo(), false);
+    assert.equal(get(editor.state).error, ERROR_MESSAGES.operationQueueFull);
+    editor.dispose();
+    assert.equal((await backend.exportProject({ projectId, destination: "/synthetic/rows.csv" })).rows, 2);
+    await flushAllSaves();
+  });
+});
+
 test("a Bulk Undo storage failure remains visible to close and export", async () => {
   const projectId = "undo-storage-failure";
   const order: string[] = [];
@@ -805,10 +826,11 @@ test("a stale match invalidates the searched log and leaves the launching tab al
       assert.equal(annotationWriteVersion(launcher), 0);
     });
 });
+
 test("update_flag rejections and storage queue limits do not poison close while write failures do", async () => {
   for (const rejection of [
     { rejection: "Invalid flag: invalid. Choose a severity." },
-    "The storage queue is full. Wait for a save to finish.",
+    ERROR_MESSAGES.storageQueueFull,
   ]) {
     await withBackend(async command => {
       assert.equal(command, "update_flag");

@@ -73,42 +73,17 @@ def deb_members(source):
     return members
 
 
-def decompress_zstd(payload, *, source, kind):
-    """Decode a zstd tar member using Python, pyzstandard, or dpkg-deb."""
-    try:
-        from compression import zstd
-    except ImportError:
-        zstd = None
-    if zstd is not None:
-        try:
-            return zstd.decompress(payload)
-        except Exception as error:
-            raise SystemExit(f'Invalid Debian {kind} archive: {source}') from error
-    try:
-        import zstandard
-    except ImportError:
-        zstandard = None
-    if zstandard is not None:
-        try:
-            with zstandard.ZstdDecompressor().stream_reader(io.BytesIO(payload)) as reader:
-                return reader.read()
-        except Exception as error:
-            raise SystemExit(f'Invalid Debian {kind} archive: {source}') from error
+def decompress_zstd(source, kind):
+    # Release packaging runs on Ubuntu, where dpkg-deb supports zstd natively.
     option = '--ctrl-tarfile' if kind == 'control' else '--fsys-tarfile'
     try:
-        result = subprocess.run(
-            ['dpkg-deb', option, str(source)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            check=False,
-        )
+        return subprocess.run(
+            ['dpkg-deb', option, str(source)], capture_output=True, check=True,
+        ).stdout
     except OSError as error:
-        raise SystemExit(
-            f'Cannot inspect zstd Debian {kind} archive without zstd support: {source}'
-        ) from error
-    if result.returncode != 0:
-        raise SystemExit(f'Invalid Debian {kind} archive: {source}')
-    return result.stdout
+        raise SystemExit(f'Cannot inspect zstd archive without dpkg-deb: {source}') from error
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(f'Invalid Debian {kind} archive: {source}') from error
 
 
 def deb_tar_files(source, kind, member):
@@ -120,7 +95,7 @@ def deb_tar_files(source, kind, member):
     if prefix != kind or extension not in {*modes, 'tar.zst'}:
         raise SystemExit(f'Expected Debian {kind} archive, found {name}: {source}')
     if extension == 'tar.zst':
-        payload = decompress_zstd(payload, source=source, kind=kind)
+        payload = decompress_zstd(source, kind)
         mode = 'r:'
     else:
         mode = modes[extension]

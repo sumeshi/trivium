@@ -93,7 +93,7 @@ test("cancellation and capacity errors match current engine and desktop messages
       assert.equal(isJobLimitError(error), true, message);
     }
   }
-  for (const error of ["Project not found.", "The operation queue is closed.", undefined]) {
+  for (const error of ["Project not found.", "The operation queue is closed.", `Write failed: ${ERROR_MESSAGES.operationQueueFull}`, undefined]) {
     assert.equal(isJobLimitError(error), false, String(error));
   }
 });

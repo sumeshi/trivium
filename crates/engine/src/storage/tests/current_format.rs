@@ -236,14 +236,25 @@ fn datetime_edits_check_only_the_edited_column_and_refresh_all_kinds() {
     assert!(edit(0, None, Some("MM/dd/yyyy")).is_err());
     edit(0, None, pattern).unwrap();
     let both = edit(1, None, pattern).unwrap();
-    let both_kinds = both.column_kinds.expect("cached profile kinds");
+    let load = || {
+        crate::ops::projects::load_project(
+            &store,
+            crate::ops::projects::ProjectRequest { project_id: id },
+        )
+        .unwrap()
+    };
+    assert_eq!(both.datetime_formats.unwrap().len(), 2);
+    let both_kinds = load().column_kinds;
     for column in &columns {
         assert_eq!(both_kinds[&column.id], "datetime");
     }
     edit(0, pattern, None).unwrap();
     assert!(edit(0, pattern, Some("MM/dd/yyyy")).is_err());
     let latest = edit(1, pattern, pattern).unwrap();
-    let latest_kinds = latest.column_kinds.expect("cached profile kinds");
+    let detail = load();
+    assert_eq!(detail.inferred_column_kinds.len(), 1);
+    assert_eq!(detail.inferred_column_kinds[&columns[1].id], "string");
+    let latest_kinds = detail.column_kinds;
     assert_eq!(latest_kinds[&columns[0].id], "string");
     assert_eq!(latest_kinds[&columns[1].id], "datetime");
     assert_eq!(latest.datetime_formats.unwrap().len(), 1);

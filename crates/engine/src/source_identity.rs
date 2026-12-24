@@ -7,7 +7,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use sha2::{Digest, Sha256};
+use sha2::{digest::Output, Digest, Sha256};
+
+use crate::{error::AppError, jobs::JobContext, ops::import_preview::MAX_PREVIEW_BYTES};
 
 /// Capture identity without keeping a handle open while a dialog is visible.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,83 +88,81 @@ fn hash_optional_time(hash: &mut Sha256, time: Option<SystemTime>) {
     }
 }
 
-fn identity(meta: &fs::Metadata, #[cfg(windows)] file: &File) -> io::Result<Sha256> {
-    let mut hash = Sha256::new();
-    hash.update(b"trivium-file-identity-v2");
-    hash.update(meta.len().to_le_bytes());
-    hash_optional_time(&mut hash, meta.modified().ok());
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        hash.update(meta.ctime().to_le_bytes());
-        hash.update(meta.ctime_nsec().to_le_bytes());
-    }
-    #[cfg(unix)]
-    let id = FileIdentity::from_metadata(meta);
-    #[cfg(windows)]
-    let id = FileIdentity::from_file(file)?;
-    #[cfg(any(unix, windows))]
-    {
-        hash.update(id.volume.to_le_bytes());
-        hash.update(id.index.to_le_bytes());
-        hash_optional_time(&mut hash, id.created);
-    }
-    #[cfg(windows)]
-    {
-        // FAT/exFAT and some network shares report no change time. Keep that
-        // distinct from a real value so identity comparisons remain stable on
-        // those filesystems while metadata-only revisions stay fail-closed.
-        let change = windows_change_time(file)?;
-        if change == 0 {
-            hash.update(b"change-time-missing");
-        } else {
-            hash.update(b"change-time");
-            hash.update(change.to_le_bytes());
-        }
-    }
-    Ok(hash)
+#[derive(PartialEq, Eq)]
+pub(crate) struct SourceStamp {
+    pub len: u64,
+    digest: Output<Sha256>,
 }
 
-/// Hash filesystem metadata, including Windows change time when available.
-pub(crate) fn metadata_stamp(_file: &File, meta: &fs::Metadata) -> io::Result<[u8; 32]> {
-    let hash = identity(
-        meta,
+impl SourceStamp {
+    pub fn read(file: &File) -> io::Result<Self> {
+        Self::from_metadata(
+            &file.metadata()?,
+            #[cfg(windows)]
+            file,
+        )
+    }
+
+    fn from_metadata(meta: &fs::Metadata, #[cfg(windows)] file: &File) -> io::Result<Self> {
+        let mut hash = Sha256::new();
+        hash.update(meta.len().to_le_bytes());
+        hash.update(nanos(meta.modified()?).to_le_bytes());
+        #[cfg(unix)]
+        let id = {
+            use std::os::unix::fs::MetadataExt;
+            hash.update(meta.ctime().to_le_bytes());
+            hash.update(meta.ctime_nsec().to_le_bytes());
+            FileIdentity::from_metadata(meta)
+        };
         #[cfg(windows)]
-        _file,
-    )?;
-    Ok(hash.finalize().into())
+        let id = FileIdentity::from_file(file)?;
+        #[cfg(any(unix, windows))]
+        {
+            hash.update(id.volume.to_le_bytes());
+            hash.update(id.index.to_le_bytes());
+            hash_optional_time(&mut hash, id.created);
+        }
+        #[cfg(windows)]
+        hash.update(windows_change_time(file)?.to_le_bytes());
+        Ok(Self {
+            len: meta.len(),
+            digest: hash.finalize(),
+        })
+    }
+
+    fn token(&self, content: Sha256) -> String {
+        format!("{:x}.{:x}", self.digest, content.finalize())
+    }
+
+    /// Reject stale metadata before copying potentially large sources.
+    pub fn expected_digest<'a>(&self, token: &'a str) -> Option<&'a str> {
+        let (stamp, content) = token.split_once('.')?;
+        (stamp == format!("{:x}", self.digest)
+            && content.len() == 64
+            && content.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then_some(content)
+    }
 }
 
 pub(crate) fn revision(path: &Path) -> io::Result<[u8; 32]> {
     #[cfg(windows)]
-    let hash = {
-        let file = crate::source_file::open_regular(path)?;
-        let metadata = file.metadata()?;
-        metadata_stamp(&file, &metadata)?
-    };
+    let stamp = SourceStamp::read(&crate::source_file::open_regular(path)?)?;
     #[cfg(not(windows))]
-    let hash = {
-        let metadata = fs::metadata(path)?;
-        identity(&metadata)?.finalize().into()
-    };
-    Ok(hash)
+    let stamp = SourceStamp::from_metadata(&fs::metadata(path)?)?;
+    Ok(stamp.digest.into())
 }
 
-const FINGERPRINT_WINDOW: u64 = crate::ops::import_preview::MAX_PREVIEW_BYTES as u64 + 4;
-const FINGERPRINT_DOMAIN: &[u8] = b"trivium-source-fingerprint-v1\0";
+// Cover the entire preview even when a four-byte BOM precedes it.
+const FINGERPRINT_WINDOW: u64 = MAX_PREVIEW_BYTES as u64 + 4;
 
-fn content_windows(len: u64) -> Vec<(u64, u64)> {
+fn content_windows(len: u64) -> impl Iterator<Item = (u64, u64)> {
     let last = len.saturating_sub(FINGERPRINT_WINDOW);
-    let mut ranges = Vec::with_capacity(3);
     let mut end = 0;
-    for start in [0, last / 2, last] {
+    [0, last / 2, last].into_iter().filter_map(move |start| {
         let offset = start.max(end);
         end = (start + FINGERPRINT_WINDOW).min(len);
-        if offset < end {
-            ranges.push((offset, end));
-        }
-    }
-    ranges
+        (offset < end).then_some((offset, end))
+    })
 }
 
 /// Feed one sequential chunk of the source into the bounded fingerprint.
@@ -181,44 +181,57 @@ pub(crate) fn update_content_hash(hash: &mut Sha256, len: u64, offset: u64, byte
     }
 }
 
-fn hash_content_windows(mut source: impl Read + Seek, len: u64) -> io::Result<Sha256> {
+fn preview_changed() -> AppError {
+    AppError::InvalidImportSource(
+        "Source file changed while previewing. Preview the file again.".into(),
+    )
+}
+
+fn preview_error(error: io::Error) -> AppError {
+    if error.kind() == io::ErrorKind::UnexpectedEof {
+        return preview_changed();
+    }
+    AppError::Message(format!("Failed to read preview source: {error}"))
+}
+
+fn read_windows(
+    mut source: impl Read + Seek,
+    len: u64,
+    job: &JobContext,
+) -> Result<(Vec<u8>, Sha256), AppError> {
+    let mut prefix = Vec::with_capacity(len.min(FINGERPRINT_WINDOW) as usize);
     let mut hash = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
     for (start, end) in content_windows(len) {
-        source.seek(SeekFrom::Start(start))?;
-        let mut remaining = end - start;
+        source.seek(SeekFrom::Start(start)).map_err(preview_error)?;
+        let mut remaining = (end - start) as usize;
         while remaining > 0 {
-            let limit = remaining.min(buffer.len() as u64) as usize;
-            match source.read(&mut buffer[..limit]) {
-                Ok(0) => break,
-                Ok(count) => {
-                    hash.update(&buffer[..count]);
-                    remaining -= count as u64;
-                }
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(error) => return Err(error),
+            job.check_cancelled()?;
+            let count = remaining.min(buffer.len());
+            let bytes = &mut buffer[..count];
+            source.read_exact(bytes).map_err(preview_error)?;
+            if start == 0 {
+                prefix.extend_from_slice(bytes);
             }
+            hash.update(bytes);
+            remaining -= count;
         }
     }
-    Ok(hash)
+    Ok((prefix, hash))
 }
 
-pub(crate) fn fingerprint_token(metadata_stamp: &[u8; 32], content_hash: Sha256) -> String {
-    let mut hash = Sha256::new();
-    hash.update(FINGERPRINT_DOMAIN);
-    hash.update(metadata_stamp);
-    hash.update(content_hash.finalize());
-    format!("{:x}", hash.finalize())
-}
-
-/// Bind the token to filesystem metadata and the preview sample windows
-/// without a full scan on every import option change.
-pub(crate) fn fingerprint(mut file: &File) -> io::Result<String> {
-    let metadata = file.metadata()?;
-    let stamp = metadata_stamp(file, &metadata)?;
-    let content = hash_content_windows(&mut file, metadata.len())?;
-    file.rewind()?;
-    Ok(fingerprint_token(&stamp, content))
+/// Hash the same prefix the preview decodes and recheck the selected path.
+pub(crate) fn read_preview(
+    file: &mut File,
+    path: &Path,
+    job: &JobContext,
+) -> Result<(Vec<u8>, u64, String), AppError> {
+    let stamp = SourceStamp::read(file).map_err(preview_error)?;
+    let (prefix, hash) = read_windows(file, stamp.len, job)?;
+    if revision(path).map_err(preview_error)? != <[u8; 32]>::from(stamp.digest) {
+        return Err(preview_changed());
+    }
+    Ok((prefix, stamp.len, stamp.token(hash)))
 }
 
 #[cfg(test)]
@@ -227,44 +240,49 @@ mod tests {
     use std::io::Cursor;
 
     #[test]
-    fn content_digest_detects_edits_outside_a_64_kib_sample_without_metadata() {
-        let len = 5 * crate::ops::import_preview::MAX_PREVIEW_BYTES;
+    fn preview_digest_detects_edits_in_each_window_without_metadata() {
+        let len = 5 * MAX_PREVIEW_BYTES;
         let mut bytes = vec![b'a'; len];
-        let baseline = hash_content_windows(Cursor::new(&bytes), len as u64).unwrap();
-        let baseline: [u8; 32] = baseline.finalize().into();
-
-        let mut first_window = bytes.clone();
-        first_window[crate::ops::import_preview::MAX_PREVIEW_BYTES - 1] = b'b';
-        let first: [u8; 32] = hash_content_windows(Cursor::new(first_window), len as u64)
-            .unwrap()
-            .finalize()
-            .into();
-        assert_ne!(first, baseline, "edit between 64 KiB and the sample window");
-
-        for offset in [len / 2, len - 2] {
-            bytes[offset] = b'b';
-            let edited: [u8; 32] = hash_content_windows(Cursor::new(&bytes), len as u64)
+        let digest = |bytes: &[u8]| {
+            read_windows(Cursor::new(bytes), len as u64, &JobContext::none())
                 .unwrap()
+                .1
                 .finalize()
-                .into();
-            assert_ne!(edited, baseline, "edit at {offset}");
+        };
+        let baseline = digest(&bytes);
+        for offset in [MAX_PREVIEW_BYTES + 3, len / 2, len - 2] {
+            bytes[offset] = b'b';
+            assert_ne!(digest(&bytes), baseline, "edit at {offset}");
             bytes[offset] = b'a';
         }
     }
 
     #[test]
-    fn streaming_hash_matches_window_read_hash_byte_for_byte() {
-        let len = 5 * crate::ops::import_preview::MAX_PREVIEW_BYTES + 17;
-        let bytes: Vec<u8> = (0..len).map(|index| (index % 251) as u8).collect();
-        let mut streamed = Sha256::new();
-        for (index, chunk) in bytes.chunks(64 * 1024).enumerate() {
-            update_content_hash(&mut streamed, len as u64, (index * 64 * 1024) as u64, chunk);
+    fn preview_and_staged_bytes_agree_for_short_overlapping_and_disjoint_windows() {
+        for len in [
+            0,
+            9,
+            MAX_PREVIEW_BYTES + 4,
+            2 * MAX_PREVIEW_BYTES,
+            5 * MAX_PREVIEW_BYTES + 17,
+        ] {
+            let bytes: Vec<u8> = (0..len).map(|index| (index % 251) as u8).collect();
+            let (prefix, read) =
+                read_windows(Cursor::new(&bytes), len as u64, &JobContext::none()).unwrap();
+            assert_eq!(prefix, bytes[..len.min(MAX_PREVIEW_BYTES + 4)]);
+            let mut streamed = Sha256::new();
+            for (index, chunk) in bytes.chunks(65537).enumerate() {
+                update_content_hash(&mut streamed, len as u64, (index * 65537) as u64, chunk);
+            }
+            assert_eq!(streamed.finalize(), read.finalize());
         }
-        let read: [u8; 32] = hash_content_windows(Cursor::new(&bytes), len as u64)
-            .unwrap()
-            .finalize()
-            .into();
-        let streamed: [u8; 32] = streamed.finalize().into();
-        assert_eq!(streamed, read);
+    }
+
+    #[test]
+    fn a_truncated_sample_does_not_issue_a_token() {
+        assert!(matches!(
+            read_windows(Cursor::new(b"ab"), 3, &JobContext::none()),
+            Err(AppError::InvalidImportSource(_))
+        ));
     }
 }

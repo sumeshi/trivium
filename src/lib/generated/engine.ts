@@ -249,18 +249,13 @@ possible_annotation_columns?: Array<string>, column_max_chars: { [key in string]
  */
 column_kinds: { [key in string]?: string },
 /**
- * Profile-inferred kinds before explicit datetime formats are applied.
+ * Original kinds for columns whose type changed under a datetime override.
  */
 inferred_column_kinds?: { [key in string]?: string }, iocs: Array<IocEntry>, };
 export type DateTimeFormatRequest = { projectId: string, columnId: string, pattern: string | null, };
 export type DateTimeFormatSample = { text: string, iso: string | null, };
 export type DateTimeFormatPreview = { samples: Array<DateTimeFormatSample>, };
-export type DateTimeFormatSetting = { datetimeFormats: { [key in string]?: string } | null,
-/**
- * Present only when a matching cached profile already holds the kinds;
- * saving never rebuilds the profile on the storage worker.
- */
-columnKinds?: { [key in string]?: string }, };
+export type DateTimeFormatSetting = { datetimeFormats: { [key in string]?: string } | null, };
 export type FlagEntry = { flag: string, memo: string | null,
 /**
  * User-defined tags.

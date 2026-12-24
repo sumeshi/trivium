@@ -108,6 +108,6 @@ export function isJobLimitError(error: unknown): boolean {
 }
 
 /** Expected rejections that do not represent a failed storage write. */
-export function isExpectedStorageFailure(error: unknown): boolean {
-  return isStorageRejected(error) || isJobLimitError(error);
+export function isExpectedStorageFailure(error: unknown, additional?: (error: unknown) => boolean): boolean {
+  return isStorageRejected(error) || isJobLimitError(error) || additional?.(error) === true;
 }

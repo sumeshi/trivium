@@ -33,7 +33,6 @@
     const key = pageKey(projectId, requestedOffset, revision);
     if (!retrying && key === lastKey) return;
     lastKey = key;
-    const retryTarget = retrying ? document.activeElement : null;
     reads.cancel('tags');
     const ticket = requests.next();
     const isCurrent = () => requests.isCurrent(ticket) && offset === requestedOffset
@@ -45,19 +44,19 @@
         api.listProjectTags({ projectId, offset: requestedOffset, requestId }));
       if (!isCurrent()) return;
       inventory = result;
-      loading = false;
       // The response already contains the page the engine clamped to.
       lastKey = pageKey(projectId, result.offset, revision);
       offset = result.offset;
       void keepPageFocus(result);
-      if (retryTarget) void restoreRetryFocus(retryTarget, result);
     } catch (cause) {
-      if (isCurrent()) {
-        error = errorMessage(cause, 'Could not load tags.');
-        if (retryTarget) void restoreRetryFailureFocus(retryTarget, isCurrent);
-      }
+      if (!isCurrent()) return;
+      error = errorMessage(cause, 'Could not load tags.');
     } finally {
       if (requests.isCurrent(ticket)) loading = false;
+    }
+    if (retrying) {
+      await tick();
+      if (requests.isCurrent(ticket)) restoreRetryFocus();
     }
   }
 
@@ -74,31 +73,13 @@
     void reload(api, projectId, offset, get(annotationVersions)[projectId]?.tags ?? 0, true);
   }
 
-  const connected = (node: Element | null | undefined): node is Element =>
-    Boolean(node && node.isConnected !== false);
-
-  function ownsFocus(trigger: Element): boolean {
-    if (trigger !== document.body && connected(trigger) && document.activeElement === trigger) return true;
-    return Boolean(document.activeElement && document.activeElement !== document.body
-      && document.activeElement !== trigger);
-  }
-
-  async function restoreRetryFocus(trigger: Element, page: TagInventory) {
-    await tick();
-    if (inventory !== page || ownsFocus(trigger)) return;
-    const previousAvailable = page.offset > 0 && connected(previousPage);
-    const nextAvailable = page.offset + page.tags.length < page.total && connected(nextPage);
-    const target = previousAvailable ? previousPage
-      : nextAvailable ? nextPage
-      : panelEl ?? null;
-    target?.focus({ preventScroll: true });
-  }
-
-  async function restoreRetryFailureFocus(trigger: Element, isCurrent: () => boolean) {
-    await tick();
-    if (!isCurrent() || !error || ownsFocus(trigger)) return;
-    const target = connected(retryButton) ? retryButton : panelEl ?? null;
-    target?.focus({ preventScroll: true });
+  function restoreRetryFocus() {
+    const active = document.activeElement;
+    if (active?.isConnected && active !== document.body) return;
+    const pageButton = inventory && inventory.total > inventory.pageSize
+      ? (inventory.offset > 0 ? previousPage : nextPage) : null;
+    const target = error ? retryButton : pageButton;
+    (target ?? panelEl)?.focus({ preventScroll: true });
   }
 
   async function keepPageFocus(page: TagInventory) {
@@ -163,19 +144,14 @@
           aria-disabled={loading || Boolean(error) || inventory.offset + inventory.tags.length >= inventory.total} on:click={() => movePage(1)}>Next</button>
       </nav>
     {/if}
-    {#if error}
-      <div class="tag-error" role="group" aria-label="Tag loading error">
-        <p class="panel-error" role="alert">{error}</p>
-        <button type="button" class="ghost compact-action" bind:this={retryButton} on:click={retry} disabled={loading}>Retry</button>
-      </div>
-    {/if}
-  {:else if error}
+  {:else if !error}
+    <p>No tags in this case.</p>
+  {/if}
+  {#if error}
     <div class="tag-error" role="group" aria-label="Tag loading error">
       <p class="panel-error" role="alert">{error}</p>
       <button type="button" class="ghost compact-action" bind:this={retryButton} on:click={retry} disabled={loading}>Retry</button>
     </div>
-  {:else}
-    <p>No tags in this case.</p>
   {/if}
 </section>
 

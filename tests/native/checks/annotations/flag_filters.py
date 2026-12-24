@@ -25,6 +25,12 @@ def verify_flag_filters(web: WorkspaceView, data: dict[str, Any], root: Path, re
         query = web.query()
         assert query["flagFilter"] == wire and not query.get("search") and query.get("condition") is None, query
         if step == 0:
+            assert web.script("""
+              const buttons = [...document.querySelectorAll('.data-row .flag-buttons button')];
+              return buttons.some(button => button.classList.contains('selected'))
+                && buttons.some(button => !button.classList.contains('selected'))
+                && buttons.every(button => button.getAttribute('aria-pressed') === String(button.classList.contains('selected')));
+            """), "Flag controls must expose the displayed selection to assistive technology"
             web.script("document.querySelector('[aria-label=\"Export rows\"]').focus();")
         web.named("Export rows", ".filters")
         wait_for(lambda: web.script("return document.querySelector('.export-dialog')?.textContent;"), lambda value: bool(value and f"Current results ({expected})" in value), "export uses applied flag count")

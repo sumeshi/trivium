@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -16,8 +16,6 @@ use crate::{
     store::ProjectsStore,
     value_utils::anyvalue_text,
 };
-
-use super::{load::effective_kinds, profile::cached_profile};
 
 #[derive(Debug, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -42,11 +40,6 @@ pub struct DateTimeFormatPreview {
 #[serde(rename_all = "camelCase")]
 pub struct DateTimeFormatSetting {
     pub datetime_formats: Option<BTreeMap<String, String>>,
-    /// Present only when a matching cached profile already holds the kinds;
-    /// saving never rebuilds the profile on the storage worker.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub column_kinds: Option<HashMap<String, String>>,
 }
 
 const SAMPLE_LIMIT: usize = 8;
@@ -74,21 +67,13 @@ pub fn preview_datetime_format_with_job(
     let field = meta.require_column(&request.column_id)?;
     let path = store.project_dir(&meta.id).join("data.parquet");
     let mut samples = Vec::with_capacity(SAMPLE_LIMIT);
-    job.report_progress(0, Some(3), Some("Previewing date/time format".into()));
     // Probe at most three projected batches, even when the column is entirely empty.
     let rows = meta.total_records;
     let probes = [0, rows / 2, rows.saturating_sub(1)];
     let mut reader = ProjectBatchReader::open(&path, std::slice::from_ref(&field.id))?;
     let mut checked = 0;
-    let mut probe_index = 0u64;
     for position in probes {
         job.check_cancelled()?;
-        probe_index += 1;
-        job.report_progress(
-            probe_index,
-            Some(3),
-            Some("Previewing date/time format".into()),
-        );
         if position < checked || position >= reader.total_rows() {
             continue;
         }
@@ -126,17 +111,15 @@ pub fn save_datetime_format(
     request: DateTimeFormatRequest,
     expected: Option<&str>,
 ) -> Result<DateTimeFormatSetting, AppError> {
-    let (meta, schema) = store.project_data(&request.project_id)?;
+    let (meta, _) = store.project_data(&request.project_id)?;
     let field = meta.require_column(&request.column_id)?;
     let dir = store.project_dir(&meta.id);
     if let Some(pattern) = &request.pattern {
         DateTimeFormat::compile(pattern)?;
     }
-    let profile = cached_profile(&dir, &meta, &schema)?;
     let updated =
         update_datetime_format(&dir, meta.id, field.id.clone(), expected, request.pattern)?;
     Ok(DateTimeFormatSetting {
-        column_kinds: profile.map(|profile| effective_kinds(&updated, profile.kinds)),
         datetime_formats: updated.datetime_formats,
     })
 }

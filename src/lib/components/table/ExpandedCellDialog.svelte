@@ -39,7 +39,6 @@
   let dialogEl: HTMLDivElement | null = null;
   let scrollEl: HTMLDivElement | null = null;
   let previousFocus: HTMLElement | null = null;
-  let restoringFocus = false;
   let focusProject = '';
   let focusRow: string | undefined;
   let focusColumn: string | undefined;
@@ -118,10 +117,8 @@
   }
 
   const closeCell = () => {
-    restoringFocus = true;
     expandedCell.set(null);
     restoreFocus();
-    restoringFocus = false;
   };
   async function toggleBookmark() {
     const target = $expandedCell;
@@ -176,7 +173,7 @@
       }
       const first = items[0], last = items[items.length - 1];
       const active = items.indexOf(document.activeElement as HTMLElement);
-      if (event.shiftKey && (active === 0 || active < 0)) {
+      if (event.shiftKey && active <= 0) {
         event.preventDefault(); last.focus();
       } else if (!event.shiftKey && (active === items.length - 1 || active < 0)) {
         event.preventDefault(); first.focus();
@@ -184,26 +181,19 @@
     }
   };
 
-  const keepDialogFocus = (event: FocusEvent) => {
-    if (restoringFocus || !$expandedCell || !dialogEl?.isConnected) return;
-    const target = event.target;
-    if (target instanceof Node && dialogEl.contains(target)) return;
-    (scrollEl?.isConnected ? scrollEl : dialogEl).focus({ preventScroll: true });
-  };
-
-  async function retryField(column: string) {
-    const target = $expandedCell;
-    if (!target) return;
-    details.retry(column);
+  async function keepDialogFocus(field?: HTMLElement | null) {
+    if (!$expandedCell) return;
+    // Clipboard fallback briefly selects a textarea outside the dialog.
     await tick();
-    if (!alive || !$expandedCell || !dialogEl?.isConnected) return;
-    if (document.activeElement && document.activeElement !== document.body
-      && dialogEl.contains(document.activeElement)) return;
-    const field = [...dialogEl.querySelectorAll<HTMLElement>('.row-detail-field')]
-      .find(node => node.dataset.columnId === column);
-    const retry = field?.querySelector<HTMLButtonElement>('button[aria-label^="Retry "]');
-    const focusTarget = retry?.isConnected ? retry : scrollEl?.isConnected ? scrollEl : dialogEl;
-    focusTarget.focus({ preventScroll: true });
+    if (!alive || !$expandedCell || !dialogEl?.isConnected || dialogEl.contains(document.activeElement)) return;
+    const retry = field?.querySelector<HTMLButtonElement>('button');
+    const target = retry?.isConnected ? retry : scrollEl?.isConnected ? scrollEl : dialogEl;
+    target.focus({ preventScroll: true });
+  }
+
+  function retryField(column: string, field: HTMLElement | null) {
+    details.retry(column);
+    return keepDialogFocus(field);
   }
 
   const visibleFields = () => {
@@ -392,7 +382,7 @@
   };
 </script>
 
-<svelte:window on:keydown|capture={blockHistoryShortcut} on:focusin|capture={keepDialogFocus} />
+<svelte:window on:keydown|capture={blockHistoryShortcut} on:focusin|capture={() => keepDialogFocus()} />
 
 {#if $expandedCell}
   <div class="dialog-backdrop cell-dialog-backdrop" role="presentation" use:dismissOnBackdrop={closeCell}>
@@ -460,7 +450,7 @@
               <dd class="row-field-body">
                 {#if field?.state === 'error'}
                   <p class="memo-error">Failed to load the full field value: {field.error}</p>
-                  <button type="button" class="ghost compact-action" aria-label={`Retry ${label}`} on:click={() => retryField(column)}>Retry</button>
+                  <button type="button" class="ghost compact-action" aria-label={`Retry ${label}`} on:click={event => retryField(column, event.currentTarget.parentElement)}>Retry</button>
                 {:else if value}
                   {#if value.kind === 'missing'}
                     <span class="row-field-value row-field-empty" data-value-kind="missing">Missing field</span>

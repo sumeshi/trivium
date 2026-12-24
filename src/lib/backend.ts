@@ -44,9 +44,7 @@ export type ConditionValuesValidation = Wire.ConditionValuesValidation;
 export type DateTimeFormatPreview = Wire.DateTimeFormatPreview;
 export type DateTimeFormatEdit = Wire.DateTimeFormatRequest & { expected: string | null };
 export type SaveDateTimeFormat = (edit: DateTimeFormatEdit) => Promise<void>;
-export type DateTimeFormatSetting = Omit<Wire.DateTimeFormatSetting, "columnKinds"> & {
-  columnKinds?: LoadProjectResponse["column_kinds"];
-};
+export type DateTimeFormatSetting = Wire.DateTimeFormatSetting;
 
 /** Transport ownership never participates in query/result identity. */
 export interface RequestOwned {
@@ -346,7 +344,7 @@ function rethrowConflict(projectIds: readonly string[], error: unknown): never {
   if (isResultChanged(error) || isMemoConflict(error)) {
     for (const id of projectIds) markBulkAnnotationsChanged(id);
   }
-  throw error;
+  rethrowStorageRejection(error);
 }
 
 function invokeResult<T>(
@@ -471,7 +469,6 @@ class NativeBackend implements Backend {
         projectId: snapshot.projectId, destination: snapshot.destination,
         allowOverwrite: snapshot.allowOverwrite === true,
       } }, snapshot).catch(rethrowStorageRejection),
-      isExpectedStorageFailure,
     );
   }
 
@@ -514,7 +511,6 @@ class NativeBackend implements Backend {
   saveProjectDescription(projectId: string, expected: string | null, description: string | null): Promise<void> {
     return acceptSave(
       () => invoke<void>("save_project_description", { projectId, expected, description }).catch(rethrowStorageRejection),
-      isExpectedStorageFailure,
     );
   }
 
@@ -525,16 +521,12 @@ class NativeBackend implements Backend {
   previewDateTimeFormat(
     projectId: string, columnId: string, pattern: string | null, requestId?: string,
   ): Promise<DateTimeFormatPreview> {
-    return invoke("preview_datetime_format", {
-      request: { projectId, columnId, pattern },
-      ...(requestId ? { requestId } : {}),
-    });
+    return invokeOwned("preview_datetime_format", { request: { projectId, columnId, pattern } }, { requestId });
   }
 
   saveDateTimeFormat({ expected, ...request }: DateTimeFormatEdit): Promise<DateTimeFormatSetting> {
     return acceptSave(
       () => invoke<DateTimeFormatSetting>("save_datetime_format", { request, expected }).catch(rethrowStorageRejection),
-      isExpectedStorageFailure,
     );
   }
 
@@ -663,8 +655,7 @@ class NativeBackend implements Backend {
   }
 
   saveIocs(args: SaveIocsArgs): Promise<void> {
-    return acceptSave(() => this.performSaveIocs(args), error =>
-      isIocRuleSourceError(error) || isExpectedStorageFailure(error));
+    return acceptSave(() => this.performSaveIocs(args), isIocRuleSourceError);
   }
 
   applyIocRule(args: ApplyIocRuleArgs, progress: IocApplyProgress): Promise<IocApplyResult> {
@@ -674,7 +665,7 @@ class NativeBackend implements Backend {
       saveIocs: payload => this.performSaveIocs(payload),
       bulkApply: (payload, isCurrent) => this.performBulkApply(payload, isCurrent),
     }, snapshot, progress), { expectedFailure: error =>
-      isIocRuleSourceError(error) || isExpectedStorageFailure(error) || isResultChanged(error) });
+      isIocRuleSourceError(error) || isResultChanged(error) });
   }
 
   private performSaveIocs(args: SaveIocsArgs): Promise<void> {
@@ -684,7 +675,7 @@ class NativeBackend implements Backend {
   importIocs(args: ImportIocsArgs): Promise<IocEntry[]> {
     return acceptSave(
       () => invoke<IocEntry[]>("import_iocs", { payload: args }).catch(rethrowIocRuleError),
-      error => isIocRuleSourceError(error) || isExpectedStorageFailure(error),
+      isIocRuleSourceError,
     );
   }
 
@@ -696,8 +687,7 @@ class NativeBackend implements Backend {
         allowOverwrite: args.allowOverwrite ?? false,
         entries: args.entries ?? null,
       },
-    }).catch(rethrowIocRuleError), error =>
-      isIocRuleSourceError(error) || isExpectedStorageFailure(error));
+    }).catch(rethrowIocRuleError), isIocRuleSourceError);
   }
 
   savePreset(args: SavePresetArgs): Promise<void> {
@@ -717,7 +707,6 @@ class NativeBackend implements Backend {
           allowOverwrite: args.allowOverwrite ?? false,
         },
       }).catch(rethrowStorageRejection),
-      isExpectedStorageFailure,
     );
   }
 
@@ -747,21 +736,17 @@ class NativeBackend implements Backend {
           ...(snapshot.expectedMemo !== undefined ? { expectedMemo: snapshot.expectedMemo } : {}),
           ...fields,
         },
-      }).catch(error => {
-        if (isResultChanged(error) || isMemoConflict(error)) {
-          markBulkAnnotationsChanged(snapshot.projectId);
-        }
-        rethrowStorageRejection(error);
-      });
+      }).catch(error => rethrowConflict([snapshot.projectId], error));
       if (change) {
         // A queued edit may complete after the user has applied a different filter.
         const event = tagMatchChanged === false ? { ...change, unchangedTagsFor: tagFilter?.filters } : change;
         markAnnotationsChanged(snapshot.projectId, event, result.revision);
       }
       return { ...result, changed: Boolean(change) };
-    }, { expectedFailure: error =>
-      isMemoConflict(error) || isResultChanged(error) || isExpectedStorageFailure(error),
-    affectsFilters: Object.keys(fields).some(key => key !== "memo") });
+    }, {
+      expectedFailure: error => isMemoConflict(error) || isResultChanged(error),
+      affectsFilters: Object.keys(fields).some(key => key !== "memo"),
+    });
   }
 
   loadViewState(args: LoadViewStateArgs): Promise<LoadViewStateResult> {
@@ -797,7 +782,7 @@ class NativeBackend implements Backend {
         columns: snapshot.columns ?? null,
         rowIndices: snapshot.rowIndices ?? null,
         includeAnnotations: snapshot.includeAnnotations ?? true,
-      }, snapshot), signal).catch(rethrowStorageRejection),
+      }, snapshot), signal),
     );
   }
 

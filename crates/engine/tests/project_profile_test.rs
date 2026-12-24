@@ -351,10 +351,6 @@ fn saving_datetime_format_never_rebuilds_the_profile() {
             saved.datetime_formats.as_ref().unwrap()[&column],
             "yyyy-MM-dd"
         );
-        assert!(
-            saved.column_kinds.is_none(),
-            "an unavailable profile must not be rebuilt or reported"
-        );
         let stats = project_read_stats();
         assert_eq!(stats.decoded_rows, 0, "{stats:?}");
         assert_eq!(stats.max_batch_rows, 0, "{stats:?}");

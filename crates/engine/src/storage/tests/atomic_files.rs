@@ -112,6 +112,7 @@ fn unsupported_parent_directory_sync_errors_are_best_effort() {
         &std::io::Error::from_raw_os_error(libc::EIO)
     ));
 }
+
 #[cfg(unix)]
 #[test]
 fn failed_stale_cleanup_is_retried_on_the_next_write() {
@@ -132,11 +133,17 @@ fn failed_stale_cleanup_is_retried_on_the_next_write() {
             .set_modified(SystemTime::now() - Duration::from_secs(2 * 60 * 60))
             .unwrap();
         fs::set_permissions(&directory, fs::Permissions::from_mode(mode)).unwrap();
+        // A privileged test process can bypass both directory modes.
+        let privileged = fs::write(directory.join("probe"), []).is_ok();
         cleanup_stale_temporary_files(&target);
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+        if privileged {
+            assert!(!stale.exists());
+            continue;
+        }
         assert!(stale.exists(), "{name} failure must leave cleanup pending");
         // A failed scan or removal must not mark the path as recently cleaned.
-        cleanup_stale_temporary_files(&target);
+        write_file_atomic(&target, b"next").unwrap();
         assert!(
             !stale.exists(),
             "{name} cleanup must be retried after the fault clears"

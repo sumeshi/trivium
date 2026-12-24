@@ -105,21 +105,6 @@ fn profile_matches_columns(meta: &ProjectMeta, profile: &ColumnProfile) -> bool 
         .all(|c| profile.kinds.contains_key(&c.id) && profile.widths.contains_key(&c.id))
 }
 
-/// Return a cached profile for the current data file without rebuilding it.
-pub(super) fn cached_profile(
-    project_dir: &Path,
-    meta: &ProjectMeta,
-    schema: &[String],
-) -> Result<Option<ColumnProfile>, AppError> {
-    let path = project_dir.join("data.parquet");
-    let signature = Signature::read(&path, meta.total_records, schema)?;
-    Ok(
-        read_matching_profile(project_dir, &signature)?.filter(|profile| {
-            profile.inference_version == INFERENCE_VERSION && profile_matches_columns(meta, profile)
-        }),
-    )
-}
-
 /// An analysis only needs the whole-column hint when its own selection has no
 /// present values. Reuse the profile without triggering a full profile rebuild.
 pub(in crate::ops) fn cached_column_kind(

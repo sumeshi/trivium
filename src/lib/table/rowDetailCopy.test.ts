@@ -290,14 +290,12 @@ try {
   const middle={isConnected:true,focus(){document.activeElement=this;}};
   const last={isConnected:true,focus(){document.activeElement=this;}};
   const items=[first,middle,last];
-  const field={dataset:{columnId:'focus'},querySelector(selector){
-    return selector==='button[aria-label^="Retry "]'?retry:null;
-  }};
-  const dialogEl={isConnected:true,
-    querySelectorAll(selector){return selector==='.row-detail-field'?[field]:items;},
-    contains(node){return [first,middle,last,retry,field,dialogEl].includes(node);},
-    focus(){document.activeElement=this;}};
+  const field={querySelector(){return retry;}};
   const scrollEl={isConnected:true,focus(){document.activeElement=this;}};
+  const dialogEl={isConnected:true,
+    querySelectorAll(){return items;},
+    contains(node){return [...items,scrollEl,retry,field,dialogEl].includes(node);},
+    focus(){document.activeElement=this;}};
   dialog.$inject_state({dialogEl,scrollEl});
   const key=(value,shiftKey=false,code=value)=>{
     return {key:value,code,shiftKey,prevented:false,stopPropagation(){},preventDefault(){this.prevented=true;}};
@@ -320,15 +318,21 @@ try {
   handleDialogKey(event);
   assert.equal(event.prevented,false,'middle Tab keeps native traversal');
   assert.equal(document.activeElement,middle);
+  document.activeElement=textarea;
+  const transient=keepDialogFocus();
+  assert.equal(document.activeElement,textarea,'clipboard selection can finish before focus is restored');
+  document.activeElement=middle;
+  await transient;
+  assert.equal(document.activeElement,middle,'clipboard restoration keeps the original focused button');
   document.activeElement=document.body;
-  keepDialogFocus({target:{}});
+  await keepDialogFocus();
   assert.equal(document.activeElement,scrollEl,'focus outside the modal returns to its scroll region');
   document.activeElement=document.body;
-  await retryField('focus');
+  await retryField('focus',field);
   assert.equal(document.activeElement,retry,'re-rendered Retry receives focus');
   field.querySelector=()=>null;
   document.activeElement=document.body;
-  await retryField('focus');
+  await retryField('focus',field);
   assert.equal(document.activeElement,scrollEl,'missing operation falls back to the dialog scroll region');
 } finally {dialog.$destroy();}
 `));

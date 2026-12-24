@@ -284,6 +284,7 @@ fn preview_samples_sparse_dates_without_repeating_rows_or_skipping_invalid_value
     assert!(preview("blank").is_empty());
     assert_eq!(preview("id").len(), 8);
 }
+
 #[test]
 fn preview_datetime_format_honors_job_cancellation() {
     let directory = tempfile::tempdir().unwrap();

@@ -100,10 +100,14 @@ assert.equal(state().lastKey, 'case:100:0');
 state().movePage(1);
 await flush();
 assert.equal(pending.length, 2, 'page navigation is disabled while the failed page is shown');
-let focused = false;
+let focused = '';
 const retryTrigger = { isConnected: false };
 document.activeElement = retryTrigger;
-panel.$inject_state({ panelEl: { focus() { focused = true; } } });
+panel.$inject_state({
+  previousPage: { focus() { focused = 'previous'; } },
+  nextPage: { focus() { focused = 'next'; } },
+  panelEl: { focus() { focused = 'panel'; } },
+});
 state().retry();
 await flush();
 assert.equal(state().error, '');
@@ -113,7 +117,7 @@ pending[2].resolve(page(100, 201));
 await flush();
 assert.equal(state().inventory.offset, 100);
 assert.equal(state().error, '');
-assert.equal(focused, true, 'Retry restores focus after its button unmounts');
+assert.equal(focused, 'previous', 'Retry returns to the enabled Previous button');
 panel.$destroy();
 
 const fresh = await mountHeadless(Panel);
@@ -125,9 +129,14 @@ await flush();
 assert.equal(freshState().inventory, null);
 assert.equal(freshState().error, 'Catalog unavailable');
 assert.equal(freshState().lastKey, 'case:0:0');
-let bodyFallbackFocused = false;
+focused = '';
 document.activeElement = document.body;
-fresh.$inject_state({ panelEl: { focus() { bodyFallbackFocused = true; } } });
+fresh.$inject_state({
+  panelEl: { focus() { focused = 'panel'; } },
+  previousPage: { focus() { focused = 'previous'; } },
+  nextPage: { focus() { focused = 'next'; } },
+  retryButton: { focus() { focused = 'retry'; } },
+});
 freshState().retry();
 await flush();
 assert.equal(freshState().error, '');
@@ -136,8 +145,8 @@ assert.equal(pending[4].offset, 0);
 pending[4].resolve(page(0, 3));
 await flush();
 assert.equal(freshState().inventory.tags.length, 3);
-assert.equal(bodyFallbackFocused, true, 'Retry recovers focus even when the button click left focus on body');
-bodyFallbackFocused = false;
+assert.equal(focused, 'panel', 'Retry returns to the panel if no page controls are shown');
+focused = '';
 globalThis.__annotations.set({ case: { tags: 1 } });
 await flush();
 pending[5].reject(new Error('Unavailable'));
@@ -145,71 +154,18 @@ await flush();
 freshState().retry();
 pending[6].reject(new Error('Still unavailable'));
 await flush();
-assert.equal(bodyFallbackFocused, true, 'A repeated retry failure returns focus to the retry area');
-bodyFallbackFocused = false;
+assert.equal(focused, 'retry', 'A repeated retry failure returns focus to Retry');
+focused = '';
+freshState().retry();
+pending[7].resolve(page(0, 201));
+await flush();
+assert.equal(focused, 'next', 'Previous is unavailable on the first page');
+focused = '';
 globalThis.__annotations.set({ case: { tags: 2 } });
 await flush();
-pending[7].resolve(page(0, 4));
+pending[8].resolve(page(0, 4));
 await flush();
 assert.equal(freshState().inventory.tags.length, 4);
-assert.equal(bodyFallbackFocused, false, 'A background refresh cannot inherit focus from a failed retry');
+assert.equal(focused, '', 'A background refresh cannot inherit focus from a retry');
 fresh.$destroy();
-`));
-
-test('retry focus chooses an enabled page control and recovers on repeated failure', () => runSvelteTest(String.raw`
-const pending = [];
-const backend = {
-  listProjectTags: ({ offset }) => new Promise((resolve, reject) => pending.push({ offset, resolve, reject })),
-};
-globalThis.__annotations = writable({});
-globalThis.__workspace = {
-  backend: writable(backend),
-  currentProjectId: writable('case'),
-  createReadScope: () => ({ run: (_key, _api, callback) => callback('read'), cancel() {}, dispose() {} }),
-};
-const Panel = await compileHeadless('annotations/TagsPanel');
-const panel = await mountHeadless(Panel);
-const state = () => panel.$capture_state();
-const flush = async () => { await tick(); await Promise.resolve(); await tick(); };
-const page = (offset, total) => ({
-  offset, total, pageSize: 100,
-  tags: Array.from({ length: Math.min(100, total - offset) }, (_, index) => ({ tag: 'tag ' + (offset + index), count: 1 })),
-});
-pending[0].reject(new Error('Unavailable'));
-await flush();
-assert.equal(state().error, 'Unavailable');
-let previousFocused = false, nextFocused = false, panelFocused = false, retryFocused = false;
-document.activeElement = document.body;
-panel.$inject_state({
-  previousPage: { isConnected: true, focus() { previousFocused = true; } },
-  nextPage: { isConnected: true, focus() { nextFocused = true; } },
-  panelEl: { isConnected: true, focus() { panelFocused = true; } },
-  retryButton: { isConnected: true, focus() { retryFocused = true; } },
-});
-state().retry();
-pending[1].resolve(page(0, 201));
-await flush();
-assert.equal(state().error, '');
-assert.equal(nextFocused, true, 'at offset zero only Next is enabled');
-assert.equal(previousFocused, false);
-assert.equal(panelFocused, false);
-assert.equal(retryFocused, false);
-
-document.activeElement = document.body;
-state().retry();
-pending[2].resolve(page(0, 201));
-await flush();
-assert.equal(nextFocused, true, 'a successful retry after a page refresh still targets the enabled control');
-
-// A repeated failure focuses the re-rendered Retry button rather than body.
-document.activeElement = document.body;
-const staleRetry = { isConnected: false };
-document.activeElement = staleRetry;
-panel.$inject_state({ error: '', loading: false });
-state().retry();
-pending[3].reject(new Error('Still unavailable'));
-await flush();
-assert.equal(state().error, 'Still unavailable');
-assert.equal(retryFocused, true, 'failure returns focus to the retry control');
-panel.$destroy();
 `));

@@ -49,7 +49,15 @@ pub fn load_project_with_job(
     let iocs = load_ioc_entries(&dir).map_err(AppError::from)?;
     job.check_cancelled()?;
     let annotations = crate::annotation_columns::annotation_sources(&meta);
-    let inferred_column_kinds = profile.kinds.clone();
+    let inferred_column_kinds = meta
+        .datetime_formats
+        .iter()
+        .flat_map(|formats| formats.keys())
+        .filter_map(|id| {
+            let kind = profile.kinds.get(id)?;
+            (kind != "datetime").then(|| (id.clone(), kind.clone()))
+        })
+        .collect();
     Ok(LoadProjectResponse {
         columns: meta.column_ids(),
         annotation_source_columns: annotations.known,
@@ -62,7 +70,7 @@ pub fn load_project_with_job(
     })
 }
 
-pub(super) fn effective_kinds(
+fn effective_kinds(
     meta: &crate::models::ProjectMeta,
     mut kinds: HashMap<String, String>,
 ) -> HashMap<String, String> {

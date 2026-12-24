@@ -153,6 +153,7 @@ test("expected failures remain tracked without blocking close", async () => {
   await assert.rejects(flushAllSaves(), /save or export failed/);
   await flushAllSaves();
 });
+
 test("an acknowledged annotation failure still rejects export without poisoning a later close", async () => {
   const projectId = "annotation-acked-export";
   await assert.rejects(queueAnnotationWrite(projectId, async () => {

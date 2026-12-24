@@ -13,6 +13,18 @@ type MetadataPatch = Partial<Pick<ProjectSummary["meta"], "description" | "flagg
 
 export type WorkspaceProject = ProjectSummary & { temporary?: true };
 
+function dateTimeKinds(detail: LoadProjectResponse, formats: MetadataPatch["datetime_formats"]) {
+  const kinds = { ...detail.column_kinds, ...detail.inferred_column_kinds };
+  const inferred: LoadProjectResponse["column_kinds"] = {};
+  for (const id of Object.keys(formats ?? {})) {
+    if (kinds[id] && kinds[id] !== "datetime") {
+      inferred[id] = kinds[id];
+      kinds[id] = "datetime";
+    }
+  }
+  return { column_kinds: kinds, inferred_column_kinds: inferred };
+}
+
 function patchSummary(project: WorkspaceProject, patch?: MetadataPatch): WorkspaceProject {
   return patch ? { ...project, meta: { ...project.meta, ...patch } } : project;
 }
@@ -671,7 +683,7 @@ export function createProjectController(
     }
   }
 
-  function patchActiveProject(projectId: string | undefined, patch: MetadataPatch, kinds?: LoadProjectResponse["column_kinds"]) {
+  function patchActiveProject(projectId: string | undefined, patch: MetadataPatch) {
     state.update((value) => {
       const detail = value.projectDetail;
       const id = value.selectedProjectId;
@@ -680,7 +692,8 @@ export function createProjectController(
       if (pendingListEdits) pendingListEdits.set(id, { ...pendingListEdits.get(id), ...patch });
       return {
         ...value,
-        projectDetail: { ...detail, project, column_kinds: kinds ?? detail.column_kinds },
+        projectDetail: { ...detail, project,
+          ...("datetime_formats" in patch && dateTimeKinds(detail, patch.datetime_formats)) },
         projects: value.projects.map(item => item.meta.id === id ? patchSummary(item, patch) : item),
       };
     });
@@ -717,39 +730,9 @@ export function createProjectController(
 
   async function saveDateTimeFormat(edit: DateTimeFormatEdit) {
     const generation = detailGeneration;
-    const isCurrent = () => !disposed && generation === detailGeneration && get(state).selectedProjectId === edit.projectId;
-    const { datetimeFormats, columnKinds } = await backend.saveDateTimeFormat(edit);
-    if (!isCurrent()) return;
-    let kinds = columnKinds;
-    if (!kinds) {
-      const detail = get(state).projectDetail;
-      const inferred = detail?.inferred_column_kinds;
-      if (inferred) {
-        // Derive effective kinds from the profile baseline so clearing or adding
-        // a format does not depend on a profile refresh.
-        kinds = { ...inferred };
-        for (const [columnId, format] of Object.entries(datetimeFormats ?? {})) {
-          if (format && columnId in kinds) kinds[columnId] = "datetime";
-        }
-      } else {
-        const currentKinds = detail?.column_kinds ?? {};
-        if (edit.pattern !== null) {
-          kinds = { ...currentKinds, [edit.columnId]: "datetime" };
-        } else {
-          try {
-            kinds = await backend.loadColumnKinds(edit.projectId);
-          } catch {
-            // Only an explicit override hides the column's inferred kind.
-            if (edit.expected !== null) {
-              kinds = { ...currentKinds };
-              delete kinds[edit.columnId];
-            }
-          }
-          if (!isCurrent()) return;
-        }
-      }
-    }
-    patchActiveProject(edit.projectId, { datetime_formats: datetimeFormats ?? undefined }, kinds);
+    const { datetimeFormats } = await backend.saveDateTimeFormat(edit);
+    if (disposed || generation !== detailGeneration) return;
+    patchActiveProject(edit.projectId, { datetime_formats: datetimeFormats ?? undefined });
   }
 
   return {
