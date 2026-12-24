@@ -106,3 +106,8 @@ export function isBulkUndoRejected(error: unknown): boolean {
 export function isJobLimitError(error: unknown): boolean {
   return matchesError(error, (_, message) => JOB_LIMIT_MESSAGES.has(message));
 }
+
+/** Expected rejections that do not represent a failed storage write. */
+export function isExpectedStorageFailure(error: unknown): boolean {
+  return isStorageRejected(error) || isJobLimitError(error);
+}

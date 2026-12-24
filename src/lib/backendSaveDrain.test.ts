@@ -805,3 +805,31 @@ test("a stale match invalidates the searched log and leaves the launching tab al
       assert.equal(annotationWriteVersion(launcher), 0);
     });
 });
+test("update_flag rejections and storage queue limits do not poison close while write failures do", async () => {
+  for (const rejection of [
+    { rejection: "Invalid flag: invalid. Choose a severity." },
+    "The storage queue is full. Wait for a save to finish.",
+  ]) {
+    await withBackend(async command => {
+      assert.equal(command, "update_flag");
+      throw rejection;
+    }, async backend => {
+      await assert.rejects(
+        backend.updateFlag({ projectId: "flag-rejection", rowIndex: 0, flag: "safe" }),
+        typeof rejection === "string" ? /storage queue is full/ : /Invalid flag/,
+      );
+      await flushAllSaves();
+    });
+  }
+  await withBackend(async command => {
+    assert.equal(command, "update_flag");
+    throw new Error("disk full");
+  }, async backend => {
+    await assert.rejects(
+      backend.updateFlag({ projectId: "flag-write-failure", rowIndex: 0, flag: "safe" }),
+      /disk full/,
+    );
+    await assert.rejects(flushAllSaves(), /save or export failed/);
+    await flushAllSaves();
+  });
+});

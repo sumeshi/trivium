@@ -84,3 +84,22 @@ fn ioc_rule_outcome<T>(result: Result<T, AppError>) -> Result<Result<T, ImportFa
         result => result.map(Ok),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ioc_rule_outcome_maps_size_limit_to_source_error() {
+        let outcome = ioc_rule_outcome::<()>(Err(AppError::InvalidIocRules(
+            "IOC CSV must be 4 MiB or smaller.".into(),
+        )))
+        .expect("a rejection is delivered as a command value")
+        .expect_err("an oversized export must be rejected");
+        assert!(matches!(outcome, ImportFailure::Source { .. }));
+        assert_eq!(
+            serde_json::to_value(outcome).unwrap()["sourceError"].as_str(),
+            Some("IOC CSV must be 4 MiB or smaller.")
+        );
+    }
+}

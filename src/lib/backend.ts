@@ -10,7 +10,7 @@ import { conditionTags, markAnnotationsChanged, markBulkAnnotationsChanged, forg
 import { acceptSave, trackAcceptedSave } from "./workspace/saveDrain.ts";
 import { waitForWorkspaceSave } from "./workspace/session.ts";
 import { applyBulkAnnotation } from "./annotations/bulkAnnotation.ts";
-import { CatalogRejectedError, rethrowCatalogError, BulkUndoRejectedError, importSourceErrorMessage, isBulkUndoRejected, isJobCancelled, isMemoConflict, isResultChanged, isStorageRejected, rethrowStorageRejection } from "./errors.ts";
+import { CatalogRejectedError, rethrowCatalogError, BulkUndoRejectedError, importSourceErrorMessage, isBulkUndoRejected, isExpectedStorageFailure, isJobCancelled, isMemoConflict, isResultChanged, rethrowStorageRejection } from "./errors.ts";
 import { IocRuleSourceError, isIocRuleSourceError, persistAndApplyIocRule, type ApplyIocRuleArgs, type IocApplyProgress, type IocApplyResult } from "./annotations/iocRules.ts";
 import type {
   IocEntry,
@@ -471,7 +471,7 @@ class NativeBackend implements Backend {
         projectId: snapshot.projectId, destination: snapshot.destination,
         allowOverwrite: snapshot.allowOverwrite === true,
       } }, snapshot).catch(rethrowStorageRejection),
-      isStorageRejected,
+      isExpectedStorageFailure,
     );
   }
 
@@ -514,7 +514,7 @@ class NativeBackend implements Backend {
   saveProjectDescription(projectId: string, expected: string | null, description: string | null): Promise<void> {
     return acceptSave(
       () => invoke<void>("save_project_description", { projectId, expected, description }).catch(rethrowStorageRejection),
-      isStorageRejected,
+      isExpectedStorageFailure,
     );
   }
 
@@ -529,7 +529,7 @@ class NativeBackend implements Backend {
   saveDateTimeFormat({ expected, ...request }: DateTimeFormatEdit): Promise<DateTimeFormatSetting> {
     return acceptSave(
       () => invoke<DateTimeFormatSetting>("save_datetime_format", { request, expected }).catch(rethrowStorageRejection),
-      isStorageRejected,
+      isExpectedStorageFailure,
     );
   }
 
@@ -659,7 +659,7 @@ class NativeBackend implements Backend {
 
   saveIocs(args: SaveIocsArgs): Promise<void> {
     return acceptSave(() => this.performSaveIocs(args), error =>
-      isIocRuleSourceError(error) || isStorageRejected(error));
+      isIocRuleSourceError(error) || isExpectedStorageFailure(error));
   }
 
   applyIocRule(args: ApplyIocRuleArgs, progress: IocApplyProgress): Promise<IocApplyResult> {
@@ -669,7 +669,7 @@ class NativeBackend implements Backend {
       saveIocs: payload => this.performSaveIocs(payload),
       bulkApply: (payload, isCurrent) => this.performBulkApply(payload, isCurrent),
     }, snapshot, progress), { expectedFailure: error =>
-      isIocRuleSourceError(error) || isStorageRejected(error) || isResultChanged(error) });
+      isIocRuleSourceError(error) || isExpectedStorageFailure(error) || isResultChanged(error) });
   }
 
   private performSaveIocs(args: SaveIocsArgs): Promise<void> {
@@ -679,7 +679,7 @@ class NativeBackend implements Backend {
   importIocs(args: ImportIocsArgs): Promise<IocEntry[]> {
     return acceptSave(
       () => invoke<IocEntry[]>("import_iocs", { payload: args }).catch(rethrowIocRuleError),
-      error => isIocRuleSourceError(error) || isStorageRejected(error),
+      error => isIocRuleSourceError(error) || isExpectedStorageFailure(error),
     );
   }
 
@@ -692,7 +692,7 @@ class NativeBackend implements Backend {
         entries: args.entries ?? null,
       },
     }).catch(rethrowIocRuleError), error =>
-      isIocRuleSourceError(error) || isStorageRejected(error));
+      isIocRuleSourceError(error) || isExpectedStorageFailure(error));
   }
 
   savePreset(args: SavePresetArgs): Promise<void> {
@@ -712,7 +712,7 @@ class NativeBackend implements Backend {
           allowOverwrite: args.allowOverwrite ?? false,
         },
       }).catch(rethrowStorageRejection),
-      isStorageRejected,
+      isExpectedStorageFailure,
     );
   }
 
@@ -742,14 +742,21 @@ class NativeBackend implements Backend {
           ...(snapshot.expectedMemo !== undefined ? { expectedMemo: snapshot.expectedMemo } : {}),
           ...fields,
         },
-      }).catch(error => rethrowConflict([snapshot.projectId], error));
+      }).catch(error => {
+        if (isResultChanged(error) || isMemoConflict(error)) {
+          markBulkAnnotationsChanged(snapshot.projectId);
+        }
+        rethrowStorageRejection(error);
+      });
       if (change) {
         // A queued edit may complete after the user has applied a different filter.
         const event = tagMatchChanged === false ? { ...change, unchangedTagsFor: tagFilter?.filters } : change;
         markAnnotationsChanged(snapshot.projectId, event, result.revision);
       }
       return { ...result, changed: Boolean(change) };
-    }, { expectedFailure: isMemoConflict, affectsFilters: Object.keys(fields).some(key => key !== "memo") });
+    }, { expectedFailure: error =>
+      isMemoConflict(error) || isResultChanged(error) || isExpectedStorageFailure(error),
+    affectsFilters: Object.keys(fields).some(key => key !== "memo") });
   }
 
   loadViewState(args: LoadViewStateArgs): Promise<LoadViewStateResult> {
@@ -762,7 +769,7 @@ class NativeBackend implements Backend {
     // View callbacks may already be accepted by saveWorkspaceView's queue.
     return trackAcceptedSave(
       invoke<string | null>("save_view_state", { payload: args }).catch(rethrowStorageRejection),
-      isStorageRejected,
+      isExpectedStorageFailure,
     );
   }
 

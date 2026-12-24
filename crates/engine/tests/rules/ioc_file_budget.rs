@@ -181,6 +181,7 @@ fn exported_rules_fit_the_import_limit_after_csv_quoting() {
     for path in [&existing, &new] {
         let error = export(path, &rule)
             .expect_err("output beyond the importable size must not be published");
+        assert!(matches!(error, AppError::InvalidIocRules(_)), "{error}");
         assert!(error.to_string().contains("4 MiB"), "{error}");
     }
     assert_eq!(source_digest(&existing), before);

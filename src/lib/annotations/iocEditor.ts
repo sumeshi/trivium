@@ -4,7 +4,7 @@ import type { Backend } from '../backend';
 import type { IocCellMatch } from '../generated/engine';
 import type { CellKind, IocEntry, LoadProjectResponse } from '../types';
 import { createCellIocEntry, iocEntryError, IocRuleSourceError, isIocRuleSourceError, prepareIocEntry } from './iocRules.ts';
-import { errorMessage, isBulkUndoRejected, isResultChanged, isStorageRejected } from '../errors.ts';
+import { errorMessage, isBulkUndoRejected, isExpectedStorageFailure, isResultChanged } from '../errors.ts';
 import { acceptSave, acceptSavePreparation } from '../workspace/saveDrain.ts';
 
 export interface IocEditorState {
@@ -71,7 +71,7 @@ export function createIocEditor(options: EditorOptions) {
 
   async function run(
     work: (api: Backend, projectId: string, current: () => boolean) => Promise<void>,
-    expectedFailure = (error: unknown) => isIocRuleSourceError(error) || isStorageRejected(error),
+    expectedFailure = (error: unknown) => isIocRuleSourceError(error) || isExpectedStorageFailure(error),
   ): Promise<boolean> {
     if (!editable()) return false;
     const api = options.backend(), projectId = owner;
@@ -197,7 +197,7 @@ export function createIocEditor(options: EditorOptions) {
           replaceSaved(result.entries);
           notice(`${saveDefinitions ? 'Rules saved. ' : ''}${formatCount(result.updated, 'row')} annotated.`);
         }
-      }, error => isIocRuleSourceError(error) || isStorageRejected(error) || isResultChanged(error));
+      }, error => isIocRuleSourceError(error) || isExpectedStorageFailure(error) || isResultChanged(error));
     },
     importFile(path: string): Promise<boolean> {
       return run(async (api, projectId, current) => {

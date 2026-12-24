@@ -80,6 +80,8 @@ fn expected_rejections_do_not_poison_the_save_failure_ledger() {
     let pool = StorageWorker::new(1, 8).unwrap();
     for rejection in [
         AppError::InvalidInput("Enter a valid date/time format.".into()),
+        AppError::NotFound("Row index out of range.".into()),
+        AppError::JobLimit("The operation queue is full. Wait for an operation to finish.".into()),
         AppError::CatalogRejected("This pattern changed.".into()),
         AppError::Other(anyhow::Error::new(AppError::InvalidInput(
             "The date/time format changed.".into(),

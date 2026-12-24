@@ -3,7 +3,7 @@ import type { Backend } from "../backend";
 import type { ViewState } from "../types";
 import type { History } from "./viewState";
 import { acceptSave } from "./saveDrain.ts";
-import { errorMessage, isStorageRejected } from "../errors.ts";
+import { errorMessage, isExpectedStorageFailure, isStorageRejected } from "../errors.ts";
 import type { ExtractPanelState } from "../patterns/extractTypes";
 import type { AnalysisInputs } from "../analysis/analysisInputs";
 
@@ -85,7 +85,7 @@ export function saveWorkspaceView(
       if (pendingSaves.get(projectId) === next) pendingSaves.delete(projectId);
     }).catch(() => {});
     return next;
-  }, isStorageRejected).catch(error => {
+  }, isExpectedStorageFailure).catch(error => {
     if (!notify || !isStorageRejected(error)) throw error;
     // An incomplete query can be edited again, but cannot be flushed by retrying close.
     notify(errorMessage(error, "View settings were not saved."));

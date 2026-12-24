@@ -130,7 +130,7 @@ pub fn export_iocs(store: &ProjectsStore, payload: ExportIocsPayload) -> Result<
         &destination,
         &JobContext::none(),
         || validate_destination(&destination, store, payload.allow_overwrite),
-        |_, writer| write_ioc_csv_to_writer(&entries, writer).map_err(AppError::from),
+        |_, writer| write_ioc_csv_to_writer(&entries, writer),
     )
 }
 

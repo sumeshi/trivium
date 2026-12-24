@@ -97,7 +97,7 @@ pub async fn import_wallpaper(
 ) -> Result<WallpaperImage, WallpaperImportError> {
     let destination = managed_path(&app)?;
     image_task(move || {
-        let source = super::bounded_file::authorized_path(Path::new(&path), |canonical| {
+        let source = authorize_source(Path::new(&path), |canonical| {
             super::source_access::take_picked_file(
                 &app,
                 super::source_access::PickerKind::Wallpaper,
@@ -108,6 +108,14 @@ pub async fn import_wallpaper(
         import_file(&destination, &source)
     })
     .await
+}
+
+fn authorize_source(
+    path: &Path,
+    allowed: impl FnOnce(&Path) -> bool,
+) -> Result<PathBuf, WallpaperImportError> {
+    super::bounded_file::authorized_path(path, allowed)
+        .map_err(|message| WallpaperImportError::Source { message })
 }
 
 #[tauri::command]
