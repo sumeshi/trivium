@@ -1,5 +1,7 @@
+use std::borrow::Cow;
+
 use chrono::SecondsFormat;
-use polars::prelude::{AnyValue, Series};
+use polars::prelude::{AnyValue, DataType, Series};
 
 use crate::analysis::{
     datetime::DateTimeFormat,
@@ -60,16 +62,17 @@ impl SpanBudget {
     fn push(
         &mut self,
         spans: &mut Vec<TimeSpan>,
-        start: &str,
-        end: &str,
-        start_nanos: i64,
-        end_nanos: i64,
+        series: &Series,
+        start: &Event,
+        end: &Event,
         count: u64,
     ) -> Result<(), String> {
+        let start_label = event_label(series, start).ok_or("Timestamp label unavailable.")?;
+        let end_label = event_label(series, end).ok_or("Timestamp label unavailable.")?;
         let bytes = self
             .bytes
-            .saturating_add(start.len())
-            .saturating_add(end.len())
+            .saturating_add(start_label.len())
+            .saturating_add(end_label.len())
             // Two UTC timestamps (at most 30 bytes each), a duration of at
             // most 20 digits, and overhead for all five string allocations.
             .saturating_add(std::mem::size_of::<TimeSpan>() + 80 + 5 * 32);
@@ -81,13 +84,13 @@ impl SpanBudget {
         self.count += 1;
         self.bytes = bytes;
         spans.push(TimeSpan {
-            start: start.to_owned(),
-            end: end.to_owned(),
-            start_utc: chrono::DateTime::from_timestamp_nanos(start_nanos)
+            start: start_label.into_owned(),
+            end: end_label.into_owned(),
+            start_utc: chrono::DateTime::from_timestamp_nanos(start.nanos)
                 .to_rfc3339_opts(SecondsFormat::AutoSi, true),
-            end_utc: chrono::DateTime::from_timestamp_nanos(end_nanos)
+            end_utc: chrono::DateTime::from_timestamp_nanos(end.nanos)
                 .to_rfc3339_opts(SecondsFormat::AutoSi, true),
-            duration_nanos: (i128::from(end_nanos) - i128::from(start_nanos)).to_string(),
+            duration_nanos: (i128::from(end.nanos) - i128::from(start.nanos)).to_string(),
             count,
         });
         Ok(())
@@ -187,15 +190,19 @@ fn sorted_events(
     series: &Series,
     job: &crate::jobs::JobContext,
 ) -> Result<Vec<Event>, String> {
+    // Native labels are determined by the instant, but source text can differ.
+    let native = matches!(series.dtype(), DataType::Date | DataType::Datetime(..));
     let order = crate::ops::query::cancellable_order(
         events.len(),
         |left, right| {
             let left = &events[left];
             let right = &events[right];
             left.nanos.cmp(&right.nanos).then_with(|| {
-                event_label(series, left)
-                    .unwrap_or_default()
-                    .cmp(&event_label(series, right).unwrap_or_default())
+                if native {
+                    std::cmp::Ordering::Equal
+                } else {
+                    event_label(series, left).cmp(&event_label(series, right))
+                }
             })
         },
         || job.check_cancelled(),
@@ -213,9 +220,10 @@ fn event_at(series: &Series, idx: usize, format: Option<&DateTimeFormat>) -> Opt
     Some(Event { nanos, row: idx })
 }
 
-fn event_label(series: &Series, event: &Event) -> Option<String> {
+fn event_label<'a>(series: &'a Series, event: &Event) -> Option<Cow<'a, str>> {
     let value = series.get(event.row).ok()?;
-    Some(match value {
+    Some(Cow::Owned(match value {
+        AnyValue::String(text) => return Some(Cow::Borrowed(text)),
         AnyValue::Date(_) => chrono::DateTime::from_timestamp_nanos(event.nanos)
             .format("%Y-%m-%d")
             .to_string(),
@@ -224,7 +232,7 @@ fn event_label(series: &Series, event: &Event) -> Option<String> {
                 .to_rfc3339_opts(SecondsFormat::AutoSi, true)
         }
         _ => anyvalue_to_search_string(&value)?,
-    })
+    }))
 }
 
 fn gaps(
@@ -242,16 +250,11 @@ fn gaps(
         }
         let delta = i128::from(pair[1].nanos) - i128::from(pair[0].nanos);
         if delta >= minimum {
-            let start = event_label(series, &pair[0])
-                .ok_or_else(|| "Timestamp label unavailable.".to_string())?;
-            let end = event_label(series, &pair[1])
-                .ok_or_else(|| "Timestamp label unavailable.".to_string())?;
             budget.push(
                 &mut spans,
-                &start,
-                &end,
-                pair[0].nanos,
-                pair[1].nanos,
+                series,
+                &pair[0],
+                &pair[1],
                 (delta / 1_000_000_000) as u64,
             )?;
         }
@@ -339,18 +342,11 @@ fn push_span(
     spans: &mut Vec<TimeSpan>,
     budget: &mut SpanBudget,
 ) -> Result<(), String> {
-    let start = &events[0];
-    let end = &events[events.len() - 1];
-    let start_label =
-        event_label(series, start).ok_or_else(|| "Timestamp label unavailable.".to_string())?;
-    let end_label =
-        event_label(series, end).ok_or_else(|| "Timestamp label unavailable.".to_string())?;
     budget.push(
         spans,
-        &start_label,
-        &end_label,
-        start.nanos,
-        end.nanos,
+        series,
+        &events[0],
+        &events[events.len() - 1],
         events.len() as u64,
     )
 }

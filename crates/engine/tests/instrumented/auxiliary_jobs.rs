@@ -26,6 +26,8 @@ use trivium_engine::{
 };
 use uuid::Uuid;
 
+const FIXTURE_ROWS: usize = PROJECT_BATCH_ROWS * 3 + 17;
+
 struct Fixture {
     root: tempfile::TempDir,
     store: ProjectsStore,
@@ -38,7 +40,7 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("source.csv");
         let mut csv = String::from("key,time,extra\n");
-        for index in 0..(PROJECT_BATCH_ROWS * 3 + 17) {
+        for index in 0..FIXTURE_ROWS {
             csv.push_str(&format!(
                 "key-{},2025-01-01T00:00:00.{:09}Z,hidden-{}\n",
                 index % 5,
@@ -73,15 +75,6 @@ fn assert_cancelled_after_one_batch(error: impl std::fmt::Display) {
     assert_eq!(error.to_string(), "Cancelled.");
     let io = project_read_stats();
     assert_eq!(io.decoded_rows, PROJECT_BATCH_ROWS as u64);
-    assert_eq!(io.max_batch_rows, PROJECT_BATCH_ROWS as u64);
-    assert_eq!(project_full_reads(), 0);
-}
-
-fn assert_surround_cancelled_after_one_batch(error: impl std::fmt::Display) {
-    assert_eq!(error.to_string(), "Cancelled.");
-    let io = project_read_stats();
-    // The anchor timestamp is read as a single row before the bounded scan.
-    assert_eq!(io.decoded_rows, PROJECT_BATCH_ROWS as u64 + 1);
     assert_eq!(io.max_batch_rows, PROJECT_BATCH_ROWS as u64);
     assert_eq!(project_full_reads(), 0);
 }
@@ -152,7 +145,44 @@ fn surrounding_scan_cancels_before_sort_or_wide_row_reads() {
         &context,
     )
     .unwrap_err();
-    assert_surround_cancelled_after_one_batch(error);
+    assert_cancelled_after_one_batch(error);
+}
+
+#[test]
+fn neighbors_across_a_batch_boundary_read_each_timestamp_once() {
+    let _guard = common::serial();
+    let data = Fixture::new();
+    reset_project_read_counters();
+    let page = ops::surround::surrounding_rows_page(
+        &data.store,
+        AnalysisRequest {
+            selection: SurroundingRowsPayload {
+                project_id: data.id,
+                row_index: PROJECT_BATCH_ROWS,
+                column: data.time,
+                mode: SurroundMode::Neighbors,
+                count: 1,
+            },
+            page: AnalysisPage {
+                page_columns: Some(Vec::new()),
+                ..Default::default()
+            },
+        },
+        &JobContext::none(),
+    )
+    .unwrap();
+    assert_eq!(
+        page.rows
+            .iter()
+            .map(|row| row.row_index)
+            .collect::<Vec<_>>(),
+        [
+            PROJECT_BATCH_ROWS - 1,
+            PROJECT_BATCH_ROWS,
+            PROJECT_BATCH_ROWS + 1
+        ]
+    );
+    assert_eq!(project_read_stats().decoded_rows, FIXTURE_ROWS as u64);
 }
 
 #[test]
@@ -207,7 +237,7 @@ fn bounded_duplicate_scan_preserves_ids_and_hidden_cells_across_batches() {
         },
     )
     .unwrap();
-    assert_eq!(response.rows.len(), PROJECT_BATCH_ROWS * 3 + 17);
+    assert_eq!(response.rows.len(), FIXTURE_ROWS);
     let extra = common::id(&common::column_ids(&data.store, data.id), "extra");
     for (index, row) in response.rows.iter().enumerate() {
         assert_eq!(row.row_index, index);

@@ -3,17 +3,18 @@ use polars::prelude::NamedFrom;
 
 #[test]
 fn event_order_is_stable_and_observes_job_cancellation() {
-    let series = Series::new("time".into(), &["second", "first", "later"]);
+    let series = Series::new("time".into(), &["second", "first", "later", "first"]);
     let events = || {
         vec![
             Event { nanos: 2, row: 2 },
-            Event { nanos: 1, row: 1 },
             Event { nanos: 1, row: 0 },
+            Event { nanos: 1, row: 3 },
+            Event { nanos: 1, row: 1 },
         ]
     };
     let sorted = sorted_events(events(), &series, &crate::jobs::JobContext::none()).unwrap();
     let rows: Vec<_> = sorted.iter().map(|event| event.row).collect();
-    assert_eq!(rows, [1, 0, 2]);
+    assert_eq!(rows, [3, 1, 0, 2]);
 
     let guard = crate::jobs::queue_job(crate::jobs::JobKind::Analysis, None).unwrap();
     crate::jobs::request_cancel(guard.id());
@@ -63,8 +64,9 @@ fn timestamp_labels_are_budgeted_before_cloning() {
         bytes: MAX_SPAN_BYTES - 4,
     };
     let mut spans = Vec::new();
-    assert!(budget
-        .push(&mut spans, "start", "end", 0, 1, 1)
+    let series = Series::new("time".into(), &["start", "end"]);
+    let events = [Event { nanos: 0, row: 0 }, Event { nanos: 1, row: 1 }];
+    assert!(push_span(&events, &series, &mut spans, &mut budget)
         .unwrap_err()
         .contains("interval limit"));
     assert!(spans.is_empty());
