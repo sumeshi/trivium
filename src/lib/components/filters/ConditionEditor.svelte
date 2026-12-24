@@ -1,9 +1,14 @@
 <script lang="ts">
   import { createEventDispatcher } from "svelte";
+  import type { EditorNode } from "../../stores/condition";
+  import PatternCatalogStatus from "../patterns/PatternCatalogStatus.svelte";
   import ConditionBranch from "./ConditionBranch.svelte";
   import { useWorkspace } from "../../workspace/context";
   const { projectDetail, conditionTree, groupRuleIds } = useWorkspace();
   const dispatch = createEventDispatcher<{ convertGroups: void }>();
+
+  const usesPatterns = (node: EditorNode): boolean =>
+    node.type === "format" || (node.type === "group" && node.children.some(usesPatterns));
 
   $: columns = $projectDetail?.columns ?? [];
 </script>
@@ -17,6 +22,7 @@
     </div>
   {/if}
   <ConditionBranch node={$conditionTree} {columns} isRoot />
+  {#if usesPatterns($conditionTree)}<PatternCatalogStatus />{/if}
 </div>
 
 <style>

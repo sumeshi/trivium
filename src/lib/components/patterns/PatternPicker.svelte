@@ -5,13 +5,14 @@
   import { get } from 'svelte/store';
   import { confirm } from '@tauri-apps/plugin-dialog';
   import { useWorkspace } from '../../workspace/context';
-  import { formats, formatCatalogError, formatCatalogWarnings, ensureFormatsLoaded, saveCustomFormat, deleteCustomFormat } from '../../patterns/patternCatalog';
+  import { formats, formatCatalogError, ensureFormatsLoaded, saveCustomFormat, deleteCustomFormat } from '../../patterns/patternCatalog';
   import { formatFileName, parseFormatDefinition } from '../../patterns/formats';
   import type { FormatCatalogEntry, FormatDefinition } from '../../patterns/formats';
   import { acceptSavePreparation } from '../../workspace/saveDrain';
   import { errorMessage } from '../../errors';
   import { readImportText } from '../../utils/boundedText';
   import { chooseImportFile, forgetImportFile } from '../../utils/filePicker';
+  import PatternCatalogStatus from './PatternCatalogStatus.svelte';
   import PatternLabel from './PatternLabel.svelte';
 
   const { backend } = useWorkspace();
@@ -229,7 +230,7 @@
           {/if}
         </div>
       {/each}
-      {#if loading}<p role="status">Loading patterns…</p>{:else if !visible.length}<p>No matching patterns</p>{/if}
+      {#if loading}<p role="status">Loading patterns…</p>{:else if !visible.length && !$formatCatalogError}<p>No matching patterns</p>{/if}
     </div>
     <div class="pattern-actions">
       <button type="button" class="ghost compact-action" bind:this={newPatternButton} on:click={newPattern} disabled={busy}>New pattern</button>
@@ -237,8 +238,7 @@
       <PanelAction icon="reload" label="Reload pattern definitions" title="Reload definitions" on:click={() => { const service = get(backend); if (service) void ensureFormatsLoaded(service, true).catch(() => {}); }} disabled={busy || loading} />
     </div>
   {/if}
-  {#if error || $formatCatalogError}<p class="pattern-error" role="alert">{error || $formatCatalogError}</p>{/if}
-  {#if $formatCatalogWarnings.length}<p class="pattern-warning" role="status" title={$formatCatalogWarnings.join('\n')}>{$formatCatalogWarnings[0]}{#if $formatCatalogWarnings.length > 1} (+{$formatCatalogWarnings.length - 1} more){/if}</p>{/if}
+  {#if error}<p class="pattern-error" role="alert">{error}</p>{:else}<PatternCatalogStatus />{/if}
 </div>
 
 <style>
@@ -256,7 +256,6 @@
   label { display: grid; gap: 3px; color: var(--muted); }
   p { margin: 5px 0; color: var(--muted); }
   .pattern-error { color: var(--danger); overflow-wrap: anywhere; white-space: pre-wrap; }
-  .pattern-warning { color: var(--warning); overflow-wrap: anywhere; white-space: pre-wrap; }
   button:disabled { opacity: .5; cursor: default; }
   button:focus-visible, input:focus-visible, textarea:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 </style>

@@ -6,10 +6,11 @@
   import { get } from 'svelte/store';
   import { useWorkspace } from '../../workspace/context';
   import { showToast } from '../../utils/toast';
-  import { formats, formatCatalogError, formatCatalogWarnings, formatCatalogLoaded, formatCatalogLoading, ensureFormatsLoaded } from '../../patterns/patternCatalog';
+  import { formats, formatCatalogError, formatCatalogLoaded, formatCatalogLoading, ensureFormatsLoaded } from '../../patterns/patternCatalog';
   import type { FormatDefinition } from '../../patterns/formats';
   import type { ExtractIntent, ExtractPending } from '../../patterns/extractTypes';
   import { emptyFilters } from '../../filters/searchScope';
+  import PatternCatalogStatus from './PatternCatalogStatus.svelte';
   import PatternLabel from './PatternLabel.svelte';
   const { backend, projectDetail, columnLabels, appliedFilters, resultStatus, totalFilteredRows,
     sortKey, sortDirection, resultToken, filterByFormat, annotationResultPending } = useWorkspace();
@@ -87,12 +88,9 @@
     {/each}
   </ul>
   {#if error}<p class="extract-error" role="alert">{error}</p>{/if}
+  <PatternCatalogStatus />
   {#if $formatCatalogError}
-    <p class="extract-error" role="alert">{$formatCatalogError}</p>
     <button type="button" on:click={() => $backend && void ensureFormatsLoaded($backend, true).catch(() => {})}>Retry loading patterns</button>
-  {/if}
-  {#if $formatCatalogWarnings.length}
-    <p class="extract-warning" role="status" title={$formatCatalogWarnings.join('\n')}>{$formatCatalogWarnings[0]}{#if $formatCatalogWarnings.length > 1} (+{$formatCatalogWarnings.length - 1} more){/if}</p>
   {/if}
 </section>
 
@@ -101,7 +99,6 @@
   .extract-panel > :not(.pattern-list) { flex-shrink: 0; }
   .extract-help { margin: 0; color: var(--muted); line-height: 1.5; }
   .extract-error { margin: 0; color: var(--danger); white-space: pre-wrap; overflow-wrap: anywhere; }
-  .extract-warning { margin: 0; color: var(--warning); white-space: pre-wrap; overflow-wrap: anywhere; }
   .extract-source { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
   .scope-setting { display: flex; align-items: center; gap: 7px; flex: 0 1 auto; min-width: 0; }
   .scope-setting select { width: 140px; min-width: 0; height: 29px; }

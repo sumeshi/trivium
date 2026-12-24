@@ -329,6 +329,9 @@ fn malformed_and_oversized_custom_files_are_reported_without_modifying_them() {
     assert!(catalog.warnings[0].contains("broken.json"));
     assert!(catalog.warnings[0].contains("Invalid custom format JSON"));
     assert_eq!(fs::read(&path).unwrap(), b"{");
+    fs::write(&path, format!(r#"{{"{}":0}}"#, "x".repeat(4096))).unwrap();
+    let warning = &list_formats(&directory.0).unwrap().warnings[0];
+    assert!(warning.contains("unknown field") && warning.len() <= 240);
     fs::write(&path, vec![b' '; MAX_FORMAT_BYTES + 1]).unwrap();
     assert!(list_formats(&directory.0)
         .unwrap()
@@ -406,45 +409,49 @@ fn managed_directory_and_definition_symlinks_are_rejected() {
 #[test]
 fn nonregular_and_excess_entries_are_skipped_with_warnings() {
     let directory = Directory::new();
-    let root = directory.0.join("formats");
-    fs::create_dir_all(&root).unwrap();
-    save_format(&root, &custom("healthy"), None).unwrap();
-    fs::create_dir(root.join("directory.json")).unwrap();
-    let catalog = list_formats(&root).unwrap();
-    assert!(catalog
-        .entries
-        .iter()
-        .any(|entry| entry.definition.id == "healthy"));
-    assert!(catalog
-        .warnings
-        .iter()
-        .any(|warning| warning.contains("directory.json")));
-    assert!(!catalog
-        .entries
-        .iter()
-        .any(|entry| entry.definition.id == "directory"));
-    for index in 0..MAX_CUSTOM_FORMATS {
-        let id = format!("custom-{index}");
+    let root = &directory.0;
+    fs::create_dir(root).unwrap();
+    for index in (0..MAX_SKIPPED_DETAILS + 3).rev() {
+        fs::create_dir(root.join(format!("bad-{index:03}.json"))).unwrap();
+    }
+    let ids: Vec<_> = (0..MAX_CUSTOM_FORMATS)
+        .map(|i| format!("custom-{i:03}"))
+        .collect();
+    for id in ids.iter().skip(1).rev() {
         fs::write(
             root.join(format!("{id}.json")),
-            serde_json::to_vec(&custom(&id)).unwrap(),
+            serde_json::to_vec(&custom(id)).unwrap(),
         )
         .unwrap();
     }
-    let catalog = list_formats(&root).unwrap();
-    assert_eq!(
-        catalog
-            .entries
-            .iter()
-            .filter(|entry| !entry.builtin)
-            .count(),
-        MAX_CUSTOM_FORMATS
-    );
-    assert!(catalog
-        .warnings
-        .iter()
-        .any(|warning| warning.contains("Too many custom formats")));
-    assert!(save_format(&root, &custom("overflow"), None).is_err());
+    save_format(root, &custom(&ids[0]), None).unwrap();
+    assert!(matches!(
+        save_format(root, &custom("overflow"), None),
+        Err(AppError::CatalogRejected(_))
+    ));
+    fs::write(root.join("z1.json"), b"{").unwrap();
+    fs::write(root.join("z2.json"), b"{").unwrap();
+    let catalog = list_formats(root).unwrap();
+    let listed: Vec<_> = catalog
+        .entries
+        .into_iter()
+        .filter(|entry| !entry.builtin)
+        .map(|entry| entry.definition.id)
+        .collect();
+    assert_eq!(listed, ids);
+    assert_eq!(catalog.warnings.len(), MAX_SKIPPED_DETAILS + 2);
+    assert!(catalog.warnings[0].contains("bad-000.json"));
+    assert!(catalog.warnings[MAX_SKIPPED_DETAILS].contains("3 more"));
+    assert!(catalog.warnings.last().unwrap().contains("skipped 2 files"));
+}
+
+#[test]
+fn checking_capacity_propagates_metadata_errors() {
+    let missing = Directory::new().0.join("missing.json");
+    assert!(matches!(
+        check_capacity(std::iter::once(Ok(missing))),
+        Err(AppError::Other(_))
+    ));
 }
 
 #[test]

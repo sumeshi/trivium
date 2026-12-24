@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { EditorFormatCondition } from '../../stores/condition';
   import { useWorkspace } from '../../workspace/context';
-  import { formats, formatCatalogError, ensureFormatsLoaded } from '../../patterns/patternCatalog';
+  import { formats, ensureFormatsLoaded } from '../../patterns/patternCatalog';
   import { formatDefinitionKey } from '../../patterns/formats';
   import ColumnPicker from './ColumnPicker.svelte';
   export let node: EditorFormatCondition;
@@ -31,7 +31,6 @@
     <label class="format-equals">Value<input value={node.equals} aria-label="Exact extracted value" on:input={event => patchFormatCondition(node.id, { equals: event.currentTarget.value })} /></label>
   {/if}
   {#if !node.columns.length}<span class="format-error">No columns selected.</span>{/if}
-  {#if $formatCatalogError}<span class="format-error" role="alert">{$formatCatalogError}</span>{/if}
 </div>
 
 <style>

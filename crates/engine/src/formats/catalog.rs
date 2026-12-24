@@ -1,6 +1,6 @@
 //! Built-in and managed user definitions share the same validated format schema.
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, BTreeSet, HashSet},
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -20,6 +20,7 @@ use super::{CompiledFormat, FormatDefinition};
 include!(concat!(env!("OUT_DIR"), "/builtin_formats.rs"));
 
 const MAX_CUSTOM_FORMATS: usize = 128;
+const MAX_SKIPPED_DETAILS: usize = 8;
 
 #[derive(Clone, Debug, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
@@ -115,35 +116,47 @@ fn directory(root: &Path, create: bool) -> Result<bool, AppError> {
     })
 }
 
-fn custom_paths(root: &Path) -> Result<Vec<PathBuf>, AppError> {
-    if !directory(root, false)? {
-        return Ok(Vec::new());
-    }
-    let mut paths = Vec::new();
-    for entry in fs::read_dir(root).map_err(|error| AppError::Other(error.into()))? {
-        let path = entry.map_err(|error| AppError::Other(error.into()))?.path();
-        if path
-            .extension()
+fn custom_paths(root: &Path) -> Result<impl Iterator<Item = Result<PathBuf, AppError>>, AppError> {
+    let entries = directory(root, false)?
+        .then(|| fs::read_dir(root))
+        .transpose()
+        .map_err(|error| AppError::Other(error.into()))?;
+    Ok(entries.into_iter().flatten().filter_map(|entry| {
+        let path = match entry {
+            Ok(entry) => entry.path(),
+            Err(error) => return Some(Err(AppError::Other(error.into()))),
+        };
+        path.extension()
             .is_some_and(|extension| extension == "json")
-        {
-            paths.push(path);
+            .then_some(Ok(path))
+    }))
+}
+
+fn check_capacity(paths: impl Iterator<Item = Result<PathBuf, AppError>>) -> Result<(), AppError> {
+    let mut count = 0;
+    for path in paths {
+        match ordinary_file(&path?) {
+            Ok(()) => count += 1,
+            Err(AppError::InvalidInput(_)) => continue,
+            Err(error) => return Err(error),
+        }
+        if count >= MAX_CUSTOM_FORMATS {
+            return Err(AppError::CatalogRejected(format!(
+                "Too many custom formats (limit: {MAX_CUSTOM_FORMATS})."
+            )));
         }
     }
-    paths.sort();
-    Ok(paths)
+    Ok(())
 }
 
-fn ordinary_custom_count(root: &Path) -> Result<usize, AppError> {
-    Ok(custom_paths(root)?
-        .into_iter()
-        .filter(|path| ordinary_file(path).is_ok())
-        .count())
-}
-
-fn file_label(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.to_string_lossy().into_owned())
+fn file_warning(path: &Path, error: AppError) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    // JSON diagnostics may quote a field as long as the entire definition.
+    format!("{name:.120}: {error}")
+        .chars()
+        .take(240)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
 }
 
 fn ordinary_file(path: &Path) -> Result<(), AppError> {
@@ -199,19 +212,44 @@ pub fn list_formats(root: &Path) -> Result<FormatCatalog, AppError> {
         .map(|entry| entry.definition.id.clone())
         .collect();
     let mut warnings = Vec::new();
-    let mut paths = Vec::new();
+    // read_dir order is unspecified. Retain only the first names in sorted order.
+    let mut paths = BTreeSet::new();
+    let mut invalid = BTreeMap::new();
+    let mut skipped = 0usize;
+    let mut omitted = 0usize;
     for path in custom_paths(root)? {
+        let path = path?;
         match ordinary_file(&path) {
-            Ok(()) => paths.push(path),
-            Err(error) => warnings.push(format!("{}: {error}", file_label(&path))),
+            Ok(()) => {
+                paths.insert(path);
+                if paths.len() > MAX_CUSTOM_FORMATS {
+                    paths.pop_last();
+                    skipped += 1;
+                }
+            }
+            Err(error) => {
+                invalid.insert(path, error);
+                if invalid.len() > MAX_SKIPPED_DETAILS {
+                    invalid.pop_last();
+                    omitted += 1;
+                }
+            }
         }
     }
-    if paths.len() > MAX_CUSTOM_FORMATS {
-        let skipped = paths.len() - MAX_CUSTOM_FORMATS;
+    warnings.extend(
+        invalid
+            .into_iter()
+            .map(|(path, error)| file_warning(&path, error)),
+    );
+    if omitted > 0 {
+        warnings.push(format!(
+            "Skipped {omitted} more invalid or unreadable entries."
+        ));
+    }
+    if skipped > 0 {
         warnings.push(format!(
             "Too many custom formats (limit: {MAX_CUSTOM_FORMATS}); skipped {skipped} files."
         ));
-        paths.truncate(MAX_CUSTOM_FORMATS);
     }
     for path in paths {
         match custom_definition(&path) {
@@ -225,7 +263,7 @@ pub fn list_formats(root: &Path) -> Result<FormatCatalog, AppError> {
                 "Custom format cannot replace a built-in format: {}",
                 definition.id
             )),
-            Err(error) => warnings.push(format!("{}: {error}", file_label(&path))),
+            Err(error) => warnings.push(file_warning(&path, error)),
         }
     }
     Ok(FormatCatalog { entries, warnings })
@@ -283,10 +321,8 @@ pub fn save_format(
         if current.as_ref() != expected {
             return Err(pattern_changed());
         }
-        if current.is_none() && ordinary_custom_count(root)? >= MAX_CUSTOM_FORMATS {
-            return Err(AppError::CatalogRejected(format!(
-                "Too many custom formats (limit: {MAX_CUSTOM_FORMATS})."
-            )));
+        if current.is_none() {
+            check_capacity(custom_paths(root)?)?;
         }
         write_file_atomic(&path, &bytes)?;
     }
