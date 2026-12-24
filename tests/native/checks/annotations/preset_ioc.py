@@ -140,6 +140,11 @@ def _layout_presets(web, project_id: str, ids: dict[str, str], plain_path: Path,
              "loading the preset restores column width")
 
     _load_preset(web, plain_path)
+    assert _order(web) == custom_order, "Omitted order preserves the destination layout"
+    assert all(abs(width - custom_width) <= 1 for width in _width(web, ids["host"]).values())
+    reset_path = root / "reset-layout-preset.json"
+    reset_path.write_text(json.dumps({**saved, "columnOrder": [], "columnWidths": {}}), encoding="utf-8")
+    _load_preset(web, reset_path)
     wait_for(lambda: _order(web), lambda order: order == source_order, "explicit empty order restores source order")
     wait_for(lambda: _width(web, ids["host"]),
              lambda widths: all(abs(width - defaults[ids["host"]]) <= 1 for width in widths.values()),
@@ -152,7 +157,7 @@ def _layout_presets(web, project_id: str, ids: dict[str, str], plain_path: Path,
     assert web.query() == original_query, "Column layout presets do not change the search scope"
     return {"custom_order": custom_order, "changed_widths_only": saved["columnWidths"],
             "save_modify_load_restores_layout": True,
-            "new_default_save_restores_source_order_and_widths": True}
+            "omitted_layout_preserves_destination": True, "empty_layout_restores_defaults": True}
 
 
 def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> None:
@@ -199,7 +204,7 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
         assert picker["name"] == "choose_save_destination" and picker["args"] == {
             "kind": "preset", "suggestedName": f"trivium-preset-{source.stem}.json", "projectId": project_id}, picker
         assert saved["version"] == case["meta"]["created_with_version"] and [item["source"] for item in saved["columns"]] == ["host", "message", "score"], saved
-        assert saved["columnOrder"] == [] and saved["columnWidths"] == {}, "New default-layout presets explicitly restore source defaults"
+        assert "columnOrder" not in saved and "columnWidths" not in saved, "Unchanged layout must be omitted"
         assert saved["filters"] == {"search": "", "searchColumns": [], "flagFilter": "all", "bookmarkedOnly": False}
         layout = _layout_presets(web, project_id, ids, preset_path, root)
         preset_state = verify_preset_state(web, data, case, source, ids, saved, preset_path, root)

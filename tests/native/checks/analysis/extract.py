@@ -46,7 +46,7 @@ def _verify_duplicate_column_choices(web, root: Path) -> None:
         web.write('[aria-label="Search rows"]', "alpha")
         web.applied(search="alpha")
         web.results(2)
-        web.named("Choose search columns")
+        web.click(web.search_columns_trigger())
         scope_choices = '#search-column-menu .column-list label'
         assert labels(scope_choices) == expected
         first = web.node(f'{scope_choices} input')
@@ -434,7 +434,7 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
         _pattern(web, "IPv4-like"); web.results(2)
         assert web.script("return [...document.querySelectorAll('.data-row:not(.loading)')].map(e=>Number(e.dataset.rowIndex));") == [0, 1]
         assert web.script("return document.querySelector('[aria-label=\"Search rows\"]').value;") == ""
-        web.named("Choose search columns")
+        web.click(web.search_columns_trigger())
         checkbox = web.script("return [...document.querySelectorAll('#search-column-menu label')].find(e=>e.textContent.trim()==='cohort')?.querySelector('input');")
         web.tap(checkbox); web.results(0)
         web.named("All data columns", "#search-column-menu"); web.results(2)

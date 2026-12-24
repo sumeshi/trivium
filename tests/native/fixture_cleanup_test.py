@@ -21,7 +21,7 @@ def project_write_commands() -> set[str]:
             name = match.group(1)
             storage_write = any(
                 "Uuid::nil" not in argument
-                for argument in re.findall(r"\brun_storage\s*\(\s*([^,\n)]+)", segment)
+                for argument in re.findall(r"\brun_storage(?:_write)?\s*\(\s*([^,\n)]+)", segment)
             )
             job_write = bool(re.search(
                 r"\brun_job_with_request\b[\s\S]*?\bJobKind::(?:Mutation|Import)\b", segment

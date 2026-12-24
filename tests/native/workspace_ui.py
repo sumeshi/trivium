@@ -194,6 +194,9 @@ class WorkspaceView(WebView):
             "return [...document.querySelectorAll(arguments[0])][arguments[1]]??null;", selector, index,
         ), bool, f"{selector}[{index}]")
 
+    def search_columns_trigger(self) -> dict[str, str]:
+        return self.node('button[aria-controls="search-column-menu"]')
+
     def named(self, name: str, container: str = "body") -> None:
         element = wait_for(lambda: self.script(
             "const target=[...document.querySelectorAll(arguments[0]+' button,'+arguments[0]+' summary')]"

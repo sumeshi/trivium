@@ -13,7 +13,7 @@ READS = {"query_project_rows", "locate_project_row", "column_stats", "histogram"
 
 
 def _scope(web, label: str) -> None:
-    web.named("Choose search columns")
+    web.click(web.search_columns_trigger())
     checkbox = web.script("return [...document.querySelectorAll('#search-column-menu label')].find(e=>e.textContent.trim()===arguments[0])?.querySelector('input');", label)
     assert checkbox, label
     web.click(checkbox)

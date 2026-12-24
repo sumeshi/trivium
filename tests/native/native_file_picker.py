@@ -255,12 +255,19 @@ class _OwnedDialog:
         assert gtk.gtk_clipboard_set_with_data(clip, targets, len(targets), transfer, None, None)
         try:
             self._control("l")
-            self._control("a")
-            self._control("v")
+            next_paste = 0.0
+
             def pasted():
+                nonlocal next_paste
                 while gtk.gtk_events_pending():
                     gtk.gtk_main_iteration_do(False)
+                # The GTK location entry can take focus after the dialog maps.
+                if not supplied and time.monotonic() >= next_paste:
+                    self._control("a")
+                    self._control("v")
+                    next_paste = time.monotonic() + .5
                 return supplied
+
             wait_for(pasted, bool, PickerStep.PASTE, 10)
             gdk.gdk_display_sync(gdk.gdk_display_get_default())
             self._key(0xFF0D)

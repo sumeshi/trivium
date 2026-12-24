@@ -154,7 +154,7 @@ def _header_and_search(web, data, evidence, report) -> None:
     assert icons == ["copy", export_icon, refresh_icon], icons
     web.named("Close search patterns")
     before = web.state()["headers"]
-    web.named("Choose search columns")
+    web.click(web.search_columns_trigger())
     checkbox = web.script("return [...document.querySelectorAll('#search-column-menu label')].find(e=>e.textContent.trim()==='cohort')?.querySelector('input');")
     web.click(checkbox)
     web.named("Close search columns", "#search-column-menu")
@@ -176,7 +176,7 @@ def _column_and_dates(web, data, report) -> None:
     web.named("Search this column", ".column-context-menu")
     # An unused search scope is saved by the picker without requerying rows.
     web.applied(search="", searchColumns=[])
-    assert "cohort" in web.script("return document.querySelector('[aria-label=\"Choose search columns\"]').textContent;")
+    assert "cohort" in web.script("return arguments[0].textContent;", web.search_columns_trigger())
     assert web.script("return document.activeElement?.getAttribute('aria-label');") == "Search rows"
     _clear(web, data["total"])
     web.named("Actions for column source_id")
