@@ -198,17 +198,11 @@ fn classify_cell(cell: CellKind, value: &AnyValue) -> Option<ColumnKind> {
         CellKind::Missing | CellKind::Null => None,
         CellKind::Int => Some(ColumnKind::Int),
         CellKind::Float => Some(ColumnKind::Float),
-        CellKind::String => {
-            let datetime = anyvalue_text(value).is_some_and(|text| {
-                let text = text.trim();
-                !text.is_empty() && is_datetime(text)
-            });
-            Some(if datetime {
-                ColumnKind::Datetime
-            } else {
-                ColumnKind::String
-            })
-        }
+        CellKind::String => match anyvalue_text(value)?.trim() {
+            "" => None,
+            text if is_datetime(text) => Some(ColumnKind::Datetime),
+            _ => Some(ColumnKind::String),
+        },
         CellKind::Bool | CellKind::Array | CellKind::Object => Some(ColumnKind::String),
     }
 }

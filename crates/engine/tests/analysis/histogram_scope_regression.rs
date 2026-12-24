@@ -238,7 +238,7 @@ fn filtered_blank_text_stays_distinct_without_changing_the_chart_type() {
 }
 
 #[test]
-fn empty_and_null_only_stats_reuse_the_source_kind() {
+fn empty_null_and_blank_json_selections_reuse_the_source_kind() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("selection.jsonl");
     fs::write(
@@ -247,14 +247,22 @@ fn empty_and_null_only_stats_reuse_the_source_kind() {
             r#"{"time":"2026-11-14T00:00:00Z","n":1}"#,
             "\n",
             r#"{"time":null,"n":null,"status":"missing"}"#,
+            "\n",
+            r#"{"time":"","n":" ","status":"blank"}"#,
+            "\n",
+            r#"{"time":" \t ","n":"","status":"blank"}"#,
         ),
     )
     .unwrap();
     let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
     let id = common::import(&store, &path);
     let columns = common::column_ids(&store, id);
-    for (search, missing) in [("no-match", 0), ("missing", 1)] {
-        for (name, kind) in [("/time", "datetime"), ("/n", "int")] {
+    let loaded =
+        ops::projects::load_project(&store, ops::projects::ProjectRequest { project_id: id })
+            .unwrap();
+    for (name, kind) in [("/time", "datetime"), ("/n", "int")] {
+        assert_eq!(loaded.column_kinds[&columns[name]], kind);
+        for (search, unique, missing) in [("no-match", 0, 0), ("missing", 0, 1), ("blank", 2, 0)] {
             let params =
                 json!({"projectId": id, "column": common::id(&columns, name), "search": search});
             let stats =
@@ -264,7 +272,7 @@ fn empty_and_null_only_stats_reuse_the_source_kind() {
                 ops::histogram::histogram(&store, serde_json::from_value(params).unwrap()).unwrap();
             assert_eq!(
                 (stats.kind.as_str(), stats.unique, stats.missing),
-                (kind, 0, missing)
+                (kind, unique, missing)
             );
             assert_eq!(histogram.kind, kind);
         }
