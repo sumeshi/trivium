@@ -187,6 +187,36 @@ fn saved_view_search_uses_the_shared_search_trim_rule() {
 }
 
 #[test]
+fn saved_views_validate_search_syntax_and_size_before_replacing_the_view() {
+    let (_root, store, id, _) = setup();
+    let original = sample_state();
+    save(&store, id, &original);
+
+    for (search, expected) in [
+        ("|".to_string(), "Invalid search query"),
+        ("powershell |".to_string(), "Invalid search query"),
+        ("a".repeat(64 * 1024 + 1), "64 KiB"),
+    ] {
+        let mut invalid = sample_state();
+        invalid.search = search;
+        let error = save_view_state(
+            &store,
+            SaveViewStatePayload {
+                project_id: id,
+                state: invalid,
+                expected_revision: None,
+            },
+        )
+        .expect_err("invalid search must be rejected");
+        assert!(
+            error.to_string().contains(expected),
+            "unexpected error: {error}"
+        );
+        assert_eq!(load(&store, id), Some(original.clone()));
+    }
+}
+
+#[test]
 fn saved_views_validate_pattern_rules_before_replacing_the_view() {
     let (_root, store, id, _) = setup();
     let state = |pattern: &str| ViewState {

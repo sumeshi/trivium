@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -13,9 +15,12 @@ use crate::export::write_checked_csv;
 use crate::import::csv::MAX_CSV_COLUMNS;
 use crate::jobs::JobContext;
 use crate::models::CellKind;
+use crate::number::ExactNumber;
 use crate::project_io::ProjectBatchReader;
 use crate::store::ProjectsStore;
 use crate::value_utils::{json_kind, CellColumns};
+
+use super::query::{apply_order, cancellable_order};
 
 const DIFF_CSV_RESULT_COLUMNS: [&str; 3] = ["status", "count_a", "count_b"];
 
@@ -86,12 +91,13 @@ pub fn diff_projects_with_job(
     let names_a = count_keys(store, &payload.project_id_a, &requested, 0, &mut accum, job)?;
     count_keys(store, &payload.project_id_b, &requested, 1, &mut accum, job)?;
 
-    let mut keyed = Vec::with_capacity(accum.keys.len());
+    let mut typed = accum.typed;
+    let mut pending = Vec::with_capacity(accum.keys.len());
     let mut status_counts: HashMap<String, usize> = ["only_a", "only_b", "changed", "same"]
         .into_iter()
         .map(|status| (status.to_string(), 0))
         .collect();
-    for (index, (key, counts)) in accum.keys.into_iter().enumerate() {
+    for (index, (raw, counts)) in accum.keys.into_iter().enumerate() {
         if index % 1024 == 0 {
             job.check_cancelled()?;
         }
@@ -102,45 +108,230 @@ pub fn diff_projects_with_job(
             (a, _) if a > 0 => "only_a",
             _ => "only_b",
         };
-        let mut key_map = HashMap::with_capacity(names_a.len());
-        let mut key_kinds = HashMap::new();
-        for (name, (value, kind)) in names_a.iter().zip(counts.values) {
-            if kind != CellKind::String {
-                accum.typed = true;
-                key_kinds.insert(name.clone(), kind.as_str());
-            }
-            key_map.insert(name.clone(), value);
+        if counts
+            .values
+            .iter()
+            .any(|(_, kind)| *kind != CellKind::String)
+        {
+            typed = true;
         }
         *status_counts.entry(status.to_string()).or_insert(0) += 1;
-        keyed.push((
-            key,
-            DiffEntry {
-                key: key_map,
-                key_kinds,
-                count_a,
-                count_b,
-                status: status.to_string(),
-            },
-        ));
+        pending.push(PendingEntry {
+            raw,
+            values: counts.values,
+            count_a,
+            count_b,
+            status,
+        });
     }
+    sort_pending_entries(&mut pending, job)?;
     job.check_cancelled()?;
-    keyed.sort_by(|left, right| {
-        status_rank(&left.1.status)
-            .cmp(&status_rank(&right.1.status))
-            .then_with(|| left.0.cmp(&right.0))
-    });
+    let mut entries = Vec::with_capacity(pending.len());
+    for (index, pending) in pending.into_iter().enumerate() {
+        if index % 1024 == 0 {
+            job.check_cancelled()?;
+        }
+        let mut key = HashMap::with_capacity(names_a.len());
+        let mut key_kinds = HashMap::new();
+        for (name, (value, kind)) in names_a.iter().zip(pending.values) {
+            if kind != CellKind::String {
+                key_kinds.insert(name.clone(), kind.as_str());
+            }
+            key.insert(name.clone(), value);
+        }
+        entries.push(DiffEntry {
+            key,
+            key_kinds,
+            count_a: pending.count_a,
+            count_b: pending.count_b,
+            status: pending.status.to_string(),
+        });
+    }
 
     if let Some(destination) = payload.destination {
         let path = PathBuf::from(destination);
         let validate = || validate_destination(&path, store, payload.allow_overwrite);
-        write_diff_csv(&keyed, &names_a, accum.typed, &path, job, validate)?;
+        write_diff_csv(&entries, &names_a, typed, &path, job, validate)?;
     }
 
     job.check_cancelled()?;
     Ok(DiffResult {
-        entries: keyed.into_iter().map(|(_, entry)| entry).collect(),
+        entries,
         status_counts,
     })
+}
+
+struct PendingEntry {
+    raw: Box<[u8]>,
+    values: Vec<(Value, CellKind)>,
+    count_a: usize,
+    count_b: usize,
+    status: &'static str,
+}
+
+struct TypedKey<'a> {
+    rank: u8,
+    kind: CellKind,
+    value: TypedValue<'a>,
+}
+
+enum TypedValue<'a> {
+    Empty,
+    Bool(bool),
+    Number {
+        exact: ExactNumber,
+        raw: Cow<'a, str>,
+    },
+    Text(Cow<'a, str>),
+}
+
+fn raw_text<'a>(value: &'a Value) -> Cow<'a, str> {
+    match value {
+        Value::String(text) => Cow::Borrowed(text.as_str()),
+        Value::Null => Cow::Borrowed(""),
+        _ => Cow::Owned(value.to_string()),
+    }
+}
+
+impl<'a> TypedKey<'a> {
+    /// A semantic comparison key: kind groups first, then the value itself.
+    /// Raw storage frames are only a final deterministic tie-break.
+    fn new(value: &'a Value, kind: CellKind) -> Self {
+        let value = match kind {
+            CellKind::Missing | CellKind::Null => TypedValue::Empty,
+            CellKind::Bool => match value {
+                Value::Bool(flag) => TypedValue::Bool(*flag),
+                _ => {
+                    let raw = raw_text(value);
+                    match raw.as_ref() {
+                        "true" => TypedValue::Bool(true),
+                        "false" => TypedValue::Bool(false),
+                        _ => TypedValue::Text(raw),
+                    }
+                }
+            },
+            CellKind::Int | CellKind::Float => {
+                let raw = raw_text(value);
+                match ExactNumber::parse(&raw) {
+                    Some(exact) => TypedValue::Number { exact, raw },
+                    None => TypedValue::Text(raw),
+                }
+            }
+            CellKind::String | CellKind::Array | CellKind::Object => {
+                TypedValue::Text(raw_text(value))
+            }
+        };
+        Self {
+            rank: kind_rank(kind),
+            kind,
+            value,
+        }
+    }
+}
+
+fn kind_rank(kind: CellKind) -> u8 {
+    match kind {
+        CellKind::Missing => 0,
+        CellKind::Null => 1,
+        CellKind::Bool => 2,
+        CellKind::Int | CellKind::Float => 3,
+        CellKind::String => 4,
+        CellKind::Array => 5,
+        CellKind::Object => 6,
+    }
+}
+
+fn numeric_kind_rank(kind: CellKind) -> u8 {
+    match kind {
+        CellKind::Int => 0,
+        CellKind::Float => 1,
+        _ => 2,
+    }
+}
+
+fn typed_value_rank(value: &TypedValue<'_>) -> u8 {
+    match value {
+        TypedValue::Empty => 0,
+        TypedValue::Bool(_) => 1,
+        TypedValue::Number { .. } => 2,
+        TypedValue::Text(_) => 3,
+    }
+}
+
+fn compare_typed(left: &TypedKey<'_>, right: &TypedKey<'_>) -> Ordering {
+    left.rank
+        .cmp(&right.rank)
+        .then_with(|| match (&left.value, &right.value) {
+            (TypedValue::Empty, TypedValue::Empty) => Ordering::Equal,
+            (TypedValue::Bool(left), TypedValue::Bool(right)) => left.cmp(right),
+            (
+                TypedValue::Number {
+                    exact: left_exact,
+                    raw: left_raw,
+                },
+                TypedValue::Number {
+                    exact: right_exact,
+                    raw: right_raw,
+                },
+            ) => left_exact
+                .cmp(right_exact)
+                .then_with(|| numeric_kind_rank(left.kind).cmp(&numeric_kind_rank(right.kind)))
+                .then_with(|| left_raw.cmp(right_raw)),
+            (TypedValue::Text(left), TypedValue::Text(right)) => left.cmp(right),
+            (left, right) => typed_value_rank(left).cmp(&typed_value_rank(right)),
+        })
+}
+
+fn compare_typed_keys(left: &[TypedKey<'_>], right: &[TypedKey<'_>]) -> Ordering {
+    for (left, right) in left.iter().zip(right) {
+        let order = compare_typed(left, right);
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+    Ordering::Equal
+}
+
+fn sort_pending_entries(entries: &mut Vec<PendingEntry>, job: &JobContext) -> Result<(), AppError> {
+    if entries.is_empty() {
+        job.check_cancelled()?;
+        return Ok(());
+    }
+    let width = entries[0].values.len();
+    let mut keys = Vec::with_capacity(entries.len().saturating_mul(width));
+    for (index, entry) in entries.iter().enumerate() {
+        if index % 1024 == 0 {
+            job.check_cancelled()?;
+        }
+        keys.extend(
+            entry
+                .values
+                .iter()
+                .map(|(value, kind)| TypedKey::new(value, *kind)),
+        );
+    }
+    let order = {
+        let compare = |left: usize, right: usize| {
+            let left_entry = &entries[left];
+            let right_entry = &entries[right];
+            status_rank(left_entry.status)
+                .cmp(&status_rank(right_entry.status))
+                .then_with(|| {
+                    let left_start = left * width;
+                    let right_start = right * width;
+                    compare_typed_keys(
+                        &keys[left_start..left_start + width],
+                        &keys[right_start..right_start + width],
+                    )
+                })
+                .then_with(|| left_entry.raw.cmp(&right_entry.raw))
+        };
+        cancellable_order(entries.len(), compare, || job.check_cancelled())?
+    };
+    drop(keys);
+    let items = std::mem::take(entries);
+    *entries = apply_order(items, order);
+    Ok(())
 }
 
 struct KeyCounts {
@@ -268,7 +459,7 @@ fn status_rank(status: &str) -> usize {
 }
 
 fn write_diff_csv(
-    entries: &[(Box<[u8]>, DiffEntry)],
+    entries: &[DiffEntry],
     key_names: &[String],
     typed: bool,
     destination: &Path,
@@ -287,7 +478,7 @@ fn write_diff_csv(
                         .chain(key_names.iter().map(String::as_str)),
                 )
                 .context("failed to write diff CSV header")?;
-            for (index, (_, entry)) in entries.iter().enumerate() {
+            for (index, entry) in entries.iter().enumerate() {
                 if index % 1024 == 0 {
                     job.check_cancelled()?;
                 }
@@ -340,5 +531,54 @@ mod tests {
         let error = accum.add(b"y", &mut values, 1, 128).unwrap_err();
         assert!(error.to_string().contains("aggregation budget"));
         assert_eq!(accum.keys.len(), 1);
+    }
+
+    fn pending(raw: &[u8], value: &str, kind: CellKind, status: &'static str) -> PendingEntry {
+        PendingEntry {
+            raw: raw.into(),
+            values: vec![(Value::String(value.to_owned()), kind)],
+            count_a: 1,
+            count_b: 0,
+            status,
+        }
+    }
+
+    #[test]
+    fn semantic_order_uses_value_not_length_frames_and_observes_cancellation() {
+        let mut entries = vec![
+            pending(b"\x03b", "b", CellKind::String, "only_a"),
+            pending(b"\x04aa", "aa", CellKind::String, "only_a"),
+            pending(b"\x07int-10", "10", CellKind::Int, "only_a"),
+            pending(b"\x03a", "a", CellKind::String, "only_a"),
+            pending(b"\x07int-2", "2", CellKind::Int, "only_a"),
+            pending(b"\x08other", "z", CellKind::String, "only_b"),
+        ];
+        sort_pending_entries(&mut entries, &JobContext::none()).unwrap();
+        let ordered: Vec<_> = entries
+            .iter()
+            .map(|entry| {
+                (
+                    entry.values[0].1,
+                    entry.values[0].0.as_str().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            ordered,
+            [
+                (CellKind::Int, "2".into()),
+                (CellKind::Int, "10".into()),
+                (CellKind::String, "a".into()),
+                (CellKind::String, "aa".into()),
+                (CellKind::String, "b".into()),
+                (CellKind::String, "z".into()),
+            ]
+        );
+
+        let guard = crate::jobs::queue_job(crate::jobs::JobKind::Analysis, None).unwrap();
+        crate::jobs::request_cancel(guard.id());
+        let job = JobContext::with_job(guard, None);
+        let error = sort_pending_entries(&mut entries, &job).expect_err("cancelled diff sort");
+        assert_eq!(error.to_string(), "Cancelled.");
     }
 }

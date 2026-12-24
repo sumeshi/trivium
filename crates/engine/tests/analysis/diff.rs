@@ -299,14 +299,132 @@ fn json_diff_and_its_csv_preserve_missing_null_empty_literal_types_and_whitespac
     assert_eq!(
         rows,
         [
+            ("only_a".into(), 1, 0, "1".into()),
             ("only_a".into(), 1, 0, r#""""#.into()),
             ("only_a".into(), 1, 0, r#"" alice ""#.into()),
-            ("only_a".into(), 1, 0, "1".into()),
+            ("only_b".into(), 0, 1, String::new()),
             ("only_b".into(), 0, 1, r#""1""#.into()),
             ("only_b".into(), 0, 1, r#""alice""#.into()),
-            ("only_b".into(), 0, 1, String::new()),
             ("changed".into(), 1, 2, r#""null""#.into()),
             ("same".into(), 1, 1, "null".into()),
+        ]
+    );
+}
+
+#[test]
+fn diff_orders_string_keys_by_value_not_encoded_length() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let path_a = root.path().join("a.csv");
+    let path_b = root.path().join("b.csv");
+    fs::write(&path_a, "key,extra\nb,1\naa,2\na,3\n10,4\n2,5\n").unwrap();
+    fs::write(&path_b, "key,extra\nzzz,1\n").unwrap();
+    let a = common::import(&store, &path_a);
+    let b = common::import(&store, &path_b);
+    let key = common::id(&common::column_ids(&store, a), "key");
+    let result = diff_projects(
+        &store,
+        DiffProjectsPayload {
+            allow_overwrite: false,
+            project_id_a: a,
+            project_id_b: b,
+            key_columns: vec![key.clone()],
+            destination: None,
+        },
+    )
+    .unwrap();
+    let ordered: Vec<_> = result
+        .entries
+        .iter()
+        .map(|entry| {
+            (
+                entry.status.as_str(),
+                entry.key[&key].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        ordered,
+        [
+            ("only_a", "10".into()),
+            ("only_a", "2".into()),
+            ("only_a", "a".into()),
+            ("only_a", "aa".into()),
+            ("only_a", "b".into()),
+            ("only_b", "zzz".into()),
+        ]
+    );
+}
+
+#[test]
+fn diff_orders_mixed_typed_keys_by_kind_and_value_inside_status_groups() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let path_a = root.path().join("a.jsonl");
+    let path_b = root.path().join("b.jsonl");
+    fs::write(
+        &path_a,
+        concat!(
+            "{\"key\":10}\n",
+            "{\"key\":2}\n",
+            "{\"key\":1.5}\n",
+            "{\"key\":true}\n",
+            "{\"key\":false}\n",
+            "{\"key\":null}\n",
+            "{}\n",
+            "{\"key\":\"2\"}\n",
+            "{\"key\":\"10\"}\n",
+            "{\"key\":\"aa\"}\n",
+            "{\"key\":[1]}\n",
+        ),
+    )
+    .unwrap();
+    fs::write(&path_b, "{\"key\":\"only-b\"}\n").unwrap();
+    let a = common::import(&store, &path_a);
+    let b = common::import(&store, &path_b);
+    let key = common::id(&common::column_ids(&store, a), "/key");
+    let result = diff_projects(
+        &store,
+        DiffProjectsPayload {
+            allow_overwrite: false,
+            project_id_a: a,
+            project_id_b: b,
+            key_columns: vec![key.clone()],
+            destination: None,
+        },
+    )
+    .unwrap();
+    let ordered: Vec<_> = result
+        .entries
+        .iter()
+        .map(|entry| {
+            let value = match &entry.key[&key] {
+                serde_json::Value::Null => "<null>".to_string(),
+                serde_json::Value::String(text) => text.clone(),
+                other => panic!("unexpected key value: {other}"),
+            };
+            (
+                entry.status.as_str(),
+                entry.key_kinds.get(&key).copied(),
+                value,
+            )
+        })
+        .collect();
+    assert_eq!(
+        ordered,
+        [
+            ("only_a", Some("missing"), "<null>".into()),
+            ("only_a", Some("null"), "<null>".into()),
+            ("only_a", Some("bool"), "false".into()),
+            ("only_a", Some("bool"), "true".into()),
+            ("only_a", Some("float"), "1.5".into()),
+            ("only_a", Some("int"), "2".into()),
+            ("only_a", Some("int"), "10".into()),
+            ("only_a", None, "10".into()),
+            ("only_a", None, "2".into()),
+            ("only_a", None, "aa".into()),
+            ("only_a", Some("array"), "[1]".into()),
+            ("only_b", None, "only-b".into()),
         ]
     );
 }

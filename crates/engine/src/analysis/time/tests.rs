@@ -2,6 +2,37 @@ use super::*;
 use polars::prelude::NamedFrom;
 
 #[test]
+fn event_order_is_stable_and_observes_job_cancellation() {
+    let events = || {
+        vec![
+            Event {
+                nanos: 2,
+                text: "later".into(),
+            },
+            Event {
+                nanos: 1,
+                text: "first".into(),
+            },
+            Event {
+                nanos: 1,
+                text: "second".into(),
+            },
+        ]
+    };
+    let sorted = sorted_events(events(), &crate::jobs::JobContext::none()).unwrap();
+    let labels: Vec<_> = sorted.iter().map(|event| event.text.as_str()).collect();
+    assert_eq!(labels, ["first", "second", "later"]);
+
+    let guard = crate::jobs::queue_job(crate::jobs::JobKind::Analysis, None).unwrap();
+    crate::jobs::request_cancel(guard.id());
+    let job = crate::jobs::JobContext::with_job(guard, None);
+    let error = sorted_events(events(), &job)
+        .err()
+        .expect("cancelled event sort");
+    assert_eq!(error, "Cancelled.");
+}
+
+#[test]
 fn interval_budget_is_shared_and_never_returns_a_partial_analysis() {
     let series = Series::new(
         "time".into(),

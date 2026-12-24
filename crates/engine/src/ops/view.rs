@@ -312,6 +312,7 @@ fn normalize_group_panel(panel: &mut SavedGroupPanel, known: &HashSet<&str>) -> 
 
 fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), AppError> {
     state.search = crate::search::trim_search_text(&state.search).to_owned();
+    crate::search::validate_search_query(&state.search).map_err(AppError::Message)?;
     if state.version != VIEW_STATE_VERSION {
         return Err(AppError::Message("Unsupported view state version.".into()));
     }

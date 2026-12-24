@@ -345,5 +345,16 @@ pub(crate) fn cancellable_order(
     Ok(order)
 }
 
+/// Applies the sorted position order returned by [`cancellable_order`].
+pub(crate) fn apply_order<T>(items: Vec<T>, order: Vec<usize>) -> Vec<T> {
+    debug_assert_eq!(items.len(), order.len());
+    let mut slots: Vec<Option<T>> = items.into_iter().map(Some).collect();
+    let mut ordered = Vec::with_capacity(order.len());
+    for index in order {
+        ordered.push(slots[index].take().expect("sort order is a permutation"));
+    }
+    ordered
+}
+
 #[cfg(test)]
 mod tests;
