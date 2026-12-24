@@ -163,7 +163,7 @@ jobs:
         run: npm run tauri build -- --no-bundle
 
       - name: Build standalone CLI
-        run: cargo build --locked --release -p trivium-engine --bin trivium-cli
+        run: cargo build --locked --release --workspace --bin trivium-cli
 
       - name: Get version from package.json
         id: version

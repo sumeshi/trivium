@@ -110,7 +110,7 @@ jobs:
           PY
 
       - name: Build standalone CLI
-        run: cargo build --locked --release -p trivium-engine --bin trivium-cli
+        run: cargo build --locked --release --workspace --bin trivium-cli
 
       - name: Prepare desktop and optional CLI artifacts
         run: |

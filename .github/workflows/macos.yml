@@ -65,6 +65,11 @@ jobs:
           toolchain: ${{ steps.rust.outputs.version }}
           components: clippy,rust-docs,rustfmt
 
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.os }}-${{ matrix.arch }}
+
       - name: Check build environment
         shell: bash
         run: |
@@ -77,6 +82,7 @@ jobs:
             exit 1
           fi
           rustc --version
+          node -p "'MACOSX_DEPLOYMENT_TARGET=' + require('./src-tauri/tauri.macos.conf.json').bundle.macOS.minimumSystemVersion" >> "$GITHUB_ENV"
           npm ci
           cargo fetch --locked
           python tests/check_build_identity.py
@@ -118,11 +124,11 @@ jobs:
       - name: Test desktop and CLI
         run: |
           cargo test --locked -p trivium-desktop --features custom-protocol
-          cargo test --locked -p trivium-engine --test cli_test
+          cargo test --locked --workspace --features trivium-desktop/custom-protocol --test cli_test
 
       - name: Build and verify standalone CLI
         run: |
-          cargo build --locked --release -p trivium-engine --bin trivium-cli
+          cargo build --locked --release --workspace --bin trivium-cli
           cli=target/release/trivium-cli
           codesign --force --sign - "$cli"
           codesign --verify --strict "$cli"
