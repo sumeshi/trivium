@@ -109,6 +109,8 @@
     if (!service || busy || entry.builtin) return;
     const index = visible.findIndex(item => item.definition.id === entry.definition.id);
     const neighbor = visible[index + 1]?.definition.id ?? null;
+    const trigger = typeof document !== 'undefined'
+      ? document.activeElement as HTMLElement | null : null;
     busy = true; error = '';
     let deleted = false;
     try {
@@ -123,10 +125,12 @@
     } finally {
       if (!destroyed) {
         busy = false;
+        await tick();
         if (deleted) {
-          await tick();
           const target = listFocusTarget(neighbor);
           if (!destroyed && target?.isConnected) target.focus({ preventScroll: true });
+        } else if (trigger && trigger.isConnected !== false && typeof trigger.focus === 'function') {
+          trigger.focus({ preventScroll: true });
         }
       }
     }

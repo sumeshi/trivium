@@ -716,8 +716,22 @@ export function createProjectController(
   }
 
   async function saveDateTimeFormat(edit: DateTimeFormatEdit) {
+    const currentKinds = get(state).projectDetail?.column_kinds ?? {};
     const { datetimeFormats, columnKinds } = await backend.saveDateTimeFormat(edit);
-    patchActiveProject(edit.projectId, { datetime_formats: datetimeFormats ?? undefined }, columnKinds);
+    let kinds = columnKinds;
+    if (!kinds) {
+      if (edit.pattern !== null) {
+        kinds = { ...currentKinds, [edit.columnId]: "datetime" };
+      } else {
+        try {
+          kinds = await backend.loadColumnKinds(edit.projectId);
+        } catch {
+          kinds = { ...currentKinds };
+          delete kinds[edit.columnId];
+        }
+      }
+    }
+    patchActiveProject(edit.projectId, { datetime_formats: datetimeFormats ?? undefined }, kinds);
   }
 
   return {

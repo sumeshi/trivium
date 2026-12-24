@@ -104,7 +104,7 @@ export function createWorkspaceNavigation(
       }));
     location.set(null);
     try {
-      if (showContext) await awaitAnnotationWritesChecked([projectId], "Bookmark jump");
+      if (showContext) await awaitAnnotationWritesChecked([projectId], "Bookmark jump", undefined, isCurrent);
       for (let attempt = 0; attempt < 2; attempt += 1) {
         if (!isCurrent()) return;
         // A cancelled or failed search has no positions. Read the source row directly.

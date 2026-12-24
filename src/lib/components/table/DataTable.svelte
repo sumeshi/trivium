@@ -906,9 +906,7 @@
             {@const utcOffset = columnKinds[column.id] === 'datetime' && $columnFormats[column.id] !== 'iso'
               ? $columnFormats[column.id] : undefined}
             <div
-              class="header-cell column-heading" role="columnheader" tabindex="-1"
-              aria-label={`Column ${$columnLabels.get(column.id) ?? column.id}`}
-              aria-sort={columnSortState(column.id)}
+              class="header-cell column-heading"
               class:sticky={column.frozen}
               class:stickyData={column.frozen}
               class:lastFrozenData={lastFrozen === column.id}
@@ -917,11 +915,11 @@
               class:dragging={draggedColumnId === column.id}
               class:dropBefore={dropTarget?.id === column.id && !dropTarget.after}
               class:dropAfter={dropTarget?.id === column.id && dropTarget.after}
-              on:pointerdown={(event) => beginColumnDrag(event, column.id)}
               style={`grid-column: ${column.index + 5};${column.frozen ? ` --sticky-data-left: ${column.left - frozenViewport.pan}px;` : ''}`}
               class:sorted={$sortKey === column.id}
             >
               <button type="button" class="column-sort"
+                on:pointerdown={(event) => beginColumnDrag(event, column.id)}
                 on:click={(event) => sortColumn(event, column.id)}
                 on:focus={() => focusColumn(column.index)}
                 on:mousedown={(event) => { if (event.button === 2) event.preventDefault(); }}

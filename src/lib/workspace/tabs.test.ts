@@ -278,6 +278,22 @@ test("saving one field preserves independently refreshed metadata in Recent", as
   controller.dispose();
 });
 
+test("datetime format saves keep column kinds current without a cached profile", async () => {
+  const { controller, backend } = fixture({
+    loadProject: async id => ({ ...detail(id), columns: ["c1", "c2"], column_kinds: { c1: "string", c2: "int" } }),
+    saveDateTimeFormat: async () => ({ datetimeFormats: { c1: "yyyyMMdd" }, columnKinds: undefined }),
+    loadColumnKinds: async () => ({ c1: "string", c2: "int" }),
+  });
+  await controller.selectProject("a");
+  await controller.saveDateTimeFormat({ projectId: "a", columnId: "c1", pattern: "yyyyMMdd", expected: null });
+  assert.deepEqual(get(controller.state).projectDetail?.column_kinds, { c1: "datetime", c2: "int" });
+
+  backend.saveDateTimeFormat = async () => ({ datetimeFormats: {}, columnKinds: undefined });
+  await controller.saveDateTimeFormat({ projectId: "a", columnId: "c1", pattern: null, expected: null });
+  assert.deepEqual(get(controller.state).projectDetail?.column_kinds, { c1: "string", c2: "int" });
+  controller.dispose();
+});
+
 test("Recent keeps edits made during discovery and accepts later refreshes", async () => {
   const pending = deferred<ProjectListing>();
   const { controller, backend } = fixture({ listProjects: () => pending.promise });
