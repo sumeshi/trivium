@@ -77,11 +77,14 @@ fn stale_temporary_files_are_removed_without_touching_active_or_unrelated_files(
     for temporary in [&stale, &recent, &unrelated] {
         fs::write(temporary, b"unpublished").unwrap();
     }
-    fs::File::open(&stale).unwrap().set_modified(old).unwrap();
-    fs::File::open(&unrelated)
-        .unwrap()
-        .set_modified(old)
-        .unwrap();
+    for temporary in [&stale, &unrelated] {
+        fs::OpenOptions::new()
+            .write(true)
+            .open(temporary)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    }
 
     write_file_atomic(&path, b"current").unwrap();
 
