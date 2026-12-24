@@ -41,12 +41,12 @@ def package_binary(root, pattern, target):
                 shutil.copyfileobj(source, destination)
 
 
-def deb_data_archive(source):
+def deb_members(source):
     data = Path(source).read_bytes()
     if not data.startswith(b'!<arch>\n'):
         raise SystemExit(f'Invalid Debian archive: {source}')
     offset = 8
-    archives = []
+    members = []
     while offset < len(data):
         if offset + 60 > len(data):
             raise SystemExit(f'Truncated Debian archive: {source}')
@@ -62,16 +62,45 @@ def deb_data_archive(source):
         end = start + size
         if end > len(data):
             raise SystemExit(f'Truncated Debian archive member: {source}')
-        if name.startswith('data.tar'):
-            archives.append(data[start:end])
-        offset = end + (size % 2)
-    if len(archives) != 1:
-        raise SystemExit(f'Expected one data archive in Debian package: {source}')
-    return archives[0]
+        if size % 2:
+            if end >= len(data) or data[end] != 0x0a:
+                raise SystemExit(f'Invalid Debian archive member padding: {source}')
+            offset = end + 1
+        else:
+            offset = end
+        members.append((name, data[start:end]))
+    return members
+
+
+def validate_control_archive(payload, source):
+    try:
+        with tarfile.open(fileobj=io.BytesIO(payload), mode='r:*') as archive:
+            for member in archive.getmembers():
+                if not member.isfile():
+                    continue
+                name = member.name
+                while name.startswith('./'):
+                    name = name[2:]
+                if name.lstrip('/') == 'control' and member.size > 0:
+                    return
+    except (tarfile.TarError, OSError, EOFError) as error:
+        raise SystemExit(f'Invalid Debian control archive: {source}') from error
+    raise SystemExit(f'Debian control archive is missing control: {source}')
 
 
 def validate_deb(source):
-    payload = deb_data_archive(source)
+    members = deb_members(source)
+    binaries = [payload for name, payload in members if name == 'debian-binary']
+    if len(binaries) != 1 or binaries[0] != b'2.0\n':
+        raise SystemExit(f'Invalid Debian binary marker: {source}')
+    controls = [payload for name, payload in members if name.startswith('control.tar')]
+    if len(controls) != 1:
+        raise SystemExit(f'Expected one control archive in Debian package: {source}')
+    validate_control_archive(controls[0], source)
+    data_archives = [payload for name, payload in members if name.startswith('data.tar')]
+    if len(data_archives) != 1:
+        raise SystemExit(f'Expected one data archive in Debian package: {source}')
+    payload = data_archives[0]
     try:
         with tarfile.open(fileobj=io.BytesIO(payload), mode='r:*') as archive:
             members = {}

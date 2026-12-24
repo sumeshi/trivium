@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/macos.yml'
+      - '.node-version'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'LICENSE'
