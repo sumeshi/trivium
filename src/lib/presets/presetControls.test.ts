@@ -169,6 +169,11 @@ mockIPC((command,args)=>{
   assert.equal(args.kind,'preset');
   return ['/chosen/preset.json'];
  }
+ if(command==='forget_import_file'){
+  assert.equal(args.kind,'preset');
+  assert.equal(args.path,'/chosen/preset.json');
+  return;
+ }
  assert.equal(command,'load_preset');
  return new Promise((_,reject)=>{rejectRead=reject;started();});
 });
@@ -182,7 +187,7 @@ assert.equal(drained,false);
 rejectRead(Error('Invalid preset JSON'));
 await applying;
 await closing;
-assert.deepEqual(commands,['choose_import_files','load_preset']);
+assert.deepEqual(commands,['choose_import_files','load_preset','forget_import_file']);
 assert.equal(panel.$capture_state().error,'Invalid preset JSON');
 assert.equal(get(workspace.search),'original search');
 panel.$destroy();workspace.dispose();clearMocks();

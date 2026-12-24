@@ -63,6 +63,17 @@ mockIPC((name,args)=>{
 await panel.$capture_state().pick('import');
 assert.deepEqual(declined,['choose_import_files','plugin:dialog|message','forget_import_file']);
 assert.deepEqual(get(editor.state).entries,before);
+const failedConfirm=[];
+mockIPC(name=>{
+ failedConfirm.push(name);
+ if(name==='choose_import_files') return '/approved/import.csv';
+ if(name==='plugin:dialog|message') throw new Error('Dialog closed');
+ if(name==='forget_import_file') return;
+ throw new Error('Unexpected IPC '+name);
+});
+await panel.$capture_state().pick('import');
+assert.deepEqual(failedConfirm,['choose_import_files','plugin:dialog|message','forget_import_file']);
+assert.deepEqual(get(editor.state).entries,before);
 mockIPC(name=>{
  if(name==='choose_import_files')throw new Error('Picker failed');
  assert.equal(name,'save_iocs');

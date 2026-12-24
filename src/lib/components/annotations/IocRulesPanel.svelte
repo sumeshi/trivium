@@ -117,24 +117,29 @@
           await forget();
           return;
         }
-        if (operation === 'import') {
-          const changed = iocEditor.hasUnsavedChanges();
-          if (changed || get(editorState).entries.length) {
-            const message = changed ? 'Discard unsaved IOC rule changes and replace the saved rules with this CSV?'
-              : 'Replace the saved IOC rules with this CSV?';
-            const replace = await confirm(message, {
-              title: 'Replace IOC rules?', kind: 'warning', okLabel: 'Replace rules', cancelLabel: changed ? 'Keep changes' : 'Keep rules',
-            });
-            if (!replace) {
-              await forget();
-              return;
+        try {
+          if (operation === 'import') {
+            const changed = iocEditor.hasUnsavedChanges();
+            if (changed || get(editorState).entries.length) {
+              const message = changed ? 'Discard unsaved IOC rule changes and replace the saved rules with this CSV?'
+                : 'Replace the saved IOC rules with this CSV?';
+              const replace = await confirm(message, {
+                title: 'Replace IOC rules?', kind: 'warning', okLabel: 'Replace rules', cancelLabel: changed ? 'Keep changes' : 'Keep rules',
+              });
+              if (!replace) {
+                await forget();
+                return;
+              }
             }
+            if (isCurrent()) {
+              if (!await iocEditor.importFile(path)) await forget();
+            } else await forget();
+          } else {
+            if (!await iocEditor.exportFile(path)) await forget();
           }
-          if (isCurrent()) {
-            if (!await iocEditor.importFile(path)) await forget();
-          } else await forget();
-        } else {
-          if (!await iocEditor.exportFile(path)) await forget();
+        } catch (error) {
+          await forget();
+          throw error;
         }
       });
     } finally { if (alive) picking = false; }

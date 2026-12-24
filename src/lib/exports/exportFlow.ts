@@ -67,11 +67,13 @@ export function createProjectExports(
     if (get(pending).some(task => task.projectId === args.projectId)) return false;
     const requestId = crypto.randomUUID();
     pending.update(tasks => [...tasks, { requestId, projectId: args.projectId, sourceName, cancelling: false }]);
+    let completed = false;
     try {
       const result = await backend.exportProject({ ...args, requestId });
       const warnings = result.warnings.length ? ` ${result.warnings.join(" ")}` : "";
       const count = formatCount(result.rows, "row");
       notify(`Exported ${count} to CSV for ${sourceName}.${warnings}`, "success");
+      completed = true;
     } catch (error) {
       if (!isJobCancelled(error)) {
         const detail = errorMessage(error, "");
@@ -81,7 +83,7 @@ export function createProjectExports(
     } finally {
       pending.update(tasks => tasks.filter(task => task.requestId !== requestId));
     }
-    return true;
+    return completed;
   }
 
   async function cancel(requestId: string): Promise<void> {

@@ -236,11 +236,7 @@ fn picker_bounds_abandoned_dialogs_without_losing_files_from_a_large_selection()
 
 #[test]
 fn picker_filters_cover_mixed_case_spellings() {
-    for extension in DATA_EXTENSIONS
-        .iter()
-        .copied()
-        .chain(["png", "jpg", "jpeg", "webp"])
-    {
+    for extension in PickerKind::Data.extensions() {
         let variants = case_variants(extension);
         assert_eq!(
             variants.iter().collect::<HashSet<_>>().len(),
@@ -249,6 +245,39 @@ fn picker_filters_cover_mixed_case_spellings() {
         assert!(variants
             .iter()
             .all(|variant| variant.eq_ignore_ascii_case(extension)));
+    }
+    for (kind, accepted, rejected) in [
+        (
+            PickerKind::Data,
+            ["events.CSV", "events.JSONL"],
+            ["events.txt", "events"],
+        ),
+        (
+            PickerKind::Theme,
+            ["theme.json", "theme.JSON"],
+            ["theme.csv", "theme"],
+        ),
+        (PickerKind::Pattern, ["pattern.json"], ["pattern.csv"]),
+        (PickerKind::Preset, ["preset.json"], ["preset.csv"]),
+        (PickerKind::Iocs, ["rules.csv"], ["rules.json"]),
+        (
+            PickerKind::Wallpaper,
+            ["image.PNG", "image.jpeg", "image.webp"],
+            ["image.gif", "image"],
+        ),
+    ] {
+        for path in accepted {
+            assert!(
+                kind.accepts(Path::new(path)),
+                "{kind:?} should accept {path}"
+            );
+        }
+        for path in rejected {
+            assert!(
+                !kind.accepts(Path::new(path)),
+                "{kind:?} should reject {path}"
+            );
+        }
     }
 }
 
