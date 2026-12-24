@@ -1,13 +1,14 @@
 use std::path::Path;
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::error::AppError;
 use crate::models::ProjectMeta;
 
 use super::sqlite::{
-    annotation_version, connect_existing, open_for_registration, project_database_path,
+    annotation_version, connect_existing, connect_read_only, open_for_registration,
+    project_database_path,
 };
 
 pub fn read_project_meta(project_dir: &Path) -> Result<Option<ProjectMeta>> {
@@ -23,17 +24,28 @@ pub(crate) fn open_project_meta(project_dir: &Path) -> Result<Option<(ProjectMet
 }
 
 /// Export guards only need the original path, even when the saved schema or ID is unreadable.
+/// This read intentionally bypasses the project-open schema checks and only reads raw metadata.
 pub(crate) fn read_project_source(project_dir: &Path) -> Result<Option<String>> {
-    let db = connect_existing(project_dir)?;
-    let source = db
+    let db = connect_read_only(project_dir)?;
+    let raw: Option<String> = db
         .query_row(
-            "SELECT json_extract(metadata, '$.source_path')
-             FROM project_state WHERE singleton=1 AND deleted=0 AND metadata IS NOT NULL",
+            "SELECT metadata FROM project_state
+             WHERE singleton=1 AND deleted=0 AND metadata IS NOT NULL",
             [],
             |row| row.get::<_, Option<String>>(0),
         )
-        .optional()?;
-    Ok(source.flatten())
+        .optional()?
+        .flatten();
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let metadata: serde_json::Value = serde_json::from_str(&raw).with_context(|| {
+        format!("failed to parse metadata for evidence protection in {project_dir:?}")
+    })?;
+    Ok(metadata
+        .get("source_path")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned))
 }
 
 fn read_metadata(db: &Connection) -> Result<Option<ProjectMeta>> {

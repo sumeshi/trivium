@@ -129,7 +129,9 @@ fn existing_output(destination: &Path, store: &ProjectsStore) -> Result<bool, Ap
     pending.extend(files);
     let mut visited = HashSet::new();
     while let Some(path) = pending.pop() {
-        let metadata = match fs::metadata(&path) {
+        // Managed storage is protected by identity, not by following links into
+        // unrelated trees. Symlink entries themselves are not regular files.
+        let metadata = match fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => {
