@@ -223,6 +223,64 @@ fn grouping_orders_children_by_label() {
 }
 
 #[test]
+fn grouping_exact_match_tokens_replay_against_the_base_result() {
+    use trivium_engine::{
+        condition::{Condition, Node, Op},
+        jobs::JobContext,
+        ops::group::{group_tree_with_job, GroupTreeRequest},
+    };
+
+    let (_root, store, id, ids) = setup();
+    let host = common::id(&ids, "host");
+    let user = common::id(&ids, "user");
+    let exact = Node::Condition(Condition {
+        column: host.clone(),
+        op: Op::Eq,
+        values: vec!["WS01".into()],
+        negated: false,
+    });
+    let request = |token: Option<String>| GroupTreeRequest {
+        payload: GroupTreePayload {
+            project_id: id,
+            spec: QuerySpec {
+                filters: QueryFilters {
+                    condition: Some(Node::Condition(Condition {
+                        column: user.clone(),
+                        op: Op::Eq,
+                        values: vec!["alice".into()],
+                        negated: false,
+                    })),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            group_columns: vec![host.clone()],
+            group_granularities: Vec::new(),
+            time_column: None,
+        },
+        expected_result_token: token,
+    };
+    let first = group_tree_with_job(
+        &store,
+        request(None).into(),
+        Some(exact.clone()),
+        &JobContext::none(),
+    )
+    .unwrap();
+    assert_eq!(first.total, 1);
+    let token = first.result_token.expect("filtered base result token");
+    let replayed = group_tree_with_job(
+        &store,
+        request(Some(token.clone())).into(),
+        Some(exact),
+        &JobContext::none(),
+    )
+    .unwrap();
+    assert_eq!(replayed.total, 1);
+    assert_eq!(replayed.result_token, Some(token));
+}
+
+#[test]
 fn grouping_rejects_empty_columns() {
     let (_root, store, id, _ids) = setup();
     let error = group_tree(&store, payload(id, vec!["  ", ""], None))

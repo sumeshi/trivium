@@ -175,6 +175,7 @@ fn build_tree(
         "",
         exact_match,
         request.expected_result_token.as_deref(),
+        false,
         job,
     )?;
     super::derived_csv::check_datetime_formats(&source.meta, &expected_datetime_formats)?;

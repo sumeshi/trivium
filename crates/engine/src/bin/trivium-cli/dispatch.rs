@@ -40,12 +40,7 @@ const ANNOTATION: &[&str] = &[
     "remove_tags",
     "bookmarked",
 ];
-const BULK: &[&str] = &[
-    "target",
-    "rowIndices",
-    "previewToken",
-    "expectedResultToken",
-];
+const BULK: &[&str] = &["target", "rowIndices", "expectedResultToken"];
 
 // Validate CLI keys here: Serde's flattened filter and annotation structs can
 // consume input without reporting unused fields. The same list advertises the methods.
@@ -138,7 +133,7 @@ static METHODS: &[Method] = &[
     ),
     (
         "bulk_apply",
-        &[PROJECT, FILTERS, SORT, ANNOTATION, BULK],
+        &[PROJECT, FILTERS, SORT, ANNOTATION, BULK, &["previewToken"]],
         |store, params| {
             operation(
                 store,
@@ -404,7 +399,7 @@ fn check_objects(name: &str, value: &Value) -> Result<(), Failure> {
             {
                 check_objects(key, field)?
             }
-            "children" | "examples" | "path" => {
+            "children" | "examples" | "path" | "snippets" => {
                 if let Some(items) = field.as_array() {
                     for item in items {
                         check_objects(key, item)?;

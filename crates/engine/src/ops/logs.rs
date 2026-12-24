@@ -87,6 +87,7 @@ impl LogQuery {
             &self.literal,
             valid_time,
             None,
+            true,
             job,
         )
     }
@@ -145,6 +146,9 @@ pub fn open_logs_csv(
         let Some(time) = time else {
             if logs.len() != 1 {
                 return Err(AppError::Message("Choose a timestamp for each log.".into()));
+            }
+            if source.ids.is_empty() {
+                continue;
             }
             let flags = source.take_annotations(store, job)?;
             let description = format!("{} matches in {}", source.ids.len(), log.name);
