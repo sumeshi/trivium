@@ -263,3 +263,42 @@ fn dense_time_and_histogram_scans_respect_exclusions_and_source_ids_across_batch
     assert_eq!(result.kind, "datetime");
     assert_eq!(result.missing, 2 * PROJECT_BATCH_ROWS as u64);
 }
+
+#[test]
+fn time_analysis_reuses_the_source_kind_and_replays_only_endpoint_batches() {
+    let _guard = common::serial();
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("events.csv");
+    let mut csv = csv::Writer::from_path(&path).unwrap();
+    csv.write_record(["id", "ts"]).unwrap();
+    let rows = 3 * PROJECT_BATCH_ROWS;
+    let first = "2026-01-01T00:00:00+00:00";
+    let last = "2026-01-01T00:00:02Z";
+    for row in 0..rows {
+        let time = match row {
+            0 => "",
+            1 => "2026-01-01T00:00:00Z",
+            2 => last,
+            n if n == rows - 2 => first,
+            n if n == rows - 1 => "2026-01-01T00:00:02+00:00",
+            _ => "2026-01-01T00:00:01Z",
+        };
+        csv.write_record([&row.to_string(), time]).unwrap();
+    }
+    csv.flush().unwrap();
+    let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+    let id = common::import(&store, &path);
+    let ids = common::column_ids(&store, id);
+    let payload = serde_json::from_value(serde_json::json!({
+        "projectId": id, "column": common::id(&ids, "ts"), "burstMin": rows
+    }))
+    .unwrap();
+    reset_project_read_counters();
+    let time = ops::time::time_analysis(&store, payload).unwrap();
+    assert_eq!(time.missing, 1);
+    assert_eq!(time.sessions.len(), 1);
+    assert_eq!(time.sessions[0].start, first);
+    assert_eq!(time.sessions[0].end, last);
+    let reads = project_read_stats();
+    assert!(reads.decoded_rows < (2 * rows) as u64, "{reads:?}");
+}

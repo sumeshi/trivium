@@ -57,7 +57,7 @@ impl<'a> AnalysisColumn<'a> {
         job: &JobContext,
         mut visit: impl FnMut(ColumnCell<'_>) -> Result<(), String>,
     ) -> Result<(), AppError> {
-        self.batches(job, |series, tags, rows| {
+        self.batches(job, None, |series, tags, rows| {
             for (position, (row, source)) in rows.enumerate() {
                 if position.is_multiple_of(1024) {
                     job.check_cancelled()?;
@@ -75,9 +75,31 @@ impl<'a> AnalysisColumn<'a> {
         })
     }
 
+    /// Replay only the batches that contain requested result positions.
+    pub(crate) fn visit_positions<T>(
+        &self,
+        job: &JobContext,
+        items: &[T],
+        position: impl Fn(&T) -> usize,
+        mut visit: impl FnMut(&Series, usize, &T) -> Result<(), String>,
+    ) -> Result<(), AppError> {
+        let mut positions = items.iter().map(position);
+        let mut pending = items.iter();
+        self.batches(job, Some(&mut positions), |series, _, rows| {
+            for (index, ((row, _), item)) in rows.zip(&mut pending).enumerate() {
+                if index.is_multiple_of(1024) {
+                    job.check_cancelled()?;
+                }
+                visit(series, row, item).map_err(AppError::InvalidInput)?;
+            }
+            Ok(true)
+        })
+    }
+
     fn batches(
         &self,
         job: &JobContext,
+        positions: Option<&mut dyn Iterator<Item = usize>>,
         mut visit: impl FnMut(
             &Series,
             Option<&[u8]>,
@@ -87,7 +109,9 @@ impl<'a> AnalysisColumn<'a> {
         job.check_cancelled()?;
         match &self.data {
             ColumnData::Series(series, rows) => {
-                visit(series, None, &mut rows.iter().map(|&id| (id, id)))?;
+                let mut all = 0..rows.len();
+                let mut ids = positions.unwrap_or(&mut all).map(|i| (rows[i], rows[i]));
+                visit(series, None, &mut ids)?;
             }
             ColumnData::Project {
                 source,
@@ -105,15 +129,22 @@ impl<'a> AnalysisColumn<'a> {
                         )?;
                         visit(series, tags.as_deref(), rows)
                     };
+                let mut all = source.rows.iter().enumerate();
+                let mut selected =
+                    positions.map(|indices| indices.map(|pos| (pos, source.rows.at(pos))));
+                let rows: &mut dyn Iterator<Item = (usize, usize)> = match &mut selected {
+                    Some(rows) => rows,
+                    None => &mut all,
+                };
                 if let Some(frame) = cached {
                     if frame.height() == source.meta.total_records {
-                        batch(frame, &mut source.rows.iter().map(|id| (id, id)))?;
+                        batch(frame, &mut rows.map(|(_, id)| (id, id)))?;
                     } else {
-                        batch(frame, &mut source.rows.iter().enumerate())?;
+                        batch(frame, rows)?;
                     }
                 } else {
                     let mut reader = source.selected_reader(projection)?;
-                    let mut ids = source.rows.iter().peekable();
+                    let mut ids = rows.map(|(_, id)| id).peekable();
                     while let Some(first) = ids.next() {
                         let page = reader.batch_at_row(first, job)?;
                         let range = page.offset..page.offset + page.frame.height();
@@ -191,9 +222,22 @@ impl AnalysisSource {
         if as_datetime || column.datetime_format.is_some() {
             return Ok(ColumnKind::Datetime);
         }
+        if self.rows.len() == self.meta.total_records {
+            if let ColumnData::Project {
+                field,
+                cached: None,
+                ..
+            } = &column.data
+            {
+                if let Ok(Some(kind)) = super::cached_column_kind(&self.path, &field.id) {
+                    job.check_cancelled()?;
+                    return Ok(kind);
+                }
+            }
+        }
         let mut inferred = KindFlags::default();
         let mut null_dtype = false;
-        column.batches(job, |series, tags, rows| {
+        column.batches(job, None, |series, tags, rows| {
             null_dtype = series.dtype() == &DataType::Null;
             let rows = rows.map(|(row, _)| row);
             if let Some(tags) = tags {

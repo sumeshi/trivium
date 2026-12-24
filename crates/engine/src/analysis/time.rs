@@ -1,3 +1,6 @@
+mod order;
+use order::{retain_endpoints, sorted_events};
+
 use std::{borrow::Cow, collections::HashMap, rc::Rc};
 
 use chrono::SecondsFormat;
@@ -173,41 +176,38 @@ pub(crate) fn analyze_series_with_job(
     let split_ties = gap_seconds == 0 || session_minutes == 0;
     let mut labels = split_ties.then(Vec::new);
     let mut label_bytes = 0usize;
+    let mut position = 0;
     input.visit(job, |cell| {
-        if let Some(mut event) = event_at(cell.series, cell.row, format) {
-            if let Some(labels) = &mut labels {
-                let text =
-                    event_label(cell.series, &event).ok_or("Timestamp label unavailable.")?;
+        let value = cell.series.get(cell.row).ok();
+        if let Some(nanos) = value.as_ref().and_then(|v| datetime_value_nanos(v, format)) {
+            let row = if let Some(labels) = &mut labels {
+                let text = event_label(cell.series, cell.row, nanos)
+                    .ok_or("Timestamp label unavailable.")?;
                 label_bytes = label_bytes.saturating_add(text.len());
                 if label_bytes > MAX_SPAN_BYTES || labels.len() > MAX_SPANS {
                     return Err(span_limit_error());
                 }
-                event.row = labels.len();
                 labels.push(text.into_owned());
-            }
-            events.push(event);
-        } else {
-            let present = cell
-                .series
-                .get(cell.row)
-                .ok()
-                .is_some_and(|value| datetime_value_present(&value));
-            if present {
-                invalid += 1;
+                labels.len() - 1
             } else {
-                missing += 1;
-            }
+                position
+            };
+            events.push(Event { nanos, row });
+        } else if value.as_ref().is_some_and(datetime_value_present) {
+            invalid += 1;
+        } else {
+            missing += 1;
         }
+        position += 1;
         Ok(())
     })?;
-    let events = sorted_events(events, labels.as_deref(), job)?;
+    let mut events = sorted_events(events, labels.as_deref(), job)?;
     let mut budget = SpanBudget::default();
     let gaps = gaps(&events, gap_seconds, job, &mut budget).map_err(AppError::InvalidInput)?;
     let sessions =
         sessions(&events, session_minutes, job, &mut budget).map_err(AppError::InvalidInput)?;
     let bursts = bursts(&events, burst_window_seconds, burst_min, job, &mut budget)
         .map_err(AppError::InvalidInput)?;
-    drop(events);
 
     let mut endpoints = HashMap::<i64, TieLabels>::new();
     if labels.is_none() && !sessions.is_empty() {
@@ -222,17 +222,23 @@ pub(crate) fn analyze_series_with_job(
                 .need_first = true;
             endpoints.entry(interval.end.nanos).or_default().need_last = true;
         }
-        input.visit(job, |cell| {
-            if let Some(event) = event_at(cell.series, cell.row, format) {
-                if let Some(ties) = endpoints.get_mut(&event.nanos) {
-                    let label =
-                        event_label(cell.series, &event).ok_or("Timestamp label unavailable.")?;
-                    ties.include(&label, &mut label_bytes)?;
-                }
-            }
-            Ok(())
-        })?;
+        // Replay the result order for endpoint labels without parsing every date twice.
+        retain_endpoints(&mut events, |nanos| endpoints.contains_key(&nanos), job)?;
+        input.visit_positions(
+            job,
+            &events,
+            |event| event.row,
+            |series, row, event| {
+                let label =
+                    event_label(series, row, event.nanos).ok_or("Timestamp label unavailable.")?;
+                endpoints
+                    .get_mut(&event.nanos)
+                    .unwrap()
+                    .include(&label, &mut label_bytes)
+            },
+        )?;
     }
+    drop(events);
     let label = |event: Event, first: bool| -> Result<&str, AppError> {
         if let Some(labels) = &labels {
             return Ok(&labels[event.row]);
@@ -319,47 +325,15 @@ impl TieLabels {
     }
 }
 
-fn sorted_events(
-    mut events: Vec<Event>,
-    labels: Option<&[String]>,
-    job: &JobContext,
-) -> Result<Vec<Event>, AppError> {
-    let order = crate::ops::query::cancellable_order(
-        events.len(),
-        |left, right| {
-            let left = &events[left];
-            let right = &events[right];
-            left.nanos.cmp(&right.nanos).then_with(|| {
-                if let Some(labels) = labels {
-                    labels[left.row].cmp(&labels[right.row])
-                } else {
-                    std::cmp::Ordering::Equal
-                }
-            })
-        },
-        || job.check_cancelled(),
-    )?;
-    crate::ops::query::apply_order(&mut events, order);
-    Ok(events)
-}
-
-fn event_at(series: &Series, idx: usize, format: Option<&DateTimeFormat>) -> Option<Event> {
-    let value = series.get(idx).ok()?;
-    // Keep this analysis's existing i64 nanosecond range. Native date/unit
-    // scaling is exact and never inferred from a numeric string.
-    let nanos = datetime_value_nanos(&value, format)?;
-    Some(Event { nanos, row: idx })
-}
-
-fn event_label<'a>(series: &'a Series, event: &Event) -> Option<Cow<'a, str>> {
-    let value = series.get(event.row).ok()?;
+fn event_label(series: &Series, row: usize, nanos: i64) -> Option<Cow<'_, str>> {
+    let value = series.get(row).ok()?;
     Some(Cow::Owned(match value {
         AnyValue::String(text) => return Some(Cow::Borrowed(text)),
-        AnyValue::Date(_) => chrono::DateTime::from_timestamp_nanos(event.nanos)
+        AnyValue::Date(_) => chrono::DateTime::from_timestamp_nanos(nanos)
             .format("%Y-%m-%d")
             .to_string(),
         AnyValue::Datetime(_, _, _) | AnyValue::DatetimeOwned(_, _, _) => {
-            chrono::DateTime::from_timestamp_nanos(event.nanos)
+            chrono::DateTime::from_timestamp_nanos(nanos)
                 .to_rfc3339_opts(SecondsFormat::AutoSi, true)
         }
         _ => anyvalue_to_search_string(&value)?,

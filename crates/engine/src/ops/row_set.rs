@@ -99,6 +99,10 @@ impl RowSet {
         })
     }
 
+    pub fn at(&self, position: usize) -> usize {
+        self.slice(position..position + 1).next().unwrap()
+    }
+
     pub fn page(&self, range: Range<usize>) -> Cow<'_, [usize]> {
         match self {
             Self::Range { .. } => Cow::Owned(self.slice(range).collect()),

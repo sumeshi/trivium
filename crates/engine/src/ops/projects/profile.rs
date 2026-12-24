@@ -105,8 +105,7 @@ fn profile_matches_columns(meta: &ProjectMeta, profile: &ColumnProfile) -> bool 
         .all(|c| profile.kinds.contains_key(&c.id) && profile.widths.contains_key(&c.id))
 }
 
-/// An analysis only needs the whole-column hint when its own selection has no
-/// present values. Reuse the profile without triggering a full profile rebuild.
+/// Reuse the source kind for whole-column scans and empty selections without rebuilding the profile.
 pub(in crate::ops) fn cached_column_kind(
     path: &Path,
     column: &str,
