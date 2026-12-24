@@ -168,6 +168,12 @@ class ReleaseAssets(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('usr/share/doc/trivium/copyright', result.stderr)
 
+    def test_accepts_deb_notices_without_dot_slash_prefix(self):
+        entries = {name.removeprefix('./'): content for name, content in DEB_NOTICES.items()}
+        write_deb(self.artifacts / 'trivium-deb' / 'Trivium_1.2.3_amd64.deb', entries)
+        result = self.prepare()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_rejects_deb_missing_resource_notice(self):
         entries = dict(DEB_NOTICES)
         del entries['./usr/lib/Trivium/THIRD_PARTY_LICENSES.txt']

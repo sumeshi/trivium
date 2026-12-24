@@ -8,15 +8,19 @@ on:
       - 'Cargo.lock'
       - 'LICENSE'
       - 'THIRD_PARTY_LICENSES.txt'
+      - 'crates/**'
+      - 'definitions/**'
+      - 'index.html'
       - 'package.json'
       - 'package-lock.json'
+      - 'postcss.config.cjs'
       - 'rust-toolchain.toml'
       - 'scripts/**'
-      - 'src-tauri/Cargo.toml'
-      - 'src-tauri/build.rs'
-      - 'src-tauri/capabilities/**'
-      - 'src-tauri/icons/**'
-      - 'src-tauri/tauri*.conf.json'
+      - 'src/**'
+      - 'src-tauri/**'
+      - 'tests/**'
+      - 'tsconfig*.json'
+      - 'vite.config.ts'
   workflow_dispatch:
   workflow_call:
 
@@ -73,6 +77,7 @@ jobs:
           fi
           rustc --version
           npm ci
+          cargo fetch --locked
           python tests/check_build_identity.py
           python scripts/third_party_licenses.py --check
 

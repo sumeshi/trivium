@@ -81,6 +81,19 @@ def output_for_body(body):
     return f'{TITLE}\n{dependency_header()}\nBody SHA256: {digest}\n{body}'
 
 
+def refresh_body_digest(content):
+    """Update the declared digest after appending distribution-only sections."""
+    prefix = f'{TITLE}\n{dependency_header()}\nBody SHA256: '
+    if not content.startswith(prefix):
+        raise RuntimeError('Dependency notices metadata is stale; regenerate the notices first')
+    rest = content[len(prefix):]
+    _, separator, body = rest.partition('\n')
+    if not separator:
+        raise RuntimeError('Dependency notices checksum is malformed')
+    digest = hashlib.sha256(body.encode('utf-8')).hexdigest()
+    return f'{prefix}{digest}\n{body}'
+
+
 def license_files(directory):
     return sorted(path for path in directory.rglob('*') if path.is_file()
                   and re.match(r'^(?:licen[cs]e|copying|copyright|notice|unlicense)(?:[._-]|$)|^third[-_ ]?party[-_ ]?(?:notices?|licen[cs]es?)', path.name, re.I)
@@ -203,6 +216,21 @@ def verify():
     overrides = json.loads((ROOT / 'scripts/license_overrides.json').read_text(encoding='utf-8'))
     if stale := stale_overrides(overrides):
         raise ValueError('Stale license overrides for packages absent from the lockfiles: ' + ', '.join(stale))
+    # A checksum stored in the same file can be updated alongside a manual body
+    # edit. Regenerate the notices in memory from the hashed inputs and compare
+    # the complete body, including license texts and package manifests.
+    try:
+        expected = render()
+    except (OSError, RuntimeError, KeyError, subprocess.CalledProcessError, json.JSONDecodeError) as error:
+        raise ValueError(
+            'Cannot regenerate license notices to verify their body: '
+            f'{error}; run npm ci, cargo fetch --locked, and python scripts/third_party_licenses.py'
+        ) from error
+    if content != expected:
+        raise ValueError(
+            'Dependency notices body does not match generated dependency inputs; '
+            'run npm ci, cargo fetch, and python scripts/third_party_licenses.py'
+        )
 
 
 def include_system():
@@ -233,7 +261,9 @@ def include_system():
         text += f'{binary} {version}: {base}{quote(source, safe="")}/{quote(source_version, safe="")}\n'
     for contents, packages in notices.items():
         text += '\n--- ' + ', '.join(packages) + ' ---\n' + contents + '\n'
-    OUTPUT.write_text(text, encoding='utf-8')
+    # Distribution copies include the appended system notices, so the declared
+    # digest must cover the complete body that ships with the application.
+    OUTPUT.write_text(refresh_body_digest(text), encoding='utf-8')
     print(f'Included {len(notices)} distinct Linux copyright/license notices')
 
 

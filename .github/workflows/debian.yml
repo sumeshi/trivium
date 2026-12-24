@@ -8,15 +8,19 @@ on:
       - 'Cargo.lock'
       - 'LICENSE'
       - 'THIRD_PARTY_LICENSES.txt'
+      - 'crates/**'
+      - 'definitions/**'
+      - 'index.html'
       - 'package.json'
       - 'package-lock.json'
+      - 'postcss.config.cjs'
       - 'rust-toolchain.toml'
       - 'scripts/**'
-      - 'src-tauri/Cargo.toml'
-      - 'src-tauri/build.rs'
-      - 'src-tauri/capabilities/**'
-      - 'src-tauri/icons/**'
-      - 'src-tauri/tauri*.conf.json'
+      - 'src/**'
+      - 'src-tauri/**'
+      - 'tests/**'
+      - 'tsconfig*.json'
+      - 'vite.config.ts'
   workflow_dispatch:
   workflow_call:
 
@@ -71,6 +75,7 @@ jobs:
 
       - name: Quality gates
         run: |
+          cargo fetch --locked
           python tests/check_build_identity.py
           python scripts/third_party_licenses.py --check
           python tests/package_artifacts_test.py
@@ -95,17 +100,13 @@ jobs:
           debs=(target/release/bundle/deb/*_"$app_version"_*.deb)
           test "${#debs[@]}" -eq 1
           dpkg-deb -I "${debs[0]}"
-          contents=$(dpkg-deb -c "${debs[0]}")
-          for path in \
-            usr/share/doc/trivium/copyright \
-            usr/share/doc/trivium/LICENSE \
-            usr/lib/Trivium/LICENSE \
-            usr/lib/Trivium/THIRD_PARTY_LICENSES.txt; do
-            grep -Fq "./$path" <<< "$contents" || {
-              echo "::error::Debian package is missing $path"
-              exit 1
-            }
-          done
+          python - "${debs[0]}" <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, 'scripts')
+          from release_assets import validate_deb
+          validate_deb(Path(sys.argv[1]))
+          PY
 
       - name: Build standalone CLI
         run: cargo build --locked --release -p trivium-engine --bin trivium-cli

@@ -48,6 +48,7 @@ jobs:
 
       - name: Quality gates
         run: |
+          cargo fetch --locked
           python3 -m unittest discover -s tests -p '*_test.py'
           python3 tests/check_build_identity.py
           python3 scripts/third_party_licenses.py --check

@@ -27,7 +27,7 @@ After editing `definitions/themes/*.json`, run `npm run definitions:generate` an
 
 After changing exported types, run `npm run contracts:generate` and commit the generated TypeScript.
 
-After dependency or toolchain changes, run `npm ci`, `cargo fetch --locked`, and `python3 scripts/third_party_licenses.py`. Commit the updated notices.
+After changing dependencies, toolchain settings, any `Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json`, `rust-toolchain.toml`, `scripts/license_overrides.json`, or `scripts/third_party_licenses.py`, run `npm ci`, `cargo fetch --locked`, and `python3 scripts/third_party_licenses.py`. Commit the updated notices. `--check` regenerates the notices in memory from those fetched dependencies and requires the `rust-docs` component.
 
 Desktop icons use [the icon source](assets/branding/icon-source.png). The README uses [the banner](assets/branding/banner.png).
 
