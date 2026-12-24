@@ -2,8 +2,10 @@ use polars::prelude::{AnyValue, DataType, Series};
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    error::AppError,
+    models::CellKind,
     number::{parse_canonical_i128, ExactNumber},
-    value_utils::anyvalue_text,
+    value_utils::{anyvalue_text, json_kind},
 };
 
 use super::datetime::parse_datetime_nanos;
@@ -66,6 +68,19 @@ impl KindFlags {
         self.observe_kind(classify_any(value));
     }
 
+    /// Classify a cell using its stored JSON type tag. Plain CSV cells keep
+    /// text-based inference; JSON strings remain text unless they are a
+    /// recognized date/time because JSON has no native temporal type.
+    pub(crate) fn observe_tagged(&mut self, tag: u8, value: &AnyValue) -> Result<(), AppError> {
+        if self.saw_string || tag == json_kind::MISSING || value.is_null() {
+            return Ok(());
+        }
+        self.saw_present = true;
+        self.observe_kind(classify_tagged(tag, value)?);
+        Ok(())
+    }
+
+    #[cfg(test)]
     pub(crate) fn observe_text(&mut self, text: &str) {
         if self.saw_string {
             return;
@@ -89,7 +104,7 @@ impl KindFlags {
         series: &Series,
         rows: impl IntoIterator<Item = usize>,
         job: &crate::jobs::JobContext,
-    ) -> Result<(), crate::error::AppError> {
+    ) -> Result<(), AppError> {
         job.check_cancelled()?;
         if let Some(kind) = dtype_kind(series.dtype()) {
             self.observe_kind(Some(kind));
@@ -104,6 +119,31 @@ impl KindFlags {
             }
             if let Ok(value) = series.get(idx) {
                 self.observe(&value);
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn observe_rows_tagged(
+        &mut self,
+        series: &Series,
+        tags: &[u8],
+        rows: impl IntoIterator<Item = usize>,
+        job: &crate::jobs::JobContext,
+    ) -> Result<(), AppError> {
+        job.check_cancelled()?;
+        for (position, idx) in rows.into_iter().enumerate() {
+            if self.saw_string {
+                break;
+            }
+            if position % 1024 == 0 {
+                job.check_cancelled()?;
+            }
+            if let Ok(value) = series.get(idx) {
+                let tag = *tags
+                    .get(idx)
+                    .ok_or_else(|| AppError::Message("Invalid JSON type information.".into()))?;
+                self.observe_tagged(tag, &value)?;
             }
         }
         Ok(())
@@ -143,6 +183,34 @@ pub(crate) fn series_kind_for_rows_with_job(
         flags.observe_rows(series, 0..series.len(), job)?;
     }
     Ok(flags.finish())
+}
+
+fn classify_tagged(tag: u8, value: &AnyValue) -> Result<Option<ColumnKind>, AppError> {
+    if tag == json_kind::CSV {
+        return Ok(classify_any(value));
+    }
+    let cell = json_kind::cell_kind(tag, value)?;
+    Ok(classify_cell(cell, value))
+}
+
+fn classify_cell(cell: CellKind, value: &AnyValue) -> Option<ColumnKind> {
+    match cell {
+        CellKind::Missing | CellKind::Null => None,
+        CellKind::Int => Some(ColumnKind::Int),
+        CellKind::Float => Some(ColumnKind::Float),
+        CellKind::String => {
+            let datetime = anyvalue_text(value).is_some_and(|text| {
+                let text = text.trim();
+                !text.is_empty() && is_datetime(text)
+            });
+            Some(if datetime {
+                ColumnKind::Datetime
+            } else {
+                ColumnKind::String
+            })
+        }
+        CellKind::Bool | CellKind::Array | CellKind::Object => Some(ColumnKind::String),
+    }
 }
 
 fn classify_any(value: &AnyValue) -> Option<ColumnKind> {
@@ -190,7 +258,7 @@ fn classify_text(text: &str) -> Option<ColumnKind> {
     if looks_integer(text) {
         return Some(ColumnKind::String);
     }
-    if ExactNumber::parse_for_analysis(text).is_some() {
+    if ExactNumber::parse(text).is_some() {
         return Some(ColumnKind::Float);
     }
     if is_datetime(text) {

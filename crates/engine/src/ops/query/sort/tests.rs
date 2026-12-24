@@ -242,7 +242,7 @@ fn case_insensitive_sort_lookup_prefers_an_exact_source_name() {
 }
 
 #[test]
-fn custom_sort_compares_instants_and_groups_unparsed_text_with_missing_values() {
+fn custom_sort_compares_valid_instants_and_falls_back_for_invalid_values() {
     let values = [
         Some("12/01/2024"),
         Some("02/02/2024"),
@@ -256,8 +256,8 @@ fn custom_sort_compares_instants_and_groups_unparsed_text_with_missing_values() 
     let frame =
         DataFrame::new_infer_height(vec![Series::new("date".into(), &values).into()]).unwrap();
     for (direction, expected) in [
-        ("asc", [6, 0, 2, 1, 3, 4, 5]),
-        ("desc", [3, 4, 5, 1, 0, 2, 6]),
+        ("asc", [3, 6, 0, 2, 1, 4, 5]),
+        ("desc", [5, 4, 1, 0, 2, 6, 3]),
     ] {
         assert_eq!(
             sort_row_indices(
@@ -280,8 +280,38 @@ fn custom_sort_compares_instants_and_groups_unparsed_text_with_missing_values() 
     ));
     assert!(matches!(
         build_sort_key(&numeric, 2, Some(&compact)),
-        SortKey::Missing
+        SortKey::Int(20201301)
     ));
+}
+
+#[test]
+fn custom_sort_falls_back_to_numeric_and_text_keys_instead_of_missing() {
+    let values = [
+        Some("12/01/2024"),
+        Some("31/04/2024"),
+        Some("12345"),
+        None,
+        Some("02/02/2024"),
+        Some("not-a-date"),
+    ];
+    let input = DateTimeFormat::compile("dd/MM/yyyy").unwrap();
+    let frame =
+        DataFrame::new_infer_height(vec![Series::new("date".into(), &values).into()]).unwrap();
+    for (direction, expected) in [("asc", [2, 0, 4, 3, 1, 5]), ("desc", [5, 1, 3, 4, 0, 2])] {
+        assert_eq!(
+            sort_row_indices(
+                &frame,
+                (0..values.len()).collect(),
+                Some("date"),
+                Some(direction),
+                Some(&input),
+                &JobContext::none(),
+            )
+            .unwrap(),
+            expected,
+            "{direction}"
+        );
+    }
 }
 
 #[test]

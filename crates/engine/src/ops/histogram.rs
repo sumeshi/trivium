@@ -91,6 +91,7 @@ pub fn histogram_with_job(
         kind,
         payload.tag_breakdown,
         column.datetime_format.as_ref(),
+        column.tags.as_deref(),
         job,
     )
     .map_err(AppError::Message)

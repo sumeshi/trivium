@@ -216,7 +216,7 @@ fn decimal_bounds_keep_exact_integer_membership_and_reject_invalid_ranges() {
         assert_eq!(histogram.buckets[0].end, "9223372036854775807");
         fixture.assert_intervals(&histogram, annotated);
     }
-    for range in [(max, min), ("NaN", max), (min, "1e400")] {
+    for range in [(max, min), ("NaN", max), (min, "not-a-number")] {
         assert!(fixture.histogram(2, Some(range)).is_err(), "{range:?}");
     }
 }

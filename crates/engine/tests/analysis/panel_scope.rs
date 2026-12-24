@@ -411,6 +411,45 @@ fn timeline_preview_and_output_intersect_tab_scope_with_an_all_column_literal() 
 }
 
 #[test]
+fn timeline_fields_excluding_the_time_column_accept_csv_and_json_requests() {
+    let (root, store) = common::workspace();
+    let job = JobContext::none();
+    for (name, body) in [
+        (
+            "events.csv",
+            "time,msg\n2024-01-01T00:00:00Z,hello\n2024-01-01T00:00:01Z,world\n",
+        ),
+        (
+            "events.jsonl",
+            "{\"time\":\"2024-01-01T00:00:00Z\",\"msg\":\"hello\"}\n{\"time\":\"2024-01-01T00:00:01Z\",\"msg\":\"world\"}\n",
+        ),
+    ] {
+        let path = root.path().join(name);
+        fs::write(&path, body).unwrap();
+        let project_id = common::import(&store, &path);
+        let ids = common::column_ids(&store, project_id);
+        let time = common::id(&ids, if name.ends_with("csv") { "time" } else { "/time" });
+        let msg = common::id(&ids, if name.ends_with("csv") { "msg" } else { "/msg" });
+        let query = || LogQuery {
+            project_id,
+            time: Some(time.clone()),
+            literal: String::new(),
+            filters: QueryFilters::default(),
+        };
+        let count = count_log(&store, query(), &job).unwrap();
+        let fields = vec![time.clone(), time.clone(), msg.clone()];
+        let result = open_logs_csv(&store, timeline_input(query(), count, fields), &job).unwrap();
+        let columns = common::column_ids(&store, result.meta.id);
+        let rows = common::rows(&store, result.meta.id);
+        let events: Vec<_> = rows
+            .iter()
+            .map(|row| common::cell_text(row, &columns["Event"]).unwrap())
+            .collect();
+        assert_eq!(events, ["msg=hello", "msg=world"], "{name}");
+    }
+}
+
+#[test]
 fn timeline_orders_pre_epoch_events_and_preserves_origins_at_equal_times() {
     let (root, store) = common::workspace();
     let job = JobContext::none();

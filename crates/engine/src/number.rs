@@ -16,14 +16,7 @@ pub(crate) struct ExactNumber {
 }
 
 impl ExactNumber {
-    /// Numeric columns require finite floating-point range and exact comparison keys.
-    pub(crate) fn parse_for_analysis(text: &str) -> Option<Self> {
-        if !text.parse::<f64>().is_ok_and(f64::is_finite) {
-            return None;
-        }
-        Self::parse(text)
-    }
-
+    /// Parse any finite decimal literal, independent of binary floating-point range.
     pub(crate) fn parse(text: &str) -> Option<Self> {
         let (negative, unsigned) = match text.as_bytes().first()? {
             b'-' => (true, &text[1..]),

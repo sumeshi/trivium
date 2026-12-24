@@ -32,26 +32,28 @@ impl<'a> Fields<'a> {
         ids: &[String],
     ) -> Result<Self, AppError> {
         let mut selected = HashSet::with_capacity(ids.len());
-        let columns = ids
-            .iter()
-            .map(|id| {
-                let field = source.require_column(id)?;
-                if !selected.insert(field.id.as_str()) {
-                    return Err(AppError::Message("Repeated event column.".into()));
-                }
-                Ok(field)
-            })
-            .collect::<Result<Vec<_>, AppError>>()?;
+        let mut columns = Vec::with_capacity(ids.len());
+        for id in ids {
+            let field = source.require_column(id)?;
+            // The timestamp is already the projection key and output column.
+            // Ignore duplicate requests for it instead of rendering it twice.
+            if field.id == time.id {
+                continue;
+            }
+            if !selected.insert(field.id.as_str()) {
+                return Err(AppError::Message("Repeated event column.".into()));
+            }
+            columns.push(field);
+        }
         let mut projection = vec![time.id.clone()];
         let mut paths = HashMap::new();
         // In sparse logs even one byte per selected cell can exceed the entire JSON input.
         let sparse = source.source_size.is_some_and(|bytes| {
-            bytes <= (source.total_records as u64).saturating_mul(ids.len() as u64)
+            bytes <= (source.total_records as u64).saturating_mul(columns.len() as u64)
         });
-        let complete = selected.len() + usize::from(!selected.contains(time.id.as_str()))
-            == source.columns.len();
+        let complete = columns.len() + 1 == source.columns.len();
         let wide = source.columns.len() > 64 && (complete || sparse);
-        if !ids.is_empty() {
+        if !columns.is_empty() {
             if source.is_json() && (wide || json_kind::column(source) == Some(INTERNAL_ORIGINAL)) {
                 projection.push(INTERNAL_ORIGINAL.to_owned());
                 paths.extend(

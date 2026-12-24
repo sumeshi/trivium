@@ -13,12 +13,13 @@ use crate::{
     storage::{
         compute_column_max_chars, load_setting_bytes, save_setting, COLUMN_WIDTH_SAMPLE_ROWS,
     },
+    value_utils::json_kind,
 };
 
 const PROFILE_KEY: &str = "column_profile";
 // Type hints are derived from parser semantics as well as Parquet contents.
 // Increment when a parser change can alter column classification.
-const INFERENCE_VERSION: u32 = 4;
+const INFERENCE_VERSION: u32 = 5;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Signature {
@@ -62,6 +63,7 @@ impl KindAccumulator {
         &mut self,
         frame: &DataFrame,
         columns: &[ColumnMeta],
+        meta: Option<&ProjectMeta>,
         job: &JobContext,
     ) -> Result<(), AppError> {
         for column in columns {
@@ -74,10 +76,18 @@ impl KindAccumulator {
                 continue;
             }
             let values = analysis_values(frame, column)?;
-            self.0
-                .entry(name.clone())
-                .or_default()
-                .observe_rows(values, 0..values.len(), job)?;
+            let tags = match meta {
+                Some(meta) if json_kind::column(meta).is_some() => {
+                    json_kind::frame_tags(meta, frame, column)?
+                }
+                _ => json_kind::stored_tag_column(frame, columns.len(), column.order)?,
+            };
+            let flags = self.0.entry(name.clone()).or_default();
+            if let Some(tags) = tags {
+                flags.observe_rows_tagged(values, &tags, 0..values.len(), job)?;
+            } else {
+                flags.observe_rows(values, 0..values.len(), job)?;
+            }
         }
         Ok(())
     }
@@ -165,6 +175,10 @@ pub(super) fn load_profile(
         matching_widths = Some(profile.widths);
     }
     let ids = meta.column_ids();
+    let mut projection = ids.clone();
+    if let Some(tag_column) = json_kind::column(meta) {
+        projection.push(tag_column.to_owned());
+    }
     let mut remaining_width_rows = if matching_widths.is_some() {
         0
     } else {
@@ -176,11 +190,11 @@ pub(super) fn load_profile(
             .collect()
     });
     let mut inferred = KindAccumulator::default();
-    let mut reader = ProjectBatchReader::open(&path, &ids).map_err(AppError::from)?;
+    let mut reader = ProjectBatchReader::open(&path, &projection).map_err(AppError::from)?;
     job.report_progress(0, Some(rows as u64), Some("Updating column types".into()));
     while let Some(batch) = reader.next_with_job(job) {
         let batch = batch.map_err(AppError::from)?;
-        inferred.observe(&batch.frame, &meta.columns, job)?;
+        inferred.observe(&batch.frame, &meta.columns, Some(meta), job)?;
         if remaining_width_rows > 0 {
             let sample = batch
                 .frame
