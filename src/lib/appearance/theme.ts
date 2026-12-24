@@ -1,5 +1,5 @@
 import { mkdir, readDir } from "@tauri-apps/plugin-fs";
-import { cachedPreference, readPreference, writePreference } from "../preferences.ts";
+import { cachedPreference, readPreference, reportPreferenceRejection, writePreference } from "../preferences.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { appLocalDataDir, join } from "@tauri-apps/api/path";
 import { get, writable } from "svelte/store";
@@ -10,6 +10,7 @@ import type { Theme, UserTheme } from "./themeModel.ts";
 import { acceptSave, acceptSavePreparation, trackAcceptedSave } from "../workspace/saveDrain.ts";
 import { CatalogRejectedError, rethrowCatalogError } from "../errors.ts";
 import { readImportText } from "../utils/boundedText.ts";
+import { formatCount } from "../utils/formatCount.ts";
 import { MAX_USER_THEMES } from "../generated/engine.ts";
 
 const THEME_KEY = THEME_STORAGE_KEY;
@@ -75,14 +76,23 @@ export async function initTheme() {
   explicitSelectionRevision += 1;
   previewOwner = null;
   const load = ++catalogLoad, readAt = catalogRevision;
+  await pendingWrite;
+  const raw = await readPreference("theme.json", THEME_KEY);
+  const reference = parseSavedThemeReference(raw);
+  const selectedFile = reference?.startsWith("user:") ? `${reference.slice(5)}.json` : null;
   const invalid: string[] = [];
   let catalogFailed = false;
   try {
     const directory = await themeDirectory();
     await mkdir(directory, { recursive: true });
     const files = (await readDir(directory)).filter(entry => entry.isFile && entry.name.endsWith(".json")).sort((a, b) => a.name.localeCompare(b.name));
-    const skipped = Math.max(0, files.length - MAX_USER_THEMES);
-    for (const entry of files.slice(0, MAX_USER_THEMES)) {
+    const bounded = files.slice(0, MAX_USER_THEMES);
+    const skipped = files.length - bounded.length;
+    if (skipped && selectedFile) {
+      const selected = files.findIndex(entry => entry.name === selectedFile);
+      if (selected >= MAX_USER_THEMES) bounded[MAX_USER_THEMES - 1] = files[selected];
+    }
+    for (const entry of bounded) {
       try {
         const text = await readImportText(await join(directory, entry.name), "theme");
         const definition = parseUserTheme(text);
@@ -93,22 +103,18 @@ export async function initTheme() {
     if (load === catalogLoad) {
       const warnings = [];
       if (invalid.length) warnings.push(`Could not load themes: ${invalid.join(", ")}`);
-      if (skipped) warnings.push(`Too many theme files (limit: ${MAX_USER_THEMES}); skipped ${skipped} files.`);
+      if (skipped) warnings.push(`Skipped ${formatCount(skipped, "file")} beyond the ${MAX_USER_THEMES}-theme limit.`);
       themeCatalogWarning.set(warnings.join(" "));
     }
   } catch (error) {
     catalogFailed = true;
     if (load === catalogLoad) themeCatalogWarning.set(error instanceof Error ? error.message : "Could not load custom themes.");
   }
-  await pendingWrite;
-  const raw = await readPreference("theme.json", THEME_KEY);
   if (revision !== themeRevision) return;
-  const reference = parseSavedThemeReference(raw);
   const saved = parseTheme(reference);
   const next = saved ?? DEFAULT_THEME;
   // Keep matching paint for a custom theme whose file could not be checked.
-  const unavailable = !saved && reference?.startsWith("user:")
-    && (catalogFailed || invalid.includes(`${reference.slice(5)}.json`));
+  const unavailable = !saved && selectedFile && (catalogFailed || invalid.includes(selectedFile));
   if (!unavailable || !hasMatchingCachedPaint(raw)) {
     cacheThemePreference(next, JSON.stringify(createThemePreference(next)));
   }
@@ -121,7 +127,7 @@ function persistTheme(next: Theme) {
   cacheThemePreference(next, preference);
   const write = queueWrite(() => writePreference("theme.json", preference));
   // Browser fallback remains usable; the raw failure stays in the close drain.
-  return write.catch(() => {});
+  return write.catch(reportPreferenceRejection);
 }
 export function setTheme(next: Theme): Promise<void> {
   const selected = parseTheme(next);

@@ -1,5 +1,5 @@
 import { derived, get, writable } from "svelte/store";
-import { cachedPreference, readPreference, writePreference } from "../preferences.ts";
+import { cachedPreference, readPreference, reportPreferenceRejection, writePreference } from "../preferences.ts";
 import { acceptSave, trackAcceptedSave } from "../workspace/saveDrain.ts";
 import { ROW_HEIGHT } from "../table/virtualScroll.ts";
 
@@ -51,7 +51,7 @@ export function setTableTextSize(value: unknown): Promise<void> {
     const write = pendingWrite.then(() => writePreference(STORAGE_FILE, JSON.stringify(next)));
     trackAcceptedSave(write);
     // Native storage is optional for the live UI; close still checks failure.
-    pendingWrite = write.catch(() => {});
+    pendingWrite = write.catch(reportPreferenceRejection);
     return pendingWrite;
   });
 }

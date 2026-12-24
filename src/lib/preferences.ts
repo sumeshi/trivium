@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+import { errorMessage, isExpectedStorageFailure } from "./errors.ts";
+import { showToast } from "./utils/toast.ts";
 
 type Preference = "theme.json" | "appearance.json" | "table-text-size.json";
 
@@ -14,4 +16,8 @@ export async function readPreference(key: Preference, cacheKey: string): Promise
 
 export function writePreference(key: Preference, text: string): Promise<void> {
   return invoke("write_preference", { key, text });
+}
+
+export function reportPreferenceRejection(error: unknown): void {
+  if (isExpectedStorageFailure(error)) showToast(errorMessage(error, "Could not save this setting."), "error");
 }

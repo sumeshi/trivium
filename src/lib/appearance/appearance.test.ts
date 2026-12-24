@@ -5,8 +5,10 @@ import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
 import { DEFAULT_THEME, EDITABLE_THEME_COLORS, exportTheme, getUserTheme, parseCachedThemePaint, parseSavedTheme, parseUserTheme,
   registerUserTheme, THEME_OPTIONS, themeBase, themeTokens } from "./themeModel.ts";
 import type { UserTheme } from "./themeModel.ts";
-import { MAX_THEME_BYTES, MAX_USER_THEMES } from "../generated/engine.ts";
+import { ERROR_MESSAGES, MAX_THEME_BYTES, MAX_USER_THEMES } from "../generated/engine.ts";
 import { initTheme, importThemeFile, setTheme, theme, themeCatalogWarning, themeSelectionWarning } from "./theme.ts";
+import { setTableTextSize } from "./tableTextSize.ts";
+import { clearToasts, toast } from "../utils/toast.ts";
 import { clearWallpaper, importWallpaper, initWallpaper, setWallpaperSettings, wallpaper, wallpaperWarning } from "./appearance.ts";
 import { DEFAULT_WALLPAPER, parseWallpaperImage, parseWallpaperSettings, wallpaperVisible } from "./appearanceModel.ts";
 import { flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from "../workspace/saveDrain.ts";
@@ -365,6 +367,19 @@ test("a replacement requested during startup waits for saved wallpaper strength"
   });
 });
 
+test("rejected appearance preferences warn immediately without blocking close", async () => {
+  await environment(async f => {
+    for (const change of [() => setTheme("dark"), () => setTableTextSize(115)]) {
+      f.holdWrite(Promise.reject(ERROR_MESSAGES.storageQueueFull));
+      try {
+        await change();
+        assert.deepEqual(get(toast), { message: ERROR_MESSAGES.storageQueueFull, tone: "error" });
+        await flushAllSaves();
+      } finally { clearToasts(); }
+    }
+  });
+});
+
 test("failed custom theme writes never replace the active palette or register unsaved definitions", async () => {
   await environment(async f => {
     await setTheme("dark");
@@ -706,17 +721,20 @@ test("late catalog startup reads cannot replace a newly imported definition with
   });
 });
 
-test("an oversized theme folder keeps loading the bounded set and warns", async () => {
+test("an oversized theme folder includes the saved selection within the read limit", async () => {
   await environment(async f => {
     for (let index = 0; index < MAX_USER_THEMES; index += 1) {
       const id = `bounded-theme-${String(index).padStart(3, "0")}`;
       f.files.set(`/managed/themes/${id}.json`, JSON.stringify(custom(id)));
     }
-    f.files.set("/managed/themes/zz-broken.json", "{");
+    f.files.set("/managed/themes/zz-selected.json", JSON.stringify(custom("zz-selected")));
+    f.files.set("/managed/theme.json", JSON.stringify({ theme: "user:zz-selected" }));
     await initTheme();
     assert.equal(getUserTheme("user:bounded-theme-000")?.name, "Custom test");
-    assert.equal(getUserTheme("user:bounded-theme-127")?.name, "Custom test");
-    assert.match(get(themeCatalogWarning), /skipped 1 files/);
+    assert.equal(get(theme), "user:zz-selected");
+    assert.equal(f.calls.filter(command => command === "read_import_text").length, MAX_USER_THEMES);
+    assert.equal(get(themeSelectionWarning), "");
+    assert.match(get(themeCatalogWarning), /Skipped 1 file /);
   });
 });
 
