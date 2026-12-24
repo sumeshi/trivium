@@ -119,6 +119,93 @@ fn float_histograms_keep_single_values_inclusive_and_large_bounds_finite() {
 }
 
 #[test]
+fn exact_exponents_beyond_f64_range_are_numeric_across_validation_analysis_queries_and_sort() {
+    use trivium_engine::ops::value_validation::{
+        validate_condition_values, ValidateConditionValuesPayload,
+    };
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("exponents.csv");
+    fs::write(&path, "n\n1e308\n1e309\n1e400\n").unwrap();
+    let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
+    let project_id = common::import(&store, &path);
+    let column = common::id(&common::column_ids(&store, project_id), "n");
+    let validation = validate_condition_values(ValidateConditionValuesPayload {
+        kind: "float".into(),
+        op: Op::Ge,
+        values: vec!["1e308".into(), "1e309".into(), "1e400".into()],
+    })
+    .unwrap();
+    assert!(validation.valid);
+
+    let stats = ops::stats::column_stats(
+        &store,
+        serde_json::from_value(json!({"projectId": project_id, "column": column})).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        (stats.kind.as_str(), stats.unique, stats.missing),
+        ("float", 3, 0)
+    );
+    let histogram = ops::histogram::histogram(
+        &store,
+        serde_json::from_value(json!({
+            "projectId": project_id, "column": column, "buckets": 3
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(histogram.kind, "float");
+    assert_eq!(
+        (histogram.missing, histogram.invalid, histogram.outside),
+        (0, 0, 0)
+    );
+    assert_eq!(
+        histogram
+            .buckets
+            .iter()
+            .map(|bucket| bucket.count)
+            .sum::<u64>(),
+        3
+    );
+    let ordered = ops::rows::query_project_rows(
+        &store,
+        serde_json::from_value(json!({
+            "projectId": project_id,
+            "condition": {"column": column, "op": "ge", "values": ["1e309"]}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        ordered
+            .rows
+            .iter()
+            .map(|row| row.row_index)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+    for (direction, expected) in [("asc", vec![0, 1, 2]), ("desc", vec![2, 1, 0])] {
+        let sorted = ops::rows::query_project_rows(
+            &store,
+            serde_json::from_value(json!({
+                "projectId": project_id, "sortKey": column, "sortDirection": direction
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            sorted
+                .rows
+                .iter()
+                .map(|row| row.row_index)
+                .collect::<Vec<_>>(),
+            expected,
+            "{direction}"
+        );
+    }
+}
+
+#[test]
 fn decimal_ordering_keeps_digits_exponents_and_integer_boundaries_exact() {
     let frame = DataFrame::new_infer_height(vec![Series::new(
         "n".into(),

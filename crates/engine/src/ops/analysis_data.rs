@@ -21,6 +21,7 @@ use crate::{
     },
     storage,
     store::ProjectsStore,
+    value_utils::json_kind,
 };
 
 use super::{
@@ -51,6 +52,7 @@ pub(super) struct AnalysisColumn<'a> {
     pub series: Series,
     pub rows: Cow<'a, [usize]>,
     pub datetime_format: Option<DateTimeFormat>,
+    pub tags: Option<Vec<u8>>,
     source_rows: Option<&'a [usize]>,
 }
 
@@ -218,29 +220,35 @@ impl AnalysisSource {
         job: &JobContext,
     ) -> Result<AnalysisColumn<'_>, AppError> {
         job.check_cancelled()?;
+        let field = self.meta.require_column(column)?;
         let datetime_format = self.meta.datetime_format(column)?;
-        let projection = [column.to_owned()];
+        let mut projection = vec![column.to_owned()];
+        if let Some(tag_column) = json_kind::column(&self.meta) {
+            projection.push(tag_column.to_owned());
+        }
         let ids = self.ids.as_slice();
         let (frame, rows, source_rows) = if ids.len() == self.meta.total_records {
             (
-                read_project_columns_with_job(&self.path, &projection, job),
+                read_project_columns_with_job(&self.path, &projection, job)?,
                 Cow::Borrowed(ids),
                 None,
             )
         } else {
             let frame = if ids.is_empty() {
-                ProjectBatchReader::for_rows(&self.path, &projection, ids)?.empty_frame()
+                ProjectBatchReader::for_rows(&self.path, &projection, ids)?.empty_frame()?
             } else {
-                read_page_rows_dataframe_with_job(&self.path, &projection, ids, job)
+                read_page_rows_dataframe_with_job(&self.path, &projection, ids, job)?
             };
             (frame, Cow::Owned((0..ids.len()).collect()), Some(ids))
         };
-        let series = analysis_values(&frame?, self.meta.require_column(column)?)?.clone();
+        let series = analysis_values(&frame, field)?.clone();
+        let tags = json_kind::frame_tags(&self.meta, &frame, field)?;
         job.check_cancelled()?;
         Ok(AnalysisColumn {
             series,
             rows,
             datetime_format,
+            tags,
             source_rows,
         })
     }
@@ -255,7 +263,11 @@ impl AnalysisSource {
             return Ok(ColumnKind::Datetime);
         }
         let mut inferred = KindFlags::default();
-        inferred.observe_rows(&column.series, 0..column.series.len(), job)?;
+        if let Some(tags) = &column.tags {
+            inferred.observe_rows_tagged(&column.series, tags, 0..column.series.len(), job)?;
+        } else {
+            inferred.observe_rows(&column.series, 0..column.series.len(), job)?;
+        }
         if inferred.nonblank_kind() != ColumnKind::Null
             || column.source_rows.is_none()
             || column.series.dtype() == &DataType::Null
@@ -276,12 +288,19 @@ impl AnalysisSource {
         }
         let mut inferred = KindFlags::default();
         let field = self.meta.require_column(name)?;
-        let projection = [name.to_owned()];
+        let mut projection = vec![name.to_owned()];
+        if let Some(tag_column) = json_kind::column(&self.meta) {
+            projection.push(tag_column.to_owned());
+        }
         let mut reader = ProjectBatchReader::open(&self.path, &projection)?;
         while let Some(batch) = reader.next_with_job(job) {
             let batch = batch?;
             let series = analysis_values(&batch.frame, field)?;
-            inferred.observe_rows(series, 0..series.len(), job)?;
+            if let Some(tags) = json_kind::frame_tags(&self.meta, &batch.frame, field)? {
+                inferred.observe_rows_tagged(series, &tags, 0..series.len(), job)?;
+            } else {
+                inferred.observe_rows(series, 0..series.len(), job)?;
+            }
             if inferred.nonblank_kind() == ColumnKind::String {
                 break;
             }

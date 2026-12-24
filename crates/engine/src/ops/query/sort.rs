@@ -32,11 +32,11 @@ fn build_sort_key<'a>(
         return SortKey::Missing;
     };
     if let Some(format) = datetime_format {
-        return anyvalue_text(&value)
-            .and_then(|text| format.parse(&text))
-            .map_or(SortKey::Missing, |(nanos, _)| {
-                SortKey::Datetime(i128::from(nanos))
-            });
+        if let Some((nanos, _)) = anyvalue_text(&value).and_then(|text| format.parse(&text)) {
+            return SortKey::Datetime(i128::from(nanos));
+        }
+        // Invalid custom-format values keep their normal numeric/text key
+        // instead of falling into the null/missing bucket.
     }
     // Native temporal values already have a unit. Scaling through i128 keeps
     // nanoseconds intact without parsing a display string or guessing epochs.

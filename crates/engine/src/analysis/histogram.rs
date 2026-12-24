@@ -1,7 +1,10 @@
 use polars::prelude::Series;
 
-use crate::analysis::infer::{series_kind_for_rows_with_job, ColumnKind};
-use crate::jobs::JobContext;
+use crate::{
+    analysis::infer::{series_kind_for_rows_with_job, ColumnKind},
+    jobs::JobContext,
+    value_utils::json_kind,
+};
 mod annotated;
 mod float;
 mod integer;
@@ -17,6 +20,21 @@ pub const DEFAULT_BUCKETS: usize = 50;
 /// Keep caller-controlled histogram output bounded, including empty buckets.
 /// The GUI uses at most 200; automation may request finer intervals.
 pub const MAX_HISTOGRAM_BUCKETS: usize = 4096;
+
+#[derive(Clone, Copy)]
+pub(crate) struct RowTags<'a>(Option<&'a [u8]>);
+
+impl<'a> RowTags<'a> {
+    pub(crate) const CSV: Self = Self(None);
+
+    pub(crate) fn new(tags: Option<&'a [u8]>) -> Self {
+        Self(tags)
+    }
+
+    pub(crate) fn get(self, row: usize) -> u8 {
+        self.0.map_or(json_kind::CSV, |tags| tags[row])
+    }
+}
 
 pub(crate) fn validate_bucket_count(buckets: usize) -> Result<(), String> {
     if buckets > MAX_HISTOGRAM_BUCKETS {
@@ -126,10 +144,12 @@ pub fn histogram_series_ranged(
         buckets,
         range,
         series_kind_for_rows_with_job(series, row_indices, &job).map_err(|e| e.to_string())?,
+        RowTags::CSV,
         &job,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn histogram_series_ranged_kind(
     column: &str,
     series: &Series,
@@ -137,6 +157,7 @@ pub(crate) fn histogram_series_ranged_kind(
     buckets: usize,
     range: Option<(&str, &str)>,
     kind: ColumnKind,
+    tags: RowTags<'_>,
     job: &crate::jobs::JobContext,
 ) -> Result<Histogram, String> {
     let buckets = buckets.max(1);
@@ -149,10 +170,11 @@ pub(crate) fn histogram_series_ranged_kind(
             range,
             |_| None,
             kind,
+            tags,
             job,
         ),
         ColumnKind::Int => {
-            let points = integer_points(series, row_indices, job)?;
+            let points = integer_points(series, row_indices, tags, job)?;
             let bounds = match range {
                 Some((min, max)) => Some((parse_int_bound(min)?, parse_int_bound(max)?)),
                 None => None,
@@ -209,6 +231,7 @@ fn check_point(job: &JobContext, position: usize) -> Result<(), String> {
 fn integer_points(
     series: &Series,
     row_indices: &[usize],
+    tags: RowTags<'_>,
     job: &JobContext,
 ) -> Result<Vec<Option<i128>>, String> {
     row_indices
@@ -216,7 +239,7 @@ fn integer_points(
         .enumerate()
         .map(|(position, idx)| {
             check_point(job, position)?;
-            Ok(int_point(series, *idx))
+            Ok(int_point(series, *idx, tags.get(*idx)))
         })
         .collect()
 }

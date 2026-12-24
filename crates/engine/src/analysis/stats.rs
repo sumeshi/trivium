@@ -176,7 +176,7 @@ impl StatsAccumulator {
                 .saturating_sub(self.aggregation_bytes(key_bytes, 0));
             reserve_entry(&mut self.counts, available).map_err(|_| self.limit_error())?;
             if self.hinted.is_none() {
-                self.flags.observe_text(text.as_ref());
+                self.flags.observe_tagged(tag, &value)?;
             }
             self.counts
                 .insert((Cow::Owned(text.into_owned()), kind), Cell::new(1));

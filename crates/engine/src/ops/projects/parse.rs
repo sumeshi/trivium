@@ -69,7 +69,7 @@ pub(super) fn import_batches(
             .map_err(AppError::from)?;
     let mut kinds = KindAccumulator::default();
     let summary = importer.write_batches(job, |batch, columns| {
-        kinds.observe(batch, columns, job)?;
+        kinds.observe(batch, columns, None, job)?;
         writer.write_batch(batch).map_err(AppError::from)
     })?;
     let storage_version = writer.finish().map_err(AppError::from)?;
@@ -150,7 +150,7 @@ fn import_csv(
                 .map_err(anyhow::Error::from)?;
             offset = end;
         }
-        kinds.observe(&batch, importer.columns(), job)?;
+        kinds.observe(&batch, importer.columns(), None, job)?;
         writer.write_batch(&batch).map_err(AppError::from)?;
         flagged_records += crate::storage::stage_annotations(
             parquet_path.parent().expect("staged parquet directory"),

@@ -83,7 +83,7 @@ fn input_format_changes_sort_locate_and_filter_without_reusing_old_membership() 
     filtered.filters.condition = Some(bound.clone());
 
     save(None, "dd/MM/yyyy");
-    assert_eq!(query(&sorted), [1, 2, 0, 3, 4]);
+    assert_eq!(query(&sorted), [1, 2, 0, 4, 3]);
     assert_eq!(query(&filtered), [0]);
 
     save(Some("dd/MM/yyyy"), "MM/dd/yyyy");
@@ -107,7 +107,7 @@ fn input_format_changes_sort_locate_and_filter_without_reusing_old_membership() 
         .position,
         Some(1)
     );
-    assert_eq!(query(&sorted), [0, 1, 2, 3, 4]);
+    assert_eq!(query(&sorted), [0, 1, 2, 4, 3]);
 
     let mut exact = sorted;
     exact.filters.condition = Some(condition(date, Op::Eq, "01/02/2024"));

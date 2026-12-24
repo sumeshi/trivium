@@ -1,8 +1,18 @@
-use crate::{number::parse_canonical_i128, value_utils::anyvalue_to_search_string};
+use crate::{
+    models::CellKind,
+    number::parse_canonical_i128,
+    value_utils::{anyvalue_to_search_string, json_kind},
+};
 use polars::prelude::{AnyValue, Series};
 
-pub(super) fn int_point(series: &Series, idx: usize) -> Option<i128> {
+pub(super) fn int_point(series: &Series, idx: usize, tag: u8) -> Option<i128> {
     let value = series.get(idx).ok()?;
+    if value.is_null() {
+        return None;
+    }
+    if tag != json_kind::CSV && json_kind::cell_kind(tag, &value).ok()? != CellKind::Int {
+        return None;
+    }
     match value {
         AnyValue::Null => None,
         AnyValue::Int8(value) => Some(i128::from(value)),

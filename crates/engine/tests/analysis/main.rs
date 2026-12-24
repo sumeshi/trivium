@@ -12,3 +12,4 @@ mod histogram_scope_regression;
 mod nearby;
 mod panel_scope;
 mod stats_limit;
+mod value_types;

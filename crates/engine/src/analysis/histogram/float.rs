@@ -4,11 +4,14 @@ use std::mem::size_of;
 use polars::prelude::Series;
 
 use crate::{
-    analysis::infer::ColumnKind, jobs::JobContext, models::FlagEntry, number::ExactNumber,
-    value_utils::bounded_text::present_text,
+    analysis::infer::ColumnKind,
+    jobs::JobContext,
+    models::{CellKind, FlagEntry},
+    number::ExactNumber,
+    value_utils::{bounded_text::present_text, json_kind},
 };
 
-use super::{annotated::add_flag, Histogram, HistogramBucket, HistogramFlags};
+use super::{annotated::add_flag, Histogram, HistogramBucket, HistogramFlags, RowTags};
 
 mod decimal;
 use decimal::DecimalAxis;
@@ -32,7 +35,7 @@ impl Point {
         if estimate_bytes(text.len()) > available {
             return Err(budget_error());
         }
-        let Some(exact) = ExactNumber::parse_for_analysis(text) else {
+        let Some(exact) = ExactNumber::parse(text) else {
             return Ok(None);
         };
         Ok(Some(Self {
@@ -57,7 +60,12 @@ enum Sample {
     Value(Point),
 }
 
-fn point_at(series: &Series, row: usize, available: usize) -> Result<Sample, String> {
+fn point_at(
+    series: &Series,
+    row: usize,
+    available: usize,
+    tags: RowTags<'_>,
+) -> Result<Sample, String> {
     let Ok(value) = series.get(row) else {
         return Ok(Sample::Missing);
     };
@@ -67,12 +75,20 @@ fn point_at(series: &Series, row: usize, available: usize) -> Result<Sample, Str
     if text.trim().is_empty() {
         return Ok(Sample::Missing);
     }
+    let tag = tags.get(row);
+    if tag != json_kind::CSV {
+        let cell = json_kind::cell_kind(tag, &value).map_err(|error| error.to_string())?;
+        if !matches!(cell, CellKind::Int | CellKind::Float) {
+            return Ok(Sample::Invalid);
+        }
+    }
     Ok(Point::parse(&text, available)?.map_or(Sample::Invalid, Sample::Value))
 }
 
 fn extents(
     series: &Series,
     rows: &[usize],
+    tags: RowTags<'_>,
     job: &JobContext,
 ) -> Result<Option<(Point, Point)>, String> {
     let mut bounds: Option<(Point, Point)> = None;
@@ -83,8 +99,12 @@ fn extents(
         let retained = bounds
             .as_ref()
             .map_or(0, |(min, max)| min.bytes() + max.bytes());
-        let Sample::Value(point) =
-            point_at(series, *row, MAX_BOUNDARY_BYTES.saturating_sub(retained))?
+        let Sample::Value(point) = point_at(
+            series,
+            *row,
+            MAX_BOUNDARY_BYTES.saturating_sub(retained),
+            tags,
+        )?
         else {
             continue;
         };
@@ -197,6 +217,7 @@ pub(super) fn histogram<'a>(
     range: Option<(&str, &str)>,
     flags: impl Fn(usize) -> Option<&'a FlagEntry>,
     kind: ColumnKind,
+    tags: RowTags<'_>,
     job: &JobContext,
 ) -> Result<Histogram, String> {
     let bounds = match range {
@@ -207,7 +228,7 @@ pub(super) fn histogram<'a>(
                 .ok_or_else(|| format!("Invalid range bound: {max}"))?;
             Some((min, max))
         }
-        None => extents(series, rows, job)?,
+        None => extents(series, rows, tags, job)?,
     };
     let mut result = Histogram {
         column: column.into(),
@@ -234,7 +255,7 @@ pub(super) fn histogram<'a>(
         if position.is_multiple_of(1024) {
             job.check_cancelled().map_err(|error| error.to_string())?;
         }
-        let point = match point_at(series, *row, available)? {
+        let point = match point_at(series, *row, available, tags)? {
             Sample::Missing => {
                 result.missing += 1;
                 continue;

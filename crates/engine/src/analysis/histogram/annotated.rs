@@ -12,7 +12,7 @@ use crate::models::FlagEntry;
 use super::integer::IntegerBins;
 use super::tags::TagCounts;
 use super::values::{format_nanos, int_point};
-use super::{Histogram, HistogramBucket, HistogramFlags, HistogramRangeInfo};
+use super::{Histogram, HistogramBucket, HistogramFlags, HistogramRangeInfo, RowTags};
 
 /// Shared histogram with manual flag counts. Initial timeline focus uses a
 /// bounded deterministic sample; timestamps are parsed once and never rounded.
@@ -39,6 +39,7 @@ pub fn histogram_series_annotated(
         kind,
         false,
         None,
+        None,
         &job,
     )
 }
@@ -55,8 +56,10 @@ pub(crate) fn histogram_series_annotated_kind<'a>(
     kind: ColumnKind,
     tag_breakdown: bool,
     format: Option<&DateTimeFormat>,
+    tags: Option<&[u8]>,
     job: &crate::jobs::JobContext,
 ) -> Result<Histogram, String> {
+    let tags = RowTags::new(tags);
     if kind == ColumnKind::Datetime {
         return datetime_histogram(
             column,
@@ -83,11 +86,12 @@ pub(crate) fn histogram_series_annotated_kind<'a>(
             range,
             flags,
             kind,
+            tags,
             job,
         );
     }
     let mut result =
-        super::histogram_series_ranged_kind(column, series, rows, buckets, range, kind, job)?;
+        super::histogram_series_ranged_kind(column, series, rows, buckets, range, kind, tags, job)?;
     // The numeric stats view retains its existing bucket calculation. Count
     // flags without retaining a second vector of numeric values.
     for bucket in &mut result.buckets {
@@ -106,7 +110,8 @@ pub(crate) fn histogram_series_annotated_kind<'a>(
                 if position % 1024 == 0 {
                     job.check_cancelled().map_err(|e| e.to_string())?;
                 }
-                let index = int_point(series, *row).and_then(|point| bins.index(point));
+                let index =
+                    int_point(series, *row, tags.get(*row)).and_then(|point| bins.index(point));
                 if let Some(index) = index {
                     add_flag(&mut result.buckets[index].flags, flags(*row));
                 }
