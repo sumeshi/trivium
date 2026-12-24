@@ -21,7 +21,6 @@
   const dispatch = createEventDispatcher();
   let menuEl: HTMLDetailsElement;
   let workspaceOptionsSummary: HTMLElement;
-  let menuOpen = false;
   let appearanceOpen = false;
   let descriptionOpen = false;
   let descriptionDialog: DescriptionDialog | null = null;
@@ -65,10 +64,10 @@
   };
 
   const closeOutside = (event: Event) => {
-    if (menuOpen && event.target instanceof Node && !menuEl.contains(event.target)) menuOpen = false;
+    if (menuEl?.open && event.target instanceof Node && !menuEl.contains(event.target)) menuEl.open = false;
   };
   const closeOnEscape = (event: KeyboardEvent) => {
-    if (menuOpen && event.key === 'Escape' && !event.defaultPrevented) {
+    if (menuEl?.open && event.key === 'Escape' && !event.defaultPrevented) {
       event.preventDefault();
       event.stopPropagation();
       dismissOptions();
@@ -82,7 +81,7 @@
     if (trigger?.isConnected) trigger.focus({ preventScroll: true });
   };
   const dismissOptions = () => {
-    menuOpen = false;
+    menuEl.open = false;
     void restoreHeaderFocus();
   };
   const changeTableSize = async (event: MouseEvent & { currentTarget: HTMLButtonElement }, action: -1 | 1 | 'reset') => {
@@ -93,14 +92,14 @@
     if (!hadFocus) return;
     await tick();
     const active = document.activeElement;
-    if (menuOpen && button.disabled && (active === button || active === document.body)) {
+    if (menuEl?.open && button.disabled && (active === button || active === document.body)) {
       const next = button.nextElementSibling as HTMLButtonElement | null;
       const previous = button.previousElementSibling as HTMLButtonElement | null;
       (next && !next.disabled ? next : previous)?.focus({ preventScroll: true });
     }
   };
   const openImportReport = (trigger: HTMLElement) => {
-    menuOpen = false;
+    menuEl.open = false;
     importReportTrigger = trigger;
     importReportOpen = true;
   };
@@ -158,8 +157,8 @@
     {/if}
     <!-- Details handles Escape only for its focused summary or descendants. -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <details class="workspace-menu" bind:this={menuEl} bind:open={menuOpen} on:keydown={closeOnEscape}>
-      <summary bind:this={workspaceOptionsSummary} class="header-button" aria-label="Workspace options" title="Workspace options" aria-expanded={menuOpen}>
+    <details class="workspace-menu" bind:this={menuEl} on:keydown={closeOnEscape}>
+      <summary bind:this={workspaceOptionsSummary} class="header-button" aria-label="Workspace options" title="Workspace options">
         <Icon name="more" size={18} />
       </summary>
       <div class="popover workspace-options">
@@ -188,9 +187,9 @@
             </button>
           </div>
         </div>
-        <button type="button" class="menu-action" on:click={() => { menuOpen = false; appearanceOpen = true; }}>Appearance…</button>
+        <button type="button" class="menu-action" on:click={() => { menuEl.open = false; appearanceOpen = true; }}>Appearance…</button>
         {#if meta && !temporary}
-          <button type="button" class="menu-action" on:click={() => { menuOpen = false; descriptionOpen = true; }}>Edit description…</button>
+          <button type="button" class="menu-action" on:click={() => { menuEl.open = false; descriptionOpen = true; }}>Edit description…</button>
         {/if}
         {#if meta?.import_report}
           <button type="button" class="menu-action" on:click={() => openImportReport(workspaceOptionsSummary)}>Import report…</button>
@@ -200,7 +199,7 @@
           class="menu-action"
           disabled={!projectDetail}
           title="Reload the saved project and annotations"
-          on:click={() => { menuOpen = false; dispatch('refreshClick'); }}
+          on:click={() => { menuEl.open = false; dispatch('refreshClick'); }}
         >
           <Icon name="reload" size={14} />
           Reload saved project

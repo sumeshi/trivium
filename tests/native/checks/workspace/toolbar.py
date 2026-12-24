@@ -227,11 +227,23 @@ def _verify_workspace_options_keyboard(web) -> None:
     escape_keeps_groups("Escape closes Workspace options and keeps Groups open")
     web.close_drawer()
 
+    # Focus can leave before the browser delivers the deferred details toggle event.
+    assert web.script("""
+      const menu=arguments[0].closest('details');
+      const next=document.querySelector('.project-tabs [role=tab][aria-selected=true]');
+      arguments[0].click();
+      if (!menu.open) return false;
+      next.focus();
+      return !menu.open && document.activeElement===next;
+    """, summary), "immediate focus transfer closes Workspace options"
+
     open_menu()
-    web.script("""
+    assert web.script("""
       const actions=document.querySelectorAll('.workspace-options .menu-action:not(:disabled)');
-      actions[actions.length-1].focus();
-    """)
+      const last=actions[actions.length-1];
+      last.focus();
+      return document.activeElement===last;
+    """), "Tab starts on the final Workspace option"
     web.press("\ue004")
     destination = wait_for(lambda: web.script("""
       const focus=document.activeElement;
