@@ -1260,3 +1260,25 @@ fn preview_token_binds_import_to_the_previewed_snapshot_until_refreshed() {
     assert_eq!(third.meta.total_records, 1);
     assert_eq!(store.try_all().unwrap().len(), 3);
 }
+
+#[test]
+fn preview_token_changes_for_a_same_size_tail_edit() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("large.csv");
+    let mut original = format!("value\n{}\n", "a".repeat(70_000)).into_bytes();
+    fs::write(&path, &original).unwrap();
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    let first = preview_import(payload(&path, ImportOptions::default())).unwrap();
+
+    let tail = original.len() - 2;
+    original[tail] = b'b';
+    fs::write(&path, &original).unwrap();
+    let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_times(fs::FileTimes::new().set_modified(modified))
+        .unwrap();
+    drop(file);
+
+    let second = preview_import(payload(&path, ImportOptions::default())).unwrap();
+    assert_ne!(first.preview_token, second.preview_token);
+    assert_eq!(first.preview_token.len(), second.preview_token.len());
+}

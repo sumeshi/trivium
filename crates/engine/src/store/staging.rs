@@ -68,9 +68,55 @@ fn remove_staging_lease(path: &Path) {
     }
 }
 
+#[cfg(feature = "test-support")]
+static WORKSPACE_REMOVE_FAULTS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashSet<PathBuf>>,
+> = std::sync::OnceLock::new();
+
+#[cfg(feature = "test-support")]
+pub struct WorkspaceRemoveFault {
+    path: PathBuf,
+}
+
+#[cfg(feature = "test-support")]
+impl Drop for WorkspaceRemoveFault {
+    fn drop(&mut self) {
+        if let Ok(mut paths) = WORKSPACE_REMOVE_FAULTS
+            .get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+            .lock()
+        {
+            paths.remove(&self.path);
+        }
+    }
+}
+
+#[cfg(feature = "test-support")]
+pub fn fail_workspace_removal_for(path: &Path) -> WorkspaceRemoveFault {
+    WORKSPACE_REMOVE_FAULTS
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+        .lock()
+        .expect("workspace fault state")
+        .insert(path.to_path_buf());
+    WorkspaceRemoveFault {
+        path: path.to_path_buf(),
+    }
+}
+
+#[cfg(feature = "test-support")]
+fn workspace_removal_armed(path: &Path) -> bool {
+    WORKSPACE_REMOVE_FAULTS
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+        .lock()
+        .is_ok_and(|paths| paths.contains(path))
+}
+
 /// Retry an owned workspace removal once and leave a visible log record if it
 /// still cannot be removed, so callers can preserve the path for sweeping.
 pub(crate) fn remove_workspace_directory(path: &Path, label: &str) -> bool {
+    #[cfg(feature = "test-support")]
+    if workspace_removal_armed(path) {
+        return false;
+    }
     match fs::remove_dir_all(path) {
         Ok(()) => true,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
@@ -119,15 +165,18 @@ impl ProjectsStore {
     /// Legacy workspaces without a lease are only removed after an age gate.
     pub(crate) fn cleanup_staging_workspaces(&self) {
         let staging = self.staging_root();
+        let lease_directory = self.staging_leases_dir();
         match ordinary_directory_exists(&staging) {
             Ok(true) => {}
-            Ok(false) => return,
+            Ok(false) => {
+                self.cleanup_orphan_staging_leases(&lease_directory);
+                return;
+            }
             Err(error) => {
                 eprintln!("[workspace] skipped staging cleanup for {staging:?}: {error}");
                 return;
             }
         }
-        let lease_directory = self.staging_leases_dir();
         let leases_exist = match ordinary_directory_exists(&lease_directory) {
             Ok(exists) => exists,
             Err(error) => {
@@ -193,35 +242,75 @@ impl ProjectsStore {
                 remove_workspace_directory(&path, "stale staging workspace");
             }
         }
+        if leases_exist {
+            self.cleanup_orphan_staging_leases(&lease_directory);
+        }
     }
 
-    fn cleanup_leased_staging_workspace(&self, path: &Path, lease_path: &Path) {
-        let mut options = fs::OpenOptions::new();
-        options.read(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    fn cleanup_orphan_staging_leases(&self, lease_directory: &Path) {
+        if !ordinary_directory_exists(lease_directory).unwrap_or(false) {
+            return;
         }
-        let lease = match options.open(lease_path) {
-            Ok(lease) => lease,
+        let entries = match fs::read_dir(lease_directory) {
+            Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
             Err(error) => {
-                eprintln!("[workspace] failed to open staging lease {lease_path:?}: {error}");
+                eprintln!(
+                    "[workspace] failed to list staging leases at {lease_directory:?}: {error}"
+                );
                 return;
             }
         };
-        if !lease.metadata().is_ok_and(|metadata| metadata.is_file()) {
-            return;
-        }
-        match lease.try_lock() {
-            Ok(()) => {}
-            Err(fs::TryLockError::WouldBlock) => return,
-            Err(fs::TryLockError::Error(error)) => {
-                eprintln!("[workspace] failed to lock staging lease {lease_path:?}: {error}");
-                return;
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    eprintln!("[workspace] failed to read a staging lease entry: {error}");
+                    continue;
+                }
+            };
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            if !is_owned_staging_workspace_name(name) {
+                continue;
             }
+            let staging_path = self.staging_root().join(name);
+            match fs::symlink_metadata(&staging_path) {
+                Ok(_) => continue,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    eprintln!(
+                        "[workspace] failed to inspect staging workspace {staging_path:?}: {error}"
+                    );
+                    continue;
+                }
+            }
+            let lease_path = entry.path();
+            match fs::symlink_metadata(&lease_path) {
+                Ok(metadata) if metadata.file_type().is_file() => {}
+                Ok(_) => continue,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    eprintln!(
+                        "[workspace] failed to inspect staging lease {lease_path:?}: {error}"
+                    );
+                    continue;
+                }
+            }
+            let Some(lease) = try_lock_lease(&lease_path) else {
+                continue;
+            };
+            drop(lease);
+            remove_staging_lease(&lease_path);
         }
+    }
+
+    fn cleanup_leased_staging_workspace(&self, path: &Path, lease_path: &Path) {
+        let Some(lease) = try_lock_lease(lease_path) else {
+            return;
+        };
         match fs::symlink_metadata(path) {
             Ok(metadata) if metadata.file_type().is_dir() => {
                 if remove_workspace_directory(path, "abandoned staging workspace") {
@@ -239,6 +328,35 @@ impl ProjectsStore {
             Err(error) => {
                 eprintln!("[workspace] failed to inspect staging workspace {path:?}: {error}");
             }
+        }
+    }
+}
+
+fn try_lock_lease(lease_path: &Path) -> Option<File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let lease = match options.open(lease_path) {
+        Ok(lease) => lease,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) => {
+            eprintln!("[workspace] failed to open staging lease {lease_path:?}: {error}");
+            return None;
+        }
+    };
+    if !lease.metadata().is_ok_and(|metadata| metadata.is_file()) {
+        return None;
+    }
+    match lease.try_lock() {
+        Ok(()) => Some(lease),
+        Err(fs::TryLockError::WouldBlock) => None,
+        Err(fs::TryLockError::Error(error)) => {
+            eprintln!("[workspace] failed to lock staging lease {lease_path:?}: {error}");
+            None
         }
     }
 }

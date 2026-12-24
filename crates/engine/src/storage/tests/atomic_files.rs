@@ -67,17 +67,23 @@ fn stale_temporary_files_are_removed_without_touching_active_or_unrelated_files(
     let old = SystemTime::now() - Duration::from_secs(2 * 60 * 60);
     let stale = fixture
         .path()
-        .join(format!("theme.tmp.123.{}", Uuid::new_v4()));
+        .join(format!(".theme.json.trivium-tmp.123.{}", Uuid::new_v4()));
     let recent = fixture
         .path()
-        .join(format!("theme.tmp.456.{}", Uuid::new_v4()));
+        .join(format!(".theme.json.trivium-tmp.456.{}", Uuid::new_v4()));
     let unrelated = fixture
         .path()
-        .join(format!("other.tmp.123.{}", Uuid::new_v4()));
-    for temporary in [&stale, &recent, &unrelated] {
+        .join(format!(".other.json.trivium-tmp.123.{}", Uuid::new_v4()));
+    let other_extension = fixture
+        .path()
+        .join(format!(".theme.csv.trivium-tmp.123.{}", Uuid::new_v4()));
+    let legacy_name = fixture
+        .path()
+        .join(format!("theme.tmp.123.{}", Uuid::new_v4()));
+    for temporary in [&stale, &recent, &unrelated, &other_extension, &legacy_name] {
         fs::write(temporary, b"unpublished").unwrap();
     }
-    for temporary in [&stale, &unrelated] {
+    for temporary in [&stale, &unrelated, &other_extension, &legacy_name] {
         fs::OpenOptions::new()
             .write(true)
             .open(temporary)
@@ -92,4 +98,20 @@ fn stale_temporary_files_are_removed_without_touching_active_or_unrelated_files(
     assert!(!stale.exists());
     assert!(recent.exists());
     assert!(unrelated.exists());
+    assert!(other_extension.exists());
+    assert!(legacy_name.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn unsupported_parent_directory_sync_errors_are_best_effort() {
+    assert!(unsupported_directory_sync(
+        &std::io::Error::from_raw_os_error(libc::EINVAL)
+    ));
+    assert!(unsupported_directory_sync(
+        &std::io::Error::from_raw_os_error(libc::ENOTSUP)
+    ));
+    assert!(!unsupported_directory_sync(
+        &std::io::Error::from_raw_os_error(libc::EIO)
+    ));
 }

@@ -18,6 +18,8 @@ use crate::{
 };
 
 mod staging;
+#[cfg(feature = "test-support")]
+pub use staging::{fail_workspace_removal_for, WorkspaceRemoveFault};
 pub(crate) use staging::{remove_workspace_directory, StagingLease};
 
 pub(crate) struct TemporaryLease {
