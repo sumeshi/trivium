@@ -76,6 +76,7 @@ export function saveCustomFormat(
     if (activeBackend === backend) {
       // A reload may have read the directory before this write committed.
       revision += 1;
+      formatCatalogError.set(null);
       formats.update(current => {
         const next = current.filter(known => known.definition.id !== entry.definition.id);
         return [...next, { ...entry, definition: structuredClone(entry.definition) }]
@@ -93,6 +94,7 @@ export function deleteCustomFormat(backend: FormatCatalogBackend, definition: Fo
     await backend.deleteFormat(expected);
     if (activeBackend === backend) {
       revision += 1;
+      formatCatalogError.set(null);
       formats.update(current => current.filter(entry => entry.definition.id !== expected.id));
     }
   });

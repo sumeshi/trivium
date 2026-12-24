@@ -126,3 +126,21 @@ test("a reload started during a save cannot replace its committed catalog entry"
   assert.equal(get(formatCatalogLoading), false);
   assert.equal(get(formats)[0].definition.name, "committed");
 });
+
+test("a successful pattern save or delete clears an earlier catalog reload error", async () => {
+  let fail = false;
+  const service = backend({ listFormats: async () => {
+    if (fail) throw new Error("Catalog unreadable");
+    return [entry];
+  } });
+  await ensureFormatsLoaded(service);
+  fail = true;
+  await assert.rejects(ensureFormatsLoaded(service, true), /Catalog unreadable/);
+  assert.equal(get(formatCatalogError), "Catalog unreadable");
+  await saveCustomFormat(service, { ...definition, name: "Saved" }, definition);
+  assert.equal(get(formatCatalogError), null);
+  await assert.rejects(ensureFormatsLoaded(service, true), /Catalog unreadable/);
+  assert.equal(get(formatCatalogError), "Catalog unreadable");
+  await deleteCustomFormat(service, get(formats).find(item => item.definition.id === definition.id)!.definition);
+  assert.equal(get(formatCatalogError), null);
+});
