@@ -51,14 +51,15 @@ def _import(web, path: Path, kind: str, report: dict) -> dict:
     if kind != "wallpaper":
         request["kind"] = kind
     before = web.checkpoint()
+    expected = "Choose the import file in the file picker first."
     result = web.async_script("""
-      const done=arguments[arguments.length-1];
-      window.__TAURI_INTERNALS__.invoke(arguments[0],arguments[1])
+      const [command,request,expected,done]=arguments;
+      window.__TAURI_INTERNALS__.invoke(command,request)
         .then(text=>done({ok:true,text}),error=>done({ok:false,
-          denied:String(error)==='Choose the import file in the file picker first.'}));
-    """, command, request)
+          denied:(command==='import_wallpaper'?error?.sourceError:error)===expected}));
+    """, command, request, expected)
     if not result["ok"]:
-        _record_refusal(web, before, command, "Choose the import file in the file picker first.", report)
+        _record_refusal(web, before, command, expected, report)
     return result
 
 
