@@ -1,20 +1,29 @@
 use std::{borrow::Cow, path::Path};
 
 use anyhow::{anyhow, Result};
-use polars::prelude::{DataFrame, IntoSeries, NewChunkedArray, StringChunked, UInt32Chunked};
+use polars::prelude::{
+    BinaryChunked, DataFrame, IntoSeries, NewChunkedArray, StringChunked, UInt32Chunked,
+};
 
 use crate::jobs::JobContext;
 
 use super::ProjectBatchReader;
 
-/// Taking StringView rows shares the source buffers. Retain only selected text
+/// Taking string and binary views shares the source buffers. Retain only selected values
 /// before accumulating page batches, so sparse pages release unrelated values.
-fn compact_page_strings(frame: DataFrame) -> Result<DataFrame> {
+fn compact_page_values(frame: DataFrame) -> Result<DataFrame> {
     let columns = frame.apply_columns(|column| {
         if let Ok(strings) = column.str() {
             StringChunked::from_chunk_iter(
                 column.name().clone(),
                 strings.downcast_iter().map(|array| array.clone().gc()),
+            )
+            .into_series()
+            .into()
+        } else if let Ok(bytes) = column.binary() {
+            BinaryChunked::from_chunk_iter(
+                column.name().clone(),
+                bytes.downcast_iter().map(|array| array.clone().gc()),
             )
             .into_series()
             .into()
@@ -89,16 +98,8 @@ pub fn read_page_rows_dataframe_with_job(
         return Ok(output);
     }
     let mut pending = sorted.as_ref();
-    while let Some((batch, selected)) = reader.next_selected(&mut pending, job)? {
-        if selected.len() == batch.frame.height() {
-            output.vstack_mut(&batch.frame)?;
-        } else {
-            let indices = UInt32Chunked::from_iter_values(
-                "take".into(),
-                selected.iter().map(|row| (row - batch.offset) as u32),
-            );
-            output.vstack_mut(&compact_page_strings(batch.frame.take(&indices)?)?)?;
-        }
+    while let Some(part) = reader.next_selected_frame(&mut pending, job)? {
+        output.vstack_mut(&part)?;
     }
     if matches!(sorted, Cow::Borrowed(_)) {
         job.check_cancelled()?;
@@ -114,4 +115,25 @@ pub fn read_page_rows_dataframe_with_job(
     );
     job.check_cancelled()?;
     Ok(output.take(&order)?)
+}
+
+impl ProjectBatchReader {
+    /// Gather just the selected rows in one source batch, releasing unrelated buffers.
+    pub(crate) fn next_selected_frame(
+        &mut self,
+        pending: &mut &[usize],
+        job: &JobContext,
+    ) -> Result<Option<DataFrame>> {
+        let Some((batch, selected)) = self.next_selected(pending, job)? else {
+            return Ok(None);
+        };
+        if selected.len() == batch.frame.height() {
+            return Ok(Some(batch.frame));
+        }
+        let indices = UInt32Chunked::from_iter_values(
+            "take".into(),
+            selected.iter().map(|row| (row - batch.offset) as u32),
+        );
+        compact_page_values(batch.frame.take(&indices)?).map(Some)
+    }
 }

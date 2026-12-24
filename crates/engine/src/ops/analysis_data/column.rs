@@ -163,6 +163,30 @@ impl<'a> AnalysisColumn<'a> {
     }
 }
 
+/// Sparse hits may span every batch. Reuse the compact selection if it fits.
+fn cache_selection(
+    mut reader: ProjectBatchReader,
+    mut ids: &[usize],
+    job: &JobContext,
+) -> Result<Option<DataFrame>, AppError> {
+    const REPLAY_BYTES: usize = 8 * 1024 * 1024;
+    let mut output = reader.empty_frame()?;
+    // Polars counts payload bytes but excludes the 16-byte Arrow string and binary views.
+    let mut bytes = ids.len().saturating_mul(output.width()).saturating_mul(16);
+    if bytes > REPLAY_BYTES {
+        return Ok(None);
+    }
+    while let Some(part) = reader.next_selected_frame(&mut ids, job)? {
+        bytes = bytes.saturating_add(part.estimated_size());
+        if bytes > REPLAY_BYTES {
+            return Ok(None);
+        }
+        output.vstack_mut(&part).map_err(anyhow::Error::from)?;
+    }
+    output.rechunk_mut();
+    Ok(Some(output))
+}
+
 impl AnalysisSource {
     pub(in crate::ops) fn read_column(
         &self,
@@ -173,16 +197,12 @@ impl AnalysisSource {
         let field = self.meta.require_column(column)?;
         let datetime_format = self.meta.datetime_format(column)?;
         let projection = CellColumns::projection(&self.meta, [field]);
-        // Reuse a small projection across passes. For a highly shuffled sort,
-        // gathering once also prevents repeatedly decompressing the same pages.
         let cached = if let Some(ids) = self.rows.explicit() {
-            if ids.is_empty() {
-                Some(ProjectBatchReader::for_rows(&self.path, &projection, ids)?.empty_frame()?)
-            } else if ids.len() <= PROJECT_BATCH_ROWS
-                || !self
-                    .selected_reader(&projection)?
-                    .can_stream_in_order(ids, job)?
-            {
+            let reader = self.selected_reader(&projection)?;
+            if ids.is_empty() || (ids.len() < self.meta.total_records && ids.is_sorted()) {
+                cache_selection(reader, ids, job)?
+            } else if ids.len() <= PROJECT_BATCH_ROWS || !reader.can_stream_in_order(ids, job)? {
+                // Gather shuffled results once to avoid repeated random reads.
                 if ids.len() < self.meta.total_records {
                     Some(read_page_rows_dataframe_with_job(
                         &self.path,
