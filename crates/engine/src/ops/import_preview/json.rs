@@ -58,7 +58,20 @@ pub(super) fn lines(
     ) {
         Ok((report, truncated)) => {
             preview.truncated |= truncated || report.unreadable_tail;
-            if complete && !truncated && report.imported_records == 0 && report.issue_count > 0 {
+            let readable_records = if complete
+                && report.imported_records == 0
+                && report.issue_count > 0
+                && truncated
+            {
+                let (full, _) =
+                    scan_json_lines(bytes, encoding, options.recover, job, None, None, |_, _| {
+                        Ok(())
+                    })?;
+                full.imported_records
+            } else {
+                report.imported_records
+            };
+            if complete && readable_records == 0 && report.issue_count > 0 {
                 let first = &report.issues[0];
                 let position = first
                     .source_record

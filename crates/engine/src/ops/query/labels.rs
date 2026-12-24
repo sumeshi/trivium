@@ -42,7 +42,9 @@ impl QuerySpec {
             .as_deref()
             .filter(|search| search.contains(':'))
         {
-            self.filters.search = Some(rewrite_scopes(search, columns)?);
+            let rewritten = rewrite_scopes(search, columns)?;
+            crate::search::validate_search_query(&rewritten).map_err(AppError::InvalidInput)?;
+            self.filters.search = Some(rewritten);
         }
         Ok(())
     }

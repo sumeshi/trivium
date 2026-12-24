@@ -173,7 +173,10 @@ pub(crate) fn analyze_series_with_job(
     Ok(result)
 }
 
-fn sorted_events(events: Vec<Event>, job: &crate::jobs::JobContext) -> Result<Vec<Event>, String> {
+fn sorted_events(
+    mut events: Vec<Event>,
+    job: &crate::jobs::JobContext,
+) -> Result<Vec<Event>, String> {
     let order = crate::ops::query::cancellable_order(
         events.len(),
         |left, right| {
@@ -185,7 +188,8 @@ fn sorted_events(events: Vec<Event>, job: &crate::jobs::JobContext) -> Result<Ve
         || job.check_cancelled(),
     )
     .map_err(|error| error.to_string())?;
-    Ok(crate::ops::query::apply_order(events, order))
+    crate::ops::query::apply_order(&mut events, order);
+    Ok(events)
 }
 
 fn event_at(series: &Series, idx: usize, format: Option<&DateTimeFormat>) -> Option<Event> {

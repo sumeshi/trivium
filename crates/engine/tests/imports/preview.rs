@@ -1187,6 +1187,26 @@ fn complete_invalid_encodings_are_fatal_in_csv_json_and_jsonl_previews() {
 }
 
 #[test]
+fn complete_jsonl_preview_rejects_all_invalid_files_beyond_the_sample_limit() {
+    let mut bytes = String::new();
+    for _ in 0..201 {
+        bytes.push_str("not json\n");
+    }
+    let error = preview_failure(
+        "invalid.jsonl",
+        bytes,
+        ImportOptions {
+            recover: true,
+            ..Default::default()
+        },
+    );
+    assert!(
+        error.to_string().contains("No readable JSON records"),
+        "{error}"
+    );
+}
+
+#[test]
 fn preview_token_binds_import_to_the_previewed_snapshot_until_refreshed() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("events.csv");

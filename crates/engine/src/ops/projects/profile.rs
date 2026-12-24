@@ -57,6 +57,10 @@ impl KindAccumulator {
         meta: Option<&ProjectMeta>,
         job: &JobContext,
     ) -> Result<(), AppError> {
+        let legacy_originals = match meta {
+            Some(meta) => json_kind::decoded_originals(meta, frame, job)?,
+            None => None,
+        };
         for column in columns {
             let name = &column.id;
             if self
@@ -69,7 +73,11 @@ impl KindAccumulator {
             let values = analysis_values(frame, column)?;
             let tags = match meta {
                 Some(meta) if json_kind::column(meta).is_some() => {
-                    json_kind::frame_tags(meta, frame, column)?
+                    if let Some(records) = &legacy_originals {
+                        Some(json_kind::tags_from_records(records, column))
+                    } else {
+                        json_kind::frame_tags(meta, frame, column, job)?
+                    }
                 }
                 _ => json_kind::stored_tag_column(frame, columns.len(), column.order)?,
             };

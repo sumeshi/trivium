@@ -36,8 +36,10 @@ impl<'a> Fields<'a> {
         for id in ids {
             let field = source.require_column(id)?;
             // The timestamp is already the projection key and output column.
-            // Ignore duplicate requests for it instead of rendering it twice.
+            // It still counts as selected for JSON parent completeness so a
+            // parent containing the time child is not treated as partial.
             if field.id == time.id {
+                selected.insert(field.id.as_str());
                 continue;
             }
             if !selected.insert(field.id.as_str()) {
@@ -169,23 +171,26 @@ impl Cells<'_> {
     }
 }
 
-// Carry the source with its event through every merge pass, including equal timestamps.
-pub(super) fn pack(event: String, target: RowTarget) -> Vec<u8> {
+// Carry the source slot with its event through every merge pass, including equal timestamps.
+pub(super) fn pack(event: String, target: RowTarget, source: u32) -> Vec<u8> {
     let mut bytes = event.into_bytes();
+    bytes.extend_from_slice(&source.to_le_bytes());
     bytes.extend_from_slice(target.project_id.as_bytes());
     bytes.extend_from_slice(&target.row_index.to_le_bytes());
     bytes
 }
 
-pub(super) fn unpack(record: &[u8]) -> Result<(&[u8], RowTarget), AppError> {
+pub(super) fn unpack(record: &[u8]) -> Result<(&[u8], RowTarget, u32), AppError> {
     let (body, row) = record.split_last_chunk().context("Missing event row")?;
-    let (event, project) = body.split_last_chunk().context("Missing event source")?;
+    let (body, project) = body.split_last_chunk().context("Missing event source")?;
+    let (event, source) = body.split_last_chunk().context("Missing event slot")?;
     Ok((
         event,
         RowTarget {
             project_id: uuid::Uuid::from_bytes(*project),
             row_index: usize::from_le_bytes(*row),
         },
+        u32::from_le_bytes(*source),
     ))
 }
 

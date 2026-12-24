@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use super::{decode_json_path, original_json_field, original_record_at};
 use crate::{
+    jobs::JobContext,
     models::{CellKind, ColumnMeta, ProjectMeta},
     project_io::{INTERNAL_JSON_TYPES, INTERNAL_ORIGINAL, JSON_TYPES_VERSION},
 };
@@ -100,12 +101,44 @@ pub fn stored(frame: &DataFrame, row: usize, width: usize) -> Result<&[u8]> {
         .context("Invalid JSON type information")
 }
 
+/// Decode each legacy `__original` record once for a batch so every column can
+/// derive its tags without parsing the JSON again.
+pub(crate) fn decoded_originals(
+    meta: &ProjectMeta,
+    frame: &DataFrame,
+    job: &JobContext,
+) -> Result<Option<Vec<Value>>> {
+    if column(meta) != Some(INTERNAL_ORIGINAL) {
+        return Ok(None);
+    }
+    let originals = frame.column(INTERNAL_ORIGINAL)?.as_materialized_series();
+    let mut records = Vec::with_capacity(frame.height());
+    for row in 0..frame.height() {
+        if row % 1024 == 0 {
+            job.check_cancelled()?;
+        }
+        records.push(
+            original_record_at(Some(originals), row).context("Cannot read original JSON record")?,
+        );
+    }
+    Ok(Some(records))
+}
+
+pub(crate) fn tags_from_records(records: &[Value], field: &ColumnMeta) -> Vec<u8> {
+    let path = decode_json_path(&field.source);
+    records
+        .iter()
+        .map(|record| original_json_field(Some(record), path.as_deref()).map_or(MISSING, of))
+        .collect()
+}
+
 /// Read JSON type tags for one projected column from a decoded batch.
 /// Returns `None` when the project has no type tags (plain CSV).
 pub(crate) fn frame_tags(
     meta: &ProjectMeta,
     frame: &DataFrame,
     field: &ColumnMeta,
+    job: &JobContext,
 ) -> Result<Option<Vec<u8>>> {
     match column(meta) {
         None => Ok(None),
@@ -113,15 +146,9 @@ pub(crate) fn frame_tags(
             .context("Missing or invalid JSON type information")
             .map(Some),
         Some(_) => {
-            let originals = frame.column(INTERNAL_ORIGINAL)?.as_materialized_series();
-            let path = decode_json_path(&field.source);
-            let mut tags = Vec::with_capacity(frame.height());
-            for row in 0..frame.height() {
-                let record = original_record_at(Some(originals), row)
-                    .context("Cannot read original JSON record")?;
-                tags.push(original_json_field(Some(&record), path.as_deref()).map_or(MISSING, of));
-            }
-            Ok(Some(tags))
+            let records = decoded_originals(meta, frame, job)?
+                .context("Cannot read original JSON records")?;
+            Ok(Some(tags_from_records(&records, field)))
         }
     }
 }
