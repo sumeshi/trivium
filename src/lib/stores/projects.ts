@@ -728,8 +728,9 @@ export function createProjectController(
         try {
           kinds = await backend.loadColumnKinds(edit.projectId);
         } catch {
+          // Keep the last known kind rather than dropping an inferred datetime
+          // while the profile refresh is temporarily unavailable.
           kinds = { ...currentKinds };
-          delete kinds[edit.columnId];
         }
         if (generation !== detailGeneration) return;
       }

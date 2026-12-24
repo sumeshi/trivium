@@ -83,7 +83,7 @@
   async function restoreRetryFocus(trigger: HTMLElement | null, page: TagInventory) {
     await tick();
     if (inventory !== page) return;
-    if (trigger?.isConnected && document.activeElement === trigger) return;
+    if (trigger && trigger !== document.body && trigger.isConnected && document.activeElement === trigger) return;
     if (document.activeElement && document.activeElement !== document.body
       && document.activeElement !== trigger) return;
     const target = previousPage?.isConnected ? previousPage
