@@ -6,7 +6,7 @@ use super::result_cache;
 use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::models::{ColumnMeta, ProjectMeta, ProjectRow};
-use crate::ops::rows::RowPage;
+use crate::ops::rows::{check_all_size, RowPage};
 use crate::search::trim_search_text;
 use crate::store::ProjectsStore;
 use crate::value_utils::CellColumns;
@@ -121,17 +121,14 @@ pub(crate) fn page_projection(
 }
 
 const ANALYSIS_COUNT_MISMATCH: &str = "Analysis page does not match the selected row count.";
-pub(in crate::ops) const MAX_ANALYSIS_ALL_ITEMS: usize = 200_000;
-pub(in crate::ops) const ANALYSIS_ALL_TOO_LARGE: &str = "Result exceeds 200,000 rows plus cells or 64 MiB of text. Use offset and limit or reduce pageColumns.";
 
 fn collect_bounded_analysis_ids<I: Iterator<Item = usize>>(
     total: usize,
+    columns: usize,
     selected: I,
 ) -> Result<Vec<usize>, AppError> {
-    if total > MAX_ANALYSIS_ALL_ITEMS {
-        return Err(AppError::InvalidInput(ANALYSIS_ALL_TOO_LARGE.into()));
-    }
-    Ok(selected.collect())
+    check_all_size(total, columns)?;
+    Ok(selected.take(total + 1).collect())
 }
 
 fn analysis_cacheable(total: usize) -> bool {
@@ -180,20 +177,19 @@ pub(in crate::ops) fn analysis_all_ids<I: Iterator<Item = usize>>(
     store: &ProjectsStore,
     meta: &ProjectMeta,
     selection: &impl serde::Serialize,
+    columns: usize,
     job: &JobContext,
     resolve: impl FnOnce() -> Result<(usize, I), AppError>,
 ) -> Result<Arc<Vec<usize>>, AppError> {
     let path = store.project_dir(&meta.id).join("data.parquet");
     let key = result_cache::analysis_cache_key(meta, &path, selection);
     if let Some(cached) = key.as_ref().and_then(result_cache::cache_lookup) {
-        if cached.ids.len() > MAX_ANALYSIS_ALL_ITEMS {
-            return Err(AppError::InvalidInput(ANALYSIS_ALL_TOO_LARGE.into()));
-        }
+        check_all_size(cached.ids.len(), columns)?;
         return Ok(cached.ids);
     }
     let (total, selected) = resolve()?;
     job.check_cancelled()?;
-    let ids = collect_bounded_analysis_ids(total, selected)?;
+    let ids = collect_bounded_analysis_ids(total, columns, selected)?;
     job.check_cancelled()?;
     if ids.len() != total {
         return Err(AppError::Message(ANALYSIS_COUNT_MISMATCH.into()));
@@ -234,8 +230,10 @@ mod tests {
 
     #[test]
     fn oversized_all_results_fail_before_collecting_ids() {
+        assert!(check_all_size(100_000, 1).is_ok());
         let error = collect_bounded_analysis_ids(
-            MAX_ANALYSIS_ALL_ITEMS + 1,
+            100_001,
+            1,
             std::iter::from_fn(|| -> Option<usize> {
                 panic!("oversized result must not materialize ids")
             }),

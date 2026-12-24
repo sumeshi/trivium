@@ -15,7 +15,6 @@ use std::{collections::HashMap, ops::Range};
 
 use serde::{Deserialize, Serialize};
 
-use super::query::{ANALYSIS_ALL_TOO_LARGE, MAX_ANALYSIS_ALL_ITEMS};
 use crate::{
     error::AppError,
     flags::normalize_flag_value,
@@ -54,7 +53,16 @@ pub struct AnalysisRowsResponse {
 const MAX_PAGE_ITEMS: usize = 100_000;
 const MAX_PAGE_BYTES: usize = 32 * 1024 * 1024;
 const PAGE_TOO_LARGE: &str = "Page exceeds 100,000 rows plus cells or 32 MiB of text. Use offset and limit or reduce pageColumns.";
+const MAX_ALL_ITEMS: usize = 200_000;
 const MAX_ALL_BYTES: usize = 64 * 1024 * 1024;
+const ALL_TOO_LARGE: &str = "Result exceeds 200,000 rows plus cells or 64 MiB of text. Use offset and limit or reduce pageColumns.";
+
+pub(super) fn check_all_size(total: usize, columns: usize) -> Result<(), AppError> {
+    if total > MAX_ALL_ITEMS / (1 + columns) {
+        return Err(AppError::InvalidInput(ALL_TOO_LARGE.into()));
+    }
+    Ok(())
+}
 
 impl AnalysisPage {
     pub(super) fn read<I: Iterator<Item = usize>>(
@@ -93,15 +101,6 @@ impl AnalysisPage {
         resolve: impl FnOnce() -> Result<(usize, I), AppError>,
     ) -> Result<AnalysisRowsResponse, AppError> {
         job.check_cancelled()?;
-        let ids = super::query::analysis_all_ids(store, meta, selection, job, resolve)?;
-        let total = ids.len();
-        if total > MAX_ANALYSIS_ALL_ITEMS {
-            return Err(AppError::InvalidInput(ANALYSIS_ALL_TOO_LARGE.into()));
-        }
-        let mut rows = Vec::new();
-        let mut offset = 0;
-        let mut items = 0usize;
-        let mut bytes = 0usize;
         let mut page = RowPage::new(
             meta,
             self.page_columns.as_deref(),
@@ -109,6 +108,18 @@ impl AnalysisPage {
             None,
             PageMode::Bounded,
         )?;
+        let ids = super::query::analysis_all_ids(
+            store,
+            meta,
+            selection,
+            page.visible.len(),
+            job,
+            resolve,
+        )?;
+        let total = ids.len();
+        let mut rows = Vec::new();
+        let mut offset = 0;
+        let mut bytes = 0usize;
         let mut db = existing_annotation_connection(&store.database_path(&meta.id))?;
         let tx = db.transaction().map_err(anyhow::Error::from)?;
         while offset < total {
@@ -127,10 +138,9 @@ impl AnalysisPage {
                 job,
             )?;
             for row in &page_rows {
-                items = items.saturating_add(1 + row.cells.len());
                 bytes = bytes.saturating_add(text_bytes(row));
-                if items > MAX_ANALYSIS_ALL_ITEMS || bytes > MAX_ALL_BYTES {
-                    return Err(AppError::InvalidInput(ANALYSIS_ALL_TOO_LARGE.into()));
+                if bytes > MAX_ALL_BYTES {
+                    return Err(AppError::InvalidInput(ALL_TOO_LARGE.into()));
                 }
             }
             offset = range.start + page_rows.len();

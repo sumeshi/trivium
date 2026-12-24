@@ -57,18 +57,9 @@ impl KindAccumulator {
         meta: Option<&ProjectMeta>,
         job: &JobContext,
     ) -> Result<(), AppError> {
-        let needs_legacy_originals = columns.iter().any(|column| {
-            !self
-                .0
-                .get(&column.id)
-                .is_some_and(|flags| flags.nonblank_kind() == ColumnKind::String)
-        });
-        let legacy_originals = match meta {
-            Some(meta) if needs_legacy_originals && json_kind::uses_original_records(meta) => {
-                json_kind::decoded_originals(meta, frame, job)?
-            }
-            _ => None,
-        };
+        let json = meta.filter(|source| json_kind::column(source).is_some());
+        let mut pending_originals = json;
+        let mut legacy_originals = None;
         for column in columns {
             let name = &column.id;
             if self
@@ -79,15 +70,18 @@ impl KindAccumulator {
                 continue;
             }
             let values = analysis_values(frame, column)?;
-            let tags = match meta {
-                Some(meta) if json_kind::column(meta).is_some() => {
+            let tags = match json {
+                Some(meta) => {
+                    if let Some(source) = pending_originals.take() {
+                        legacy_originals = json_kind::decoded_originals(source, frame, job)?;
+                    }
                     if let Some(records) = &legacy_originals {
                         Some(json_kind::tags_from_records(records, column))
                     } else {
                         json_kind::frame_tags(meta, frame, column, job)?
                     }
                 }
-                _ => json_kind::stored_tag_column(frame, columns.len(), column.order)?,
+                None => json_kind::stored_tag_column(frame, columns.len(), column.order)?,
             };
             let flags = self.0.entry(name.clone()).or_default();
             if let Some(tags) = tags {

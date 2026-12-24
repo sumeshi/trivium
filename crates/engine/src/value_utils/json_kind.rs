@@ -66,10 +66,6 @@ pub fn typed_width(meta: &ProjectMeta) -> Option<usize> {
     (column(meta) == Some(INTERNAL_JSON_TYPES)).then_some(meta.columns.len())
 }
 
-pub(crate) fn uses_original_records(meta: &ProjectMeta) -> bool {
-    column(meta) == Some(INTERNAL_ORIGINAL)
-}
-
 pub(super) fn number_kind(text: &str) -> CellKind {
     if text.contains(['.', 'e', 'E']) {
         CellKind::Float
