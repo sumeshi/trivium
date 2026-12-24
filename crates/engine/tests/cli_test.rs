@@ -1718,3 +1718,63 @@ fn automate_example_imports_and_searches_through_the_cli() {
     assert_eq!(rows[1]["row_index"], 2);
     assert_eq!(rows[0]["cells"]["c000002"]["text"], "login");
 }
+
+#[test]
+fn cli_desktop_workspace_protects_parent_preferences_from_export_overwrite() {
+    let root = tempfile::tempdir().unwrap();
+    let app_data = root.path().join("com.trivium.app");
+    let workspace = app_data.join("trivium");
+    let protected: Vec<(std::path::PathBuf, &[u8])> = vec![
+        (app_data.join("theme.json"), b"desktop theme"),
+        (app_data.join("appearance.json"), b"desktop appearance"),
+        (app_data.join("table-text-size.json"), b"90"),
+        (
+            app_data.join("themes/investigation.json"),
+            b"desktop theme profile",
+        ),
+        (
+            app_data.join("appearance/wallpaper.bin"),
+            b"desktop wallpaper",
+        ),
+    ];
+    for (path, contents) in &protected {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    }
+    let source = root.path().join("source.csv");
+    fs::write(&source, "event\nalpha\n").unwrap();
+    let mut cli = Session::start(&workspace);
+    let id = cli.call("import", json!({"path": source}))["meta"]["id"].clone();
+    for (path, contents) in &protected {
+        let reply = cli.request(
+            "export",
+            json!({
+                "projectId": id,
+                "destination": path,
+                "allowOverwrite": true,
+            }),
+        );
+        assert_eq!(reply["ok"], false, "{reply}");
+        assert_eq!(reply["error"]["code"], "operation_failed");
+        assert!(
+            reply["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("managed case storage"),
+            "{reply}"
+        );
+        assert_eq!(fs::read(path).unwrap(), *contents, "{}", path.display());
+    }
+    let new_theme = app_data.join("themes/new.json");
+    let reply = cli.request(
+        "export",
+        json!({
+            "projectId": id,
+            "destination": new_theme,
+            "allowOverwrite": true,
+        }),
+    );
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert!(!new_theme.exists());
+    cli.finish();
+}

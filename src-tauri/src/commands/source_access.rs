@@ -82,54 +82,97 @@ enum FileDropEvent {
     Enter {
         supported: usize,
         ignored: usize,
+        #[serde(rename = "nonUtf8")]
+        non_utf8: usize,
     },
     Over,
     Drop {
         batch: Uuid,
         paths: Vec<String>,
         ignored: usize,
+        #[serde(rename = "nonUtf8")]
+        non_utf8: usize,
     },
     Leave,
 }
 
-fn eligible_drop_file(path: &Path) -> Option<(String, PathBuf)> {
-    let extension = path.extension()?.to_str()?;
+enum DropCandidate {
+    Eligible(String, PathBuf),
+    Ignored,
+    UnsupportedEncoding,
+}
+
+struct ClassifiedDrop {
+    files: Vec<(String, PathBuf)>,
+    ignored: usize,
+    non_utf8: usize,
+}
+
+fn classify_drop_file(path: &Path) -> DropCandidate {
+    let Some(original) = path.to_str() else {
+        return DropCandidate::UnsupportedEncoding;
+    };
+    let Some(extension) = path.extension().and_then(|extension| extension.to_str()) else {
+        return DropCandidate::Ignored;
+    };
     if !["csv", "json", "jsonl", "ndjson"]
         .iter()
         .any(|allowed| extension.eq_ignore_ascii_case(allowed))
     {
-        return None;
+        return DropCandidate::Ignored;
     }
-    let original = path.to_str()?;
-    let canonical = path.canonicalize().ok()?;
-    canonical
-        .is_file()
-        .then(|| (original.to_owned(), canonical))
+    let Some(canonical) = path.canonicalize().ok() else {
+        return DropCandidate::Ignored;
+    };
+    if !canonical.is_file() {
+        return DropCandidate::Ignored;
+    }
+    DropCandidate::Eligible(original.to_owned(), canonical)
 }
 
-fn classify_dragged_files(paths: &[PathBuf]) -> (Vec<(String, PathBuf)>, usize) {
+fn classify_dragged_files(paths: &[PathBuf]) -> ClassifiedDrop {
     let mut seen = HashSet::new();
-    let files: Vec<_> = paths
-        .iter()
-        .filter(|path| seen.insert(path.as_os_str()))
-        .filter_map(|path| eligible_drop_file(path))
-        .collect();
-    let ignored = seen.len() - files.len();
-    (files, ignored)
+    let mut result = ClassifiedDrop {
+        files: Vec::new(),
+        ignored: 0,
+        non_utf8: 0,
+    };
+    for path in paths {
+        if !seen.insert(path.as_os_str()) {
+            continue;
+        }
+        match classify_drop_file(path) {
+            DropCandidate::Eligible(original, canonical) => {
+                result.files.push((original, canonical))
+            }
+            DropCandidate::Ignored => result.ignored += 1,
+            DropCandidate::UnsupportedEncoding => result.non_utf8 += 1,
+        }
+    }
+    result
 }
 
 impl DroppedSources {
     fn event(&self, event: &DragDropEvent) -> Option<FileDropEvent> {
         Some(match event {
             DragDropEvent::Enter { paths, .. } => {
-                let (files, ignored) = classify_dragged_files(paths);
+                let ClassifiedDrop {
+                    files,
+                    ignored,
+                    non_utf8,
+                } = classify_dragged_files(paths);
                 FileDropEvent::Enter {
                     supported: files.len(),
                     ignored,
+                    non_utf8,
                 }
             }
             DragDropEvent::Drop { paths, .. } => {
-                let (files, ignored) = classify_dragged_files(paths);
+                let ClassifiedDrop {
+                    files,
+                    ignored,
+                    non_utf8,
+                } = classify_dragged_files(paths);
                 let paths = files.iter().map(|(path, _)| path.clone()).collect();
                 let batch = Uuid::new_v4();
                 if !files.is_empty() {
@@ -142,6 +185,7 @@ impl DroppedSources {
                     batch,
                     paths,
                     ignored,
+                    non_utf8,
                 }
             }
             DragDropEvent::Over { .. } => FileDropEvent::Over,
@@ -218,7 +262,7 @@ mod tests {
         });
         assert_eq!(
             serde_json::to_value(hover).unwrap(),
-            serde_json::json!({ "type": "enter", "supported": 2, "ignored": 3 })
+            serde_json::json!({ "type": "enter", "supported": 2, "ignored": 3, "nonUtf8": 0 })
         );
         assert!(
             drops.0.lock().offered.is_none(),
@@ -231,7 +275,7 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(drop).unwrap(),
-            serde_json::json!({ "type": "drop", "batch":batch, "paths": [file], "ignored": 4 })
+            serde_json::json!({ "type": "drop", "batch": batch, "paths": [file], "ignored": 4, "nonUtf8": 0 })
         );
         let canonical = file.canonicalize().unwrap();
         let original = file.to_str().unwrap();
@@ -293,6 +337,58 @@ mod tests {
             drops.allows(other, &target),
             "unprocessed files stay available for retry"
         );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_dropped_paths_are_reported_instead_of_counted_as_unsupported() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+
+        let root =
+            std::env::temp_dir().join(format!("trivium-drop-encoding-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let valid = root.join("valid.csv");
+        std::fs::write(&valid, "id\n1\n").unwrap();
+        let invalid = root.join(OsString::from_vec(b"bad-\xff.csv".to_vec()));
+        std::fs::write(&invalid, "id\n2\n").unwrap();
+        let drops = DroppedSources::default();
+        let position = tauri::PhysicalPosition::new(0., 0.);
+        let hover = drops.event(&DragDropEvent::Enter {
+            paths: vec![valid.clone(), invalid.clone()],
+            position,
+        });
+        assert_eq!(
+            serde_json::to_value(hover).unwrap(),
+            serde_json::json!({
+                "type": "enter",
+                "supported": 1,
+                "ignored": 0,
+                "nonUtf8": 1
+            })
+        );
+        let drop = drops.event(&DragDropEvent::Drop {
+            paths: vec![valid.clone(), invalid],
+            position,
+        });
+        let Some(FileDropEvent::Drop {
+            batch,
+            paths,
+            ignored,
+            non_utf8,
+        }) = drop
+        else {
+            panic!("missing drop");
+        };
+        assert_eq!(paths, vec![valid.to_str().unwrap().to_owned()]);
+        assert_eq!((ignored, non_utf8), (0, 1));
+        assert!(drops
+            .0
+            .lock()
+            .offered
+            .as_ref()
+            .is_some_and(|offer| { offer.id == batch && offer.files.len() == 1 }));
         std::fs::remove_dir_all(root).unwrap();
     }
 }

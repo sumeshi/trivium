@@ -190,6 +190,50 @@ fn a_configured_preferences_root_protects_only_owned_paths_and_allows_confirmed_
     .is_err());
 }
 
+#[test]
+fn desktop_layout_detection_protects_parent_preferences_without_blocking_ordinary_stores() {
+    let base = std::env::temp_dir().join(format!("trivium-desktop-detect-{}", Uuid::new_v4()));
+
+    let named_root = base.join("named/com.trivium.app");
+    fs::create_dir_all(named_root.join("trivium")).unwrap();
+    let named_store = ProjectsStore::new(named_root.join("trivium")).unwrap();
+    for path in [
+        named_root.join("theme.json"),
+        named_root.join("appearance.json"),
+        named_root.join("table-text-size.json"),
+        named_root.join("themes/new.json"),
+        named_root.join("appearance/wallpaper.bin"),
+    ] {
+        assert!(
+            validate_destination(&path, &named_store, true).is_err(),
+            "{}",
+            path.display()
+        );
+    }
+
+    let marked_root = base.join("marked");
+    fs::create_dir_all(marked_root.join("themes")).unwrap();
+    fs::write(marked_root.join("theme.json"), b"{}").unwrap();
+    let marked_store = ProjectsStore::new(marked_root.join("trivium")).unwrap();
+    for path in [
+        marked_root.join("theme.json"),
+        marked_root.join("themes/user.json"),
+    ] {
+        assert!(
+            validate_destination(&path, &marked_store, true).is_err(),
+            "{}",
+            path.display()
+        );
+    }
+
+    let ordinary_root = base.join("ordinary");
+    let ordinary_store = ProjectsStore::new(ordinary_root.join("trivium")).unwrap();
+    let output = ordinary_root.join("theme.json");
+    fs::write(&output, b"saved output").unwrap();
+    assert!(validate_destination(&output, &ordinary_store, true).is_ok());
+    fs::remove_dir_all(base).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn symlinked_files_and_directory_aliases_preserve_managed_storage() {

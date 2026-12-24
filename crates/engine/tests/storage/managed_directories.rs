@@ -51,6 +51,46 @@ fn non_directory_projects_root_is_rejected() {
 
 #[cfg(unix)]
 #[test]
+fn created_managed_workspace_directories_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let workspace = root.path().join("workspace");
+    let source = root.path().join("events.csv");
+    fs::write(&source, b"id,value\n1,keep\n").unwrap();
+    let store = ProjectsStore::new(workspace.clone()).unwrap();
+    let project = create_project(&store, crate::common::import_payload(&source)).unwrap();
+    for directory in [
+        workspace.clone(),
+        workspace.join("projects"),
+        store.project_dir(&project.meta.id),
+        store.staging_root(),
+    ] {
+        assert_eq!(
+            fs::metadata(&directory).unwrap().permissions().mode() & 0o777,
+            0o700,
+            "{}",
+            directory.display()
+        );
+    }
+    delete_project(
+        &store,
+        ProjectRequest {
+            project_id: project.meta.id,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        fs::metadata(store.trash_root())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn symlinked_projects_root_is_rejected() {
     use std::os::unix::fs::symlink;
     let root = tempfile::tempdir().unwrap();

@@ -394,10 +394,14 @@ fn import_file(destination: &Path, source: &Path) -> Result<WallpaperImage, Wall
     managed_directory(destination, true)?;
     let temporary = destination.with_file_name(format!(".wallpaper-{}.tmp", Uuid::new_v4()));
     let result = (|| -> io::Result<()> {
-        let mut file = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&temporary)?;
+        let mut options = OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temporary)?;
         file.write_all(&prepared.bytes)?;
         file.sync_all()?;
         drop(file);

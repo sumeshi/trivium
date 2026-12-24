@@ -17,7 +17,7 @@ test('native drops stage exactly the paths accepted by the native file check', a
   const { drop, selected, notices } = fixture();
   const paths = ['/tmp/調査 one.CSV', 'C:\\logs\\two.JSONL', '/tmp/three.ndjson', '/tmp/four.json'];
   drop.handle({ type: 'enter', supported: 4, ignored: 0 });
-  assert.deepEqual(get(drop.state), { supported: 4, ignored: 0, blocked: null });
+  assert.deepEqual(get(drop.state), { supported: 4, ignored: 0, nonUtf8: 0, blocked: null });
   assert.deepEqual(selected, []);
   await drop.handle({ type: 'drop', batch: 'first', paths, ignored: 0 });
   assert.equal(get(drop.state), null);
@@ -41,13 +41,25 @@ test('leave, Escape-style clear and disposal never change the pending selection'
 test('unsupported files are reported and mixed drops stage only supported paths', async () => {
   const { drop, selected, notices } = fixture();
   drop.handle({ type: 'enter', supported: 0, ignored: 1 });
-  assert.deepEqual(get(drop.state), { supported: 0, ignored: 1, blocked: null });
+  assert.deepEqual(get(drop.state), { supported: 0, ignored: 1, nonUtf8: 0, blocked: null });
   await drop.handle({ type: 'drop', batch: 'first', paths: [], ignored: 1 });
   assert.deepEqual(selected, []);
   assert.equal(notices[0], UNSUPPORTED_DROP);
   await drop.handle({ type: 'drop', batch: 'first', paths: ['one.csv'], ignored: 1 });
   assert.deepEqual(selected, [['one.csv']]);
   assert.equal(notices[1], `1 unsupported item skipped. ${UNSUPPORTED_DROP}`);
+});
+
+test('non-UTF-8 dropped paths are reported separately from unsupported files', async () => {
+  const { drop, selected, notices } = fixture();
+  drop.handle({ type: 'enter', supported: 1, ignored: 0, nonUtf8: 1 });
+  assert.deepEqual(get(drop.state), { supported: 1, ignored: 0, nonUtf8: 1, blocked: null });
+  await drop.handle({ type: 'drop', batch: 'first', paths: ['one.csv'], ignored: 0, nonUtf8: 1 });
+  assert.deepEqual(selected, [['one.csv']]);
+  assert.equal(notices[0], '1 item has a path that cannot be represented as UTF-8 and will be skipped.');
+  await drop.handle({ type: 'drop', batch: 'second', paths: [], ignored: 0, nonUtf8: 2 });
+  assert.deepEqual(selected, [['one.csv']]);
+  assert.equal(notices[1], '2 items have paths that cannot be represented as UTF-8 and will be skipped.');
 });
 
 test('the case-sensitive picker admits supported data extensions in mixed case', () => {
