@@ -5,9 +5,7 @@ use trivium_engine::{
     jobs::{queue_job, JobContext, JobKind, ProgressFn, PROGRESS_INTERVAL},
     ops::{
         flags::{update_annotation, UpdateAnnotationPayload},
-        projects::{
-            arm_delete_fault, clear_delete_faults, delete_project, DeleteFault, ProjectRequest,
-        },
+        projects::{arm_delete_fault, delete_project, DeleteFault, ProjectRequest},
         rows::{query_project_rows_with_job, QueryRowsPayload, QuerySpec},
     },
     storage::project_database_path,
@@ -140,9 +138,8 @@ fn cleanup_failure_keeps_owned_trash_and_logically_deletes_the_case() {
     let protected = case.join("protected-fixture");
     fs::create_dir(&protected).unwrap();
     fs::write(protected.join("locked"), b"retained cleanup fixture").unwrap();
-    arm_delete_fault(&fixture.store.trash_root(), DeleteFault::Cleanup);
+    let _guard = arm_delete_fault(&fixture.store.trash_root(), DeleteFault::Cleanup);
     let result = fixture.delete();
-    clear_delete_faults();
     result.expect("the atomic move committed logical deletion before cleanup");
     assert!(fixture.store.try_find(&fixture.id).unwrap().is_none());
     assert!(!case.exists());

@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 
 from row_navigation import WebView
 from native_file_picker import _OwnedDialog, _confirm_gtk, _windows_save_action
-from runtime import ApplicationSession, isolated_environment, debuggable_webview, emit_failure_annotation, _select_windows_main_window, _cleanup_workspace, native_workspace, PickerStep, PickerTimeout, native_app_data_root, resolve_app_data_directory, APP_DATA_ROOT_ENV
+from runtime import ApplicationSession, isolated_environment, debuggable_webview, emit_failure_annotation, _select_windows_main_window, _cleanup_workspace, native_workspace, PickerStep, PickerTimeout, native_app_data_root, resolve_app_data_directory, APP_DATA_ROOT_ENV, NATIVE_WORKSPACE_MARKER, NATIVE_WORKSPACE_MARKER_TEXT, mark_native_workspace, validate_native_app_data_root
 
 
 class Process:
@@ -112,6 +112,8 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(environment[APP_DATA_ROOT_ENV], str(expected))
             self.assertTrue(expected.is_relative_to(root.resolve()))
             self.assertTrue(expected.is_dir())
+            marker = root.resolve() / NATIVE_WORKSPACE_MARKER
+            self.assertEqual(marker.read_text(encoding="utf-8"), NATIVE_WORKSPACE_MARKER_TEXT)
 
     def test_resolved_app_data_directory_must_stay_inside_the_workspace_root(self):
         class FakeWeb:
@@ -122,6 +124,7 @@ class RuntimeTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as outside:
             root = Path(directory)
+            mark_native_workspace(root)
             expected = native_app_data_root(root)
             expected.mkdir(parents=True, exist_ok=True)
             self.assertEqual(resolve_app_data_directory(FakeWeb({"path": str(expected)}), root), expected)
@@ -129,6 +132,77 @@ class RuntimeTests(unittest.TestCase):
                           {"path": str(root / "data" / "other")}]:
                 with self.subTest(value=value), self.assertRaises(AssertionError):
                     resolve_app_data_directory(FakeWeb(value), root)
+
+    def test_native_app_data_validation_rejects_missing_markers_and_unsafe_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            with self.assertRaisesRegex(AssertionError, "marker"):
+                native_app_data_root(workspace)
+            mark_native_workspace(workspace)
+            expected = native_app_data_root(workspace)
+            self.assertEqual(expected, workspace.resolve() / "data" / "com.trivium.native-tests")
+            with self.assertRaisesRegex(AssertionError, "filesystem root"):
+                native_app_data_root(Path(workspace.anchor))
+
+            marker = workspace.resolve() / NATIVE_WORKSPACE_MARKER
+            marker.write_text("not-the-test-marker", encoding="utf-8")
+            with self.assertRaisesRegex(AssertionError, "marker"):
+                native_app_data_root(workspace)
+            marker.write_text(NATIVE_WORKSPACE_MARKER_TEXT, encoding="utf-8")
+
+            data = workspace / "data"
+            data.write_text("not a directory", encoding="utf-8")
+            with self.assertRaisesRegex(AssertionError, "directory"):
+                native_app_data_root(workspace)
+            data.unlink()
+            data.mkdir()
+            expected.write_text("not a directory", encoding="utf-8")
+            with self.assertRaisesRegex(AssertionError, "directory"):
+                native_app_data_root(workspace)
+            expected.unlink()
+            expected.mkdir()
+            self.assertEqual(native_app_data_root(workspace), workspace.resolve() / "data" / "com.trivium.native-tests")
+            self.assertEqual(validate_native_app_data_root(expected), expected.resolve())
+            expected.rmdir()
+            with self.assertRaisesRegex(AssertionError, "missing"):
+                validate_native_app_data_root(expected)
+
+    @unittest.skipIf(os.name == "nt", "Creating filesystem links on Windows can require a privilege")
+    def test_native_app_data_validation_rejects_symlinked_roots_markers_and_directories(self):
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as outside:
+            base, external = Path(directory), Path(outside)
+            workspace = base / "workspace"
+            workspace.mkdir()
+            mark_native_workspace(workspace)
+            alias = base / "alias"
+            alias.symlink_to(workspace, target_is_directory=True)
+            with self.assertRaisesRegex(AssertionError, "symlink"):
+                mark_native_workspace(alias)
+
+            marker_target = external / "marker"
+            marker_target.write_text(NATIVE_WORKSPACE_MARKER_TEXT, encoding="utf-8")
+            marker_workspace = base / "marker-workspace"
+            marker_workspace.mkdir()
+            (marker_workspace / NATIVE_WORKSPACE_MARKER).symlink_to(marker_target)
+            with self.assertRaisesRegex(AssertionError, "symlink"):
+                mark_native_workspace(marker_workspace)
+
+            data_workspace = base / "data-workspace"
+            data_workspace.mkdir()
+            mark_native_workspace(data_workspace)
+            (data_workspace / "data").symlink_to(external, target_is_directory=True)
+            with self.assertRaisesRegex(AssertionError, "symlink"):
+                native_app_data_root(data_workspace)
+
+            app_workspace = base / "app-workspace"
+            app_workspace.mkdir()
+            mark_native_workspace(app_workspace)
+            (app_workspace / "data").mkdir()
+            (app_workspace / "data" / "com.trivium.native-tests").symlink_to(external, target_is_directory=True)
+            with self.assertRaisesRegex(AssertionError, "symlink"):
+                native_app_data_root(app_workspace)
+            with self.assertRaisesRegex(AssertionError, "symlink"):
+                validate_native_app_data_root(app_workspace / "data" / "com.trivium.native-tests")
 
     def test_gtk_open_retries_only_the_same_pending_focused_chooser(self):
         for done, window, focused, retry in [
@@ -392,6 +466,26 @@ class RuntimeTests(unittest.TestCase):
                         environment[APP_DATA_ROOT_ENV] = value
                     with self.assertRaisesRegex(AssertionError, 'absolute TRIVIUM_NATIVE_APP_DATA_ROOT'):
                         ApplicationSession(root / 'debug' / 'trivium.exe', environment, root, platform='nt')
+                    start.assert_not_called()
+
+    def test_windows_requires_a_marked_isolated_app_data_root_before_launch(self):
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as outside:
+            root, external = Path(directory), Path(outside)
+            environment = isolated_environment(root)
+            unmarked = external / "workspace"
+            (unmarked / "data" / "com.trivium.native-tests").mkdir(parents=True)
+            invalid = [
+                root,
+                root / "data",
+                Path(root.anchor),
+                unmarked / "data" / "com.trivium.native-tests",
+                external / "elsewhere" / "com.trivium.native-tests",
+            ]
+            for value in invalid:
+                with self.subTest(value=value), patch('runtime.start_driver') as start:
+                    invalid_environment = dict(environment, **{APP_DATA_ROOT_ENV: str(value)})
+                    with self.assertRaisesRegex(AssertionError, 'isolated TRIVIUM_NATIVE_APP_DATA_ROOT'):
+                        ApplicationSession(root / 'debug' / 'trivium.exe', invalid_environment, root, platform='nt')
                     start.assert_not_called()
 
     def test_runtime_pin_must_exist_before_spawning_the_application(self):

@@ -3,7 +3,8 @@
 
 use std::{
     ffi::OsStr,
-    path::{Path, PathBuf},
+    fs,
+    path::{Component, Path, PathBuf},
 };
 
 use anyhow::{bail, Context, Result};
@@ -11,6 +12,8 @@ use tauri::utils::config::{AppDirectoriesOverride, WindowConfig};
 
 const NATIVE_TEST_IDENTIFIER: &str = "com.trivium.native-tests";
 const APP_DATA_ROOT_ENV: &str = "TRIVIUM_NATIVE_APP_DATA_ROOT";
+const NATIVE_WORKSPACE_MARKER: &str = ".trivium-native-workspace";
+const NATIVE_WORKSPACE_MARKER_TEXT: &str = "trivium-native-workspace\n";
 
 pub struct NativeWindow {
     config: WindowConfig,
@@ -55,6 +58,18 @@ fn settings(
     }))
 }
 
+fn require_physical_directory(path: &Path, label: &str) -> Result<()> {
+    let metadata = fs::symlink_metadata(path)
+        .with_context(|| format!("{label} must be an existing directory: {}", path.display()))?;
+    if metadata.file_type().is_symlink() {
+        bail!("{label} must not be a symlink: {}", path.display());
+    }
+    if !metadata.is_dir() {
+        bail!("{label} must be a directory: {}", path.display());
+    }
+    Ok(())
+}
+
 fn app_data_root(identifier: &str, root: Option<&OsStr>) -> Result<PathBuf> {
     if identifier != NATIVE_TEST_IDENTIFIER {
         bail!("Windows native app-data isolation is limited to the com.trivium.native-tests automation build.");
@@ -63,6 +78,74 @@ fn app_data_root(identifier: &str, root: Option<&OsStr>) -> Result<PathBuf> {
     let root = PathBuf::from(root);
     if !root.is_absolute() {
         bail!("Windows native automation requires an absolute TRIVIUM_NATIVE_APP_DATA_ROOT");
+    }
+    if root
+        .components()
+        .any(|component| matches!(component, Component::CurDir | Component::ParentDir))
+    {
+        bail!("Windows native automation requires a normalized TRIVIUM_NATIVE_APP_DATA_ROOT");
+    }
+    if root.file_name().and_then(OsStr::to_str) != Some(NATIVE_TEST_IDENTIFIER) {
+        bail!(
+            "Windows native automation requires TRIVIUM_NATIVE_APP_DATA_ROOT to use the isolated native-test identifier"
+        );
+    }
+    let data = root
+        .parent()
+        .context("TRIVIUM_NATIVE_APP_DATA_ROOT must stay under a workspace data directory")?;
+    if data.file_name().and_then(OsStr::to_str) != Some("data") {
+        bail!("TRIVIUM_NATIVE_APP_DATA_ROOT must stay under a workspace data directory");
+    }
+    let workspace = data
+        .parent()
+        .context("TRIVIUM_NATIVE_APP_DATA_ROOT must stay inside a marked workspace")?;
+    if workspace.parent().is_none() {
+        bail!(
+            "TRIVIUM_NATIVE_APP_DATA_ROOT must stay inside a marked workspace, not a filesystem root"
+        );
+    }
+    require_physical_directory(workspace, "Windows native workspace root")?;
+    require_physical_directory(data, "Windows native workspace data directory")?;
+    require_physical_directory(&root, "Windows native app-data root")?;
+    let marker = workspace.join(NATIVE_WORKSPACE_MARKER);
+    let marker_metadata = fs::symlink_metadata(&marker).with_context(|| {
+        format!(
+            "Windows native automation requires the test workspace marker: {}",
+            marker.display()
+        )
+    })?;
+    if marker_metadata.file_type().is_symlink() {
+        bail!(
+            "Windows native workspace marker must not be a symlink: {}",
+            marker.display()
+        );
+    }
+    if !marker_metadata.is_file() {
+        bail!(
+            "Windows native workspace marker must be a regular file: {}",
+            marker.display()
+        );
+    }
+    let marker_text = fs::read_to_string(&marker)
+        .with_context(|| format!("failed to read {}", marker.display()))?;
+    if marker_text != NATIVE_WORKSPACE_MARKER_TEXT {
+        bail!(
+            "Windows native workspace marker is invalid: {}",
+            marker.display()
+        );
+    }
+    let canonical_workspace = fs::canonicalize(workspace)
+        .with_context(|| format!("failed to resolve workspace {}", workspace.display()))?;
+    let canonical_root = fs::canonicalize(&root)
+        .with_context(|| format!("failed to resolve app-data root {}", root.display()))?;
+    if canonical_root
+        != canonical_workspace
+            .join("data")
+            .join(NATIVE_TEST_IDENTIFIER)
+    {
+        bail!(
+            "TRIVIUM_NATIVE_APP_DATA_ROOT must stay inside the marked workspace without symlink traversal"
+        );
     }
     Ok(root)
 }
@@ -174,20 +257,131 @@ mod tests {
         }
     }
 
+    struct TestWorkspace {
+        root: PathBuf,
+        app_data: PathBuf,
+    }
+
+    impl TestWorkspace {
+        fn new() -> Self {
+            let root =
+                std::env::temp_dir().join(format!("trivium-native-test-{}", uuid::Uuid::new_v4()));
+            let app_data = root.join("data").join(NATIVE_TEST_IDENTIFIER);
+            fs::create_dir_all(&app_data).unwrap();
+            fs::write(
+                root.join(NATIVE_WORKSPACE_MARKER),
+                NATIVE_WORKSPACE_MARKER_TEXT,
+            )
+            .unwrap();
+            Self { root, app_data }
+        }
+    }
+
+    impl Drop for TestWorkspace {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
     #[test]
     fn app_data_isolation_is_limited_to_dedicated_absolute_automation_roots() {
-        let root = profile();
+        let workspace = TestWorkspace::new();
         assert_eq!(
-            app_data_root(NATIVE_TEST_IDENTIFIER, Some(root.as_os_str())).unwrap(),
-            root
+            app_data_root(NATIVE_TEST_IDENTIFIER, Some(workspace.app_data.as_os_str())).unwrap(),
+            workspace.app_data
         );
         for identifier in ["com.trivium.app", "com.trivium.other"] {
-            assert!(app_data_root(identifier, Some(root.as_os_str())).is_err());
+            assert!(app_data_root(identifier, Some(workspace.app_data.as_os_str())).is_err());
         }
         assert!(app_data_root(NATIVE_TEST_IDENTIFIER, None).is_err());
         assert!(app_data_root(
             NATIVE_TEST_IDENTIFIER,
             Some(Path::new("relative/root").as_os_str())
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn app_data_isolation_requires_a_marked_workspace_and_matching_layout() {
+        let missing_marker = TestWorkspace::new();
+        fs::remove_file(missing_marker.root.join(NATIVE_WORKSPACE_MARKER)).unwrap();
+        assert!(app_data_root(
+            NATIVE_TEST_IDENTIFIER,
+            Some(missing_marker.app_data.as_os_str())
+        )
+        .is_err());
+
+        let invalid_marker = TestWorkspace::new();
+        fs::write(
+            invalid_marker.root.join(NATIVE_WORKSPACE_MARKER),
+            "not the marker",
+        )
+        .unwrap();
+        assert!(app_data_root(
+            NATIVE_TEST_IDENTIFIER,
+            Some(invalid_marker.app_data.as_os_str())
+        )
+        .is_err());
+
+        let unnormalized = TestWorkspace::new();
+        let with_parent = unnormalized
+            .app_data
+            .join("..")
+            .join(NATIVE_TEST_IDENTIFIER);
+        assert!(app_data_root(NATIVE_TEST_IDENTIFIER, Some(with_parent.as_os_str())).is_err());
+
+        let wrong_parent = TestWorkspace::new();
+        let misplaced = wrong_parent.root.join("other").join(NATIVE_TEST_IDENTIFIER);
+        fs::create_dir_all(&misplaced).unwrap();
+        assert!(app_data_root(NATIVE_TEST_IDENTIFIER, Some(misplaced.as_os_str())).is_err());
+
+        let regular_file = TestWorkspace::new();
+        fs::remove_dir(&regular_file.app_data).unwrap();
+        fs::write(&regular_file.app_data, b"fixture").unwrap();
+        assert!(app_data_root(
+            NATIVE_TEST_IDENTIFIER,
+            Some(regular_file.app_data.as_os_str())
+        )
+        .is_err());
+        assert!(app_data_root(NATIVE_TEST_IDENTIFIER, Some(Path::new("/").as_os_str())).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn app_data_isolation_rejects_symlink_roots_and_components() {
+        use std::os::unix::fs::symlink;
+
+        let workspace = TestWorkspace::new();
+        let alias = workspace.root.with_file_name(format!(
+            "trivium-native-test-alias-{}",
+            uuid::Uuid::new_v4()
+        ));
+        symlink(&workspace.root, &alias).unwrap();
+        let aliased_root = alias.join("data").join(NATIVE_TEST_IDENTIFIER);
+        assert!(app_data_root(NATIVE_TEST_IDENTIFIER, Some(aliased_root.as_os_str())).is_err());
+        fs::remove_file(&alias).unwrap();
+
+        let linked = TestWorkspace::new();
+        let target = std::env::temp_dir().join(format!(
+            "trivium-native-test-target-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&target).unwrap();
+        fs::remove_dir(&linked.app_data).unwrap();
+        symlink(&target, &linked.app_data).unwrap();
+        assert!(app_data_root(NATIVE_TEST_IDENTIFIER, Some(linked.app_data.as_os_str())).is_err());
+        fs::remove_file(&linked.app_data).unwrap();
+        let _ = fs::remove_dir_all(&target);
+
+        let marker_link = TestWorkspace::new();
+        let marker_target = marker_link.root.join("marker-target");
+        fs::write(&marker_target, NATIVE_WORKSPACE_MARKER_TEXT).unwrap();
+        let marker = marker_link.root.join(NATIVE_WORKSPACE_MARKER);
+        fs::remove_file(&marker).unwrap();
+        symlink(&marker_target, &marker).unwrap();
+        assert!(app_data_root(
+            NATIVE_TEST_IDENTIFIER,
+            Some(marker_link.app_data.as_os_str())
         )
         .is_err());
     }

@@ -7,7 +7,7 @@ import uuid
 
 from checks.files.import_refinements import _check_incomplete_skipped_preview
 from checks.workspace.storage_responsiveness import _case_database
-from runtime import native_app_data_root
+from runtime import mark_native_workspace, native_app_data_root
 
 
 class SkippedPreviewStorageTests(unittest.TestCase):
@@ -17,6 +17,7 @@ class SkippedPreviewStorageTests(unittest.TestCase):
             workspace = base / "workspace"
             workspace.mkdir()
             owner = str(uuid.uuid4())
+            mark_native_workspace(base)
             database = (native_app_data_root(base) / "trivium" / "projects" / owner
                         / "project.sqlite")
             database.parent.mkdir(parents=True)
