@@ -11,11 +11,14 @@ pub async fn save_preset(
     state: State<'_, AppState>,
     payload: SavePresetPayload,
 ) -> Result<(), StorageWriteFailure> {
-    let selection = state.save_destinations.take(
-        super::save_destination::SaveKind::Preset,
-        Some(payload.project_id),
-        &payload.destination,
-    )?;
+    let selection = state
+        .save_destinations
+        .take(
+            super::save_destination::SaveKind::Preset,
+            Some(payload.project_id),
+            &payload.destination,
+        )
+        .map_err(StorageWriteFailure::rejected)?;
     let store = state.projects.clone().with_selected_output(selection);
     run_storage_write(payload.project_id, move || {
         ops::preset::save_preset(&store, payload)

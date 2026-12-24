@@ -101,12 +101,10 @@ pub(crate) enum PickerKind {
     Wallpaper,
 }
 
-const DATA_EXTENSIONS: &[&str] = &["csv", "json", "jsonl", "ndjson"];
-
 impl PickerKind {
     fn extensions(self) -> &'static [&'static str] {
         match self {
-            Self::Data => DATA_EXTENSIONS,
+            Self::Data => &["csv", "json", "jsonl", "ndjson"],
             Self::Theme | Self::Pattern | Self::Preset => &["json"],
             Self::Iocs => &["csv"],
             Self::Wallpaper => &["png", "jpg", "jpeg", "webp"],
@@ -121,6 +119,19 @@ impl PickerKind {
                     .iter()
                     .any(|allowed| extension.eq_ignore_ascii_case(allowed))
             })
+    }
+
+    fn resolve(self, path: &Path) -> Result<PathBuf, &'static str> {
+        if !self.accepts(path) {
+            return Err("Choose a supported file type.");
+        }
+        let canonical = path
+            .canonicalize()
+            .map_err(|_| "Choose an existing file.")?;
+        if !canonical.is_file() || !self.accepts(&canonical) {
+            return Err("Choose a regular file of the supported type.");
+        }
+        Ok(canonical)
     }
 
     fn dialog(self) -> (&'static str, &'static str, bool) {
@@ -141,23 +152,16 @@ impl PickerKind {
 
 fn case_variants(extension: &str) -> Vec<String> {
     let mut variants = vec![String::new()];
-    for letter in extension.to_ascii_lowercase().chars() {
+    for letter in extension.chars() {
+        let mut upper = variants.clone();
+        for value in &mut variants {
+            value.push(letter.to_ascii_lowercase());
+        }
         if letter.is_ascii_alphabetic() {
-            let upper = letter.to_ascii_uppercase();
-            variants = variants
-                .into_iter()
-                .flat_map(|prefix| {
-                    let mut lower = prefix.clone();
-                    lower.push(letter);
-                    let mut upper_text = prefix;
-                    upper_text.push(upper);
-                    [lower, upper_text]
-                })
-                .collect();
-        } else {
-            for variant in &mut variants {
-                variant.push(letter);
+            for value in &mut upper {
+                value.push(letter.to_ascii_uppercase());
             }
+            variants.extend(upper);
         }
     }
     variants
@@ -304,15 +308,7 @@ pub async fn choose_import_files(
             .simplified()
             .into_path()
             .map_err(|_| "Choose a local file.".to_owned())?;
-        if !kind.accepts(&path) {
-            return Err("Choose a supported file type.".into());
-        }
-        let canonical = path
-            .canonicalize()
-            .map_err(|_| "Choose an existing file.".to_owned())?;
-        if !canonical.is_file() || !kind.accepts(&canonical) {
-            return Err("Choose a regular file of the supported type.".into());
-        }
+        let canonical = kind.resolve(&path)?;
         let original = path
             .to_str()
             .map(str::to_owned)
@@ -383,21 +379,9 @@ fn classify_drop_file(path: &Path) -> DropCandidate {
     let Some(original) = path.to_str() else {
         return DropCandidate::UnsupportedEncoding;
     };
-    let Some(extension) = path.extension().and_then(|extension| extension.to_str()) else {
+    let Ok(canonical) = PickerKind::Data.resolve(path) else {
         return DropCandidate::Ignored;
     };
-    if !DATA_EXTENSIONS
-        .iter()
-        .any(|allowed| extension.eq_ignore_ascii_case(allowed))
-    {
-        return DropCandidate::Ignored;
-    }
-    let Some(canonical) = path.canonicalize().ok() else {
-        return DropCandidate::Ignored;
-    };
-    if !canonical.is_file() {
-        return DropCandidate::Ignored;
-    }
     DropCandidate::Eligible(original.to_owned(), canonical)
 }
 

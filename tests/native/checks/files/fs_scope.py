@@ -68,7 +68,7 @@ def _export_theme(web, path: Path, contents: str, *, denied=False, report: dict)
     error = web.async_script("""
       const done=arguments[arguments.length-1];
       window.__TAURI_INTERNALS__.invoke(arguments[0],{kind:'theme',destination:arguments[1],contents:arguments[2]})
-        .then(()=>done(null),error=>done(String(error)));
+        .then(()=>done(null),error=>done(error?.rejection ?? String(error)));
     """, command, str(path), contents)
     if denied:
         assert error == "Choose the output file in the Save dialog first."

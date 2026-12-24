@@ -122,8 +122,7 @@ export async function awaitAnnotationWritesChecked(
   if (signal?.aborted) throw new Error(ERROR_MESSAGES.cancelled);
   if (isActive && !isActive()) return;
   for (const { id, queue } of sources) {
-    if (queue.tail === idle && queue.failures === queue.acknowledgedFailures
-      && queues.get(id) === queue) queues.delete(id);
+    if (queue.tail === idle && queues.get(id) === queue) queues.delete(id);
   }
   checkAnnotationFailures(sources, label);
 }

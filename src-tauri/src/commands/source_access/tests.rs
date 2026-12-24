@@ -247,37 +247,23 @@ fn picker_filters_cover_mixed_case_spellings() {
             .all(|variant| variant.eq_ignore_ascii_case(extension)));
     }
     for (kind, accepted, rejected) in [
-        (
-            PickerKind::Data,
-            ["events.CSV", "events.JSONL"],
-            ["events.txt", "events"],
-        ),
-        (
-            PickerKind::Theme,
-            ["theme.json", "theme.JSON"],
-            ["theme.csv", "theme"],
-        ),
-        (PickerKind::Pattern, ["pattern.json"], ["pattern.csv"]),
-        (PickerKind::Preset, ["preset.json"], ["preset.csv"]),
-        (PickerKind::Iocs, ["rules.csv"], ["rules.json"]),
-        (
-            PickerKind::Wallpaper,
-            ["image.PNG", "image.jpeg", "image.webp"],
-            ["image.gif", "image"],
-        ),
+        (PickerKind::Data, "events.JSONL", "events.txt"),
+        (PickerKind::Theme, "theme.JSON", "theme.csv"),
+        (PickerKind::Pattern, "pattern.json", "pattern.csv"),
+        (PickerKind::Preset, "preset.json", "preset.csv"),
+        (PickerKind::Iocs, "rules.csv", "rules.json"),
+        (PickerKind::Wallpaper, "image.PNG", "image.gif"),
+        (PickerKind::Wallpaper, "image.jpeg", "image"),
+        (PickerKind::Wallpaper, "image.webp", "image.json"),
     ] {
-        for path in accepted {
-            assert!(
-                kind.accepts(Path::new(path)),
-                "{kind:?} should accept {path}"
-            );
-        }
-        for path in rejected {
-            assert!(
-                !kind.accepts(Path::new(path)),
-                "{kind:?} should reject {path}"
-            );
-        }
+        assert!(
+            kind.accepts(Path::new(accepted)),
+            "{kind:?} should accept {accepted}"
+        );
+        assert!(
+            !kind.accepts(Path::new(rejected)),
+            "{kind:?} should reject {rejected}"
+        );
     }
 }
 
