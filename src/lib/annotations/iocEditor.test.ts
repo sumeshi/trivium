@@ -390,6 +390,21 @@ test('a failed apply-status write reports committed annotations without leaving 
   f.editor.dispose();
 });
 
+test('a rejected apply-status save remains an expected storage rejection', async () => {
+  await flushAllSaves().catch(() => {});
+  const f = fixture({ saveIocs: async ({ entries }) => {
+    if (!entries[0].pendingApply) throw { rejection: 'Project not found.' };
+  } }, [{ ...stored, pendingApply: true }]);
+  const id = get(f.editor.state).entries[0].id!;
+  f.editor.selectForApply(id, true);
+  assert.equal(await f.editor.save(), false);
+  assert.match(get(f.editor.state).error,
+    /2 rows annotated\. Could not save the rule's apply status: Project not found\./);
+  assert.equal(get(f.editor.state).applyId, null);
+  await flushAllSaves();
+  f.editor.dispose();
+});
+
 test('IOC actions report zero changed rows', async () => {
   const f = fixture({ bulkApply: async () => ({ updated: 0 }), bulkUndo: async () => ({ updated: 0 }) });
   f.editor.addCell('c000001', '');

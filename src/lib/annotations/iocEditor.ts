@@ -4,7 +4,7 @@ import type { Backend } from '../backend';
 import type { IocCellMatch } from '../generated/engine';
 import type { CellKind, IocEntry, LoadProjectResponse } from '../types';
 import { createCellIocEntry, iocEntryError, IocRuleSourceError, isIocRuleSourceError, prepareIocEntry } from './iocRules.ts';
-import { errorMessage, isBulkUndoRejected, isResultChanged, isStorageRejected } from '../errors.ts';
+import { errorMessage, isBulkUndoRejected, isResultChanged, isStorageRejected, StorageRejectedError } from '../errors.ts';
 import { acceptSave, acceptSavePreparation } from '../workspace/saveDrain.ts';
 
 export interface IocEditorState {
@@ -189,8 +189,10 @@ export function createIocEditor(options: EditorOptions) {
           }
         });
         if ('statusError' in result) {
-          const Failure = isIocRuleSourceError(result.statusError) ? IocRuleSourceError : Error;
-          throw new Failure(`${formatCount(result.updated, 'row')} annotated. Could not save the rule's apply status: ${errorMessage(result.statusError)}`);
+          const message = `${formatCount(result.updated, 'row')} annotated. Could not save the rule's apply status: ${errorMessage(result.statusError)}`;
+          if (isStorageRejected(result.statusError)) throw new StorageRejectedError(message);
+          if (isIocRuleSourceError(result.statusError)) throw new IocRuleSourceError(message);
+          throw new Error(message, { cause: result.statusError });
         }
         if (current()) {
           replaceSaved(result.entries);

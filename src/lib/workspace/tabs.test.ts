@@ -294,6 +294,18 @@ test("datetime format saves keep column kinds current without a cached profile",
   controller.dispose();
 });
 
+test("a failed datetime kind refresh preserves the last known kind", async () => {
+  const { controller } = fixture({
+    loadProject: async id => ({ ...detail(id), columns: ["c1", "c2"], column_kinds: { c1: "datetime", c2: "int" } }),
+    saveDateTimeFormat: async () => ({ datetimeFormats: {}, columnKinds: undefined }),
+    loadColumnKinds: async () => { throw new Error("Job queue full."); },
+  });
+  await controller.selectProject("a");
+  await controller.saveDateTimeFormat({ projectId: "a", columnId: "c1", pattern: null, expected: null });
+  assert.deepEqual(get(controller.state).projectDetail?.column_kinds, { c1: "datetime", c2: "int" });
+  controller.dispose();
+});
+
 test("a late datetime reset cannot replace a reopened tab's column kinds", async () => {
   const pending = deferred<LoadProjectResponse["column_kinds"]>();
   const started = deferred<void>();
