@@ -7,7 +7,7 @@ from pathlib import Path
 import time
 import uuid
 
-from checks.table.column_pin import _menu_items, _prefix, _saved
+from checks.table.column_pin import _menu_items, _prefix
 from checks.workspace.feedback import _horizontal_to, _settle
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import column_ids, open_project, wait_for
@@ -306,7 +306,7 @@ def _hidden_columns_reopen(web, data: dict, root: Path, evidence: Path) -> dict:
         expected = {first, second}
         _action(web, first, "Hide this column")
         web.named("Choose visible columns")
-        _saved(web, project_id, lambda state: set(state["hiddenColumns"]) == {first},
+        web.wait_for_saved_view(project_id, lambda state: set(state["hiddenColumns"]) == {first},
                "the first hide finishes saving before holding the close-time view")
         web.script("window.__workspaceHold={name:'save_view_state',projectId:arguments[0],hiddenColumns:arguments[1],ready:false};",
                    project_id, [first, second])
@@ -336,7 +336,7 @@ def _hidden_columns_reopen(web, data: dict, root: Path, evidence: Path) -> dict:
         """)
         assert mounted["headers"] == [following, last] and mounted["rows"] \
             and all(row == [following, last] for row in mounted["rows"]), mounted
-        saved = _saved(web, project_id, lambda state: set(state["hiddenColumns"]) == expected,
+        saved = web.wait_for_saved_view(project_id, lambda state: set(state["hiddenColumns"]) == expected,
                        "reopening Recent retains the hidden-column set from the final saved view")
         assert saved.get("frozenThrough") is None, saved
         _prefix(web, [following], "the next visible data column retains the default sticky behavior")
@@ -460,7 +460,7 @@ def verify_column_presentation(web, data, root: Path, evidence: Path, report: di
         items = _menu(web, columns["not_time"])
         assert not any(item in ["Show ISO datetime", "Show original values"] for item in items), items
         web.press("\ue00c")
-        saved = _saved(web, project_id, lambda state: state.get("columnOrder") == desired
+        saved = web.wait_for_saved_view(project_id, lambda state: state.get("columnOrder") == desired
             and abs(state.get("columnWidths", {}).get(columns["created"], 0) - final_width) <= 1
             and state.get("columnFormats", {}).get(columns["created"]) == "iso", "column presentation saved")
         assert columns["not_time"] not in saved.get("columnFormats", {}), saved

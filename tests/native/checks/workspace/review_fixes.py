@@ -6,7 +6,6 @@ from pathlib import Path
 import time
 import uuid
 
-from checks.table.column_pin import _saved
 from checks.workspace.feedback import _horizontal_to, _settle
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import column_ids, open_project, wait_for
@@ -26,7 +25,7 @@ def _search(web, query: str, expected: list[int]) -> None:
 
 def _query_failure(web, project_id: str, report: dict) -> None:
     previous = web.query()["search"]
-    _saved(web, project_id, lambda state: state["search"] == previous, "last valid search is saved")
+    web.wait_for_saved_view(project_id, lambda state: state["search"] == previous, "last valid search is saved")
     checkpoint = web.checkpoint()
     web.write('[aria-label="Search rows"]', "|")
     web.press("\ue007")
@@ -64,7 +63,7 @@ def _query_failure(web, project_id: str, report: dict) -> None:
     assert web.command("load_view_state", {"projectId": project_id}, request=True)["state"]["search"] == previous
     corrected = '-"powershell -enc"'
     _search(web, corrected, [1, 3, 4, 5, 7])
-    _saved(web, project_id, lambda state: state["search"] == corrected, "autosave resumes after correction")
+    web.wait_for_saved_view(project_id, lambda state: state["search"] == corrected, "autosave resumes after correction")
     # The debounce may fire while the invalid search is still on screen.
     saves = [entry for entry in web.trace(after=checkpoint) if entry["name"] == "save_view_state"
              and entry["request"].get("projectId") == project_id
@@ -160,7 +159,7 @@ def _resize_note(web, case: dict, source: Path, report: dict) -> None:
     _horizontal_to(web, 300)
     panned = _note_width(web, 150)
     assert panned["scroll"] == 300 and abs(panned["header"]["left"] - before["header"]["left"]) <= 1, panned
-    _saved(web, case["meta"]["id"], lambda state: state.get("noteColumnWidth") == 150, "Note width is saved")
+    web.wait_for_saved_view(case["meta"]["id"], lambda state: state.get("noteColumnWidth") == 150, "Note width is saved")
     web.named(f"Close {source.name}")
     wait_for_tab_closed(web, case["meta"]["id"])
     open_project(web, case["meta"]["name"])

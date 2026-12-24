@@ -391,6 +391,10 @@ class WorkspaceView(WebView):
             return entry if entry and "result" in entry and all(entry["request"].get(key) == value for key, value in expected.items()) else None
         return wait_for(latest, bool, f"applied native query {expected}")["request"]
 
+    def wait_for_saved_view(self, project_id: str, predicate, description: str):
+        return wait_for(lambda: self.command("load_view_state", {"projectId": project_id}, request=True)["state"],
+                        lambda state: state is not None and predicate(state), description)
+
     def query(self) -> dict[str, Any]:
         request = self.applied()
         return {key: request.get(key) for key in ["projectId", "search", "searchColumns", "condition", "flagFilter", "bookmarkedOnly", "sortKey", "sortDirection"]}

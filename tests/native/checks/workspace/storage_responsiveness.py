@@ -29,11 +29,11 @@ def verify_storage_responsiveness(web, data: dict, root: Path, evidence: Path, r
         web.close_drawer()
         open_project(web, case["meta"]["name"])
         web.results(1)
-        initial_save = wait_for(lambda: next((entry for entry in reversed(web.trace())
-            if entry["name"] == "save_view_state" and entry["request"].get("projectId") == owner
-            and ("result" in entry or "error" in entry)), None), bool,
-            "the initial debounced view save settles before acquiring the lock")
-        assert "error" not in initial_save, initial_save
+        web.write('[aria-label="Search rows"]', "synthetic")
+        web.applied(projectId=owner, search="synthetic")
+        web.results(1)
+        web.wait_for_saved_view(owner, lambda state: state["search"] == "synthetic",
+                                "the initial search is saved before acquiring the lock")
         database = sqlite3.connect(_case_database(root, owner), timeout=.1, isolation_level=None)
         database.execute("BEGIN IMMEDIATE")
         started = time.monotonic()

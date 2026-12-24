@@ -58,11 +58,6 @@ def _action(web, label: str, name: str) -> None:
     wait_for(lambda: web.script("return !document.querySelector('.column-context-menu');"), bool, "column action closes menu")
 
 
-def _saved(web, project_id: str, predicate, description: str):
-    return wait_for(lambda: web.command("load_view_state", {"projectId": project_id}, request=True)["state"],
-                    lambda state: state is not None and predicate(state), description)
-
-
 def _prefix(web, expected: list[str], description: str):
     value = wait_for(lambda: _geometry(web),
         lambda state: [cell["id"] for cell in state["headers"] if cell["pinned"]] == expected,
@@ -105,7 +100,7 @@ def _focus_column(web, index: int, column_id: str):
 
 
 def _oversized_prefix(web, data, evidence: Path, checks: dict) -> None:
-    saved = _saved(web, data["id"], lambda state: state.get("frozenThrough") == "" and not state.get("hiddenColumns"), "ordinary unfrozen view ready for wide-column fixture")
+    saved = web.wait_for_saved_view(data["id"], lambda state: state.get("frozenThrough") == "" and not state.get("hiddenColumns"), "ordinary unfrozen view ready for wide-column fixture")
     wide = [data["columns"][name] for name in ("source_id", "score", "cohort", "timestamp")]
     saved = {**saved, "columnWidths": {**saved.get("columnWidths", {}), **dict.fromkeys(wide, 450)}}
     web.named(f"Close {data['filename']}")
@@ -199,7 +194,7 @@ def _narrow_note(web, project_id: str) -> dict:
         _horizontal_to(web, 0)
         web.script("document.querySelector('.note-heading [role=slider]').focus();")
         web.press("\ue010")  # End sets the largest user-selected Note width.
-        _saved(web, project_id, lambda state: state.get("noteColumnWidth") == 600, "wide Note preference saved")
+        web.wait_for_saved_view(project_id, lambda state: state.get("noteColumnWidth") == 600, "wide Note preference saved")
         for width, pinned in ((800, True), (320, False)):
             web.request("POST", web.route("window/rect"), {"width": width, "height": original["height"]})
             _settle(web)
@@ -290,7 +285,7 @@ def verify_column_pinning(web, data, root: Path, evidence: Path, report: dict) -
             lambda state: "score" not in state["headers"] and state["count"] == 26,
             "header hide action removes only its column from the configured set")
         _unchanged_query(web, checkpoint, before)
-        _saved(web, data["id"], lambda state: state.get("hiddenColumns") == [hidden], "hidden column persisted")
+        web.wait_for_saved_view(data["id"], lambda state: state.get("hiddenColumns") == [hidden], "hidden column persisted")
 
         checkpoint = web.checkpoint()
         _action(web, "cohort", "Freeze columns through this column")
@@ -301,7 +296,7 @@ def verify_column_pinning(web, data, root: Path, evidence: Path, report: dict) -
 
         checkpoint = web.checkpoint()
         _action(web, "timestamp", "Freeze columns through this column")
-        _saved(web, data["id"], lambda state: state.get("frozenThrough") == boundary, "fourth-column frozen boundary persisted")
+        web.wait_for_saved_view(data["id"], lambda state: state.get("frozenThrough") == boundary, "fourth-column frozen boundary persisted")
         _horizontal_to(web, 700)
         checks["fourth_boundary"] = _prefix(web, [first, third, boundary], "timestamp and all visible predecessors remain fixed")
         moving = next(cell for cell in checks["fourth_boundary"]["headers"] if not cell["pinned"])
@@ -317,7 +312,7 @@ def verify_column_pinning(web, data, root: Path, evidence: Path, report: dict) -
         checkpoint = web.checkpoint()
         _action(web, "timestamp", "Hide this column")
         checks["hidden_boundary"] = _prefix(web, [first, third], "hiding boundary retains its visible frozen predecessors")
-        _saved(web, data["id"], lambda state: state.get("frozenThrough") == boundary and boundary in state.get("hiddenColumns", []),
+        web.wait_for_saved_view(data["id"], lambda state: state.get("frozenThrough") == boundary and boundary in state.get("hiddenColumns", []),
             "hidden boundary is retained in saved settings")
         web.named("Choose visible columns")
         web.click(web.script("return document.getElementById('column-'+arguments[0]);", boundary))
@@ -356,7 +351,7 @@ def verify_column_pinning(web, data, root: Path, evidence: Path, report: dict) -
         web.named("Close visible columns", "#visible-column-menu")
         _prefix(web, [first, hidden, third, boundary], "visibility changes preserve the frozen boundary")
         _action(web, "timestamp", "Unfreeze data columns")
-        _saved(web, data["id"], lambda state: state.get("frozenThrough") == "", "column context menu persists the unfreeze choice")
+        web.wait_for_saved_view(data["id"], lambda state: state.get("frozenThrough") == "", "column context menu persists the unfreeze choice")
         checks["visibility_and_unfreeze_separate"] = _prefix(web, [], "unfreezing stays available from the column context menu")
         assert web.visible_column_count() == 27
         checks["query_unchanged_by_visibility_and_freeze"] = True

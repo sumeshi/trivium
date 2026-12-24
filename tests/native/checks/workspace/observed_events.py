@@ -5,7 +5,6 @@ import csv
 from pathlib import Path
 import uuid
 
-from checks.table.column_pin import _saved
 from checks.analysis.extract import _close_generated
 from checks.workspace.feedback import _settle
 from checks.workspace.tab_menu import _active, _tabs
@@ -314,7 +313,7 @@ def _timezone(web, project, source, column, query, root):
     with destination.open(encoding="utf-8", newline="") as handle:
         timestamps = [row["Timestamp"] for row in csv.DictReader(handle)]
     assert ANCHOR in timestamps and SHIFTED_ANCHOR not in timestamps, timestamps
-    _saved(web, project_id, lambda state: state.get("columnFormats", {}).get(column) == "+05:30",
+    web.wait_for_saved_view(project_id, lambda state: state.get("columnFormats", {}).get(column) == "+05:30",
            "display offset is persisted in the actual project view")
     web.named(f"Close {source.name}")
     wait_for_tab_closed(web, project_id)
