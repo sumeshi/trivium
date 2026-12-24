@@ -5,6 +5,7 @@ import io
 from pathlib import Path
 import plistlib
 import shutil
+import subprocess
 import tarfile
 import zipfile
 
@@ -72,16 +73,59 @@ def deb_members(source):
     return members
 
 
+def decompress_zstd(payload, *, source, kind):
+    """Decode a zstd tar member using Python, pyzstandard, or dpkg-deb."""
+    try:
+        from compression import zstd
+    except ImportError:
+        zstd = None
+    if zstd is not None:
+        try:
+            return zstd.decompress(payload)
+        except Exception as error:
+            raise SystemExit(f'Invalid Debian {kind} archive: {source}') from error
+    try:
+        import zstandard
+    except ImportError:
+        zstandard = None
+    if zstandard is not None:
+        try:
+            with zstandard.ZstdDecompressor().stream_reader(io.BytesIO(payload)) as reader:
+                return reader.read()
+        except Exception as error:
+            raise SystemExit(f'Invalid Debian {kind} archive: {source}') from error
+    option = '--ctrl-tarfile' if kind == 'control' else '--fsys-tarfile'
+    try:
+        result = subprocess.run(
+            ['dpkg-deb', option, str(source)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+    except OSError as error:
+        raise SystemExit(
+            f'Cannot inspect zstd Debian {kind} archive without zstd support: {source}'
+        ) from error
+    if result.returncode != 0:
+        raise SystemExit(f'Invalid Debian {kind} archive: {source}')
+    return result.stdout
+
+
 def deb_tar_files(source, kind, member):
     name, payload = member
     prefix, _, extension = name.partition('.')
     modes = {'tar': 'r:', 'tar.gz': 'r:gz', 'tar.xz': 'r:xz'}
     if kind == 'data':
         modes['tar.bz2'] = 'r:bz2'
-    if prefix != kind or extension not in modes:
+    if prefix != kind or extension not in {*modes, 'tar.zst'}:
         raise SystemExit(f'Expected Debian {kind} archive, found {name}: {source}')
+    if extension == 'tar.zst':
+        payload = decompress_zstd(payload, source=source, kind=kind)
+        mode = 'r:'
+    else:
+        mode = modes[extension]
     try:
-        with tarfile.open(fileobj=io.BytesIO(payload), mode=modes[extension]) as archive:
+        with tarfile.open(fileobj=io.BytesIO(payload), mode=mode) as archive:
             files = set()
             for item in archive:
                 if not item.isfile() or item.size <= 0:

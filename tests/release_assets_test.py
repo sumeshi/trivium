@@ -229,5 +229,36 @@ class ReleaseAssets(unittest.TestCase):
         self.assertIn('Invalid Debian archive member padding', result.stderr)
 
 
+    def test_accepts_zstd_compressed_deb_members(self):
+        dpkg_deb = shutil.which('dpkg-deb')
+        if not dpkg_deb:
+            self.skipTest('dpkg-deb is unavailable to build a zstd fixture')
+        root = self.root / 'zstd-deb'
+        control = root / 'DEBIAN'
+        control.mkdir(parents=True)
+        (control / 'control').write_text(
+            'Package: trivium\nVersion: 1.2.3\nArchitecture: all\n'
+            'Maintainer: Test <test@example.invalid>\nDescription: zstd fixture\n',
+            encoding='utf-8',
+        )
+        for name, content in DEB_NOTICES.items():
+            path = root / name.removeprefix('./')
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding='utf-8')
+        built = self.root / 'zstd.deb'
+        result = subprocess.run(
+            [dpkg_deb, '-Zzstd', '--build', str(root), str(built)],
+            capture_output=True, text=True, check=False,
+        )
+        if result.returncode != 0 or b'control.tar.zst' not in built.read_bytes():
+            self.skipTest(f'dpkg-deb cannot build zstd packages: {result.stderr}')
+        self.deb.write_bytes(built.read_bytes())
+        prepared = self.prepare()
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        self.assertEqual(
+            (self.root / 'release-assets' / 'trivium-linux-x64-v1.2.3.deb').read_bytes(),
+            built.read_bytes(),
+        )
+
 if __name__ == '__main__':
     unittest.main()

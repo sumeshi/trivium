@@ -2,7 +2,8 @@ use std::fs;
 
 use serde_json::json;
 use trivium_engine::{
-    jobs::JobContext,
+    error::AppError,
+    jobs::{queue_job, request_cancel, JobContext, JobKind},
     ops::{
         group::{group_tree, open_group_csv},
         histogram::histogram,
@@ -10,7 +11,8 @@ use trivium_engine::{
         projects::{
             create_project,
             datetime_format::{
-                preview_datetime_format, save_datetime_format, DateTimeFormatRequest,
+                preview_datetime_format, preview_datetime_format_with_job, save_datetime_format,
+                DateTimeFormatRequest,
             },
         },
         surround::{surrounding_rows, SurroundMode, SurroundingRowsPayload},
@@ -281,4 +283,31 @@ fn preview_samples_sparse_dates_without_repeating_rows_or_skipping_invalid_value
     assert_eq!(samples[2].iso.as_deref(), Some("2026-04-12T00:00:00Z"));
     assert!(preview("blank").is_empty());
     assert_eq!(preview("id").len(), 8);
+}
+#[test]
+fn preview_datetime_format_honors_job_cancellation() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(directory.path().join("workspace")).unwrap();
+    let path = directory.path().join("dates.csv");
+    fs::write(&path, "time\n2026-01-01\n2026-01-02\n").unwrap();
+    let source = create_project(
+        &store,
+        serde_json::from_value(json!({"path": path})).unwrap(),
+    )
+    .unwrap()
+    .meta;
+    let guard = queue_job(JobKind::Analysis, Some(source.id)).unwrap();
+    request_cancel(guard.id());
+    let job = JobContext::with_job(guard, None);
+    let error = preview_datetime_format_with_job(
+        &store,
+        DateTimeFormatRequest {
+            project_id: source.id,
+            column_id: source.columns[0].id.clone(),
+            pattern: None,
+        },
+        &job,
+    )
+    .unwrap_err();
+    assert!(matches!(error, AppError::Cancelled), "{error}");
 }

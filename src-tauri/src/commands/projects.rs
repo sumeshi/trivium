@@ -3,7 +3,7 @@ use std::{fs, io::ErrorKind};
 use serde::Serialize;
 use tauri::State;
 
-use crate::commands::job::{run_blocking, run_job_with_request};
+use crate::commands::job::run_job_with_request;
 use crate::commands::source_access::ImportFailure;
 use crate::commands::storage_worker::{
     run_storage, run_storage_read, run_storage_write, StorageWriteFailure,
@@ -151,11 +151,17 @@ pub async fn save_project_description(
 
 #[tauri::command]
 pub async fn preview_datetime_format(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     request: DateTimeFormatRequest,
+    request_id: Option<String>,
 ) -> Result<DateTimeFormatPreview, String> {
     let store = state.projects.clone();
-    run_blocking(move || datetime_format::preview_datetime_format(&store, request)).await
+    let project_id = Some(request.project_id);
+    run_job_with_request(app, JobKind::Analysis, project_id, request_id, move |job| {
+        datetime_format::preview_datetime_format_with_job(&store, request, &job)
+    })
+    .await
 }
 
 #[tauri::command]
