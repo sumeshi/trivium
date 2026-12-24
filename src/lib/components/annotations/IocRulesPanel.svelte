@@ -160,6 +160,9 @@
       on:click={() => void pick('export')} disabled={busy} />
   </div>
   <div class="ioc-content">
+    {#if $projectDetail?.ioc_error}
+      <p class="ioc-load-error" role="alert">{$projectDetail.ioc_error}</p>
+    {/if}
     {#if activeEntry}
       {@const entry = activeEntry}
       {@const id = entry.id ?? ''}
@@ -265,6 +268,7 @@
   .ioc-panel { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; height: 100%; }
   .ioc-controls, .ioc-rule-actions, .ioc-footer { display: flex; align-items: center; gap: 6px; }
   .ioc-spacer { flex: 1; }
+  .ioc-load-error { margin: 0; padding: 5px 6px; color: var(--danger); font-size: 11px; overflow-wrap: anywhere; }
   .ioc-empty { margin: 0; }
   .ioc-editor-status { display: flex; align-items: center; flex: 0 0 27px; min-width: 0; }
   .ioc-content { display: grid; grid-template-rows: minmax(0, 3fr) minmax(0, 7fr); flex: 1; min-width: 0; min-height: 0; gap: 6px; }

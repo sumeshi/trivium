@@ -45,11 +45,16 @@ pub(crate) fn save_prepared_ioc_entries(
     check_ioc_rule_count(entries.len())?;
     let data = serde_json::to_vec(entries).context("failed to serialize ioc entries")?;
     let saved = crate::storage::save_setting_bytes_checked(project_dir, "iocs", &data, |old| {
-        let current: Vec<IocEntry> = old
-            .map(serde_json::from_slice)
-            .transpose()?
-            .unwrap_or_default();
-        Ok(current == expected || current == entries)
+        let matches = match old {
+            None => expected.is_empty() || entries.is_empty(),
+            Some(bytes) => match serde_json::from_slice::<Vec<IocEntry>>(bytes) {
+                Ok(current) => current == expected || current == entries,
+                // A failed load exposes no saved rules; a validating replacement
+                // can recover the damaged setting.
+                Err(_) => expected.is_empty(),
+            },
+        };
+        Ok(matches)
     })?;
     if !saved {
         return Err(AppError::InvalidIocRules(

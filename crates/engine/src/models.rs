@@ -314,6 +314,10 @@ pub struct LoadProjectResponse {
     #[ts(as = "Option<HashMap<String, String>>", optional)]
     pub inferred_column_kinds: HashMap<String, String>,
     pub iocs: Vec<IocEntry>,
+    /// Set when saved IOC rules are unreadable; the rest of the project still opens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ioc_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, ts_rs::TS)]

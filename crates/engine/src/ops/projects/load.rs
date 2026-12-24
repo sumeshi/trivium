@@ -46,7 +46,22 @@ pub fn load_project_with_job(
     let dir = store.project_dir(&meta.id);
     let profile = load_profile(&dir, &meta, &schema, job)?;
     job.check_cancelled()?;
-    let iocs = load_ioc_entries(&dir).map_err(AppError::from)?;
+    let (iocs, ioc_error) = match load_ioc_entries(&dir) {
+        Ok(iocs) => (iocs, None),
+        Err(error) => {
+            eprintln!(
+                "[projects] failed to load saved IOC rules for {}: {error}",
+                meta.id
+            );
+            (
+                Vec::new(),
+                Some(
+                    "Saved IOC rules could not be loaded. Import or save new rules to replace them."
+                        .into(),
+                ),
+            )
+        }
+    };
     job.check_cancelled()?;
     let annotations = crate::annotation_columns::annotation_sources(&meta);
     let inferred_column_kinds = meta
@@ -67,6 +82,7 @@ pub fn load_project_with_job(
         inferred_column_kinds,
         project: ProjectSummary { meta },
         iocs,
+        ioc_error,
     })
 }
 
