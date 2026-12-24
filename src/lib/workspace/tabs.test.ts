@@ -294,6 +294,25 @@ test("datetime format saves keep column kinds current without a cached profile",
   controller.dispose();
 });
 
+test("a late datetime reset cannot replace a reopened tab's column kinds", async () => {
+  const pending = deferred<LoadProjectResponse["column_kinds"]>();
+  const started = deferred<void>();
+  const { controller } = fixture({
+    loadProject: async id => ({ ...detail(id), column_kinds: { c1: "datetime" } }),
+    saveDateTimeFormat: async () => ({ datetimeFormats: {}, columnKinds: undefined }),
+    loadColumnKinds: async () => { started.resolve(); return pending.promise; },
+  });
+  await controller.selectProject("a");
+  const saving = controller.saveDateTimeFormat({ projectId: "a", columnId: "c1", pattern: null, expected: null });
+  await started.promise;
+  await controller.selectProject("b");
+  await controller.selectProject("a");
+  pending.resolve({ c1: "int" });
+  await saving;
+  assert.equal(get(controller.state).projectDetail?.column_kinds.c1, "datetime");
+  controller.dispose();
+});
+
 test("Recent keeps edits made during discovery and accepts later refreshes", async () => {
   const pending = deferred<ProjectListing>();
   const { controller, backend } = fixture({ listProjects: () => pending.promise });

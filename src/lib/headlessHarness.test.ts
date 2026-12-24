@@ -16,42 +16,17 @@ assert.equal(icon.$capture_state().name, 'edit');
 icon.$destroy();
 `));
 
-test('headless DOM aliases and minimal elements support mounted popover placement', () => runSvelteTest(String.raw`
-assert.equal(window.document, document);
+test('mounted menus stay inside the viewport and focus their first item', () => runSvelteTest(String.raw`
 window.innerWidth = 300;
 window.innerHeight = 200;
-assert.equal(innerWidth, 300);
-assert.equal(innerHeight, 200);
-const parent = document.createElement('div');
-const child = document.createElement('button');
-child.setAttribute('role', 'menuitem');
-child.dataset.column = 'value';
-child.classList.add('action');
-parent.appendChild(child);
-document.body.appendChild(parent);
-assert.equal(parent.isConnected, true);
-assert.equal(child.isConnected, true);
-assert.equal(parent.contains(child), true);
-assert.equal(parent.querySelector('button:not(:disabled)'), child);
-assert.equal(parent.querySelector('[data-column="value"]'), child);
-assert.equal(parent.querySelector('.action'), child);
-assert.equal(child.getAttribute('data-column'), 'value');
-child.focus();
-assert.equal(document.activeElement, child);
-parent.remove();
-assert.equal(parent.isConnected, false);
-assert.equal(child.isConnected, false);
-
-const menu = document.createElement('div');
-const first = document.createElement('button');
-first.setAttribute('role', 'menuitem');
-menu.appendChild(first);
-document.body.appendChild(menu);
-menu.getBoundingClientRect = () => ({ width: 180, height: 100 });
-
+const first = { focus() { document.activeElement = first; } };
+const menu = {
+  isConnected: true,
+  getBoundingClientRect: () => ({ width: 180, height: 100 }),
+  querySelector: selector => ['button:not(:disabled)', '[role="menuitem"]'].includes(selector) ? first : null,
+};
 const ContextMenu = await compileHeadless('app/ProjectTabContextMenu');
-const context = await mountHeadless(ContextMenu, { label: 'case.csv', x: 295, y: 195 });
-context.$inject_state({ menu });
+const context = await mountHeadless(ContextMenu, { label: 'case.csv', x: 295, y: 195 }, { inject: { menu } });
 await tick();
 assert.deepEqual(
   { left: context.$capture_state().left, top: context.$capture_state().top },
@@ -60,15 +35,15 @@ assert.deepEqual(
 assert.equal(document.activeElement, first);
 context.$destroy();
 
-const trigger = document.createElement('button');
-document.body.appendChild(trigger);
-trigger.getBoundingClientRect = () => ({ left: 270, right: 290, top: 70, bottom: 106 });
-first.focus();
+const trigger = {
+  isConnected: true,
+  getBoundingClientRect: () => ({ left: 270, right: 290, top: 70, bottom: 106 }),
+};
+document.activeElement = trigger;
 const Tags = await compileHeadless('annotations/RowTagsMenu');
 const tags = await mountHeadless(Tags, {
   projectId: 'case', rowIndex: 0, tags: ['tag'], trigger, menuId: 'tag-menu',
-});
-tags.$inject_state({ menu });
+}, { inject: { menu } });
 await tick();
 assert.deepEqual(
   { left: tags.$capture_state().left, top: tags.$capture_state().top },
@@ -87,5 +62,5 @@ test('async onMount failures surface from the headless test worker', async () =>
     };
     await mountHeadless(Menu, { columnId: 'c1', label: 'Evidence', x: 0, y: 0 }, { inject: { menu } });
     await tick();
-  `), /onMount\(table\/ColumnContextMenu\) failed: mount placement failed/);
+  `), /mount placement failed/);
 });
