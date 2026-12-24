@@ -6,7 +6,7 @@ from pathlib import Path
 import uuid
 
 from checks.workspace.feedback import _settle
-from checks.analysis.refinement_grouping import _row, _rows, _sort
+from checks.analysis.refinement_grouping import _row, _rows, _sort, _sort_key
 from fixture_cleanup import delete_fixture_project
 from row_navigation import column_ids, open_project, wait_for
 
@@ -98,7 +98,7 @@ def verify_datetime_groups(web, data, root: Path, evidence: Path, report: dict) 
         web.close_drawer()
         web.drawer("Groups")
         assert web.script("return document.querySelector('select[aria-label=\"Group timestamp by\"]').value;") == "hour"
-        assert web.script("return document.querySelector('select[aria-label=\"Sort groups by\"]').value;") == "name"
+        assert _sort_key(web) == "name"
         assert web.script("return !!document.querySelector('[aria-label=\"Sort groups descending\"]');"), "Group sort order survives closing the drawer"
         web.named("Move group host up", ".grouping-panel")
         wait_for(lambda: web.script("return [...document.querySelectorAll('[aria-label=\"Group levels\"] li')].map(e=>e.dataset.groupColumn);"),

@@ -11,6 +11,7 @@ from checks.workspace.feedback import _settle
 
 
 DRAWER_FOOTER = ".analysis-drawer-footer"
+GROUP_SORT = 'select[aria-label="Sort groups by"]'
 
 
 def _verify_column_group_keyboard(web, column: str) -> None:
@@ -154,10 +155,14 @@ def _select_path(web, labels) -> None:
             web.click(web.script("return arguments[0].querySelector('.expand-group');", row))
 
 
+def _sort_key(web) -> str:
+    # The table and level controls can be ready before the group tree renders its sort control.
+    return web.script("return arguments[0].value;", web.node(GROUP_SORT))
+
+
 def _sort(web, by: str, direction: str) -> None:
-    selector = 'select[aria-label="Sort groups by"]'
-    if web.script("return document.querySelector(arguments[0])?.value;", selector) != by:
-        web.choose(selector, by)
+    if _sort_key(web) != by:
+        web.choose(GROUP_SORT, by)
     action = f"Sort groups {direction}ending"
     if web.script("return !!document.querySelector(arguments[0]);", f'[aria-label="{action}"]'):
         web.named(action, ".grouping-panel")
@@ -258,7 +263,7 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         actual = {(row["missing"], row["label"]): row["count"] for row in initial}
         assert actual == {(False, "alpha"): 4, (False, "beta"): 2, (True, ""): 2, (False, ""): 1, (False, " "): 1}, actual
         assert [row["count"] for row in initial] == [4, 2, 2, 1, 1], "New groupings show the largest groups first"
-        assert web.script("return document.querySelector('select[aria-label=\"Sort groups by\"]').value;") == "count"
+        assert _sort_key(web) == "count"
         assert web.script("return !!document.querySelector('[aria-label=\"Sort groups ascending\"]');"), "Count defaults to descending"
         assert all(row["column"] == "level1" for row in initial), "Each result identifies its source column beside its value"
         assert next(row for row in initial if row["missing"])["display"] == "(missing / null)"
@@ -462,14 +467,14 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         _select_path(web, [value for _, value in path])
         web.applied(projectId=project_id, condition=expected)
         web.results(1)
-        web.choose('select[aria-label="Sort groups by"]', "name")
+        _sort(web, "name", "asc")
         web.named(f"Close {source.name}")
         wait_for_tab_closed(web, project_id)
         open_project(web, case["meta"]["name"])
         web.applied(projectId=project_id, condition=expected)
         web.results(1)
         wait_for(lambda: _levels(web), lambda levels: levels == [columns[name] for name, _ in path], "saved group levels reopen with the case")
-        assert web.script("return document.querySelector('select[aria-label=\"Sort groups by\"]').value;") == "name"
+        assert _sort_key(web) == "name"
         assert web.script("return document.querySelectorAll('nav[aria-label=\"Selected group path\"] .path-part').length;") == len(path)
         web.named("Ungroup all", ".grouping-panel")
         web.applied(projectId=project_id, condition=original_or)
