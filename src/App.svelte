@@ -128,12 +128,15 @@ The project stays in Recent either way.`,
     });
   };
   let importSelectionRevision = 0;
+  const forgetUnusedFiles = (paths: readonly string[], keep: readonly string[]) => {
+    const retained = new Set(keep);
+    for (const path of paths) {
+      if (!retained.has(path)) void forgetImportFile('data', path);
+    }
+  };
   const selectImportFiles = (paths: string[]) => {
     importSelectionRevision++;
-    const previous = get(projectState).pendingFilePaths;
-    for (const path of previous) {
-      if (!paths.includes(path)) void forgetImportFile('data', path);
-    }
+    forgetUnusedFiles(get(projectState).pendingFilePaths, paths);
     projectController.setPendingFiles(paths);
   };
   const fileDrop = createFileDrop({
@@ -293,7 +296,7 @@ The project stays in Recent either way.`,
       const paths = (selected ?? []).filter((path): path is string => typeof path === 'string' && path.length > 0);
       if (!paths.length) return;
       if (owner !== sidebarOwner || appDestroyed || editsBlocked() || $projectState.creating) {
-        for (const path of paths) void forgetImportFile('data', path);
+        forgetUnusedFiles(paths, appDestroyed ? [] : get(projectState).pendingFilePaths);
         return;
       }
       fileDrop.release();

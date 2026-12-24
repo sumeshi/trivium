@@ -94,9 +94,12 @@ choices.shift().resolve(null);
 await cancelled;
 assertDraft('/input/another.csv',[['/input/another.csv',';']]);
 
+const stale=state.pickCsv();
 const current=state.pickCsv();
-choices.shift().resolve(['/input/chosen.csv']);
+choices.pop().resolve(['/input/chosen.csv']);
 await current;
+choices.shift().resolve(['/input/chosen.csv']);
+await stale;
 assertDraft('/input/chosen.csv',[]);
 assert.deepEqual(decisions,[
  {batch:'/input/newer.csv',accept:true,retain:undefined},

@@ -2,7 +2,7 @@
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -84,7 +84,7 @@ impl DroppedSources {
 }
 
 const PICK_GRANT_TTL: Duration = Duration::from_secs(30 * 60);
-const MAX_PICK_GRANTS: usize = 512;
+const MAX_DATA_SELECTIONS: usize = 8;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
@@ -146,20 +146,23 @@ fn case_variants(extension: &str) -> Vec<String> {
     variants
 }
 
-struct PickGrant {
-    original: String,
+struct PickerSelection {
+    kind: PickerKind,
     created_at: Instant,
+    files: HashMap<PathBuf, String>,
 }
 
-/// Grants are keyed by canonical path and operation purpose. Single-use kinds
-/// are consumed on their first import attempt; data selections stay available
-/// for preview and retry until a successful import, explicit forget, or expiry.
+/// Bound abandoned selections, never the number of files a user can import
+/// from one dialog. Data grants survive previews and failed import attempts.
 #[derive(Default)]
-pub(crate) struct PickerGrants(Mutex<HashMap<(PickerKind, PathBuf), PickGrant>>);
+pub(crate) struct PickerGrants(Mutex<VecDeque<PickerSelection>>);
 
 impl PickerGrants {
-    fn prune(grants: &mut HashMap<(PickerKind, PathBuf), PickGrant>, now: Instant) {
-        grants.retain(|_, grant| now.saturating_duration_since(grant.created_at) < PICK_GRANT_TTL);
+    fn prune(grants: &mut VecDeque<PickerSelection>, now: Instant) {
+        grants.retain(|grant| {
+            !grant.files.is_empty()
+                && now.saturating_duration_since(grant.created_at) < PICK_GRANT_TTL
+        });
     }
 
     fn replace(
@@ -168,51 +171,58 @@ impl PickerGrants {
         entries: impl IntoIterator<Item = (String, PathBuf)>,
         now: Instant,
     ) {
+        let files: HashMap<_, _> = entries
+            .into_iter()
+            .map(|(original, canonical)| (canonical, original))
+            .collect();
         let mut grants = self.0.lock();
-        Self::prune(&mut grants, now);
-        // A multi-file data selection is accumulated by the native dialog; later
-        // operations replace their earlier single-path selection. Expiry and
-        // explicit forget still bound abandoned data grants.
-        if kind != PickerKind::Data {
-            grants.retain(|(existing, _), _| *existing != kind);
-        }
-        for (original, canonical) in entries {
-            while grants.len() >= MAX_PICK_GRANTS {
-                let Some(oldest) = grants
-                    .iter()
-                    .min_by_key(|(_, grant)| grant.created_at)
-                    .map(|(key, _)| key.clone())
-                else {
-                    break;
-                };
-                grants.remove(&oldest);
+        grants.retain_mut(|grant| {
+            if grant.kind != kind {
+                return true;
             }
-            grants.insert(
-                (kind, canonical),
-                PickGrant {
-                    original,
-                    created_at: now,
-                },
-            );
+            if kind != PickerKind::Data {
+                return false;
+            }
+            grant.files.retain(|path, _| !files.contains_key(path));
+            !grant.files.is_empty()
+        });
+        Self::prune(&mut grants, now);
+        if kind == PickerKind::Data
+            && grants.iter().filter(|grant| grant.kind == kind).count() >= MAX_DATA_SELECTIONS
+        {
+            if let Some(index) = grants.iter().position(|grant| grant.kind == kind) {
+                grants.remove(index);
+            }
         }
+        grants.push_back(PickerSelection {
+            kind,
+            created_at: now,
+            files,
+        });
     }
 
     fn allows(&self, kind: PickerKind, canonical: &Path, now: Instant) -> bool {
         let mut grants = self.0.lock();
         Self::prune(&mut grants, now);
-        grants.contains_key(&(kind, canonical.to_owned()))
+        grants
+            .iter()
+            .any(|grant| grant.kind == kind && grant.files.contains_key(canonical))
     }
 
     fn take(&self, kind: PickerKind, canonical: &Path, now: Instant) -> bool {
         let mut grants = self.0.lock();
         Self::prune(&mut grants, now);
-        grants.remove(&(kind, canonical.to_owned())).is_some()
+        grants
+            .iter_mut()
+            .any(|grant| grant.kind == kind && grant.files.remove(canonical).is_some())
     }
 
     fn forget(&self, kind: PickerKind, original: &str, now: Instant) {
         let mut grants = self.0.lock();
+        for grant in grants.iter_mut().filter(|grant| grant.kind == kind) {
+            grant.files.retain(|_, name| name != original);
+        }
         Self::prune(&mut grants, now);
-        grants.retain(|(existing, _), grant| *existing != kind || grant.original != original);
     }
 }
 
