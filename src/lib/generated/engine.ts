@@ -390,9 +390,14 @@ export type ExportResult = {
  */
 rows: number,
 /**
- * Header labels in output order.
+ * CSV header labels in output order, including leading annotation columns.
  */
 columns: Array<string>,
+/**
+ * Project column IDs for the data columns in `columns`, in output order.
+ * Pass these to an export's `columns` field to select the same data columns.
+ */
+columnIds: Array<string>,
 /**
  * Non-fatal notes, such as an annotation column renamed to avoid a
  * collision with a data column.

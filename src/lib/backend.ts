@@ -131,14 +131,7 @@ export interface ExportProjectArgs extends Partial<QuerySpec>, RequestOwned {
   includeAnnotations?: boolean;
 }
 
-export interface ExportResult {
-  /** Data rows written, excluding the header. */
-  rows: number;
-  /** Header labels in output order. */
-  columns: string[];
-  /** Non-fatal notes, such as an annotation column renamed to avoid a clash. */
-  warnings: string[];
-}
+export type ExportResult = Wire.ExportResult;
 
 export interface SaveIocsArgs {
   expected: IocEntry[];

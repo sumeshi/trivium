@@ -88,7 +88,7 @@ test("project cancellation routes to the owner and uses the actual native comple
   assert.deepEqual(get(exports.pending), [b]);
 
   await exports.cancel(b.requestId);
-  jobs.get(b.requestId)!.resolve({ rows: 1, columns: [], warnings: [] });
+  jobs.get(b.requestId)!.resolve({ rows: 1, columns: [], columnIds: [], warnings: [] });
   await second;
   assert.deepEqual(notices, ["Exported 1 row to CSV for second.csv."]);
   assert.deepEqual(get(exports.pending), []);
@@ -105,7 +105,7 @@ test("simultaneous CSV completions display both results with their source names"
   const second = exports.start({ projectId: "beta", destination: "/chosen/b.csv" }, "beta-source.csv");
 
   deliveries.get("alpha")!.reject("Choose its destination again.");
-  deliveries.get("beta")!.resolve({ rows: 1, columns: [], warnings: ["One column was renamed."] });
+  deliveries.get("beta")!.resolve({ rows: 1, columns: [], columnIds: [], warnings: ["One column was renamed."] });
   await Promise.all([first, second]);
   assert.deepEqual(get(exports.pending), []);
   assert.deepEqual(get(toast), {

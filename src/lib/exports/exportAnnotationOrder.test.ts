@@ -49,7 +49,7 @@ for (const firstSucceeds of [true, false]) {
         exports++;
         assert.equal(flag, "critical", "row annotations must reflect the final committed write");
         assert.equal(payload.flagFilter, "critical", "target resolution receives the captured filter after the saves");
-        return { rows: flag === payload.flagFilter ? 1 : 0, columns: ["trivium-flag"], warnings: [] };
+        return { rows: flag === payload.flagFilter ? 1 : 0, columns: ["trivium-flag"], columnIds: [], warnings: [] };
       }, async (backend) => {
         const first = backend.updateFlag({ projectId, rowIndex: 0, flag: "safe" });
         const last = backend.updateFlag({ projectId, rowIndex: 0, flag: "critical" });
@@ -89,7 +89,7 @@ test("native export captures its query and destination before waiting; later wri
     assert.deepEqual(payload.searchColumns, ["c000001"]);
     assert.deepEqual(payload.condition, { column: "c000001", op: "eq", values: ["keep"], negated: false });
     order.push("export"); await exporting.promise;
-    return { rows: 1, columns: [], warnings: [] };
+    return { rows: 1, columns: [], columnIds: [], warnings: [] };
   }, async (backend) => {
     const projectId = "export-captured-scope";
     const first = backend.updateFlag({ projectId, rowIndex: 0, flag: "safe" });
@@ -149,7 +149,7 @@ test("native export rejects an already settled annotation failure and permits a 
       return { entry: { flag: "critical" }, revision: 1, flaggedRecords: 1 };
     }
     assert.equal(command, "export_project"); exports++;
-    return { rows: 1, columns: [], warnings: [] };
+    return { rows: 1, columns: [], columnIds: [], warnings: [] };
   }, async (backend) => {
     const projectId = "export-settled-failure";
     await assert.rejects(backend.updateFlag({ projectId, rowIndex: 0, flag: "safe" }));
@@ -171,7 +171,7 @@ test("native case deletion clears remembered failures only after a successful de
       return;
     }
     assert.equal(command, "export_project"); exports++;
-    return { rows: 0, columns: [], warnings: [] };
+    return { rows: 0, columns: [], columnIds: [], warnings: [] };
   }, async (backend) => {
     const projectId = "export-deleted-failure";
     const update = () => backend.updateFlag({ projectId, rowIndex: 0, flag: "safe" });

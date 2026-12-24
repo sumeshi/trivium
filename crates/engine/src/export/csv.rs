@@ -64,8 +64,12 @@ pub struct ExportProjectPayload {
 pub struct ExportResult {
     /// Number of data rows written (excluding the header).
     pub rows: usize,
-    /// Header labels in output order.
+    /// CSV header labels in output order, including leading annotation columns.
     pub columns: Vec<String>,
+    /// Project column IDs for the data columns in `columns`, in output order.
+    /// Pass these to an export's `columns` field to select the same data columns.
+    #[serde(rename = "columnIds")]
+    pub column_ids: Vec<String>,
     /// Non-fatal notes, such as an annotation column renamed to avoid a
     /// collision with a data column.
     pub warnings: Vec<String>,
@@ -304,6 +308,7 @@ pub fn export_project_with_job(
     Ok(ExportResult {
         rows,
         columns: headers,
+        column_ids: columns,
         warnings,
     })
 }
