@@ -18,6 +18,7 @@ pub mod nearby;
 pub mod preset;
 pub mod projects;
 pub(crate) mod query;
+pub(crate) mod row_set;
 pub mod rows;
 pub mod stats;
 pub mod surround;

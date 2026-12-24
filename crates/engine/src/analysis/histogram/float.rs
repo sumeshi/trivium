@@ -11,7 +11,9 @@ use crate::{
     value_utils::{bounded_text::present_text, json_kind},
 };
 
-use super::{annotated::add_flag, Histogram, HistogramBucket, HistogramFlags, RowTags};
+use super::{
+    annotated::add_flag, AnalysisColumn, AppError, Histogram, HistogramBucket, HistogramFlags,
+};
 
 mod decimal;
 use decimal::DecimalAxis;
@@ -60,12 +62,7 @@ enum Sample {
     Value(Point),
 }
 
-fn point_at(
-    series: &Series,
-    row: usize,
-    available: usize,
-    tags: RowTags<'_>,
-) -> Result<Sample, String> {
+fn point_at(series: &Series, row: usize, available: usize, tag: u8) -> Result<Sample, String> {
     let Ok(value) = series.get(row) else {
         return Ok(Sample::Missing);
     };
@@ -75,7 +72,6 @@ fn point_at(
     if text.trim().is_empty() {
         return Ok(Sample::Missing);
     }
-    let tag = tags.get(row);
     if tag != json_kind::CSV {
         let cell = json_kind::cell_kind(tag, &value).map_err(|error| error.to_string())?;
         if !matches!(cell, CellKind::Int | CellKind::Float) {
@@ -86,27 +82,22 @@ fn point_at(
 }
 
 fn extents(
-    series: &Series,
-    rows: &[usize],
-    tags: RowTags<'_>,
+    input: &AnalysisColumn<'_>,
     job: &JobContext,
-) -> Result<Option<(Point, Point)>, String> {
+) -> Result<Option<(Point, Point)>, AppError> {
     let mut bounds: Option<(Point, Point)> = None;
-    for (position, row) in rows.iter().enumerate() {
-        if position.is_multiple_of(1024) {
-            job.check_cancelled().map_err(|error| error.to_string())?;
-        }
+    input.visit(job, |cell| {
         let retained = bounds
             .as_ref()
             .map_or(0, |(min, max)| min.bytes() + max.bytes());
         let Sample::Value(point) = point_at(
-            series,
-            *row,
+            cell.series,
+            cell.row,
             MAX_BOUNDARY_BYTES.saturating_sub(retained),
-            tags,
+            cell.tag,
         )?
         else {
-            continue;
+            return Ok(());
         };
         match &mut bounds {
             None => {
@@ -118,7 +109,8 @@ fn extents(
             Some((_, max)) if point.exact.cmp(&max.exact).is_gt() => *max = point,
             _ => {}
         }
-    }
+        Ok(())
+    })?;
     Ok(bounds)
 }
 
@@ -212,24 +204,24 @@ impl ExactBins {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn histogram<'a>(
     column: &str,
-    series: &Series,
-    rows: &[usize],
+    input: &AnalysisColumn<'_>,
     buckets: usize,
     range: Option<(&str, &str)>,
     flags: impl Fn(usize) -> Option<&'a FlagEntry>,
     kind: ColumnKind,
-    tags: RowTags<'_>,
     job: &JobContext,
-) -> Result<Histogram, String> {
+) -> Result<Histogram, AppError> {
     let bounds = match range {
         Some((min, max)) => {
-            let min = Point::parse(min, MAX_BOUNDARY_BYTES)?
-                .ok_or_else(|| format!("Invalid range bound: {min}"))?;
-            let max = Point::parse(max, MAX_BOUNDARY_BYTES - min.bytes())?
-                .ok_or_else(|| format!("Invalid range bound: {max}"))?;
+            let min = Point::parse(min, MAX_BOUNDARY_BYTES)
+                .map_err(AppError::InvalidInput)?
+                .ok_or_else(|| AppError::InvalidInput(format!("Invalid range bound: {min}")))?;
+            let max = Point::parse(max, MAX_BOUNDARY_BYTES - min.bytes())
+                .map_err(AppError::InvalidInput)?
+                .ok_or_else(|| AppError::InvalidInput(format!("Invalid range bound: {max}")))?;
             Some((min, max))
         }
-        None => extents(series, rows, tags, job)?,
+        None => extents(input, job)?,
     };
     let mut result = Histogram {
         column: column.into(),
@@ -244,7 +236,8 @@ pub(super) fn histogram<'a>(
     };
     let bins = bounds
         .map(|(min, max)| ExactBins::new(min, max, buckets, job))
-        .transpose()?;
+        .transpose()
+        .map_err(AppError::InvalidInput)?;
     result.buckets = bins
         .as_ref()
         .map_or_else(|| super::empty_buckets(buckets), ExactBins::empty_buckets);
@@ -252,30 +245,27 @@ pub(super) fn histogram<'a>(
         MAX_BOUNDARY_BYTES.saturating_sub(bins.as_ref().map_or(0, |bins| bins.retained));
     // Auto range needs a first pass for two exact extrema. Count in this pass,
     // retaining no full-column vector of parsed numbers or copied source text.
-    for (position, row) in rows.iter().enumerate() {
-        if position.is_multiple_of(1024) {
-            job.check_cancelled().map_err(|error| error.to_string())?;
-        }
-        let point = match point_at(series, *row, available, tags)? {
+    input.visit(job, |cell| {
+        let point = match point_at(cell.series, cell.row, available, cell.tag)? {
             Sample::Missing => {
                 result.missing += 1;
-                continue;
+                return Ok(());
             }
             Sample::Invalid => {
                 result.invalid += 1;
-                continue;
+                return Ok(());
             }
             Sample::Value(point) => point,
         };
         if let Some(index) = bins.as_ref().and_then(|bins| bins.index(&point)) {
             let bucket = &mut result.buckets[index];
             bucket.count += 1;
-            add_flag(&mut bucket.flags, flags(*row));
+            add_flag(&mut bucket.flags, flags(cell.source));
         } else {
             result.outside += 1;
         }
-    }
-    job.check_cancelled().map_err(|error| error.to_string())?;
+        Ok(())
+    })?;
     Ok(result)
 }
 

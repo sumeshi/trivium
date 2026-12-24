@@ -178,3 +178,88 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
     );
     assert_eq!(project_read_stats().decoded_rows, 1);
 }
+
+#[test]
+fn dense_time_and_histogram_scans_respect_exclusions_and_source_ids_across_batches() {
+    use trivium_engine::project_io::{last_column_read_projection, project_page_reads};
+    let _guard = common::serial();
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("events.csv");
+    let mut csv = csv::Writer::from_path(&path).unwrap();
+    csv.write_record(["scope", "ts", "sparse"]).unwrap();
+    let first = ["2026-01-01T00:00:00+00:00", "2026-01-01T00:00:00Z"];
+    let last = ["2026-01-01T01:00:00+00:00", "2026-01-01T01:00:00Z"];
+    for row in 0..2 * PROJECT_BATCH_ROWS + 1 {
+        if row == 0 {
+            csv.write_record(["drop", "N/A", first[0]]).unwrap();
+        } else {
+            let batch = usize::from(row > PROJECT_BATCH_ROWS);
+            let label = if row % 2 == 0 {
+                first[1 - batch]
+            } else {
+                last[1 - batch]
+            };
+            csv.write_record(["keep", label, ""]).unwrap();
+        }
+    }
+    csv.flush().unwrap();
+    let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+    let id = common::import(&store, &path);
+    let ids = common::column_ids(&store, id);
+    update_annotation(
+        &store,
+        UpdateAnnotationPayload {
+            project_id: id,
+            row_index: 2 * PROJECT_BATCH_ROWS,
+            patch: AnnotationPatch {
+                flag: Some("critical".into()),
+                tags: Some(vec!["final".into()]),
+                ..Default::default()
+            },
+        },
+    )
+    .unwrap();
+    let mut scope = serde_json::json!({
+        "projectId":id,"column":common::id(&ids,"ts"),"buckets":2,"tagBreakdown":true,
+        "search":"keep","searchColumns":[common::id(&ids,"scope")]
+    });
+    let check_reads = || {
+        // The filter may read its own projection before the analysis starts.
+        assert!(!last_column_read_projection().contains(&common::id(&ids, "ts")));
+        assert_eq!(project_page_reads(), 0);
+        let reads = project_read_stats();
+        assert!(
+            reads.max_batch_rows <= PROJECT_BATCH_ROWS as u64,
+            "{reads:?}"
+        );
+    };
+
+    reset_project_read_counters();
+    let result =
+        ops::histogram::histogram(&store, serde_json::from_value(scope.clone()).unwrap()).unwrap();
+    check_reads();
+    assert_eq!(result.buckets[0].flags.critical, 1);
+    assert_eq!(result.tags.unwrap().series[0].counts, [1, 0]);
+    assert!(result
+        .buckets
+        .iter()
+        .all(|bucket| bucket.count == PROJECT_BATCH_ROWS as u64));
+
+    reset_project_read_counters();
+    let time =
+        ops::time::time_analysis(&store, serde_json::from_value(scope.clone()).unwrap()).unwrap();
+    check_reads();
+    assert_eq!(time.sessions.len(), 2);
+    assert_eq!(time.sessions[0].start, first[0]);
+    assert_eq!(time.sessions[0].end, first[1]);
+    assert_eq!(time.gaps[0].start, first[1]);
+    assert_eq!(time.gaps[0].end, last[0]);
+    assert_eq!(time.bursts[1].start, last[0]);
+    assert_eq!(time.bursts[1].end, last[1]);
+
+    // A filtered-out source row is the only evidence of this column's type.
+    scope["column"] = common::id(&ids, "sparse").into();
+    let result = ops::histogram::histogram(&store, serde_json::from_value(scope).unwrap()).unwrap();
+    assert_eq!(result.kind, "datetime");
+    assert_eq!(result.missing, 2 * PROJECT_BATCH_ROWS as u64);
+}

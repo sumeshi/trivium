@@ -11,8 +11,8 @@ use crate::{
     store::ProjectsStore,
 };
 
-use super::analysis_data::{AnalysisSource, RowSet};
 use super::query::{hash_row_ids, scope_rows, QuerySpec, ResultRequest};
+use super::{analysis_data::AnalysisSource, row_set::RowSet};
 
 #[derive(Debug, Clone, Deserialize, ts_rs::TS)]
 #[ts(optional_fields = nullable)]

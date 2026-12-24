@@ -3,7 +3,7 @@ use polars::prelude::NamedFrom;
 
 #[test]
 fn event_order_is_stable_and_observes_job_cancellation() {
-    let series = Series::new("time".into(), &["second", "first", "later", "first"]);
+    let labels = ["second", "first", "later", "first"].map(str::to_string);
     let events = || {
         vec![
             Event { nanos: 2, row: 2 },
@@ -12,17 +12,17 @@ fn event_order_is_stable_and_observes_job_cancellation() {
             Event { nanos: 1, row: 1 },
         ]
     };
-    let sorted = sorted_events(events(), &series, &crate::jobs::JobContext::none()).unwrap();
+    let sorted = sorted_events(events(), Some(&labels), &crate::jobs::JobContext::none()).unwrap();
     let rows: Vec<_> = sorted.iter().map(|event| event.row).collect();
     assert_eq!(rows, [3, 1, 0, 2]);
 
     let guard = crate::jobs::queue_job(crate::jobs::JobKind::Analysis, None).unwrap();
     crate::jobs::request_cancel(guard.id());
     let job = crate::jobs::JobContext::with_job(guard, None);
-    let error = sorted_events(events(), &series, &job)
+    let error = sorted_events(events(), Some(&labels), &job)
         .err()
         .expect("cancelled event sort");
-    assert_eq!(error, "Cancelled.");
+    assert_eq!(error.to_string(), "Cancelled.");
 }
 
 #[test]
@@ -63,27 +63,29 @@ fn timestamp_labels_are_budgeted_before_cloning() {
         count: 0,
         bytes: MAX_SPAN_BYTES - 4,
     };
-    let mut spans = Vec::new();
-    let series = Series::new("time".into(), &["start", "end"]);
-    let events = [Event { nanos: 0, row: 0 }, Event { nanos: 1, row: 1 }];
-    assert!(push_span(&events, &series, &mut spans, &mut budget)
+    let interval = Interval {
+        start: Event { nanos: 0, row: 0 },
+        end: Event { nanos: 1, row: 1 },
+        count: 2,
+    };
+    assert!(budget
+        .render(interval, "start", "end")
         .unwrap_err()
         .contains("interval limit"));
-    assert!(spans.is_empty());
-    assert_eq!(budget.count, 0);
+    assert_eq!(budget.bytes, MAX_SPAN_BYTES - 4);
 }
 
 #[test]
 fn burst_windows_cannot_build_an_unbounded_intermediate_list() {
     let job = crate::jobs::JobContext::none();
     let events = [Event { nanos: 0, row: 0 }, Event { nanos: 1, row: 1 }];
-    let series = Series::new("time".into(), &["first", "second"]);
     let mut budget = SpanBudget {
         count: MAX_SPANS - 1,
         bytes: 0,
     };
-    assert!(bursts(&events, &series, 0, 0, &job, &mut budget)
-        .unwrap_err()
+    assert!(bursts(&events, 0, 0, &job, &mut budget)
+        .err()
+        .unwrap()
         .contains("interval limit"));
 }
 
@@ -135,4 +137,33 @@ fn intervals_publish_engine_normalized_bounds_and_exact_durations_with_original_
             assert_eq!(series.str().unwrap().get(row), Some(text.as_str()));
         }
     }
+}
+
+#[test]
+fn only_required_tie_extrema_use_the_working_label_budget() {
+    let mut ties = TieLabels {
+        need_first: true,
+        need_last: true,
+        ..Default::default()
+    };
+    let mut retained = MAX_SPAN_BYTES - 6;
+    ties.include("bbb", &mut retained).unwrap();
+    assert_eq!(retained, MAX_SPAN_BYTES - 3);
+    ties.include("aaa", &mut retained).unwrap();
+    ties.include("c", &mut retained).unwrap();
+    assert_eq!(retained, MAX_SPAN_BYTES - 2);
+    ties.include("between", &mut retained).unwrap();
+    assert!(ties
+        .include("zzzz", &mut retained)
+        .unwrap_err()
+        .contains("interval limit"));
+
+    let mut first = TieLabels {
+        need_first: true,
+        ..Default::default()
+    };
+    let mut retained = MAX_SPAN_BYTES - 1;
+    first.include("a", &mut retained).unwrap();
+    first.include("zzz", &mut retained).unwrap();
+    assert_eq!(retained, MAX_SPAN_BYTES);
 }

@@ -9,6 +9,7 @@ use std::{collections::BTreeMap, mem::size_of, path::Path, sync::OnceLock};
 use crate::{
     condition::eval::TagPredicate,
     models::{AnnotationChange, ProjectMeta},
+    ops::row_set::RowSet,
     storage::{AnnotationVersion, CommittedAnnotation},
 };
 use parking_lot::Mutex;
@@ -45,16 +46,15 @@ impl Membership {
         edit: &CommittedAnnotation,
         change: &AnnotationChange,
         row_index: usize,
-        ids: &[usize],
+        ids: &RowSet,
     ) -> bool {
         let matches = |flag, bookmarked| {
             (!self.bookmarks || bookmarked) && self.flags.matches_population(flag_population(flag))
         };
         let previous = || {
-            Some(if self.source_order {
-                ids.binary_search(&row_index).is_ok()
-            } else {
-                ids.contains(&row_index)
+            Some(match ids {
+                RowSet::Ids(rows) if !self.source_order => rows.contains(&row_index),
+                _ => ids.source_position(row_index).is_some(),
             })
         };
         let before = matches(
@@ -75,30 +75,26 @@ impl Membership {
 #[derive(Debug, Clone)]
 pub(crate) struct CachedResult {
     pub(super) membership: Option<Membership>,
-    pub ids: std::sync::Arc<Vec<usize>>,
+    pub ids: RowSet,
     pub annotated_filtered: usize,
     pub result_token: Option<String>,
     /// Revision of the filtered count. Data-only results keep their ids across
     /// annotation edits and refresh this count from the new snapshot.
     pub annotation_version: Option<AnnotationVersion>,
-    /// Row-id allocation and fixed entry overhead; key buffers are added on insert.
-    pub estimated_bytes: usize,
 }
 
 impl CachedResult {
     pub(crate) fn new(
-        ids: Vec<usize>,
+        ids: impl Into<RowSet>,
         annotated_filtered: usize,
         annotation_version: Option<AnnotationVersion>,
     ) -> Self {
-        let estimated_bytes = ids.capacity() * size_of::<usize>() + ENTRY_OVERHEAD_BYTES;
         Self {
             membership: None,
-            ids: std::sync::Arc::new(ids),
+            ids: ids.into(),
             annotated_filtered,
             result_token: None,
             annotation_version,
-            estimated_bytes,
         }
     }
 
@@ -116,7 +112,7 @@ impl CachedResult {
         if self.annotation_version == Some(version) {
             return Ok(self.annotated_filtered);
         }
-        let filtered = if self.ids.is_empty() || annotated_total == 0 {
+        let filtered = if self.ids.len() == 0 || annotated_total == 0 {
             0
         } else if annotated_total == total_rows {
             self.ids.len()
@@ -143,8 +139,8 @@ fn entry_bytes(key: &QueryCacheKey, result: &CachedResult) -> usize {
         .map_or(0, |tags| {
             2 * size_of::<usize>() + size_of::<TagPredicate>() + tags.heap_bytes()
         });
-    result
-        .estimated_bytes
+    ENTRY_OVERHEAD_BYTES
+        .saturating_add(result.ids.heap_bytes())
         .saturating_add(tag_bytes)
         .saturating_add(key.data_revision.path.as_os_str().len())
         .saturating_add(key.spec.heap_bytes())

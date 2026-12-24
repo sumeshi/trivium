@@ -160,6 +160,7 @@ fn build_tree(
         },
         exact_match,
         job,
+        |source, _| Ok(source),
     )?;
     super::derived_csv::check_datetime_formats(&source.meta, &expected_datetime_formats)?;
     let resolved = source.columns(&requested, "group columns")?;

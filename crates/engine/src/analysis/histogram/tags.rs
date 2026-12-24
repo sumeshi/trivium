@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
-use crate::{jobs::JobContext, models::FlagEntry};
+use crate::{error::AppError, jobs::JobContext};
 
-use super::{check_point, HistogramTagBreakdown, HistogramTagSeries};
+use super::{HistogramTagBreakdown, HistogramTagSeries};
 
 const VISIBLE_TAGS: usize = 6;
 const MAX_DISTINCT_TAGS: usize = 16_384;
@@ -53,11 +53,9 @@ impl<'a> TagCounts<'a> {
 
     pub(super) fn finish(
         self,
-        rows: &[usize],
-        flags: impl Fn(usize) -> Option<&'a FlagEntry>,
-        bucket_at: impl Fn(usize, usize) -> Option<usize>,
+        scan: impl FnOnce(&mut dyn FnMut(usize, &[String])) -> Result<(), AppError>,
         job: &JobContext,
-    ) -> Result<HistogramTagBreakdown, String> {
+    ) -> Result<HistogramTagBreakdown, AppError> {
         let mut ranked: Vec<_> = self.ranks.into_iter().collect();
         ranked.sort_unstable_by(|(name, rank), (other, other_rank)| {
             other_rank
@@ -80,16 +78,9 @@ impl<'a> TagCounts<'a> {
             })
             .collect();
         if !series.is_empty() {
-            for (position, &row) in rows.iter().enumerate() {
-                check_point(job, position)?;
-                let Some(entry) = flags(row).filter(|entry| !entry.tags.is_empty()) else {
-                    continue;
-                };
-                let Some(bucket) = bucket_at(position, row) else {
-                    continue;
-                };
+            scan(&mut |bucket, tags| {
                 let mut seen = [false; VISIBLE_TAGS];
-                for tag in &entry.tags {
+                for tag in tags {
                     if let Some(&index) = lookup.get(tag.as_str()) {
                         if !seen[index] {
                             series[index].counts[bucket] += 1;
@@ -97,9 +88,9 @@ impl<'a> TagCounts<'a> {
                         }
                     }
                 }
-            }
+            })?;
         }
-        job.check_cancelled().map_err(|error| error.to_string())?;
+        job.check_cancelled()?;
         Ok(HistogramTagBreakdown {
             series,
             untagged: self.untagged,
@@ -111,6 +102,7 @@ impl<'a> TagCounts<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::FlagEntry;
 
     #[test]
     fn limited_ranking_breaks_ties_by_exact_tag_name() {
@@ -142,9 +134,12 @@ mod tests {
         }
         let result = counts
             .finish(
-                &rows,
-                |row| flags.get(&row),
-                |position, _| Some(position),
+                |record| {
+                    for row in rows {
+                        record(row, &flags[&row].tags);
+                    }
+                    Ok(())
+                },
                 &JobContext::none(),
             )
             .unwrap();

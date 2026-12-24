@@ -112,6 +112,43 @@ mod current_format;
 mod mutations;
 
 #[test]
+fn projected_filters_and_full_page_share_one_annotation_snapshot() {
+    let fixture = Fixture::registered();
+    let path = fixture.flags();
+    let original = entry("critical");
+    let note_only = FlagEntry {
+        memo: Some("x".repeat(16 * 1024)),
+        tags: vec![],
+        bookmarked: false,
+        flag: String::new(),
+    };
+    let saved = HashMap::from([(0, original.clone()), (1, entry("")), (2, note_only)]);
+    save_flags(&path, &saved).unwrap();
+    let mut db = existing_annotation_connection(&path).unwrap();
+    let tx = db.transaction().unwrap();
+    for (tags, bookmarks) in [(false, false), (true, false), (false, true), (true, true)] {
+        let fields = AnnotationFields::Filter { tags, bookmarks };
+        let scan = load_matching_flags_on(&tx, fields, |_| Ok(true)).unwrap();
+        let indexed = load_page_flags_on(&tx, &[2, 0, 1], fields, |_| Ok(())).unwrap();
+        assert_eq!(scan, indexed);
+        assert_eq!(scan.len(), if tags || bookmarks { 2 } else { 1 });
+        assert_eq!(scan[&0].flag, original.flag);
+        assert_eq!(scan.contains_key(&1), tags || bookmarks);
+        for projected in scan.values() {
+            assert_eq!(projected.memo, None);
+            assert_eq!(projected.bookmarked, bookmarks);
+            assert_eq!(!projected.tags.is_empty(), tags);
+        }
+    }
+
+    // A writer can commit while a cold query resolves its matching IDs.
+    upsert_flag(&path, 0, &entry("safe")).unwrap();
+    let page = load_page_flags_on(&tx, &[0, 1, 2], AnnotationFields::Full, |_| Ok(())).unwrap();
+    assert_eq!(page, saved);
+    assert_eq!(load_flag(&path, 0).unwrap().unwrap().flag, "safe");
+}
+
+#[test]
 fn missing_or_stale_annotation_versions_are_not_reconstructed() {
     let fixture = Fixture::registered();
     let path = fixture.flags();

@@ -63,13 +63,57 @@ pub fn load_flag_snapshot(path: &Path) -> Result<(HashMap<usize, FlagEntry>, Ann
     let mut db = connection(path)?;
     let tx = db.transaction()?;
     let version = annotation_state(&tx)?.version;
-    let snapshot = (load_flags_on(&tx)?, version);
+    let snapshot = (
+        load_matching_flags_on(&tx, AnnotationFields::Full, |_| Ok(true))?,
+        version,
+    );
     tx.commit()?;
     Ok(snapshot)
 }
 
-pub(crate) fn load_flags_on(tx: &rusqlite::Transaction<'_>) -> Result<HashMap<usize, FlagEntry>> {
-    load_matching_flags_on(tx, |_| Ok(true))
+/// Filter membership and histogram counts never need notes. Keep only rows
+/// carrying a requested field, even when most rows have unrelated annotations.
+#[derive(Clone, Copy)]
+pub(crate) enum AnnotationFields {
+    Full,
+    Filter { tags: bool, bookmarks: bool },
+}
+
+impl AnnotationFields {
+    fn flags_only(self) -> bool {
+        matches!(
+            self,
+            Self::Filter {
+                tags: false,
+                bookmarks: false
+            }
+        )
+    }
+
+    fn read(self, text: &str) -> Result<Option<FlagEntry>> {
+        let Self::Filter { tags, bookmarks } = self else {
+            return Ok(Some(serde_json::from_str(text)?));
+        };
+        #[derive(serde::Deserialize)]
+        struct FilterEntry<'a> {
+            flag: String,
+            bookmarked: bool,
+            #[serde(borrow)]
+            tags: &'a serde_json::value::RawValue,
+        }
+        let entry: FilterEntry = serde_json::from_str(text)?;
+        let projected = FlagEntry {
+            flag: entry.flag,
+            memo: None,
+            tags: if tags {
+                serde_json::from_str(entry.tags.get())?
+            } else {
+                Vec::new()
+            },
+            bookmarked: bookmarks && entry.bookmarked,
+        };
+        Ok(projected.is_annotated().then_some(projected))
+    }
 }
 
 pub(crate) fn annotation_count_up_to(
@@ -86,15 +130,24 @@ pub(crate) fn annotation_count_up_to(
 
 pub(crate) fn load_matching_flags_on(
     tx: &rusqlite::Transaction<'_>,
+    fields: AnnotationFields,
     mut include: impl FnMut(usize) -> Result<bool>,
 ) -> Result<HashMap<usize, FlagEntry>> {
-    let mut statement = tx.prepare("SELECT row_id,entry FROM annotations ORDER BY row_id")?;
+    let sql = if fields.flags_only() {
+        "SELECT row_id,entry FROM annotations WHERE flagged=1 ORDER BY row_id"
+    } else {
+        "SELECT row_id,entry FROM annotations ORDER BY row_id"
+    };
+    let mut statement = tx.prepare(sql)?;
     let mut rows = statement.query([])?;
     let mut flags = HashMap::new();
     while let Some(row) = rows.next()? {
         let id = usize::try_from(row.get::<_, i64>(0)?)?;
-        if include(id)? {
-            flags.insert(id, serde_json::from_str(&row.get::<_, String>(1)?)?);
+        if !include(id)? {
+            continue;
+        }
+        if let Some(entry) = fields.read(row.get_ref(1)?.as_str()?)? {
+            flags.insert(id, entry);
         }
     }
     Ok(flags)
@@ -128,17 +181,18 @@ pub fn load_page_flag_snapshot(
     let mut db = connection(path)?;
     let tx = db.transaction()?;
     let state = annotation_state(&tx)?;
-    let flags = load_page_flags_on(&tx, rows, |_| Ok(()))?;
+    let flags = load_page_flags_on(&tx, rows, AnnotationFields::Full, |_| Ok(()))?;
     Ok((flags, state.flagged_count, state.version.revision))
 }
 
 pub(crate) fn load_page_flags_on(
     tx: &rusqlite::Transaction<'_>,
     rows: &[usize],
+    fields: AnnotationFields,
     mut check_row: impl FnMut(usize) -> Result<()>,
 ) -> Result<HashMap<usize, FlagEntry>> {
     let mut flags = HashMap::new();
-    visit_page_flags_on(tx, rows, |index, entry| {
+    visit_page_flags_on(tx, rows, fields, |index, entry| {
         check_row(index)?;
         if let Some(entry) = entry {
             flags.insert(index, entry);
@@ -151,14 +205,21 @@ pub(crate) fn load_page_flags_on(
 pub(crate) fn visit_page_flags_on(
     tx: &rusqlite::Transaction<'_>,
     rows: &[usize],
+    fields: AnnotationFields,
     mut visit: impl FnMut(usize, Option<FlagEntry>) -> Result<bool>,
 ) -> Result<()> {
-    let mut statement = tx.prepare("SELECT entry FROM annotations WHERE row_id=?1")?;
+    let sql = if fields.flags_only() {
+        "SELECT entry FROM annotations WHERE row_id=?1 AND flagged=1"
+    } else {
+        "SELECT entry FROM annotations WHERE row_id=?1"
+    };
+    let mut statement = tx.prepare(sql)?;
     for &index in rows {
-        let text: Option<String> = statement
-            .query_row([i64::try_from(index)?], |row| row.get(0))
-            .optional()?;
-        let entry = text.as_deref().map(serde_json::from_str).transpose()?;
+        let mut found = statement.query([i64::try_from(index)?])?;
+        let entry = match found.next()? {
+            Some(row) => fields.read(row.get_ref(0)?.as_str()?)?,
+            None => None,
+        };
         if !visit(index, entry)? {
             break;
         }

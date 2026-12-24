@@ -147,7 +147,7 @@ pub(in crate::ops) fn analysis_page_ids<I: Iterator<Item = usize>>(
     let key = result_cache::analysis_cache_key(meta, &path, selection);
     if let Some(cached) = key.as_ref().and_then(result_cache::cache_lookup) {
         let total = cached.ids.len();
-        return Ok((total, cached.ids[page.range(total)?].to_vec()));
+        return Ok((total, cached.ids.page(page.range(total)?).into_owned()));
     }
     let (total, selected) = resolve()?;
     job.check_cancelled()?;
@@ -162,12 +162,11 @@ pub(in crate::ops) fn analysis_page_ids<I: Iterator<Item = usize>>(
         }
         return Ok((total, ids));
     };
-    let mut ids: Vec<_> = selected.collect();
+    let ids: Vec<_> = selected.collect();
     job.check_cancelled()?;
     if ids.len() != total {
         return Err(mismatch());
     }
-    ids.shrink_to_fit();
     let requested = ids[range].to_vec();
     result_cache::cache_store(key, result_cache::CachedResult::new(ids, 0, None));
     Ok((total, requested))
@@ -185,7 +184,7 @@ pub(in crate::ops) fn analysis_all_ids<I: Iterator<Item = usize>>(
     let key = result_cache::analysis_cache_key(meta, &path, selection);
     if let Some(cached) = key.as_ref().and_then(result_cache::cache_lookup) {
         check_all_size(cached.ids.len(), columns)?;
-        return Ok(cached.ids);
+        return Ok(cached.ids.into_ids());
     }
     let (total, selected) = resolve()?;
     job.check_cancelled()?;
@@ -197,10 +196,8 @@ pub(in crate::ops) fn analysis_all_ids<I: Iterator<Item = usize>>(
     let Some(key) = key.filter(|_| analysis_cacheable(total)) else {
         return Ok(Arc::new(ids));
     };
-    let mut ids = ids;
-    ids.shrink_to_fit();
     let cached = result_cache::CachedResult::new(ids, 0, None);
-    let ids = Arc::clone(&cached.ids);
+    let ids = cached.ids.clone().into_ids();
     result_cache::cache_store(key, cached);
     Ok(ids)
 }

@@ -24,8 +24,9 @@ use crate::{
 };
 
 use super::{
-    analysis_data::{selected_annotations, RowSet},
+    analysis_data::selected_annotations,
     derived_csv,
+    row_set::RowSet,
     surround::{surrounding_indices, SurroundMode},
 };
 
@@ -73,7 +74,7 @@ pub fn open_nearby_csv(
         payload.minutes,
     );
     let rows = RowSet::Ids(Arc::new(rows));
-    let flags = selected_annotations(store, &source, &rows, None, job)?;
+    let flags = selected_annotations(store, &source, &rows, job)?;
     open_source_rows(
         store,
         &source,

@@ -77,8 +77,7 @@ pub fn time_analysis_with_job(
     let kind = source.column_kind(&column, payload.as_datetime, job)?;
     analyze_series_with_job(
         &projection[0],
-        &column.series,
-        &column.rows,
+        &column,
         payload.gap_seconds,
         payload.session_minutes,
         payload.burst_window_seconds,
@@ -87,11 +86,11 @@ pub fn time_analysis_with_job(
         column.datetime_format.as_ref(),
         job,
     )
-    .map_err(|message| {
+    .map_err(|error| {
         if job.is_cancelled() {
             AppError::Cancelled
         } else {
-            AppError::InvalidInput(message)
+            error
         }
     })
 }

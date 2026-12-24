@@ -1,6 +1,6 @@
 //! Reuse completed conjunction prefixes without retaining another row-id index.
 
-use std::sync::Arc;
+use crate::ops::row_set::RowSet;
 
 use crate::condition::{eval::checked_search_node, GroupKind, Node};
 
@@ -9,7 +9,7 @@ use super::{is_unrestricted_flag_filter, QueryCacheKey, QuerySpec, ResultCache};
 #[derive(Debug)]
 pub(crate) struct CachedRefinement {
     /// Original row IDs in the requested sort order, before applying new clauses.
-    pub ids: Arc<Vec<usize>>,
+    pub ids: RowSet,
     pub search_prefix: usize,
     pub condition_prefix: usize,
     pub search_terms: usize,
@@ -143,7 +143,7 @@ impl ResultCache {
                 best = Some((
                     position,
                     CachedRefinement {
-                        ids: Arc::clone(&result.ids),
+                        ids: result.ids.clone(),
                         search_prefix: base_clauses.search.len(),
                         condition_prefix: base_clauses.condition.len(),
                         search_terms: requested_clauses.search.len(),

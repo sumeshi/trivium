@@ -46,7 +46,7 @@ pub fn locate_project_row_with_job(
     job: &JobContext,
 ) -> Result<LocateRowResponse, AppError> {
     job.check_cancelled()?;
-    let (meta, _, db) = store.open_project_data(&payload.project_id)?;
+    let (meta, _, mut db) = store.open_project_data(&payload.project_id)?;
     payload.spec.resolve_search_labels(&meta.columns)?;
     job.report_progress(0, Some(3), Some("Reading project metadata".into()));
     let total_rows = meta.total_records;
@@ -62,32 +62,37 @@ pub fn locate_project_row_with_job(
         });
     }
 
-    let ordered = ordered_rows(store, &meta, &payload.spec, db, None, job)?;
+    let ordered = {
+        let tx = db.transaction().map_err(anyhow::Error::from)?;
+        ordered_rows(store, &meta, &payload.spec, &tx, None, job)?
+    };
+    drop(db);
     let ids = ordered.result.ids;
 
     job.check_cancelled()?;
     job.report_progress(2, Some(3), Some("Finding original row in result".into()));
     // Source-order results are already sorted by original ID. User-sorted
     // results keep the cancellable scan without retaining an inverse map.
-    let mut position = None;
-    if payload.row_index < total_rows {
-        if payload
-            .spec
-            .sort_key
-            .as_deref()
-            .is_none_or(|key| key.trim().is_empty())
-        {
-            position = ids.binary_search(&payload.row_index).ok();
-        } else {
-            for (chunk_index, chunk) in ids.chunks(4096).enumerate() {
-                job.check_cancelled()?;
-                if let Some(index) = chunk.iter().position(|id| *id == payload.row_index) {
-                    position = Some(chunk_index * 4096 + index);
-                    break;
-                }
+    let sorted = payload
+        .spec
+        .sort_key
+        .as_deref()
+        .is_some_and(|key| !key.trim().is_empty());
+    let position = if payload.row_index >= total_rows {
+        None
+    } else if let Some(order) = ids.explicit().filter(|_| sorted) {
+        let mut position = None;
+        for (chunk_index, chunk) in order.chunks(4096).enumerate() {
+            job.check_cancelled()?;
+            if let Some(index) = chunk.iter().position(|id| *id == payload.row_index) {
+                position = Some(chunk_index * 4096 + index);
+                break;
             }
         }
-    }
+        position
+    } else {
+        ids.source_position(payload.row_index)
+    };
     job.check_cancelled()?;
     job.report_progress(3, Some(3), Some("Row location ready".into()));
     Ok(LocateRowResponse {

@@ -16,7 +16,7 @@ fn key(project_id: Uuid, spec: &str) -> QueryCacheKey {
 }
 
 fn result(rows: usize) -> CachedResult {
-    CachedResult::new((0..rows).collect(), 0, Default::default())
+    CachedResult::new((0..rows).collect::<Vec<_>>(), 0, Default::default())
 }
 
 #[test]
@@ -67,16 +67,14 @@ fn many_logs_share_one_budget_without_displacing_each_others_searches() {
 fn oversized_result_is_not_retained_or_reported_as_hit() {
     let mut cache = ResultCache::new(2, 1024);
     let project = Uuid::new_v4();
-    // A selective result may retain much more allocation than its length.
+    // Spare capacity must not evict a small result.
     let mut ids = Vec::with_capacity(1024);
     ids.push(0);
-    let large = CachedResult::new(ids, 0, Default::default());
-    assert_eq!(large.ids.len(), 1);
-    assert!(large.estimated_bytes > 1024);
-    cache.insert(key(project, "large"), large);
-
-    assert_eq!(cache.stats().entries, 0);
-    assert_eq!(cache.stats().total_bytes, 0);
+    cache.insert(key(project, "small"), CachedResult::new(ids, 0, None));
+    let before = cache.stats();
+    cache.insert(key(project, "large"), result(1024));
+    assert_eq!(cache.stats(), before);
+    assert!(cache.get(&key(project, "small")).is_some());
     assert!(cache.get(&key(project, "large")).is_none());
 }
 
@@ -185,8 +183,8 @@ fn retained_history_cannot_cross_data_or_annotation_revisions() {
         next.clone(),
         CachedResult::new(vec![9], 1, Some(version(2))),
     );
-    assert_eq!(cache.get(&first).unwrap().ids.as_slice(), &[3]);
-    assert_eq!(cache.get(&next).unwrap().ids.as_slice(), &[9]);
+    assert_eq!(cache.get(&first).unwrap().ids.into_ids().as_slice(), &[3]);
+    assert_eq!(cache.get(&next).unwrap().ids.into_ids().as_slice(), &[9]);
     next.data_revision.identity[0] += 1;
     assert!(cache.get(&next).is_none());
     next.data_revision = first.data_revision.clone();
@@ -280,7 +278,10 @@ fn late_annotation_count_refresh_cannot_roll_back_a_newer_snapshot_or_copy_ids()
         ),
         (3, 1)
     );
-    assert!(std::sync::Arc::ptr_eq(&ids, &refreshed.ids));
+    assert!(std::sync::Arc::ptr_eq(
+        &ids.into_ids(),
+        &refreshed.ids.into_ids()
+    ));
     cache.refresh_filtered_count(&key, Some(version(3)), version(1), 0);
     let restored = cache.get(&key).unwrap();
     assert_eq!(
@@ -288,4 +289,31 @@ fn late_annotation_count_refresh_cannot_roll_back_a_newer_snapshot_or_copy_ids()
         (Some(version(1)), 0)
     );
     assert_eq!(cache.stats().total_bytes, bytes);
+}
+
+#[test]
+fn broad_searches_fit_the_budget_without_losing_hidden_gaps_or_sort_order() {
+    let job = crate::jobs::JobContext::none();
+    let mut cache = ResultCache::new(2, 1024);
+    let key = key(Uuid::new_v4(), "wide");
+    let mut ids: Vec<_> = (0..8193)
+        .filter(|id| !matches!(id, 0 | 1 | 4096 | 4097 | 8192))
+        .collect();
+    let rows = RowSet::matches(ids.clone(), 8193, &job).unwrap();
+    cache.insert(key.clone(), CachedResult::new(rows, 0, None));
+    let cached = cache.get(&key).unwrap().ids;
+    assert_eq!(cached.len(), ids.len());
+    for start in [0, 4092, 4094, ids.len() - 4] {
+        let page = start..start + 4;
+        assert_eq!(&*cached.page(page.clone()), &ids[page]);
+        assert_eq!(cached.source_position(ids[start]), Some(start));
+    }
+    assert_eq!(cached.source_position(4096), None);
+    assert_eq!(
+        cached.reconcile(&[8191, 2, 4097, 2, 8193], &job).unwrap(),
+        [2, 8191]
+    );
+    ids.reverse();
+    let sorted = RowSet::matches(ids.clone(), 8193, &job).unwrap();
+    assert_eq!(&*sorted.page(0..4), &ids[..4]);
 }

@@ -1,34 +1,32 @@
 //! Shared immutable-data/query snapshot for analysis and export entry points.
 
-mod rows;
-pub(crate) use rows::RowSet;
+mod column;
+pub(crate) use column::AnalysisColumn;
 
 use std::{
-    borrow::Cow,
     collections::{HashMap, HashSet},
     path::PathBuf,
 };
 
-use polars::prelude::{DataFrame, DataType, Series};
+use polars::prelude::{DataFrame, Series};
 use uuid::Uuid;
 
 use crate::{
-    analysis::{datetime::DateTimeFormat, infer::KindFlags, ColumnKind},
+    analysis::{infer::KindFlags, ColumnKind},
     condition::eval::checked_search_node,
     error::AppError,
     jobs::JobContext,
     models::{ColumnMeta, FlagEntry, ProjectMeta},
-    project_io::{
-        read_page_rows_dataframe_with_job, read_project_columns_with_job, ProjectBatchReader,
-    },
-    storage,
+    project_io::ProjectBatchReader,
+    storage::{self, AnnotationFields},
     store::ProjectsStore,
     value_utils::{json_kind, CellColumns},
 };
 
 use super::{
     projects::cached_column_kind,
-    query::{self, QueryScope, QuerySpec, SelectionMode},
+    query::{self, QueryScope, QuerySpec},
+    row_set::{RowSet, SelectedRows, SelectionMode},
 };
 
 pub(super) fn analysis_values<'a>(
@@ -47,27 +45,12 @@ pub(crate) struct AnalysisSource {
     pub rows: RowSet,
     pub result_token: Option<String>,
     pub annotation_version: storage::AnnotationVersion,
-    flags: Option<HashMap<usize, FlagEntry>>,
 }
 
 /// Table actions guard the displayed rows. Timeline previews guard the final events.
-pub(super) enum MatchScope<'a> {
+pub(crate) enum MatchScope<'a> {
     Table { expected: Option<&'a str> },
     Log { literal: &'a str },
-}
-
-pub(super) struct AnalysisColumn<'a> {
-    pub series: Series,
-    pub rows: Cow<'a, [usize]>,
-    pub datetime_format: Option<DateTimeFormat>,
-    pub tags: Option<Vec<u8>>,
-    source_rows: Option<&'a [usize]>,
-}
-
-impl AnalysisColumn<'_> {
-    pub fn source_row(&self, row: usize) -> usize {
-        self.source_rows.map_or(row, |ids| ids[row])
-    }
 }
 
 pub(super) fn result_changed() -> AppError {
@@ -90,8 +73,9 @@ impl AnalysisSource {
         expected: Option<&str>,
         job: &JobContext,
     ) -> Result<Self, AppError> {
+        let selection = SelectionMode::include(&spec);
         let mut source = Self::open(store, project_id, spec, expected, job)?;
-        source.rows.select(rows, SelectionMode::Include, job)?;
+        source.rows.select(rows, selection, job)?;
         Ok(source)
     }
 
@@ -109,19 +93,22 @@ impl AnalysisSource {
             MatchScope::Table { expected },
             None,
             job,
+            |source, _| Ok(source),
         )
     }
 
-    pub(super) fn open_matching(
+    /// Finish any annotation reads in the same snapshot that determined membership.
+    pub(crate) fn open_matching<T>(
         store: &ProjectsStore,
         project_id: Uuid,
         mut spec: QuerySpec,
         scope: MatchScope<'_>,
         extra: Option<crate::condition::Node>,
         job: &JobContext,
-    ) -> Result<Self, AppError> {
+        finish: impl FnOnce(Self, &rusqlite::Transaction<'_>) -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
         job.check_cancelled()?;
-        let (meta, _, db) = store.open_project_data(&project_id)?;
+        let (meta, _, mut db) = store.open_project_data(&project_id)?;
         spec.resolve_search_labels(&meta.columns)?;
         // Keep internal predicates outside the user's condition budget.
         if extra.as_ref().is_some_and(|node| node.reads_tags()) {
@@ -162,23 +149,8 @@ impl AnalysisSource {
             }
             _ => None,
         };
-        if matches.is_none() && extra.is_none() && query::is_unconditional_page(&spec) {
-            if let MatchScope::Table { expected } = scope {
-                check_result(None, expected)?;
-            }
-            return Ok(Self {
-                rows: RowSet::Range {
-                    total: meta.total_records,
-                    excluded: Vec::new(),
-                },
-                path,
-                meta,
-                annotation_version: storage::annotation_state(&db)?.version,
-                result_token: None,
-                flags: None,
-            });
-        }
-        let ordered = query::ordered_rows(store, &meta, &spec, db, matches.as_ref(), job)?;
+        let tx = db.transaction().map_err(anyhow::Error::from)?;
+        let ordered = query::ordered_rows(store, &meta, &spec, &tx, matches.as_ref(), job)?;
         let result = ordered.result;
         if let MatchScope::Table { expected } = scope {
             check_result(result.result_token.as_deref(), expected)?;
@@ -193,14 +165,16 @@ impl AnalysisSource {
         } else {
             (result.ids, result.result_token)
         };
-        Ok(Self {
-            path,
-            meta,
-            rows: RowSet::Ids(ids),
-            result_token,
-            annotation_version: ordered.version,
-            flags: ordered.flags,
-        })
+        finish(
+            Self {
+                path,
+                meta,
+                rows: ids,
+                result_token,
+                annotation_version: ordered.version,
+            },
+            &tx,
+        )
     }
 
     pub fn exclude_rows(&mut self, rows: Vec<usize>, job: &JobContext) -> Result<(), AppError> {
@@ -208,24 +182,16 @@ impl AnalysisSource {
     }
 
     pub fn membership(&self) -> SelectedRows {
-        SelectedRows::from_iter(self.meta.total_records, self.rows.iter())
+        SelectedRows::new(self.meta.total_records, &self.rows)
     }
 
-    pub fn take_annotations(
-        &mut self,
-        store: &ProjectsStore,
+    pub fn annotations(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        fields: AnnotationFields,
         job: &JobContext,
     ) -> Result<HashMap<usize, FlagEntry>, AppError> {
-        match self.flags.take() {
-            Some(flags) => Ok(flags),
-            None => selected_annotations(
-                store,
-                &self.meta,
-                &self.rows,
-                Some(self.annotation_version),
-                job,
-            ),
-        }
+        scoped_annotations(tx, self.meta.total_records, Some(&self.rows), fields, job)
     }
 
     pub fn columns(&self, requested: &[String], label: &str) -> Result<Vec<String>, AppError> {
@@ -235,73 +201,6 @@ impl AnalysisSource {
             .into_iter()
             .map(|field| field.id.clone())
             .collect())
-    }
-
-    /// Compact sparse selections and keep their source IDs for annotation lookups.
-    pub(super) fn read_column(
-        &self,
-        column: &str,
-        job: &JobContext,
-    ) -> Result<AnalysisColumn<'_>, AppError> {
-        job.check_cancelled()?;
-        let field = self.meta.require_column(column)?;
-        let datetime_format = self.meta.datetime_format(column)?;
-        let projection = CellColumns::projection(&self.meta, [field]);
-        let (frame, rows, source_rows) = if let Some(ids) = self
-            .rows
-            .explicit()
-            .filter(|ids| ids.len() < self.meta.total_records)
-        {
-            let frame = if ids.is_empty() {
-                ProjectBatchReader::for_rows(&self.path, &projection, ids)?.empty_frame()?
-            } else {
-                read_page_rows_dataframe_with_job(&self.path, &projection, ids, job)?
-            };
-            (frame, Cow::Owned((0..ids.len()).collect()), Some(ids))
-        } else {
-            (
-                read_project_columns_with_job(&self.path, &projection, job)?,
-                self.rows
-                    .explicit()
-                    .map(Cow::Borrowed)
-                    .unwrap_or_else(|| Cow::Owned(self.rows.iter().collect())),
-                None,
-            )
-        };
-        let series = analysis_values(&frame, field)?.clone();
-        let tags = json_kind::stored_tag_column(&frame, self.meta.columns.len(), field.order)?;
-        job.check_cancelled()?;
-        Ok(AnalysisColumn {
-            series,
-            rows,
-            datetime_format,
-            tags,
-            source_rows,
-        })
-    }
-
-    pub(super) fn column_kind(
-        &self,
-        column: &AnalysisColumn<'_>,
-        as_datetime: bool,
-        job: &JobContext,
-    ) -> Result<ColumnKind, AppError> {
-        if as_datetime || column.datetime_format.is_some() {
-            return Ok(ColumnKind::Datetime);
-        }
-        let mut inferred = KindFlags::default();
-        if let Some(tags) = &column.tags {
-            inferred.observe_rows_tagged(&column.series, tags, 0..column.series.len(), job)?;
-        } else {
-            inferred.observe_rows(&column.series, 0..column.series.len(), job)?;
-        }
-        if inferred.nonblank_kind() != ColumnKind::Null
-            || column.source_rows.is_none()
-            || column.series.dtype() == &DataType::Null
-        {
-            return Ok(inferred.finish());
-        }
-        self.source_column_kind(column.series.name().as_str(), job)
     }
 
     pub(super) fn source_column_kind(
@@ -343,8 +242,11 @@ impl AnalysisSource {
             .cloned()
             .collect();
         let columns = &projection;
-        let reader = match self.rows.explicit() {
-            Some(ids) if ids.len() < self.meta.total_records => {
+        let reader = match &self.rows {
+            RowSet::Range { excluded, .. } => {
+                ProjectBatchReader::excluding(&self.path, columns, excluded)
+            }
+            RowSet::Ids(ids) if ids.len() < self.meta.total_records => {
                 ProjectBatchReader::for_rows(&self.path, columns, ids)
             }
             _ => ProjectBatchReader::open(&self.path, columns),
@@ -357,83 +259,55 @@ pub(super) fn selected_annotations(
     store: &ProjectsStore,
     meta: &ProjectMeta,
     rows: &RowSet,
-    expected: Option<storage::AnnotationVersion>,
     job: &JobContext,
 ) -> Result<HashMap<usize, FlagEntry>, AppError> {
     job.check_cancelled()?;
     let mut db = storage::existing_annotation_connection(&store.database_path(&meta.id))?;
     let tx = db.transaction().map_err(anyhow::Error::from)?;
-    let version = storage::annotation_state(&tx)?.version;
-    if expected.is_some_and(|expected| expected != version) {
-        return Err(result_changed());
-    }
-    match rows {
-        RowSet::Range { total, excluded } => Ok(storage::load_matching_flags_on(&tx, |id| {
-            job.check_cancelled()?;
-            Ok(id < *total && excluded.binary_search(&id).is_err())
-        })?),
-        RowSet::Ids(ids) => scoped_annotations(&tx, meta.total_records, Some(ids), job),
-    }
+    scoped_annotations(
+        &tx,
+        meta.total_records,
+        Some(rows),
+        AnnotationFields::Full,
+        job,
+    )
 }
 
 pub(super) fn scoped_annotations(
     tx: &rusqlite::Transaction<'_>,
     total: usize,
-    ids: Option<&[usize]>,
+    rows: Option<&RowSet>,
+    fields: AnnotationFields,
     job: &JobContext,
 ) -> Result<HashMap<usize, FlagEntry>, AppError> {
+    job.check_cancelled()?;
     // Probe only enough entries to decide whether indexed lookups beat scanning annotations.
     const SCAN_RATIO: usize = 4;
-    if let Some(ids) = ids.filter(|ids| ids.len() <= total / SCAN_RATIO) {
+    if let Some(ids) = rows
+        .and_then(RowSet::explicit)
+        .filter(|ids| ids.len() <= total / SCAN_RATIO)
+    {
         let limit = ids.len() * SCAN_RATIO;
         let count = storage::annotation_count_up_to(tx, limit)?;
         if count == 0 {
             return Ok(HashMap::new());
         }
         if count == limit {
-            return Ok(storage::load_page_flags_on(tx, ids, |_| {
+            return Ok(storage::load_page_flags_on(tx, ids, fields, |_| {
                 job.check_cancelled()?;
                 Ok(())
             })?);
         }
     }
-    let selected = ids.map(|ids| SelectedRows::new(total, ids));
-    Ok(storage::load_matching_flags_on(tx, |id| {
+    if let Some(range @ RowSet::Range { .. }) = rows {
+        return Ok(storage::load_matching_flags_on(tx, fields, |id| {
+            job.check_cancelled()?;
+            Ok(range.source_position(id).is_some())
+        })?);
+    }
+    let selected = rows.map(|rows| SelectedRows::new(total, rows));
+    Ok(storage::load_matching_flags_on(tx, fields, |id| {
         job.check_cancelled()?;
         Ok(selected.as_ref().is_none_or(|rows| rows.contains(id)))
     })?)
-}
-
-/// A compact membership bitmap, independent of the result's display order.
-/// No bitmap is allocated when the result includes every source row.
-pub(crate) struct SelectedRows {
-    words: Option<Vec<u64>>,
-    total: usize,
-}
-
-impl SelectedRows {
-    pub fn new(total: usize, ids: &[usize]) -> Self {
-        Self::from_iter(total, ids.iter().copied())
-    }
-
-    fn from_iter(total: usize, ids: impl ExactSizeIterator<Item = usize>) -> Self {
-        let words = (ids.len() != total).then(|| {
-            let mut words = vec![0u64; total.div_ceil(64)];
-            for id in ids {
-                if id < total {
-                    words[id / 64] |= 1 << (id % 64);
-                }
-            }
-            words
-        });
-        Self { words, total }
-    }
-
-    pub fn contains(&self, id: usize) -> bool {
-        id < self.total
-            && self
-                .words
-                .as_ref()
-                .is_none_or(|words| words[id / 64] & (1 << (id % 64)) != 0)
-    }
 }

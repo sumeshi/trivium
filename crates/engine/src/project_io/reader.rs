@@ -127,6 +127,27 @@ impl ProjectBatchReader {
         })
     }
 
+    /// Trim excluded runs at group boundaries, skipping fully excluded groups.
+    pub(crate) fn excluding(path: &Path, columns: &[String], excluded: &[usize]) -> Result<Self> {
+        Self::select(path, columns, |mut group| {
+            let first = excluded.partition_point(|&id| id < group.start);
+            let last = excluded.partition_point(|&id| id < group.end);
+            let mut missing = &excluded[first..last];
+            if missing.len() == group.len() {
+                return Batches::Contiguous(0..0);
+            }
+            while missing.first() == Some(&group.start) {
+                group.start += 1;
+                missing = &missing[1..];
+            }
+            while missing.last() == Some(&(group.end - 1)) {
+                group.end -= 1;
+                missing = &missing[..missing.len() - 1];
+            }
+            Batches::Contiguous(group)
+        })
+    }
+
     /// Bound each batch by its first and last requested IDs. Nearby hits share
     /// a decode, while empty batches and unrelated prefixes are skipped.
     pub fn for_rows(path: &Path, columns: &[String], rows: &[usize]) -> Result<Self> {

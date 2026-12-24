@@ -11,8 +11,10 @@ use crate::models::FlagEntry;
 
 use super::integer::IntegerBins;
 use super::tags::TagCounts;
-use super::values::{format_nanos, int_point};
-use super::{Histogram, HistogramBucket, HistogramFlags, HistogramRangeInfo, RowTags};
+use super::values::format_nanos;
+use super::{
+    AnalysisColumn, AppError, Histogram, HistogramBucket, HistogramFlags, HistogramRangeInfo,
+};
 
 /// Shared histogram with manual flag counts. Initial timeline focus uses a
 /// bounded deterministic sample and preserves nanosecond precision.
@@ -30,8 +32,7 @@ pub fn histogram_series_annotated(
     let kind = series_kind_for_rows_with_job(series, rows, &job).map_err(|e| e.to_string())?;
     histogram_series_annotated_kind(
         column,
-        series,
-        rows,
+        &AnalysisColumn::series(series, rows),
         buckets,
         range,
         |row| flags.get(&row),
@@ -39,16 +40,15 @@ pub fn histogram_series_annotated(
         kind,
         false,
         None,
-        None,
         &job,
     )
+    .map_err(String::from)
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn histogram_series_annotated_kind<'a>(
     column: &str,
-    series: &Series,
-    rows: &[usize],
+    input: &AnalysisColumn<'_>,
     buckets: usize,
     range: Option<(&str, &str)>,
     flags: impl Fn(usize) -> Option<&'a FlagEntry>,
@@ -56,15 +56,12 @@ pub(crate) fn histogram_series_annotated_kind<'a>(
     kind: ColumnKind,
     tag_breakdown: bool,
     format: Option<&DateTimeFormat>,
-    tags: Option<&[u8]>,
     job: &crate::jobs::JobContext,
-) -> Result<Histogram, String> {
-    let tags = RowTags::new(tags);
+) -> Result<Histogram, AppError> {
     if kind == ColumnKind::Datetime {
         return datetime_histogram(
             column,
-            series,
-            rows,
+            input,
             buckets.max(1),
             range,
             flags,
@@ -75,50 +72,25 @@ pub(crate) fn histogram_series_annotated_kind<'a>(
         );
     }
     if tag_breakdown {
-        return Err("Tag breakdown requires a datetime column.".into());
+        return Err(AppError::InvalidInput(
+            "Tag breakdown requires a datetime column.".into(),
+        ));
     }
     if super::uses_decimal_bins(kind, range) {
-        return super::float::histogram(
-            column,
-            series,
-            rows,
-            buckets.max(1),
-            range,
-            flags,
-            kind,
-            tags,
-            job,
-        );
+        return super::float::histogram(column, input, buckets.max(1), range, flags, kind, job);
     }
-    let mut result =
-        super::histogram_series_ranged_kind(column, series, rows, buckets, range, kind, tags, job)?;
-    // The numeric stats view retains its existing bucket calculation. Count
-    // flags without retaining a second vector of numeric values.
-    for bucket in &mut result.buckets {
-        bucket.flags = HistogramFlags::default();
+    if kind != ColumnKind::Int {
+        return Err(AppError::InvalidInput(
+            "Column is not numeric or datetime.".into(),
+        ));
     }
-    if let (Some(first), Some(last)) = (result.buckets.first(), result.buckets.last()) {
-        if !first.start.is_empty() {
-            let min = first.start.clone();
-            let max = last.end.clone();
-            let bins = IntegerBins::new(
-                min.parse::<i128>().map_err(|error| error.to_string())?,
-                max.parse::<i128>().map_err(|error| error.to_string())?,
-                result.buckets.len(),
-            );
-            for (position, row) in rows.iter().enumerate() {
-                if position % 1024 == 0 {
-                    job.check_cancelled().map_err(|e| e.to_string())?;
-                }
-                let index =
-                    int_point(series, *row, tags.get(*row)).and_then(|point| bins.index(point));
-                if let Some(index) = index {
-                    add_flag(&mut result.buckets[index].flags, flags(*row));
-                }
-            }
-        }
-    }
-    Ok(result)
+    let bounds = range
+        .map(|(min, max)| {
+            Ok::<_, String>((super::parse_int_bound(min)?, super::parse_int_bound(max)?))
+        })
+        .transpose()
+        .map_err(AppError::InvalidInput)?;
+    super::integer_histogram(column, input, buckets, bounds, flags, job)
 }
 
 pub(super) fn add_flag(counts: &mut HistogramFlags, entry: Option<&FlagEntry>) {
@@ -158,13 +130,12 @@ enum Timestamp {
 
 // Reuse parsed timestamps across automatic bounds and counting without
 // retaining an unbounded point vector for large selections.
-const CACHED_TIMESTAMPS: usize = 8 * 1024 * 1024 / size_of::<Timestamp>();
+const CACHED_TIMESTAMPS: usize = 8 * 1024 * 1024 / size_of::<(usize, Timestamp)>();
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn datetime_histogram<'a>(
     column: &str,
-    series: &Series,
-    rows: &[usize],
+    input: &AnalysisColumn<'_>,
     buckets: usize,
     range: Option<(&str, &str)>,
     flags: impl Fn(usize) -> Option<&'a FlagEntry>,
@@ -172,7 +143,7 @@ pub(super) fn datetime_histogram<'a>(
     tag_breakdown: bool,
     format: Option<&DateTimeFormat>,
     job: &crate::jobs::JobContext,
-) -> Result<Histogram, String> {
+) -> Result<Histogram, AppError> {
     let explicit = range
         .map(|(min, max)| {
             let parse = |text: &str| {
@@ -182,11 +153,14 @@ pub(super) fn datetime_histogram<'a>(
             };
             Ok::<_, String>((parse(min)?, parse(max)?))
         })
-        .transpose()?;
+        .transpose()
+        .map_err(AppError::InvalidInput)?;
     if explicit.is_some_and(|(min, max)| min > max) {
-        return Err("Invalid range: min is greater than max.".into());
+        return Err(AppError::InvalidInput(
+            "Invalid range: min is greater than max.".into(),
+        ));
     }
-    let read = |row| {
+    let read = |series: &Series, row| {
         let cell = series.get(row).ok();
         match cell
             .as_ref()
@@ -203,25 +177,27 @@ pub(super) fn datetime_histogram<'a>(
     let mut suggested = None;
     let mut bounds = explicit;
     if explicit.is_none() {
-        cached.reserve_exact(rows.len().min(CACHED_TIMESTAMPS));
+        let cache = input.len() <= CACHED_TIMESTAMPS;
+        if cache {
+            cached.reserve_exact(input.len());
+        }
         let mut sample = Vec::new();
         let mut random = 0x4d595df4d0f33173u64;
         let mut valid = 0;
-        for (position, &row) in rows.iter().enumerate() {
-            super::check_point(job, position)?;
-            let point = read(row);
-            if position < CACHED_TIMESTAMPS {
-                cached.push(point);
+        input.visit(job, |cell| {
+            let point = read(cell.series, cell.row);
+            if cache {
+                cached.push((cell.source, point));
             }
             let Timestamp::Value(nanos) = point else {
-                continue;
+                return Ok(());
             };
             let value = i128::from(nanos);
             full_min = full_min.min(value);
             full_max = full_max.max(value);
             valid += 1;
             if !focus {
-                continue;
+                return Ok(());
             }
             if sample.len() < 4096 {
                 sample.push(value);
@@ -234,29 +210,43 @@ pub(super) fn datetime_histogram<'a>(
                     sample[slot] = value;
                 }
             }
-        }
+            Ok(())
+        })?;
         if valid > 0 {
             suggested = dense_window(&mut sample, full_min, full_max);
             bounds = suggested.or(Some((full_min, full_max)));
         }
     }
 
-    let point_at =
-        |position: usize, row| cached.get(position).copied().unwrap_or_else(|| read(row));
+    let points =
+        |visit: &mut dyn FnMut(usize, Timestamp) -> Result<(), String>| -> Result<(), AppError> {
+            if cached.is_empty() {
+                input.visit(job, |cell| visit(cell.source, read(cell.series, cell.row)))
+            } else {
+                for (position, &(row, point)) in cached.iter().enumerate() {
+                    if position.is_multiple_of(1024) {
+                        job.check_cancelled()?;
+                    }
+                    visit(row, point).map_err(AppError::InvalidInput)?;
+                }
+                job.check_cancelled()
+            }
+        };
     let bins = bounds.map(|(min, max)| IntegerBins::new(min, max, buckets));
     let mut output = output_buckets(buckets, bins.as_ref());
     let mut tags = tag_breakdown.then(|| TagCounts::new(buckets));
     let (mut missing, mut invalid, mut outside) = (0, 0, 0);
-    for (position, &row) in rows.iter().enumerate() {
-        super::check_point(job, position)?;
-        let value = match point_at(position, row) {
+    let mut position = 0;
+    points(&mut |row, point| {
+        position += 1;
+        let value = match point {
             Timestamp::Missing => {
                 missing += 1;
-                continue;
+                return Ok(());
             }
             Timestamp::Invalid => {
                 invalid += 1;
-                continue;
+                return Ok(());
             }
             Timestamp::Value(nanos) => i128::from(nanos),
         };
@@ -266,7 +256,7 @@ pub(super) fn datetime_histogram<'a>(
         }
         let Some(index) = bins.as_ref().and_then(|bins| bins.index(value)) else {
             outside += 1;
-            continue;
+            return Ok(());
         };
         let entry = flags(row);
         output[index].count += 1;
@@ -278,7 +268,8 @@ pub(super) fn datetime_histogram<'a>(
                 entry.map_or(&[], |entry| entry.tags.as_slice()),
             )?;
         }
-    }
+        Ok(())
+    })?;
     let full_range = (full_min <= full_max).then(|| HistogramRangeInfo {
         min: format_nanos(full_min),
         max: format_nanos(full_max),
@@ -286,13 +277,17 @@ pub(super) fn datetime_histogram<'a>(
     let tags = tags
         .map(|tags| {
             tags.finish(
-                rows,
-                &flags,
-                |position, row| {
-                    let Timestamp::Value(nanos) = point_at(position, row) else {
-                        return None;
-                    };
-                    bins.as_ref()?.index(i128::from(nanos))
+                |record| {
+                    points(&mut |row, point| {
+                        if let (Timestamp::Value(nanos), Some(entry)) = (point, flags(row)) {
+                            if let Some(index) =
+                                bins.as_ref().and_then(|bins| bins.index(i128::from(nanos)))
+                            {
+                                record(index, &entry.tags);
+                            }
+                        }
+                        Ok(())
+                    })
                 },
                 job,
             )
@@ -356,8 +351,7 @@ mod tests {
         };
         let result = datetime_histogram(
             "ts",
-            &series,
-            &rows,
+            &AnalysisColumn::series(&series, &rows),
             2,
             None,
             |row| match row {

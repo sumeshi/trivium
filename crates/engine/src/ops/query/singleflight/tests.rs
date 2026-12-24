@@ -100,11 +100,11 @@ fn concurrent_cold_queries_share_work_and_cancelled_or_panicking_owners_do_not_p
         release_tx.send(()).unwrap();
         let first = owner.join();
         let second = waiter.join().unwrap().unwrap();
-        assert_eq!(&*second.ids, &[2, 5, 8]);
+        assert_eq!(second.ids.explicit().unwrap(), &[2, 5, 8]);
         match owner_behavior {
             "success" => {
                 let first = first.unwrap().unwrap();
-                assert!(Arc::ptr_eq(&first.ids, &second.ids));
+                assert!(Arc::ptr_eq(&first.ids.into_ids(), &second.ids.into_ids()));
                 assert_eq!(
                     calls.load(Ordering::SeqCst),
                     1,
@@ -163,6 +163,6 @@ fn cancelling_a_waiter_leaves_the_owner_and_other_cache_users_alive() {
     let shared = healthy.join().unwrap().unwrap();
     // Compare enrolled users of this flight. The process-wide two-entry LRU
     // may legitimately be cleared or evicted by other parallel tests.
-    assert!(Arc::ptr_eq(&first.ids, &shared.ids));
+    assert!(Arc::ptr_eq(&first.ids.into_ids(), &shared.ids.into_ids()));
     assert!(!flights().lock().contains_key(&key));
 }

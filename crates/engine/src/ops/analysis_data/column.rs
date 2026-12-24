@@ -1,0 +1,219 @@
+use polars::prelude::{DataFrame, DataType, Series};
+
+use crate::{
+    analysis::{datetime::DateTimeFormat, infer::KindFlags, ColumnKind},
+    error::AppError,
+    jobs::JobContext,
+    models::ColumnMeta,
+    project_io::{
+        read_page_rows_dataframe_with_job, read_project_columns_with_job, ProjectBatchReader,
+        PROJECT_BATCH_ROWS,
+    },
+    value_utils::{json_kind, CellColumns},
+};
+
+use super::{analysis_values, AnalysisSource};
+
+/// Replay the chosen column in result order without expanding dense selections.
+pub(crate) struct AnalysisColumn<'a> {
+    data: ColumnData<'a>,
+    pub datetime_format: Option<DateTimeFormat>,
+}
+
+enum ColumnData<'a> {
+    Series(&'a Series, &'a [usize]),
+    Project {
+        source: &'a AnalysisSource,
+        field: &'a ColumnMeta,
+        projection: Vec<String>,
+        cached: Option<DataFrame>,
+    },
+}
+
+pub(crate) struct ColumnCell<'a> {
+    pub series: &'a Series,
+    pub row: usize,
+    pub source: usize,
+    pub tag: u8,
+}
+
+impl<'a> AnalysisColumn<'a> {
+    pub(crate) fn series(series: &'a Series, rows: &'a [usize]) -> Self {
+        Self {
+            data: ColumnData::Series(series, rows),
+            datetime_format: None,
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        match &self.data {
+            ColumnData::Series(_, rows) => rows.len(),
+            ColumnData::Project { source, .. } => source.rows.len(),
+        }
+    }
+
+    pub(crate) fn visit(
+        &self,
+        job: &JobContext,
+        mut visit: impl FnMut(ColumnCell<'_>) -> Result<(), String>,
+    ) -> Result<(), AppError> {
+        self.batches(job, |series, tags, rows| {
+            for (position, (row, source)) in rows.enumerate() {
+                if position.is_multiple_of(1024) {
+                    job.check_cancelled()?;
+                }
+                let tag = tags.map_or(json_kind::CSV, |tags| tags[row]);
+                visit(ColumnCell {
+                    series,
+                    row,
+                    source,
+                    tag,
+                })
+                .map_err(AppError::InvalidInput)?;
+            }
+            Ok(true)
+        })
+    }
+
+    fn batches(
+        &self,
+        job: &JobContext,
+        mut visit: impl FnMut(
+            &Series,
+            Option<&[u8]>,
+            &mut dyn Iterator<Item = (usize, usize)>,
+        ) -> Result<bool, AppError>,
+    ) -> Result<(), AppError> {
+        job.check_cancelled()?;
+        match &self.data {
+            ColumnData::Series(series, rows) => {
+                visit(series, None, &mut rows.iter().map(|&id| (id, id)))?;
+            }
+            ColumnData::Project {
+                source,
+                field,
+                projection,
+                cached,
+            } => {
+                let mut batch =
+                    |frame: &DataFrame, rows: &mut dyn Iterator<Item = (usize, usize)>| {
+                        let series = analysis_values(frame, field)?;
+                        let tags = json_kind::stored_tag_column(
+                            frame,
+                            source.meta.columns.len(),
+                            field.order,
+                        )?;
+                        visit(series, tags.as_deref(), rows)
+                    };
+                if let Some(frame) = cached {
+                    if frame.height() == source.meta.total_records {
+                        batch(frame, &mut source.rows.iter().map(|id| (id, id)))?;
+                    } else {
+                        batch(frame, &mut source.rows.iter().enumerate())?;
+                    }
+                } else {
+                    let mut reader = source.selected_reader(projection)?;
+                    let mut ids = source.rows.iter().peekable();
+                    while let Some(first) = ids.next() {
+                        let page = reader.batch_at_row(first, job)?;
+                        let range = page.offset..page.offset + page.frame.height();
+                        let rest = std::iter::from_fn(|| ids.next_if(|id| range.contains(id)));
+                        let mut rows = std::iter::once(first)
+                            .chain(rest)
+                            .map(|id| (id - page.offset, id));
+                        if !batch(&page.frame, &mut rows)? {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        job.check_cancelled()
+    }
+}
+
+impl AnalysisSource {
+    pub(in crate::ops) fn read_column(
+        &self,
+        column: &str,
+        job: &JobContext,
+    ) -> Result<AnalysisColumn<'_>, AppError> {
+        job.check_cancelled()?;
+        let field = self.meta.require_column(column)?;
+        let datetime_format = self.meta.datetime_format(column)?;
+        let projection = CellColumns::projection(&self.meta, [field]);
+        // Reuse a small projection across passes. For a highly shuffled sort,
+        // gathering once also prevents repeatedly decompressing the same pages.
+        let cached = if let Some(ids) = self.rows.explicit() {
+            if ids.is_empty() {
+                Some(ProjectBatchReader::for_rows(&self.path, &projection, ids)?.empty_frame()?)
+            } else if ids.len() <= PROJECT_BATCH_ROWS
+                || !self
+                    .selected_reader(&projection)?
+                    .can_stream_in_order(ids, job)?
+            {
+                if ids.len() < self.meta.total_records {
+                    Some(read_page_rows_dataframe_with_job(
+                        &self.path,
+                        &projection,
+                        ids,
+                        job,
+                    )?)
+                } else {
+                    Some(read_project_columns_with_job(&self.path, &projection, job)?)
+                }
+            } else {
+                None
+            }
+        } else if self.meta.total_records <= PROJECT_BATCH_ROWS {
+            Some(read_project_columns_with_job(&self.path, &projection, job)?)
+        } else {
+            None
+        };
+        job.check_cancelled()?;
+        Ok(AnalysisColumn {
+            data: ColumnData::Project {
+                source: self,
+                field,
+                projection,
+                cached,
+            },
+            datetime_format,
+        })
+    }
+
+    pub(in crate::ops) fn column_kind(
+        &self,
+        column: &AnalysisColumn<'_>,
+        as_datetime: bool,
+        job: &JobContext,
+    ) -> Result<ColumnKind, AppError> {
+        if as_datetime || column.datetime_format.is_some() {
+            return Ok(ColumnKind::Datetime);
+        }
+        let mut inferred = KindFlags::default();
+        let mut null_dtype = false;
+        column.batches(job, |series, tags, rows| {
+            null_dtype = series.dtype() == &DataType::Null;
+            let rows = rows.map(|(row, _)| row);
+            if let Some(tags) = tags {
+                inferred.observe_rows_tagged(series, tags, rows, job)?;
+            } else {
+                inferred.observe_rows(series, rows, job)?;
+                if crate::analysis::infer::dtype_kind(series.dtype()).is_some() {
+                    return Ok(false);
+                }
+            }
+            Ok(inferred.nonblank_kind() != ColumnKind::String)
+        })?;
+        if inferred.nonblank_kind() == ColumnKind::Null
+            && self.rows.len() < self.meta.total_records
+            && !null_dtype
+        {
+            if let ColumnData::Project { field, .. } = &column.data {
+                return self.source_column_kind(&field.id, job);
+            }
+        }
+        Ok(inferred.finish())
+    }
+}

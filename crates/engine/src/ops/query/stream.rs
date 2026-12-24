@@ -7,6 +7,7 @@ use crate::{
     error::AppError,
     jobs::JobContext,
     models::FlagEntry,
+    ops::row_set::RowSet,
     project_io::{ProjectBatchReader, INTERNAL_ROW_ID, PROJECT_BATCH_ROWS},
 };
 
@@ -24,16 +25,21 @@ pub(super) fn resolve_batches(
     spec: &QuerySpec,
     prepared: &PreparedQuery,
     flags: &HashMap<usize, FlagEntry>,
-    cached_order: Option<&[usize]>,
+    cached_order: Option<&RowSet>,
     mut sort: Option<BatchSort<'_>>,
     job: &JobContext,
 ) -> Result<(Vec<usize>, usize), AppError> {
     #[cfg(feature = "test-support")]
     super::test_support::record_resolution();
-    if cached_order.is_some_and(<[usize]>::is_empty) {
+    if cached_order.is_some_and(|rows| rows.len() == 0) {
         return Ok((Vec::new(), 0));
     }
     // Partitioning a batch needs source order, even for a sorted refinement.
+    let excluded = match cached_order {
+        Some(RowSet::Range { excluded, .. }) if !excluded.is_empty() => Some(excluded.as_slice()),
+        _ => None,
+    };
+    let cached_order = cached_order.and_then(RowSet::explicit);
     let source_ids;
     let candidates = match cached_order {
         Some(rows) if rows.len() == total_rows => None,
@@ -53,7 +59,7 @@ pub(super) fn resolve_batches(
             let height = PROJECT_BATCH_ROWS.min(total_rows - offset);
             let selected = batch_candidates(candidates, offset, height);
             if !selected.is_some_and(<[usize]>::is_empty) {
-                let eligible = selected.map(|rows| candidate_mask(rows, offset, height));
+                let eligible = candidate_mask(selected, excluded, offset, height);
                 let frame = DataFrame::new_infer_height(vec![Series::full_null(
                     INTERNAL_ROW_ID.into(),
                     height,
@@ -81,7 +87,7 @@ pub(super) fn resolve_batches(
     } else {
         let mut reader = match candidates {
             Some(rows) => ProjectBatchReader::for_rows(path, columns, rows),
-            None => ProjectBatchReader::open(path, columns),
+            None => ProjectBatchReader::excluding(path, columns, excluded.unwrap_or_default()),
         }
         .map_err(AppError::from)?;
         let mut pending = candidates;
@@ -97,8 +103,7 @@ pub(super) fn resolve_batches(
                 };
                 (batch?, None)
             };
-            let eligible =
-                selected.map(|rows| candidate_mask(rows, batch.offset, batch.frame.height()));
+            let eligible = candidate_mask(selected, excluded, batch.offset, batch.frame.height());
             let start = filtered.len();
             annotated_filtered += append_matching_rows(
                 &batch.frame,
@@ -163,10 +168,22 @@ fn batch_candidates(
     })
 }
 
-fn candidate_mask(rows: &[usize], offset: usize, height: usize) -> Vec<bool> {
-    let mut eligible = vec![false; height];
+fn candidate_mask(
+    selected: Option<&[usize]>,
+    excluded: Option<&[usize]>,
+    offset: usize,
+    height: usize,
+) -> Option<Vec<bool>> {
+    let (rows, include) = match selected {
+        Some(rows) => (rows, true),
+        None => (
+            batch_candidates(excluded, offset, height).filter(|ids| !ids.is_empty())?,
+            false,
+        ),
+    };
+    let mut eligible = vec![!include; height];
     for &row in rows {
-        eligible[row - offset] = true;
+        eligible[row - offset] = include;
     }
-    eligible
+    Some(eligible)
 }

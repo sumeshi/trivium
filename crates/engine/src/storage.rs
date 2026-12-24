@@ -6,8 +6,8 @@ mod undo;
 
 pub(crate) use annotations::connection as existing_annotation_connection;
 pub(crate) use annotations::{
-    annotation_count_up_to, count_matching_flags_on, load_flags_on, load_matching_flags_on,
-    load_page_flags_on, patch_flag_if_current, stage_annotations, visit_page_flags_on,
+    annotation_count_up_to, count_matching_flags_on, load_matching_flags_on, load_page_flags_on,
+    patch_flag_if_current, stage_annotations, visit_page_flags_on, AnnotationFields,
     CommittedAnnotation,
 };
 pub use annotations::{

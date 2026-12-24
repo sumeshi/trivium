@@ -50,6 +50,13 @@ impl QueryFilters {
             || self.condition.as_ref().is_some_and(Node::reads_tags)
     }
 
+    pub(super) fn annotation_fields(&self) -> crate::storage::AnnotationFields {
+        crate::storage::AnnotationFields::Filter {
+            tags: self.reads_tags(),
+            bookmarks: self.bookmarked_only == Some(true),
+        }
+    }
+
     pub(super) fn filters_flags_or_bookmarks(&self) -> bool {
         !super::page::is_unrestricted_flag_filter(self.flag_filter.as_deref())
             || self.bookmarked_only == Some(true)
@@ -95,6 +102,7 @@ impl QuerySpec {
     }
 }
 
+#[cfg(feature = "test-support")]
 pub(super) fn count_flagged_rows(flags: &HashMap<usize, FlagEntry>, total_rows: usize) -> usize {
     flags
         .iter()

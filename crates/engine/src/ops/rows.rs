@@ -19,9 +19,9 @@ use crate::{
     error::AppError,
     flags::normalize_flag_value,
     jobs::JobContext,
-    models::{ColumnMeta, FlagEntry, ProjectMeta, ProjectRow},
+    models::{ColumnMeta, ProjectMeta, ProjectRow},
     project_io::ProjectBatchReader,
-    storage::{existing_annotation_connection, visit_page_flags_on},
+    storage::{existing_annotation_connection, visit_page_flags_on, AnnotationFields},
     store::ProjectsStore,
     value_utils::CellColumns,
 };
@@ -129,14 +129,7 @@ impl AnalysisPage {
             if range.is_empty() {
                 return Err(AppError::InvalidInput(PAGE_TOO_LARGE.into()));
             }
-            let page_rows = read_page_rows_with(
-                store,
-                meta,
-                &page,
-                &ids[range.clone()],
-                PageAnnotations::Stored(&tx),
-                job,
-            )?;
+            let page_rows = read_page_rows_with(store, meta, &page, &ids[range.clone()], &tx, job)?;
             for row in &page_rows {
                 bytes = bytes.saturating_add(text_bytes(row));
                 if bytes > MAX_ALL_BYTES {
@@ -166,7 +159,7 @@ fn read_page_rows(
     }
     let mut db = existing_annotation_connection(&store.database_path(&meta.id))?;
     let tx = db.transaction().map_err(anyhow::Error::from)?;
-    read_page_rows_with(store, meta, page, ids, PageAnnotations::Stored(&tx), job)
+    read_page_rows_with(store, meta, page, ids, &tx, job)
 }
 
 fn read_page_rows_with(
@@ -174,7 +167,7 @@ fn read_page_rows_with(
     meta: &ProjectMeta,
     page: &RowPage,
     ids: &[usize],
-    annotations: PageAnnotations<'_>,
+    annotations: &rusqlite::Transaction<'_>,
     job: &JobContext,
 ) -> Result<Vec<ProjectRow>, AppError> {
     if ids.is_empty() {
@@ -252,7 +245,7 @@ impl RowPage {
         store: &ProjectsStore,
         meta: &ProjectMeta,
         ids: &[usize],
-        annotations: PageAnnotations<'_>,
+        annotations: &rusqlite::Transaction<'_>,
         job: &JobContext,
     ) -> Result<PageRows, AppError> {
         let origins = store.row_origins(&meta.id);
@@ -265,7 +258,7 @@ impl RowPage {
             },
             automatic: self.limit.is_none(),
         };
-        let mut append = |id, entry: Option<FlagEntry>| -> anyhow::Result<bool> {
+        visit_page_flags_on(annotations, ids, AnnotationFields::Full, |id, entry| {
             if page.rows.len().is_multiple_of(1024) {
                 job.check_cancelled()?;
             }
@@ -291,17 +284,7 @@ impl RowPage {
             page.bytes += text_bytes(&row);
             page.rows.push(row);
             page.fit()
-        };
-        match annotations {
-            PageAnnotations::Stored(tx) => visit_page_flags_on(tx, ids, append)?,
-            PageAnnotations::Snapshot(flags) => {
-                for &id in ids {
-                    if !append(id, flags.get(&id).cloned())? {
-                        break;
-                    }
-                }
-            }
-        }
+        })?;
         Ok(page)
     }
 
@@ -358,11 +341,6 @@ impl RowPage {
         job.check_cancelled()?;
         Ok(page.rows)
     }
-}
-
-pub(super) enum PageAnnotations<'a> {
-    Stored(&'a rusqlite::Transaction<'a>),
-    Snapshot(&'a HashMap<usize, FlagEntry>),
 }
 
 pub(super) struct PageRows {

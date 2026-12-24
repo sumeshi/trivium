@@ -1,14 +1,17 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::HashMap, rc::Rc};
 
 use chrono::SecondsFormat;
-use polars::prelude::{AnyValue, DataType, Series};
+use polars::prelude::{AnyValue, Series};
 
 use crate::analysis::{
     datetime::DateTimeFormat,
     infer::{series_kind_for_rows_with_job, ColumnKind},
     temporal::{datetime_value_nanos, datetime_value_present},
 };
-use crate::value_utils::anyvalue_to_search_string;
+use crate::{
+    error::AppError, jobs::JobContext, ops::analysis_data::AnalysisColumn,
+    value_utils::anyvalue_to_search_string,
+};
 
 #[derive(Debug, Clone, serde::Serialize, PartialEq, Eq, ts_rs::TS)]
 pub struct TimeSpan {
@@ -36,9 +39,16 @@ pub struct TimeAnalysis {
     pub bursts: Vec<TimeSpan>,
 }
 
+#[derive(Clone, Copy)]
 struct Event {
     nanos: i64,
     row: usize,
+}
+
+struct Interval {
+    start: Event,
+    end: Event,
+    count: u64,
 }
 
 const MAX_SPANS: usize = super::MAX_PANEL_ITEMS;
@@ -61,14 +71,30 @@ impl SpanBudget {
 
     fn push(
         &mut self,
-        spans: &mut Vec<TimeSpan>,
-        series: &Series,
+        spans: &mut Vec<Interval>,
         start: &Event,
         end: &Event,
         count: u64,
     ) -> Result<(), String> {
-        let start_label = event_label(series, start).ok_or("Timestamp label unavailable.")?;
-        let end_label = event_label(series, end).ok_or("Timestamp label unavailable.")?;
+        if self.count == MAX_SPANS {
+            return Err(span_limit_error());
+        }
+        self.count += 1;
+        spans.push(Interval {
+            start: *start,
+            end: *end,
+            count,
+        });
+        Ok(())
+    }
+
+    fn render(
+        &mut self,
+        interval: Interval,
+        start_label: &str,
+        end_label: &str,
+    ) -> Result<TimeSpan, String> {
+        let Interval { start, end, count } = interval;
         let bytes = self
             .bytes
             .saturating_add(start_label.len())
@@ -76,24 +102,22 @@ impl SpanBudget {
             // Two UTC timestamps (at most 30 bytes each), a duration of at
             // most 20 digits, and overhead for all five string allocations.
             .saturating_add(std::mem::size_of::<TimeSpan>() + 80 + 5 * 32);
-        if self.count == MAX_SPANS || bytes > MAX_SPAN_BYTES {
+        if bytes > MAX_SPAN_BYTES {
             return Err(span_limit_error());
         }
         // Account before cloning timestamps. Large padded source timestamps
         // must not bypass the retained result bound through their labels.
-        self.count += 1;
         self.bytes = bytes;
-        spans.push(TimeSpan {
-            start: start_label.into_owned(),
-            end: end_label.into_owned(),
+        Ok(TimeSpan {
+            start: start_label.to_owned(),
+            end: end_label.to_owned(),
             start_utc: chrono::DateTime::from_timestamp_nanos(start.nanos)
                 .to_rfc3339_opts(SecondsFormat::AutoSi, true),
             end_utc: chrono::DateTime::from_timestamp_nanos(end.nanos)
                 .to_rfc3339_opts(SecondsFormat::AutoSi, true),
             duration_nanos: (i128::from(end.nanos) - i128::from(start.nanos)).to_string(),
             count,
-        });
-        Ok(())
+        })
     }
 }
 
@@ -114,8 +138,7 @@ pub fn analyze_series(
         series_kind_for_rows_with_job(series, row_indices, &job).map_err(|e| e.to_string())?;
     analyze_series_with_job(
         column,
-        series,
-        row_indices,
+        &AnalysisColumn::series(series, row_indices),
         gap_seconds,
         session_minutes,
         burst_window_seconds,
@@ -124,36 +147,49 @@ pub fn analyze_series(
         None,
         &job,
     )
+    .map_err(String::from)
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn analyze_series_with_job(
     column: &str,
-    series: &Series,
-    row_indices: &[usize],
+    input: &AnalysisColumn<'_>,
     gap_seconds: u64,
     session_minutes: u64,
     burst_window_seconds: u64,
     burst_min: u64,
     kind: ColumnKind,
     format: Option<&DateTimeFormat>,
-    job: &crate::jobs::JobContext,
-) -> Result<TimeAnalysis, String> {
+    job: &JobContext,
+) -> Result<TimeAnalysis, AppError> {
     if kind != ColumnKind::Datetime {
-        return Err("Column is not datetime.".into());
+        return Err(AppError::InvalidInput("Column is not datetime.".into()));
     }
     let mut events = Vec::new();
     let mut missing = 0;
     let mut invalid = 0;
-    for (position, idx) in row_indices.iter().enumerate() {
-        if position % 1024 == 0 {
-            job.check_cancelled().map_err(|e| e.to_string())?;
-        }
-        if let Some(event) = event_at(series, *idx, format) {
+    // A zero threshold splits ties, so every event label appears in the
+    // output. With positive thresholds, only tie extrema can be endpoints.
+    let split_ties = gap_seconds == 0 || session_minutes == 0;
+    let mut labels = split_ties.then(Vec::new);
+    let mut label_bytes = 0usize;
+    input.visit(job, |cell| {
+        if let Some(mut event) = event_at(cell.series, cell.row, format) {
+            if let Some(labels) = &mut labels {
+                let text =
+                    event_label(cell.series, &event).ok_or("Timestamp label unavailable.")?;
+                label_bytes = label_bytes.saturating_add(text.len());
+                if label_bytes > MAX_SPAN_BYTES || labels.len() > MAX_SPANS {
+                    return Err(span_limit_error());
+                }
+                event.row = labels.len();
+                labels.push(text.into_owned());
+            }
             events.push(event);
         } else {
-            let present = series
-                .get(*idx)
+            let present = cell
+                .series
+                .get(cell.row)
                 .ok()
                 .is_some_and(|value| datetime_value_present(&value));
             if present {
@@ -162,52 +198,147 @@ pub(crate) fn analyze_series_with_job(
                 missing += 1;
             }
         }
-    }
-    let events = sorted_events(events, series, job)?;
-    job.check_cancelled().map_err(|e| e.to_string())?;
+        Ok(())
+    })?;
+    let events = sorted_events(events, labels.as_deref(), job)?;
     let mut budget = SpanBudget::default();
+    let gaps = gaps(&events, gap_seconds, job, &mut budget).map_err(AppError::InvalidInput)?;
+    let sessions =
+        sessions(&events, session_minutes, job, &mut budget).map_err(AppError::InvalidInput)?;
+    let bursts = bursts(&events, burst_window_seconds, burst_min, job, &mut budget)
+        .map_err(AppError::InvalidInput)?;
+    drop(events);
+
+    let mut endpoints = HashMap::<i64, TieLabels>::new();
+    if labels.is_none() && !sessions.is_empty() {
+        for interval in &gaps {
+            endpoints.entry(interval.start.nanos).or_default().need_last = true;
+            endpoints.entry(interval.end.nanos).or_default().need_first = true;
+        }
+        for interval in sessions.iter().chain(&bursts) {
+            endpoints
+                .entry(interval.start.nanos)
+                .or_default()
+                .need_first = true;
+            endpoints.entry(interval.end.nanos).or_default().need_last = true;
+        }
+        input.visit(job, |cell| {
+            if let Some(event) = event_at(cell.series, cell.row, format) {
+                if let Some(ties) = endpoints.get_mut(&event.nanos) {
+                    let label =
+                        event_label(cell.series, &event).ok_or("Timestamp label unavailable.")?;
+                    ties.include(&label, &mut label_bytes)?;
+                }
+            }
+            Ok(())
+        })?;
+    }
+    let label = |event: Event, first: bool| -> Result<&str, AppError> {
+        if let Some(labels) = &labels {
+            return Ok(&labels[event.row]);
+        }
+        endpoints
+            .get(&event.nanos)
+            .and_then(|ties| {
+                if first {
+                    ties.first.as_deref()
+                } else {
+                    ties.last.as_deref()
+                }
+            })
+            .ok_or_else(|| AppError::InvalidInput("Timestamp label unavailable.".into()))
+    };
+    let mut render = |intervals: Vec<Interval>, gap: bool| -> Result<Vec<TimeSpan>, AppError> {
+        let mut output = Vec::with_capacity(intervals.len());
+        for interval in intervals {
+            if output.len().is_multiple_of(1024) {
+                job.check_cancelled()?;
+            }
+            // A gap starts at the last event before it and ends at the first
+            // event after it. Sessions and bursts span both whole tie groups.
+            let start = label(interval.start, !gap)?;
+            let end = label(interval.end, gap)?;
+            output.push(
+                budget
+                    .render(interval, start, end)
+                    .map_err(AppError::InvalidInput)?,
+            );
+        }
+        Ok(output)
+    };
     let result = TimeAnalysis {
         column: column.to_string(),
         missing,
         invalid,
-        gaps: gaps(&events, series, gap_seconds, job, &mut budget)?,
-        sessions: sessions(&events, series, session_minutes, job, &mut budget)?,
-        bursts: bursts(
-            &events,
-            series,
-            burst_window_seconds,
-            burst_min,
-            job,
-            &mut budget,
-        )?,
+        gaps: render(gaps, true)?,
+        sessions: render(sessions, false)?,
+        bursts: render(bursts, false)?,
     };
-    job.check_cancelled().map_err(|e| e.to_string())?;
+    job.check_cancelled()?;
     Ok(result)
+}
+
+#[derive(Default)]
+struct TieLabels {
+    need_first: bool,
+    need_last: bool,
+    first: Option<Rc<str>>,
+    last: Option<Rc<str>>,
+}
+
+impl TieLabels {
+    fn include(&mut self, label: &str, retained: &mut usize) -> Result<(), String> {
+        let first = self.need_first && self.first.as_deref().is_none_or(|text| label < text);
+        let last = self.need_last && self.last.as_deref().is_none_or(|text| label > text);
+        if !first && !last {
+            return Ok(());
+        }
+        // Charge a shared extremum once, and return space when a provisional
+        // label loses a tie. The final result has its own per-span accounting.
+        for (replace, slot) in [(first, &mut self.first), (last, &mut self.last)] {
+            if replace {
+                if let Some(old) = slot.take() {
+                    if Rc::strong_count(&old) == 1 {
+                        *retained -= old.len();
+                    }
+                }
+            }
+        }
+        if label.len() > MAX_SPAN_BYTES - *retained {
+            return Err(span_limit_error());
+        }
+        *retained += label.len();
+        let label = Rc::<str>::from(label);
+        if first {
+            self.first = Some(Rc::clone(&label));
+        }
+        if last {
+            self.last = Some(label);
+        }
+        Ok(())
+    }
 }
 
 fn sorted_events(
     mut events: Vec<Event>,
-    series: &Series,
-    job: &crate::jobs::JobContext,
-) -> Result<Vec<Event>, String> {
-    // Native labels are determined by the instant, but source text can differ.
-    let native = matches!(series.dtype(), DataType::Date | DataType::Datetime(..));
+    labels: Option<&[String]>,
+    job: &JobContext,
+) -> Result<Vec<Event>, AppError> {
     let order = crate::ops::query::cancellable_order(
         events.len(),
         |left, right| {
             let left = &events[left];
             let right = &events[right];
             left.nanos.cmp(&right.nanos).then_with(|| {
-                if native {
-                    std::cmp::Ordering::Equal
+                if let Some(labels) = labels {
+                    labels[left.row].cmp(&labels[right.row])
                 } else {
-                    event_label(series, left).cmp(&event_label(series, right))
+                    std::cmp::Ordering::Equal
                 }
             })
         },
         || job.check_cancelled(),
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     crate::ops::query::apply_order(&mut events, order);
     Ok(events)
 }
@@ -237,11 +368,10 @@ fn event_label<'a>(series: &'a Series, event: &Event) -> Option<Cow<'a, str>> {
 
 fn gaps(
     events: &[Event],
-    series: &Series,
     gap_seconds: u64,
-    job: &crate::jobs::JobContext,
+    job: &JobContext,
     budget: &mut SpanBudget,
-) -> Result<Vec<TimeSpan>, String> {
+) -> Result<Vec<Interval>, String> {
     let minimum = i128::from(gap_seconds) * 1_000_000_000;
     let mut spans = Vec::new();
     for (index, pair) in events.windows(2).enumerate() {
@@ -252,7 +382,6 @@ fn gaps(
         if delta >= minimum {
             budget.push(
                 &mut spans,
-                series,
                 &pair[0],
                 &pair[1],
                 (delta / 1_000_000_000) as u64,
@@ -264,11 +393,10 @@ fn gaps(
 
 fn sessions(
     events: &[Event],
-    series: &Series,
     session_minutes: u64,
-    job: &crate::jobs::JobContext,
+    job: &JobContext,
     budget: &mut SpanBudget,
-) -> Result<Vec<TimeSpan>, String> {
+) -> Result<Vec<Interval>, String> {
     if events.is_empty() {
         return Ok(Vec::new());
     }
@@ -281,22 +409,21 @@ fn sessions(
         }
         let delta = i128::from(events[index].nanos) - i128::from(events[index - 1].nanos);
         if delta >= minimum {
-            push_span(&events[start..index], series, &mut spans, budget)?;
+            push_span(&events[start..index], &mut spans, budget)?;
             start = index;
         }
     }
-    push_span(&events[start..], series, &mut spans, budget)?;
+    push_span(&events[start..], &mut spans, budget)?;
     Ok(spans)
 }
 
 fn bursts(
     events: &[Event],
-    series: &Series,
     window_seconds: u64,
     burst_min: u64,
-    job: &crate::jobs::JobContext,
+    job: &JobContext,
     budget: &mut SpanBudget,
-) -> Result<Vec<TimeSpan>, String> {
+) -> Result<Vec<Interval>, String> {
     let window = i128::from(window_seconds) * 1_000_000_000;
     let mut merged: Vec<(usize, usize)> = Vec::new();
     let mut end = 0;
@@ -331,20 +458,18 @@ fn bursts(
         if index.is_multiple_of(1024) {
             job.check_cancelled().map_err(|e| e.to_string())?;
         }
-        push_span(&events[start..=end], series, &mut spans, budget)?;
+        push_span(&events[start..=end], &mut spans, budget)?;
     }
     Ok(spans)
 }
 
 fn push_span(
     events: &[Event],
-    series: &Series,
-    spans: &mut Vec<TimeSpan>,
+    spans: &mut Vec<Interval>,
     budget: &mut SpanBudget,
 ) -> Result<(), String> {
     budget.push(
         spans,
-        series,
         &events[0],
         &events[events.len() - 1],
         events.len() as u64,

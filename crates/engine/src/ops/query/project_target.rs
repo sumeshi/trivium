@@ -1,4 +1,6 @@
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
+#[cfg(feature = "test-support")]
+use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 #[cfg(feature = "test-support")]
@@ -12,12 +14,13 @@ use super::{
     singleflight,
     sort::BatchSort,
     stream::resolve_batches,
-    target::{count_flagged_rows, QuerySpec},
+    target::QuerySpec,
 };
 use crate::{
     error::AppError,
     jobs::JobContext,
     models::{FlagEntry, ProjectMeta},
+    ops::row_set::RowSet,
     storage::{self, AnnotationVersion},
     store::ProjectsStore,
 };
@@ -27,13 +30,13 @@ mod tests;
 
 /// An operation-scoped snapshot. Only IDs/counts enter the bounded result
 /// cache; full annotation snapshots live only as long as the caller needs them.
+#[cfg(feature = "test-support")]
 pub struct ResolvedProjectTarget {
     pub ids: Arc<Vec<usize>>,
     pub annotated_total: usize,
     pub annotated_filtered: usize,
     pub flags: Arc<HashMap<usize, FlagEntry>>,
     pub annotation_version: AnnotationVersion,
-    pub(crate) result_token: Option<String>,
 }
 
 pub(in crate::ops) fn hash_row_ids(
@@ -64,30 +67,15 @@ pub fn resolve_project_target(
     spec.resolve_search_labels(&meta.columns)?;
     let columns = meta.column_ids();
     job.check_cancelled()?;
-    let snapshot =
-        storage::load_flag_snapshot(&store.database_path(&meta.id)).map_err(AppError::from)?;
-    resolve_project_target_with_metadata(store, &meta, &spec, &columns, snapshot, job)
-}
-
-/// Reuse the caller's validated columns, row count, resolved search labels and annotation snapshot.
-pub(super) fn resolve_project_target_with_metadata(
-    store: &ProjectsStore,
-    meta: &ProjectMeta,
-    spec: &QuerySpec,
-    columns: &[String],
-    snapshot: (HashMap<usize, FlagEntry>, AnnotationVersion),
-    job: &JobContext,
-) -> Result<ResolvedProjectTarget, AppError> {
-    job.check_cancelled()?;
+    let (flags, version) = storage::load_flag_snapshot(&store.database_path(&meta.id))?;
     let total_rows = meta.total_records;
-    let (flags, version) = snapshot;
     let flags = Arc::new(flags);
-    let annotated_total = count_flagged_rows(&flags, total_rows);
+    let annotated_total = super::target::count_flagged_rows(&flags, total_rows);
     let (key, result) = resolve_population(
         store,
-        meta,
-        spec,
-        columns,
+        &meta,
+        &spec,
+        &columns,
         QueryScope {
             annotations: Some((&flags, version)),
             within: None,
@@ -103,8 +91,7 @@ pub(super) fn resolve_project_target_with_metadata(
                 .count())
         })?;
     Ok(ResolvedProjectTarget {
-        ids: result.ids,
-        result_token: result.result_token,
+        ids: result.ids.into_ids(),
         annotated_total,
         annotated_filtered,
         flags,
@@ -121,7 +108,6 @@ pub(in crate::ops) struct QueryScope<'a> {
 pub(in crate::ops) struct OrderedRows {
     pub result: CachedResult,
     pub version: AnnotationVersion,
-    pub flags: Option<HashMap<usize, FlagEntry>>,
 }
 
 /// A literal search can narrow the population before the user's filters run.
@@ -129,44 +115,34 @@ pub(in crate::ops) fn ordered_rows(
     store: &ProjectsStore,
     meta: &ProjectMeta,
     spec: &QuerySpec,
-    mut db: rusqlite::Connection,
+    tx: &rusqlite::Transaction<'_>,
     within: Option<&CachedResult>,
     job: &JobContext,
 ) -> Result<OrderedRows, AppError> {
     job.check_cancelled()?;
-    let tx = db.transaction().map_err(anyhow::Error::from)?;
-    let version = storage::annotation_state(&tx)?.version;
+    let version = storage::annotation_state(tx)?.version;
     let flags = if result_cache::spec_depends_on_annotations(spec) {
         let key = population_key(store, meta, spec, Some(version), within);
         if let Some(result) = key.as_ref().and_then(result_cache::cache_lookup_if_present) {
-            return Ok(OrderedRows {
-                result,
-                version,
-                flags: None,
-            });
+            return Ok(OrderedRows { result, version });
         }
         Some(crate::ops::analysis_data::scoped_annotations(
-            &tx,
+            tx,
             meta.total_records,
-            within.map(|result| result.ids.as_slice()),
+            within.map(|result| &result.ids),
+            spec.filters.annotation_fields(),
             job,
         )?)
     } else {
         None
     };
-    drop(tx);
-    drop(db);
     let scope = QueryScope {
         annotations: flags.as_ref().map(|flags| (flags, version)),
         within,
     };
     let columns = meta.column_ids();
     let (_, result) = resolve_population(store, meta, spec, &columns, scope, job)?;
-    Ok(OrderedRows {
-        result,
-        version,
-        flags,
-    })
+    Ok(OrderedRows { result, version })
 }
 
 fn population_key(
@@ -202,7 +178,7 @@ pub(in crate::ops) fn resolve_population(
         }
         return Ok((
             None,
-            CachedResult::new((0..meta.total_records).collect(), 0, None),
+            CachedResult::new(RowSet::all(meta.total_records), 0, None),
         ));
     }
     let token = scope
@@ -299,8 +275,7 @@ pub(super) fn resolve_ordered(
             flags,
             candidates
                 .as_ref()
-                .or_else(|| scope.within.map(|base| &base.ids))
-                .map(|ids| ids.as_slice()),
+                .or_else(|| scope.within.map(|base| &base.ids)),
             sort,
             job,
         )?;
@@ -312,19 +287,23 @@ pub(super) fn resolve_ordered(
         {
             return Err(AppError::NotFound("Project not found.".into()));
         }
-        let mut result = CachedResult::new(filtered, annotated_filtered, version);
-        result.membership = membership;
         // Saved datetime formats can change condition matches and sort order.
         // Hash IDs once per resolved result so unrelated edits remain harmless.
-        if scope.within.is_some()
-            || result.membership.is_some()
+        let token = if scope.within.is_some()
+            || membership.is_some()
             || spec.filters.condition.is_some()
             || spec.sort_key.as_deref().is_some_and(|key| !key.is_empty())
         {
             let mut hash = Sha256::new();
             hash.update(project_id.as_bytes());
-            result.result_token = Some(hash_row_ids(hash, &result.ids, job)?);
-        }
+            Some(hash_row_ids(hash, &filtered, job)?)
+        } else {
+            None
+        };
+        let rows = RowSet::matches(filtered, total_rows, job)?;
+        let mut result = CachedResult::new(rows, annotated_filtered, version);
+        result.membership = membership;
+        result.result_token = token;
         Ok(result)
     })
 }

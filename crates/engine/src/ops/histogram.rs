@@ -60,15 +60,25 @@ pub fn histogram_with_job(
     let request = request.into();
     let payload = request.action;
     validate_bucket_count(payload.buckets as usize).map_err(AppError::InvalidInput)?;
-    let mut source = AnalysisSource::open(
+    let (source, projection, flags) = AnalysisSource::open_matching(
         store,
         payload.project_id,
         payload.spec,
-        request.expected_result_token.as_deref(),
+        super::analysis_data::MatchScope::Table {
+            expected: request.expected_result_token.as_deref(),
+        },
+        None,
         job,
+        |source, tx| {
+            let projection = source.columns(std::slice::from_ref(&payload.column), "histogram")?;
+            let fields = crate::storage::AnnotationFields::Filter {
+                tags: payload.tag_breakdown,
+                bookmarks: false,
+            };
+            let flags = source.annotations(tx, fields, job)?;
+            Ok((source, projection, flags))
+        },
     )?;
-    let projection = source.columns(std::slice::from_ref(&payload.column), "histogram")?;
-    let flags = source.take_annotations(store, job)?;
     let column = source.read_column(&projection[0], job)?;
     let kind = source.column_kind(&column, payload.as_datetime, job)?;
     let range = payload
@@ -77,23 +87,21 @@ pub fn histogram_with_job(
         .map(|range| (range.min.as_str(), range.max.as_str()));
     histogram_series_annotated_kind(
         &projection[0],
-        &column.series,
-        &column.rows,
+        &column,
         payload.buckets as usize,
         range,
-        |row| flags.get(&column.source_row(row)),
+        |row| flags.get(&row),
         payload.focus,
         kind,
         payload.tag_breakdown,
         column.datetime_format.as_ref(),
-        column.tags.as_deref(),
         job,
     )
-    .map_err(|message| {
+    .map_err(|error| {
         if job.is_cancelled() {
             AppError::Cancelled
         } else {
-            AppError::InvalidInput(message)
+            error
         }
     })
 }

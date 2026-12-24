@@ -36,14 +36,15 @@ use crate::{
     project_io::{
         is_internal_column, read_page_dataframe_with_job, read_page_rows_dataframe_with_job,
     },
-    storage::{annotation_state, count_matching_flags_on, load_flags_on},
+    storage::{annotation_state, count_matching_flags_on},
     store::ProjectsStore,
 };
 
 pub(super) use self::page::{analysis_all_ids, analysis_page_ids, is_unconditional_page};
 use super::{
-    analysis_data::SelectedRows,
-    rows::{PageAnnotations, PageMode, PageRows, RowPage},
+    analysis_data::scoped_annotations,
+    row_set::{RowSet, SelectedRows},
+    rows::{PageMode, PageRows, RowPage},
 };
 
 /// QuerySpec fields (shared contract) plus project selection and paging.
@@ -280,109 +281,88 @@ fn query_rows(
     let version = state.version;
     let annotated_total = state.flagged_count;
 
-    let response = |rows,
-                    result_ids: Option<&[usize]>,
-                    result_token,
-                    (annotation_revision, annotated_total),
-                    annotated_filtered| {
+    let response = |rows, result_ids: Option<&RowSet>, result_token, annotated_filtered| {
         let matching_selected_row_ids = selected_row_ids
             .map(|ids| match result_ids {
-                Some(result) => select_result_rows(ids, result, SelectionMode::Reconcile, job),
+                Some(result) => result.reconcile(ids, job),
                 None => Ok(ids.iter().copied().filter(|&id| id < total_rows).collect()),
             })
             .transpose()?;
         Ok(QueryRowsResponse {
             rows,
             reads_tags,
-            annotation_revision,
+            annotation_revision: version.revision,
             result_token,
             annotated_total,
             annotated_filtered,
             total_rows,
-            total_filtered_rows: result_ids.map_or(total_rows, <[usize]>::len),
+            total_filtered_rows: result_ids.map_or(total_rows, RowSet::len),
             offset,
             matching_selected_row_ids,
         })
     };
-    let annotations = (version.revision, annotated_total);
 
     // An unconditional, unsorted table has a known order: original row ids.
     // It needs neither search/sort resolution nor a full frame read.
     if unconditional {
         job.check_cancelled()?;
         let row_ids: Vec<_> = page.range(total_rows)?.collect();
-        let prepared = page.prepare(store, &meta, &row_ids, PageAnnotations::Stored(&tx), job)?;
+        let prepared = page.prepare(store, &meta, &row_ids, &tx, job)?;
         // Close SQLite before decoding evidence. An open handle can block a
         // concurrent case directory rename on Windows even after commit.
         drop(tx);
         drop(db);
         let rows = read_page(&row_ids, prepared)?;
-        return response(rows, None, None, annotations, annotated_total);
+        return response(rows, None, None, annotated_total);
     }
 
-    let resolved = data_result.or_else(|| {
-        let key = cache_key(Some(version))?;
-        result_cache::cache_lookup_if_present(&key).map(|result| (Some(key), result))
-    });
-
-    if let Some((cache_key, cached)) = resolved {
-        job.check_cancelled()?;
-        let row_ids = &cached.ids[page.range(cached.ids.len())?];
-        let prepared = page.prepare(store, &meta, row_ids, PageAnnotations::Stored(&tx), job)?;
-        let annotated_filtered = cached.filtered_flag_count(
-            cache_key.as_ref(),
-            version,
-            total_rows,
-            annotated_total,
-            || {
-                let selected = SelectedRows::new(total_rows, &cached.ids);
-                count_matching_flags_on(&tx, |id| selected.contains(id), job)
-            },
-        )?;
-        tx.commit().map_err(anyhow::Error::from)?;
-        drop(db);
-        let rows = read_page(row_ids, prepared)?;
-        return response(
-            rows,
-            Some(&cached.ids),
-            cached.result_token,
-            annotations,
-            annotated_filtered,
-        );
-    }
-
+    // Resolve annotation-dependent membership and hydrate the page in one
+    // SQLite snapshot. Only the displayed rows need full notes and tags.
+    let (key, result) = if let Some(resolved) = data_result {
+        resolved
+    } else {
+        let key = cache_key(Some(version));
+        let result = match key.as_ref().and_then(result_cache::cache_lookup_if_present) {
+            Some(cached) => cached,
+            None => {
+                let flags = scoped_annotations(
+                    &tx,
+                    total_rows,
+                    None,
+                    payload.spec.filters.annotation_fields(),
+                    job,
+                )?;
+                project_target::resolve_ordered(
+                    store,
+                    &meta,
+                    &payload.spec,
+                    &columns,
+                    key.clone(),
+                    QueryScope {
+                        annotations: Some((&flags, version)),
+                        within: None,
+                    },
+                    job,
+                )?
+            }
+        };
+        (key, result)
+    };
     job.check_cancelled()?;
-    let snapshot = (load_flags_on(&tx)?, version);
+    let row_ids = result.ids.page(page.range(result.ids.len())?);
+    let prepared = page.prepare(store, &meta, &row_ids, &tx, job)?;
+    let annotated_filtered =
+        result.filtered_flag_count(key.as_ref(), version, total_rows, annotated_total, || {
+            let selected = SelectedRows::new(total_rows, &result.ids);
+            count_matching_flags_on(&tx, |id| selected.contains(id), job)
+        })?;
     tx.commit().map_err(anyhow::Error::from)?;
     drop(db);
-    let target = project_target::resolve_project_target_with_metadata(
-        store,
-        &meta,
-        &payload.spec,
-        &columns,
-        snapshot,
-        job,
-    )?;
-    job.check_cancelled()?;
-    let filtered_ids = target.ids;
-    let annotated_filtered = target.annotated_filtered;
-    let annotated_total = target.annotated_total;
-
-    let row_ids = &filtered_ids[page.range(filtered_ids.len())?];
-    let prepared = page.prepare(
-        store,
-        &meta,
-        row_ids,
-        PageAnnotations::Snapshot(&target.flags),
-        job,
-    )?;
-    let rows = read_page(row_ids, prepared)?;
-
+    let rows = read_page(&row_ids, prepared)?;
     response(
         rows,
-        Some(&filtered_ids),
-        target.result_token,
-        (target.annotation_version.revision, annotated_total),
+        Some(&result.ids),
+        result.result_token,
         annotated_filtered,
     )
 }
@@ -416,56 +396,6 @@ pub(crate) fn scope_rows(
             }
             _ => {}
         }
-    }
-    Ok(rows)
-}
-
-pub(crate) enum SelectionMode {
-    Reconcile,
-    Include,
-    Exclude,
-}
-
-/// Refreshes may drop stale IDs. Writes must match every requested ID.
-pub(crate) fn select_result_rows(
-    selected: &[usize],
-    result: &[usize],
-    mode: SelectionMode,
-    job: &JobContext,
-) -> Result<Vec<usize>, AppError> {
-    let count = match mode {
-        SelectionMode::Exclude => result.len().saturating_sub(selected.len()),
-        _ => selected.len().min(result.len()),
-    };
-    let mut rows = Vec::with_capacity(count);
-    let exclude = matches!(mode, SelectionMode::Exclude);
-    let mut unchecked: std::collections::HashSet<_> = selected.iter().copied().collect();
-    for (position, &id) in result.iter().enumerate() {
-        if !exclude && unchecked.is_empty() {
-            break;
-        }
-        if position.is_multiple_of(4096) {
-            job.check_cancelled()?;
-        }
-        if unchecked.remove(&id) != exclude {
-            rows.push(id);
-        }
-    }
-    if !unchecked.is_empty() && !matches!(mode, SelectionMode::Reconcile) {
-        return Err(AppError::StaleResult(
-            crate::error::messages::SELECTION_CHANGED,
-        ));
-    }
-    Ok(rows)
-}
-
-pub(super) fn source_rows(mut rows: Vec<usize>, total: usize) -> Result<Vec<usize>, AppError> {
-    rows.sort_unstable();
-    rows.dedup();
-    if let Some(index) = rows.last().filter(|&&index| index >= total) {
-        return Err(AppError::NotFound(format!(
-            "Row index out of range: {index}."
-        )));
     }
     Ok(rows)
 }

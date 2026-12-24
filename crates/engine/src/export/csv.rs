@@ -14,8 +14,9 @@ use crate::{
     import::csv::validate_width,
     jobs::JobContext,
     ops::{
-        analysis_data::AnalysisSource,
+        analysis_data::{AnalysisSource, MatchScope},
         query::{scope_rows, QuerySpec, ResultRequest},
+        row_set::SelectionMode,
     },
     project_io::INTERNAL_ROW_ID,
     store::ProjectsStore,
@@ -96,19 +97,14 @@ pub fn export_project_with_job(
     let rows = scope_rows(scope, payload.row_indices, expected)?;
     job.report_progress(0, Some(3), Some("Resolving export rows".into()));
     let mut spec = payload.spec;
-    let mut source = match scope {
-        "selected" => {
-            AnalysisSource::open_selection(store, payload.project_id, spec, rows, expected, job)?
-        }
-        "all" | "filtered" | "filteredExcept" => {
-            if scope == "all" {
-                spec.filters = Default::default();
-            }
-            let mut source = AnalysisSource::open(store, payload.project_id, spec, expected, job)?;
-            if scope == "filteredExcept" {
-                source.exclude_rows(rows, job)?;
-            }
-            source
+    let include_annotations = payload.include_annotations.unwrap_or(true);
+    let selection = match scope {
+        "selected" => Some(SelectionMode::include(&spec)),
+        "filteredExcept" => Some(SelectionMode::Exclude),
+        "filtered" => None,
+        "all" => {
+            spec.filters = Default::default();
+            None
         }
         other => {
             return Err(AppError::InvalidInput(format!(
@@ -116,6 +112,23 @@ pub fn export_project_with_job(
             )))
         }
     };
+    let (source, flags) = AnalysisSource::open_matching(
+        store,
+        payload.project_id,
+        spec,
+        MatchScope::Table { expected },
+        None,
+        job,
+        |mut source, tx| {
+            if let Some(mode) = selection {
+                source.rows.select(rows, mode, job)?;
+            }
+            let flags = include_annotations
+                .then(|| source.annotations(tx, crate::storage::AnnotationFields::Full, job))
+                .transpose()?;
+            Ok((source, flags))
+        },
+    )?;
     let destination = PathBuf::from(&payload.destination);
     let validate = || validate_destination(&destination, store, payload.allow_overwrite);
     let (columns, data_headers): (Vec<_>, Vec<_>) =
@@ -123,7 +136,6 @@ pub fn export_project_with_job(
             .into_iter()
             .map(|(column, header)| (column.id.clone(), header.to_owned()))
             .unzip();
-    let include_annotations = payload.include_annotations.unwrap_or(true);
     if columns.is_empty() && !include_annotations {
         return Err(AppError::InvalidInput(
             "Select at least one output column.".into(),
@@ -181,9 +193,6 @@ pub fn export_project_with_job(
         projection.push(crate::project_io::INTERNAL_JSON_TYPES.to_owned());
     }
     let reader = source.selected_reader(&projection)?;
-    let flags = include_annotations
-        .then(|| source.take_annotations(store, job))
-        .transpose()?;
     let fields = columns
         .iter()
         .map(|id| source.meta.require_column(id))

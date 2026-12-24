@@ -66,7 +66,12 @@ impl LogQuery {
             .transpose()
     }
 
-    fn resolve(&self, store: &ProjectsStore, job: &JobContext) -> Result<AnalysisSource, AppError> {
+    fn resolve<T>(
+        &self,
+        store: &ProjectsStore,
+        job: &JobContext,
+        finish: impl FnOnce(AnalysisSource, &rusqlite::Transaction<'_>) -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
         let spec = QuerySpec {
             filters: self.filters.clone(),
             ..Default::default()
@@ -89,6 +94,7 @@ impl LogQuery {
             },
             valid_time,
             job,
+            finish,
         )
     }
 }
@@ -98,7 +104,7 @@ pub fn count_log(
     query: LogQuery,
     job: &JobContext,
 ) -> Result<LogCount, AppError> {
-    let source = query.resolve(store, job)?;
+    let source = query.resolve(store, job, |source, _| Ok(source))?;
     let time = query.time_column(&source.meta)?;
     Ok(LogCount {
         expected_count: source.rows.len(),
@@ -122,7 +128,14 @@ pub fn open_logs_csv(
     let mut sources = LogSourceTable::default();
     let mut remaining = derived_csv::RESULT_BYTES;
     for log in &logs {
-        let mut source = log.query.resolve(store, job)?;
+        let (source, flags) = log.query.resolve(store, job, |source, tx| {
+            let flags = if logs.len() == 1 && log.query.time.is_none() {
+                source.annotations(tx, crate::storage::AnnotationFields::Full, job)?
+            } else {
+                HashMap::new()
+            };
+            Ok((source, flags))
+        })?;
         let time = log.query.time_column(&source.meta)?;
         if time
             .iter()
@@ -150,7 +163,6 @@ pub fn open_logs_csv(
             continue;
         }
         let Some(time) = time else {
-            let flags = source.take_annotations(store, job)?;
             let description = format!("{} matches in {}", source.rows.len(), log.name);
             return super::nearby::open_source_rows(
                 store,

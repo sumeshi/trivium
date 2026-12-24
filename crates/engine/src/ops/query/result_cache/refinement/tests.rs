@@ -78,7 +78,7 @@ fn refinement_never_reuses_membership_or_order_from_other_datetime_formats() {
 #[test]
 fn refinement_reuses_the_arc_and_preserves_the_retained_budget() {
     let mut cache = cache(&search("c000001:\"powershell.exe\""), vec![3, 17]);
-    let ids = Arc::clone(&cache.entries[0].1.ids);
+    let ids = cache.entries[0].1.ids.clone().into_ids();
     let before = cache.stats();
     let found = cache
         .refinement(
@@ -86,7 +86,7 @@ fn refinement_reuses_the_arc_and_preserves_the_retained_budget() {
             100,
         )
         .unwrap();
-    assert!(Arc::ptr_eq(&ids, &found.ids));
+    assert!(Arc::ptr_eq(&ids, &found.ids.into_ids()));
     assert_eq!(
         (
             found.search_prefix,
@@ -302,7 +302,12 @@ fn scope_order_flags_bookmarks_and_sort_must_match() {
     let mut new = old;
     new.filters.search = Some("alpha beta".into());
     assert_eq!(
-        cache.refinement(&key(&new), 100).unwrap().ids.as_slice(),
+        cache
+            .refinement(&key(&new), 100)
+            .unwrap()
+            .ids
+            .into_ids()
+            .as_slice(),
         &[17, 3]
     );
 }
@@ -333,6 +338,7 @@ fn an_unrestricted_empty_base_is_useless_but_selective_flags_and_empty_ids_are_v
         .refinement(&key(&search("alpha beta")), 100)
         .unwrap()
         .ids
+        .into_ids()
         .is_empty());
 }
 

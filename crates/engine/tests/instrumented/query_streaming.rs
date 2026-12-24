@@ -14,8 +14,8 @@ use trivium_engine::{
         export::ExportProjectPayload,
         flags::UpdateAnnotationPayload,
         rows::{
-            clear_result_cache, locate_project_row, query_project_rows, resolve_project_target,
-            resolve_target, LocateRowPayload, QueryRowsPayload, QuerySpec,
+            clear_result_cache, locate_project_row, query_project_rows, resolve_count,
+            resolve_project_target, resolve_target, LocateRowPayload, QueryRowsPayload, QuerySpec,
         },
     },
     project_io::{
@@ -347,6 +347,7 @@ fn streaming_search_matches_full_frame_across_batch_boundaries_and_annotation_re
         } else {
             assert_eq!(reads.decoded_rows, 0, "metadata query read source rows");
         }
+        let resolutions = resolve_count();
         for offset in [
             0,
             reference.filtered.len() / 2,
@@ -365,7 +366,12 @@ fn streaming_search_matches_full_frame_across_batch_boundaries_and_annotation_re
         }
         let cached =
             resolve_project_target(&fixture.store, fixture.id, &spec, &JobContext::none()).unwrap();
-        assert!(Arc::ptr_eq(&target.ids, &cached.ids));
+        assert_eq!(target.ids, cached.ids);
+        assert_eq!(
+            resolve_count(),
+            resolutions,
+            "Repeated query rescanned {spec:?}"
+        );
     }
     let spec = QuerySpec {
         filters: QueryFilters {
@@ -393,6 +399,29 @@ fn streaming_search_matches_full_frame_across_batch_boundaries_and_annotation_re
         resolve_project_target(&fixture.store, fixture.id, &spec, &JobContext::none()).unwrap();
     assert!(Arc::ptr_eq(&before.ids, &after.ids));
     assert_eq!(after.annotated_filtered, before.annotated_filtered + 1);
+}
+
+#[test]
+fn refining_a_dense_result_skips_the_excluded_group_and_preserves_interior_gaps() {
+    let _guard = common::serial();
+    let mut contents = String::from("action,scope\n");
+    for row in 0..(DEFAULT_BATCH_ROWS + PROJECT_BATCH_ROWS) {
+        let keep = row < DEFAULT_BATCH_ROWS && row != PROJECT_BATCH_ROWS;
+        contents.push_str(if keep { "login,keep\n" } else { "login,omit\n" });
+    }
+    let fixture = Fixture::new("csv", &contents);
+    let query = |text: &str| {
+        let mut spec = QuerySpec::default();
+        spec.filters.search = Some(text.into());
+        resolve_project_target(&fixture.store, fixture.id, &spec, &JobContext::none())
+            .unwrap()
+            .ids
+    };
+    let initial = query("keep");
+    assert_eq!(initial.len(), DEFAULT_BATCH_ROWS - 1);
+    reset_project_read_counters();
+    assert_eq!(query("keep login"), initial);
+    assert_eq!(project_read_stats().decoded_rows, DEFAULT_BATCH_ROWS as u64);
 }
 
 #[test]

@@ -393,6 +393,13 @@ fn bulk_selection_dedupes_and_rejects_out_of_range() {
         "unexpected error: {error}"
     );
 
+    let mut filtered = payload(id, "selection", None, Some(vec![99]), "safe", None);
+    filtered.spec.filters.search = Some("WS".into());
+    assert!(matches!(
+        bulk_preview(&store, filtered),
+        Err(AppError::StaleResult(_))
+    ));
+
     let before = flagged(&store, id);
     let preview_all =
         bulk_preview(&store, payload(id, "all", None, None, "safe", None)).expect("preview failed");

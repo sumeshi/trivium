@@ -2,8 +2,10 @@ use polars::prelude::Series;
 
 use crate::{
     analysis::infer::{series_kind_for_rows_with_job, ColumnKind},
+    error::AppError,
     jobs::JobContext,
-    value_utils::json_kind,
+    models::FlagEntry,
+    ops::analysis_data::AnalysisColumn,
 };
 mod annotated;
 mod float;
@@ -20,21 +22,6 @@ pub const DEFAULT_BUCKETS: usize = 50;
 /// Caller-controlled histogram output stays bounded, including empty buckets.
 pub const MIN_HISTOGRAM_BUCKETS: usize = 1;
 pub const MAX_HISTOGRAM_BUCKETS: usize = 4096;
-
-#[derive(Clone, Copy)]
-pub(crate) struct RowTags<'a>(Option<&'a [u8]>);
-
-impl<'a> RowTags<'a> {
-    pub(crate) const CSV: Self = Self(None);
-
-    pub(crate) fn new(tags: Option<&'a [u8]>) -> Self {
-        Self(tags)
-    }
-
-    pub(crate) fn get(self, row: usize) -> u8 {
-        self.0.map_or(json_kind::CSV, |tags| tags[row])
-    }
-}
 
 pub(crate) fn validate_bucket_count(buckets: usize) -> Result<(), String> {
     if buckets < MIN_HISTOGRAM_BUCKETS {
@@ -142,67 +129,21 @@ pub fn histogram_series_ranged(
 ) -> Result<Histogram, String> {
     validate_bucket_count(buckets)?;
     let job = crate::jobs::JobContext::none();
-    histogram_series_ranged_kind(
+    let mut result = histogram_series_annotated_kind(
         column,
-        series,
-        row_indices,
+        &AnalysisColumn::series(series, row_indices),
         buckets,
         range,
+        |_| None,
+        false,
         series_kind_for_rows_with_job(series, row_indices, &job).map_err(|e| e.to_string())?,
-        RowTags::CSV,
+        false,
+        None,
         &job,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn histogram_series_ranged_kind(
-    column: &str,
-    series: &Series,
-    row_indices: &[usize],
-    buckets: usize,
-    range: Option<(&str, &str)>,
-    kind: ColumnKind,
-    tags: RowTags<'_>,
-    job: &crate::jobs::JobContext,
-) -> Result<Histogram, String> {
-    match kind {
-        kind if uses_decimal_bins(kind, range) => float::histogram(
-            column,
-            series,
-            row_indices,
-            buckets,
-            range,
-            |_| None,
-            kind,
-            tags,
-            job,
-        ),
-        ColumnKind::Int => {
-            let bounds = match range {
-                Some((min, max)) => Some((parse_int_bound(min)?, parse_int_bound(max)?)),
-                None => None,
-            };
-            integer_histogram(column, series, row_indices, buckets, bounds, tags, job)
-        }
-        ColumnKind::Datetime => {
-            let mut result = annotated::datetime_histogram(
-                column,
-                series,
-                row_indices,
-                buckets,
-                range,
-                |_| None,
-                false,
-                false,
-                None,
-                job,
-            )?;
-            // Only the timeline response includes full-range navigation metadata.
-            result.full_range = None;
-            Ok(result)
-        }
-        _ => Err("Column is not numeric or datetime.".into()),
-    }
+    )?;
+    // Only the timeline response includes full-range navigation metadata.
+    result.full_range = None;
+    Ok(result)
 }
 
 fn uses_decimal_bins(kind: ColumnKind, range: Option<(&str, &str)>) -> bool {
@@ -224,69 +165,62 @@ fn parse_int_bound(text: &str) -> Result<i128, String> {
         .map_err(|_| format!("Invalid range bound: {text}"))
 }
 
-fn check_point(job: &JobContext, position: usize) -> Result<(), String> {
-    if position.is_multiple_of(1024) {
-        job.check_cancelled().map_err(|error| error.to_string())?;
-    }
-    Ok(())
-}
-
-fn integer_histogram(
+fn integer_histogram<'a>(
     column: &str,
-    series: &Series,
-    rows: &[usize],
+    input: &AnalysisColumn<'_>,
     buckets: usize,
     mut range: Option<(i128, i128)>,
-    tags: RowTags<'_>,
+    flags: impl Fn(usize) -> Option<&'a FlagEntry>,
     job: &JobContext,
-) -> Result<Histogram, String> {
+) -> Result<Histogram, AppError> {
     if range.is_some_and(|(min, max)| min > max) {
-        return Err("Invalid range: min is greater than max.".into());
+        return Err(AppError::InvalidInput(
+            "Invalid range: min is greater than max.".into(),
+        ));
     }
-    // Find bounds in a streaming pass so a large integer selection never
-    // allocates one optional point per row.
     if range.is_none() {
-        for (position, &row) in rows.iter().enumerate() {
-            check_point(job, position)?;
-            if let Some(value) = int_point(series, row, tags.get(row)) {
+        input.visit(job, |cell| {
+            if let Some(value) = int_point(cell.series, cell.row, cell.tag) {
                 range = Some(match range {
                     Some((min, max)) => (min.min(value), max.max(value)),
                     None => (value, value),
                 });
             }
-        }
+            Ok(())
+        })?;
     }
     let mut missing = 0;
     let mut outside = 0;
     let buckets = if let Some((min, max)) = range {
         let bins = IntegerBins::new(min, max, buckets);
-        let mut counts = vec![0; buckets];
-        for (position, &row) in rows.iter().enumerate() {
-            check_point(job, position)?;
-            match int_point(series, row, tags.get(row)) {
+        let mut output: Vec<_> = (0..buckets)
+            .map(|index| HistogramBucket {
+                start: bins.edge(index).to_string(),
+                end: bins.edge(index + 1).to_string(),
+                count: 0,
+                flags: HistogramFlags::default(),
+                end_inclusive: bins.end_inclusive(index),
+            })
+            .collect();
+        input.visit(job, |cell| {
+            match int_point(cell.series, cell.row, cell.tag) {
                 None => missing += 1,
                 Some(value) => match bins.index(value) {
-                    Some(index) => counts[index] += 1,
+                    Some(index) => {
+                        output[index].count += 1;
+                        annotated::add_flag(&mut output[index].flags, flags(cell.source));
+                    }
                     None => outside += 1,
                 },
             }
-        }
-        bucket_labels(
-            &counts,
-            buckets,
-            |index| {
-                (
-                    bins.edge(index).to_string(),
-                    bins.edge(index + 1).to_string(),
-                )
-            },
-            |index| bins.end_inclusive(index),
-        )
+            Ok(())
+        })?;
+        output
     } else {
-        missing = rows.len() as u64;
+        missing = input.len() as u64;
         empty_buckets(buckets)
     };
-    job.check_cancelled().map_err(|error| error.to_string())?;
+    job.check_cancelled()?;
     Ok(Histogram {
         column: column.to_string(),
         kind: ColumnKind::Int.as_str().to_string(),
@@ -298,29 +232,6 @@ fn integer_histogram(
         auto_focused: false,
         tags: None,
     })
-}
-
-fn bucket_labels(
-    counts: &[u64],
-    buckets: usize,
-    edge: impl Fn(usize) -> (String, String),
-    end_inclusive: impl Fn(usize) -> bool,
-) -> Vec<HistogramBucket> {
-    (0..buckets)
-        .map(|index| {
-            let (start, end) = edge(index);
-            HistogramBucket {
-                start,
-                end,
-                count: counts[index],
-                flags: HistogramFlags {
-                    unflagged: counts[index],
-                    ..Default::default()
-                },
-                end_inclusive: end_inclusive(index),
-            }
-        })
-        .collect()
 }
 
 fn empty_buckets(buckets: usize) -> Vec<HistogramBucket> {
@@ -350,7 +261,16 @@ mod tests {
         let rows: Vec<usize> = (0..series.len()).collect();
         for range in [None, Some((1, 2))] {
             assert_eq!(
-                integer_histogram("n", &series, &rows, 2, range, RowTags::CSV, &job).unwrap_err(),
+                integer_histogram(
+                    "n",
+                    &AnalysisColumn::series(&series, &rows),
+                    2,
+                    range,
+                    |_| None,
+                    &job
+                )
+                .unwrap_err()
+                .to_string(),
                 "Cancelled."
             );
         }

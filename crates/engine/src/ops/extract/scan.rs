@@ -1,16 +1,11 @@
-use std::{path::Path, sync::Arc};
+use std::path::Path;
 
 use crate::{
     error::AppError,
     export::headers::GeneratedHeaders,
     formats::{CompiledFormat, FormatInput, FormatRows, PrimitiveSink},
     jobs::JobContext,
-    ops::{
-        analysis_data::{AnalysisSource, RowSet, SelectedRows},
-        derived_csv::safe_name,
-        query::QuerySpec,
-    },
-    project_io::ProjectBatchReader,
+    ops::{analysis_data::AnalysisSource, derived_csv::safe_name, query::QuerySpec},
     store::ProjectsStore,
     value_utils::bounded_text::present_text,
 };
@@ -73,7 +68,6 @@ pub(super) fn build(
     }
     let input = FormatInput::prepare(&source.meta, &mut columns)?;
     let extra = FormatRows::column(&source.meta);
-    let total_rows = source.meta.total_records;
     let source_rows = source.rows.len();
     let name = source
         .meta
@@ -89,23 +83,16 @@ pub(super) fn build(
         "{} extracted from {} ({} source rows)",
         payload.format.name, name, source_rows
     );
-    let ids = match &source.rows {
-        RowSet::Ids(ids) if source_rows != total_rows => Some(Arc::clone(ids)),
-        _ => None,
-    };
     let generated = GeneratedHeaders::new(&source.meta);
     let headers = ["Value", "Count", "Rows"].map(|name| generated.metric(name));
-    drop(source);
     let mut accumulator = Accumulator::new(limits);
     walk(
-        &path,
+        &source,
         ScanColumns {
             cells: &columns,
             input,
             extra,
         },
-        total_rows,
-        ids.as_deref().map(Vec::as_slice),
         &matcher,
         &mut accumulator,
         job,
@@ -130,23 +117,17 @@ fn source_revision(path: &Path) -> Result<[u8; 32], AppError> {
 }
 
 fn walk(
-    path: &Path,
+    source: &AnalysisSource,
     columns: ScanColumns<'_>,
-    total_rows: usize,
-    ids: Option<&[usize]>,
     matcher: &CompiledFormat,
     accumulator: &mut Accumulator,
     job: &JobContext,
 ) -> Result<(), AppError> {
     let mut projection = columns.cells.to_vec();
     projection.extend(columns.extra.map(str::to_owned));
-    let mut reader = match ids {
-        Some(ids) => ProjectBatchReader::for_rows(path, &projection, ids),
-        None => ProjectBatchReader::open(path, &projection),
-    }
-    .map_err(AppError::from)?;
-    let selected = ids.map(|ids| SelectedRows::new(total_rows, ids));
-    let expected = ids.map_or(total_rows, <[usize]>::len);
+    let mut reader = source.selected_reader(&projection)?;
+    let selected = source.membership();
+    let expected = source.rows.len();
     let mut read_rows = 0;
     job.report_progress(0, Some(expected as u64), Some("Extracting values".into()));
     while let Some(batch) = reader.next_with_job(job) {
@@ -163,10 +144,7 @@ fn walk(
                 job.check_cancelled()?;
             }
             let row = batch.offset + local;
-            if selected
-                .as_ref()
-                .is_some_and(|selected| !selected.contains(row))
-            {
+            if !selected.contains(row) {
                 continue;
             }
             let source = formats.row(local, row)?;
