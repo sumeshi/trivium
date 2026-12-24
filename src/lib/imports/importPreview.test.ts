@@ -62,6 +62,7 @@ test('switching files or settings cancels the old preview and rejects its late r
   assert.equal(get(preview.state).result, null, 'a previous delimiter preview is not presented as current');
   reads[2].job.reject(new Error('Bad selected encoding')); await tick();
   assert.match(get(preview.state).error, /Bad selected encoding/);
+  assert.equal(preview.sourceToken('/logs/second.csv'), 'preview-token');
   preview.dispose();
 });
 
@@ -127,6 +128,8 @@ test('matching compares full ordered sources with each file’s delimiter before
   assert.deepEqual(calls, ['source.csv']);
   assert.deepEqual(await preview.matchingFiles(paths, new Map([['other.csv', ';']])), { matches: ['other.csv'], failed: 1 });
   assert.deepEqual(calls, paths.filter(path => path !== 'skip.json'));
+  assert.equal(preview.sourceToken('other.csv'), 'preview-token');
+  assert.equal(preview.sourceToken('long.csv'), undefined);
   preview.dispose();
 });
 
@@ -148,6 +151,8 @@ test('changing the import selection cancels the batch without applying any earli
   preview.configure({ path: 'source.jsonl' }, 1);
   held.resolve(sample);
   assert.equal(await pending, undefined);
+  assert.equal(preview.sourceToken('match.ndjson'), undefined);
+  assert.equal(preview.sourceToken('held.json'), undefined);
   assert.equal(cancelled.length, 1);
   assert.deepEqual(calls, ['source.jsonl', 'match.ndjson', 'held.json', 'source.jsonl']);
   preview.dispose();
