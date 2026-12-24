@@ -59,7 +59,7 @@ def _install_pickers(web) -> None:
       window.fetch=function(input,options,...rest){
     """ + IPC_COMMAND_JS + """
         const state=window.__appearancePicker;
-        if((name==='plugin:dialog|open'||name==='choose_save_destination')&&state.queue.length){
+        if((name==='choose_import_files'||name==='choose_save_destination')&&state.queue.length){
           const next=state.queue.shift();
           if(next.name!==name)throw new Error('Unexpected appearance picker kind');
           state.count++;
@@ -74,7 +74,7 @@ def _install_pickers(web) -> None:
 def _pick(web, action: str, path: Path, *, save: bool = False) -> None:
     before = web.script("return window.__appearancePicker.count;")
     web.script("window.__appearancePicker.queue.push({name:arguments[0],path:arguments[1]});",
-               "choose_save_destination" if save else "plugin:dialog|open", str(path))
+               "choose_save_destination" if save else "choose_import_files", str(path))
     web.named(action, ".appearance-dialog")
     wait_for(lambda: web.script("return window.__appearancePicker.count;"), lambda count: count == before + 1,
              "appearance picker response is consumed")
@@ -207,7 +207,7 @@ def verify_appearance(app, data: dict, root: Path, evidence: Path, report: dict)
         approve_test_output(web, exported, "theme")
         _pick(web, "Export theme…", exported, save=True)
         wait_for(lambda: _saved(exported), lambda value: value == saved_theme, "exported theme preserves its stable ID and edited palette")
-        image_path = approve_test_input(web, image_source)
+        image_path = approve_test_input(web, image_source, "wallpaper")
         _pick(web, "Choose image…", Path(image_path))
         wait_for(lambda: web.script("return !!document.querySelector('.wallpaper-layer');"), bool, "managed native wallpaper becomes visible")
         wait_for(lambda: web.script("return document.querySelector('.appearance-dialog .actions button').disabled;"), lambda disabled: disabled is False, "native image operation finishes")

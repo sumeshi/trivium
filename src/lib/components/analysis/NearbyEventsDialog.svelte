@@ -57,7 +57,7 @@
   };
 
   onMount(() => {
-    dialog.showModal();
+    dialog?.showModal();
     if (checking) void resolveTimeColumn();
   });
   onDestroy(() => {

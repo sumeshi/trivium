@@ -121,9 +121,12 @@
     const target = $expandedCell;
     if (!target) return;
     try {
-      await saveAnnotation(target.projectId, target.row, { bookmarked: !target.row.bookmarked });
+      await saveAnnotation(target.projectId, target.row, { bookmarked: !target.row.bookmarked }, {
+        detachedFailure: error => errorMessage(error, 'Failed to save bookmark.'),
+        isAttached: () => alive && get(expandedCell) === target,
+      });
     } catch (error) {
-      if (alive) dispatch('notify', { message: errorMessage(error, 'Failed to save bookmark.'), tone: 'error' });
+      dispatch('notify', { message: errorMessage(error, 'Failed to save bookmark.'), tone: 'error' });
     }
   }
   const moveRow = async (direction: -1 | 1, event: MouseEvent) => {

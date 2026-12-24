@@ -137,12 +137,17 @@ def verify_fs_scope(web, root: Path, report: dict) -> None:
             assert _import(web, linked, "theme", report) == {"ok": False, "denied": True}
             assert external.read_text(encoding="utf-8") == sentinel
             symlink_checked = True
-        picked = Path(approve_test_input(web, external))
+        picked = Path(approve_test_input(web, external, "theme"))
         assert _read(web, picked) == {"ok": False, "denied": True}
         assert _write(web, picked, "changed") == {"ok": False, "denied": True}
         _export_theme(web, picked, profile_text, denied=True, report=report)
-        for kind in ("theme", "pattern"):
-            assert _import(web, picked, kind, report) == {"ok": True, "text": sentinel}
+        assert _import(web, picked, "theme", report) == {"ok": True, "text": sentinel}
+        assert _import(web, picked, "theme", report) == {"ok": False, "denied": True}
+        assert _import(web, picked, "pattern", report) == {"ok": False, "denied": True}
+        assert _import(web, picked, "wallpaper", report) == {"ok": False, "denied": True}
+        approve_test_input(web, external, "pattern")
+        assert _import(web, picked, "pattern", report) == {"ok": True, "text": sentinel}
+        assert _import(web, picked, "pattern", report) == {"ok": False, "denied": True}
         assert _write(web, destination, profile_text) == {"ok": False, "denied": True}
         assert not destination.exists()
         approve_test_output(web, destination, "theme")
@@ -165,7 +170,8 @@ def verify_fs_scope(web, root: Path, report: dict) -> None:
             "nested_and_non_json_theme_paths_denied": True,
             "symlink_escape_denied": symlink_checked,
             "native_open_and_save_grants": True, "selected_input_generic_write_denied": True,
-            "picked_file_does_not_grant_siblings": True}
+            "picked_file_does_not_grant_siblings": True,
+            "picker_grants_are_purpose_scoped_and_consumed_once": True}
     finally:
         for path in (linked, profile, external, internal, sibling, destination, nested_profile, non_json):
             path.unlink(missing_ok=True)

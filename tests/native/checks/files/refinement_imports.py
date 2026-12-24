@@ -95,10 +95,10 @@ def verify_import_identity(web, data, root: Path, report: dict) -> None:
       window.__refinementDialog={path:null,ready:false,count:0,multiple:[],restore:()=>{window.fetch=previous;}};
       window.fetch=function(input,options,...rest){
     """ + IPC_COMMAND_JS + """
-        if(name==='plugin:dialog|open'&&window.__refinementDialog.ready){
+        if(name==='choose_import_files'&&window.__refinementDialog.ready){
           let args={};
           try{args=JSON.parse(typeof options.body==='string'?options.body:new TextDecoder().decode(options.body));}catch{}
-          window.__refinementDialog.multiple.push(args.options?.multiple===true);
+          window.__refinementDialog.multiple.push(args.kind==='data');
           const path=window.__refinementDialog.path;window.__refinementDialog.ready=false;window.__refinementDialog.count++;
           return Promise.resolve(new Response(JSON.stringify(path),{headers:{'Tauri-Response':'ok','Content-Type':'application/json'}}));
         }

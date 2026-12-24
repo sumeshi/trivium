@@ -84,35 +84,35 @@
             disabled={deleting}
             on:click={() => dispatch('openProjects', [project.meta.id])}
           >
-            <div class="project-top">
+            <span class="project-top">
               <span class="project-name" title={project.meta.source_path || project.meta.source_file_name || project.meta.name}>{project.meta.name}</span>
               <span class="project-date">
                 {deleting ? 'Deleting…' : formatCreatedAt(project.meta.created_at)}
               </span>
-            </div>
+            </span>
             {#if project.meta.source_sha256 || label !== project.meta.name}
-              <div class="project-hash" title={project.meta.source_sha256 ? `SHA-256: ${project.meta.source_sha256}` : undefined}>
+              <span class="project-hash" title={project.meta.source_sha256 ? `SHA-256: ${project.meta.source_sha256}` : undefined}>
                 {#if project.meta.source_sha256}
                   <code>{shortSha(project.meta.source_sha256)}</code>
                 {/if}
                 {#if label !== project.meta.name}
                   <code title={project.meta.id}>{label.slice(project.meta.name.length)}</code>
                 {/if}
-              </div>
+              </span>
             {/if}
             {#if !deleting && deleteErrors.has(project.meta.id)}
               <span class="project-load-error">{deleteErrors.get(project.meta.id)}</span>
             {/if}
             {#if project.meta.description}
-              <p class="project-desc">{truncateText(project.meta.description, 70)}</p>
+              <span class="project-desc">{truncateText(project.meta.description, 70)}</span>
             {/if}
-            <div class="project-stats">
+            <span class="project-stats">
               <span>{formatCount(project.meta.total_records, 'row')}</span>
               <span class="project-flagged">{project.meta.flagged_records} flagged</span>
               {#if project.meta.created_with_version}
                 <span class="project-version" title={`Created with Trivium ${project.meta.created_with_version}`}>v{project.meta.created_with_version}</span>
               {/if}
-            </div>
+            </span>
           </button>
           <PanelAction icon="delete" label={'Delete ' + label} disabled={deleting}
             on:click={() => dispatch('deleteProjects', [project.meta.id])} />
@@ -235,6 +235,7 @@
   }
 
   .project-desc {
+    display: block;
     margin: 0;
     overflow: hidden;
     text-overflow: ellipsis;

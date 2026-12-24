@@ -1,15 +1,14 @@
 <script lang="ts">
   import PanelAction from '../PanelAction.svelte';
-  import { chooseSaveDestination } from '../../saveDestination';
+  import { chooseSaveDestination, forgetSaveDestination } from '../../saveDestination';
   import { errorMessage } from "../../errors";
   import { get } from 'svelte/store';
-  import { open } from '@tauri-apps/plugin-dialog';
-  import { createEventDispatcher, onDestroy } from 'svelte';
+  import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import type { PresetData } from "../../types";
   import { applyPresetView, changedPresetLayout, presetPreview } from '../../presets/presetView';
   import { presetFileName } from '../../presets/presetFileName';
   import { normalizeSearchText } from '../../filters/searchScope';
-  import { caseInsensitivePickerExtensions } from '../../utils/pickerExtensions';
+  import { chooseImportFile, forgetImportFile } from '../../utils/filePicker';
   import { acceptSavePreparation } from '../../workspace/saveDrain';
   import { showToast } from '../../utils/toast';
   import { useWorkspace } from "../../workspace/context";
@@ -30,6 +29,8 @@
   $: if (preview && (!ready || preview.projectId !== $projectDetail?.project.meta.id)) preview = null;
   let phase: 'choosing-destination' | 'writing-preset' | 'reading-preset' | null = null;
   let destroyed = false;
+  let loadButton: HTMLButtonElement | undefined;
+  let saveButton: HTMLButtonElement | undefined;
   onDestroy(() => { destroyed = true; });
   $: busy = phase !== null;
   const writeStarted = () => phase === 'writing-preset';
@@ -55,8 +56,8 @@
       hiddenColumns: Array.from(get(hiddenColumns)),
       sortKey: get(sortKey),
       sortDirection: get(sortDirection),
-      columnOrder: layout.columnOrder ?? [],
-      columnWidths: layout.columnWidths ?? {},
+      ...(layout.columnOrder !== undefined ? { columnOrder: layout.columnOrder } : {}),
+      ...(layout.columnWidths !== undefined ? { columnWidths: layout.columnWidths } : {}),
       filters: { search: normalizeSearchText(get(search)), searchColumns: [...get(searchColumns)],
         flagFilter: get(flagFilter), bookmarkedOnly: get(bookmarkedOnly) },
     });
@@ -66,19 +67,26 @@
     try {
       await acceptSavePreparation(async () => {
         const destination = await chooseSaveDestination('preset', presetFileName(sourceName), projectId);
-        if (!destination || !isCurrent()) {
+        if (!destination) return;
+        if (!isCurrent()) {
+          await forgetSaveDestination('preset', destination, projectId);
           return;
         }
         phase = 'writing-preset';
         const fileName = destination.split(/[\\/]/).pop() ?? '';
         // The native Save dialog confirms replacing an existing destination.
-        await service.savePreset({
-          projectId,
-          name: fileName.replace(/\.json$/i, '') || null,
-          ...snapshot,
-          destination,
-          allowOverwrite: true,
-        });
+        try {
+          await service.savePreset({
+            projectId,
+            name: fileName.replace(/\.json$/i, '') || null,
+            ...snapshot,
+            destination,
+            allowOverwrite: true,
+          });
+        } catch (error) {
+          await forgetSaveDestination('preset', destination, projectId);
+          throw error;
+        }
         if (isCurrent()) notice = 'Preset saved.';
         else showToast(`Preset saved for ${sourceName}.`);
       });
@@ -102,14 +110,12 @@
     phase = 'reading-preset';
     try {
       await acceptSavePreparation(async () => {
-        const selected = await open({
-          multiple: false,
-          filters: [{ name: 'Trivium preset', extensions: caseInsensitivePickerExtensions(['json']) }],
-        });
-        if (!selected || !isCurrent()) {
+        const source = await chooseImportFile('preset');
+        if (!source) return;
+        if (!isCurrent()) {
+          await forgetImportFile('preset', source);
           return;
         }
-        const source = Array.isArray(selected) ? selected[0] : selected;
         const preset = await service.loadPreset({
           projectId,
           source,
@@ -129,6 +135,11 @@
     }
   };
 
+  async function focusAfterPreview(button: HTMLButtonElement | undefined) {
+    await tick();
+    if (!destroyed && button && button.isConnected !== false) button.focus({ preventScroll: true });
+  }
+
   function applyPreset() {
     if (!preview || phase || !ready || destroyed || get(workspace.currentProjectId) !== preview.projectId) return;
     const { data } = preview;
@@ -137,6 +148,13 @@
     if (data.columnWidths !== undefined) dispatch('columnWidths', { ...data.columnWidths });
     dispatch('submit');
     notice = 'Preset applied.';
+    void focusAfterPreview(saveButton);
+  }
+
+  function cancelPreview() {
+    if (!preview) return;
+    preview = null;
+    void focusAfterPreview(loadButton);
   }
 </script>
 
@@ -151,9 +169,9 @@
       {/if}
     </div>
     <PanelAction icon="load" label="Load preset file" title="Load preset for preview"
-      on:click={loadPreset} disabled={busy || !ready} />
+      bind:element={loadButton} on:click={loadPreset} disabled={busy || !ready} />
     <PanelAction icon="save" label="Save preset file" title="Save current view as a preset"
-      on:click={savePreset} disabled={busy || !ready || !!preview} />
+      bind:element={saveButton} on:click={savePreset} disabled={busy || !ready || !!preview} />
   </div>
   {#if error}
     <p class="panel-error" role="alert">{error}</p>
@@ -165,7 +183,7 @@
       {/each}
     </dl>
     <div class="preset-actions">
-      <button type="button" class="ghost compact-action" on:click={() => preview = null}>Cancel</button>
+      <button type="button" class="ghost compact-action" on:click={cancelPreview}>Cancel</button>
       <button type="button" class="primary compact-action" on:click={applyPreset}>Apply</button>
     </div>
   {/if}

@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
-  import { chooseSaveDestination } from '../saveDestination';
+  import { chooseSaveDestination, forgetSaveDestination } from '../saveDestination';
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
   import InvestigationDialog from './investigation/InvestigationDialog.svelte';
@@ -77,7 +77,7 @@
   export let extractError: string | null = null;
   export let analysisBusy = false;
   export let exportPending = false;
-  export let runProjectExport: (args: ExportProjectArgs, sourceName: string) => Promise<void>;
+  export let runProjectExport: (args: ExportProjectArgs, sourceName: string) => Promise<boolean | void>;
   export let saveDateTimeFormat: SaveDateTimeFormat;
 
   const workspace = createWorkspaceController(
@@ -310,12 +310,13 @@
       && !workspace.iocEditor.isBusy() && !filterControls?.hasUnsavedPattern()
       && !filterControls?.blocksToolNavigation(protectOpenTools)
       && !expandedCellDialog?.isCopyingAllFields()
-      && !dataTable?.hasDateTimeFormatDialog()
+      && !dataTable?.hasUnsavedDateTimeFormat()
       && !exportSnapshot && exportStage !== 'destination';
   }
 
   export function focusUnsavedDraft(): void {
     if (memoDialog?.hasUncommittedChanges()) memoDialog.focusDraft();
+    else if (dataTable?.hasUnsavedDateTimeFormat()) dataTable.focusDateTimeFormat();
     else if (filterControls?.hasUnsavedPattern() &&
       !(workspace.iocEditor.hasUnsavedChanges() && !workspace.iocEditor.isBusy())) filterControls.focusUnsavedPattern();
     else if (workspace.iocEditor.hasUnsavedChanges() || workspace.iocEditor.isBusy()) void filterControls?.openIocEditor();
@@ -767,13 +768,22 @@
       await acceptSavePreparation(async () => {
         const suggested = exportFileName(projectName);
         const selected = await chooseSaveDestination('project', suggested, projectId);
-        if (!selected || !isCurrent()) {
+        if (!selected) return;
+        if (!isCurrent()) {
+          await forgetSaveDestination('project', selected, projectId);
           return;
         }
         const args = buildExportArgs(projectId, snapshot, options, selected);
         // The native Save dialog confirms replacement before returning a path.
         exportStage = 'running';
-        await runProjectExport({ ...args, allowOverwrite: true }, sourceName);
+        let started;
+        try {
+          started = await runProjectExport({ ...args, allowOverwrite: true }, sourceName);
+        } catch (error) {
+          await forgetSaveDestination('project', selected, projectId);
+          throw error;
+        }
+        if (started === false) await forgetSaveDestination('project', selected, projectId);
       });
     } catch (error) {
       if (!isCurrent()) return;

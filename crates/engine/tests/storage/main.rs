@@ -11,3 +11,4 @@ mod storage_v2;
 mod temporary_cleanup;
 mod temporary_marker;
 mod view_state;
+mod workspace_cleanup;

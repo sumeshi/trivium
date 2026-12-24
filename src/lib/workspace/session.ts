@@ -3,6 +3,7 @@ import type { Backend } from "../backend";
 import type { ViewState } from "../types";
 import type { History } from "./viewState";
 import { acceptSave } from "./saveDrain.ts";
+import { isStorageRejected } from "../errors.ts";
 import type { ExtractPanelState } from "../patterns/extractTypes";
 import type { AnalysisInputs } from "../analysis/analysisInputs";
 
@@ -83,7 +84,7 @@ export function saveWorkspaceView(
       if (pendingSaves.get(projectId) === next) pendingSaves.delete(projectId);
     }).catch(() => {});
     return next;
-  });
+  }, isStorageRejected);
 }
 
 /** A just-closed tab must not reload a file before its last save completes. */

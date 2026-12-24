@@ -31,7 +31,12 @@ pub async fn import_iocs(
 ) -> Result<Vec<IocEntry>, ImportFailure> {
     let store = state.projects.clone();
     run_storage(payload.project_id, move || {
-        let prepared = super::source_access::picker_path(&app, &payload.path).and_then(|path| {
+        let prepared = super::source_access::picker_path(
+            &app,
+            &payload.path,
+            super::source_access::PickerKind::Iocs,
+        )
+        .and_then(|path| {
             payload.path = path;
             ops::iocs::prepare_ioc_import(&store, payload)
         });

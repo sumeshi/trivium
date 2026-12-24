@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use tauri::Manager;
-use tauri_plugin_fs::FsExt;
 use trivium_engine::{
     limits::{MAX_FORMAT_BYTES, MAX_THEME_BYTES},
     source_file::open_regular,
@@ -112,10 +111,13 @@ pub async fn read_import_text(
         .path()
         .app_local_data_dir()
         .map_err(|_| "Could not locate theme storage.".to_owned())?;
-    let scope = app.fs_scope();
     tauri::async_runtime::spawn_blocking(move || {
+        let picker_kind = match kind {
+            ImportTextKind::Theme => super::source_access::PickerKind::Theme,
+            ImportTextKind::Pattern => super::source_access::PickerKind::Pattern,
+        };
         let path = authorize_import(Path::new(&path), kind, &app_data, |path| {
-            scope.is_allowed(path)
+            super::source_access::take_picked_file(&app, picker_kind, path)
         })?;
         read_text(&path, kind)
     })

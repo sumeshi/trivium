@@ -35,13 +35,13 @@ impl FlagFilterMask {
                 "critical" => 4,
                 "none" => 8,
                 invalid => {
-                    return Err(AppError::Message(format!(
+                    return Err(AppError::Rejected(format!(
                         "Invalid flag filter value: {invalid:?}."
                     )))
                 }
             };
             if population <= previous {
-                return Err(AppError::Message(format!(
+                return Err(AppError::Rejected(format!(
                     "Invalid flag filter value: {filter:?}. Select each flag once in canonical order."
                 )));
             }

@@ -344,6 +344,29 @@ fn managed_directory_cannot_redirect_reads_or_deletion_outside_the_profile() {
     assert_eq!(fs::read(source).unwrap(), original);
 }
 
+#[cfg(unix)]
+#[test]
+fn created_wallpaper_directory_and_copy_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = Directory::new();
+    let source = directory.0.join("selected.png");
+    fs::write(&source, fixture(ImageFormat::Png)).unwrap();
+    let path = directory.managed();
+    import_file(&path, &source).unwrap();
+    assert_eq!(
+        fs::metadata(path.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}
+
 #[test]
 fn worker_is_off_the_caller_thread_and_serializes_decodes() {
     use std::sync::{

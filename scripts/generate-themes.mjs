@@ -10,8 +10,7 @@ const stylesheet = path.join(root, 'src/lib/appearance/themeCatalog.generated.cs
 export function generateThemes({ check = false, directory = path.join(root, 'definitions/themes'),
   typescriptPath = destination, cssPath = stylesheet } = {}) {
   const base = { tokens: JSON.parse(readFileSync(path.join(root, 'definitions/theme-base.json'), 'utf8')) };
-  const paletteKeys = new Set([...Object.keys(base.tokens), 'flag-safe-selected-border',
-    'flag-suspicious-selected-border', 'flag-critical-selected-border']);
+  const paletteKeys = new Set(Object.keys(base.tokens));
   const definitions = readdirSync(directory).filter(name => name.endsWith('.json')).sort().map(name => {
     const definition = JSON.parse(readFileSync(path.join(directory, name), 'utf8'));
     if (definition.version !== 1 || !/^[a-z][a-z0-9-]{0,47}$/.test(definition.id)
@@ -28,7 +27,7 @@ export function generateThemes({ check = false, directory = path.join(root, 'def
       if (['bg', 'surface', 'surface-weak', 'surface-soft', 'surface-strong'].includes(key)
         && !/^#[\da-f]{6}$/i.test(value)) throw new Error(`Theme surface ${key} must be opaque in ${name}`);
     }
-    return definition;
+    return { ...definition, tokens: { ...base.tokens, ...definition.tokens } };
   }).sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
   if (new Set(definitions.map(definition => definition.id)).size !== definitions.length
     || !definitions.some(definition => definition.id === 'light')) throw new Error('Duplicate/missing theme IDs');

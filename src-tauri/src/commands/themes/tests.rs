@@ -158,3 +158,131 @@ fn theme_symlinks_and_redirected_catalogs_cannot_overwrite_external_files() {
     assert_eq!(fs::read_to_string(external).unwrap(), "private original");
     assert!(!themes.join("other.json").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn created_theme_directories_and_profiles_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = Directory::new();
+    let themes = directory.0.join("themes");
+    save_profile(&themes, "saved", &profile("saved"), None).unwrap();
+    assert_eq!(
+        fs::metadata(&themes).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::metadata(themes.join("saved.json"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    assert_eq!(
+        fs::metadata(themes.join(".trivium.lock"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+}
+
+#[test]
+fn theme_schema_validation_matches_the_frontend_contract() {
+    let valid = profile("schema-check");
+    validate_profile("schema-check", &valid).unwrap();
+    let name_64 = format!("\"name\":\"{}\"", "😀".repeat(32));
+    validate_profile("schema-check", &valid.replace("\"name\":\"紫\"", &name_64)).unwrap();
+    let all_colors = "{\"bg\":\"#ABC\",\"fg\":\"#aabbcc\",\"muted\":\"#ABC\",\"surface\":\"#aabbcc\",\"surface-weak\":\"#ABC\",\"surface-soft\":\"#aabbcc\",\"surface-strong\":\"#ABC\",\"border\":\"#aabbcc\",\"border-strong\":\"#ABC\",\"accent\":\"#aabbcc\",\"accent-contrast\":\"#ABC\",\"accent-border\":\"#aabbcc\"}";
+    validate_profile(
+        "schema-check",
+        &valid.replace("{\"accent\":\"#aBc\"}", all_colors),
+    )
+    .unwrap();
+    for base in BUILTIN_THEME_IDS {
+        validate_profile(
+            "schema-check",
+            &valid.replace("\"base\":\"dark\"", &format!("\"base\":\"{base}\"")),
+        )
+        .unwrap();
+    }
+
+    let name_65 = format!("\"name\":\"{}\"", "a".repeat(65));
+    let emoji_over = format!("\"name\":\"{}\"", "😀".repeat(33));
+    let invalid = [
+        "null".to_owned(),
+        "[]".to_owned(),
+        valid.replace("\"name\":\"紫\"", "\"name\":\"   \""),
+        valid.replace("\"name\":\"紫\"", &name_65),
+        valid.replace("\"name\":\"紫\"", &emoji_over),
+        valid.replace("\"name\":\"紫\",", ""),
+        valid.replace("\"name\":\"紫\"", "\"name\":7"),
+        valid.replace("\"base\":\"dark\"", "\"base\":\"missing\""),
+        valid.replace("\"base\":\"dark\"", "\"base\":\"user:dark\""),
+        valid.replace("\"base\":\"dark\",", ""),
+        valid.replace(
+            "\"colors\":{\"accent\":\"#aBc\"}",
+            "\"colors\":{\"positive\":\"#abc\"}",
+        ),
+        valid.replace(
+            "\"colors\":{\"accent\":\"#aBc\"}",
+            "\"colors\":{\"accent\":\"#12345678\"}",
+        ),
+        valid.replace(
+            "\"colors\":{\"accent\":\"#aBc\"}",
+            "\"colors\":{\"accent\":\"transparent\"}",
+        ),
+        valid.replace(
+            "\"colors\":{\"accent\":\"#aBc\"}",
+            "\"colors\":{\"accent\":\"#ggg\"}",
+        ),
+        valid.replace("\"colors\":{\"accent\":\"#aBc\"}", "\"colors\":[]"),
+        valid.replace("\"colors\":{\"accent\":\"#aBc\"}", "\"colors\":null"),
+        valid.replace(",\"colors\":{\"accent\":\"#aBc\"}", ""),
+        valid.replace("\"version\":1", "\"version\":1.5"),
+        valid.replace("\"version\":1", "\"version\":1,\"extra\":true"),
+        valid.replace("\"type\":\"trivium-theme\"", "\"type\":\"trivium-view\""),
+        valid.replace("\"id\":\"schema-check\"", "\"id\":\"another-id\""),
+        valid.replace("\"base\":\"dark\"", "\"base\":\"dark\",\"unknown\":true"),
+    ];
+    for text in invalid {
+        let error = validate_profile("schema-check", &text).unwrap_err();
+        assert!(
+            matches!(error, AppError::CatalogRejected(_)),
+            "{text}: {error}"
+        );
+    }
+    let overlong_id = "a".repeat(65);
+    for id in ["A", "aB", "_hidden", overlong_id.as_str()] {
+        let error = validate_profile(id, &profile(id)).unwrap_err();
+        assert!(
+            matches!(error, AppError::CatalogRejected(_)),
+            "{id}: {error}"
+        );
+    }
+    validate_profile("9-theme", &profile("9-theme")).unwrap();
+}
+
+#[test]
+fn invalid_schema_keeps_existing_profiles_unchanged() {
+    let directory = Directory::new();
+    let original = profile("keep-schema");
+    save_profile(&directory.0, "keep-schema", &original, None).unwrap();
+    for text in [
+        original.replace("\"base\":\"dark\"", "\"base\":\"missing\""),
+        original.replace(
+            "\"colors\":{\"accent\":\"#aBc\"}",
+            "\"colors\":{\"surface\":\"red\"}",
+        ),
+        original.replace("\"name\":\"紫\"", "\"name\":\"\""),
+        original.replace("\"id\":\"keep-schema\"", "\"id\":\"other-id\""),
+    ] {
+        let error = save_profile(&directory.0, "keep-schema", &text, Some(&original)).unwrap_err();
+        assert!(matches!(error, AppError::CatalogRejected(_)), "{error}");
+        assert_eq!(
+            fs::read_to_string(directory.0.join("keep-schema.json")).unwrap(),
+            original
+        );
+    }
+}

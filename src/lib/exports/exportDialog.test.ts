@@ -238,8 +238,9 @@ globalThis.Element=class {};globalThis.HTMLElement=class {};
 const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
 let choose, rejectChoice, finish, start;
 const started=new Promise(resolve=>{start=resolve;});
-const exports=[];
+const exports=[],forgotten=[];
 mockIPC((command,args)=>{
+ if(command==='forget_save_destination'){forgotten.push(args);return;}
  assert.equal(command,'choose_save_destination');
  assert.equal(args.projectId,'source-case');
  return new Promise((resolve,reject)=>{choose=resolve;rejectChoice=reject;});
@@ -283,5 +284,29 @@ assert.deepEqual(exports,[{args:{projectId:'source-case',destination:'/chosen/so
   columns:['c1'],includeAnnotations:false,allowOverwrite:true},name:'Original case'}]);
 assert.equal(view.canAutoNavigate(),true,'a running background export no longer holds tab navigation');
 finish();await exporting;
-view.$destroy();clearMocks();
+state.openExportDialog();await tick();
+const stale=state.runExport(options);
+view.$destroy();
+choose('/chosen/stale.csv');await stale;
+assert.deepEqual(forgotten,[{kind:'project',projectId:'source-case',destination:'/chosen/stale.csv'}]);
+clearMocks();
+`));
+
+test('export modal focuses its close control and restores its trigger from onMount', () => runSvelteTest(String.raw`
+const focused=[];
+globalThis.HTMLElement=class {
+ constructor(name){this.name=name;this.isConnected=true;}
+ focus(options){document.activeElement=this;focused.push({name:this.name,options});}
+};
+const trigger=new HTMLElement('trigger');
+document.activeElement=trigger;
+const close=new HTMLElement('close');
+const snapshot={search:'',searchColumns:[],condition:null,flagFilter:'all',bookmarkedOnly:false,sortKey:null,sortDirection:'asc',
+ selection:{ids:new Set()},totalRows:0,totalFilteredRows:0,selectedCount:0,allColumns:[],visibleColumns:[]};
+const Dialog=await compileHeadless('exports/ExportDialog');
+const dialog=await mountHeadless(Dialog,{snapshot},{inject:{closeButton:close,dialogEl:{}}});
+assert.equal(document.activeElement,close,'mount focuses the close control without a manual call');
+assert.deepEqual(focused,[{name:'close',options:{preventScroll:true}}]);
+dialog.$destroy();
+assert.equal(document.activeElement,trigger,'destroy restores the trigger captured at mount');
 `));

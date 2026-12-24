@@ -1,13 +1,13 @@
 <script lang="ts">
   import PanelAction from '../PanelAction.svelte';
-  import { chooseSaveDestination } from '../../saveDestination';
+  import { chooseSaveDestination, forgetSaveDestination } from '../../saveDestination';
   import { onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
-  import { confirm, open } from '@tauri-apps/plugin-dialog';
+  import { confirm } from '@tauri-apps/plugin-dialog';
   import { IOC_CELL_TYPES, createIocValidator } from '../../annotations/iocRules';
   import { rawText } from '../../utils/textareaText';
   import { SEARCH_SYNTAX_HELP } from '../../filters/searchHelp';
-  import { caseInsensitivePickerExtensions } from '../../utils/pickerExtensions';
+  import { chooseImportFile, forgetImportFile } from '../../utils/filePicker';
   import { useWorkspace } from '../../workspace/context';
   import { FLAG_OPTIONS } from '../../table/state';
   import type { IocEntry } from '../../types';
@@ -17,6 +17,7 @@
   const { iocEditor, projectDetail, currentProjectId, columnLabels } = useWorkspace();
   const editorState = iocEditor.state;
   let panel: HTMLDivElement | null = null;
+  let addButton: HTMLButtonElement | undefined;
   let picking = false;
   let alive = true;
   let selectedId = '';
@@ -60,15 +61,43 @@
     panel?.querySelector<HTMLTextAreaElement>('.ioc-editor .ioc-query textarea, .ioc-editor .ioc-cell-value')?.focus({ preventScroll: true });
   }
   const add = () => { const id = iocEditor.add(); if (id) void focusRule(id); };
+  const focusRuleRow = async (id: string) => {
+    await tick();
+    if (!alive) return;
+    const row = [...(panel?.querySelectorAll<HTMLElement>('[data-rule-id]') ?? [])]
+      .find(element => element.dataset.ruleId === id);
+    if (!row) return;
+    row.scrollIntoView?.({ block: 'nearest' });
+    row.querySelector<HTMLElement>('.ioc-select, button:not(:disabled)')?.focus({ preventScroll: true });
+  };
+  const focusAdd = async () => {
+    await tick();
+    if (alive) addButton?.focus({ preventScroll: true });
+  };
   const remove = (id: string) => {
     if (busy) return;
-    const index = get(editorState).entries.findIndex(entry => entry.id === id);
+    const entries = get(editorState).entries;
+    const index = entries.findIndex(entry => entry.id === id);
+    if (index < 0) return;
+    const active = typeof document !== 'undefined' ? document.activeElement as HTMLElement | null : null;
+    const focusedRowId = active && typeof active.closest === 'function'
+      ? active.closest<HTMLElement>('[data-rule-id]')?.dataset.ruleId ?? null : null;
+    const focusWasInRow = focusedRowId === id;
     const wasActive = index === activeIndex;
     selectedPosition = Math.max(0, activeIndex - (index < activeIndex ? 1 : 0));
     if (wasActive) selectedId = '';
     iocEditor.remove(id);
-    const next = get(editorState).entries[selectedPosition]?.id ?? get(editorState).entries.at(-1)?.id;
-    if (wasActive && next) void focusRule(next);
+    const remaining = get(editorState).entries;
+    const next = remaining[selectedPosition]?.id ?? remaining.at(-1)?.id;
+    if (wasActive) {
+      if (next) void focusRule(next);
+      else void focusAdd();
+      return;
+    }
+    if (!focusWasInRow) return;
+    const neighbor = remaining[Math.min(index, remaining.length - 1)]?.id;
+    if (neighbor) void focusRuleRow(neighbor);
+    else void focusAdd();
   };
   const pick = async (operation: 'import' | 'export') => {
     if (busy) return;
@@ -79,11 +108,15 @@
     picking = true;
     try {
       await iocEditor.prepareFile(async () => {
-        const filters = [{ name: 'IOC rules', extensions: caseInsensitivePickerExtensions(['csv']) }];
-        const path = operation === 'import' ? await open({ multiple: false, filters })
+        const path = operation === 'import' ? await chooseImportFile('iocs')
           : await chooseSaveDestination('iocs', `trivium-iocs-${stem}.csv`, owner);
-        if (!path || !isCurrent()) return;
-        const selected = Array.isArray(path) ? path[0] : path;
+        if (!path) return;
+        const forget = () => operation === 'import'
+          ? forgetImportFile('iocs', path) : forgetSaveDestination('iocs', path, owner);
+        if (!isCurrent()) {
+          await forget();
+          return;
+        }
         if (operation === 'import') {
           const changed = iocEditor.hasUnsavedChanges();
           if (changed || get(editorState).entries.length) {
@@ -92,10 +125,17 @@
             const replace = await confirm(message, {
               title: 'Replace IOC rules?', kind: 'warning', okLabel: 'Replace rules', cancelLabel: changed ? 'Keep changes' : 'Keep rules',
             });
-            if (!replace) return;
+            if (!replace) {
+              await forget();
+              return;
+            }
           }
-          if (isCurrent()) await iocEditor.importFile(selected);
-        } else await iocEditor.exportFile(selected);
+          if (isCurrent()) {
+            if (!await iocEditor.importFile(path)) await forget();
+          } else await forget();
+        } else {
+          if (!await iocEditor.exportFile(path)) await forget();
+        }
       });
     } finally { if (alive) picking = false; }
   };
@@ -103,7 +143,7 @@
 
 <div class="ioc-panel" bind:this={panel} aria-label="IOC rules">
   <div class="ioc-controls">
-    <PanelAction icon="add" label="Add rule" on:click={add} disabled={busy || Boolean(draft)}
+    <PanelAction icon="add" label="Add rule" bind:element={addButton} on:click={add} disabled={busy || Boolean(draft)}
       title={draft ? 'Save or discard the new rule before adding another.' : 'Add rule'} />
     {#if $editorState.entries.length}
       <span class="condition-count" title="IOC rules search every row, independently of table filters.">{$editorState.entries.length} {$editorState.entries.length === 1 ? 'rule' : 'rules'} across all rows</span>

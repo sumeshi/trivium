@@ -31,6 +31,7 @@ fn main() {
         .on_menu_event(text_menu::handle)
         .manage(CloseState::default())
         .manage(DroppedSources::default())
+        .manage(PickerGrants::default())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .on_window_event(|window, event| {
@@ -70,9 +71,12 @@ fn main() {
             save_theme_profile,
             create_project,
             resolve_file_drop,
+            choose_import_files,
+            forget_import_file,
             preview_import,
             preview_skipped_records,
             choose_save_destination,
+            forget_save_destination,
             export_definition_file,
             export_import_report,
             delete_project,

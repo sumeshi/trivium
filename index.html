@@ -6,10 +6,18 @@
     <title>Trivium</title>
     <link rel="icon" href="/src-tauri/icons/icon.ico" />
     <script type="module">
-      import { DEFAULT_THEME, parseSavedTheme } from "/src/lib/appearance/themeModel.ts";
+      import { DEFAULT_THEME, parseCachedThemePaint, parseSavedTheme, THEME_PAINT_STORAGE_KEY, THEME_STORAGE_KEY } from "/src/lib/appearance/themeModel.ts";
       (() => {
         try {
-          const theme = parseSavedTheme(localStorage.getItem("trivium:theme")) ?? DEFAULT_THEME;
+          const preference = localStorage.getItem(THEME_STORAGE_KEY);
+          const cached = parseCachedThemePaint(preference, localStorage.getItem(THEME_PAINT_STORAGE_KEY));
+          if (cached) {
+            const root = document.documentElement;
+            root.setAttribute("data-theme", cached.base);
+            for (const [key, value] of Object.entries(cached.colors)) root.style.setProperty(`--${key}`, value);
+            return;
+          }
+          const theme = parseSavedTheme(preference) ?? DEFAULT_THEME;
           document.documentElement.setAttribute("data-theme", theme);
         } catch (_) {
           document.documentElement.setAttribute("data-theme", DEFAULT_THEME);

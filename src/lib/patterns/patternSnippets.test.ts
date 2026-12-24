@@ -35,7 +35,7 @@ filters.$inject_state({searchControls:search});
 const definition={schemaVersion:1,id:'audit-pattern',name:'Audit pattern',pattern:'[0-9]+'};
 for (const [operation,chooser,transfer] of [
  ['exportPattern','choose_save_destination','export_definition_file'],
- ['importPattern','plugin:dialog|open','read_import_text'],
+ ['importPattern','choose_import_files','read_import_text'],
 ]) {
  let choose, enteredPicker, finishTransfer, enteredTransfer;
  const pickerStarted=new Promise(resolve=>{enteredPicker=resolve;});
@@ -133,6 +133,59 @@ for(const valid of [true,false]){
 }
 `));
 
+test("pattern deletion confirms by name and returns focus to the next pattern or New", () => runSvelteTest(String.raw`
+globalThis.window={};
+globalThis.document={body:{},activeElement:null,dispatchEvent(){},removeEventListener(){}};
+globalThis.CSS={escape:id=>id};
+const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
+const {get}=await import('svelte/store');
+const {createBackend}=await import('./src/lib/backend.ts');
+const {formats}=await import('./src/lib/patterns/patternCatalog.ts');
+const alpha={schemaVersion:1,id:'alpha',name:'Alpha rule',pattern:'alpha'};
+const beta={schemaVersion:1,id:'beta',name:'Beta rule',pattern:'beta'};
+let confirmReply='Delete pattern';
+const messages=[],deleted=[];
+mockIPC((command,args)=>{
+ if(command==='list_formats')return [{definition:alpha,builtin:false},{definition:beta,builtin:false}];
+ if(command==='plugin:dialog|message'){messages.push(args);return confirmReply;}
+ if(command==='delete_format'){deleted.push(args.payload.expected.id);return;}
+ throw Error('Unexpected IPC '+command);
+});
+globalThis.__workspace={backend:writable(createBackend())};
+const Picker=await compileHeadless('patterns/PatternPicker');
+const picker=await mountHeadless(Picker);
+await picker.$capture_state().reload();await tick();
+const focused=[];
+const source={focus(){}};
+const nextEdit={isConnected:true,focus(){focused.push('next');}};
+const newButton={isConnected:true,focus(){focused.push('new');}};
+picker.$inject_state({
+ newPatternButton:newButton,
+ pickerEl:{querySelector(selector){
+  if(selector==='[data-edit-pattern="beta"]')return nextEdit;
+  return null;
+ }},
+});
+function formatsEntry(id){return get(formats).find(entry=>entry.definition.id===id);}
+document.activeElement=source;
+confirmReply='Cancel';
+await picker.$capture_state().remove(formatsEntry('alpha'));
+assert.deepEqual(deleted,[],'cancel must not delete the pattern');
+assert.deepEqual(focused,[]);
+assert.equal(get(formats).length,2);
+assert.match(JSON.stringify(messages[0]),/Alpha rule/);
+confirmReply='Delete pattern';
+await picker.$capture_state().remove(formatsEntry('alpha'));
+assert.deepEqual(deleted,['alpha']);
+assert.deepEqual(get(formats).map(entry=>entry.definition.id),['beta']);
+assert.deepEqual(focused,['next']);
+await tick();
+await picker.$capture_state().remove(formatsEntry('beta'));
+assert.deepEqual(deleted,['alpha','beta']);
+assert.deepEqual(focused,['next','new']);
+picker.$destroy();clearMocks();
+`));
+
 test("pattern import and save hand off focus only when their button owned it", () => runSvelteTest(String.raw`
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
 import { createBackend } from './src/lib/backend.ts';
@@ -147,7 +200,7 @@ let started, resolveCall, rejectCall;
 mockIPC((command,args)=>{
  if(command==='read_import_text')return JSON.stringify(definition);
  if(command==='list_formats')return [];
- assert.ok(command==='plugin:dialog|open'||command==='save_format');
+ assert.ok(command==='choose_import_files'||command==='save_format');
  return new Promise((resolve,reject)=>{
   resolveCall=value=>resolve(command==='save_format'?{definition:args.payload.definition,builtin:false}:value);
   rejectCall=reject;
@@ -344,7 +397,7 @@ const {flushAllSaves}=await import('./src/lib/workspace/saveDrain.ts');
 const commands=[];
 mockIPC(command=>{
  commands.push(command);
- if(command==='plugin:dialog|open') return '/chosen/pattern.json';
+ if(command==='choose_import_files') return ['/chosen/pattern.json'];
  if(command==='read_import_text') return '{';
  throw new Error('Unexpected IPC '+command);
 });
@@ -352,7 +405,7 @@ globalThis.__workspace={backend:writable({})};
 const Picker=await compileHeadless('patterns/PatternPicker');
 const panel=await mountHeadless(Picker);
 await panel.$capture_state().importPattern({currentTarget:null});
-assert.deepEqual(commands,['plugin:dialog|open','read_import_text']);
+assert.deepEqual(commands,['choose_import_files','read_import_text']);
 assert.equal(panel.$capture_state().editing,null);
 assert.match(panel.$capture_state().error,/JSON/);
 await flushAllSaves();
@@ -399,4 +452,26 @@ assert.equal(state().dismissPopover(), true);
 assert.equal(state().patternsOpen, false, 'a clean picker closes normally');
 assert.equal(focused, 1);
 search.$destroy();
+`));
+
+test("mounting the pattern picker loads the shared catalog", () => runSvelteTest(String.raw`
+const { mockIPC, clearMocks } = await import('@tauri-apps/api/mocks');
+const { createBackend } = await import('./src/lib/backend.ts');
+const { createWorkspaceController } = await import('./src/lib/workspace/controller.ts');
+globalThis.window = {};
+const calls = [];
+mockIPC(command => {
+  assert.equal(command, 'list_formats');
+  calls.push(command);
+  return [{ builtin: true, definition: { schemaVersion: 1, id: 'ipv4', name: 'IPv4', pattern: '[0-9.]+' } }];
+});
+const workspace = createWorkspaceController();
+workspace.backend.set(createBackend());
+globalThis.__workspace = workspace;
+const Picker = await compileHeadless('patterns/PatternPicker');
+const picker = await mountHeadless(Picker);
+await new Promise(resolve => setImmediate(resolve)); await tick();
+assert.deepEqual(calls, ['list_formats']);
+assert.equal(picker.$capture_state().loading, false);
+picker.$destroy(); workspace.dispose(); clearMocks();
 `));

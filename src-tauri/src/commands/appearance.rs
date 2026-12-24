@@ -10,7 +10,6 @@ use image::codecs::{jpeg::JpegDecoder, png::PngDecoder, webp::WebPDecoder};
 use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageFormat, Limits};
 use serde::Serialize;
 use tauri::Manager;
-use tauri_plugin_fs::FsExt;
 use uuid::Uuid;
 
 const MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -97,10 +96,14 @@ pub async fn import_wallpaper(
     path: String,
 ) -> Result<WallpaperImage, WallpaperImportError> {
     let destination = managed_path(&app)?;
-    let scope = app.fs_scope();
     image_task(move || {
-        let source =
-            super::bounded_file::authorized_path(Path::new(&path), |path| scope.is_allowed(path))?;
+        let source = super::bounded_file::authorized_path(Path::new(&path), |path| {
+            super::source_access::take_picked_file(
+                &app,
+                super::source_access::PickerKind::Wallpaper,
+                path,
+            )
+        })?;
         import_file(&destination, &source)
     })
     .await
@@ -394,10 +397,14 @@ fn import_file(destination: &Path, source: &Path) -> Result<WallpaperImage, Wall
     managed_directory(destination, true)?;
     let temporary = destination.with_file_name(format!(".wallpaper-{}.tmp", Uuid::new_v4()));
     let result = (|| -> io::Result<()> {
-        let mut file = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&temporary)?;
+        let mut options = OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temporary)?;
         file.write_all(&prepared.bytes)?;
         file.sync_all()?;
         drop(file);

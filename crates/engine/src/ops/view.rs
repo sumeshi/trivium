@@ -1,4 +1,4 @@
-use anyhow::{bail, Context as _, Result};
+use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -91,7 +91,7 @@ pub fn load_view_state(
     let meta = store
         .try_find(&request.project_id)
         .map_err(AppError::from)?
-        .ok_or_else(|| AppError::Message("Project not found.".into()))?;
+        .ok_or_else(|| AppError::Rejected("Project not found.".into()))?;
     let path = store.project_dir(&request.project_id);
     let Some(data) =
         crate::storage::load_setting_bytes(&path, VIEW_STATE_KEY).map_err(AppError::from)?
@@ -157,12 +157,12 @@ fn normalize_map<T>(
         for (mut id, value) in std::mem::take(values) {
             id.make_ascii_lowercase();
             if values.insert(id, value).is_some() {
-                return Err(AppError::Message("Duplicate view column.".into()));
+                return Err(AppError::Rejected("Duplicate view column.".into()));
             }
         }
     }
     if let Some(id) = values.keys().find(|id| !known.contains(id.as_str())) {
-        return Err(AppError::Message(format!("Unknown view column: {id:?}.")));
+        return Err(AppError::Rejected(format!("Unknown view column: {id:?}.")));
     }
     Ok(())
 }
@@ -314,10 +314,10 @@ fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), Ap
     state.search = crate::search::trim_search_text(&state.search).to_owned();
     crate::search::validate_search_query(&state.search).map_err(AppError::Message)?;
     if state.version != VIEW_STATE_VERSION {
-        return Err(AppError::Message("Unsupported view state version.".into()));
+        return Err(AppError::Rejected("Unsupported view state version.".into()));
     }
     if state.logical_row as u64 > MAX_SAFE_INTEGER {
-        return Err(AppError::Message(
+        return Err(AppError::Rejected(
             "View row is outside the supported range.".into(),
         ));
     }
@@ -327,7 +327,7 @@ fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), Ap
         .chain(state.note_column_width.iter())
         .any(|width| !width.is_finite() || *width <= 0.0)
     {
-        return Err(AppError::Message(
+        return Err(AppError::Rejected(
             "View column widths must be positive.".into(),
         ));
     }
@@ -336,7 +336,7 @@ fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), Ap
         .as_ref()
         .is_some_and(|formats| formats.values().any(|value| !valid_display_format(value)))
     {
-        return Err(AppError::Message(
+        return Err(AppError::Rejected(
             "Invalid column format. Use iso or a UTC offset from -12:00 to +14:00.".into(),
         ));
     }
@@ -351,7 +351,7 @@ fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), Ap
     {
         key.make_ascii_lowercase();
         if !known.contains(key.as_str()) {
-            return Err(AppError::Message(format!("Unknown view column: {key:?}.")));
+            return Err(AppError::Rejected(format!("Unknown view column: {key:?}.")));
         }
     }
     normalize_map(&mut state.column_widths, &known)?;
@@ -363,7 +363,7 @@ fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), Ap
         .as_mut()
         .is_some_and(|panel| !normalize_group_panel(panel, &known))
     {
-        return Err(AppError::Message(
+        return Err(AppError::Rejected(
             "Invalid grouping settings or unknown grouping column.".into(),
         ));
     }
@@ -372,7 +372,7 @@ fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), Ap
             || root["id"] != "root"
             || !valid_editor_node(root, &mut HashSet::new(), &known)
     }) {
-        return Err(AppError::Message(
+        return Err(AppError::Rejected(
             "View condition must be a GUI editor group or null.".into(),
         ));
     }
@@ -395,7 +395,7 @@ pub fn save_view_state(
     let meta = store
         .try_find(&payload.project_id)
         .map_err(AppError::from)?
-        .ok_or_else(|| AppError::Message("Project not found.".into()))?;
+        .ok_or_else(|| AppError::Rejected("Project not found.".into()))?;
     validate_view(&mut payload.state, &meta.columns)?;
     // Revisions compare stored bytes. The editor tree is the only untyped map.
     if let Some(condition) = &mut payload.state.condition {
@@ -419,10 +419,16 @@ pub fn save_view_state(
             if let Some(existing) = existing {
                 match decode_view(existing, &meta.columns) {
                     Ok(_) => {}
-                    Err(ViewError::Unsupported(version)) => bail!(
-                        "Existing view state uses an unsupported version ({version}); not overwriting."
-                    ),
-                    Err(ViewError::Unreadable) => bail!("Existing view state is unreadable; not overwriting."),
+                    Err(ViewError::Unsupported(version)) => {
+                        return Err(anyhow::Error::new(AppError::Rejected(format!(
+                            "Existing view state uses an unsupported version ({version}); not overwriting."
+                        ))));
+                    }
+                    Err(ViewError::Unreadable) => {
+                        return Err(anyhow::Error::new(AppError::Rejected(
+                            "Existing view state is unreadable; not overwriting.".into(),
+                        )));
+                    }
                 }
             }
             Ok(true)
@@ -435,23 +441,73 @@ pub fn save_view_state(
 mod tests {
     use super::*;
 
-    #[test]
-    fn saved_conditions_match_the_editor() {
-        let cases: Vec<Value> = serde_json::from_str(include_str!(
+    fn fixture_cases() -> Vec<Value> {
+        serde_json::from_str(include_str!(
             "../../../../tests/fixtures/view_conditions.json"
         ))
-        .unwrap();
-        for mut case in cases {
+        .unwrap()
+    }
+
+    fn fixture_root(case: &mut Value) -> Value {
+        let mut root =
+            serde_json::json!({"type":"group","id":"root","kind":"and","collapsed":false});
+        root.as_object_mut()
+            .unwrap()
+            .append(case.as_object_mut().unwrap());
+        root
+    }
+
+    #[test]
+    fn saved_conditions_match_the_editor() {
+        for mut case in fixture_cases() {
             let expected = case.as_object_mut().unwrap().remove("valid").unwrap();
-            let mut root =
-                serde_json::json!({"type":"group","id":"root","kind":"and","collapsed":false});
-            root.as_object_mut()
-                .unwrap()
-                .append(case.as_object_mut().unwrap());
+            let root = fixture_root(&mut case);
             assert_eq!(
                 expected,
-                valid_editor_node(&mut root, &mut HashSet::new(), &HashSet::from(["c000001"])),
+                valid_editor_node(
+                    &mut root.clone(),
+                    &mut HashSet::new(),
+                    &HashSet::from(["c000001"])
+                ),
                 "{root}"
+            );
+        }
+    }
+
+    #[test]
+    fn saved_conditions_preserve_editor_fields_through_validation() {
+        let columns = vec![ColumnMeta {
+            id: "c000001".into(),
+            label: "c000001".into(),
+            source: "c000001".into(),
+            source_position: None,
+            source_occurrence: None,
+            origin: None,
+            alias: None,
+            order: 0,
+        }];
+        for mut case in fixture_cases() {
+            let valid = case
+                .as_object_mut()
+                .unwrap()
+                .remove("valid")
+                .unwrap()
+                .as_bool()
+                .unwrap();
+            let root = fixture_root(&mut case);
+            let mut state: ViewState = serde_json::from_value(
+                serde_json::json!({"version": VIEW_STATE_VERSION, "condition": root}),
+            )
+            .unwrap();
+            let accepted = validate_view(&mut state, &columns).is_ok();
+            assert_eq!(accepted, valid, "{root}");
+            if !valid {
+                continue;
+            }
+            let saved = serde_json::to_value(&state).unwrap();
+            assert_eq!(
+                saved["condition"], root,
+                "round trip preserves every editor field: {root}"
             );
         }
     }

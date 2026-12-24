@@ -137,3 +137,19 @@ test("workspace revisit waits for a later accepted view save queued while an ear
   assert.equal(ready, false);
   next.resolve(); await Promise.all([first, second, revisiting]);
 });
+
+test("expected failures remain tracked without blocking close", async () => {
+  class ExpectedSaveError extends Error {}
+  const expected = (error: unknown) => error instanceof ExpectedSaveError;
+  await assert.rejects(
+    acceptSave(() => Promise.reject(new ExpectedSaveError("invalid input")), expected),
+    /invalid input/,
+  );
+  await flushAllSaves();
+  await assert.rejects(
+    acceptSave(() => Promise.reject(new Error("disk full")), expected),
+    /disk full/,
+  );
+  await assert.rejects(flushAllSaves(), /save or export failed/);
+  await flushAllSaves();
+});

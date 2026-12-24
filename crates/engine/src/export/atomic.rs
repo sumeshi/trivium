@@ -31,7 +31,7 @@ fn invoke_after_write_hook(destination: &Path) {
 struct Workspace(PathBuf);
 impl Drop for Workspace {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        crate::store::remove_workspace_directory(&self.0, "export workspace");
     }
 }
 
@@ -51,7 +51,7 @@ pub(crate) fn write_atomically<T>(
         .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent).context("failed to create output directory")?;
     if destination.file_name().is_none() {
-        return Err(AppError::Message(
+        return Err(AppError::Rejected(
             "Output destination has no file name.".into(),
         ));
     }
@@ -84,7 +84,7 @@ pub(crate) fn write_atomically<T>(
         PublishMode::CreateNew => {
             pending.persist_noclobber(destination).map_err(|failure| {
                 if failure.error.kind() == std::io::ErrorKind::AlreadyExists {
-                    AppError::Message(format!(
+                    AppError::Rejected(format!(
                         "Overwrite confirmation required: {}",
                         destination.display()
                     ))

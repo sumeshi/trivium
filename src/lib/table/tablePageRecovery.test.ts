@@ -225,3 +225,49 @@ test('horizontal paging preserves all visible rows and retries viewport overflow
  table.$destroy();workspace.dispose();
 }
 `));
+
+test('a failed new query clears the previous spacer and placeholder rows from the table', () => runSvelteTest(tableSetup + String.raw`
+{
+ const calls = [];
+ const api = { cancelRequest: async () => 0, queryProjectRows: async args => {
+   calls.push(args);
+   if (calls.length === 1) {
+     const rows = Array.from({length: 21}, (_, index) => ({ row_index: index,
+       cells: {c1: {kind: 'string', text: String(index), truncated: false, length: String(index).length}},
+       flag: '', memo: '', tags: [], bookmarked: false }));
+     return { offset: args.offset, rows, total_rows: 276, total_filtered_rows: 21,
+       annotated_total: 0, annotated_filtered: 0, annotation_revision: 0 };
+   }
+   throw new Error('Invalid search expression.');
+ }};
+ const workspace = createWorkspaceController(); globalThis.__workspace = workspace;
+ workspace.projectDetail.set({project: {meta: {id: 'failed-scope', total_records: 276}}, columns: ['c1'],
+   column_max_chars: {c1: 4}, column_kinds: {c1: 'string'}, iocs: []});
+ workspace.currentProjectId.set('failed-scope'); workspace.backend.set(api); workspace.viewportHeight.set(800);
+ const filters = search => ({search, searchColumns: [], flagFilter: 'all', bookmarkedOnly: false, condition: null});
+ const queries = createWorkspaceQuery(workspace, {backend: api, isReady: () => true,
+   restoreViewport: async () => {}, scopeChanged() {}, summary() {}, notify() {}});
+ queries.initialize(filters(''));
+ const initial = queries.requestPage(0); await settle(); await initial;
+ assert.equal(get(workspace.totalFilteredRows), 21);
+ assert.equal(get(workspace.queryCountKnown), true);
+ workspace.selectAllRows(true);
+ const table = await mountHeadless(Table, {ensureRangeLoaded: queries.ensureRangeLoaded});
+ await settle();
+ let state = table.$capture_state();
+ assert.equal(state.totalHeight, 21 * get(workspace.rowHeight));
+ assert.equal(state.$selectedCount, 21);
+ const changed = queries.applyFilters(filters('bad'), true, true); await settle();
+ assert.equal(get(workspace.totalFilteredRows), 0, 'the old count is dropped before the new result is known');
+ state = table.$capture_state();
+ assert.equal(state.totalHeight, 0, 'no old-count spacer remains while the new query is pending');
+ assert.equal(state.virtualRows.length, 0);
+ assert.equal(state.rowSlots.length, 0);
+ await changed;
+ assert.equal(get(workspace.totalFilteredRows), 0, 'a failed new query keeps no old spacer count');
+ assert.equal(get(workspace.queryError)?.message, 'Invalid search expression.');
+ state = table.$capture_state();
+ assert.equal(state.totalHeight, 0); assert.equal(state.rowSlots.length, 0);
+ table.$destroy(); workspace.dispose();
+}
+`));

@@ -126,7 +126,7 @@ def verify_theme_editor(web, definition: dict, managed: Path, directory: Path,
     light_accent = _accent(web)
     web.named("Edit colors", ".appearance-dialog")
     web.write('[aria-label="Theme name"]', "Native color copy")
-    web.write('[aria-label="Accent color code"]', "#557799")
+    web.write('[aria-label="Accent color code"]', "#346792")
     web.named("Save theme", ".theme-editor")
     custom_id = wait_for(lambda: web.script("return document.querySelector('[aria-label=\"Appearance theme\"]').value;"),
         lambda value: isinstance(value, str) and value.startswith("user:") and value != expected_id,
@@ -134,7 +134,7 @@ def verify_theme_editor(web, definition: dict, managed: Path, directory: Path,
     copy_path = directory / "themes" / f"{custom_id.removeprefix('user:')}.json"
     cleanup.append(copy_path)
     copied = wait_for(lambda: _read(copy_path), lambda value: value and value["name"] == "Native color copy", "new named theme reaches native storage")
-    assert copied["base"] == "light" and copied["colors"]["accent"] == "#557799"
+    assert copied["base"] == "light" and copied["colors"]["accent"] == "#346792"
     wait_for(lambda: web.script("return !document.querySelector('[aria-label=\"Appearance theme\"]').disabled;"), bool, "new theme save finishes")
     _choose_theme(web, "light")
     wait_for(lambda: web.script("return document.documentElement.style.getPropertyValue('--accent');"),

@@ -165,7 +165,7 @@ table.$capture_state().openCellMenu({currentTarget: trigger, preventDefault(){},
 assert.deepEqual(calls,[]);
 table.$capture_state().openNearbyDialog();
 const dialog = await mountHeadless(await compileHeadless('analysis/NearbyEventsDialog'), table.$capture_state().nearbyDialog);
-await dialog.$capture_state().resolveTimeColumn(); await tick();
+await new Promise(resolve=>setImmediate(resolve));await tick();
 assert.deepEqual(calls,[['c195','c198']]);
 assert.deepEqual(dialog.$capture_state().choices,['c198']);
 assert.equal(dialog.$capture_state().columnId,'c198');
@@ -187,7 +187,7 @@ dialog.$inject_state({dialog: element});
 const events = [];
 dialog.$on('submit', event => events.push(event.detail));
 dialog.$on('cancel', () => events.push('cancel'));
-await dialog.$capture_state().resolveTimeColumn();
+await new Promise(resolve=>setImmediate(resolve));
 await tick();
 assert.equal(dialog.$capture_state().checking, false);
 assert.deepEqual(dialog.$capture_state().choices, []);

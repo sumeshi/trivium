@@ -20,13 +20,13 @@ from checks.workspace.storage_responsiveness import _case_database
 
 
 def _picker(web, path: Path, *, output_kind: str | None = None, project_id: str | None = None,
-            answer: str = "Replace rules") -> None:
+            answer: str = "Replace rules", input_kind: str = "preset") -> None:
     if output_kind:
         chosen = approve_test_output(web, path, output_kind, project_id)
         command = "choose_save_destination"
     else:
-        chosen = approve_test_input(web, path)
-        command = "plugin:dialog|open"
+        chosen = approve_test_input(web, path, input_kind)
+        command = "choose_import_files"
     web.script("Object.assign(window.__presetIocPicker,{path:arguments[0],command:arguments[1],answer:arguments[2],messages:[]});",
                str(chosen), command, answer)
 
@@ -54,7 +54,7 @@ def _invalid_ioc_flags(web, data, case: dict, source: Path, root: Path, original
     saved = web.command("load_project", {"projectId": project_id}, request=True)["iocs"]
     invalid = root / "invalid-ioc.csv"
     invalid.write_bytes(b"flag,tag,query,column,value\r\nsafe,valid,message:clear,,\r\ncritcal,bad,message:beacon,,\r\n")
-    _picker(web, invalid)
+    _picker(web, invalid, input_kind="iocs")
     web.named("Import IOC rules", ".ioc-panel")
     csv_error = wait_for(lambda: web.script("return document.querySelector('.ioc-panel [role=alert]')?.textContent??'';"),
              lambda text: "line 3" in text and "critcal" in text, "invalid IOC import reports the CSV line and original flag")
@@ -297,7 +297,7 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
         assert "critical,IOC,message:beacon" in export_path.read_text(encoding="utf-8")
         with export_path.open(encoding="utf-8", newline="") as handle:
             assert csv.DictReader(handle).fieldnames == ["flag", "tag", "query", "column", "value"], "Query and cell rules share one CSV format"
-        _picker(web, export_path)
+        _picker(web, export_path, input_kind="iocs")
         web.named("Import IOC rules", ".ioc-panel")
         wait_for(lambda: web.script("return document.querySelector('.ioc-panel [role=status]')?.textContent;"),
                  lambda text: text == "Rules imported.", "query CSV imports without changing annotations")

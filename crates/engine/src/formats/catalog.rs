@@ -43,6 +43,10 @@ fn error(message: impl Into<String>) -> AppError {
     AppError::Message(message.into())
 }
 
+fn rejected(message: impl Into<String>) -> AppError {
+    AppError::Rejected(message.into())
+}
+
 /// IDs are file names too; keep them portable between Linux and Windows.
 pub fn validate_format_id(id: &str) -> Result<(), AppError> {
     let device = matches!(id, "con" | "prn" | "aux" | "nul")
@@ -59,7 +63,7 @@ pub fn validate_format_id(id: &str) -> Result<(), AppError> {
         })
         || device
     {
-        return Err(error("Format ID must start with a lowercase letter and contain at most 64 lowercase letters, digits, '-' or '_'; device names are not allowed."));
+        return Err(rejected("Format ID must start with a lowercase letter and contain at most 64 lowercase letters, digits, '-' or '_'; device names are not allowed."));
     }
     Ok(())
 }
@@ -119,7 +123,7 @@ fn custom_paths(root: &Path) -> Result<Vec<PathBuf>, AppError> {
             ordinary_file(&path)?;
             paths.push(path);
             if paths.len() > MAX_CUSTOM_FORMATS {
-                return Err(error(format!(
+                return Err(rejected(format!(
                     "Too many custom formats (limit: {MAX_CUSTOM_FORMATS})."
                 )));
             }
@@ -137,7 +141,7 @@ fn ordinary_file(path: &Path) -> Result<(), AppError> {
     {
         Ok(())
     } else {
-        Err(error(
+        Err(rejected(
             "Custom format definitions must be ordinary JSON files.",
         ))
     }
@@ -151,19 +155,19 @@ fn custom_definition(path: &Path) -> Result<FormatDefinition, AppError> {
         .read_to_end(&mut bytes)
         .map_err(|error| AppError::Other(error.into()))?;
     if bytes.len() > MAX_FORMAT_BYTES {
-        return Err(error(format!(
+        return Err(rejected(format!(
             "Custom format definition exceeds {} KiB.",
             MAX_FORMAT_BYTES / 1024
         )));
     }
     let definition: FormatDefinition = serde_json::from_slice(&bytes)
-        .map_err(|error| self::error(format!("Invalid custom format JSON: {error}")))?;
+        .map_err(|error| self::rejected(format!("Invalid custom format JSON: {error}")))?;
     validate_format_id(&definition.id)?;
     if path.file_stem().and_then(|name| name.to_str()) != Some(definition.id.as_str()) {
-        return Err(error("Custom format ID must match its file name."));
+        return Err(rejected("Custom format ID must match its file name."));
     }
     if definition.schema_version != 1 {
-        return Err(error("Unsupported format schemaVersion; expected 1."));
+        return Err(rejected("Unsupported format schemaVersion; expected 1."));
     }
     // Keep stored definitions editable. Using or saving an expression validates
     // it against the current matcher.
@@ -187,7 +191,7 @@ pub fn list_formats(root: &Path) -> Result<Vec<FormatCatalogEntry>, AppError> {
     for path in custom_paths(root)? {
         let definition = custom_definition(&path)?;
         if !ids.insert(definition.id.clone()) {
-            return Err(error(format!(
+            return Err(rejected(format!(
                 "Custom format cannot replace a built-in format: {}",
                 definition.id
             )));
@@ -223,7 +227,9 @@ pub fn save_format(
     expected: Option<&FormatDefinition>,
 ) -> Result<FormatCatalogEntry, AppError> {
     CompiledFormat::new(definition).map_err(|error| match error {
-        AppError::Message(message) => AppError::CatalogRejected(message),
+        AppError::Message(message) | AppError::Rejected(message) => {
+            AppError::CatalogRejected(message)
+        }
         error => error,
     })?;
     if builtins()?
@@ -251,7 +257,7 @@ pub fn save_format(
             return Err(pattern_changed());
         }
         if current.is_none() && custom_paths(root)?.len() >= MAX_CUSTOM_FORMATS {
-            return Err(self::error(format!(
+            return Err(AppError::CatalogRejected(format!(
                 "Too many custom formats (limit: {MAX_CUSTOM_FORMATS})."
             )));
         }
@@ -267,7 +273,9 @@ pub fn delete_format(root: &Path, expected: &FormatDefinition) -> Result<(), App
     let id = expected.id.as_str();
     validate_format_id(id)?;
     if builtins()?.iter().any(|builtin| builtin.id == id) {
-        return Err(error("Built-in formats cannot be deleted."));
+        return Err(AppError::CatalogRejected(
+            "Built-in formats cannot be deleted.".into(),
+        ));
     }
     if !directory(root, false)? {
         return Ok(());

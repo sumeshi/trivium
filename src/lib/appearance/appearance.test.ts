@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { get } from "svelte/store";
 import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
-import { EDITABLE_THEME_COLORS, exportTheme, getUserTheme, parseSavedTheme, parseUserTheme,
+import { EDITABLE_THEME_COLORS, exportTheme, getUserTheme, parseCachedThemePaint, parseSavedTheme, parseUserTheme,
   registerUserTheme, THEME_OPTIONS, themeBase, themeTokens } from "./themeModel.ts";
 import type { UserTheme } from "./themeModel.ts";
 import { MAX_THEME_BYTES, MAX_USER_THEMES } from "../generated/engine.ts";
@@ -162,6 +162,21 @@ test("custom theme import saves an owned copy before registering and restores it
   });
 });
 
+test("cached custom theme paint restores base and colors synchronously before startup", async () => {
+  await environment(async f => {
+    const definition = custom("cached-paint");
+    f.files.set("/source/cached-paint.json", JSON.stringify(definition));
+    const imported = await importThemeFile("/source/cached-paint.json");
+    const preference = f.cache.get("trivium:theme")!;
+    const paint = parseCachedThemePaint(preference, f.cache.get("trivium:theme-paint"));
+    assert.deepEqual(paint, { version: 1, theme: imported, base: "dark", colors: definition.colors });
+    assert.equal(parseCachedThemePaint(JSON.stringify({ version: 2, theme: "dark" }), f.cache.get("trivium:theme-paint")), null);
+    await setTheme("light");
+    assert.deepEqual(parseCachedThemePaint(f.cache.get("trivium:theme"), f.cache.get("trivium:theme-paint")),
+      { version: 1, theme: "light", base: "light", colors: {} });
+  });
+});
+
 test("appearance startup falls back to valid browser settings when native preferences are unavailable", async () => {
   await environment(async f => {
     const settings = { ...DEFAULT_WALLPAPER, enabled: true, strength: 52 };
@@ -273,10 +288,11 @@ const {flushAllSaves}=await import('./src/lib/workspace/saveDrain.ts');
 const commands=[];
 let finishRead, startRead;
 const reading=new Promise(resolve=>{startRead=resolve;});
-mockIPC(command=>{
+mockIPC((command,args)=>{
  commands.push(command);
- if(command==='plugin:dialog|open') return '/source/invalid.json';
+ if(command==='choose_import_files'){assert.equal(args.kind,'theme');return ['/source/invalid.json'];}
  if(command==='read_import_text') return new Promise(resolve=>{finishRead=resolve;startRead();});
+ if(command==='forget_import_file') return;
  throw new Error('Unexpected IPC '+command);
 });
 const Appearance=await compileHeadless('app/AppearanceDialog');
@@ -291,7 +307,7 @@ finishRead('{ broken json');
 await Promise.all([importing,closing]);
 assert.equal(closed,true);
 assert.equal(dialog.$capture_state().failed,true);
-assert.deepEqual(commands,['plugin:dialog|open','read_import_text']);
+assert.deepEqual(commands,['choose_import_files','read_import_text','forget_import_file']);
 dialog.$destroy();clearMocks();
 `));
 
@@ -322,6 +338,47 @@ assert.equal(dialog.hasUnsavedTheme(),true);
 assert.equal(dialog.$capture_state().draft.name,'Unsaved palette');
 dialog.$capture_state().cancelEditing();
 assert.equal(dialog.hasUnsavedTheme(),false);
+dialog.$destroy();
+`));
+
+test("closing Appearance with an unsaved theme draft focuses it while Cancel editing discards explicitly", () => runSvelteTest(String.raw`
+document.documentElement={style:{removeProperty(){},setProperty(){}},setAttribute(){}};
+const {createThemeDraft}=await import('./src/lib/appearance/themeEditor.ts');
+const Appearance=await compileHeadless('app/AppearanceDialog');
+const dialog=await mountHeadless(Appearance);
+const initial=createThemeDraft('dark','appearance-close-guard');
+let focused=0,revealed=0,closed=0;
+const preview={cancel(){}};
+dialog.$on('close',()=>{closed++;});
+dialog.$inject_state({draft:structuredClone(initial),initialDraft:initial,paintedDraft:structuredClone(initial),preview,
+ dialog:{focus(){}},themeNameInput:{focus(){focused++;},scrollIntoView(){revealed++;}}});
+await tick();
+dialog.$capture_state().requestClose();
+assert.equal(closed,1,'an untouched editor closes without a guard');
+const low={...initial,colors:{...initial.colors,fg:initial.colors.bg}};
+dialog.$inject_state({draft:low,paintedDraft:structuredClone(low)});
+await tick();
+assert.match(dialog.$capture_state().contrastWarning,/Main text.*window background/);
+assert.equal(dialog.$capture_state().validDraft,null,'low-contrast colors block saving');
+const pressEscape=()=>{
+ let prevented=false;
+ dialog.$capture_state().keydown({key:'Escape',isComposing:false,keyCode:0,timeStamp:0,
+  preventDefault(){prevented=true;},stopPropagation(){}});
+ assert.equal(prevented,true);
+};
+pressEscape();
+assert.equal(closed,1,'Escape must not discard an unsaved draft');
+assert.equal(focused,1);
+assert.equal(revealed,1);
+dialog.$capture_state().requestClose();
+assert.equal(closed,1,'Close must not discard an unsaved draft');
+assert.equal(focused,2);
+dialog.$capture_state().discardColors();
+await tick();
+assert.equal(dialog.$capture_state().draft,null,'Cancel editing explicitly discards');
+assert.equal(dialog.$capture_state().message,'Save or cancel your theme changes before closing.');
+pressEscape();
+assert.equal(closed,2,'Escape closes after the draft is discarded');
 dialog.$destroy();
 `));
 
@@ -498,6 +555,25 @@ test("explicitly disabling a background while an image is importing wins over au
   });
 });
 
+test("enabling a background while it is being cleared wins over the automatic disable", async () => {
+  await environment(async f => {
+    await initWallpaper();
+    const gate = deferred();
+    f.imageHandler(async command => {
+      if (command === "clear_wallpaper") { await gate.promise; return null; }
+      return image;
+    });
+    const clearing = clearWallpaper();
+    await turn();
+    await setWallpaperSettings({ ...get(wallpaper).settings, enabled: true });
+    gate.resolve();
+    await clearing;
+    assert.equal(get(wallpaper).image, null);
+    assert.equal(get(wallpaper).settings.enabled, true);
+    assert.equal(JSON.parse(f.files.get("/managed/appearance.json")!).enabled, true);
+  });
+});
+
 test("late catalog startup reads cannot replace a newly imported definition with the same ID", async () => {
   await environment(async f => {
     const old = custom("catalog-race-theme");
@@ -510,12 +586,12 @@ test("late catalog startup reads cannot replace a newly imported definition with
     });
     const initial = initTheme();
     await turn(); assert.equal(reading, true);
-    const latest = { ...old, name: "New definition", colors: { accent: "#334455" } };
+    const latest = { ...old, name: "New definition", colors: { accent: "#bbddff" } };
     f.files.set("/source/latest.json", JSON.stringify(latest));
     await importThemeFile("/source/latest.json", () => true);
     gate.resolve(); await initial;
     assert.equal(get(theme), "user:catalog-race-theme");
-    assert.equal(getUserTheme("user:catalog-race-theme")?.colors.accent, "#334455");
+    assert.equal(getUserTheme("user:catalog-race-theme")?.colors.accent, "#bbddff");
   });
 });
 
@@ -533,7 +609,7 @@ test("a full theme catalog rejects a new ID without changing the palette but per
     assert.equal(f.files.has("/managed/themes/catalog-overflow.json"), false);
     await flushAllSaves();
     registerUserTheme(custom("catalog-slot-0"));
-    const replacement = { ...custom("catalog-slot-0"), name: "Replacement", colors: { accent: "#665544" } };
+    const replacement = { ...custom("catalog-slot-0"), name: "Replacement", colors: { accent: "#aaccee" } };
     f.files.set("/source/replacement.json", JSON.stringify(replacement));
     const writesBefore = f.writes.length;
     assert.equal(await importThemeFile("/source/replacement.json", name => {
@@ -542,7 +618,7 @@ test("a full theme catalog rejects a new ID without changing the palette but per
     }), null);
     assert.equal(f.writes.length, writesBefore, "cancelling replacement must not write the managed file");
     assert.equal(await importThemeFile("/source/replacement.json", () => true), "user:catalog-slot-0");
-    assert.equal(getUserTheme("user:catalog-slot-0")?.colors.accent, "#665544");
+    assert.equal(getUserTheme("user:catalog-slot-0")?.colors.accent, "#aaccee");
     assert.equal([...f.files.keys()].filter(path => path.startsWith("/managed/themes/")).length, MAX_USER_THEMES);
   });
 });

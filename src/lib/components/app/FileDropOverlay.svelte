@@ -8,11 +8,12 @@
 <div class="file-drop-overlay" role="status" aria-live="polite" aria-atomic="true">
   <div class="file-drop-target" class:unavailable={Boolean(state.blocked) || !state.supported}>
     <Icon name="dropFile" size={36} />
-    <p class="file-drop-title">{state.blocked ?? (state.supported ? 'Drop files here' : 'Unsupported file type')}</p>
+    <p class="file-drop-title">{state.blocked ?? (state.supported ? 'Drop files here' : state.nonUtf8 && !state.ignored ? 'Unsupported path' : 'Unsupported file type')}</p>
     <p>{DATA_FILE_TYPES}</p>
     {#if !state.blocked && state.supported}
       <p class="file-drop-hint">{state.supported} file{state.supported === 1 ? '' : 's'} ready to import</p>
       {#if state.ignored}<p class="file-drop-hint">{state.ignored} unsupported item{state.ignored === 1 ? '' : 's'} will be skipped</p>{/if}
+      {#if state.nonUtf8}<p class="file-drop-hint">{state.nonUtf8} item{state.nonUtf8 === 1 ? ' has a path' : 's have paths'} that cannot be represented as UTF-8 and will be skipped</p>{/if}
     {/if}
   </div>
 </div>

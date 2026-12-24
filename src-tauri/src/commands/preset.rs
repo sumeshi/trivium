@@ -1,6 +1,6 @@
 use tauri::State;
 
-use crate::commands::storage_worker::{run_storage, run_storage_read};
+use crate::commands::storage_worker::{run_storage_read, run_storage_write, StorageWriteFailure};
 use crate::state::AppState;
 use trivium_engine::ops;
 use trivium_engine::ops::preset::{LoadPresetPayload, PresetData, SavePresetPayload};
@@ -10,14 +10,14 @@ use trivium_engine::ops::preset::{LoadPresetPayload, PresetData, SavePresetPaylo
 pub async fn save_preset(
     state: State<'_, AppState>,
     payload: SavePresetPayload,
-) -> Result<(), String> {
+) -> Result<(), StorageWriteFailure> {
     let selection = state.save_destinations.take(
         super::save_destination::SaveKind::Preset,
         Some(payload.project_id),
         &payload.destination,
     )?;
     let store = state.projects.clone().with_selected_output(selection);
-    run_storage(payload.project_id, move || {
+    run_storage_write(payload.project_id, move || {
         ops::preset::save_preset(&store, payload)
     })
     .await
@@ -32,7 +32,11 @@ pub async fn load_preset(
 ) -> Result<PresetData, String> {
     let store = state.projects.clone();
     run_storage_read(payload.project_id.unwrap_or_default(), move || {
-        payload.source = super::source_access::picker_path(&app, &payload.source)?;
+        payload.source = super::source_access::picker_path(
+            &app,
+            &payload.source,
+            super::source_access::PickerKind::Preset,
+        )?;
         ops::preset::load_preset(&store, payload)
     })
     .await

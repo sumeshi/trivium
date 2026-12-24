@@ -11,7 +11,7 @@ use crate::{
     jobs::JobContext,
     models::{ProjectListing, ProjectMeta, ProjectSummary, ProjectWarning},
     project_io::project_data_schema,
-    store::ProjectsStore,
+    store::{ProjectsStore, StagingLease},
 };
 
 use super::{derived_csv::GeneratedColumns, query::cache_remove_project};
@@ -31,19 +31,35 @@ pub use temporary::is_temporary_project;
 #[cfg(feature = "test-support")]
 pub use test_support::{arm_delete_fault, clear_delete_faults, DeleteFault};
 
+pub(super) fn release_temporary_lease(store: &ProjectsStore, id: &Uuid) {
+    temporary::release(store, id);
+}
+
 /// Removes an in-progress staging directory on every exit path, including a
 /// panic. It is disarmed only after the completed directory has been renamed
 /// into place.
 struct StagingDir {
     path: PathBuf,
     keep: bool,
+    lease: StagingLease,
 }
 
 impl StagingDir {
-    fn create(path: PathBuf) -> Result<Self, AppError> {
-        crate::storage::create_private_dir(&path)
-            .with_context(|| format!("failed to create staging dir {:?}", path))?;
-        Ok(Self { path, keep: true })
+    fn create(store: &ProjectsStore, id: Uuid) -> Result<Self, AppError> {
+        let name = id.to_string();
+        let path = store.staging_dir(&id);
+        let mut lease = store.acquire_staging_lease(&name)?;
+        if let Err(error) = crate::storage::create_private_dir(&path)
+            .with_context(|| format!("failed to create staging dir {:?}", path))
+        {
+            lease.release();
+            return Err(error.into());
+        }
+        Ok(Self {
+            path,
+            keep: true,
+            lease,
+        })
     }
 
     fn path(&self) -> &Path {
@@ -57,8 +73,8 @@ impl StagingDir {
 
 impl Drop for StagingDir {
     fn drop(&mut self) {
-        if self.keep {
-            let _ = fs::remove_dir_all(&self.path);
+        if !self.keep || crate::store::remove_workspace_directory(&self.path, "staging workspace") {
+            self.lease.release();
         }
     }
 }
@@ -187,7 +203,7 @@ fn create_project_impl(
     let project_id = Uuid::new_v4();
     crate::store::ensure_ordinary_directory(&store.staging_root())
         .context("failed to create import workspace")?;
-    let mut staging = StagingDir::create(store.staging_dir(&project_id))?;
+    let mut staging = StagingDir::create(store, project_id)?;
     job.report_progress(0, Some(4), Some("Copying source".into()));
     let copied = source::copy(
         source,

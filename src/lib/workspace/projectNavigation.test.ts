@@ -44,7 +44,7 @@ mockIPC((command,args)=>{
 });
 globalThis.__annotations=(await import('./src/lib/annotations/annotationVersions.ts')).annotationVersions;
 const App=await compileHeadless('../../App');
-const app=await mountHeadless(App);
+const app=await mountHeadless(App, {}, {onMount:false});
 app.$inject_state({closeReady:true});
 reopenSaveAdmission();
 await tick();
@@ -59,10 +59,11 @@ const tabSession=(id,view,writable=true)=>({projectId:id,view,rowSelection:{ids:
 
 test('the most recent file selection owns the draft regardless of response order', () => runSvelteTest(appFixture + String.raw`
 const {toast}=await import('./src/lib/utils/toast.ts');
-const choices=[],decisions=[];
+const choices=[],decisions=[],forgotten=[];
 mockIPC((command,args)=>{
  if(command==='resolve_file_drop') { decisions.push(args);return args.accept; }
- assert.equal(command,'plugin:dialog|open');
+ if(command==='forget_import_file'){forgotten.push(args);return;}
+ assert.equal(command,'choose_import_files');assert.equal(args.kind,'data');
  return new Promise((resolve,reject)=>choices.push({resolve,reject}));
 });
 const drop=path=>state.fileDrop.handle({type:'drop',batch:path,paths:[path],ignored:0});
@@ -102,6 +103,11 @@ assert.deepEqual(decisions,[
  {batch:'/input/another.csv',accept:true,retain:'/input/newer.csv'},
  {batch:'/input/newer.csv',accept:false,retain:undefined},
  {batch:'/input/another.csv',accept:false,retain:undefined}
+]);
+assert.deepEqual(forgotten,[
+ {kind:'data',path:'/input/older.csv'},
+ {kind:'data',path:'/input/newer.csv'},
+ {kind:'data',path:'/input/another.csv'}
 ]);
 
 const earlierDrop=drop('/input/dropped.csv');
@@ -146,7 +152,8 @@ test('a delayed Recent selection cannot hide a later drop or file picker', () =>
 let resolveRead;
 mockIPC((command,args)=>{
  if(command==='load_project') return new Promise(resolve=>{resolveRead=resolve;});
- if(command==='plugin:dialog|open') return ['/input/new.csv'];
+ if(command==='choose_import_files') return ['/input/new.csv'];
+ if(command==='forget_import_file') return;
  if(command==='resolve_file_drop') return true;
  throw Error(command);
 });
@@ -985,11 +992,26 @@ const format=await mountHeadless(Format,{...owner,label:'Timestamp',initialPatte
  saveDateTimeFormat:state.projectController.saveDateTimeFormat});
 table.$inject_state({dateTimeEditor:format});
 const dialog={open:false,showModal(){this.open=true;},close(){this.open=false;}};
+const nativeSetTimeout=globalThis.setTimeout,nativeClearTimeout=globalThis.clearTimeout;
+let pendingPreview;
+globalThis.setTimeout=callback=>{pendingPreview=callback;return 1;};
+globalThis.clearTimeout=()=>{};
 format.$inject_state({dialog,active:true});await tick();
 assert.equal(project.unsavedDraftMessage(),null);
+assert.equal(project.canAutoNavigate(),true,'an unmodified open date/time dialog allows navigation');
 const pattern='yyyy-MM-dd HH:mm:ss.SSS Z';
 format.$inject_state({mode:'custom',pattern});await tick();
 assert.match(project.unsavedDraftMessage(),/date\/time/);
+assert.equal(typeof pendingPreview,'function');
+pendingPreview();pendingPreview=undefined;
+await new Promise(resolve=>setImmediate(resolve));await tick();
+assert.equal(format.$capture_state().previewing,false);
+globalThis.setTimeout=nativeSetTimeout;globalThis.clearTimeout=nativeClearTimeout;
+assert.equal(project.canAutoNavigate(),false,'a dirty date/time draft blocks navigation');
+const focused=[];
+format.$inject_state({patternInput:{focus(){focused.push('pattern');}}});
+project.focusUnsavedDraft();
+assert.deepEqual(focused,['pattern'],'focusUnsavedDraft focuses a dirty date/time format');
 await state.close.request();
 assert.equal(get(state.closeState).phase,'idle');
 const applying=format.$capture_state().submit();

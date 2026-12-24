@@ -1,12 +1,13 @@
-//! Desktop import grants. A native drop grants access only to the data importer.
+//! Desktop import grants. Drops and file pickers grant access only to their purpose.
 use parking_lot::Mutex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 use tauri::{DragDropEvent, Emitter, Manager, Window};
-use tauri_plugin_fs::FsExt;
+use tauri_plugin_dialog::DialogExt;
 use trivium_engine::error::AppError;
 use uuid::Uuid;
 
@@ -82,6 +83,219 @@ impl DroppedSources {
     }
 }
 
+const PICK_GRANT_TTL: Duration = Duration::from_secs(30 * 60);
+const MAX_PICK_GRANTS: usize = 512;
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum PickerKind {
+    Data,
+    Theme,
+    Pattern,
+    Preset,
+    Iocs,
+    Wallpaper,
+}
+
+impl PickerKind {
+    fn dialog(self) -> (&'static str, &'static str, &'static [&'static str], bool) {
+        match self {
+            Self::Data => (
+                "Choose data files",
+                "Data files (CSV / JSON / JSONL / NDJSON)",
+                &["csv", "json", "jsonl", "ndjson"],
+                true,
+            ),
+            Self::Theme => ("Choose theme file", "Trivium theme JSON", &["json"], false),
+            Self::Pattern => ("Choose pattern file", "Trivium pattern", &["json"], false),
+            Self::Preset => ("Load preset file", "Trivium preset", &["json"], false),
+            Self::Iocs => ("Import IOC rules", "IOC rules", &["csv"], false),
+            Self::Wallpaper => (
+                "Choose background image",
+                "Background image",
+                &["png", "jpg", "jpeg", "webp"],
+                false,
+            ),
+        }
+    }
+}
+
+fn case_variants(extension: &str) -> Vec<String> {
+    let mut variants = vec![String::new()];
+    for letter in extension.to_ascii_lowercase().chars() {
+        if letter.is_ascii_alphabetic() {
+            let upper = letter.to_ascii_uppercase();
+            variants = variants
+                .into_iter()
+                .flat_map(|prefix| {
+                    let mut lower = prefix.clone();
+                    lower.push(letter);
+                    let mut upper_text = prefix;
+                    upper_text.push(upper);
+                    [lower, upper_text]
+                })
+                .collect();
+        } else {
+            for variant in &mut variants {
+                variant.push(letter);
+            }
+        }
+    }
+    variants
+}
+
+struct PickGrant {
+    original: String,
+    created_at: Instant,
+}
+
+/// Grants are keyed by canonical path and operation purpose. Single-use kinds
+/// are consumed on their first import attempt; data selections stay available
+/// for preview and retry until a successful import, explicit forget, or expiry.
+#[derive(Default)]
+pub(crate) struct PickerGrants(Mutex<HashMap<(PickerKind, PathBuf), PickGrant>>);
+
+impl PickerGrants {
+    fn prune(grants: &mut HashMap<(PickerKind, PathBuf), PickGrant>, now: Instant) {
+        grants.retain(|_, grant| now.saturating_duration_since(grant.created_at) < PICK_GRANT_TTL);
+    }
+
+    fn replace(
+        &self,
+        kind: PickerKind,
+        entries: impl IntoIterator<Item = (String, PathBuf)>,
+        now: Instant,
+    ) {
+        let mut grants = self.0.lock();
+        Self::prune(&mut grants, now);
+        // A multi-file data selection is accumulated by the native dialog; later
+        // operations replace their earlier single-path selection. Expiry and
+        // explicit forget still bound abandoned data grants.
+        if kind != PickerKind::Data {
+            grants.retain(|(existing, _), _| *existing != kind);
+        }
+        for (original, canonical) in entries {
+            while grants.len() >= MAX_PICK_GRANTS {
+                let Some(oldest) = grants
+                    .iter()
+                    .min_by_key(|(_, grant)| grant.created_at)
+                    .map(|(key, _)| key.clone())
+                else {
+                    break;
+                };
+                grants.remove(&oldest);
+            }
+            grants.insert(
+                (kind, canonical),
+                PickGrant {
+                    original,
+                    created_at: now,
+                },
+            );
+        }
+    }
+
+    fn allows(&self, kind: PickerKind, canonical: &Path, now: Instant) -> bool {
+        let mut grants = self.0.lock();
+        Self::prune(&mut grants, now);
+        grants.contains_key(&(kind, canonical.to_owned()))
+    }
+
+    fn take(&self, kind: PickerKind, canonical: &Path, now: Instant) -> bool {
+        let mut grants = self.0.lock();
+        Self::prune(&mut grants, now);
+        grants.remove(&(kind, canonical.to_owned())).is_some()
+    }
+
+    fn forget(&self, kind: PickerKind, original: &str, now: Instant) {
+        let mut grants = self.0.lock();
+        Self::prune(&mut grants, now);
+        grants.retain(|(existing, _), grant| *existing != kind || grant.original != original);
+    }
+}
+
+fn allows_picked_file(app: &tauri::AppHandle, kind: PickerKind, canonical: &Path) -> bool {
+    app.state::<PickerGrants>()
+        .allows(kind, canonical, Instant::now())
+}
+
+pub(super) fn take_picked_file(app: &tauri::AppHandle, kind: PickerKind, canonical: &Path) -> bool {
+    app.state::<PickerGrants>()
+        .take(kind, canonical, Instant::now())
+}
+
+#[tauri::command]
+pub async fn choose_import_files(
+    window: Window,
+    grants: tauri::State<'_, PickerGrants>,
+    kind: PickerKind,
+) -> Result<Option<Vec<String>>, String> {
+    let (title, filter, extensions, multiple) = kind.dialog();
+    let extensions: Vec<String> = extensions
+        .iter()
+        .flat_map(|extension| case_variants(extension))
+        .collect();
+    let extension_refs: Vec<&str> = extensions.iter().map(String::as_str).collect();
+    let dialog = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title(title)
+        .add_filter(filter, &extension_refs);
+    let (send, mut receive) = tauri::async_runtime::channel(1);
+    if multiple {
+        dialog.pick_files(move |paths| {
+            let _ = send.try_send(paths);
+        });
+    } else {
+        dialog.pick_file(move |path| {
+            let _ = send.try_send(path.map(|path| vec![path]));
+        });
+    }
+    let Some(selected) = receive
+        .recv()
+        .await
+        .ok_or_else(|| "The file picker closed unexpectedly.".to_owned())?
+    else {
+        return Ok(None);
+    };
+    let mut entries = Vec::with_capacity(selected.len());
+    let mut paths = Vec::with_capacity(selected.len());
+    for selected_path in selected {
+        let path = selected_path
+            .simplified()
+            .into_path()
+            .map_err(|_| "Choose a local file.".to_owned())?;
+        let canonical = path
+            .canonicalize()
+            .map_err(|_| "Choose an existing file.".to_owned())?;
+        if !canonical.is_file() {
+            return Err("Choose a regular file.".into());
+        }
+        let original = path
+            .to_str()
+            .map(str::to_owned)
+            .ok_or_else(|| "Choose a UTF-8 file path.".to_owned())?;
+        entries.push((original.clone(), canonical));
+        paths.push(original);
+    }
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    grants.replace(kind, entries, Instant::now());
+    Ok(Some(paths))
+}
+
+#[tauri::command]
+pub fn forget_import_file(
+    grants: tauri::State<'_, PickerGrants>,
+    kind: PickerKind,
+    path: String,
+) -> Result<(), String> {
+    grants.forget(kind, &path, Instant::now());
+    Ok(())
+}
+
 #[tauri::command]
 pub fn resolve_file_drop(
     drops: tauri::State<'_, DroppedSources>,
@@ -98,54 +312,97 @@ enum FileDropEvent {
     Enter {
         supported: usize,
         ignored: usize,
+        #[serde(rename = "nonUtf8")]
+        non_utf8: usize,
     },
     Over,
     Drop {
         batch: Uuid,
         paths: Vec<String>,
         ignored: usize,
+        #[serde(rename = "nonUtf8")]
+        non_utf8: usize,
     },
     Leave,
 }
 
-fn eligible_drop_file(path: &Path) -> Option<(String, PathBuf)> {
-    let extension = path.extension()?.to_str()?;
+enum DropCandidate {
+    Eligible(String, PathBuf),
+    Ignored,
+    UnsupportedEncoding,
+}
+
+struct ClassifiedDrop {
+    files: Vec<(String, PathBuf)>,
+    ignored: usize,
+    non_utf8: usize,
+}
+
+fn classify_drop_file(path: &Path) -> DropCandidate {
+    let Some(original) = path.to_str() else {
+        return DropCandidate::UnsupportedEncoding;
+    };
+    let Some(extension) = path.extension().and_then(|extension| extension.to_str()) else {
+        return DropCandidate::Ignored;
+    };
     if !["csv", "json", "jsonl", "ndjson"]
         .iter()
         .any(|allowed| extension.eq_ignore_ascii_case(allowed))
     {
-        return None;
+        return DropCandidate::Ignored;
     }
-    let original = path.to_str()?;
-    let canonical = path.canonicalize().ok()?;
-    canonical
-        .is_file()
-        .then(|| (original.to_owned(), canonical))
+    let Some(canonical) = path.canonicalize().ok() else {
+        return DropCandidate::Ignored;
+    };
+    if !canonical.is_file() {
+        return DropCandidate::Ignored;
+    }
+    DropCandidate::Eligible(original.to_owned(), canonical)
 }
 
-fn classify_dragged_files(paths: &[PathBuf]) -> (Vec<(String, PathBuf)>, usize) {
+fn classify_dragged_files(paths: &[PathBuf]) -> ClassifiedDrop {
     let mut seen = HashSet::new();
-    let files: Vec<_> = paths
-        .iter()
-        .filter(|path| seen.insert(path.as_os_str()))
-        .filter_map(|path| eligible_drop_file(path))
-        .collect();
-    let ignored = seen.len() - files.len();
-    (files, ignored)
+    let mut result = ClassifiedDrop {
+        files: Vec::new(),
+        ignored: 0,
+        non_utf8: 0,
+    };
+    for path in paths {
+        if !seen.insert(path.as_os_str()) {
+            continue;
+        }
+        match classify_drop_file(path) {
+            DropCandidate::Eligible(original, canonical) => {
+                result.files.push((original, canonical))
+            }
+            DropCandidate::Ignored => result.ignored += 1,
+            DropCandidate::UnsupportedEncoding => result.non_utf8 += 1,
+        }
+    }
+    result
 }
 
 impl DroppedSources {
     fn event(&self, event: &DragDropEvent) -> Option<FileDropEvent> {
         Some(match event {
             DragDropEvent::Enter { paths, .. } => {
-                let (files, ignored) = classify_dragged_files(paths);
+                let ClassifiedDrop {
+                    files,
+                    ignored,
+                    non_utf8,
+                } = classify_dragged_files(paths);
                 FileDropEvent::Enter {
                     supported: files.len(),
                     ignored,
+                    non_utf8,
                 }
             }
             DragDropEvent::Drop { paths, .. } => {
-                let (files, ignored) = classify_dragged_files(paths);
+                let ClassifiedDrop {
+                    files,
+                    ignored,
+                    non_utf8,
+                } = classify_dragged_files(paths);
                 let paths = files.iter().map(|(path, _)| path.clone()).collect();
                 let batch = Uuid::new_v4();
                 if !files.is_empty() {
@@ -158,6 +415,7 @@ impl DroppedSources {
                     batch,
                     paths,
                     ignored,
+                    non_utf8,
                 }
             }
             DragDropEvent::Over { .. } => FileDropEvent::Over,
@@ -183,17 +441,24 @@ fn selected_input(path: &str, allowed: impl FnOnce(&Path) -> bool) -> Result<Pat
 
 pub(super) fn data_path(app: &tauri::AppHandle, path: &str) -> Result<PathBuf, AppError> {
     selected_input(path, |file| {
-        app.fs_scope().is_allowed(file) || app.state::<DroppedSources>().allows(path, file)
+        allows_picked_file(app, PickerKind::Data, file)
+            || app.state::<DroppedSources>().allows(path, file)
     })
     .map_err(AppError::InvalidImportSource)
 }
 
-pub(super) fn consume_drop(app: &tauri::AppHandle, path: &str) {
-    app.state::<DroppedSources>().consume(path);
+pub(super) fn consume_data(app: &tauri::AppHandle, original: &str, canonical: &Path) {
+    app.state::<DroppedSources>().consume(original);
+    app.state::<PickerGrants>()
+        .take(PickerKind::Data, canonical, Instant::now());
 }
 
-pub(super) fn picker_path(app: &tauri::AppHandle, path: &str) -> Result<String, AppError> {
-    selected_input(path, |file| app.fs_scope().is_allowed(file))
+pub(super) fn picker_path(
+    app: &tauri::AppHandle,
+    path: &str,
+    kind: PickerKind,
+) -> Result<String, AppError> {
+    selected_input(path, |file| take_picked_file(app, kind, file))
         .map_err(AppError::Message)?
         .into_os_string()
         .into_string()
@@ -201,120 +466,4 @@ pub(super) fn picker_path(app: &tauri::AppHandle, path: &str) -> Result<String, 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn drops_grant_only_individual_regular_data_files() {
-        let root = std::env::temp_dir().join(format!("trivium-drop-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&root).unwrap();
-        let file = root.join("events.CSV");
-        let sibling = root.join("sibling.csv");
-        let ignored = root.join("other.txt");
-        let directory = root.join("folder.csv");
-        let dotfile = root.join(".csv");
-        let removed = root.join("removed.csv");
-        for path in [&file, &sibling, &ignored, &dotfile, &removed] {
-            std::fs::write(path, "id\n1\n").unwrap();
-        }
-        std::fs::create_dir(&directory).unwrap();
-        let drops = DroppedSources::default();
-        let paths = vec![
-            file.clone(),
-            directory.clone(),
-            ignored.clone(),
-            dotfile.clone(),
-            removed.clone(),
-            file.clone(),
-        ];
-        let position = tauri::PhysicalPosition::new(0., 0.);
-        let hover = drops.event(&DragDropEvent::Enter {
-            paths: paths.clone(),
-            position,
-        });
-        assert_eq!(
-            serde_json::to_value(hover).unwrap(),
-            serde_json::json!({ "type": "enter", "supported": 2, "ignored": 3 })
-        );
-        assert!(
-            drops.0.lock().offered.is_none(),
-            "Hover must not grant access"
-        );
-        std::fs::remove_file(&removed).unwrap();
-        let drop = drops.event(&DragDropEvent::Drop { paths, position });
-        let Some(FileDropEvent::Drop { batch, .. }) = drop else {
-            panic!("missing drop");
-        };
-        assert_eq!(
-            serde_json::to_value(drop).unwrap(),
-            serde_json::json!({ "type": "drop", "batch":batch, "paths": [file], "ignored": 4 })
-        );
-        let canonical = file.canonicalize().unwrap();
-        let original = file.to_str().unwrap();
-        assert!(!drops.allows(original, &canonical));
-        assert!(drops.decide(batch, true, None));
-        for (path, allowed) in [
-            (&file, true),
-            (&sibling, false),
-            (&directory, false),
-            (&ignored, false),
-            (&dotfile, false),
-        ] {
-            assert_eq!(
-                selected_input(path.to_str().unwrap(), |p| drops
-                    .allows(path.to_str().unwrap(), p))
-                .is_ok(),
-                allowed
-            );
-        }
-        assert!(selected_input(directory.to_str().unwrap(), |_| true).is_err());
-        let target = sibling.canonicalize().unwrap();
-        let other = sibling.to_str().unwrap();
-        assert!(!drops.allows(original, &target));
-
-        let offer = |paths| {
-            let Some(FileDropEvent::Drop { batch, .. }) =
-                drops.event(&DragDropEvent::Drop { paths, position })
-            else {
-                panic!("missing drop");
-            };
-            batch
-        };
-        drops.decide(offer(vec![sibling.clone()]), false, None);
-        assert!(
-            drops.allows(original, &canonical),
-            "blocked drops preserve retries"
-        );
-        assert!(!drops.allows(other, &target));
-        let interrupted = offer(vec![sibling.clone()]);
-        assert!(drops.decide(interrupted, true, Some(batch)));
-        assert!(!drops.allows(original, &canonical));
-        drops.decide(interrupted, false, Some(batch));
-        assert!(drops.allows(original, &canonical));
-        assert!(!drops.allows(other, &target));
-        let stale = offer(vec![file.clone()]);
-        let replacement = offer(vec![sibling.clone()]);
-        assert!(!drops.decide(stale, true, Some(batch)));
-        assert!(drops.decide(replacement, true, Some(batch)));
-        assert!(!drops.allows(original, &canonical));
-        drops.decide(batch, false, None);
-        assert!(
-            drops.allows(other, &target),
-            "a stale release cannot revoke a newer drop"
-        );
-        drops.decide(replacement, false, None);
-        assert!(
-            !drops.allows(other, &target),
-            "file picker replaces the drop"
-        );
-
-        drops.decide(offer(vec![file.clone(), sibling.clone()]), true, None);
-        drops.consume(original);
-        assert!(!drops.allows(original, &canonical));
-        assert!(
-            drops.allows(other, &target),
-            "unprocessed files stay available for retry"
-        );
-        std::fs::remove_dir_all(root).unwrap();
-    }
-}
+mod tests;

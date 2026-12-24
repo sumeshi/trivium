@@ -12,7 +12,10 @@ from row_navigation import wait_for
 from runtime import PickerStep, PickerTimeout
 
 
-OPEN_TITLE = "Trivium native permission open"
+OPEN_TITLES = {
+    "data": "Choose data files", "theme": "Choose theme file", "pattern": "Choose pattern file",
+    "preset": "Load preset file", "iocs": "Import IOC rules", "wallpaper": "Choose background image",
+}
 
 
 @contextmanager
@@ -397,19 +400,19 @@ _SAVE_TITLES = {"theme": "Export theme", "pattern": "Export pattern", "iocs": "E
                 "preset": "Save preset", "importReport": "Export import report", "project": "Export CSV"}
 
 
-def _choose(web, path: Path, kind=None, project_id=None) -> str:
+def _choose(web, path: Path, kind=None, project_id=None, *, input_kind="data") -> str:
     from runtime import IPC_COMMAND_JS
     path = Path(path).resolve()
     save = kind is not None
     assert path.parent.is_dir() and (save or path.is_file()), "Only select owned fixture files"
-    title = _SAVE_TITLES[kind] if save else OPEN_TITLE
     if save:
+        title = _SAVE_TITLES[kind]
         command = "choose_save_destination"
         args = {"kind": kind, "projectId": project_id, "suggestedName": path.name}
     else:
-        command = "plugin:dialog|open"
-        args = {"options": {"title": title, "defaultPath": str(path.parent),
-                            "multiple": False, "directory": False}}
+        title = OPEN_TITLES[input_kind]
+        command = "choose_import_files"
+        args = {"kind": input_kind}
     web.script("""
       const command=arguments[0],args=arguments[1],state=window.__nativePermissionPicker={done:false};
       const previous=window.fetch,native=window.__nativePickerFetch??previous;
@@ -443,21 +446,20 @@ def _choose(web, path: Path, kind=None, project_id=None) -> str:
             finally:
                 chooser.close()
     state = wait_for(result, lambda state: state["done"], PickerStep.RETURN, 15)
-    assert isinstance(state.get("value"), str) and Path(state["value"]).resolve() == path, \
+    value = state.get("value")
+    if save:
+        assert isinstance(value, str) and Path(value).resolve() == path, \
+            "The actual file chooser must select only the requested fixture"
+        return value
+    assert isinstance(value, list) and len(value) == 1 and Path(value[0]).resolve() == path, \
         "The actual file chooser must select only the requested fixture"
-    return state["value"]
+    return value[0]
 
 
-def approve_test_input(web, path: Path) -> str:
+def approve_test_input(web, path: Path, kind: str = "data") -> str:
     path = Path(path).resolve()
     assert path.is_file(), "Only an existing fixture can be chosen for input"
-    key = (web.session, path)
-    cache = getattr(web, "_approved_input_files", set())
-    if key not in cache:
-        _choose(web, path)
-        cache.add(key)
-        web._approved_input_files = cache
-    return str(path)
+    return str(_choose(web, path, input_kind=kind))
 
 
 def approve_test_output(web, path: Path, kind: str, project_id=None) -> str:

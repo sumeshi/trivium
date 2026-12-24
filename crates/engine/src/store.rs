@@ -16,6 +16,9 @@ use crate::{
     storage::{self, PROJECT_DATABASE},
 };
 
+mod staging;
+pub(crate) use staging::{remove_workspace_directory, StagingLease};
+
 pub(crate) struct TemporaryLease {
     pub _file: File,
     pub origins: Option<Arc<RowOrigins>>,
@@ -78,12 +81,68 @@ pub fn ordinary_directory_exists(path: &Path) -> std::io::Result<bool> {
 
 pub fn ensure_ordinary_directory(path: &Path) -> std::io::Result<()> {
     if !ordinary_directory_exists(path)? {
-        fs::create_dir_all(path)?;
+        // Managed directories are created private from the start rather than
+        // inheriting the process umask.
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(path)?;
         if !ordinary_directory_exists(path)? {
             return Err(std::io::ErrorKind::NotFound.into());
         }
     }
     Ok(())
+}
+
+/// Restrict a managed file to its owner on Unix. Atomic replacement writes the
+/// temporary file with the process default mode before publication.
+pub fn set_private_file_permissions(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
+const DESKTOP_PREFERENCE_ENTRIES: [&str; 5] = [
+    "theme.json",
+    "appearance.json",
+    "table-text-size.json",
+    "themes",
+    "appearance",
+];
+
+/// The desktop app stores its workspace at `<app local data>/trivium` and its
+/// preferences next to it. Detect that layout from the workspace name and the
+/// app-data parent without guessing a preferences root for ordinary CLI stores.
+fn desktop_preferences_root(root_dir: &Path) -> Option<PathBuf> {
+    if root_dir.file_name()?.to_str()? != "trivium" {
+        return None;
+    }
+    let parent = root_dir
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())?;
+    let is_app_data_name = |path: &Path| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| matches!(name, "com.trivium.app" | "com.trivium.native-tests"))
+    };
+    let has_preferences = DESKTOP_PREFERENCE_ENTRIES
+        .iter()
+        .any(|name| fs::symlink_metadata(parent.join(name)).is_ok());
+    let resolved_name = fs::canonicalize(parent)
+        .ok()
+        .is_some_and(|resolved| is_app_data_name(&resolved));
+    (is_app_data_name(parent) || resolved_name || has_preferences).then(|| parent.to_path_buf())
 }
 
 /// A workspace contains portable project directories. The SQLite metadata in
@@ -113,20 +172,22 @@ impl ProjectsStore {
 
     pub fn new(root_dir: PathBuf) -> Result<Self> {
         ensure_ordinary_directory(&root_dir.join("projects"))?;
+        let preferences_root = desktop_preferences_root(&root_dir);
         let store = Self {
             root_dir,
-            preferences_root: None,
+            preferences_root,
             selected_output: None,
             temporary_leases: Default::default(),
         };
         // Checked listing validates saved cases when requested. The desktop
         // runs that scan off its window thread; do not repeat it during setup.
         crate::ops::query::clear_result_cache();
+        store.cleanup_staging_workspaces();
         Ok(store)
     }
 
-    /// Desktop preferences have a separate root. CLI stores do not infer one
-    /// from their parent, which can also be an ordinary user output directory.
+    /// Desktop preferences have a separate root. Desktop workspaces are also
+    /// detected automatically; explicit configuration covers custom layouts.
     pub fn with_preferences_root(mut self, root: PathBuf) -> Self {
         self.preferences_root = Some(root);
         self
@@ -143,6 +204,7 @@ impl ProjectsStore {
         let mut directories = vec![
             self.root_dir.join("projects"),
             self.staging_root(),
+            self.staging_leases_dir(),
             self.trash_root(),
             self.temporary_leases_dir(),
             self.formats_dir(),
@@ -189,6 +251,7 @@ impl ProjectsStore {
     }
 
     pub(crate) fn scan_projects(&self) -> Result<(Vec<ProjectMeta>, Vec<ProjectWarning>)> {
+        self.cleanup_staging_workspaces();
         let mut projects = Vec::new();
         let mut warnings = Vec::new();
         for entry in fs::read_dir(self.checked_projects_root()?)? {

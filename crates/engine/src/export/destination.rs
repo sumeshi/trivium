@@ -79,7 +79,7 @@ pub(crate) fn validate_destination(
         return Ok(PublishMode::CreateNew);
     }
     if !allow_overwrite {
-        return Err(AppError::Message(format!(
+        return Err(AppError::Rejected(format!(
             "Overwrite confirmation required: {}",
             destination.display()
         )));
@@ -88,7 +88,8 @@ pub(crate) fn validate_destination(
 }
 
 /// Managed case and configuration trees are not export directories. Desktop
-/// preference paths are configured explicitly; a CLI store's parent stays usable.
+/// preference paths are configured explicitly or detected from the desktop
+/// workspace layout; an ordinary CLI store's parent stays usable.
 fn existing_output(destination: &Path, store: &ProjectsStore) -> Result<bool, AppError> {
     let (directories, files) = store.managed_output_paths();
     let destination_path = canonical_path(destination).context("failed to resolve output path")?;
@@ -108,7 +109,7 @@ fn existing_output(destination: &Path, store: &ProjectsStore) -> Result<bool, Ap
         Ok(identity) => identity,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
-            return Err(AppError::Message(
+            return Err(AppError::Rejected(
                 "Choose a regular file as the output destination.".into(),
             ));
         }
@@ -183,8 +184,25 @@ fn regular_file_identity(path: &Path) -> io::Result<same_file::Handle> {
     }
 }
 
-#[cfg(not(windows))]
-type SelectionIdentity = same_file::Handle;
+// Snapshot identity metadata instead of retaining open handles in parked
+// approvals. Unix revalidates by opening the path again and comparing dev/ino.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SelectionIdentity {
+    device: u64,
+    inode: u64,
+}
+
+#[cfg(unix)]
+impl SelectionIdentity {
+    fn from_metadata(metadata: &fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        }
+    }
+}
 
 // MoveFileExW can refuse to replace a destination held open even with
 // FILE_SHARE_DELETE. Snapshot the same volume/file ID used by same-file,
@@ -196,6 +214,9 @@ struct SelectionIdentity {
     file_index: u64,
     created: Option<u64>,
 }
+
+#[cfg(not(any(unix, windows)))]
+type SelectionIdentity = same_file::Handle;
 
 #[cfg(windows)]
 impl SelectionIdentity {
@@ -231,24 +252,30 @@ impl SelectedOutput {
         #[cfg(unix)]
         let directory = {
             use std::os::unix::fs::OpenOptionsExt;
-            let file = fs::OpenOptions::new()
+            let directory = fs::OpenOptions::new()
                 .read(true)
                 .custom_flags(libc::O_DIRECTORY | libc::O_NONBLOCK)
                 .open(parent)?;
-            same_file::Handle::from_file(file)?
+            SelectionIdentity::from_metadata(&directory.metadata()?)
+        };
+        #[cfg(windows)]
+        let directory = SelectionIdentity::from_handle(same_file::Handle::from_path(parent)?)?;
+        #[cfg(not(any(unix, windows)))]
+        let directory = same_file::Handle::from_path(parent)?;
+        #[cfg(unix)]
+        let file = match crate::source_file::open_regular(path) {
+            Ok(file) => Some(SelectionIdentity::from_metadata(&file.metadata()?)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
         };
         #[cfg(not(unix))]
-        let directory = same_file::Handle::from_path(parent)?;
         let file = match regular_file_identity(path) {
             Ok(file) => Some(file),
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error),
         };
         #[cfg(windows)]
-        let (directory, file) = (
-            SelectionIdentity::from_handle(directory)?,
-            file.map(SelectionIdentity::from_handle).transpose()?,
-        );
+        let file = file.map(SelectionIdentity::from_handle).transpose()?;
         Ok(Self {
             path: path.to_owned(),
             directory,
@@ -294,13 +321,13 @@ fn matches_managed_path(destination: &Path, managed: &Path, directory: bool) -> 
 }
 
 fn source_evidence_error() -> AppError {
-    AppError::Message(
+    AppError::Rejected(
         "Choose a different file name: the destination is an original evidence file.".into(),
     )
 }
 
 fn managed_error() -> AppError {
-    AppError::Message(
+    AppError::Rejected(
         "Choose a different file name: the destination is managed case storage.".into(),
     )
 }

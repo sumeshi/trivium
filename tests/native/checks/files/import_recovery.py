@@ -21,7 +21,7 @@ def _install_picker(web) -> None:
       window.__recoveryPicker={path:null,restore:()=>{window.fetch=previous;}};
       window.fetch=function(input,options,...rest){
     """ + IPC_COMMAND_JS + """
-        if(name==='plugin:dialog|open'&&window.__recoveryPicker.path!==null){
+        if(name==='choose_import_files'&&window.__recoveryPicker.path!==null){
           const path=window.__recoveryPicker.path;window.__recoveryPicker.path=null;
           return Promise.resolve(new Response(JSON.stringify(path),
             {headers:{'Tauri-Response':'ok','Content-Type':'application/json'}}));

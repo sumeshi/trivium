@@ -203,6 +203,8 @@ pub fn save_flags(path: &Path, flags: &HashMap<usize, FlagEntry>) -> Result<()> 
         "UPDATE project_state SET flagged_count=?1 WHERE singleton=1",
         [i64::try_from(count)?],
     )?;
+    tx.execute("DELETE FROM bulk_undo", [])?;
+    tx.execute("DELETE FROM bulk_undo_state", [])?;
     advance_revision(&tx, 0)?;
     tx.commit()?;
     Ok(())

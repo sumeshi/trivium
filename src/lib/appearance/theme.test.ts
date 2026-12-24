@@ -17,7 +17,7 @@ test("existing and new stored theme names are validated without coercion", () =>
 // pinned cell when the table uses these theme backgrounds.
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { createThemePreference, DEFAULT_THEME, parseSavedTheme, THEME_OPTIONS } from "./themeModel.ts";
+import { createThemePreference, DEFAULT_THEME, parseCachedTheme, parseCachedThemePaint, parseSavedTheme, THEME_OPTIONS } from "./themeModel.ts";
 
 const stylesheet = readFileSync(new URL("./themeCatalog.generated.css", import.meta.url), "utf8")
   + readFileSync(new URL("../../app.css", import.meta.url), "utf8");
@@ -63,6 +63,12 @@ function readable(tokens: Map<string, string>, foreground: string, background: s
   const ratio = contrast(colour(tokens, foreground), colour(tokens, background));
   assert.ok(ratio >= minimum, `${context}: ${foreground}/${background} contrast ${ratio.toFixed(2)} < ${minimum}`);
 }
+function mix(first: string, second: string, weight: number): string {
+  return "#" + [1, 3, 5].map((offset) => Math.round(
+    parseInt(first.slice(offset, offset + 2), 16) * weight +
+    parseInt(second.slice(offset, offset + 2), 16) * (1 - weight),
+  ).toString(16).padStart(2, "0")).join("");
+}
 
 test("neutral Light and the retained palettes keep their current names and distinct accents", () => {
   assert.equal(DEFAULT_THEME, "light");
@@ -106,6 +112,24 @@ test("only current versioned settings restore a theme", () => {
   assert.equal(parseSavedTheme("light") ?? DEFAULT_THEME, "light");
 });
 
+test("cached theme paint requires a matching preference, base and editable hex colours", () => {
+  const userPaint = { version: 1, theme: "user:cached-paint", base: "dark", colors: { accent: "#ABC" } };
+  assert.deepEqual(parseCachedTheme(userPaint), { ...userPaint, colors: { accent: "#abc" } });
+  assert.deepEqual(parseCachedThemePaint(JSON.stringify({ version: 2, theme: "user:cached-paint" }), userPaint),
+    { ...userPaint, colors: { accent: "#abc" } });
+  assert.deepEqual(parseCachedTheme({ version: 1, theme: "dark", base: "dark", colors: {} }),
+    { version: 1, theme: "dark", base: "dark", colors: {} });
+  for (const invalid of [
+    null, {}, { ...userPaint, version: 2 }, { ...userPaint, base: "user:dark" }, { ...userPaint, base: "missing" },
+    { ...userPaint, colors: { positive: "#fff" } }, { ...userPaint, colors: { accent: "transparent" } },
+    { ...userPaint, colors: { accent: "#12345678" } }, { ...userPaint, theme: "dark" },
+    { ...userPaint, theme: "dark", base: "dark" },
+  ]) assert.equal(parseCachedTheme(invalid), null);
+  assert.equal(parseCachedThemePaint({ version: 2, theme: "user:other" }, userPaint), null);
+  assert.equal(parseCachedThemePaint({ version: 1, theme: "user:cached-paint" }, userPaint), null);
+  assert.equal(parseCachedThemePaint("{broken", userPaint), null);
+});
+
 test("all themes keep ordinary, muted and input text readable on every opaque surface", () => {
   for (const { value } of THEME_OPTIONS) {
     const tokens = cssTokens(value);
@@ -117,9 +141,6 @@ test("all themes keep ordinary, muted and input text readable on every opaque su
     readable(tokens, "accent-contrast", "accent", `${value} primary control`);
     readable(tokens, "accent-border", "surface", `${value} focus indicator`, 3);
     readable(tokens, "border-strong", "surface", `${value} checkbox boundary`, 3);
-    readable(tokens, "bookmark", "bookmark-soft", `${value} bookmark`);
-    readable(tokens, "fg", "bookmark-soft", `${value} bookmarked row`);
-    readable(tokens, "muted", "bookmark-soft", `${value} bookmarked row hint`);
     assert.ok(!tokens.get("accent-soft")?.includes("transparent"));
   }
 });
@@ -127,8 +148,7 @@ test("all themes keep ordinary, muted and input text readable on every opaque su
 test("flag meanings retain consistent colours and readable selected symbols in every theme", () => {
   const semantic = ["positive", "warning", "danger"];
   const dark = cssTokens("trivium"), light = cssTokens("light");
-  const backgrounds = ["surface", "surface-weak", "surface-soft", "surface-strong",
-    "bookmark-soft"];
+  const backgrounds = ["surface", "surface-weak", "surface-soft", "surface-strong"];
   for (const { id: value, mode } of BUILTIN_THEMES) {
     const tokens = cssTokens(value), family = mode === "light" ? light : dark;
     for (const flag of semantic) {
@@ -177,14 +197,32 @@ test("new night palettes are dark and bookmarks remain a subtle surface tint", (
   }
   for (const { value } of THEME_OPTIONS) {
     const tokens = cssTokens(value);
-    const tinted = colour(tokens, "bookmark-soft");
     const base = colour(tokens, "surface");
     const stronger = value === "light" || value === "dark";
     assert.equal(tokens.get("bookmark-row-strength"), stronger ? "10%" : "5%");
-    assert.ok(contrast(tinted, base) < (stronger ? 1.4 : 1.1), `${value} bookmark tint must remain moderate`);
+    const strength = Number.parseFloat(tokens.get("bookmark-row-strength") ?? "5") / 100;
+    const tinted = mix(colour(tokens, "bookmark"), base, strength);
+    assert.ok(contrast(tinted, base) < (stronger ? 1.4 : 1.3), `${value} bookmark tint must remain moderate`);
   }
 });
 
+
+test("every built-in theme defines selected flag borders and omits unused tokens", () => {
+  const borders = ["flag-safe-selected-border", "flag-suspicious-selected-border", "flag-critical-selected-border"];
+  const unused = ["overlay", "heading", "bookmark-soft", "shadow-soft"];
+  for (const { id, tokens: generated } of BUILTIN_THEMES) {
+    const tokens = cssTokens(id), catalog = generated as Record<string, string>;
+    for (const key of borders) {
+      assert.equal(typeof catalog[key], "string", `${id} catalog defines ${key}`);
+      assert.ok(tokens.has(key), `${id} stylesheet defines ${key}`);
+      assert.match(colour(tokens, key), /^#[0-9a-f]{6}$/i, `${id} ${key} resolves to a colour`);
+    }
+    for (const key of unused) {
+      assert.equal(Object.hasOwn(catalog, key), false, `${id} catalog omits unused ${key}`);
+      assert.equal(tokens.has(key), false, `${id} stylesheet omits unused ${key}`);
+    }
+  }
+});
 
 test("Light and Dark selections stand out while the approved pastel palettes stay unchanged", () => {
   for (const name of ["light", "dark"] as const) {

@@ -171,6 +171,7 @@ assert.equal(cellText('42',0,undefined,[1]),'42');
 assert.equal(cellText('42',1,undefined,[1]),'"42"');
 await tick();await new Promise(r=>setImmediate(r));
 assert.equal(component.$capture_state().expanded,false);assert.equal(calls.length,0);
+assert.equal(component.$capture_state().previewLabel,'Preview import');
 const selected=[];component.$on('delimiter',event=>selected.push(event.detail));
 component.$inject_state({expanded:true});await tick();await new Promise(r=>setImmediate(r));await tick();
 assert.equal(calls.length,1);assert.deepEqual(selected,[]);
@@ -191,6 +192,7 @@ const component=await mountHeadless(Preview,{preview:createImportPreview(backend
   options:{encoding:'auto',hasHeaders:true,recover:false}});
 component.$inject_state({expanded:true});await tick();await new Promise(r=>setImmediate(r));await tick();
 const {headings,labels}=component.$capture_state();
+assert.equal(component.$capture_state().previewLabel,'Preview import (4/6 columns)');
 assert.deepEqual(headings,['ip (column 2)','ip (column 4)','column 6','column 6 (unnamed)']);
 assert.deepEqual(headings,['1','3','4','5'].map(id=>labels.get(id)));
 component.$destroy();
@@ -221,8 +223,11 @@ test('report export uses native overwrite approval, reports failures, and never 
 globalThis.HTMLElement=class {};
 globalThis.window={};
 const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
-let chosen='/output/report.jsonl',pickers=0;
-mockIPC((command)=>{assert.equal(command,'choose_save_destination');pickers++;return chosen;});
+let chosen='/output/report.jsonl',pickers=0,forgotten=[];
+mockIPC((command,args)=>{
+ if(command==='choose_save_destination'){pickers++;return chosen;}
+ assert.equal(command,'forget_save_destination');forgotten.push(args);return;
+});
 const Report=await compileHeadless('app/ImportReportDialog');
 const report={encoding:'utf-8',bom:false,hasHeaders:true,sourceRecords:3,importedRecords:2,skippedRecords:1,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:1,issues:[],fullDiagnostics:true};
 const saved=structuredClone(report),calls=[];let failure=false;
@@ -243,6 +248,8 @@ await dialog.$capture_state().exportReport();
 assert.deepEqual(calls,[{projectId:'owner',destination:'/output/report.jsonl',allowOverwrite:true}]);
 assert.equal(dialog.$capture_state().notice,'Report exported.');
 failure=true;await dialog.$capture_state().exportReport();assert.match(dialog.$capture_state().error,/Disk unavailable/);
+assert.deepEqual(forgotten,[{kind:'importReport',projectId:'owner',destination:'/output/report.jsonl'}]);
+forgotten=[];
 chosen=null;await dialog.$capture_state().exportReport();assert.equal(calls.length,2);
 assert.equal(pickers,3);
 dialog.$set({report:{...report,fullDiagnostics:false}});await tick();
@@ -316,7 +323,11 @@ dialog.$destroy();
 test('a report picker returning after the report closes cannot export a different case', () => runSvelteTest(String.raw`
 globalThis.HTMLElement=class {};globalThis.window={};
 const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
-let finish;mockIPC(command=>{assert.equal(command,'choose_save_destination');return new Promise(resolve=>{finish=resolve;});});
+let finish;const forgotten=[];
+mockIPC((command,args)=>{
+ if(command==='choose_save_destination')return new Promise(resolve=>{finish=resolve;});
+ assert.equal(command,'forget_save_destination');forgotten.push(args);return;
+});
 const Report=await compileHeadless('app/ImportReportDialog');
 const report={encoding:'utf-8',bom:false,hasHeaders:null,sourceRecords:0,importedRecords:0,skippedRecords:0,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:0,issues:[],fullDiagnostics:true};
 let writes=0;
@@ -324,7 +335,9 @@ const backend={exportImportReport:async()=>{writes++;throw new Error('No write s
 const dialog=await mountHeadless(Report,{report,fileName:'source.jsonl',format:'jsonl',projectId:'owner',backend});
 const operation=dialog.$capture_state().exportReport();
 dialog.$destroy();finish('/output/late.jsonl');await operation;
-assert.equal(writes,0);clearMocks();
+assert.equal(writes,0);
+assert.deepEqual(forgotten,[{kind:'importReport',projectId:'owner',destination:'/output/late.jsonl'}]);
+clearMocks();
 `));
 
 test('the header keeps the case during report destination selection and unblocks once the write is owned', () => runSvelteTest(String.raw`
