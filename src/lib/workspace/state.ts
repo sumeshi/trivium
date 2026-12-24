@@ -18,6 +18,13 @@ import { emptyFilters, effectiveSearchColumns, orderSearchColumns, queryFilters 
 import { normalizeFlag, normalizeRow, applyAnnotationEntry } from "../table/state.ts";
 import type { CachedRow, MemoEditorTarget } from "../table/state";
 
+export interface AnnotationSaveOptions {
+  /** Message used when the initiating view can no longer report this failure. */
+  detachedFailure?: string | ((error: unknown) => string);
+  /** False once the initiating dialog or row target has changed. */
+  isAttached?: () => boolean;
+}
+
 /** Owns one active investigation's stores, bounded pages and row mutations. */
 export function createWorkspaceState(notifyError = (message: string) => showToast(message, "error")) {
   let disposed = false;
@@ -396,9 +403,15 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     }
   }
 
+  function reportDetachedFailure(error: unknown, options: AnnotationSaveOptions): void {
+    const configured = options.detachedFailure;
+    notifyError(typeof configured === "function" ? configured(error)
+      : configured ?? "Failed to save annotation.");
+  }
+
   /** Reconcile every save against confirmed storage, then replay pending fields. */
   async function saveAnnotation(
-    projectId: string, row: CachedRow, patch: AnnotationPatch, onDetachedFailure?: () => void,
+    projectId: string, row: CachedRow, patch: AnnotationPatch, options: AnnotationSaveOptions = {},
   ): Promise<boolean> {
     if (disposed || get(projectDetail)?.project.meta.id !== projectId) return false;
     const rowIndex = row.row_index;
@@ -455,11 +468,15 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
       return true;
     } catch (error) {
       if (!isCurrent()) {
-        onDetachedFailure?.();
+        reportDetachedFailure(error, options);
         return false;
       }
       state.patches.delete(sequence);
       publishAnnotation(rowIndex, state);
+      if (options.isAttached && !options.isAttached()) {
+        reportDetachedFailure(error, options);
+        return false;
+      }
       throw error;
     } finally {
       if (isCurrent() && state.patches.size === 0) {
@@ -530,7 +547,9 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     const currentRow = get(rowsCache).get(row.row_index) ?? row;
     const nextFlag = normalizeFlag(currentRow.flag) === flag ? "" : flag;
     try {
-      await saveAnnotation(meta.id, row, { flag: nextFlag }, () => notifyError(`Failed to save flag for ${sourceName}.`));
+      await saveAnnotation(meta.id, row, { flag: nextFlag }, {
+        detachedFailure: () => `Failed to save flag for ${sourceName}.`,
+      });
     } catch {
       notifyError("Failed to save flag.");
     }

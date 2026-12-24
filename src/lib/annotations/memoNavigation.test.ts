@@ -164,3 +164,77 @@ try{
  await flushAllSaves();
 }finally{dialog.$destroy();workspace.dispose();clearMocks();}
 `));
+
+test('memo save failures after closing the editor or switching tabs notify and preserve a retryable baseline', () => runSvelteTest(String.raw`
+const {get}=await import('svelte/store');
+const {createWorkspaceState}=await import('./src/lib/workspace/state.ts');
+const {normalizeRow}=await import('./src/lib/table/state.ts');
+const Dialog=await compileHeadless('annotations/MemoEditorDialog');
+const projectId='memo-detached';
+const opened={row_index:0,flag:'',memo:'',tags:[],bookmarked:false,cells:{c1:{text:'0',kind:'string',truncated:false,length:1}}};
+function setupMemo(){
+ const errors=[];
+ const calls=[];
+ const workspace=createWorkspaceState(message=>errors.push(message));
+ workspace.projectDetail.set({project:{meta:{id:projectId}},columns:['c1']});
+ workspace.currentProjectId.set(projectId);
+ workspace.backend.set({updateFlag:()=>new Promise((resolve,reject)=>calls.push({resolve,reject}))});
+ workspace.registerLoadedPage(0,0,[normalizeRow({...opened})],0);
+ globalThis.__workspace=workspace;
+ workspace.editMemo(opened,projectId,null);
+ return {workspace,errors,calls};
+}
+for(const outcome of ['close','tab']){
+ const {workspace,errors,calls}=setupMemo();
+ const dialog=await mountHeadless(Dialog);
+ await tick();
+ dialog.$inject_state({memoDraft:'draft note'});
+ const saving=dialog.$capture_state().saveMemo();
+ if(outcome==='close'){
+  dialog.$capture_state().closeMemoEditor();
+  await tick();
+ }else{
+  dialog.$destroy();
+  workspace.dispose();
+ }
+ calls[0].reject(new Error('disk full'));
+ await saving;
+ assert.deepEqual(errors,['Failed to update note.'],outcome);
+ if(outcome==='close'){
+  assert.equal(get(workspace.memoEditor),null);
+  assert.equal(get(workspace.rowsCache).get(0)?.memo,'','a failed save rolls back the optimistic draft');
+  workspace.editMemo(opened,projectId,null);
+  await tick();
+  dialog.$inject_state({memoDraft:'draft note'});
+  const retry=dialog.$capture_state().saveMemo();
+  calls[1].resolve({entry:{...opened,memo:'draft note'},revision:1,changed:true,flaggedRecords:0});
+  await retry;
+  assert.equal(get(workspace.memoEditor),null);
+  assert.equal(get(workspace.rowsCache).get(0)?.memo,'draft note');
+  assert.deepEqual(errors,['Failed to update note.']);
+  dialog.$destroy();
+  workspace.dispose();
+ }else{
+  assert.equal(get(workspace.rowsCache).size,0);
+  const reopenedErrors=[], reopenedCalls=[];
+  const fresh=createWorkspaceState(message=>reopenedErrors.push(message));
+  fresh.projectDetail.set({project:{meta:{id:projectId}},columns:['c1']});
+  fresh.currentProjectId.set(projectId);
+  fresh.backend.set({updateFlag:()=>new Promise((resolve,reject)=>reopenedCalls.push({resolve,reject}))});
+  fresh.registerLoadedPage(0,0,[normalizeRow({...opened})],0);
+  globalThis.__workspace=fresh;
+  fresh.editMemo(opened,projectId,null);
+  const retryDialog=await mountHeadless(Dialog);
+  await tick();
+  retryDialog.$inject_state({memoDraft:'draft note'});
+  const retry=retryDialog.$capture_state().saveMemo();
+  reopenedCalls[0].resolve({entry:{...opened,memo:'draft note'},revision:1,changed:true,flaggedRecords:0});
+  await retry;
+  assert.equal(get(fresh.memoEditor),null);
+  assert.equal(get(fresh.rowsCache).get(0)?.memo,'draft note');
+  assert.deepEqual(reopenedErrors,[]);
+  retryDialog.$destroy();
+  fresh.dispose();
+ }
+}
+`));

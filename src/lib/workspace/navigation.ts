@@ -5,7 +5,7 @@ import type { ContextPage, WorkspaceQuery } from "./query";
 import { clampRow, logicalRowAt, scrollTopForRow } from "../table/virtualScroll.ts";
 import { errorMessage } from "../errors.ts";
 import { emptyFilters } from "../filters/searchScope.ts";
-import { waitForAnnotationWrites } from "../annotations/annotationWrites.ts";
+import { awaitAnnotationWritesChecked } from "../annotations/annotationWrites.ts";
 
 export type RowLocation = { rowIndex: number; bookmark: boolean };
 type ShowContext = (top: number, context: ContextPage) => Promise<void>;
@@ -104,7 +104,7 @@ export function createWorkspaceNavigation(
       }));
     location.set(null);
     try {
-      if (showContext) await waitForAnnotationWrites(projectId);
+      if (showContext) await awaitAnnotationWritesChecked([projectId], "Bookmark jump");
       for (let attempt = 0; attempt < 2; attempt += 1) {
         if (!isCurrent()) return;
         // A cancelled or failed search has no positions. Read the source row directly.
