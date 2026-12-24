@@ -121,6 +121,18 @@ pub(crate) fn page_projection(
 }
 
 const ANALYSIS_COUNT_MISMATCH: &str = "Analysis page does not match the selected row count.";
+pub(in crate::ops) const MAX_ANALYSIS_ALL_ITEMS: usize = 200_000;
+pub(in crate::ops) const ANALYSIS_ALL_TOO_LARGE: &str = "Result exceeds 200,000 rows plus cells or 64 MiB of text. Use offset and limit or reduce pageColumns.";
+
+fn collect_bounded_analysis_ids<I: Iterator<Item = usize>>(
+    total: usize,
+    selected: I,
+) -> Result<Vec<usize>, AppError> {
+    if total > MAX_ANALYSIS_ALL_ITEMS {
+        return Err(AppError::InvalidInput(ANALYSIS_ALL_TOO_LARGE.into()));
+    }
+    Ok(selected.collect())
+}
 
 fn analysis_cacheable(total: usize) -> bool {
     total < result_cache::MAX_RESULT_BYTES / size_of::<usize>()
@@ -174,11 +186,14 @@ pub(in crate::ops) fn analysis_all_ids<I: Iterator<Item = usize>>(
     let path = store.project_dir(&meta.id).join("data.parquet");
     let key = result_cache::analysis_cache_key(meta, &path, selection);
     if let Some(cached) = key.as_ref().and_then(result_cache::cache_lookup) {
+        if cached.ids.len() > MAX_ANALYSIS_ALL_ITEMS {
+            return Err(AppError::InvalidInput(ANALYSIS_ALL_TOO_LARGE.into()));
+        }
         return Ok(cached.ids);
     }
     let (total, selected) = resolve()?;
     job.check_cancelled()?;
-    let ids: Vec<_> = selected.collect();
+    let ids = collect_bounded_analysis_ids(total, selected)?;
     job.check_cancelled()?;
     if ids.len() != total {
         return Err(AppError::Message(ANALYSIS_COUNT_MISMATCH.into()));
@@ -216,6 +231,18 @@ pub(super) fn fill_page_rows(
 mod tests {
     use super::*;
     use crate::ops::query::{QueryFilters, QuerySpec};
+
+    #[test]
+    fn oversized_all_results_fail_before_collecting_ids() {
+        let error = collect_bounded_analysis_ids(
+            MAX_ANALYSIS_ALL_ITEMS + 1,
+            std::iter::from_fn(|| -> Option<usize> {
+                panic!("oversized result must not materialize ids")
+            }),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("Result exceeds 200,000"));
+    }
 
     #[test]
     fn bom_only_search_is_unconditional_like_empty_search() {

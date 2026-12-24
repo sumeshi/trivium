@@ -1207,6 +1207,24 @@ fn complete_jsonl_preview_rejects_all_invalid_files_beyond_the_sample_limit() {
 }
 
 #[test]
+fn complete_jsonl_preview_rejects_an_invalid_record_after_many_blank_lines() {
+    let mut bytes = "\n".repeat(201);
+    bytes.push_str("not json\n");
+    let error = preview_failure(
+        "leading-blank.jsonl",
+        bytes,
+        ImportOptions {
+            recover: true,
+            ..Default::default()
+        },
+    );
+    assert!(
+        error.to_string().contains("No readable JSON records"),
+        "{error}"
+    );
+}
+
+#[test]
 fn preview_token_binds_import_to_the_previewed_snapshot_until_refreshed() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("events.csv");
@@ -1281,4 +1299,26 @@ fn preview_token_changes_for_a_same_size_tail_edit() {
     let second = preview_import(payload(&path, ImportOptions::default())).unwrap();
     assert_ne!(first.preview_token, second.preview_token);
     assert_eq!(first.preview_token.len(), second.preview_token.len());
+}
+
+#[test]
+fn preview_token_changes_for_a_same_size_middle_edit() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("large.csv");
+    let mut original = format!("value\n{}\n", "a".repeat(200_000)).into_bytes();
+    fs::write(&path, &original).unwrap();
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    let first = preview_import(payload(&path, ImportOptions::default())).unwrap();
+
+    let middle = original.len() / 2;
+    assert_eq!(original[middle], b'a');
+    original[middle] = b'b';
+    fs::write(&path, &original).unwrap();
+    let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_times(fs::FileTimes::new().set_modified(modified))
+        .unwrap();
+    drop(file);
+
+    let second = preview_import(payload(&path, ImportOptions::default())).unwrap();
+    assert_ne!(first.preview_token, second.preview_token);
 }

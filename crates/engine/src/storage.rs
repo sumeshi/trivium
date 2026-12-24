@@ -123,23 +123,22 @@ fn temporary_path(path: &Path) -> PathBuf {
 fn cleanup_stale_temporary_files(path: &Path) {
     const MAX_RECENT_PATHS: usize = 64;
     static RECENT: Mutex<VecDeque<(PathBuf, Instant)>> = Mutex::new(VecDeque::new());
-    if path.file_name().is_none() {
-        return;
-    }
-    if let Ok(mut recent) = RECENT.lock() {
+    fn prune(recent: &mut VecDeque<(PathBuf, Instant)>) {
         while recent
             .front()
             .is_some_and(|(_, at)| at.elapsed() >= STALE_TEMPORARY_AGE)
         {
             recent.pop_front();
         }
+    }
+    if path.file_name().is_none() {
+        return;
+    }
+    if let Ok(mut recent) = RECENT.lock() {
+        prune(&mut recent);
         if recent.iter().any(|(target, _)| target == path) {
             return;
         }
-        if recent.len() == MAX_RECENT_PATHS {
-            recent.pop_front();
-        }
-        recent.push_back((path.to_owned(), Instant::now()));
     }
     let parent = parent_directory(path);
     let prefix = temporary_prefix(path);
@@ -151,6 +150,7 @@ fn cleanup_stale_temporary_files(path: &Path) {
             return;
         }
     };
+    let mut failed = false;
     for entry in entries {
         let entry = match entry {
             Ok(entry) => entry,
@@ -158,6 +158,7 @@ fn cleanup_stale_temporary_files(path: &Path) {
                 eprintln!(
                     "[storage] failed to inspect a temporary file entry in {parent:?}: {error}"
                 );
+                failed = true;
                 continue;
             }
         };
@@ -187,6 +188,7 @@ fn cleanup_stale_temporary_files(path: &Path) {
                 eprintln!(
                     "[storage] failed to inspect stale temporary file {temporary:?}: {error}"
                 );
+                failed = true;
                 continue;
             }
         };
@@ -204,11 +206,24 @@ fn cleanup_stale_temporary_files(path: &Path) {
         if let Err(error) = fs::remove_file(&temporary) {
             if error.kind() != std::io::ErrorKind::NotFound {
                 eprintln!("[storage] failed to remove stale temporary file {temporary:?}: {error}");
+                failed = true;
             }
         }
     }
+    if failed {
+        return;
+    }
+    if let Ok(mut recent) = RECENT.lock() {
+        prune(&mut recent);
+        if recent.iter().any(|(target, _)| target == path) {
+            return;
+        }
+        if recent.len() == MAX_RECENT_PATHS {
+            recent.pop_front();
+        }
+        recent.push_back((path.to_owned(), Instant::now()));
+    }
 }
-
 #[cfg(unix)]
 fn unsupported_directory_sync(error: &std::io::Error) -> bool {
     error.kind() == std::io::ErrorKind::Unsupported

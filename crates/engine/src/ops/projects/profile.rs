@@ -57,9 +57,17 @@ impl KindAccumulator {
         meta: Option<&ProjectMeta>,
         job: &JobContext,
     ) -> Result<(), AppError> {
+        let needs_legacy_originals = columns.iter().any(|column| {
+            !self
+                .0
+                .get(&column.id)
+                .is_some_and(|flags| flags.nonblank_kind() == ColumnKind::String)
+        });
         let legacy_originals = match meta {
-            Some(meta) => json_kind::decoded_originals(meta, frame, job)?,
-            None => None,
+            Some(meta) if needs_legacy_originals && json_kind::uses_original_records(meta) => {
+                json_kind::decoded_originals(meta, frame, job)?
+            }
+            _ => None,
         };
         for column in columns {
             let name = &column.id;

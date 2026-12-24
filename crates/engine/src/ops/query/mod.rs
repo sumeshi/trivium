@@ -40,7 +40,10 @@ use crate::{
     store::ProjectsStore,
 };
 
-pub(super) use self::page::{analysis_all_ids, analysis_page_ids, is_unconditional_page};
+pub(super) use self::page::{
+    analysis_all_ids, analysis_page_ids, is_unconditional_page, ANALYSIS_ALL_TOO_LARGE,
+    MAX_ANALYSIS_ALL_ITEMS,
+};
 use super::{
     analysis_data::SelectedRows,
     rows::{PageAnnotations, PageMode, PageRows, RowPage},

@@ -2,14 +2,12 @@
 
 use std::{
     fs::{self, File},
-    io::{self, Read},
+    io::{self, Seek},
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use sha2::{Digest, Sha256};
-
-const SAMPLE_BYTES: u64 = 64 * 1024;
 
 /// Capture identity without keeping a handle open while a dialog is visible.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +66,11 @@ fn windows_change_time(file: &File) -> io::Result<i64> {
     if result == 0 {
         return Err(io::Error::last_os_error());
     }
+    if info.ChangeTime == 0 {
+        return Err(io::Error::other(
+            "Cannot verify the file change time on this filesystem.",
+        ));
+    }
     Ok(info.ChangeTime)
 }
 
@@ -113,25 +116,18 @@ pub(crate) fn revision(path: &Path) -> io::Result<[u8; 32]> {
     Ok(hash.finalize().into())
 }
 
-/// Sample the same open handle used for preview or import, then rewind it.
-/// Both ends of the file are hashed so a tail edit cannot hide behind the
-/// metadata identity on coarse filesystems.
+/// Hash the complete open source together with its filesystem identity, then
+/// rewind it. Content hashing closes the middle-edit gap left by metadata on
+/// filesystems with coarse or missing change times.
 pub(crate) fn fingerprint(mut file: &File) -> io::Result<String> {
-    use std::io::{Seek, SeekFrom};
-
     let metadata = file.metadata()?;
-    let len = metadata.len();
     let mut hash = identity(
         &metadata,
         #[cfg(windows)]
         file,
     )?;
     file.rewind()?;
-    io::copy(&mut file.take(SAMPLE_BYTES), &mut hash)?;
-    if len > SAMPLE_BYTES {
-        file.seek(SeekFrom::Start(len - SAMPLE_BYTES))?;
-        io::copy(&mut file.take(SAMPLE_BYTES), &mut hash)?;
-    }
+    io::copy(&mut file, &mut hash)?;
     file.rewind()?;
     Ok(format!("{:x}", hash.finalize()))
 }
