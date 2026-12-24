@@ -45,32 +45,24 @@ def write_ar(path, members, *, pad_last=True):
     path.write_bytes(bytes(package))
 
 
-def write_deb(path, entries=None, *, debian_binary=b'2.0\n', control=True, trailing=None, pad_last=True):
-    entries = DEB_NOTICES if entries is None else entries
-    data_buffer = io.BytesIO()
-    with tarfile.open(fileobj=data_buffer, mode='w:gz') as archive:
+def tar_payload(entries):
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode='w:gz') as archive:
         for name, content in entries.items():
             payload = content.encode()
             info = tarfile.TarInfo(name)
             info.size = len(payload)
             info.mode = 0o644
             archive.addfile(info, io.BytesIO(payload))
-    members = []
-    if debian_binary is not None:
-        members.append(('debian-binary', debian_binary))
-    if control:
-        control_buffer = io.BytesIO()
-        with tarfile.open(fileobj=control_buffer, mode='w:gz') as archive:
-            payload = b'Package: trivium\nVersion: 1.2.3\n'
-            info = tarfile.TarInfo('./control')
-            info.size = len(payload)
-            info.mode = 0o644
-            archive.addfile(info, io.BytesIO(payload))
-        members.append(('control.tar.gz', control_buffer.getvalue()))
-    members.append(('data.tar.gz', data_buffer.getvalue()))
-    if trailing is not None:
-        members.append(('_trailing', trailing))
-    write_ar(path, members, pad_last=pad_last)
+    return buffer.getvalue()
+
+
+def deb_members(entries=DEB_NOTICES):
+    return [
+        ('debian-binary', b'2.0\n'),
+        ('control.tar.gz', tar_payload({'./control': 'Package: trivium\nVersion: 1.2.3\n'})),
+        ('data.tar.gz', tar_payload(entries)),
+    ]
 
 
 class ReleaseAssets(unittest.TestCase):
@@ -87,7 +79,8 @@ class ReleaseAssets(unittest.TestCase):
             for name in (binary, 'LICENSE', 'THIRD_PARTY_LICENSES.txt'):
                 (directory / name).write_text(artifact)
             if artifact == 'trivium-deb':
-                write_deb(directory / binary)
+                self.deb = directory / binary
+                write_ar(self.deb, deb_members())
         self.apps = {}
         for arch, label in [('arm64', 'arm64'), ('x86_64', 'x64')]:
             directory = self.artifacts / f'trivium-macos-{arch}'
@@ -118,8 +111,7 @@ class ReleaseAssets(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         output = self.root / 'release-assets'
         self.assertEqual(len(list(output.iterdir())), 9)
-        deb_source = self.artifacts / 'trivium-deb' / 'Trivium_1.2.3_amd64.deb'
-        self.assertEqual((output / 'trivium-linux-x64-v1.2.3.deb').read_bytes(), deb_source.read_bytes())
+        self.assertEqual((output / 'trivium-linux-x64-v1.2.3.deb').read_bytes(), self.deb.read_bytes())
         for label, source in self.apps.items():
             self.assertEqual((output / f'trivium-macos-{label}-v1.2.3.zip').read_bytes(), source.read_bytes())
         for artifact, (binary, label) in BINARIES.items():
@@ -170,10 +162,9 @@ class ReleaseAssets(unittest.TestCase):
         self.assertIn('_CodeSignature/CodeResources', result.stderr)
 
     def test_rejects_negative_deb_member_size(self):
-        deb = self.artifacts / 'trivium-deb' / 'Trivium_1.2.3_amd64.deb'
-        data = bytearray(deb.read_bytes())
+        data = bytearray(self.deb.read_bytes())
         data[56:66] = b'-1        '
-        deb.write_bytes(data)
+        self.deb.write_bytes(data)
         result = self.prepare()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Invalid Debian archive member size', result.stderr)
@@ -181,42 +172,58 @@ class ReleaseAssets(unittest.TestCase):
     def test_rejects_deb_missing_copyright_notice(self):
         entries = dict(DEB_NOTICES)
         del entries['./usr/share/doc/trivium/copyright']
-        write_deb(self.artifacts / 'trivium-deb' / 'Trivium_1.2.3_amd64.deb', entries)
+        write_ar(self.deb, deb_members(entries))
         result = self.prepare()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('usr/share/doc/trivium/copyright', result.stderr)
 
     def test_accepts_deb_notices_without_dot_slash_prefix(self):
         entries = {name.removeprefix('./'): content for name, content in DEB_NOTICES.items()}
-        write_deb(self.artifacts / 'trivium-deb' / 'Trivium_1.2.3_amd64.deb', entries)
+        write_ar(self.deb, deb_members(entries))
         result = self.prepare()
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_rejects_deb_missing_resource_notice(self):
         entries = dict(DEB_NOTICES)
         del entries['./usr/lib/Trivium/THIRD_PARTY_LICENSES.txt']
-        write_deb(self.artifacts / 'trivium-deb' / 'Trivium_1.2.3_amd64.deb', entries)
+        write_ar(self.deb, deb_members(entries))
         result = self.prepare()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('usr/lib/Trivium/THIRD_PARTY_LICENSES.txt', result.stderr)
 
-    def test_rejects_deb_missing_or_invalid_control_structure(self):
-        deb = self.artifacts / 'trivium-deb' / 'Trivium_1.2.3_amd64.deb'
-        write_deb(deb, control=False)
-        result = self.prepare()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('Expected one control archive', result.stderr)
-        for binary in (None, b'1.0\n'):
-            with self.subTest(binary=binary):
+    def test_rejects_invalid_deb_structure(self):
+        marker, control, data = deb_members()
+        for members, message in (
+            ([control, data], 'Invalid Debian binary marker'),
+            ([('debian-binary', b'1.0\n'), control, data], 'Invalid Debian binary marker'),
+            ([marker, data], 'Expected one control archive'),
+            ([marker, data, control], 'Expected Debian control archive'),
+            ([marker, ('control.tar.bad', control[1]), data], 'Expected Debian control archive'),
+            ([marker, control, ('data.tar.gz.bak', data[1])], 'Expected Debian data archive'),
+        ):
+            with self.subTest(members=[name for name, _ in members]):
                 shutil.rmtree(self.root / 'release-assets', ignore_errors=True)
-                write_deb(deb, debian_binary=binary)
+                write_ar(self.deb, members)
                 result = self.prepare()
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn('Invalid Debian binary marker', result.stderr)
+                self.assertIn(message, result.stderr)
+
+    def test_rejects_invalid_deb_control_archive(self):
+        marker, _, data = deb_members()
+        for payload, message in (
+            (b'corrupt', 'Invalid Debian control archive'),
+            (tar_payload({'./other': 'content'}), 'missing control'),
+            (tar_payload({'./control': ''}), 'missing control'),
+        ):
+            with self.subTest(message=message):
+                shutil.rmtree(self.root / 'release-assets', ignore_errors=True)
+                write_ar(self.deb, [marker, ('control.tar.gz', payload), data])
+                result = self.prepare()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
 
     def test_rejects_deb_odd_final_member_without_padding(self):
-        write_deb(self.artifacts / 'trivium-deb' / 'Trivium_1.2.3_amd64.deb',
-                  trailing=b'x', pad_last=False)
+        write_ar(self.deb, [*deb_members(), ('_trailing', b'x')], pad_last=False)
         result = self.prepare()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Invalid Debian archive member padding', result.stderr)
