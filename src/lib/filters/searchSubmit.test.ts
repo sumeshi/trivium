@@ -233,6 +233,26 @@ assert.deepEqual(requests.at(-1).condition.children[1].columns,['c2']);
 project.$destroy();
 `));
 
+test('reapplying the same preset after a JSON round trip preserves selection and Forward', () => runSvelteTest(projectFixture + String.raw`
+const {applyPresetView}=await import('./src/lib/presets/presetView.ts');
+const {submitSearch}=project.$capture_state();
+const submit=async()=>{await submitSearch();await settle();};
+const saved={examples:[{values:['ok'],text:'ok'}],id:'ok',name:'OK',pattern:'ok'};
+const preset={id:'ok',name:'OK',pattern:'ok',examples:[{text:'ok',values:['ok']}]};
+workspace.filterByFormat(['c1'],saved);
+workspace.addPatternSnippet(saved);await submit();
+workspace.addTagFilter('review');await submit();
+workspace.goBack();await submit();
+workspace.toggleRowSelection(0);
+const reads=requests.length;
+applyPresetView(workspace,{condition:{columns:['c1'],format:preset,negated:false},patterns:[preset],hiddenColumns:[]});
+await submit();
+assert.equal(get(workspace.selectedCount),1);
+assert.equal(get(workspace.canGoForward),true);
+assert.equal(requests.length,reads);
+project.$destroy();
+`));
+
 test('history keeps equivalent manual rules independent of Groups and time controls', () => runSvelteTest(projectFixture + String.raw`
 const {applyPresetView}=await import('./src/lib/presets/presetView.ts');
 const {submitSearch}=project.$capture_state();

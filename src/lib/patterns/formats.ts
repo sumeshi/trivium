@@ -17,10 +17,17 @@ const VALIDATIONS = {
   "hex": true,
 } satisfies Record<FormatValidation, true>;
 
-/** Field order can change during a persisted JSON round trip. */
+/** Presets and saved views can return the same definition in different field orders. */
+export function formatSnapshot({ id, name, pattern, valueGroup, validation, examples }: FormatDefinition): FormatDefinition {
+  const snapshot: FormatDefinition = { id, name, pattern };
+  if (valueGroup !== undefined) snapshot.valueGroup = valueGroup;
+  if (validation !== undefined) snapshot.validation = validation;
+  if (examples?.length) snapshot.examples = examples.map(({ text, values }) => ({ text, values: [...values] }));
+  return snapshot;
+}
+
 export function formatDefinitionKey(value: FormatDefinition): string {
-  return JSON.stringify([value.id, value.name, value.pattern, value.valueGroup ?? null, value.validation ?? null,
-    value.examples?.map(example => [example.text, example.values]) ?? []]);
+  return JSON.stringify(formatSnapshot(value));
 }
 
 const record = (value: unknown): value is Record<string, unknown> =>

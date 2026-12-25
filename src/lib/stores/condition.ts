@@ -5,7 +5,7 @@ import type { CellKind, CompareOp, ConditionNode, GroupTreeNode } from "../types
 import { groupPathConditions, MAX_GROUP_LEVELS } from "../analysis/grouping.ts";
 import type { GroupFilterSnapshot, GroupSelection, SavedGroupFilter } from "../analysis/grouping.ts";
 import type { FormatDefinition } from "../patterns/formats";
-import { isFormatDefinition, formatDefinitionKey } from "../patterns/formats.ts";
+import { isFormatDefinition, formatDefinitionKey, formatSnapshot } from "../patterns/formats.ts";
 import {
   appendConditionsAnd, literalRules,
   type FilterConditionOp,
@@ -157,7 +157,7 @@ function toNode(node: EditorNode): ConditionNode | null {
     };
   }
   if (node.type === "format") {
-    return { columns: [...node.columns], format: structuredClone(node.format),
+    return { columns: [...node.columns], format: formatSnapshot(node.format),
       negated: node.negated, ...(node.equals === undefined ? {} : { equals: node.equals }) };
   }
   if (node.type === "tag") return { tag: node.tag, negated: node.negated };
@@ -177,7 +177,7 @@ function toNode(node: EditorNode): ConditionNode | null {
 export function conditionSource(root: EditorGroup) {
   return {
     condition: toNode(root),
-    patterns: (root.snippets ?? []).map(snippet => structuredClone(snippet.format)),
+    patterns: (root.snippets ?? []).map(snippet => formatSnapshot(snippet.format)),
   };
 }
 
@@ -213,9 +213,7 @@ export function createConditionState(scope: {
     const nodes = ids.map(id => root.children.find(node => node.id === id));
     return nodes.every(Boolean) ? JSON.stringify(nodes) : null;
   };
-  const keyOf = (node: EditorNode) => node.type === "format"
-    ? JSON.stringify([node.columns, formatDefinitionKey(node.format), node.negated, node.equals])
-    : JSON.stringify(toNode(node));
+  const keyOf = (node: EditorNode) => JSON.stringify(toNode(node));
   const missingConditions = (root: EditorGroup, children: EditorNode[]) => {
     const seen = new Set(root.kind === "and" ? root.children.map(keyOf) : []);
     return children.filter(node => {
