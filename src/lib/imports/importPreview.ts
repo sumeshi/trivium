@@ -3,7 +3,7 @@ import type { Backend, PreviewImportArgs } from '../backend';
 import type { ImportPreview } from '../types';
 import { errorMessage } from '../errors.ts';
 import { createOwnedRequests } from '../workspace/requests.ts';
-import { columnLayout, isCsvSource, sameSources } from './importOptions.ts';
+import { columnLayout, isCsvSource, sameSources, type ImportColumns } from './importOptions.ts';
 
 export interface ImportPreviewState {
   loading: boolean;
@@ -11,8 +11,16 @@ export interface ImportPreviewState {
   error: string;
 }
 
+export interface ColumnMatch {
+  path: string;
+  applied: number;
+  changed: string[];
+  failed: number;
+}
+
 export function createImportPreview(backend: Pick<Backend, 'previewImport' | 'cancelRequest'>) {
   const state = writable<ImportPreviewState>({ loading: false, result: null, error: '' });
+  const match = writable<{ checking: true; path: string } | (ColumnMatch & { checking: false }) | null>(null);
   const reads = createOwnedRequests();
   let revision = 0;
   let sample: Promise<ImportPreview> | undefined;
@@ -30,7 +38,7 @@ export function createImportPreview(backend: Pick<Backend, 'previewImport' | 'ca
     revision = selectionRevision;
     sample = undefined;
     current = snapshot;
-    reads.cancelAll();
+    reads.cancel('import-preview');
     state.set({ loading: snapshot !== null, result: null, error: '' });
     if (!snapshot) return;
     sample = reads.run('import-preview', backend,
@@ -64,11 +72,21 @@ export function createImportPreview(backend: Pick<Backend, 'previewImport' | 'ca
     }
   }
 
-  async function matchingFiles(paths: readonly string[], delimiters: ReadonlyMap<string, string>) {
+  function cancelMatching() {
+    reads.cancel('match-columns');
+    match.set(null);
+  }
+
+  async function matchingFiles(paths: readonly string[], delimiters: ReadonlyMap<string, string>,
+    apply: (paths: string[], selection: ImportColumns) => void) {
     const source = current;
     const result = get(state).result;
-    if (disposed || !source || !result?.columnSources?.length) return;
+    if (disposed || get(match)?.checking || !source || !result?.columnSources?.length || !paths.includes(source.path)) return;
     const layout = columnLayout(result);
+    const excluded = source.importOptions?.excludedColumns ?? [];
+    if (excluded.length >= layout.sources.length) return;
+    const batch = { checking: true, path: source.path } as const;
+    match.set(batch);
     const matches = new Map<string, string>();
     const changed: string[] = [];
     let failed = 0;
@@ -78,26 +96,30 @@ export function createImportPreview(backend: Pick<Backend, 'previewImport' | 'ca
     for (const path of paths) {
       if (path === source.path || isCsvSource(path) !== csv) continue;
       try {
-        const sample = await reads.run('match-columns', backend, requestId => backend.previewImport({
+        const sample = await reads.runUntilCancelled('match-columns', backend, requestId => backend.previewImport({
           path, requestId, columnsOnly: true, delimiter: delimiters.get(path) ?? '', importOptions, restoreAnnotations: source.restoreAnnotations,
         }));
+        if (!sample) return;
         const expected = sourceTokens.get(path);
         if (expected !== undefined && expected !== sample.previewToken) changed.push(path);
         else if (sameSources(layout, columnLayout(sample))) matches.set(path, sample.previewToken);
       } catch {
         failed++;
       }
-      if (disposed || current !== source) return;
+      if (get(match) !== batch) return;
     }
     // Only a visible preview can replace a token. Bind new files once the batch completes.
     for (const [path, token] of matches) if (!sourceTokens.has(path)) sourceTokens.set(path, token);
-    return { matches: [...matches.keys()], changed, failed };
+    if (matches.size) apply([...matches.keys()], { ...layout, excluded });
+    match.set({ checking: false, path: source.path, applied: matches.size, changed, failed });
   }
 
   return {
     state: { subscribe: state.subscribe },
-    configure, matchingFiles, visibleSample,
+    match: { subscribe: match.subscribe },
+    configure, matchingFiles, cancelMatching, visibleSample,
     reset(retryPaths?: readonly string[]) {
+      cancelMatching();
       configure(null);
       if (!retryPaths || !sourceTokens.size) return sourceTokens.clear();
       const retained = new Set(retryPaths);
@@ -110,6 +132,7 @@ export function createImportPreview(backend: Pick<Backend, 'previewImport' | 'ca
       if (disposed) return;
       disposed = true;
       current = null;
+      match.set(null);
       sourceTokens.clear();
       reads.dispose();
     },

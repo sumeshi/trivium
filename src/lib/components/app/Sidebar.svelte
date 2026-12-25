@@ -39,8 +39,9 @@
   let panel: HTMLElement;
   let closeButton: HTMLButtonElement;
   const composition = createCompositionGuard();
-  let selectedFile = '';
-  let matching = false;
+  const { match } = preview;
+  let selectedFile = $match?.path ?? '';
+  $: matching = $match?.checking;
   $: pendingFileName = importFileName(pendingFilePaths[0] ?? '');
   $: reviewPath = pendingFilePaths.includes(selectedFile) ? selectedFile : pendingFilePaths[0] ?? '';
   $: reviewDelimiter = pendingDelimiters.get(reviewPath) ?? '';
@@ -181,9 +182,9 @@
 
         <ImportPreview {preview} path={reviewPath || null} delimiter={reviewDelimiter} selectionRevision={importSelectionRevision}
           options={pendingImportOptions} disabled={creating}
-          paths={pendingFilePaths} delimiters={pendingDelimiters} hasColumnChoices={pendingColumns.size > 0} bind:matching
+          hasColumnChoices={pendingFilePaths.length > 1 && pendingColumns.size > 0}
           selection={pendingColumns.get(reviewPath)}
-          on:columnsChange
+          on:columnsChange on:applyColumns
           restoreAnnotations={pendingRestoreAnnotations && pendingImportOptions.hasHeaders && isCsvSource(reviewPath)}
           on:delimiter={(event) => changeDelimiter(event.detail)} />
 
@@ -192,7 +193,7 @@
 
         <button
           class="button primary full"
-          disabled={!canCreateProject || creating || matching}
+          disabled={!canCreateProject}
           on:click={() => dispatch('createProject')}
         >
           {creating ? (cancellingImport ? 'Cancelling…' : importProgress ? `Importing ${importProgress.index} / ${importProgress.total}…` : 'Importing…') : 'Import and open'}
@@ -214,7 +215,7 @@
       </section>
 
       <RecentProjects {projects} {recentLabels} {selectedProjectId} {deletingProjectIds} {deleteErrors} {isLoadingProjects} {projectsError}
-        on:openProjects on:deleteProjects on:loadProjects />
+        on:recentInteraction on:openProjects on:deleteProjects on:loadProjects />
     </div>
   </div>
 </div>

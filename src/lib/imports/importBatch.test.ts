@@ -173,6 +173,37 @@ test("column selections survive retries and block imports until a changed schema
   controller.dispose();
 });
 
+test("matching belongs to the import draft across preview closure and blocks early imports", async () => {
+  const { controller, backend, calls } = fixture();
+  const held = deferred();
+  backend.previewImport = async ({ path }) => {
+    if (path === "b.csv") await held.promise;
+    return {
+      columnSchema: "pair", columnSources: ["ip", "address"], columns: [], rows: [],
+      previewToken: path, truncated: false, warnings: [], encoding: "utf-8", bom: false, suggestedDelimiter: null,
+    };
+  };
+  const excluded: [number, string][] = [[1, "address"]];
+  const files = ["a.csv", "b.csv", "c.csv"];
+  controller.setPendingFiles(files);
+  controller.setPendingColumns(["c.csv"], { columnSchema: "pair", sources: ["ip", "address"], excluded });
+  controller.preview.configure({ path: "c.csv", importOptions: { ...get(controller.state).pendingImportOptions, excludedColumns: excluded } });
+  await turn();
+  const applying = controller.applyMatchingColumns();
+  controller.preview.configure(null);
+  controller.setPendingDescription("Batch");
+  assert.equal(get(controller.canCreateProject), false);
+  await assert.rejects(controller.createProjects(), /column check/);
+  held.resolve();
+  await applying;
+  assert.equal(get(controller.preview.match)?.path, "c.csv");
+  assert.equal(get(controller.canCreateProject), true);
+  await controller.createProjects();
+  assert.deepEqual(calls.map(call => [call.previewToken, call.importOptions?.excludedColumns, call.description]),
+    files.map(path => [path, excluded, "Batch"]));
+  controller.dispose();
+});
+
 test("a changed header blocks import even when excluded names still match, and restoring it keeps choices", async () => {
   const { controller, backend, calls } = fixture();
   backend.previewImport = async ({ importOptions }) => ({
@@ -358,11 +389,12 @@ test("reselecting a ready or loading case during import keeps the original detai
     if (ready) { holdLoad.resolve(); await selecting; }
     f.controller.setPendingFiles(["new.csv"]);
     const importing = f.controller.createProjects();
-    assert.equal(await f.controller.selectProject("existing"), ready);
+    const reselecting = f.controller.selectProject("existing");
     holdImport.resolve();
     await importing;
     holdLoad.resolve();
     assert.equal(await selecting, true);
+    assert.equal(await reselecting, true);
     assert.equal(get(f.controller.state).projectDetail?.project.meta.id, "existing");
     assert.deepEqual(get(f.controller.state).openProjectIds, ["existing", "new.csv"]);
     assert.deepEqual(f.loaded, ["existing"]);

@@ -95,7 +95,7 @@ export function createProjectController(
   const reads = createOwnedRequests();
   const preview = createImportPreview(backend);
   const columnReads = createOwnedRequests();
-  let detailGeneration = 0;
+  let detailRead: Promise<boolean>;
   let navigationRevision = 0;
   function claimNavigation() { navigationRevision += 1; }
 
@@ -117,8 +117,16 @@ export function createProjectController(
     pendingImportOptions: defaultImportOptions(),
     importFailures: [],
   });
-  const canCreateProject = derived(state, ($state) => $state.pendingFilePaths.length > 0 &&
-    Array.from($state.pendingColumns.values()).every(({ sources, excluded, check }) => !check && excluded.length < sources.length));
+  const importBlocker = derived([state, preview.match], ([$state, match]) => {
+    if (!$state.pendingFilePaths.length) return "Select a CSV, JSON, JSONL, or NDJSON file first.";
+    if ($state.creating) return "Files are already being imported.";
+    if (match?.checking) return "Wait for the column check to finish.";
+    for (const { sources, excluded, check } of $state.pendingColumns.values()) {
+      if (check || excluded.length >= sources.length) return "Select at least one column in each file.";
+    }
+    return "";
+  });
+  const canCreateProject = derived(importBlocker, message => !message);
 
   function setPendingDescription(pendingDescription: string) {
     state.update((value) => ({ ...value, pendingDescription }));
@@ -132,7 +140,17 @@ export function createProjectController(
     setPendingImportOptions(current.pendingImportOptions, current.pendingRestoreAnnotations, delimiters);
   }
 
+  function applyMatchingColumns() {
+    const { creating, pendingFilePaths, pendingDelimiters } = get(state);
+    if (!creating) return preview.matchingFiles(pendingFilePaths, pendingDelimiters, updateColumns);
+  }
+
   function setPendingColumns(paths: readonly string[], selection: ImportColumns) {
+    preview.cancelMatching();
+    updateColumns(paths, selection);
+  }
+
+  function updateColumns(paths: readonly string[], selection: ImportColumns) {
     state.update(value => {
       if (value.creating) return value;
       const targets = new Set(paths);
@@ -157,6 +175,7 @@ export function createProjectController(
     const pendingRestoreAnnotations = restore && options.hasHeaders && current.pendingFilePaths.some(isCsvSource);
     const pendingColumns = new Map(current.pendingColumns);
     columnReads.cancelAll();
+    preview.cancelMatching();
     for (const [path, selection] of pendingColumns) {
       const csv = isCsvSource(path);
       if (options.encoding !== previous.encoding || (csv && options.hasHeaders !== previous.hasHeaders)
@@ -290,27 +309,28 @@ export function createProjectController(
     if (!selectedExists && nextId) await loadProjectDetail(nextId);
   }
 
-  async function loadProjectDetail(projectId: string, retrySavedView = false): Promise<boolean> {
-    if (disposed) return false;
+  function loadProjectDetail(projectId: string, retrySavedView = false): Promise<boolean> {
+    if (disposed) return Promise.resolve(false);
     claimNavigation();
-    const generation = ++detailGeneration;
+    const isCurrent = (): boolean => !disposed && detailRead === read && get(state).selectedProjectId === projectId;
+    const read: Promise<boolean> = reads.runUntilCancelled("detail", backend, requestId => backend.loadProject(projectId, requestId))
+      .then(loaded => {
+        if (!loaded || !isCurrent()) return false;
+        state.update(value => ({ ...value, projectDetail: loaded, isLoadingDetail: false, detailError: "" }));
+        return true;
+      }, error => {
+        if (!isCurrent()) return false;
+        state.update(value => ({ ...value, projectDetail: null, isLoadingDetail: false,
+          detailError: errorMessage(error, "Could not open the saved project.") }));
+        throw error;
+      });
+    detailRead = read;
     state.update((value) => ({
       ...value, selectedProjectId: projectId, projectDetail: null, isLoadingDetail: true, detailError: "", retrySavedView,
       openProjectIds: value.openProjectIds.includes(projectId)
         ? value.openProjectIds : [...value.openProjectIds, projectId],
     }));
-    const isCurrent = () => !disposed && generation === detailGeneration && get(state).selectedProjectId === projectId;
-    try {
-      const loaded = await reads.runUntilCancelled("detail", backend, (requestId) => backend.loadProject(projectId, requestId));
-      if (!loaded || !isCurrent()) return false;
-      state.update((value) => ({ ...value, projectDetail: loaded, isLoadingDetail: false, detailError: "" }));
-      return true;
-    } catch (error) {
-      if (!isCurrent()) return false;
-      state.update((value) => ({ ...value, projectDetail: null, isLoadingDetail: false,
-        detailError: errorMessage(error, "Could not open the saved project.") }));
-      throw error;
-    }
+    return read;
   }
 
   function rememberHash(hashes: OpenHashes, { meta }: ProjectSummary) {
@@ -343,9 +363,8 @@ export function createProjectController(
   function activateProject(projectId: string) {
     const current = get(state);
     if (current.selectedProjectId === projectId && (current.projectDetail || current.isLoadingDetail)) {
-      // Reselecting a tab claims navigation without invalidating its pending read.
-      claimNavigation();
-      return current.projectDetail !== null;
+      // The original caller reports any failure. Reselection shares the same read.
+      return current.projectDetail !== null || detailRead.catch(() => false);
     }
     return loadProjectDetail(projectId, current.selectedProjectId === projectId && current.retrySavedView);
   }
@@ -358,6 +377,8 @@ export function createProjectController(
       onActivate?.();
       return ready;
     };
+    // The user's choice takes precedence even while duplicate confirmation is open.
+    claimNavigation();
     const canContinue = navigationGuard(() => canNavigate("explicit"));
     const current = get(state);
     if (typeof selection === "string") {
@@ -446,10 +467,9 @@ export function createProjectController(
   }
 
   async function createProjects(): Promise<ProjectImportResult> {
+    const blocker = get(importBlocker);
+    if (blocker) throw new Error(blocker);
     const current = get(state);
-    if (!current.pendingFilePaths.length) throw new Error("Select a CSV, JSON, JSONL, or NDJSON file first.");
-    if (!get(canCreateProject)) throw new Error("Select at least one column in each file.");
-    if (current.creating) throw new Error("Files are already being imported.");
     const canActivate = navigationGuard();
     let indexedTabs = current.openProjectIds;
     let hashes = openHashes(current);
@@ -716,9 +736,9 @@ export function createProjectController(
   }
 
   async function saveDateTimeFormat(edit: DateTimeFormatEdit) {
-    const generation = detailGeneration;
+    const read = detailRead;
     const { datetimeFormats } = await backend.saveDateTimeFormat(edit);
-    if (disposed || generation !== detailGeneration) return;
+    if (disposed || read !== detailRead) return;
     patchActiveProject(edit.projectId, { datetime_formats: datetimeFormats ?? undefined });
   }
 
@@ -727,7 +747,7 @@ export function createProjectController(
     state: { subscribe: state.subscribe }, canCreateProject, loadProjects, updateIocs, saveDateTimeFormat,
     claimNavigation, navigationGuard, loadProjectDetail, selectProject, closeProject, refreshSelected, createProjects, cancelImport,
     deleteProject, deleteProjects, adoptTemporaryProject,
-    setPendingDescription, setPendingDelimiter, setPendingColumns, setPendingFiles, setPendingRestoreAnnotations, setPendingImportOptions,
+    setPendingDescription, setPendingDelimiter, setPendingColumns, applyMatchingColumns, setPendingFiles, setPendingRestoreAnnotations, setPendingImportOptions,
     resetPending, updateSummary,
   };
 }

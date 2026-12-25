@@ -13,7 +13,8 @@
   export let isLoadingProjects: boolean;
   export let projectsError: string;
 
-  const dispatch = createEventDispatcher<{ openProjects: string[]; deleteProjects: string[]; loadProjects: void }>();
+  const dispatch = createEventDispatcher<{ recentInteraction: void; openProjects: string[]; deleteProjects: string[]; loadProjects: void }>();
+  const interact = () => dispatch('recentInteraction');
   let selected = new Set<string>();
   let selectAll: HTMLInputElement;
   $: pending = new Set(deletingProjectIds);
@@ -41,7 +42,8 @@
   };
 </script>
 
-<section class="project-section" aria-label="Recent projects" aria-busy={isLoadingProjects}>
+<section class="project-section" aria-label="Recent projects" aria-busy={isLoadingProjects}
+  on:pointerdown={interact} on:focusin={interact} on:input={interact}>
   <div class="section-head">
     {#if projects.length}
       <input type="checkbox" bind:this={selectAll} aria-label="Select all recent projects" title="Select all recent projects"

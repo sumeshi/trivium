@@ -2,7 +2,7 @@
   import { createEventDispatcher, onDestroy } from 'svelte';
   import type { ImportOptions } from '../../types';
   import { columnLayout, delimiterLabel, importColumnCount, importFileName, isCsvSource, recheckedSelection, withImportColumns, type ImportColumns } from '../../imports/importOptions';
-  import type { createImportPreview } from '../../imports/importPreview';
+  import type { ColumnMatch, createImportPreview } from '../../imports/importPreview';
   import { formatCount } from '../../utils/formatCount';
   import { displayString } from '../../ipcValues';
   import ColumnPicker from '../filters/ColumnPicker.svelte';
@@ -13,20 +13,18 @@
   export let delimiter = '';
   export let options: ImportOptions;
   export let selection: ImportColumns | undefined = undefined;
-  export let paths: readonly string[] = [];
-  export let delimiters: ReadonlyMap<string, string> = new Map();
   export let hasColumnChoices = false;
-  export let matching = false;
   export let restoreAnnotations = false;
   export let disabled = false;
-  const dispatch = createEventDispatcher<{ delimiter: string; columnsChange: { paths: string[]; selection: ImportColumns } }>();
-  const { state } = preview;
+  const dispatch = createEventDispatcher<{ applyColumns: void; delimiter: string; columnsChange: { paths: string[]; selection: ImportColumns } }>();
+  const { state, match } = preview;
+  $: matching = $match?.checking;
   let expanded = false;
   let choosing = false;
   let pickerOwner = '';
   $: sourceKey = selectionRevision + ':' + path;
   $: if (!expanded || disabled || pickerOwner !== sourceKey) choosing = false;
-  $: if (!choosing) {
+  $: if (!choosing && !matching) {
     preview.configure(expanded && !disabled && path
       ? { path, delimiter, importOptions: withImportColumns(options, selection), restoreAnnotations }
       : null, selectionRevision);
@@ -35,7 +33,7 @@
   $: sources = layout.sources;
   $: checked = selection && $state.result && recheckedSelection(selection, layout);
   $: mismatch = selection && $state.result && !checked;
-  $: if (path && !choosing && selection && $state.result) {
+  $: if (path && !choosing && !matching && selection && $state.result) {
     if (mismatch && !selection.check) {
       dispatch('columnsChange', { paths: [path], selection: { ...selection, check: 'schema' } });
     } else if (checked && selection.check) {
@@ -54,30 +52,14 @@
       excluded: Array.from(ids, id => [Number(id), sources[Number(id)]]),
     } });
   }
-  let matchMessage = '';
-  let skippedPaths = '';
-  $: if (!$state.result || choosing) matchMessage = '';
-  async function applyColumns() {
-    if (matching || !sources.length || excluded.size === sources.length) return;
-    matching = true;
-    matchMessage = '';
-    try {
-      const result = await preview.matchingFiles(paths, delimiters);
-      if (!result) return;
-      const { matches, changed, failed } = result;
-      if (matches.length) {
-        dispatch('columnsChange', { paths: matches, selection: checked ?? { ...layout, excluded: [] } });
-      }
-      matchMessage = matches.length ? 'Applied to ' + formatCount(matches.length, 'other file') + '.' : 'No other matches.';
-      skippedPaths = changed.join('\n');
-      if (changed.length) {
-        const skipped = changed.length === 1 ? importFileName(changed[0]) : formatCount(changed.length, 'file');
-        matchMessage += ' Skipped ' + skipped + '. Preview changed files again.';
-      }
-      if (failed) matchMessage += ' Could not check ' + formatCount(failed, 'file') + '.';
-    } finally {
-      matching = false;
+  function matchMessage({ path: source, applied, changed, failed }: ColumnMatch, visible: string | null) {
+    let message = applied ? 'Applied to ' + formatCount(applied, 'other file') + '.' : 'No other matches.';
+    if (changed.length) {
+      const skipped = changed.length === 1 ? importFileName(changed[0]) : formatCount(changed.length, 'file');
+      message += ' Skipped ' + skipped + '. Preview changed files again.';
     }
+    if (failed) message += ' Could not check ' + formatCount(failed, 'file') + '.';
+    return visible === source ? message : importFileName(source) + ': ' + message;
   }
   let headings: string[] = [];
   $: if (!choosing) {
@@ -117,7 +99,7 @@
       </div>
       {#if $state.error || mismatch}
         <p class="preview-error" role="status">{$state.error || 'Columns changed. Review the import settings or reset the column selection.'}</p>
-        {#if selection}<button type="button" class="delimiter-suggestion" on:click={() => chooseColumns(new Set())}>Reset columns</button>{/if}
+        {#if selection}<button type="button" class="delimiter-suggestion" disabled={disabled || matching} on:click={() => chooseColumns(new Set())}>Reset columns</button>{/if}
       {/if}
       {#if $state.result && !mismatch}
         {#if suggestion !== null && suggestion !== undefined && suggestion !== (delimiter || ',')}
@@ -151,17 +133,21 @@
           <span>{$state.result.encoding}{$state.result.bom ? ' (BOM)' : ''}</span>
           {#if $state.result.truncated}<span>Limited sample</span>{/if}
         </div>
-        {#if paths.length > 1 && hasColumnChoices && excluded.size < sources.length && !choosing}
-          <button type="button" class="apply-columns" disabled={disabled || matching} on:click={applyColumns}>
+        {#if hasColumnChoices && excluded.size < sources.length && !choosing}
+          <button type="button" class="apply-columns" disabled={disabled || matching} on:click={() => dispatch('applyColumns')}>
             {matching ? 'Checking files…' : 'Apply to matching files'}
           </button>
         {/if}
-        {#if matchMessage}<p class="preview-warning" role="status" title={skippedPaths || undefined}>{matchMessage}</p>{/if}
         {#each $state.result.warnings as warning}<p class="preview-warning">{warning}</p>{/each}
       {/if}
     </section>
   {/if}
 </details>
+{#if $match?.checking}
+  {#if !expanded || !$state.result}<p class="preview-warning" role="status">Checking files…</p>{/if}
+{:else if $match && !choosing}
+  <p class="preview-warning" role="status" title={$match.changed.join('\n') || undefined}>{matchMessage($match, path)}</p>
+{/if}
 
 <style>
   section { margin-top: 7px; min-width: 0; }

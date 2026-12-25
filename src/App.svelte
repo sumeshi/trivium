@@ -75,9 +75,13 @@ The project stays in Recent either way.`,
   });
 
   let sidebarOpen = true;
-  let sidebarOwner: string | symbol = Symbol();
-  // Repeated selections of one case share the same pending detail read.
-  const claimSidebar = (owner: string | symbol = Symbol()) => (sidebarOwner = owner);
+  type SidebarAction = 'drop' | 'import' | 'open';
+  let sidebarOwner: { action?: SidebarAction } = {};
+  const claimSidebar = (action?: SidebarAction) => (sidebarOwner = { action });
+  function beginNavigation(action: 'import' | 'open') {
+    const owner = claimSidebar(action);
+    return sidebarOpen ? owner : null;
+  }
   let sidebar: Sidebar | null = null;
   let deleteErrors = new Map<string, string>();
   let deleteCandidates: { id: string; name: string }[] | null = null;
@@ -150,7 +154,7 @@ The project stays in Recent either way.`,
   const hasOpenDialog = () => document.querySelector('dialog:modal, [aria-modal="true"]:not(.workspace-drawer)') !== null;
   const fileDrop = createFileDrop({
     resolve: (batch, accept, retain) => {
-      if (accept) claimSidebar();
+      if (accept) claimSidebar('drop');
       return invoke<boolean>('resolve_file_drop', { batch, accept, retain }).catch(() => {
         if (accept && !appDestroyed) showToast('Could not access dropped files.', 'error');
         return false;
@@ -163,8 +167,9 @@ The project stays in Recent either way.`,
       : hasOpenDialog() ? 'Close the dialog before adding files.' : null,
     select: (paths) => {
       selectImportFiles(paths);
-      sidebarOpen = true;
       const owner = sidebarOwner;
+      if (owner.action !== 'drop') return;
+      sidebarOpen = true;
       void tick().then(() => {
         if (sidebarOpen && owner === sidebarOwner && !workspaceBlocked) {
           document.querySelector<HTMLElement>('.workspace-drawer [aria-label="CSV delimiter"], .workspace-drawer .button.primary')?.focus();
@@ -302,8 +307,13 @@ The project stays in Recent either way.`,
   $: analysisBusy = $pendingAnalysisTab !== null;
   // Capture before the initiating action starts its job. Later input keeps the current view.
   function claimWorkspace() {
-    if (sidebarOpen && typeof sidebarOwner === 'string') claimSidebar();
+    if (sidebarOpen && sidebarOwner.action === 'open') claimSidebar();
     if ($pendingAnalysisTab || (!sidebarOpen && !tabCloseBusy)) projectController.claimNavigation();
+  }
+  function claimRecent() {
+    if (sidebarOwner.action !== 'import' && sidebarOwner.action !== 'drop') return;
+    claimSidebar();
+    projectController.claimNavigation();
   }
   const canLeaveProject = () => {
     const message = activeView?.unsavedDraftMessage();
@@ -345,7 +355,7 @@ The project stays in Recent either way.`,
 
   const createProject = async () => {
     if (editsBlocked() || $pendingDrop) return;
-    const owner = sidebarOpen ? claimSidebar() : null;
+    const owner = beginNavigation('import');
     try {
       await acceptSave(async () => {
         captureActive();
@@ -490,7 +500,7 @@ The project stays in Recent either way.`,
   const handleSelectProject = async (selection: string | string[], onActivate?: () => void) => {
     const projectId = typeof selection === 'string' ? selection : selection[0];
     if (editsBlocked() || (projectId !== $projectState.selectedProjectId && !canLeaveProject())) return;
-    const owner = sidebarOpen ? claimSidebar(projectId) : null;
+    const owner = beginNavigation('open');
     try {
       return await acceptSave(async () => {
         captureActive();
@@ -731,9 +741,11 @@ The project stays in Recent either way.`,
       canCreateProject={$canCreateProject && !$pendingDrop}
       on:descriptionChange={(e) => projectController.setPendingDescription(e.detail)}
       on:delimiterChange={(e) => projectController.setPendingDelimiter(e.detail.path, e.detail.delimiter)}
+      on:applyColumns={projectController.applyMatchingColumns}
       on:columnsChange={(e) => projectController.setPendingColumns(e.detail.paths, e.detail.selection)}
       on:restoreAnnotationsChange={(e) => projectController.setPendingRestoreAnnotations(e.detail)}
       on:importOptionsChange={(e) => projectController.setPendingImportOptions(e.detail)}
+      on:recentInteraction={claimRecent}
       on:openProjects={(e) => handleSelectProject(e.detail)}
       on:deleteProjects={(e) => requestDeleteProjects(e.detail)}
       on:pickCsv={pickCsv}

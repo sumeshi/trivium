@@ -126,7 +126,11 @@ test('matching compares full ordered sources with each file’s delimiter before
   preview.configure({ path: paths[0], importOptions: { ...defaultImportOptions(), excludedColumns: [[2, 'key']] } });
   await tick();
   assert.deepEqual(calls, ['source.csv']);
-  assert.deepEqual(await preview.matchingFiles(paths, new Map([['other.csv', ';']])), { matches: ['other.csv'], changed: [], failed: 1 });
+  await preview.matchingFiles(paths, new Map([['other.csv', ';']]), (matches, selection) => {
+    assert.deepEqual(matches, ['other.csv']);
+    assert.deepEqual(selection.excluded, [[2, 'key']]);
+  });
+  assert.deepEqual(get(preview.match), { checking: false, path: 'source.csv', applied: 1, changed: [], failed: 1 });
   assert.deepEqual(calls, paths.filter(path => path !== 'skip.json'));
   assert.equal(preview.sourceToken('other.csv'), 'preview-token');
   assert.equal(preview.sourceToken('long.csv'), undefined);
@@ -146,13 +150,18 @@ test('matching skips changed files until a fresh visible preview, even when the 
   await view('reviewed.csv');
   await view('source.csv');
   version = 'changed';
-  const match = () => preview.matchingFiles(paths, new Map());
-  assert.deepEqual(await match(), { matches: ['new.csv'], changed: ['reviewed.csv'], failed: 0 });
+  const match = async () => {
+    const applied: string[] = [];
+    await preview.matchingFiles(paths, new Map(), matches => applied.push(...matches));
+    return applied;
+  };
+  assert.deepEqual(await match(), ['new.csv']);
+  assert.deepEqual(get(preview.match), { checking: false, path: 'source.csv', applied: 1, changed: ['reviewed.csv'], failed: 0 });
   assert.equal(preview.sourceToken('reviewed.csv'), 'reviewed.csv:original');
   assert.equal(preview.sourceToken('new.csv'), 'new.csv:changed');
   await view('reviewed.csv');
   await view('source.csv');
-  assert.deepEqual((await match())?.matches, ['reviewed.csv', 'new.csv']);
+  assert.deepEqual(await match(), ['reviewed.csv', 'new.csv']);
   assert.equal(preview.sourceToken('reviewed.csv'), 'reviewed.csv:changed');
   preview.dispose();
 });
@@ -170,11 +179,13 @@ test('changing the import selection cancels the batch without applying any earli
   });
   preview.configure({ path: 'source.jsonl' });
   await tick();
-  const pending = preview.matchingFiles(['match.ndjson', 'held.json', 'last.jsonl'], new Map());
+  const pending = preview.matchingFiles(['source.jsonl', 'match.ndjson', 'held.json', 'last.jsonl'], new Map(), () => assert.fail('stale match'));
   await tick();
+  preview.reset();
   preview.configure({ path: 'source.jsonl' }, 1);
+  await pending;
   held.resolve(sample);
-  assert.equal(await pending, undefined);
+  assert.equal(get(preview.match), null);
   assert.equal(preview.sourceToken('match.ndjson'), undefined);
   assert.equal(preview.sourceToken('held.json'), undefined);
   assert.equal(cancelled.length, 1);

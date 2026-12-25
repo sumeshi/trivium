@@ -151,6 +151,17 @@ assert.deepEqual(imports,['draft.csv']);
 app.$destroy();clearMocks();
 `));
 
+test('late drop approval stages the files without reopening a dismissed drawer', () => runSvelteTest(appFixture + String.raw`
+const approval=Promise.withResolvers();
+mockIPC(command=>{assert.equal(command,'resolve_file_drop');return approval.promise;});
+const dropping=state.fileDrop.handle({type:'drop',batch:'delayed',paths:['log.csv'],ignored:0});
+state.closeSidebar();
+approval.resolve(true);await dropping;
+assert.equal(app.$capture_state().sidebarOpen,false);
+assert.deepEqual(get(state.projectState).pendingFilePaths,['log.csv']);
+app.$destroy();clearMocks();
+`));
+
 test('a delayed Recent selection cannot hide a later drop or file picker', () => runSvelteTest(appFixture + String.raw`
 let resolveRead;
 mockIPC((command,args)=>{
@@ -183,7 +194,7 @@ await tick();
 state.handleWindowKeydown({key:'Enter'});
 read.resolve(detail('a'));await selecting;
 assert.equal(get(state.projectState).projectDetail.project.meta.id,'a');
-assert.equal(app.$capture_state().sidebarOpen,true,'dismissing the drawer would cancel column matching');
+assert.equal(app.$capture_state().sidebarOpen,true,'the newer action keeps the drawer open');
 await state.handleSelectProject(['a']);
 assert.equal(app.$capture_state().sidebarOpen,false,'a fresh selection still dismisses the drawer');
 app.$destroy();clearMocks();
@@ -204,11 +215,47 @@ await new Promise(resolve=>setImmediate(resolve));
 finishImport(summary('imported'));await importing;
 assert.equal(app.$capture_state().sidebarOpen,true);
 assert.equal(get(state.projectState).isLoadingDetail,true);
-await state.handleSelectProject('b');
+const reselecting=state.handleSelectProject('b');
+await tick();
 assert.equal(app.$capture_state().sidebarOpen,true,'the repeated selection waits for the same read');
-finishRead(detail('b'));await selecting;
+finishRead(detail('b'));await Promise.all([selecting,reselecting]);
 assert.equal(app.$capture_state().sidebarOpen,false);
 assert.equal(get(state.projectState).selectedProjectId,'b');
+app.$destroy();clearMocks();
+`));
+
+test('a later Recent interaction keeps both the drawer and the active tab through import completion', () => runSvelteTest(appFixture + String.raw`
+const last=Promise.withResolvers(),second=Promise.withResolvers(),confirm=Promise.withResolvers(),prompted=Promise.withResolvers();
+const project=id=>({meta:{...summary(id).meta,source_sha256:id==='a'||id==='b'?'same':id}});
+mockIPC((command,args)=>{
+ if(command==='create_project') return args.payload.path==='new.csv'?last.promise:second.promise;
+ if(command==='list_projects') return {projects:listedProjects.map(project),warnings:[]};
+ if(command==='load_project') return detail(args.request.projectId);
+ if(command==='plugin:dialog|message'){prompted.resolve();return confirm.promise;}
+ throw Error(command);
+});
+await state.projectController.loadProjects(true);
+await state.handleSelectProject('a');
+app.$inject_state({sidebarOpen:true});await tick();
+state.selectImportFiles(['new.csv']);
+const importing=state.createProject();
+state.claimRecent();
+listedProjects.push('new');
+last.resolve(project('new'));await importing;
+assert.equal(app.$capture_state().sidebarOpen,true);
+assert.equal(get(state.projectState).selectedProjectId,'a');
+assert.deepEqual(get(state.projectState).openProjectIds,['a','new']);
+
+state.selectImportFiles(['other.csv']);
+const batch=state.createProject();
+const opening=state.handleSelectProject(['b']);
+await prompted.promise;
+listedProjects.push('other');
+second.resolve(project('other'));await batch;
+assert.equal(get(state.projectState).selectedProjectId,'a');
+confirm.resolve('Open anyway');await opening;
+assert.equal(get(state.projectState).selectedProjectId,'b');
+assert.equal(app.$capture_state().sidebarOpen,false);
 app.$destroy();clearMocks();
 `));
 
@@ -268,7 +315,7 @@ heldReads.set('a',()=>{read();return reply;});
 
 const selecting=state.handleSelectProject('a');
 await started;
-await state.handleSelectProject('a');
+const reselecting=state.handleSelectProject('a');
 assert.deepEqual(loaded,['a'],'a repeated selection does not start another read');
 assert.equal(get(state.projectState).isLoadingDetail,true);
 assert.equal(app.$capture_state().sidebarOpen,true);
@@ -277,7 +324,7 @@ state.closeSidebar();
 await tick();
 app.$inject_state({sidebarOpen:true});
 resolveRead(detail('a'));
-await selecting;
+await Promise.all([selecting,reselecting]);
 assert.equal(get(state.projectState).projectDetail.project.meta.id,'a');
 assert.equal(app.$capture_state().sidebarOpen,true,'the first selection does not own the reopened drawer');
 await state.handleSelectProject('a');
