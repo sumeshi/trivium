@@ -301,19 +301,19 @@ test("an invalid IOC query can be corrected without poisoning export or close", 
   });
 });
 
-for (const undoRejection of [
+for (const rejection of [
   "No bulk operation to undo.",
   "Annotation changed since the bulk operation; undo would overwrite it.",
 ]) {
-  test(`Bulk and IOC Undo keep export and close available after: ${undoRejection}`, async () => {
-    const projectId = undoRejection;
+  test(`Bulk and IOC Undo keep export and close available after: ${rejection}`, async () => {
+    const projectId = rejection;
     const gate = deferred();
     const order: string[] = [];
     await withBackend(async command => {
       order.push(command);
       if (command === "bulk_undo") {
         await gate.promise;
-        throw { undoRejection };
+        throw { rejection, refreshAnnotations: true };
       }
       assert.equal(command, "export_project");
       return { rows: 2 };
@@ -321,7 +321,7 @@ for (const undoRejection of [
       const project = { project: { meta: { id: projectId } } } as LoadProjectResponse;
       const editor = createIocEditor({ backend: () => backend, project: () => project, saved() {} });
       editor.initialize(projectId, []);
-      const direct = assert.rejects(backend.bulkUndo({ projectId }), { message: undoRejection });
+      const direct = assert.rejects(backend.bulkUndo({ projectId }), { message: rejection });
       const fromIoc = editor.undo();
       const exporting = backend.exportProject({ projectId, destination: "/synthetic/rows.csv" });
       sealSaveAdmission();
@@ -337,7 +337,7 @@ for (const undoRejection of [
 
       const [, undone, exported] = await Promise.all([direct, fromIoc, exporting, closing]);
       assert.equal(undone, false);
-      assert.equal(get(editor.state).error, undoRejection);
+      assert.equal(get(editor.state).error, rejection);
       assert.equal(exported.rows, 2);
       assert.deepEqual(order, ["bulk_undo", "bulk_undo", "export_project"]);
       editor.dispose();

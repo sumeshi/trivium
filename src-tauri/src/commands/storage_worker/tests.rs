@@ -3,6 +3,7 @@ use std::{
     sync::mpsc,
     time::{Duration, Instant},
 };
+use trivium_engine::error::BulkUndoRejection;
 
 fn receive<T>(receiver: &mut StorageReply<T>) -> Result<T, String> {
     receive_value(receiver).map_err(StorageWriteFailure::into_message)
@@ -88,15 +89,20 @@ fn expected_rejections_do_not_poison_the_save_failure_ledger() {
         ))),
         AppError::MemoConflict,
         AppError::InvalidIocRules("Invalid IOC rule.".into()),
-        AppError::BulkUndoRejected(trivium_engine::error::BulkUndoRejection::NoOperation),
+        AppError::BulkUndoRejected(BulkUndoRejection::NoOperation),
+        AppError::BulkUndoRejected(BulkUndoRejection::AnnotationChanged),
     ] {
+        let expected = match &rejection {
+            AppError::BulkUndoRejected(_) => {
+                serde_json::json!({ "rejection": rejection.to_string(), "refreshAnnotations": true })
+            }
+            _ => serde_json::json!({ "rejection": rejection.to_string() }),
+        };
         let mut reply = pool
             .submit::<(), _>(Uuid::new_v4(), move || Err(rejection))
             .unwrap();
-        assert!(matches!(
-            receive_value(&mut reply),
-            Err(StorageWriteFailure::Rejected { .. })
-        ));
+        let failure = receive_value(&mut reply).unwrap_err();
+        assert_eq!(serde_json::to_value(failure).unwrap(), expected);
     }
     let mut drained = pool.seal_and_drain().unwrap();
     assert!(receive_value(&mut drained).result.is_ok());

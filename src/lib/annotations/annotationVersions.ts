@@ -1,5 +1,5 @@
 import { get, writable } from "svelte/store";
-import type { AnnotationChange, AnnotationVersion, GroupKind, QueryRowsResponse, TagCondition } from "../generated/engine";
+import type { AnnotationChange, AnnotationVersion, BulkApplied, GroupKind, QueryRowsResponse, TagCondition } from "../generated/engine";
 import type { ConditionNode, QueryFilters } from "../types";
 
 export type RowChange = AnnotationChange & { unchangedTagsFor?: QueryFilters };
@@ -38,6 +38,7 @@ export function followsSnapshot(previous: AnnotationSnapshot, edit: AnnotationCo
 }
 
 type Versions = AnnotationSnapshot & { all: number; flags: number; tags: number };
+const initialVersion: Versions = { revision: 0, all: 0, flags: 0, tags: 0 };
 const versions = writable<Record<string, Versions>>({});
 export const annotationVersions = { subscribe: versions.subscribe };
 const changes = writable<AnnotationEvent | null>(null);
@@ -50,16 +51,15 @@ export const annotationWriteVersion = (projectId: string) => writes.get(projectI
 // A commit and its refreshed page can arrive in either order, even across tabs.
 export function invalidateAnnotationAnalyses(projectId: string, snapshot?: AnnotationCommit, change?: AnnotationChange): void {
   const current = get(versions);
-  const previous = current[projectId];
-  const last = previous ?? { revision: 0 };
+  const last = current[projectId] ?? initialVersion;
   if (snapshot && sameSnapshot(last, snapshot)) return;
   const unknown = !change || (snapshot && !followsSnapshot(last, snapshot));
   const { revision, generation } = snapshot ?? last;
-  const all = (previous?.all ?? 0) + 1;
+  const all = last.all + 1;
   versions.set({ ...current, [projectId]: {
     revision, generation, all,
-    flags: unknown || change.flag !== change.previousFlag ? all : previous?.flags ?? 0,
-    tags: unknown || change.tagsChanged ? all : previous?.tags ?? 0,
+    flags: unknown || change.flag !== change.previousFlag ? all : last.flags,
+    tags: unknown || change.tagsChanged ? all : last.tags,
   } });
 }
 
@@ -74,9 +74,10 @@ export function markAnnotationsChanged(projectId: string, change?: RowChange, sn
   publish({ projectId, kind: "single", change }, snapshot);
 }
 
-/** Bulk writes can complete after their drawer closes; cached rows still change. */
-export function markBulkAnnotationsChanged(projectId: string, snapshot?: AnnotationCommit): void {
-  publish({ projectId, kind: "bulk" }, snapshot);
+/** Another writer may already have applied the requested changes. */
+export function markBulkAnnotationsChanged(projectId: string, result?: BulkApplied): void {
+  if (result?.updated === 0 && sameSnapshot(get(versions)[projectId] ?? initialVersion, result)) return;
+  publish({ projectId, kind: "bulk" }, result);
 }
 
 export function forgetAnnotationVersion(projectId: string): void {

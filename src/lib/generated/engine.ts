@@ -638,7 +638,7 @@ remove_tags?: Array<string>,
  * `None` keeps the stored bookmark state; `Some(false)` clears it.
  */
 bookmarked?: boolean | null, };
-export type BulkCount = { count: number,
+export type BulkCount = { count: number, annotation_snapshot: AnnotationVersion,
 /**
  * Binds the edit, reviewed result, row set, evidence and annotation versions.
  */

@@ -3,13 +3,12 @@ import { test } from "node:test";
 
 import {
   BulkPreviewStaleError,
-  BulkUndoRejectedError,
   ERROR_MESSAGES,
   StorageRejectedError,
   errorMessage,
   importSourceErrorMessage,
   isBulkPreviewStale,
-  isBulkUndoRejected,
+  requestsAnnotationRefresh,
   isJobCancelled,
   isJobLimitError,
   isMemoConflict,
@@ -96,12 +95,14 @@ test("cancellation and capacity errors match current engine and desktop messages
   }
 });
 
-test("envelope classifications preserve their dedicated error types and messages", () => {
-  const undo = new BulkUndoRejectedError("No bulk operation to undo.");
-  assert.equal(isBulkUndoRejected(undo), true);
-  assert.equal(isBulkUndoRejected(wrapped(undo)), true);
-  assert.equal(isBulkUndoRejected("No bulk operation to undo."), false);
+test("only marked storage rejections request an annotation refresh", () => {
+  const rejection = "The annotation changed.";
+  assert.equal(requestsAnnotationRefresh({ rejection, refreshAnnotations: true }), true);
+  assert.equal(requestsAnnotationRefresh({ rejection }), false);
+  assert.equal(requestsAnnotationRefresh({ refreshAnnotations: true }), false);
+});
 
+test("import source errors retain their own messages", () => {
   assert.equal(importSourceErrorMessage({ sourceError: "IOC CSV line 3: invalid flag" }), "IOC CSV line 3: invalid flag");
   for (const error of [null, undefined, "Import failed.", new Error("Import failed."), { sourceError: 1 }]) {
     assert.equal(importSourceErrorMessage(error), null);

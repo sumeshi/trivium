@@ -7,7 +7,7 @@ use crate::{
     annotation::AnnotationPatch,
     error::AppError,
     jobs::JobContext,
-    storage::{apply_bulk_patch, undo_bulk_patch},
+    storage::{apply_bulk_patch, undo_bulk_patch, AnnotationVersion},
     store::ProjectsStore,
 };
 
@@ -61,6 +61,7 @@ pub type BulkApplyRequest = ResultRequest<BulkApplyPayload>;
 #[derive(Debug, Serialize, ts_rs::TS)]
 pub struct BulkCount {
     pub count: usize,
+    pub annotation_snapshot: AnnotationVersion,
     /// Binds the edit, reviewed result, row set, evidence and annotation versions.
     #[serde(rename = "previewToken")]
     pub preview_token: String,
@@ -146,6 +147,7 @@ pub fn bulk_preview_with_job(
     )?;
     Ok(BulkCount {
         count: target.source.rows.len(),
+        annotation_snapshot: target.source.annotation_version,
         preview_token: target.token,
     })
 }

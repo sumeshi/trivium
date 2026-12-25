@@ -170,19 +170,19 @@ import { createWorkspaceController } from './src/lib/workspace/controller.ts';
 import { annotationChanges, annotationVersions } from './src/lib/annotations/annotationVersions.ts';
 import { createWorkspaceAnnotationObserver } from './src/lib/workspace/annotations.ts';
 globalThis.window = {};
-let updated = 0, revision = 0;
+let reply;
 mockIPC(command => {
   if (command === 'bulk_preview') return { count: 1, previewToken: 'checked' };
   assert.ok(command === 'bulk_update' || command === 'bulk_undo');
-  revision += updated;
+  if (reply.rejection) throw reply;
   // Let a page observe Undo before the write response reaches the UI.
-  if (command === 'bulk_undo') workspace.observeAnnotations({ revision });
-  return { updated, revision };
+  if (command === 'bulk_undo') workspace.observeAnnotations(reply);
+  return reply;
 });
 const workspace = createWorkspaceController();
 globalThis.__workspace = workspace;
 workspace.currentProjectId.set('case');
-workspace.observeAnnotations({ revision });
+workspace.observeAnnotations({ revision: 0 });
 workspace.projectDetail.set({project:{meta:{id:'case',total_records:1}},columns:[]});
 workspace.queryCountKnown.set(true);
 workspace.totalFilteredRows.set(1);
@@ -195,19 +195,31 @@ const unsubscribe = annotationChanges.subscribe(event => { if (event) changes.pu
 createWorkspaceAnnotationObserver(workspace, () => refreshes++).initialize();
 panel.$capture_state().chooseFlag('critical');
 await tick();
-for (const operation of ['apply', 'undo']) {
-  for (updated of [0, 1]) {
-    await panel.$capture_state().run(operation);
-    await tick();
-    workspace.observeAnnotations({ revision });
-    expected += updated;
-    assert.equal(panel.$capture_state().count, updated);
+async function run(operation, result, changed) {
+  reply = result;
+  await panel.$capture_state().run(operation);
+  await tick();
+  if (result.rejection) assert.equal(panel.$capture_state().operationError, result.rejection);
+  else {
+    workspace.observeAnnotations(result);
+    assert.equal(panel.$capture_state().count, result.updated);
     assert.equal(get(workspace.bulkEditor).draft, null);
-    assert.equal(refreshes, expected, operation + ' table refresh');
-    assert.equal(get(annotationVersions).case?.all ?? 0, expected, operation + ' analyses');
-    assert.deepEqual(changes, Array.from({ length: expected }, () => ({ projectId: 'case', kind: 'bulk' })), operation + ' cached rows');
   }
+  if (changed) expected++;
+  assert.equal(refreshes, expected, operation + ' table refresh');
+  assert.equal(get(annotationVersions).case?.all ?? 0, expected, operation + ' analyses');
+  assert.deepEqual(changes, Array.from({ length: expected }, () => ({ projectId: 'case', kind: 'bulk' })), operation + ' cached rows');
 }
+await run('apply', { updated: 0, revision: 0 }, false);
+await run('apply', { updated: 1, revision: 1 }, true);
+await run('undo', { updated: 0, revision: 1 }, false);
+await run('undo', { updated: 1, revision: 2 }, true);
+await run('apply', { updated: 0, revision: 3, generation: 'external' }, true);
+await run('apply', { updated: 0, revision: 3, generation: 'external' }, false);
+await run('apply', { updated: 0, revision: 3, generation: 'restored' }, true);
+await run('undo', { rejection: 'Project not found.' }, false);
+await run('undo', { rejection: 'No operation.', refreshAnnotations: true }, true);
+await run('undo', { rejection: 'Conflict.', refreshAnnotations: true }, true);
 unsubscribe(); panel.$destroy(); workspace.dispose(); clearMocks();
 `));
 

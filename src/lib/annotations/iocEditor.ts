@@ -4,7 +4,7 @@ import type { Backend } from '../backend';
 import type { IocCellMatch } from '../generated/engine';
 import type { CellKind, IocEntry, LoadProjectResponse } from '../types';
 import { createCellIocEntry, iocEntryError, IocRuleSourceError, isIocRuleSourceError, prepareIocEntry } from './iocRules.ts';
-import { errorMessage, isBulkUndoRejected, isResultChanged } from '../errors.ts';
+import { errorMessage, isResultChanged } from '../errors.ts';
 import { acceptSave, acceptSavePreparation } from '../workspace/saveDrain.ts';
 
 export interface IocEditorState {
@@ -221,7 +221,7 @@ export function createIocEditor(options: EditorOptions) {
         if (current()) {
           notice(`${formatCount(result.updated, 'row')} restored.`);
         }
-      }, isBulkUndoRejected);
+      });
     },
     dispose() {
       disposed = true;

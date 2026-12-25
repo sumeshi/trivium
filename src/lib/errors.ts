@@ -84,10 +84,9 @@ export function importSourceErrorMessage(error: unknown): string | null {
     && typeof error.sourceError === "string" ? error.sourceError : null;
 }
 
-export class BulkUndoRejectedError extends Error {}
-
-export function isBulkUndoRejected(error: unknown): boolean {
-  return matchesError(error, current => current instanceof BulkUndoRejectedError);
+export function requestsAnnotationRefresh(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "refreshAnnotations" in error
+    && error.refreshAnnotations === true && rejectionMessage(error) !== null;
 }
 
 export function isJobLimitError(error: unknown): boolean {

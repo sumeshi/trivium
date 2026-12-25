@@ -246,6 +246,11 @@ pub enum StorageWriteFailure {
     Rejected {
         #[serde(rename = "rejection")]
         message: String,
+        #[serde(
+            rename = "refreshAnnotations",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        refresh_annotations: bool,
     },
     Other(String),
 }
@@ -254,12 +259,17 @@ impl StorageWriteFailure {
     pub(crate) fn rejected(message: impl Into<String>) -> Self {
         Self::Rejected {
             message: message.into(),
+            refresh_annotations: false,
         }
     }
 
     pub(crate) fn from_app_error(error: AppError) -> Self {
         if error.is_rejection() {
-            Self::rejected(error.to_string())
+            Self::Rejected {
+                message: error.to_string(),
+                // An external edit or Undo may have invalidated the displayed rows.
+                refresh_annotations: matches!(error, AppError::BulkUndoRejected(_)),
+            }
         } else {
             Self::Other(error.to_string())
         }
@@ -267,7 +277,7 @@ impl StorageWriteFailure {
 
     pub(crate) fn into_message(self) -> String {
         match self {
-            Self::Rejected { message } | Self::Other(message) => message,
+            Self::Rejected { message, .. } | Self::Other(message) => message,
         }
     }
 }

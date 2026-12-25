@@ -61,7 +61,7 @@ test("reopening an older backup accepts its lower revision and subsequent edits 
   assert.equal(get(workspace.resultAnnotationVersion), 3);
   workspace.observeAnnotations({ revision: 4 });
   assert.equal(get(workspace.resultAnnotationVersion), 4, "a newer page alone can invalidate filtered analyses");
-  markBulkAnnotationsChanged(projectId, { revision: 4 });
+  markBulkAnnotationsChanged(projectId, { updated: 1, revision: 4 });
   assert.equal(version(), 4);
   assert.equal(get(workspace.resultAnnotationVersion), 4);
   workspace.dispose();

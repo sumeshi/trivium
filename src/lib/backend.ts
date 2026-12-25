@@ -10,7 +10,7 @@ import { conditionTags, markAnnotationsChanged, markBulkAnnotationsChanged, forg
 import { acceptSave, trackAcceptedSave } from "./workspace/saveDrain.ts";
 import { waitForWorkspaceSave } from "./workspace/session.ts";
 import { applyBulkAnnotation } from "./annotations/bulkAnnotation.ts";
-import { BulkUndoRejectedError, importSourceErrorMessage, isBulkUndoRejected, isJobCancelled, isMemoConflict, isResultChanged, rethrowStorageRejection } from "./errors.ts";
+import { importSourceErrorMessage, isJobCancelled, isMemoConflict, isResultChanged, requestsAnnotationRefresh, rethrowStorageRejection } from "./errors.ts";
 import { IocRuleSourceError, isIocRuleSourceError, persistAndApplyIocRule, type ApplyIocRuleArgs, type IocApplyProgress, type IocApplyResult } from "./annotations/iocRules.ts";
 import type {
   IocEntry,
@@ -333,14 +333,14 @@ function invokePayload<T>(command: string, { requestId, ...payload }: RequestOwn
 }
 
 function rethrowConflict(projectIds: readonly string[], error: unknown): never {
-  if (isResultChanged(error) || isMemoConflict(error)) {
+  if (isResultChanged(error) || isMemoConflict(error) || requestsAnnotationRefresh(error)) {
     for (const id of projectIds) markBulkAnnotationsChanged(id);
   }
   rethrowStorageRejection(error);
 }
 
 function invokeResult<T>(
-  command: string, payload: Record<string, unknown>, args: BulkAnnotateArgs | ExportProjectArgs | ComparisonRows,
+  command: string, payload: Record<string, unknown>, args: RequestOwned & { projectId: string; expectedResultToken?: string },
 ): Promise<T> {
   if (args.expectedResultToken) payload.expectedResultToken = args.expectedResultToken;
   return invokeOwned<T>(command, { payload }, args).catch(error => rethrowConflict([args.projectId], error));
@@ -592,8 +592,12 @@ class NativeBackend implements Backend {
     return this.openAnalysisCsv("open_nearby_csv", args, "Nearby events");
   }
 
-  bulkPreview(args: BulkAnnotateArgs): Promise<BulkCount> {
-    return invokeResult("bulk_preview", bulkFields(args), args);
+  async bulkPreview(args: BulkAnnotateArgs): Promise<BulkCount> {
+    const { projectId } = args;
+    const preview = await invokeResult<Wire.BulkCount>("bulk_preview", bulkFields(args), args);
+    // Empty targets skip the write, so this is the only snapshot we will receive.
+    if (preview.count === 0) markBulkAnnotationsChanged(projectId, { updated: 0, ...preview.annotation_snapshot });
+    return preview;
   }
 
   bulkApply(args: BulkAnnotateArgs, isCurrent: () => boolean): Promise<BulkApplied | null> {
@@ -620,27 +624,17 @@ class NativeBackend implements Backend {
 
   private async performBulkUpdate(args: BulkUpdateArgs): Promise<BulkApplied> {
     const result = await invokeResult<Wire.BulkApplied>("bulk_update", { ...bulkFields(args), previewToken: args.previewToken }, args);
-    if (result.updated > 0) markBulkAnnotationsChanged(args.projectId, result);
+    markBulkAnnotationsChanged(args.projectId, result);
     return result;
   }
 
   async bulkUndo(args: BulkUndoArgs): Promise<BulkApplied> {
     const snapshot = structuredClone(args);
     return queueAnnotationWrite(snapshot.projectId, async () => {
-      const result = await invokeOwned<Wire.BulkApplied>("bulk_undo", {
-        payload: {
-          projectId: snapshot.projectId,
-        },
-      }, snapshot).catch((error: unknown) => {
-        if (typeof error === "object" && error !== null && "undoRejection" in error
-          && typeof error.undoRejection === "string") {
-          throw new BulkUndoRejectedError(error.undoRejection);
-        }
-        throw error;
-      });
-      if (result.updated > 0) markBulkAnnotationsChanged(snapshot.projectId, result);
+      const result = await invokeResult<Wire.BulkApplied>("bulk_undo", { projectId: snapshot.projectId }, snapshot);
+      markBulkAnnotationsChanged(snapshot.projectId, result);
       return result;
-    }, { expectedFailure: isBulkUndoRejected });
+    });
   }
 
   saveIocs(args: SaveIocsArgs): Promise<void> {

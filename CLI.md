@@ -194,7 +194,7 @@ Supply at least one column ID. The format may also specify `valueGroup`, `valida
 | --- | --- | --- |
 | `export` | **`projectId`**, **`destination`**, Filters, Sort, `scope`, `rowIndices`, `columns`, `includeAnnotations`, `expectedResultToken`, `allowOverwrite` | CSV on disk, `rows`, `columns` (header labels), `columnIds` (data column IDs) (warnings are top-level) |
 | `update_flag` | **`projectId`**, **`row_index`**, Patch, `expectedMemo` | Updated `entry`, `revision` |
-| `bulk_preview` | **`projectId`**, **`target`**, Filters, Sort, Patch, `rowIndices`, `expectedResultToken` | `count`, `previewToken` |
+| `bulk_preview` | **`projectId`**, **`target`**, Filters, Sort, Patch, `rowIndices`, `expectedResultToken` | `count`, `previewToken`, `annotation_snapshot` |
 | `bulk_apply` | Same as `bulk_preview` plus **`previewToken`** | `updated`, `revision` |
 | `bulk_undo` | **`projectId`** | Undoes the latest changed bulk edit if there are no conflicts |
 | `load_view` | **`projectId`** | `state`, `status`, `revision` |

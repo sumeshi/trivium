@@ -55,7 +55,7 @@ test("a stale bulk preview refreshes the results without blocking a retry, expor
     await withBackend(async command => {
       if (command === "bulk_preview") return { count: 1, previewToken: "token" };
       if (command === "bulk_update") {
-        if (++attempts === 1) throw reason;
+        if (++attempts === 1) throw { rejection: reason };
         return { updated: 1 };
       }
       assert.equal(command, "export_project");
@@ -161,17 +161,46 @@ test("a stale queued Apply skips both native stages and does not block a subsequ
   });
 });
 
-test("a zero-row Apply retains the existing annotations and Undo before the next snapshot", async () => {
+test("empty bulk and IOC previews reconcile external changes without writing or replacing Undo", async () => {
+  const projectId = "empty-whole-apply";
   const calls: string[] = [];
+  const snapshot = { revision: 2, generation: "external" };
   await withBackend(command => {
     calls.push(command);
-    if (command === "bulk_preview") return { count: 0, previewToken: "empty" };
+    if (command === "save_iocs") return;
+    if (command === "bulk_preview") return { count: 0, previewToken: "empty", annotation_snapshot: snapshot };
     assert.equal(command, "export_project"); return { rows: 0, columns: [], columnIds: [], warnings: [] };
   }, async api => {
-    assert.deepEqual(await api.bulkApply({ projectId: "empty-whole-apply", target: "filtered", flag: "critical" }, () => true), { updated: 0 });
-    await api.exportProject({ projectId: "empty-whole-apply", destination: "/synthetic/empty.csv" });
-    assert.deepEqual(calls, ["bulk_preview", "export_project"]);
+    const entries = [{ query: "@tag:needle", tag: "", flag: "critical" }];
+    const result = await api.applyIocRule({ projectId, entries, expected: entries, index: 0, saveDefinitions: false }, () => {});
+    assert.equal(result.updated, 0);
+    assert.equal(get(annotationVersions)[projectId].generation, snapshot.generation);
+    assert.deepEqual(await api.bulkApply({ projectId, target: "filtered", flag: "critical" }, () => true), { updated: 0 });
+    assert.equal(get(annotationVersions)[projectId].all, 1);
+    await api.exportProject({ projectId, destination: "/synthetic/empty.csv" });
+    assert.deepEqual(calls, ["save_iocs", "bulk_preview", "bulk_preview", "export_project"]);
   });
+  forgetAnnotationVersion(projectId);
+});
+
+test("rejections in either bulk stage leave export and close available", async () => {
+  for (const [stage, rejection] of [
+    ["bulk_preview", "Project not found."],
+    ["bulk_update", "Bulk annotation exceeds the configured undo budget."],
+  ]) {
+    await withBackend(command => {
+      if (command === stage) throw { rejection };
+      if (command === "bulk_preview") return { count: 1, previewToken: "checked" };
+      assert.equal(command, "export_project");
+      return { rows: 1 };
+    }, async api => {
+      const projectId = `rejected-${stage}`;
+      const apply = api.bulkApply({ projectId, target: "all", memo: "reviewed" }, () => true);
+      await assert.rejects(apply, { message: rejection });
+      await api.exportProject({ projectId, destination: "/synthetic/result.csv" });
+      await flushAllSaves();
+    });
+  }
 });
 
 test("a failed accepted Apply stops the already queued export before it can write stale annotations", async () => {
