@@ -372,13 +372,14 @@ test("a replacement requested during startup waits for saved wallpaper strength"
   });
 });
 
-test("refused live settings survive unrelated feedback without blocking close", async t => {
+test("live settings report failures once and only write errors block close", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   await environment(async f => {
     const invalid = "Preferences must contain at most 4 KiB of valid JSON.";
-    for (const [failure, message] of [
-      [ERROR_MESSAGES.storageQueueFull, ERROR_MESSAGES.storageQueueFull],
-      [{ rejection: invalid }, invalid],
+    for (const [failure, message, blocksClose] of [
+      [ERROR_MESSAGES.storageQueueFull, ERROR_MESSAGES.storageQueueFull, false],
+      [{ rejection: invalid }, invalid, false],
+      [new Error("Disk full"), "Disk full", true],
     ] as const) {
       for (const [label, change] of [
         ["theme", () => setTheme("dark")],
@@ -390,6 +391,9 @@ test("refused live settings survive unrelated feedback without blocking close", 
           showToast("SHA-256 copied.");
           t.mock.timers.tick(3200);
           assert.deepEqual(get(toast), { message: `Could not save ${label}. ${message}`, tone: "error" });
+          t.mock.timers.tick(3200);
+          assert.equal(get(toast), null);
+          if (blocksClose) await assert.rejects(flushAllSaves(), /save or export failed/);
           await flushAllSaves();
         } finally { clearToasts(); }
       }
@@ -453,15 +457,23 @@ assert.deepEqual(commands,['choose_import_files','read_import_text','forget_impo
 dialog.$destroy();clearMocks();
 `));
 
-test("a changed color editor draft needs saving or cancelling, and failed saves keep it protected", () => runSvelteTest(String.raw`
+test("a rejected color theme save restores draft protection before close checks again", () => runSvelteTest(String.raw`
 document.documentElement={style:{removeProperty(){},setProperty(){}},setAttribute(){}};
+const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
+const {flushAllSaves}=await import('./src/lib/workspace/saveDrain.ts');
+const {beginThemePreview}=await import('./src/lib/appearance/theme.ts');
 const {createThemeDraft}=await import('./src/lib/appearance/themeEditor.ts');
 const Appearance=await compileHeadless('app/AppearanceDialog');
 const dialog=await mountHeadless(Appearance);
 const initial=createThemeDraft('dark','appearance-draft-test');
-let rejectSave,focused=0,revealed=0;
-const preview={cancel(){},save:()=>new Promise((_resolve,reject)=>{rejectSave=reject;})};
-dialog.$inject_state({draft:structuredClone(initial),initialDraft:initial,paintedDraft:structuredClone(initial),preview,
+const saving=Promise.withResolvers(), started=Promise.withResolvers();
+mockIPC(command=>{
+ assert.equal(command,'save_theme_profile');
+ started.resolve();
+ return saving.promise;
+});
+let focused=0,revealed=0;
+dialog.$inject_state({draft:structuredClone(initial),initialDraft:initial,paintedDraft:structuredClone(initial),preview:beginThemePreview(),
  dialog:{focus(){}},themeNameInput:{
   focus(){focused++;},scrollIntoView(options){assert.equal(options.block,'nearest');revealed++;},
  }});
@@ -473,14 +485,16 @@ dialog.focusThemeDraft();
 assert.equal(focused,1);
 assert.equal(revealed,1);
 dialog.$capture_state().saveColors();
+await started.promise;
 assert.equal(dialog.hasUnsavedTheme(),false,'the accepted save can drain during close');
-rejectSave(new Error('Theme storage failed'));
-await new Promise(resolve=>setImmediate(resolve));await tick();
+const closing=flushAllSaves();
+saving.reject({rejection:'This theme changed.'});
+await closing;await tick();
 assert.equal(dialog.hasUnsavedTheme(),true);
 assert.equal(dialog.$capture_state().draft.name,'Unsaved palette');
 dialog.$capture_state().cancelEditing();
 assert.equal(dialog.hasUnsavedTheme(),false);
-dialog.$destroy();
+dialog.$destroy();clearMocks();
 `));
 
 test("closing Appearance with an unsaved theme draft focuses it while Cancel editing discards explicitly", () => runSvelteTest(String.raw`
@@ -549,8 +563,10 @@ assert.equal(dialog.$capture_state().message,'Disk is full');
 dialog.$destroy();clearMocks();
 `));
 
-test("Appearance can remove an unreadable wallpaper and clears a failed settings message on retry", () => runSvelteTest(String.raw`
+test("Appearance can remove an unreadable wallpaper and retry without duplicating save feedback", () => runSvelteTest(String.raw`
 globalThis.window={};
+const {get}=await import('svelte/store');
+const {toast,clearToasts}=await import('./src/lib/utils/toast.ts');
 const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
 const {initWallpaper,clearWallpaper,importWallpaper}=await import('./src/lib/appearance/appearance.ts');
 const {flushAllSaves}=await import('./src/lib/workspace/saveDrain.ts');
@@ -580,33 +596,45 @@ assert.equal(state().canRemoveWallpaper,false);
 await importWallpaper('/source/new.png');await tick();
 state().changeWallpaper({strength:47});
 await assert.rejects(flushAllSaves(),/save or export failed/);
-assert.equal(state().message,'Disk full');
+assert.equal(state().message,'');
+assert.equal(state().failed,false);
+assert.deepEqual(get(toast),{message:'Could not save background settings. Disk full',tone:'error'});
+clearToasts();
 state().changeWallpaper({strength:75});
 await flushAllSaves();await tick();
 assert.equal(saved.strength,75);
+assert.equal(get(toast),null);
 assert.equal(state().failed,false);
 assert.equal(state().message,'');
 dialog.$destroy();clearMocks();
 `));
 
-test("a refused wallpaper write reports once after the dialog closes", () => runSvelteTest(String.raw`
+test("a failed wallpaper write reports once after the dialog closes", () => runSvelteTest(String.raw`
 globalThis.window={};
+const {get}=await import('svelte/store');
 const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
 const {flushAllSaves}=await import('./src/lib/workspace/saveDrain.ts');
-const {toast}=await import('./src/lib/utils/toast.ts');
-const messages=[];
-const unsubscribe=toast.subscribe(entry=>{if(entry)messages.push(entry.message);});
-mockIPC(command=>{
- assert.equal(command,'write_preference');
- throw {rejection:'Unexpected file type in application preferences.'};
-});
-const dialog=await mountHeadless(await compileHeadless('app/AppearanceDialog'));
-dialog.$on('close',()=>dialog.$destroy());
-for(const strength of [20,35,40])dialog.$capture_state().changeWallpaper({strength});
-dialog.$capture_state().requestClose();
-await flushAllSaves();
-assert.deepEqual(messages,['Could not save background settings. Unexpected file type in application preferences.']);
-unsubscribe();clearMocks();
+const {toast,clearToasts}=await import('./src/lib/utils/toast.ts');
+const Appearance=await compileHeadless('app/AppearanceDialog');
+const invalid='Unexpected file type in application preferences.';
+for(const [failure,message,blocksClose] of [[{rejection:invalid},invalid,false],['Disk full','Disk full',true]]){
+ let writes=0;
+ mockIPC(command=>{
+  assert.equal(command,'write_preference');
+  writes++;
+  throw failure;
+ });
+ const dialog=await mountHeadless(Appearance);
+ dialog.$on('close',()=>dialog.$destroy());
+ for(const strength of [20,35,40])dialog.$capture_state().changeWallpaper({strength});
+ dialog.$capture_state().requestClose();
+ if(blocksClose)await assert.rejects(flushAllSaves(),/save or export failed/);
+ await flushAllSaves();
+ assert.equal(writes,1);
+ assert.deepEqual(get(toast),{message:'Could not save background settings. '+message,tone:'error'});
+ clearToasts();
+}
+clearMocks();
 `));
 
 test("wallpaper slider coalesces file writes and normal close drains the last accepted setting", async () => {

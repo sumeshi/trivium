@@ -21,7 +21,6 @@
   let editColorsButton: HTMLButtonElement;
   let themeNameInput: HTMLInputElement | undefined;
   let busy = false;
-  let savingTheme = false;
   let message = '';
   let failed = false;
   let messageRevision = 0;
@@ -39,7 +38,7 @@
   $: contrastWarning = paintedDraft ? themeContrastWarning(paintedDraft) : '';
   $: canRemoveWallpaper = Boolean($wallpaper.image || $wallpaperWarning);
   export function hasUnsavedTheme(): boolean {
-    return !savingTheme && draft !== null && JSON.stringify(draft) !== JSON.stringify(initialDraft);
+    return !preview?.saving && draft !== null && JSON.stringify(draft) !== JSON.stringify(initialDraft);
   }
   export function focusThemeDraft(): void {
     themeNameInput?.focus({ preventScroll: true });
@@ -115,14 +114,9 @@
     const definition = validDraft, editor = preview;
     if (!definition || !editor) return;
     void run(async () => {
-      savingTheme = true;
-      try {
-        await editor.save(definition);
-        preview = null; draft = initialDraft = paintedDraft = null;
-        message = 'Theme saved.';
-      } finally {
-        savingTheme = false;
-      }
+      await editor.save(definition);
+      preview = null; draft = initialDraft = paintedDraft = null;
+      message = 'Theme saved.';
     });
   };
   const chooseTheme = (event: Event) => {

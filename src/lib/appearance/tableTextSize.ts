@@ -1,6 +1,6 @@
 import { derived, get, writable } from "svelte/store";
 import { cachedPreference, readPreference, saveLivePreference } from "../preferences.ts";
-import { acceptSave, trackAcceptedSave } from "../workspace/saveDrain.ts";
+import { acceptSave } from "../workspace/saveDrain.ts";
 import { ROW_HEIGHT } from "../table/virtualScroll.ts";
 
 export const TABLE_TEXT_SIZES = [55, 70, 85, 100, 115, 130, 145] as const;
@@ -48,10 +48,7 @@ export function setTableTextSize(value: unknown): Promise<void> {
     current.set(next);
     cache(next);
     // Serialize native writes so a slower old choice cannot replace the latest.
-    const write = pendingWrite.then(() => saveLivePreference(STORAGE_FILE, JSON.stringify(next)));
-    trackAcceptedSave(write);
-    // Native storage is optional for the live UI; close still checks failure.
-    pendingWrite = write.catch(() => {});
+    pendingWrite = pendingWrite.then(() => saveLivePreference(STORAGE_FILE, JSON.stringify(next)));
     return pendingWrite;
   });
 }

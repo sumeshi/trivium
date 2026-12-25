@@ -62,9 +62,8 @@ function addCatalogTheme(definition: UserTheme, text: string, readAt?: number) {
     catalogIssues.update(issues => ({ ...issues, invalid: issues.invalid.filter(name => name !== filename) }));
   }
 }
-function queueWrite(work: () => Promise<void>, expectedFailure?: (error: unknown) => boolean) {
+function queueWrite(work: () => Promise<void>) {
   const write = pendingWrite.then(work);
-  trackAcceptedSave(write, expectedFailure);
   pendingWrite = write.catch(() => {});
   return write;
 }
@@ -148,9 +147,7 @@ export async function initTheme() {
 function persistTheme(next: Theme) {
   const preference = JSON.stringify(createThemePreference(next), null, 2);
   cacheThemePreference(next, preference);
-  const write = queueWrite(() => saveLivePreference("theme.json", preference));
-  // Browser fallback remains usable; the raw failure stays in the close drain.
-  return write.catch(() => {});
+  return queueWrite(() => saveLivePreference("theme.json", preference));
 }
 export function setTheme(next: Theme): Promise<void> {
   const selected = parseTheme(next);
@@ -183,7 +180,7 @@ async function storeUserTheme(
   let selected = false;
   let writingProfile = false;
   const maySelect = () => selectionRevision === explicitSelectionRevision && intent >= lastSelectedWrite;
-  await queueWrite(async () => {
+  const write = queueWrite(async () => {
     let expected: string | null;
     if ("confirmReplace" in target) {
       const { directory, names } = await themeFiles();
@@ -219,7 +216,8 @@ async function storeUserTheme(
       }
       selected = maySelect();
     }
-  }, () => !writingProfile);
+  });
+  await trackAcceptedSave(write, () => !writingProfile);
   if (selected && maySelect()) {
     lastSelectedWrite = intent;
     selectTheme(value);
@@ -239,6 +237,7 @@ export function beginThemePreview() {
   applyThemeAttr(get(theme));
   const current = () => previewOwner === selectionRevision;
   return {
+    get saving() { return saving; },
     apply(input: UserTheme): boolean {
       if (!current() || saving) return false;
       const definition = parseUserTheme(input);
@@ -255,9 +254,15 @@ export function beginThemePreview() {
       if (!current()) return Promise.reject(new Error("The selected theme changed. Reopen the color editor."));
       if (saving) return Promise.reject(new Error("The theme is already being saved."));
       const definition = parseUserTheme(input);
-      saving = true;
-      return acceptSavePreparation(() => storeUserTheme(definition, selectionRevision, ++writeIntent, target))
-        .then(() => `user:${definition.id}` as Theme).finally(() => { saving = false; });
+      return acceptSavePreparation(async () => {
+        saving = true;
+        try {
+          await storeUserTheme(definition, selectionRevision, ++writeIntent, target);
+          return `user:${definition.id}` as Theme;
+        } finally {
+          saving = false;
+        }
+      });
     },
   };
 }

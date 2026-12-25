@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
-import { errorMessage, isExpectedStorageFailure, rethrowStorageRejection } from "./errors.ts";
+import { errorMessage, rethrowStorageRejection } from "./errors.ts";
 import { queueSaveError } from "./utils/toast.ts";
+import { trackAcceptedSave } from "./workspace/saveDrain.ts";
 
 const labels = {
   "theme.json": "theme",
@@ -23,11 +24,10 @@ export function writePreference(key: Preference, text: string): Promise<void> {
   return invoke<void>("write_preference", { key, text }).catch(rethrowStorageRejection);
 }
 
-/** Live preferences can outlast their dialog. Report each refused write once. */
+/** Track the raw write for close even when its live control has disappeared. */
 export async function saveLivePreference(key: Preference, text: string): Promise<void> {
-  try { await writePreference(key, text); }
+  try { await trackAcceptedSave(writePreference(key, text)); }
   catch (error) {
-    if (!isExpectedStorageFailure(error)) throw error;
     queueSaveError(`Could not save ${labels[key]}. ${errorMessage(error)}`);
   }
 }
