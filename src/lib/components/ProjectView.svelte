@@ -617,13 +617,13 @@
     void applyFilters(scheduled.filters, scheduled.resetScroll, false, scheduled.restoredRow);
   };
 
-  const submitSearch = async () => {
+  const submitSearch = async (event?: CustomEvent<void>) => {
     const projectId = $currentProjectId;
     // Let bound inputs and the filter observer publish their latest snapshot.
     await tick();
     if (!initialized || destroyed || closing || projectId !== $currentProjectId) return;
-    if (!$pendingFilters && get(queryError)?.cancelled) void queries.retryFailedPage();
-    else flushPendingFilters();
+    flushPendingFilters();
+    if (get(queryError)?.cancelled || event?.type === 'retry') void queries.retryFailedPage();
   };
 
   const forceRefreshFilteredRows = (resetScroll: boolean, retryCancelled = false) => {
@@ -884,7 +884,7 @@
     on:notify={(e) => dispatch('notify', e.detail)}
     on:iocRule={event => void addCellIoc(event)}
     on:noteWidth={changeNoteWidth}
-    on:retry={() => void queries.retryFailedPage()}
+    on:retry={submitSearch}
     on:cancelSearch={queries.cancelResult}
     on:columnWidth={changeColumnWidth} on:columnFormat={changeColumnFormat}
     on:columnRule={(event) => void filterControls?.openRuleForColumn(event.detail.columnId)}

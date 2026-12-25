@@ -450,6 +450,24 @@ assert.equal(get(workspace.resultStatus),'ready');
 first.resolve();project.$destroy();
 `));
 
+test('Enter and Retry run only the latest search after cancellation, even after reverting an edit', () => runSvelteTest(restoreFixture + String.raw`
+session.cancelledSearchPage=0;
+for(const retry of [false,true]){
+ requests.length=0;
+ const view=await mountHeadless(Project,{projectDetail:detail,backend,session});
+ await settle();
+ const {workspace:active,submitSearch}=view.$capture_state();
+ assert.equal(get(active.queryError)?.cancelled,true);
+ active.search.set('bob');await tick();
+ if(!retry)active.search.set('alice');
+ await submitSearch(new CustomEvent(retry?'retry':'submit'));await settle();
+ assert.deepEqual(requests.map(r=>r.search),[retry?'bob':'alice']);
+ assert.equal(get(active.queryError),null);
+ assert.equal(pendingSearch().length,0);
+ view.$destroy();await settle();
+}
+`));
+
 test('search Enter leaves IME confirmation alone on Chromium and WebKit', () => runSvelteTest(String.raw`
 const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
 const workspace=createWorkspaceController();globalThis.__workspace=workspace;
