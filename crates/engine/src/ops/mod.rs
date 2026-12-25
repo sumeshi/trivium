@@ -1,7 +1,6 @@
 pub(crate) mod analysis_data;
 pub mod bulk;
 pub mod cell;
-pub mod cross;
 mod derived_csv;
 pub mod diff;
 pub mod dupes;

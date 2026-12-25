@@ -341,46 +341,60 @@ fn time_analysis_reuses_the_source_kind_and_replays_only_endpoint_batches() {
 }
 
 #[test]
-fn sparse_histograms_reuse_compact_hits_and_stream_wide_values() {
+fn dense_and_sparse_histograms_reuse_compact_hits_and_stream_wide_values() {
     let _guard = common::serial();
-    let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("sparse.csv");
-    let mut csv = csv::Writer::from_path(&path).unwrap();
-    csv.write_record(["scope", "short", "wide"]).unwrap();
-    let rows = 3 * PROJECT_BATCH_ROWS;
-    let padding = " ".repeat(1024);
-    for row in 0..rows {
-        if row % 2 == 0 {
-            let value = (row % 10).to_string();
-            csv.write_record(["keep", &value, &format!("{padding}{value}")])
-                .unwrap();
+    for sparse in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("sparse.csv");
+        let mut csv = csv::Writer::from_path(&path).unwrap();
+        csv.write_record(["scope", "short", "wide"]).unwrap();
+        let rows = if sparse {
+            3 * PROJECT_BATCH_ROWS
         } else {
-            csv.write_record(["drop", "0", "0"]).unwrap();
+            PROJECT_BATCH_ROWS
+        };
+        let padding = " ".repeat(if sparse { 1024 } else { 1536 });
+        for row in 0..rows {
+            if !sparse || row % 2 == 0 {
+                let value = (row % 10).to_string();
+                csv.write_record(["keep", &value, &format!("{padding}{value}")])
+                    .unwrap();
+            } else {
+                csv.write_record(["drop", "0", "0"]).unwrap();
+            }
         }
+        csv.flush().unwrap();
+        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+        let id = common::import(&store, &path);
+        let ids = common::column_ids(&store, id);
+        let histogram = |column| {
+            let mut query = serde_json::json!({
+                "projectId": id, "column": common::id(&ids, column), "buckets": 5,
+            });
+            if sparse {
+                query["search"] = "keep".into();
+                query["searchColumns"] = serde_json::json!([common::id(&ids, "scope")]);
+                query["sortKey"] = common::id(&ids, "short").into();
+                query["sortDirection"] = "desc".into();
+            }
+            let payload = serde_json::from_value(query).unwrap();
+            reset_project_read_counters();
+            let result = ops::histogram::histogram(&store, payload).unwrap();
+            let counts = result.buckets.iter().map(|b| b.count).collect::<Vec<_>>();
+            (counts, project_read_stats())
+        };
+        let (counts, compact) = histogram("short");
+        let matches = if sparse { rows / 2 } else { rows };
+        assert_eq!(counts.iter().sum::<u64>(), matches as u64);
+        // Only the sparse case needs a pass for the filter.
+        assert!(
+            compact.decoded_rows <= (1 + u64::from(sparse)) * rows as u64,
+            "{compact:?}"
+        );
+        let (wide_counts, wide) = histogram("wide");
+        assert_eq!(counts, wide_counts);
+        assert_eq!(project_page_reads(), 0);
+        assert!(wide.decoded_rows > rows as u64, "{wide:?}");
+        assert!(wide.max_batch_rows <= PROJECT_BATCH_ROWS as u64);
     }
-    csv.flush().unwrap();
-    let store = ProjectsStore::new(root.path().to_owned()).unwrap();
-    let id = common::import(&store, &path);
-    let ids = common::column_ids(&store, id);
-    let histogram = |column| {
-        let payload = serde_json::from_value(serde_json::json!({
-            "projectId": id, "column": common::id(&ids, column), "buckets": 5,
-            "search": "keep", "searchColumns": [common::id(&ids, "scope")],
-            "sortKey": common::id(&ids, "short"), "sortDirection": "desc"
-        }))
-        .unwrap();
-        reset_project_read_counters();
-        let result = ops::histogram::histogram(&store, payload).unwrap();
-        let counts = result.buckets.iter().map(|b| b.count).collect::<Vec<_>>();
-        (counts, project_read_stats())
-    };
-    let (counts, compact) = histogram("short");
-    assert_eq!(counts.iter().sum::<u64>(), (rows / 2) as u64);
-    // One pass for the filter and one for the selected values.
-    assert!(compact.decoded_rows <= 2 * rows as u64, "{compact:?}");
-    let (wide_counts, wide) = histogram("wide");
-    assert_eq!(counts, wide_counts);
-    assert_eq!(project_page_reads(), 0);
-    assert!(wide.decoded_rows > rows as u64, "{wide:?}");
-    assert!(wide.max_batch_rows <= PROJECT_BATCH_ROWS as u64);
 }

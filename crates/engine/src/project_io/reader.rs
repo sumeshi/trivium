@@ -234,6 +234,20 @@ impl ProjectBatchReader {
         self.total_rows
     }
 
+    /// Footer estimate for whole projected groups. Dictionary encoding can
+    /// make this smaller than the decoded values, so it is only a hint.
+    pub(crate) fn projected_uncompressed_bytes(&self) -> Option<usize> {
+        let mut bytes = 0usize;
+        for group in &self.groups {
+            for name in self.schema.iter_names() {
+                for chunk in group.metadata.columns_under_root_iter(name.as_str())? {
+                    bytes = bytes.checked_add(chunk.uncompressed_size().try_into().ok()?)?;
+                }
+            }
+        }
+        Some(bytes)
+    }
+
     /// An empty frame retaining the requested column order and logical dtypes.
     pub fn empty_frame(&self) -> Result<DataFrame> {
         let columns = self

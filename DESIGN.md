@@ -5,13 +5,13 @@
 - Give each piece of state one owner. Derive values where possible and define shared rules, validation, and limits once.
 - Use abstractions only when they clarify responsibilities. Keep distinct behaviors separate. Remove obsolete code, dependencies, and compatibility workarounds.
 - Write code and comments in English. Use clear names and reserve comments for non-obvious decisions.
-- Avoid repeated work. Measure performance under realistic workloads before optimizing or imposing limits.
+- Avoid repeated work. Measure performance under realistic workloads before optimizing or imposing limits. Budget caches by memory use when item sizes vary.
 
 ## Data integrity
 
 - Preserve values and precision. Distinguish missing values from empty strings and literal text. Never silently drop data or present stale results as current.
 - Put integrity checks in the shared operation so every caller gets them. Recheck inputs before publishing results or committing changes. Defer irreversible cleanup until the operation is final.
-- Distinguish temporary data from saved work. Show what users are about to delete or replace before they confirm. Block replacement if the original files cannot be verified.
+- Distinguish temporary data from saved work. Show what users are about to delete or replace before they confirm. Block replacement if the original files cannot be verified. Identity checks must preserve active locks.
 - Keep previews small. Show the readable prefix and explain where parsing stopped. Leave recovery to an explicit import option. Check that the source still matches the preview before applying changes.
 - Distinguish a rejected request from a failed write. Explain rejections at the point of action. Keep actual write failures visible through retry and close.
 
@@ -32,6 +32,7 @@
 ## Tests and review
 
 - Test observable behavior and important edge cases. Share cases for common rules. Avoid duplicate tests and assertions tied to implementation details.
+- Test concurrent writes with separate processes when correctness depends on file locks.
 - When bugs recur, revisit the design. Fix the root cause, check other affected workflows, and add a regression test.
 - Support review findings with evidence and explain the impact.
 - Revisit these principles during quality reviews and before each release. Update them when decisions change.

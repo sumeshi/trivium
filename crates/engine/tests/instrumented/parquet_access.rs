@@ -12,7 +12,7 @@ use trivium_engine::{
     jobs::{queue_job, request_cancel, JobContext, JobKind},
     project_io::{
         project_read_stats, read_page_dataframe, read_page_dataframe_with_job,
-        read_page_rows_dataframe, read_page_rows_dataframe_with_job, read_project_columns_with_job,
+        read_page_rows_dataframe, read_page_rows_dataframe_with_job,
         read_project_schema_and_row_count, reset_project_read_counters, ProjectBatchReader,
         PROJECT_BATCH_ROWS,
     },
@@ -320,8 +320,6 @@ fn cancellation_before_or_between_batches_stops_further_parquet_io() {
     assert!(read_page_dataframe_with_job(&fixture.path, &columns(), 0, 10, &job).is_err());
     assert_eq!(project_read_stats().io_bytes, 0);
     assert!(read_page_rows_dataframe_with_job(&fixture.path, &columns(), &[1], &job).is_err());
-    assert_eq!(project_read_stats().io_bytes, 0);
-    assert!(read_project_columns_with_job(&fixture.path, &columns(), &job).is_err());
     assert_eq!(project_read_stats().io_bytes, 0);
 }
 

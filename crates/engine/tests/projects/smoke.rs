@@ -15,7 +15,6 @@ use trivium_engine::ops::rows::QueryFilters;
 use trivium_engine::condition::{Condition, Group, GroupKind, Node, Op};
 use trivium_engine::models::{IocEntry, ViewState};
 use trivium_engine::ops;
-use trivium_engine::ops::cross::CrossSearchPayload;
 use trivium_engine::ops::dupes::{DupeMode, DupesPayload};
 use trivium_engine::ops::export::ExportProjectPayload;
 use trivium_engine::ops::flags::UpdateAnnotationPayload;
@@ -1334,104 +1333,6 @@ ts,note,secret
         },
     );
     assert!(missing.unwrap_err().to_string().contains("Row not found"));
-}
-
-#[test]
-fn cross_project_search_matches_each_query() {
-    let (root, store) = common::workspace();
-    let first_csv = write_fixture_csv(root.path());
-    let second_csv = root.path().join("other.csv");
-    fs::write(
-        &second_csv,
-        "\
-ts,EventID,host,user,proc,path,msg
-2024-01-01T00:00:01,4624,H1,alice,cmd.exe,C:\\Temp\\,a
-2024-01-01T00:00:02,4624,H1,bob,cmd.exe,C:\\Temp\\,b
-2024-01-01T00:00:03,4624,H1,alice,cmd.exe,C:\\Temp\\,c
-",
-    )
-    .expect("failed to write second fixture");
-    let create = |path: &std::path::Path| common::import(&store, path);
-    let first = create(&first_csv);
-    let second = create(&second_csv);
-    let ids = common::column_ids(&store, first);
-    let user_column = common::id(&ids, "user");
-    let condition = eq_condition(&user_column, "alice");
-    let hits = ops::cross::search_projects(
-        &store,
-        CrossSearchPayload {
-            project_ids: vec![first, second],
-            spec: QuerySpec {
-                filters: QueryFilters {
-                    search: Some("alice".into()),
-                    search_columns: Some(vec![user_column.clone()]),
-                    condition: Some(condition.clone()),
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
-            offset: None,
-            limit: Some(1),
-        },
-    )
-    .expect("cross search failed");
-    assert_eq!(hits.len(), 2);
-    for hit in &hits {
-        let alone = ops::rows::query_project_rows(
-            &store,
-            QueryRowsPayload {
-                project_id: hit.project_id,
-                spec: QuerySpec {
-                    filters: QueryFilters {
-                        search: Some("alice".into()),
-                        search_columns: Some(vec![user_column.clone()]),
-                        condition: Some(condition.clone()),
-                        ..Default::default()
-                    },
-                    sort_key: None,
-                    sort_direction: None,
-                },
-                offset: None,
-                limit: Some(1),
-            },
-        )
-        .expect("query failed");
-        assert_eq!(hit.total_filtered_rows, alone.total_filtered_rows);
-        assert_eq!(hit.rows.len(), alone.rows.len());
-        assert_eq!(hit.rows.len(), 1);
-    }
-    assert_eq!(hits[0].total_filtered_rows, 10);
-    assert_eq!(hits[1].total_filtered_rows, 2);
-    let excluded = ops::cross::search_projects(
-        &store,
-        serde_json::from_value(serde_json::json!({
-            "projectIds": [first, second],
-            "search": "alice",
-            "searchColumns": [common::id(&ids, "proc")],
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    assert!(excluded.iter().all(|hit| hit.total_filtered_rows == 0));
-    ops::flags::update_annotation(
-        &store,
-        serde_json::from_value(serde_json::json!({
-            "projectId": second, "row_index": 2, "bookmarked": true
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    let bookmarked = ops::cross::search_projects(
-        &store,
-        serde_json::from_value(serde_json::json!({
-            "projectIds": [first, second], "search": "alice", "bookmarkedOnly": true
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(bookmarked[0].total_filtered_rows, 0);
-    assert_eq!(bookmarked[1].total_filtered_rows, 1);
-    assert_eq!(bookmarked[1].rows[0].row_index, 2);
 }
 
 #[test]

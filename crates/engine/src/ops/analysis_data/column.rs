@@ -5,7 +5,7 @@ use crate::{
     error::AppError,
     jobs::JobContext,
     models::ColumnMeta,
-    project_io::{read_project_columns_with_job, ProjectBatchReader, PROJECT_BATCH_ROWS},
+    project_io::{ProjectBatchReader, PROJECT_BATCH_ROWS},
     value_utils::{json_kind, CellColumns},
 };
 
@@ -134,11 +134,7 @@ impl<'a> AnalysisColumn<'a> {
                     None => &mut all,
                 };
                 if let Some(frame) = cached {
-                    if frame.height() == source.meta.total_records {
-                        batch(frame, &mut rows.map(|(_, id)| (id, id)))?;
-                    } else {
-                        batch(frame, rows)?;
-                    }
+                    batch(frame, rows)?;
                 } else {
                     source.visit_batches(projection, rows.map(|(_, id)| id), job, batch)?;
                 }
@@ -148,13 +144,22 @@ impl<'a> AnalysisColumn<'a> {
     }
 }
 
-/// Sparse hits may span every batch. Reuse the compact selection if it fits.
+/// Even a short selection can span many large row groups.
 fn cache_selection(
     mut reader: ProjectBatchReader,
     mut ids: &[usize],
     job: &JobContext,
 ) -> Result<Option<DataFrame>, AppError> {
     const REPLAY_BYTES: usize = 8 * 1024 * 1024;
+    // Check full columns before decoding. Sparse selections can still fit
+    // even when their source groups are much larger.
+    if ids.len() == reader.total_rows()
+        && reader
+            .projected_uncompressed_bytes()
+            .is_some_and(|bytes| bytes > REPLAY_BYTES)
+    {
+        return Ok(None);
+    }
     let mut output = reader.empty_frame()?;
     // Polars counts payload bytes but excludes the 16-byte Arrow string and binary views.
     let mut bytes = ids.len().saturating_mul(output.width()).saturating_mul(16);
@@ -194,14 +199,9 @@ impl AnalysisSource {
         let field = self.meta.require_column(column)?;
         let datetime_format = self.meta.datetime_format(column)?;
         let projection = CellColumns::projection(&self.meta, [field]);
-        let cached = if let Some(ids) = self.rows.explicit() {
-            cache_selection(self.selected_reader(&projection)?, ids, job)?
-        } else if self.meta.total_records <= PROJECT_BATCH_ROWS {
-            Some(read_project_columns_with_job(
-                &self.revision.path,
-                &projection,
-                job,
-            )?)
+        let cached = if self.rows.explicit().is_some() || self.rows.len() <= PROJECT_BATCH_ROWS {
+            let ids = self.rows.page(0..self.rows.len());
+            cache_selection(self.selected_reader(&projection)?, &ids, job)?
         } else {
             None
         };

@@ -129,25 +129,6 @@ fn project_identity(id: uuid::Uuid) -> KeyValueMetadata {
     KeyValueMetadata::from_static(vec![(PROJECT_ID_KEY.to_owned(), id.to_string())])
 }
 
-/// Materialize a projected frame with cancellation between bounded batches.
-/// Streaming callers should consume [`ProjectBatchReader`] directly instead.
-pub fn read_project_columns_with_job(
-    path: &Path,
-    columns: &[String],
-    job: &crate::jobs::JobContext,
-) -> Result<DataFrame> {
-    job.check_cancelled()?;
-    #[cfg(feature = "test-support")]
-    record_column_read_projection(columns);
-    let mut reader = ProjectBatchReader::open(path, columns)?;
-    let mut output = reader.empty_frame()?;
-    while let Some(batch) = reader.next_with_job(job) {
-        output.vstack_mut(&batch?.frame)?;
-    }
-    job.check_cancelled()?;
-    Ok(output)
-}
-
 /// Writes project Parquet one bounded batch at a time.
 ///
 /// [`ParquetWriter::batched`] writes every
