@@ -269,6 +269,73 @@ assert.deepEqual(requests.at(-1).condition.children[1].columns,['c2']);
 project.$destroy();
 `));
 
+test('preset and group replacements have history even when the column and operator stay the same', () => runSvelteTest(projectFixture + String.raw`
+const {applyPresetView}=await import('./src/lib/presets/presetView.ts');
+const submit=async()=>{await project.$capture_state().submitSearch();await settle();};
+const host=value=>({column:'c1',op:'contains',values:[value],negated:false});
+const preset=value=>applyPresetView(workspace,{condition:host(value),hiddenColumns:[]});
+const group=label=>workspace.filterByGroupPath(['c1'],[{label,value:label,count:1,children:[]}]);
+preset('alpha');await submit();
+preset('beta');await submit();
+workspace.goBack();await submit();
+assert.deepEqual(get(workspace.conditionPayload),host('alpha'));
+preset('alpha');await submit();
+workspace.goForward();await submit();
+assert.deepEqual(get(workspace.conditionPayload),host('beta'));
+
+group('one');await submit();
+group('two');await submit();
+workspace.goBack();await submit();
+assert.equal(get(workspace.groupSelection).path[0].label,'one');
+workspace.goForward();await submit();
+assert.equal(get(workspace.groupSelection).path[0].label,'two');
+project.$destroy();
+`));
+
+test('moving AND and OR rules keeps their order in history without invalidating the result', () => runSvelteTest(projectFixture + String.raw`
+const {applyPresetView}=await import('./src/lib/presets/presetView.ts');
+const submit=async()=>{await project.$capture_state().submitSearch();await settle();};
+const rule=value=>({column:'c1',op:'contains',values:[value],negated:false});
+const tree=()=>get(workspace.conditionTree);
+const order=()=>tree().children[0].children.map(child=>child.value);
+const status=await mountHeadless(await compileHeadless('filters/FilterStatus'));
+const summary=()=>status.$capture_state().description.text;
+for (const kind of ['and','or']) {
+ const pair={kind,children:[rule('alpha'),rule('beta')]};
+ applyPresetView(workspace,{condition:{kind:'and',children:[pair,rule('gamma')]},hiddenColumns:[]});
+ await submit();
+ workspace.scrollTop.set(23*get(workspace.rowHeight));
+ workspace.selectAllRows(true);
+ workspace.toggleRowSelection(0);
+ const reads=requests.length,signature=get(workspace.inputScope);
+ workspace.moveNode(tree().children[0].children[0].id,1);
+ await settle();
+ assert.equal(pendingSearch().length,0);
+ assert.deepEqual(order(),['beta','alpha']);
+ assert.match(summary(),/beta.*alpha.*gamma/);
+ assert.equal(get(workspace.inputScope),signature);
+ assert.equal(project.snapshotSession().selectionSignature,signature);
+ workspace.goBack();await submit();
+ assert.deepEqual(order(),['alpha','beta']);
+ workspace.goForward();await submit();
+ assert.deepEqual(order(),['beta','alpha']);
+ assert.equal(requests.length,reads);
+ assert.equal(get(workspace.selectedCount),99);
+ assert.equal(project.snapshotSession().view.logicalRow,23);
+
+ workspace.patchCondition(tree().children[0].children[0].id,{value:'changed'});
+ await settle();
+ assert.doesNotMatch(summary(),/changed/);
+ await submit();
+ assert.match(summary(),/changed.*alpha/);
+ assert.equal(requests.length,reads+1);
+ assert.equal(get(workspace.selectedCount),0);
+ assert.equal(requests.at(-1).condition.children[0].children[0].values[0],'changed');
+}
+status.$destroy();
+project.$destroy();
+`));
+
 test('reapplying the same preset after a JSON round trip preserves selection and Forward', () => runSvelteTest(projectFixture + String.raw`
 const {applyPresetView}=await import('./src/lib/presets/presetView.ts');
 const {submitSearch}=project.$capture_state();

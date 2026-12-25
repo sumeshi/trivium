@@ -14,7 +14,7 @@
   import FilterStatus from './filters/FilterStatus.svelte';
   import { isHistoryShortcut } from '../utils/keyboard';
   import { clearFilterInputs } from '../filters/appliedFilterSummary';
-  import { usesSearchScope } from '../filters/searchScope';
+  import { filterIdentity, usesSearchScope } from '../filters/searchScope';
   import type { LoadProjectResponse, QueryFilters, ViewState } from '../types';
   import type { Backend, ExportProjectArgs, OpenGroupCsvArgs, SaveDateTimeFormat } from '../backend';
   import type { ExtractIntent, ExtractPending } from '../patterns/extractTypes';
@@ -556,29 +556,31 @@
   }
 
   function filterState(filters: QueryFilters, rules = get(ruleHistoryKey)) {
-    const { search, flagFilter, bookmarkedOnly } = filters;
-    const scope = JSON.stringify(filters.searchColumns);
-    const condition = JSON.stringify(filters.condition);
-    return { search, flagFilter, bookmarkedOnly, scope, condition, rules };
+    return { ...filterIdentity(filters), rules };
+  }
+
+  function resetsViewport(next: ReturnType<typeof filterIdentity>, previous: ReturnType<typeof filterIdentity>) {
+    return next.flagFilter !== previous.flagFilter || next.bookmarkedOnly !== previous.bookmarkedOnly
+      || next.condition !== previous.condition;
   }
 
   function observeFilters(filters: QueryFilters, rules: string) {
     const previous = previousFilters;
     const next = filterState(filters, rules);
     previousFilters = next;
-    const conditionChanged = next.condition !== previous.condition;
-    const marksChanged = next.flagFilter !== previous.flagFilter || next.bookmarkedOnly !== previous.bookmarkedOnly;
+    const reset = resetsViewport(next, previous);
     const restore = applyingHistory;
     applyingHistory = null;
     if (restore === null && next.rules !== previous.rules) {
-      recordAppliedCondition(currentViewRow(), get(conditionTree), 0, workspace.snapshotGroupFilter());
+      const row = currentViewRow();
+      recordAppliedCondition(row, get(conditionTree), reset ? 0 : row, workspace.snapshotGroupFilter());
     }
 
     const scopeChanged = next.scope !== previous.scope
       && usesSearchScope(next.search, filters.condition, next.search === get(workspace.qualifiedSearch));
-    if (restore !== null || conditionChanged || marksChanged || next.search !== previous.search || scopeChanged) {
-      const restoredRow = restore ?? (conditionChanged || marksChanged ? undefined : get(pendingFilters)?.restoredRow);
-      scheduleFilterRefresh(filters, restoredRow);
+    if (restore !== null || reset || next.search !== previous.search || scopeChanged) {
+      const restoredRow = restore ?? (reset ? undefined : get(pendingFilters)?.restoredRow);
+      scheduleFilterRefresh(filters, next, restoredRow);
     }
   }
 
@@ -597,11 +599,9 @@
     expandedCell.set(null);
   };
 
-  const scheduleFilterRefresh = (filters: QueryFilters, restoredRow?: number) => {
+  const scheduleFilterRefresh = (filters: QueryFilters, next: ReturnType<typeof filterIdentity>, restoredRow?: number) => {
     cancelNavigation();
-    const applied = get(appliedFilters);
-    const resetScroll = restoredRow === undefined && (filters.flagFilter !== applied.flagFilter
-      || filters.bookmarkedOnly !== applied.bookmarkedOnly || JSON.stringify(filters.condition) !== JSON.stringify(applied.condition));
+    const resetScroll = restoredRow === undefined && resetsViewport(next, filterIdentity(get(appliedFilters)));
     $pendingFilters = { filters, resetScroll, restoredRow };
     if (filterTimeout) {
       clearTimeout(filterTimeout);

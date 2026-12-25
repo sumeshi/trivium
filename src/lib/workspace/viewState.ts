@@ -42,16 +42,15 @@ export function cloneTree(tree: EditorGroup): EditorGroup {
   return JSON.parse(JSON.stringify(tree)) as EditorGroup;
 }
 
-function structureKey(node: EditorNode): string {
-  if (node.type === "condition") {
-    return `c:${node.column}:${node.op}:${node.negated ? 1 : 0}`;
+// Only coalesce typing within the same controls. A replacement or move changes their IDs or order.
+function editShape(node: EditorNode): unknown {
+  switch (node.type) {
+    case "condition": return [node.id, node.column, node.op, node.negated];
+    case "format": return [node.id, node.columns, formatDefinitionKey(node.format), node.equals !== undefined, node.negated];
+    case "tag": return [node.id, node.tag, node.negated];
+    case "group": return [node.id, node.kind, !!node.literalEmpty, node.children.map(editShape),
+      node.snippets?.map(snippet => formatDefinitionKey(snippet.format)) ?? []];
   }
-  if (node.type === "format") return JSON.stringify([
-    "format", node.columns, formatDefinitionKey(node.format), node.equals !== undefined, node.negated,
-  ]);
-  if (node.type === "tag") return JSON.stringify(["tag", node.tag, node.negated]);
-  return `g:${node.kind}:${node.literalEmpty === true}:${node.children.map((child) => structureKey(child)).join(",")}:s:${
-    (node.snippets ?? []).map(snippet => formatDefinitionKey(snippet.format)).join(",")}`;
 }
 
 export function emptyHistory(condition: EditorGroup, offset: number): History {
@@ -69,7 +68,7 @@ export function pushApplied(
   const tree = cloneTree(condition);
   const provenance = groupFilter ? { groupFilter: structuredClone(groupFilter) } : {};
   const current = history.entries[history.index];
-  if (current && structureKey(current.condition) === structureKey(tree)) {
+  if (current && JSON.stringify(editShape(current.condition)) === JSON.stringify(editShape(tree))) {
     const entries = history.entries.slice(0, history.index + 1);
     entries[history.index] = { condition: tree, offset: current.offset, ...provenance };
     return { entries, index: history.index };

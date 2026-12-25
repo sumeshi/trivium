@@ -8,6 +8,20 @@ export function queryFilters({ search, flagFilter, bookmarkedOnly, searchColumns
   return { search: normalizeSearchText(search), flagFilter, bookmarkedOnly, searchColumns: [...searchColumns], condition };
 }
 
+// Only result comparisons ignore sibling order. Keep the editor and the query payload intact.
+export function conditionKey(node: ConditionNode | null): string {
+  if (!node || !("children" in node)) return JSON.stringify(node);
+  return `${node.kind}(${node.children.map(conditionKey).sort().join(",")})`;
+}
+
+export function filterIdentity({ search, searchColumns, flagFilter, bookmarkedOnly, condition }: QueryFilters) {
+  return { search, scope: JSON.stringify(searchColumns), flagFilter, bookmarkedOnly, condition: conditionKey(condition) };
+}
+
+export function filterSignature(filters: QueryFilters): string {
+  return JSON.stringify(filterIdentity(filters));
+}
+
 export const MAX_SEARCH_BYTES = 64 * 1024;
 
 export function fitsSearchLimit(text: string): boolean {

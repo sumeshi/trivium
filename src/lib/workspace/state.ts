@@ -17,7 +17,9 @@ import {
   annotationVersions, annotationWriteVersion, followsSnapshot, invalidateAnnotationAnalyses,
   sameSnapshot, type AnnotationSnapshot, type RowChange,
 } from "../annotations/annotationVersions.ts";
-import { emptyFilters, effectiveSearchColumns, orderSearchColumns, queryFilters } from "../filters/searchScope.ts";
+import {
+  emptyFilters, effectiveSearchColumns, filterIdentity, filterSignature, orderSearchColumns, queryFilters,
+} from "../filters/searchScope.ts";
 import { normalizeFlag, normalizeRow, applyAnnotationEntry } from "../table/state.ts";
 import type { CachedRow, MemoEditorTarget } from "../table/state";
 
@@ -131,7 +133,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     return queryFilters({ ...filters, searchColumns: columns.length ? searchColumnOrder(columns) : [] });
   };
   const querySignature = (filters: QueryFilters, key = get(sortKey), direction = get(sortDirection)) =>
-    JSON.stringify([scopedFilters(filters), key, direction]);
+    JSON.stringify([filterIdentity(scopedFilters(filters)), key, direction]);
 
   const isExporting = writable(false);
   const sortRevision = writable(0);
@@ -273,7 +275,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   let needsAnnotationRefresh = false;
   const annotationBlockedPages = new Set<number>();
 
-  const annotationScopeKey = () => JSON.stringify(get(appliedFilters));
+  const annotationScopeKey = () => filterSignature(get(appliedFilters));
 
   function annotationEntry(row: CachedRow): FlagEntry {
     return { flag: normalizeFlag(row.flag), memo: row.memo,
