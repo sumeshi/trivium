@@ -179,9 +179,12 @@ pub(super) fn prepare(
         ..ImportReport::default()
     };
     let restore_annotations = columns.restore_annotations
-        && check_annotation_headers(&headers, annotations, |warning| {
-            report.warnings.push(warning.into())
-        })?;
+        && check_annotation_headers(
+            &headers,
+            annotations,
+            &options.excluded_columns,
+            |warning| report.warnings.push(warning.into()),
+        )?;
     if options.recover {
         let mut width = original_width;
         // The leading annotation columns keep the same allowance as the

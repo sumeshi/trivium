@@ -126,10 +126,34 @@ test('matching compares full ordered sources with each file’s delimiter before
   preview.configure({ path: paths[0], importOptions: { ...defaultImportOptions(), excludedColumns: [[2, 'key']] } });
   await tick();
   assert.deepEqual(calls, ['source.csv']);
-  assert.deepEqual(await preview.matchingFiles(paths, new Map([['other.csv', ';']])), { matches: ['other.csv'], failed: 1 });
+  assert.deepEqual(await preview.matchingFiles(paths, new Map([['other.csv', ';']])), { matches: ['other.csv'], changed: [], failed: 1 });
   assert.deepEqual(calls, paths.filter(path => path !== 'skip.json'));
   assert.equal(preview.sourceToken('other.csv'), 'preview-token');
   assert.equal(preview.sourceToken('long.csv'), undefined);
+  preview.dispose();
+});
+
+test('matching skips changed files until a fresh visible preview, even when the columns still match', async () => {
+  const paths = ['source.csv', 'reviewed.csv', 'new.csv'];
+  let version = 'original';
+  const preview = createImportPreview({
+    previewImport: async ({ path, columnsOnly }) => ({
+      ...result(version), columnSources: ['value'], rows: columnsOnly ? [] : [[version]], previewToken: path + ':' + version,
+    }),
+    cancelRequest: async () => 0,
+  });
+  const view = async (path: string) => { preview.configure({ path }); await tick(); };
+  await view('reviewed.csv');
+  await view('source.csv');
+  version = 'changed';
+  const match = () => preview.matchingFiles(paths, new Map());
+  assert.deepEqual(await match(), { matches: ['new.csv'], changed: ['reviewed.csv'], failed: 0 });
+  assert.equal(preview.sourceToken('reviewed.csv'), 'reviewed.csv:original');
+  assert.equal(preview.sourceToken('new.csv'), 'new.csv:changed');
+  await view('reviewed.csv');
+  await view('source.csv');
+  assert.deepEqual((await match())?.matches, ['reviewed.csv', 'new.csv']);
+  assert.equal(preview.sourceToken('reviewed.csv'), 'reviewed.csv:changed');
   preview.dispose();
 });
 

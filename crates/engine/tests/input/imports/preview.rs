@@ -90,7 +90,7 @@ fn empty_csv_warns_without_rejecting_a_header_only_file_or_a_partial_sample() {
 }
 
 #[test]
-fn only_excluding_a_restored_annotation_needs_a_preview_notice() {
+fn only_excluding_a_restored_annotation_needs_a_notice_in_preview_and_import() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("annotations.csv");
     let header = "trivium-safe,trivium-suspicious,trivium-critical,trivium-memo,trivium-tags-json,trivium-bookmarked,id";
@@ -102,16 +102,23 @@ fn only_excluding_a_restored_annotation_needs_a_preview_notice() {
         (true, vec![(6, "id")], false),
         (true, vec![], false),
     ] {
-        let preview = preview_import(serde_json::from_value(serde_json::json!({
+        let request = serde_json::json!({
             "path":path,"restore_annotations":restore,"importOptions":{"recover":true,"excludedColumns":excluded}
-        })).unwrap()).unwrap();
-        assert_eq!(
-            preview
-                .warnings
-                .iter()
-                .any(|s| s.contains("Annotations are restored")),
-            notice
-        );
+        });
+        let preview = preview_import(serde_json::from_value(request.clone()).unwrap()).unwrap();
+        let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+        let project = create_project(&store, serde_json::from_value(request).unwrap()).unwrap();
+        for warnings in [
+            preview.warnings,
+            project.meta.import_report.unwrap().warnings,
+        ] {
+            assert_eq!(
+                warnings
+                    .iter()
+                    .any(|s| s.contains("Annotations are restored")),
+                notice
+            );
+        }
     }
 }
 

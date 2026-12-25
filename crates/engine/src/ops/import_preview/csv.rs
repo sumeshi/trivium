@@ -1,6 +1,6 @@
 use super::{ImportPreview, MAX_COLUMNS, MAX_ROWS};
 use crate::{
-    annotation_columns::{leading_annotation_width, ANNOTATION_COLUMNS},
+    annotation_columns::leading_annotation_width,
     error::AppError,
     import::{
         csv::{
@@ -112,24 +112,18 @@ pub(super) fn preview(
                 format_args!("CSV header at line {}", start.line),
             )?;
             restore = restore_annotations
-                && check_annotation_headers(&record, annotation_width, |warning| {
-                    result.warning(warning)
-                })?;
+                && check_annotation_headers(
+                    &record,
+                    annotation_width,
+                    &options.excluded_columns,
+                    |warning| result.warning(warning),
+                )?;
             headers = record.iter().map(str::to_owned).collect();
             if result.columns_only && !options.recover {
                 result.column_sources = headers;
                 return Ok(());
             }
         }
-    }
-    if !result.columns_only
-        && restore
-        && options
-            .excluded_columns
-            .iter()
-            .any(|(index, _)| *index < ANNOTATION_COLUMNS.len())
-    {
-        result.warning("Annotations are restored even when their source columns are excluded.");
     }
     let mut width = expected;
     let mut rows = Vec::new();

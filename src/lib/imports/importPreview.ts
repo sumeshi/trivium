@@ -70,6 +70,7 @@ export function createImportPreview(backend: Pick<Backend, 'previewImport' | 'ca
     if (disposed || !source || !result?.columnSources?.length) return;
     const layout = columnLayout(result);
     const matches = new Map<string, string>();
+    const changed: string[] = [];
     let failed = 0;
     const csv = isCsvSource(source.path);
     const importOptions = source.importOptions && { ...source.importOptions };
@@ -80,15 +81,17 @@ export function createImportPreview(backend: Pick<Backend, 'previewImport' | 'ca
         const sample = await reads.run('match-columns', backend, requestId => backend.previewImport({
           path, requestId, columnsOnly: true, delimiter: delimiters.get(path) ?? '', importOptions, restoreAnnotations: source.restoreAnnotations,
         }));
-        if (sameSources(layout, columnLayout(sample))) matches.set(path, sample.previewToken);
+        const expected = sourceTokens.get(path);
+        if (expected !== undefined && expected !== sample.previewToken) changed.push(path);
+        else if (sameSources(layout, columnLayout(sample))) matches.set(path, sample.previewToken);
       } catch {
         failed++;
       }
       if (disposed || current !== source) return;
     }
-    // Commit tokens with the matching column choices, never from a cancelled batch.
-    for (const [path, token] of matches) sourceTokens.set(path, token);
-    return { matches: [...matches.keys()], failed };
+    // Only a visible preview can replace a token. Bind new files once the batch completes.
+    for (const [path, token] of matches) if (!sourceTokens.has(path)) sourceTokens.set(path, token);
+    return { matches: [...matches.keys()], changed, failed };
   }
 
   return {

@@ -55,6 +55,7 @@
     } });
   }
   let matchMessage = '';
+  let skippedPaths = '';
   $: if (!$state.result || choosing) matchMessage = '';
   async function applyColumns() {
     if (matching || !sources.length || excluded.size === sources.length) return;
@@ -63,11 +64,16 @@
     try {
       const result = await preview.matchingFiles(paths, delimiters);
       if (!result) return;
-      const { matches, failed } = result;
+      const { matches, changed, failed } = result;
       if (matches.length) {
         dispatch('columnsChange', { paths: matches, selection: checked ?? { ...layout, excluded: [] } });
       }
       matchMessage = matches.length ? 'Applied to ' + formatCount(matches.length, 'other file') + '.' : 'No other matches.';
+      skippedPaths = changed.join('\n');
+      if (changed.length) {
+        const skipped = changed.length === 1 ? importFileName(changed[0]) : formatCount(changed.length, 'file');
+        matchMessage += ' Skipped ' + skipped + '. Preview changed files again.';
+      }
       if (failed) matchMessage += ' Could not check ' + formatCount(failed, 'file') + '.';
     } finally {
       matching = false;
@@ -150,7 +156,7 @@
             {matching ? 'Checking files…' : 'Apply to matching files'}
           </button>
         {/if}
-        {#if matchMessage}<p class="preview-warning" role="status">{matchMessage}</p>{/if}
+        {#if matchMessage}<p class="preview-warning" role="status" title={skippedPaths || undefined}>{matchMessage}</p>{/if}
         {#each $state.result.warnings as warning}<p class="preview-warning">{warning}</p>{/each}
       {/if}
     </section>

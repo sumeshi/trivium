@@ -5,6 +5,7 @@ use crate::{error::AppError, models::FlagEntry};
 pub(crate) fn check_annotation_headers(
     headers: &csv::StringRecord,
     annotation_width: usize,
+    excluded: &[(usize, String)],
     warn: impl FnOnce(&str),
 ) -> Result<bool, AppError> {
     if annotation_width == 0 {
@@ -28,6 +29,12 @@ pub(crate) fn check_annotation_headers(
                 first + 1, second + 1
             )));
         }
+    }
+    if excluded
+        .iter()
+        .any(|(index, _)| *index < ANNOTATION_COLUMNS.len())
+    {
+        warn("Annotations are restored even when their source columns are excluded.");
     }
     Ok(true)
 }
