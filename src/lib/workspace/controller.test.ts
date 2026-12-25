@@ -198,7 +198,7 @@ test("real navigation controller resolves original IDs after sorting and never r
     workspace.sortDirection.set("desc");
     const notices: string[] = [];
     const navigation = createWorkspaceNavigation(workspace, queries, {
-      backend, isReady: () => true, isFilterPending: () => false, beforeScroll: () => {}, notify: (message) => notices.push(message),
+      backend, isReady: () => true, isFilterPending: () => false, notify: (message) => notices.push(message),
     });
     await navigation.jumpToEnteredRow(77);
     assert.equal(lookups[0].rowIndex, 76);
@@ -226,7 +226,7 @@ test("a source jump supersedes a pending Go even if its cancelled lookup complet
     locateProjectRow: async ({ rowIndex }) => rowIndex === 120 ? old.promise : located(rowIndex),
   });
   const navigation = createWorkspaceNavigation(workspace, queries, {
-    backend, isReady: () => true, isFilterPending: () => false, beforeScroll() {}, notify: assert.fail,
+    backend, isReady: () => true, isFilterPending: () => false, notify: assert.fail,
   });
   await queries.requestPage(0);
   const pending = navigation.jumpToEnteredRow(121);
@@ -253,7 +253,7 @@ test("Go refreshes external annotations once even when the target is filtered ou
   }, "external-bookmark", 2);
   const notices: string[] = [];
   const navigation = createWorkspaceNavigation(workspace, queries, {
-    backend, isReady: () => true, isFilterPending: () => false, beforeScroll() {}, notify: message => notices.push(message),
+    backend, isReady: () => true, isFilterPending: () => false, notify: message => notices.push(message),
   });
   await queries.requestPage(0);
   revision++;
@@ -318,7 +318,7 @@ for (const scenario of ["growing result", "same size", "move after lookup", "ove
     if (!racing) changeMembership();
     const navigation = createWorkspaceNavigation(workspace, queries, {
       backend, isReady: () => true, isFilterPending: () => false,
-      beforeScroll: () => {}, notify: message => notices.push(message),
+      notify: message => notices.push(message),
     });
     assert.equal(await navigation.jumpToEnteredRow(rowId + 1), true);
     const position = bookmarked.indexOf(rowId);
@@ -364,7 +364,7 @@ test("choosing a bookmark clears only the bookmark filter and opens the row in c
   workspace.bookmarkedOnly.set(true);
   const notices: string[] = [];
   const navigation = createWorkspaceNavigation(workspace, queries, {
-    backend, isReady: () => true, isFilterPending: () => false, beforeScroll: () => {}, notify: (message) => notices.push(message),
+    backend, isReady: () => true, isFilterPending: () => false, notify: (message) => notices.push(message),
   });
 
   let restoredTop = -1;
@@ -408,7 +408,7 @@ test("original-row jumps replace cached pages when an external datetime setting 
   queries.initialize(filters());
   await queries.requestPage(0);
   const navigation = createWorkspaceNavigation(workspace, queries, {
-    backend, isReady: () => true, isFilterPending: () => false, beforeScroll() {}, notify: assert.fail,
+    backend, isReady: () => true, isFilterPending: () => false, notify: assert.fail,
   });
   order = [1, 0, 2];
   assert.equal(await navigation.jumpToEnteredRow(1), true);
@@ -436,7 +436,7 @@ test("a jump to a removed bookmark refreshes the filtered result before reportin
   workspace.toggleRowSelection(1);
   const notices: string[] = [];
   const navigation = createWorkspaceNavigation(workspace, queries, {
-    backend, isReady: () => true, isFilterPending: () => false, beforeScroll: () => {}, notify: message => notices.push(message),
+    backend, isReady: () => true, isFilterPending: () => false, notify: message => notices.push(message),
   });
   ids = [1];
   await navigation.jumpToEnteredRow(1);
@@ -456,7 +456,7 @@ test("a missing bookmark leaves bookmarked-only filtering and the viewport intac
   workspace.bookmarkedOnly.set(true);
   const notices: string[] = [];
   const navigation = createWorkspaceNavigation(workspace, queries, {
-    backend, isReady: () => true, isFilterPending: () => false, beforeScroll: () => {}, notify: (message) => notices.push(message),
+    backend, isReady: () => true, isFilterPending: () => false, notify: (message) => notices.push(message),
   });
 
   await navigation.jumpToBookmark(100, async () => assert.fail("no context to open"));
@@ -518,7 +518,7 @@ test("the destination page confirms a bookmark before leaving bookmarked rows, e
     workspace.queryCountKnown.set(true);
     workspace.totalFilteredRows.set(2);
     const navigation = createWorkspaceNavigation(workspace, queries, {
-      backend, isReady: () => true, isFilterPending: () => false, beforeScroll() {}, notify: message => errors.push(message),
+      backend, isReady: () => true, isFilterPending: () => false, notify: message => errors.push(message),
     });
     const moving = navigation.jumpToBookmark(500, (top, context) => {
       workspace.bookmarkedOnly.set(false);
@@ -555,7 +555,7 @@ test("new row actions supersede both stages of a bookmark jump without leaving t
     workspace.totalFilteredRows.set(2);
     const navigation = createWorkspaceNavigation(workspace, queries, {
       backend, isReady: () => true, isFilterPending: () => false,
-      beforeScroll: () => assert.fail("the newer action owns the viewport"), notify: message => errors.push(message),
+      notify: message => errors.push(message),
     });
     const jump = navigation.jumpToBookmark(500, async () => assert.fail("must keep the bookmark filter"));
     const result = { position: 500, total_rows: 5199, total_filtered_rows: 5199, annotation_revision: 0 };
@@ -577,6 +577,7 @@ test("new row actions supersede both stages of a bookmark jump without leaving t
     await settle();
     assert.equal(get(workspace.bookmarkedOnly), true);
     assert.equal(get(workspace.totalFilteredRows), 2);
+    assert.equal(get(workspace.scrollTop), 0, "the newer action owns the viewport");
     if (action === "open detail") assert.equal(get(workspace.expandedCell)?.rowIndex, 3);
     else assert.equal(get(workspace.selectedCount), action === "select" ? 1 : 2);
     assert.deepEqual(errors, []);
@@ -593,7 +594,7 @@ test("a bookmark lookup cannot move the view after the query scope changes", asy
   workspace.bookmarkedOnly.set(true);
   const notices: string[] = [];
   const navigation = createWorkspaceNavigation(workspace, queries, {
-    backend, isReady: () => true, isFilterPending: () => false, beforeScroll: () => {}, notify: (message) => notices.push(message),
+    backend, isReady: () => true, isFilterPending: () => false, notify: (message) => notices.push(message),
   });
 
   const moving = navigation.jumpToBookmark(100, async () => assert.fail("stale context must not open"));
@@ -621,7 +622,7 @@ test("First/Last cancel their replaced Go request without cancelling independent
     });
     workspace.totalFilteredRows.set(5199);
     const navigation = createWorkspaceNavigation(workspace, queries, {
-      backend, isReady: () => true, isFilterPending: () => false, beforeScroll: () => {}, notify: () => {},
+      backend, isReady: () => true, isFilterPending: () => false, notify: () => {},
     });
     const go = navigation.jumpToEnteredRow(4000);
     const loading = queries.requestPage(1);
@@ -649,7 +650,7 @@ test("tab snapshots use native viewport offsets before a queued render frame pub
   workspace.bodyScrollEl.set(viewport);
   assert.equal(get(workspace.scrollTop), 0);
   const navigation = createWorkspaceNavigation(workspace, queries, {
-    backend, isReady: () => true, isFilterPending: () => false, beforeScroll: () => {}, notify: () => {},
+    backend, isReady: () => true, isFilterPending: () => false, notify: () => {},
   });
   const view = createWorkspaceView(workspace, {
     backend, isReady: () => true, columnWidths: () => new Map(), logicalRow: navigation.rowOffset,
@@ -757,7 +758,7 @@ test("an unused search-column change cannot supersede an in-flight original-row 
   });
   await queries.requestPage(0);
   const navigation = createWorkspaceNavigation(workspace, queries, {
-    backend, isReady: () => true, isFilterPending: () => false, beforeScroll: () => {}, notify: (message) => errors.push(message),
+    backend, isReady: () => true, isFilterPending: () => false, notify: (message) => errors.push(message),
   });
   const moving = navigation.jumpToEnteredRow(43);
   await settle();
@@ -775,19 +776,18 @@ test("an unused search-column change cannot supersede an in-flight original-row 
 
 test("history restores logical rows against the arriving result count, including compressed ranges", async () => {
   for (const total of [5199, 2_000_000]) {
-    let nextTotal = total, pendingRow: number | null = null;
+    let nextTotal = total;
     let restore: (row: number, total: number) => void = () => {};
     const { workspace, queries, backend } = setup({ queryProjectRows: async (args) => ({
       ...response(args.offset ?? 0, [], nextTotal), total_rows: total,
     }) }, `history-${total}`, total, {
-      scopeChanged: (row) => { pendingRow = row; },
-      restoreViewport: async (filteredRowCount, isCurrent) => {
+      restoreViewport: async (filteredRowCount, isCurrent, position) => {
         await Promise.resolve();
-        if (isCurrent() && pendingRow !== null) { restore(pendingRow, filteredRowCount); pendingRow = null; }
+        if (isCurrent()) restore(position.logicalRow, filteredRowCount);
       },
     });
     const navigation = createWorkspaceNavigation(workspace, queries, {
-      backend, isReady: () => true, isFilterPending: () => false, beforeScroll: () => {}, notify: () => {},
+      backend, isReady: () => true, isFilterPending: () => false, notify: () => {},
     });
     restore = navigation.applyScrollOffset;
     const deepRow = total === 5199 ? 4000 : 1_000_000;
@@ -802,7 +802,6 @@ test("history restores logical rows against the arriving result count, including
     workspace.conditionTree.set(entry.tree);
     await queries.applyFilters({ ...filters(), condition: get(workspace.conditionPayload) }, false, true, entry.offset);
     assert.ok(Math.abs(navigation.rowOffset() - deepRow) <= 1);
-    assert.equal(pendingRow, null);
 
     workspace.rememberOffset(deepRow);
     workspace.goForward();
@@ -991,7 +990,7 @@ test("annotation changes during viewport restoration retry before row and flag p
     calls += 1;
     return { ...response(0, [{ ...row(2), flag: calls === 1 ? "" : "critical" }]), annotated_total: calls - 1, annotation_revision: calls - 1 };
   } }, projectId, 5199, { restoreViewport: async () => { if (++restores === 1) await restoring.promise; } });
-  const loading = queries.requestPage(0);
+  const loading = queries.applyFilters(filters(), false, true);
   await settle();
   markAnnotationsChanged(projectId);
   restoring.resolve();
@@ -1150,7 +1149,7 @@ test("a source jump reads a hidden row without changing filters or applying a st
   workspace.search.set("restricted");
   workspace.sortKey.set("c1");
   const navigation = createWorkspaceNavigation(workspace, queries, {
-    backend, isReady: () => true, isFilterPending: () => false, beforeScroll: assert.fail, notify: assert.fail,
+    backend, isReady: () => true, isFilterPending: () => false, notify: assert.fail,
   });
   const stale = navigation.jumpToSourceRow(42);
   await settle();
@@ -1161,6 +1160,7 @@ test("a source jump reads a hidden row without changing filters or applying a st
   assert.equal(await navigation.jumpToSourceRow(42), true);
   assert.equal(get(workspace.expandedCell)?.rowIndex, 42);
   assert.equal(get(workspace.expandedCell)?.columnId, "c1");
+  assert.equal(get(workspace.scrollTop), 0);
   assert.equal(get(workspace.search), "new");
   assert.equal(get(workspace.sortKey), "c1");
   workspace.dispose();

@@ -15,6 +15,7 @@ export function createWorkspaceController(
   onIocsSaved: (projectId: string, entries: IocEntry[]) => void = () => {},
   annotationRefreshPending = () => false,
   bulkEditor = createBulkEditor(),
+  currentViewRow?: () => number,
 ) {
   const state = createWorkspaceState();
   const iocEditor = createIocEditor({
@@ -35,7 +36,7 @@ export function createWorkspaceController(
     ([search, flagFilter, bookmarkedOnly, searchColumns, condition]) =>
       queryFilters({ search, flagFilter, bookmarkedOnly, searchColumns, condition }),
   );
-  const history = createViewHistory();
+  const history = createViewHistory(currentViewRow);
   const cleanups = new Set<() => void>();
   let disposed = false;
   const onDispose = (cleanup: () => void) => {

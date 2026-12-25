@@ -57,7 +57,9 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     if (connected) lastViewport = current;
     return current;
   };
-  const canSave = () => persistent && writable && writer.revision !== null;
+  const canSave = () => !disposed && writable && writer.revision !== null && options.isReady();
+  const canFlush = (projectId: string | null): projectId is string =>
+    !!projectId && canSave() && projectId === get(workspace.currentProjectId);
   const buildViewState = (logicalRow = viewportSnapshot().logicalRow): ViewState => {
     const panel = options.groupPanel?.();
     const groupPanel = panel && {
@@ -125,7 +127,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     }
   };
   const flushPersist = async (projectId: string | null, notifyOnError = true, strict = false) => {
-    if (disposed || !projectId || !canSave() || !options.isReady() || projectId !== get(workspace.currentProjectId)) return;
+    if (!canFlush(projectId)) return;
     const state = buildViewState();
     const signature = JSON.stringify(state);
     const owner = writer;
@@ -143,7 +145,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     }
   };
   const schedulePersist = () => {
-    if (disposed || suspended || !canSave() || !options.isReady()) return;
+    if (suspended || !canSave()) return;
     cancelScheduled();
     timer = setTimeout(() => { timer = null; void flushPersist(get(workspace.currentProjectId)); }, 250);
   };
@@ -220,6 +222,6 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     suspended = value;
     if (value) cancelScheduled();
   };
-  return { buildViewState, snapshotSession, flushPersist, schedulePersist, watch, cancelScheduled,
+  return { buildViewState, snapshotSession, canFlush, flushPersist, schedulePersist, watch, cancelScheduled,
     suspendPersistence, loadSavedView, markRestored, markRestoredRow };
 }

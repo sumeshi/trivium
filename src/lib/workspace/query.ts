@@ -9,11 +9,13 @@ import { beginPageTiming } from "../table/renderPerformance.ts";
 import type { WorkspaceController } from "./controller";
 import type { WorkspaceViewport } from "./session";
 
+type ResultPosition = { logicalRow: number; viewport?: WorkspaceViewport; scrollLeft?: number };
+
 interface QueryOptions {
   backend: Backend;
   isReady: () => boolean;
-  restoreViewport: (filteredRowCount: number, isCurrent: () => boolean) => Promise<void>;
-  scopeChanged: (logicalRow: number, viewport: WorkspaceViewport | undefined, resetScroll: boolean) => void;
+  restoreViewport: (filteredRowCount: number, isCurrent: () => boolean, position: ResultPosition) => Promise<void>;
+  scopeChanged: () => void;
   summary: (committedFlagged: number) => void;
   notify: (message: string) => void;
 }
@@ -54,6 +56,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   let pageEpoch = 0;
   let selectionRevision = 0;
   let signature = "";
+  let pendingPosition: ResultPosition | undefined;
   let projectionProject: string | null = null;
   let projectedColumns = new Set<string>();
   let slots = 2;
@@ -163,7 +166,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     retirePageReads();
     for (const waiter of waiters.splice(0)) waiter.resolve(false);
   };
-  const initialize = (filters: QueryFilters, cancelledSearchPage?: number) => {
+  const initialize = (filters: QueryFilters, cancelledSearchPage?: number, position?: ResultPosition) => {
     cancel();
     projectionProject = get(workspace.currentProjectId);
     projectedColumns = new Set(get(workspace.pageColumns));
@@ -171,10 +174,12 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     const applied = normalize(filters);
     signature = workspace.querySignature(applied);
     cancelledPage = cancelledSearchPage ?? null;
+    pendingPosition = position;
     resetCache();
     workspace.appliedFilters.set(applied);
     workspace.syncSelectionScope(projectionProject, JSON.stringify(applied));
     workspace.selectionNeedsValidation.set(get(workspace.selectedCount) > 0);
+    options.scopeChanged();
     return !pageReadsPaused();
   };
 
@@ -271,10 +276,10 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                 if (needsMembershipCheck()) return false;
                 workspace.totalRows.set(response.total_rows);
                 workspace.totalFilteredRows.set(response.total_filtered_rows);
-                await options.restoreViewport(response.total_filtered_rows, isFresh);
+                if (pendingPosition) await options.restoreViewport(response.total_filtered_rows, isFresh, pendingPosition);
                 if (!isCurrent()) return true;
-                if (!isFresh()) return false;
-                if (needsMembershipCheck()) return false;
+                if (!isFresh() || needsMembershipCheck()) return false;
+                pendingPosition = undefined;
                 if (get(workspace.selectionNeedsValidation)) {
                   workspace.reconcileSelection(response.total_filtered_rows, response.result_token, response.matching_selected_row_ids);
                   workspace.selectionNeedsValidation.set(false);
@@ -371,7 +376,8 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     } while (!delivered && query === revision && pageEpoch !== epoch);
     return delivered;
   };
-  const requestViewportPage = (page: number) => {
+  const viewportPage = () => pendingPosition ? workspace.pageAt(pendingPosition.logicalRow) : workspace.currentVisiblePage();
+  const requestViewportPage = (page = viewportPage()) => {
     // A new viewport outside the loaded or scheduled pages gets the slots
     // before speculative neighbors, both on open and after navigation.
     if (!wantedPages.has(page) && !get(workspace.loadedPages).has(page)) deferredPrefetch = { page };
@@ -455,22 +461,26 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     }
   };
 
+  const nextPosition = (resetScroll: boolean, restoredRow?: number): ResultPosition => {
+    if (resetScroll) return { logicalRow: 0 };
+    if (restoredRow !== undefined) return { logicalRow: restoredRow, scrollLeft: pendingPosition?.scrollLeft };
+    // A replacement query can arrive while the table still has a placeholder count of zero.
+    if (pendingPosition) return pendingPosition;
+    const body = get(workspace.bodyScrollEl);
+    const top = body?.isConnected ? body.scrollTop : get(workspace.scrollTop);
+    const height = body?.isConnected ? body.clientHeight : get(workspace.viewportHeight);
+    const totalRows = get(workspace.totalFilteredRows), rowHeight = get(workspace.rowHeight);
+    // Repeated row-to-pixel round trips can drift on compressed scroll ranges.
+    return { logicalRow: logicalRowAt(top, totalRows, height, rowHeight), viewport: { top, height, totalRows, rowHeight } };
+  };
+
   const applyFilters = (filters: QueryFilters, resetScroll: boolean, force: boolean, restoredRow?: number,
     context?: ContextPage): Promise<void> => {
     if (disposed || !get(workspace.projectDetail)) return Promise.resolve();
     const sameScope = workspace.querySignature(filters) === signature;
     if (!force && sameScope) return Promise.resolve();
-    const body = get(workspace.bodyScrollEl);
-    const top = body?.isConnected ? body.scrollTop : get(workspace.scrollTop);
-    const height = body?.isConnected ? body.clientHeight : get(workspace.viewportHeight);
-    const totalRows = get(workspace.totalFilteredRows), rowHeight = get(workspace.rowHeight);
-    const row = resetScroll ? 0 : restoredRow ?? logicalRowAt(top, totalRows, height, rowHeight);
-    // Repeated row-to-pixel round trips can drift on compressed scroll ranges.
-    const viewport = !resetScroll && restoredRow === undefined
-      ? { top, height, totalRows, rowHeight } : undefined;
-    const canLoadRows = initialize(filters);
+    const canLoadRows = initialize(filters, undefined, nextPosition(resetScroll, restoredRow));
     workspace.appliedResultLoading.set(canLoadRows);
-    options.scopeChanged(row, viewport, resetScroll);
     if (resetScroll) {
       workspace.scrollTop.set(0);
       workspace.scrollLeft.set(0);
@@ -489,11 +499,11 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
         return loadPage(index, { force: true, initial: page });
       }
     }
-    return loadPage(workspace.pageAt(row), { force: true });
+    return loadPage(viewportPage(), { force: true });
   };
 
   const stopAnnotationRefresh = workspace.annotationRefreshRequested.subscribe((sequence) => {
-    if (sequence > 0 && !disposed && options.isReady()) void requestPage(workspace.currentVisiblePage(), true);
+    if (sequence > 0 && !disposed && options.isReady()) void requestPage(viewportPage(), true);
   });
   const stopProjectionRefresh = workspace.pageColumns.subscribe(columns => {
     const projectId = get(workspace.currentProjectId);
@@ -525,12 +535,12 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     const windowed = columns.length < get(workspace.visibleColumns).length;
     clearPages(windowed);
     if (!windowed) workspace.pageSize.set(sizeForProjection());
-    void requestPage(workspace.currentVisiblePage(), true);
+    void requestPage(viewportPage(), true);
   });
   const cancelResult = () => {
     if (disposed || get(workspace.queryCountKnown) || !get(workspace.appliedResultLoading)) return;
     const first = [...pageRequests.values()].find(request => request.owner !== "viewport");
-    cancelledPage = first?.page ?? workspace.currentVisiblePage();
+    cancelledPage = first?.page ?? viewportPage();
     cancel();
     resetCache();
     workspace.appliedResultLoading.set(false);
@@ -548,6 +558,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   return {
     get revision() { return revision; },
     get signature() { return signature; },
+    get pendingPosition() { return pendingPosition; },
     normalize, initialize, invalidateSelection, requestPage, requestViewportPage, readRowAtPosition, ensureRangeLoaded, applyFilters,
     retryFailedPage: () => {
       const error = get(workspace.queryError);

@@ -29,13 +29,14 @@
 
   import { cloneTree } from '../workspace/viewState';
   import type { GroupPanelSettings, SavedGroupPanel } from '../analysis/grouping';
-  import type { WorkspaceSession, WorkspaceViewport } from '../workspace/session';
+  import type { WorkspaceSession } from '../workspace/session';
   import {
-    MIN_DATA_WIDTH, MEMO_COL_WIDTH, MIN_MEMO_WIDTH, MAX_MEMO_WIDTH,
-    WIDTH_LIMIT_CHARS, CHAR_PIXEL, COLUMN_PADDING, MAX_DATA_WIDTH,
+    MEMO_COL_WIDTH, MIN_MEMO_WIDTH, MAX_MEMO_WIDTH,
+    WIDTH_LIMIT_CHARS, CHAR_PIXEL, COLUMN_PADDING, clampDataWidth,
   } from '../table/state';
   import type { ExportOptions, ExportSnapshot } from '../table/state';
   import { clampRow, logicalOffsetAt, scrollTopForLogicalOffset } from '../table/virtualScroll';
+  import { presetColumnWidths } from '../presets/presetView';
   import { createWorkspaceController } from "../workspace/controller";
   import { provideWorkspace } from "../workspace/context";
   import { createWorkspaceQuery } from "../workspace/query";
@@ -87,10 +88,11 @@
     (projectId, entries) => dispatch('iocsSaved', { projectId, entries }),
     () => annotationRefreshTimer !== null,
     bulkEditor,
+    currentViewRow,
   );
   provideWorkspace(workspace);
   const {
-    goBack, goForward, historyRestore, recordAppliedCondition, rememberOffset, resetHistory,
+    goBack, goForward, historyRestore, recordAppliedCondition, resetHistory,
     restoreHistory, setHistoryProject, projectDetail: projectDetailStore, backend: backendStore,
     visibleColumns, hiddenColumns, frozenThrough, columnOrder, columnFormats, columnLabels, search, searchColumns, flagFilter,
     bookmarkedOnly, sortKey, sortDirection, isExporting,
@@ -127,9 +129,6 @@
   let lastConditionJson = 'null';
   let applyingHistory: number | null = null;
   let appliedRestoreNonce = 0;
-  let pendingScrollRow: number | null = null;
-  let pendingScrollLeft: number | null = null;
-  let pendingViewport: WorkspaceViewport | undefined;
   let gotoRowInput: number | undefined;
   let annotationRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   let applyingProjectId: string | null = null;
@@ -151,54 +150,38 @@
   const queries = createWorkspaceQuery(workspace, {
     backend,
     isReady: () => initialized && !destroyed,
-    restoreViewport: async (filteredRowCount, isCurrent) => {
-      if (pendingScrollRow === null && pendingScrollLeft === null) return;
-      const savedRow = pendingScrollRow;
-      const savedLeft = pendingScrollLeft;
-      const savedViewport = pendingViewport;
+    restoreViewport: async (filteredRowCount, isCurrent, position) => {
+      const { logicalRow: savedRow, scrollLeft: savedLeft, viewport: savedViewport } = position;
       // Restore only after the spacer and column grid have their new dimensions.
       await tick();
       if (!isCurrent() || destroyed) return;
-      if (savedRow !== null) {
-        const row = clampRow(savedRow, filteredRowCount);
-        const body = get(bodyScrollEl);
-        if (body && savedViewport?.totalRows === filteredRowCount) {
-          // The vertical scrollbar can change the width and bring back the
-          // horizontal scrollbar. Settle both before restoring the saved top.
-          workspace.tableWidth.set(body.clientWidth);
-          await tick();
-          if (!isCurrent() || destroyed || body !== get(bodyScrollEl)) return;
-          const { top, height, rowHeight, totalRows } = savedViewport;
-          const nextHeight = body.clientHeight;
-          const nextRowHeight = get(workspace.rowHeight);
-          workspace.viewportHeight.set(nextHeight);
-          body.scrollTop = height === nextHeight && rowHeight === nextRowHeight ? top
-            : scrollTopForLogicalOffset(logicalOffsetAt(top, totalRows, height, rowHeight) / rowHeight * nextRowHeight,
-              totalRows, nextHeight, nextRowHeight);
-          workspace.scrollTop.set(body.scrollTop);
-          rememberOffset(rowOffset());
-        } else {
-          applyScrollOffset(row, filteredRowCount);
-          rememberOffset(row);
-        }
-        if (savedLeft !== null) view.markRestoredRow(savedRow, rowOffset());
+      const row = clampRow(savedRow, filteredRowCount);
+      const body = get(bodyScrollEl);
+      if (body && savedViewport?.totalRows === filteredRowCount) {
+        // The vertical scrollbar can change the width and bring back the
+        // horizontal scrollbar. Settle both before restoring the saved top.
+        workspace.tableWidth.set(body.clientWidth);
+        await tick();
+        if (!isCurrent() || destroyed || body !== get(bodyScrollEl)) return;
+        const { top, height, rowHeight, totalRows } = savedViewport;
+        const nextHeight = body.clientHeight;
+        const nextRowHeight = get(workspace.rowHeight);
+        workspace.viewportHeight.set(nextHeight);
+        body.scrollTop = height === nextHeight && rowHeight === nextRowHeight ? top
+          : scrollTopForLogicalOffset(logicalOffsetAt(top, totalRows, height, rowHeight) / rowHeight * nextRowHeight,
+            totalRows, nextHeight, nextRowHeight);
+        workspace.scrollTop.set(body.scrollTop);
+      } else {
+        applyScrollOffset(row, filteredRowCount);
       }
-      if (savedLeft !== null && $bodyScrollEl) {
+      if (savedLeft !== undefined) view.markRestoredRow(savedRow, rowOffset());
+      if (savedLeft !== undefined && $bodyScrollEl) {
         $bodyScrollEl.scrollLeft = savedLeft;
         scrollLeft.set($bodyScrollEl.scrollLeft);
         if ($headerScrollEl) $headerScrollEl.scrollLeft = $bodyScrollEl.scrollLeft;
       }
-      // Browser clamping during the DOM update must not replace the saved row.
-      if (pendingScrollRow === savedRow) pendingScrollRow = null;
-      if (pendingScrollLeft === savedLeft) pendingScrollLeft = null;
-      if (pendingViewport === savedViewport) pendingViewport = undefined;
     },
-    scopeChanged: (logicalRow, viewport, resetScroll) => {
-      if (resetScroll) pendingScrollLeft = null;
-      pendingScrollRow = logicalRow;
-      pendingViewport = viewport;
-      lastSummaryFlagged = -1;
-    },
+    scopeChanged: () => { lastSummaryFlagged = -1; },
     summary: (committedFlagged) => emitSummary(committedFlagged),
     notify: (message) => dispatch('notify', { message, tone: 'error' }),
   });
@@ -224,26 +207,29 @@
       const headerChars = Math.min(label.length, WIDTH_LIMIT_CHARS);
       const dataChars = Math.min(projectDetail.column_max_chars[column] ?? headerChars, WIDTH_LIMIT_CHARS);
       const maxChars = Math.max(headerChars, dataChars);
-      const estimated = Math.round(maxChars * CHAR_PIXEL + COLUMN_PADDING);
-      const width = Math.min(Math.max(estimated, MIN_DATA_WIDTH), MAX_DATA_WIDTH);
+      const width = clampDataWidth(maxChars * CHAR_PIXEL + COLUMN_PADDING);
       defaults.set(column, width);
       const saved = savedWidths?.[column];
       next.set(column, typeof saved === 'number' && Number.isFinite(saved) && saved > 0
-        ? Math.min(Math.max(saved, MIN_DATA_WIDTH), MAX_DATA_WIDTH) : width);
+        ? clampDataWidth(saved) : width);
     }
     defaultColumnWidths = defaults;
     columnWidths = next;
   };
 
   const applyPresetColumnWidths = (widths: Record<string, number>) => {
-    initializeColumnWidths({ ...Object.fromEntries(defaultColumnWidths), ...widths });
+    const changes = presetColumnWidths(widths);
+    // An explicitly empty map resets all widths. Partial presets only change listed columns.
+    const next = new Map(changes.length ? columnWidths : defaultColumnWidths);
+    for (const [id, width] of changes) if (next.has(id)) next.set(id, width);
+    columnWidths = next;
     schedulePersist();
   };
 
   const changeColumnWidth = (event: CustomEvent<{ columnId: string; width: number }>) => {
     const { columnId, width } = event.detail;
     if (!projectDetail.columns.includes(columnId) || !Number.isFinite(width)) return;
-    const bounded = Math.min(MAX_DATA_WIDTH, Math.max(MIN_DATA_WIDTH, Math.round(width)));
+    const bounded = clampDataWidth(width);
     if (columnWidths.get(columnId) === bounded) return;
     columnWidths = new Map(columnWidths).set(columnId, bounded);
     schedulePersist();
@@ -266,6 +252,12 @@
     columnFormats.set(next);
   };
 
+  // During the debounce the view and history already belong to the new filters,
+  // even though the table still displays the outgoing result.
+  function currentViewRow(): number {
+    if ($pendingFilters?.resetScroll) return 0;
+    return $pendingFilters?.restoredRow ?? queries.pendingPosition?.logicalRow ?? rowOffset();
+  }
   const viewSource = projectDetail.project.meta.source_file_name || projectDetail.project.meta.name;
   const view = createWorkspaceView(workspace, {
     backend,
@@ -275,10 +267,10 @@
     noteColumnWidth: () => noteColumnWidth,
     groupPanel: () => filterControls?.snapshotGrouping() ?? (groupSettings
       ? { ...groupSettings, filter: workspace.snapshotGroupFilter() } : undefined),
-    logicalRow: () => $pendingFilters?.resetScroll ? 0 : $pendingFilters?.restoredRow ?? pendingScrollRow ?? rowOffset(),
+    logicalRow: currentViewRow,
     scrollLeft: () => {
       if ($pendingFilters?.resetScroll) return 0;
-      if (pendingScrollLeft !== null) return pendingScrollLeft;
+      if (queries.pendingPosition?.scrollLeft !== undefined) return queries.pendingPosition.scrollLeft;
       const body = get(bodyScrollEl);
       return body?.isConnected ? body.scrollLeft : get(scrollLeft);
     },
@@ -289,6 +281,7 @@
     },
   });
   const { flushPersist, schedulePersist } = view;
+  export const canFlushView = view.canFlush;
   view.watch();
 
   export function snapshotSession(): WorkspaceSession | null {
@@ -371,7 +364,6 @@
     backend,
     isReady: () => initialized && !destroyed && !closing,
     isFilterPending: () => filterTimeout !== null || annotationRefreshTimer !== null,
-    beforeScroll: () => { pendingScrollRow = null; },
     notify: (message) => dispatch('notify', { message, tone: 'error' }),
   });
   const { location: rowLocation, rowOffset, applyScrollOffset, jumpToFirstRow, jumpToLastRow, queueJump, cancelNavigation } = navigation;
@@ -489,9 +481,9 @@
     }
     $pendingFilters = null;
     const savedResult = tabSession?.selectionSignature === workspace.querySignature(filters) ? tabSession : null;
-    const cancelledSearchPage = savedResult?.cancelledSearchPage;
-    const canLoadRows = queries.initialize(filters, cancelledSearchPage);
-    pendingViewport = savedResult?.viewport;
+    const savedLeft = tabSession?.scrollLeft ?? 0;
+    const canLoadRows = queries.initialize(filters, savedResult?.cancelledSearchPage,
+      { logicalRow: savedRow, viewport: savedResult?.viewport, scrollLeft: savedLeft });
     if (savedResult) {
       rowSelection.set(savedResult.rowSelection);
       if (get(selectedCount) > 0) queries.invalidateSelection();
@@ -501,7 +493,6 @@
     lastBookmarkedOnly = filters.bookmarkedOnly;
     lastSearchColumnsSignature = effectiveSearchScopeKey(filters.search, filters.searchColumns, filters.condition);
     lastConditionJson = JSON.stringify(filters.condition);
-    lastSummaryFlagged = -1;
     // Dialog state belongs to the previous project and must not be applied here.
     expandedCell.set(null);
     memoEditor.set(null);
@@ -519,9 +510,7 @@
     // The saved logical row is authoritative; the pixel offset derived from the
     // project total is only an estimate until the first page returns the
     // filtered count.
-    pendingScrollRow = savedRow;
-    pendingScrollLeft = tabSession?.scrollLeft ?? 0;
-    scrollLeft.set(pendingScrollLeft);
+    scrollLeft.set(savedLeft);
     applyScrollOffset(savedRow, detail.project.meta.total_records);
     if ($bodyScrollEl) {
       $bodyScrollEl.scrollLeft = 0;
@@ -538,7 +527,7 @@
     view.markRestored(tabSession);
     schedulePersist();
     applyingProjectId = null;
-    if (!closing && canLoadRows) queries.requestViewportPage(0).catch((error) => {
+    if (!closing && canLoadRows) queries.requestViewportPage().catch((error) => {
       console.error('[debug] applyProjectDetail first page failed:', error);
     });
   };
@@ -574,13 +563,11 @@
       workspace.restoreGroupFilter($historyRestore.groupFilter);
       if (previous === JSON.stringify(get(conditionPayload))) {
         applyingHistory = null;
-        pendingScrollRow = null;
-        applyScrollOffset($historyRestore.offset);
+        if (!queries.pendingPosition) applyScrollOffset($historyRestore.offset);
       } else {
         // Keep the original logical row until the restored query supplies its
         // own total. Clamping against the outgoing result loses deep offsets.
         applyingHistory = $historyRestore.offset;
-        pendingScrollRow = applyingHistory;
       }
     }
   }
@@ -599,7 +586,7 @@
     if (conditionChanged && applyingHistory !== null) {
       applyingHistory = null;
     } else if (conditionChanged) {
-      recordAppliedCondition(rowOffset(), get(conditionTree), 0, workspace.snapshotGroupFilter());
+      recordAppliedCondition(currentViewRow(), get(conditionTree), 0, workspace.snapshotGroupFilter());
     }
 
     if (searchChanged || flagChanged || bookmarkedChanged || searchColumnsChanged || conditionChanged) {
@@ -656,7 +643,7 @@
 
   const forceRefreshFilteredRows = (resetScroll: boolean, retryCancelled = false) => {
     if (!projectDetail || closing) return Promise.resolve();
-    if (!resetScroll && !retryCancelled && get(queryError)?.cancelled) return Promise.resolve();
+    if (!resetScroll && !retryCancelled && get(queryError)?.cancelled) return flushPendingFilters();
     const restoredRow = $pendingFilters?.restoredRow;
     resetScroll ||= $pendingFilters?.resetScroll === true;
     if (filterTimeout) {
@@ -669,7 +656,7 @@
 
   const clearAllFilters = () => {
     if (!initialized || destroyed) return;
-    const previousOffset = rowOffset();
+    const previousOffset = currentViewRow();
     const previousCondition = JSON.stringify(get(conditionPayload));
     clearFilterInputs(workspace);
     const nextCondition = JSON.stringify(get(conditionPayload));

@@ -205,6 +205,89 @@ assert.equal(saves.at(-1).state.flagFilter,'safe');
 search.$destroy();project.$destroy();
 `));
 
+test('Back before a rule runs leaves subsequent scrolling alone when a page arrives', () => runSvelteTest(projectFixture + String.raw`
+const height=get(workspace.rowHeight);
+const body={isConnected:true,scrollTop:35*height,scrollLeft:0,clientHeight:400,clientWidth:900};
+workspace.bodyScrollEl.set(body);
+workspace.viewportHeight.set(body.clientHeight);
+workspace.addTagFilter('review');await tick();
+workspace.goBack();await tick();expireSearch();await settle();
+assert.equal(requests.length,1,'the applied query is unchanged');
+body.scrollTop=62*height;
+workspace.scrollTop.set(body.scrollTop);
+await project.$capture_state().queries.requestPage(0,true);
+assert.equal(body.scrollTop,62*height);
+assert.equal(project.snapshotSession().view.logicalRow,62);
+project.$destroy();
+`));
+
+test('Forward during a pending Back keeps the destination row despite browser clamping', () => runSvelteTest(projectFixture + String.raw`
+const table=await mountHeadless(await compileHeadless('table/DataTable'));
+const {handleScroll,flushScroll}=table.$capture_state();
+const {submitSearch}=project.$capture_state();
+const height=get(workspace.rowHeight);
+const body={isConnected:true,scrollTop:0,scrollLeft:0,clientHeight:10*height,clientWidth:900};
+workspace.bodyScrollEl.set(body);await settle();
+const scroll=async row=>{
+ body.scrollTop=row*height;
+ handleScroll({currentTarget:body});flushScroll();await settle();
+};
+await scroll(62);
+workspace.addTagFilter('review');await submitSearch();await settle();
+await scroll(35);
+const first=Promise.withResolvers(),read=backend.queryProjectRows;
+backend.queryProjectRows=()=>first.promise;
+workspace.goBack();await submitSearch();await settle();
+assert.equal(get(workspace.queryCountKnown),false);
+await scroll(0); // The browser clamps the empty spacer before the new count arrives.
+backend.queryProjectRows=read;
+workspace.goForward();await submitSearch();await settle();
+assert.equal(body.scrollTop,35*height);
+first.resolve();
+workspace.goBack();await submitSearch();await settle();
+assert.equal(body.scrollTop,62*height);
+table.$destroy();project.$destroy();
+`));
+
+test('changing or clearing rules while Back is debouncing preserves the destination row', () => runSvelteTest(projectFixture + String.raw`
+const {clearAllFilters,submitSearch}=project.$capture_state();
+const height=get(workspace.rowHeight);
+workspace.viewportHeight.set(10*height);
+workspace.addTagFilter('saved');await submitSearch();await settle();
+for(const change of [()=>workspace.addTagFilter('new'),clearAllFilters]){
+ workspace.scrollTop.set(62*height);
+ workspace.addTagFilter('outgoing');await submitSearch();await settle();
+ workspace.scrollTop.set(35*height);
+ workspace.goBack();await tick();
+ assert.equal(get(workspace.pendingFilters).restoredRow,62);
+ change();await submitSearch();await settle();
+ workspace.goBack();await submitSearch();await settle();
+ assert.equal(project.snapshotSession().view.logicalRow,62);
+}
+project.$destroy();
+`));
+
+test('Keep open resumes a new search but leaves a reverted search canceled', () => runSvelteTest(projectFixture + String.raw`
+const first=Promise.withResolvers(),read=backend.queryProjectRows;
+backend.queryProjectRows=args=>args.search==='first'?first.promise:read(args);
+const {submitSearch,queries}=project.$capture_state();
+const keepOpen=async()=>{
+ project.$set({closing:true});await settle();
+ project.$set({closing:false});await settle();expireSearch();await settle();
+};
+workspace.search.set('first');await submitSearch();await settle();
+queries.cancelResult();await settle();
+assert.equal(get(workspace.queryError)?.cancelled,true);
+workspace.search.set('edit');await tick();
+workspace.search.set('first');await tick();await keepOpen();
+assert.equal(get(workspace.queryError)?.cancelled,true);
+assert.equal(get(workspace.pendingFilters),null);
+workspace.search.set('second');await tick();await keepOpen();
+assert.deepEqual(requests.map(r=>r.search),['','second']);
+assert.equal(get(workspace.resultStatus),'ready');
+first.resolve();project.$destroy();
+`));
+
 test('search Enter leaves IME confirmation alone on Chromium and WebKit', () => runSvelteTest(String.raw`
 const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
 const workspace=createWorkspaceController();globalThis.__workspace=workspace;

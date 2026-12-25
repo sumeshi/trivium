@@ -141,13 +141,17 @@ const Project=await compileHeadless('ProjectView');
 const settle=async()=>{for(let i=0;i<25;i++){await Promise.resolve();await tick();}};
 `;
 
-test('repeated searches keep the measured position in compressed results', () => runSvelteTest(projectFixture + String.raw`
+test('overlapping searches keep the measured position in compressed results', () => runSvelteTest(projectFixture + String.raw`
 const count=1000000;
 const detail={project:{meta:{id:'compressed',total_records:count}},columns:['c1'],
  column_kinds:{},column_max_chars:{},iocs:[]};
+const first=Promise.withResolvers();
 const backend={loadViewState:async()=>({status:'missing'}),cancelRequest:async()=>0,saveViewState:async()=>{},
- queryProjectRows:async({offset})=>({rows:[],offset,total_rows:count,total_filtered_rows:count,
-   annotated_total:0,annotated_filtered:0,annotation_revision:0})};
+ queryProjectRows:async({offset,search})=>{
+   if(search==='a')await first.promise;
+   return {rows:[],offset,total_rows:count,total_filtered_rows:count,
+    annotated_total:0,annotated_filtered:0,annotation_revision:0};
+ }};
 const project=await mountHeadless(Project,{projectDetail:detail,backend});
 await settle();
 const {workspace,submitSearch}=project.$capture_state();
@@ -157,15 +161,52 @@ workspace.bodyScrollEl.set(body);
 workspace.viewportHeight.set(body.clientHeight);
 workspace.scrollTop.set(body.scrollTop);
 const before=project.snapshotSession();
-for(const text of ['a','al','alp']){
+workspace.search.set('a');await submitSearch();await settle();
+assert.equal(get(workspace.resultStatus),'pending');
+body.scrollTop=0;
+assert.equal(project.snapshotSession().view.logicalRow,before.view.logicalRow);
+for(const text of ['al','alp']){
   workspace.search.set(text);await submitSearch();await settle();
   assert.equal(get(workspace.appliedFilters).search,text);
   assert.equal(body.scrollTop,79994);
   assert.equal(project.snapshotSession().view.logicalRow,before.view.logicalRow);
 }
+first.resolve();await settle();
 workspace.flagFilter.set('critical');await submitSearch();await settle();
 assert.equal(body.scrollTop,0,'an explicit reset must still go to the beginning');
 project.$destroy();
+`));
+
+test('restoration reads the saved page first and uses the filtered count to recover a shorter result', () => runSvelteTest(projectFixture + String.raw`
+const Table=await compileHeadless('table/DataTable');
+const saved={search:'login',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,
+ sortKey:null,sortDirection:'asc',hiddenColumns:[],columnWidths:{},logicalRow:9999,
+ condition:{type:'group',id:'root',kind:'and',collapsed:false,children:[]}};
+for(const count of [1000000,350]){
+ const detail={project:{meta:{id:'restore-'+count,total_records:1000000}},columns:['c1'],
+  column_kinds:{},column_max_chars:{},iocs:[]};
+ const requests=[];
+ const backend={loadViewState:async()=>({status:'ok',state:saved}),cancelRequest:async()=>0,saveViewState:async()=>{},
+  queryProjectRows:async({offset,limit})=>{
+   requests.push({offset,limit});
+   const rows=Array.from({length:Math.min(limit,count-offset)},(_,i)=>({
+     row_index:offset+i,cells:{},flag:'',memo:'',tags:[],bookmarked:false
+   }));
+   return {rows,offset,total_rows:1000000,total_filtered_rows:count,annotated_total:0,annotated_filtered:0,annotation_revision:0};
+  }};
+ const project=await mountHeadless(Project,{projectDetail:detail,backend});
+ const {workspace,ensureRangeLoaded}=project.$capture_state();
+ globalThis.__workspace=workspace;
+ workspace.viewportHeight.set(10*get(workspace.rowHeight));
+ const table=await mountHeadless(Table,{ensureRangeLoaded});
+ await settle();
+ const {offset,limit}=requests[0];
+ assert.ok(offset<=saved.logicalRow && saved.logicalRow<offset+limit);
+ const top=Math.min(count-10,saved.logicalRow);
+ assert.equal(project.snapshotSession().view.logicalRow,top);
+ assert.equal(get(workspace.positionToRowIndex).get(top),top);
+ table.$destroy();project.$destroy();
+}
 `));
 
 test('leaving during the filter debounce saves a viewport belonging to the new result', () => runSvelteTest(projectFixture + String.raw`

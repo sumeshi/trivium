@@ -20,7 +20,7 @@
   import { annotationColumnLayout, frozenColumnViewport, horizontalScrollForColumn } from '../../columns/frozenColumns';
   import {
     ROW_HEIGHT, SELECT_COL_WIDTH, INDEX_COL_WIDTH, FLAG_COL_WIDTH, MEMO_COL_WIDTH,
-    MIN_MEMO_WIDTH, MIN_DATA_WIDTH, MAX_DATA_WIDTH, BUFFER,
+    MIN_MEMO_WIDTH, MIN_DATA_WIDTH, MAX_DATA_WIDTH, clampDataWidth, BUFFER,
   } from '../../table/state';
   import type { CachedRow, VirtualRow } from '../../table/state';
   import type { Cell, ColumnKind } from '../../types';
@@ -49,7 +49,7 @@
     sortKey, sortDirection, bodyScrollEl, headerScrollEl, viewportHeight, scrollTop, scrollLeft, rowHeight,
     tableWidth, projectDetail, columnLabels, toggleSort,
     positionToRowIndex, largePages, overflowPages, pageSize, rowSelection, selectedCount, selectionReady, captureRows,
-    selectAllRows, pendingJump, interruptJump, rememberOffset, searchColumns, hiddenColumns, frozenThrough,
+    selectAllRows, pendingJump, interruptJump, searchColumns, hiddenColumns, frozenThrough,
     appliedResultLoading, appliedFilters, viewGeneration, queryCountKnown, queryError,
   } = useWorkspace();
 
@@ -153,22 +153,16 @@
         || sorting !== [get(sortKey), get(sortDirection)].join(':') || top !== get(scrollTop)) return;
       body.scrollTop = scrollTopForRow(anchor, total, body.clientHeight, height);
       scrollTop.set(body.scrollTop);
-      rememberOffset(logicalRowAt(body.scrollTop, total, body.clientHeight, height));
     } finally {
       if (ticket === rowResizeRevision) resizingRows = false;
     }
   };
   $: if ($rowHeight !== previousRowHeight) void resizeRows($rowHeight);
 
-  const resolveColumnWidth = (column: string, widths: ReadonlyMap<string, number>) => {
-    const width = widths.get(column) ?? MIN_DATA_WIDTH;
-    return Math.round(Math.min(MAX_DATA_WIDTH, Math.max(MIN_DATA_WIDTH, width)));
-  };
-
   $: annotationLayout = annotationColumnLayout(noteColumnWidth, $tableWidth, $visibleColumns.length > 0);
   $: stickyWidth = annotationLayout.pinnedWidth;
   $: columnLayout = tableColumnLayout($orderedColumns, $visibleColumns,
-    $visibleColumns.map((column) => resolveColumnWidth(column, columnWidths)), $frozenThrough, annotationLayout.dataStart);
+    $visibleColumns.map(column => clampDataWidth(columnWidths.get(column) ?? MIN_DATA_WIDTH)), $frozenThrough, annotationLayout.dataStart);
   $: lastFrozen = columnLayout.columns[columnLayout.frozenCount - 1]?.id ?? null;
   $: focusedColumn = focusedColumnId ? columnLayout.byId.get(focusedColumnId) : undefined;
   $: frozenViewport = frozenColumnViewport(columnLayout, stickyWidth, $tableWidth, $scrollLeft,
@@ -563,13 +557,11 @@
     if (!target?.isConnected || target !== get(bodyScrollEl)) return;
     const top = target.scrollTop;
     if ($scrollTop !== top) scrollTop.set(top);
-    rememberOffset(logicalRowAt(top, $totalFilteredRows, $viewportHeight, $rowHeight));
     syncHeader(target.scrollLeft);
   };
 
   const queueScroll = (target: HTMLDivElement) => {
     if (!target.isConnected || target !== get(bodyScrollEl)) return;
-    rememberOffset(logicalRowAt(target.scrollTop, $totalFilteredRows, $viewportHeight, $rowHeight));
     mirrorHorizontal(target.scrollLeft);
     if (pendingScrollEl !== target) pendingScrollEl = target;
     if (scrollFrame === null) scrollFrame = requestAnimationFrame(flushScroll);

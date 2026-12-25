@@ -11,7 +11,7 @@ import {
 } from "../workspace/viewState.ts";
 
 /** History has the same lifetime as its investigation. */
-export function createViewHistory() {
+export function createViewHistory(currentViewRow?: () => number) {
   const canGoBack = writable(false);
   const canGoForward = writable(false);
   const historyRestore = writable<{
@@ -28,12 +28,6 @@ export function createViewHistory() {
   );
   let nonce = 0;
   let historyProjectId: string | null = null;
-  let pendingOffset: number | null = null;
-  const flushOffset = () => {
-    if (pendingOffset === null) return;
-    history = withOffset(history, pendingOffset);
-    pendingOffset = null;
-  };
 
   /**
    * Bind the history to a project. A queued restore for the previous project is
@@ -50,18 +44,15 @@ export function createViewHistory() {
   }
 
   function resetHistory(tree: EditorGroup, offset: number): void {
-    pendingOffset = null;
     history = emptyHistory(tree, offset);
     publish();
   }
 
   function snapshotHistory(): History {
-    flushOffset();
     return structuredClone(history);
   }
 
   function restoreHistory(snapshot: History): void {
-    pendingOffset = null;
     history = structuredClone(snapshot);
     historyRestore.set(null);
     publish();
@@ -73,18 +64,18 @@ export function createViewHistory() {
     nextOffset: number,
     groupFilter: GroupFilterSnapshot | null = null,
   ): void {
-    flushOffset();
     history = pushApplied(history, tree, previousOffset, nextOffset, groupFilter);
     publish();
   }
 
   function rememberOffset(offset: number): void {
-    pendingOffset = offset;
+    history = withOffset(history, offset);
   }
 
-  function goBack(): void {
-    flushOffset();
-    const next = stepBack(history);
+  function navigate(step: typeof stepBack): void {
+    // The live table can still show the previous rules or an empty loading spacer.
+    if (currentViewRow) rememberOffset(currentViewRow());
+    const next = step(history);
     if (!next) {
       return;
     }
@@ -100,23 +91,8 @@ export function createViewHistory() {
     });
   }
 
-  function goForward(): void {
-    flushOffset();
-    const next = stepForward(history);
-    if (!next) {
-      return;
-    }
-    history = next;
-    publish();
-    const entry = history.entries[history.index];
-    historyRestore.set({
-      projectId: historyProjectId,
-      tree: entry.condition,
-      offset: entry.offset,
-      nonce: ++nonce,
-      ...(entry.groupFilter ? { groupFilter: structuredClone(entry.groupFilter) } : {}),
-    });
-  }
-
-  return { canGoBack, canGoForward, historyRestore, setHistoryProject, resetHistory, snapshotHistory, restoreHistory, recordAppliedCondition, rememberOffset, goBack, goForward };
+  return {
+    canGoBack, canGoForward, historyRestore, setHistoryProject, resetHistory, snapshotHistory, restoreHistory,
+    recordAppliedCondition, rememberOffset, goBack: () => navigate(stepBack), goForward: () => navigate(stepForward),
+  };
 }

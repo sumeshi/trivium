@@ -14,7 +14,6 @@ interface NavigationOptions {
   backend: Backend;
   isReady: () => boolean;
   isFilterPending: () => boolean;
-  beforeScroll: () => void;
   notify: (message: string) => void;
 }
 
@@ -55,9 +54,7 @@ export function createWorkspaceNavigation(
     const total = get(workspace.totalFilteredRows);
     if (total <= 0) return;
     const target = clampRow(position, total);
-    options.beforeScroll();
     applyScrollOffset(center ? centeredTop(target) : target, total);
-    workspace.rememberOffset(rowOffset());
     if (!pageReady) void queries.requestViewportPage(workspace.pageAt(target));
   };
 

@@ -6,6 +6,7 @@ import { describeAppliedFilters } from "../filters/appliedFilterSummary.ts";
 import { emptyFilters } from "../filters/searchScope.ts";
 import { presetCondition } from "../stores/condition.ts";
 import { displayColumnOrder } from "../columns/columnLayoutActions.ts";
+import { clampDataWidth } from "../table/state.ts";
 
 /** Omitted layout fields leave the destination case's presentation alone. */
 export function changedPresetLayout(
@@ -22,6 +23,10 @@ export function changedPresetLayout(
   }
   if (Object.keys(changed).length) layout.columnWidths = changed;
   return layout;
+}
+
+export function presetColumnWidths(widths: Record<string, number>) {
+  return Object.entries(widths).map(([id, width]) => [id, clampDataWidth(width)] as const);
 }
 
 export function presetPreview(preset: PresetData, labels: ReadonlyMap<string, string>, currentSearchColumns: string[]) {
@@ -41,7 +46,7 @@ export function presetPreview(preset: PresetData, labels: ReadonlyMap<string, st
     ["Sort", sortKey ? `${names([sortKey])} ${sortDirection === "desc" ? "↓" : "↑"}` : "None"]);
   if (columnOrder) items.push(["Column order", names(columnOrder) || "Source order"]);
   if (columnWidths) {
-    const widths = Object.entries(columnWidths).map(([id, width]) => `${names([id])} ${width}px`);
+    const widths = presetColumnWidths(columnWidths).map(([id, width]) => `${names([id])} ${width}px`);
     items.push(["Column widths", widths.join(", ") || "Default"]);
   }
   return items;

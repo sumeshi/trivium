@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { get } from "svelte/store";
 import { applyPresetView, changedPresetLayout, presetPreview } from "./presetView.ts";
 import { createWorkspaceController } from "../workspace/controller.ts";
+import { MAX_DATA_WIDTH, MIN_DATA_WIDTH } from "../table/state.ts";
 
 test("the preview distinguishes omitted settings from explicit resets and shows grouped rules", () => {
   const labels = new Map([["c1", "Name"], ["c2", "Address"]]);
@@ -11,7 +12,7 @@ test("the preview distinguishes omitted settings from explicit resets and shows 
     ["Rules", "None"], ["Hidden columns", "None"], ["Sort", "None"],
   ]);
   const summary = Object.fromEntries(presetPreview({
-    ...base, sortKey: "c1", sortDirection: "desc", hiddenColumns: ["c2"], columnOrder: [], columnWidths: { c1: 125 },
+    ...base, sortKey: "c1", sortDirection: "desc", hiddenColumns: ["c2"], columnOrder: [], columnWidths: { c1: 1, c2: 5000 },
     filters: { search: "test", searchColumns: ["c2"], flagFilter: "critical", bookmarkedOnly: true },
     condition: { kind: "or", children: [
       { column: "c1", op: "eq", values: ["abc"], negated: false },
@@ -21,7 +22,7 @@ test("the preview distinguishes omitted settings from explicit resets and shows 
   assert.deepEqual(summary, {
     Search: "test", "Search in": "Address", Flags: "Critical", Bookmarks: "Bookmarked rows only",
     Rules: '(Name = "abc" OR Address contains "xyz")', "Hidden columns": "Address", Sort: "Name ↓",
-    "Column order": "Source order", "Column widths": "Name 125px",
+    "Column order": "Source order", "Column widths": `Name ${MIN_DATA_WIDTH}px, Address ${MAX_DATA_WIDTH}px`,
   });
 });
 

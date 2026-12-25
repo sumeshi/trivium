@@ -35,6 +35,10 @@ export const STICKY_COLUMNS_WIDTH =
 export const PAGE_SIZE = 250;
 export const PREFETCH_PAGES = 1;
 
+export function clampDataWidth(width: number): number {
+  return Math.round(Math.min(MAX_DATA_WIDTH, Math.max(MIN_DATA_WIDTH, width)));
+}
+
 export type CachedRow = ProjectRow & {
   memo: string;
   /** Text rendered in the table/detail view (null/missing are distinguished). */

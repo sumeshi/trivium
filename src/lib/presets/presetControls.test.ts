@@ -237,8 +237,8 @@ const api={loadViewState:()=>restoring,saveViewState:async args=>{viewWrites.pus
     filters:{search:'loaded-preset',searchColumns:['c1'],flagFilter:'critical',bookmarkedOnly:true}};},
  queryProjectRows:async()=>({offset:0,rows:[],total_rows:1,total_filtered_rows:0,annotated_total:0,annotated_filtered:0,annotation_revision:0})};
 const detail={project:{meta:{id:'case',name:'case',source_file_name:'case.csv',total_records:1,flagged_records:0,
- columns:[{id:'c1',label:'Message',source:'Message',order:0}]}},
- columns:['c1'],column_kinds:{c1:'string'},
+ columns:[{id:'c1',label:'Message',source:'Message',order:0},{id:'c2',label:'Other',source:'Other',order:1}]}},
+ columns:['c1','c2'],column_kinds:{c1:'string',c2:'string'},
  column_max_chars:{c1:20},iocs:[]};
 const Project=await compileHeadless('ProjectView');
 const project=await mountHeadless(Project,{projectDetail:detail,backend:api});
@@ -267,6 +267,7 @@ assert.equal(get(workspace.search),'');
 release({status:'ok',state:original});await settle();
 assert.equal(project.$capture_state().initialized,true);
 assert.equal(get(workspace.search),'saved-original');
+state.changeColumnWidth({detail:{columnId:'c2',width:420}});
 panel.$set({ready:project.$capture_state().initialized});await tick();
 const loadingPreset=panel.$capture_state().loadPreset();
 await pickerStarted;
@@ -297,7 +298,7 @@ assert.deepEqual(get(workspace.searchColumns),['c1']);
 assert.equal(get(workspace.flagFilter),'critical');assert.equal(get(workspace.bookmarkedOnly),true);
 await project.saveBeforeTabClose();
 assert.deepEqual(viewWrites.at(-1).hiddenColumns,['c1']);
-assert.equal(viewWrites.at(-1).columnWidths.c1,347);
+assert.deepEqual(viewWrites.at(-1).columnWidths,{c1:347,c2:420});
 assert.equal(viewWrites.at(-1).search,'loaded-preset');
 await panel.$capture_state().savePreset();
 assert.equal(pickers,2);assert.equal(exported.length,1);

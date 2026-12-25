@@ -106,8 +106,10 @@ The project stays in Recent either way.`,
       await tick();
       const draft = unsavedDraftMessage();
       if (draft) throw new Error(draft);
-      await activeView?.flushForClose();
-      await retryUnmountedTabViews();
+      const active = activeViewForSave();
+      const activeId = active ? $projectState.selectedProjectId : null;
+      await active?.flushForClose();
+      await retryRetainedViews(activeId);
     },
     seal: sealSaveAdmission,
     finish: () => invoke<void>('finish_app_close'),
@@ -486,7 +488,10 @@ The project stays in Recent either way.`,
     });
   };
 
-  const saveInactiveTabView = async (session: WorkspaceSession) => {
+  // A mounted tab may still be waiting for its previous teardown write.
+  const activeViewForSave = () => activeView?.canFlushView($projectState.selectedProjectId) ? activeView : null;
+
+  const saveRetainedView = async (session: WorkspaceSession) => {
     if (!session.writable) return;
     const previous = tabViewSaves.get(session);
     if (previous && await previous.then(() => true, () => false)) return;
@@ -496,14 +501,12 @@ The project stays in Recent either way.`,
     reportViewConflict(session.writer, message => showToast(message, 'error'));
   };
 
-  const retryUnmountedTabViews = async () => {
-    const { openProjectIds, selectedProjectId } = $projectState;
-    const activeProjectId = activeView ? selectedProjectId : null;
+  const retryRetainedViews = async (activeProjectId: string | null) => {
     const saves: Promise<void>[] = [];
-    for (const id of openProjectIds) {
+    for (const id of $projectState.openProjectIds) {
       if (id === activeProjectId || projectsById.get(id)?.temporary) continue;
       const session = sessions.get(id);
-      if (session && tabViewSaves.has(session)) saves.push(saveInactiveTabView(session));
+      if (session && tabViewSaves.has(session)) saves.push(saveRetainedView(session));
     }
     await Promise.all(saves);
   };
@@ -511,10 +514,11 @@ The project stays in Recent either way.`,
   const saveTabView = async (projectId: string) => {
     if (projectsById.get(projectId)?.temporary) return;
     try {
-      if ($projectState.selectedProjectId === projectId && activeView) await activeView.saveBeforeTabClose();
+      const active = $projectState.selectedProjectId === projectId ? activeViewForSave() : null;
+      if (active) await active.saveBeforeTabClose();
       else {
         const session = sessions.get(projectId);
-        if (session) await saveInactiveTabView(session);
+        if (session) await saveRetainedView(session);
       }
     } catch (error) {
       const detail = errorMessage(error, 'Could not write view settings.');

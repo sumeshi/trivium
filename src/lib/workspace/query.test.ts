@@ -1160,7 +1160,7 @@ for (const queued of [false, true]) {
     const locating = new Promise<LocateProjectRowResponse>(resolve => { resolveLocate = resolve; });
     backend.locateProjectRow = args => { lookupId = args.requestId!; return locating; };
     const navigation = createWorkspaceNavigation(workspace, queries, {
-      backend, isReady: () => true, isFilterPending: () => false, beforeScroll: () => {},
+      backend, isReady: () => true, isFilterPending: () => false,
       notify: message => notices.push(message),
     });
     const blocked: Promise<void>[] = [];

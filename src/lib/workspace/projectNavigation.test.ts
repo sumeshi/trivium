@@ -475,7 +475,7 @@ const {toast}=await import('./src/lib/utils/toast.ts');
 let rejectSave,marks=0;
 const live=tabSession('a',{search:'latest filters'});
 app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,snapshotSession:()=>live,
- saveBeforeTabClose:()=>new Promise((_resolve,reject)=>{rejectSave=reject;}),markTabViewSaved(){marks++;}}});
+ canFlushView:()=>true,saveBeforeTabClose:()=>new Promise((_resolve,reject)=>{rejectSave=reject;}),markTabViewSaved(){marks++;}}});
 const initial=state.handleCloseTab('a');
 assert.equal(app.$capture_state().tabCloseBusy,true);
 assert.equal(get(state.projectState).selectedProjectId,'a');
@@ -491,12 +491,51 @@ assert.equal(state.sessions.get('a').view.search,'latest filters');
 assert.equal(marks,0);
 assert.match(get(toast)?.message,/Temporary storage error.*retry/);
 app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,snapshotSession:()=>live,
- saveBeforeTabClose:async()=>{},markTabViewSaved(){marks++;}}});
+ canFlushView:()=>true,saveBeforeTabClose:async()=>{},markTabViewSaved(){marks++;}}});
 await state.handleCloseTab('a');
 assert.deepEqual(get(state.projectState).openProjectIds,[]);
 assert.equal(marks,1);
 app.$destroy();clearMocks();
 assert.equal(get(toast),null);
+`));
+
+test('closing a tab during restore waits for its teardown save and retains failed edits for retry', () => runSvelteTest(appFixture + String.raw`
+const Project=await compileHeadless('ProjectView');
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+const first=Promise.withResolvers(),writes=[];
+const backend=state.backend;
+backend.loadViewState=async()=>({status:'missing',revision:'missing'});
+backend.queryProjectRows=async()=>({rows:[],offset:0,total_rows:1,total_filtered_rows:1,
+ annotated_total:0,annotated_filtered:0,annotation_revision:0});
+backend.saveViewState=async({state})=>{
+ writes.push(state.search);
+ if(writes.length===1)return first.promise;
+ if(writes.length===2)throw Error('Storage offline');
+ return 'saved';
+};
+const open=async()=>{
+ await state.handleSelectProject('a');
+ const view=await mountHeadless(Project,{projectDetail:detail('a'),backend,
+  session:state.sessions.get('a'),onSessionSnapshot:state.retainUnmountedSession});
+ app.$inject_state({activeView:view});await settle();
+ return view;
+};
+const original=await open();
+original.$capture_state().workspace.search.set('latest');await tick();
+await state.handleSelectProject('b');
+original.$destroy();app.$inject_state({activeView:null});
+const restored=await open();
+const closing=state.handleCloseTab('a');await settle();
+assert.ok(get(state.projectState).openProjectIds.includes('a'));
+first.reject(Error('Failed while switching tabs'));
+await closing;
+assert.deepEqual(writes,['latest','latest']);
+assert.equal(state.sessions.get('a').view.search,'latest');
+assert.ok(get(state.projectState).openProjectIds.includes('a'));
+await state.handleCloseTab('a');
+assert.deepEqual(writes,['latest','latest','latest']);
+assert.deepEqual(get(state.projectState).openProjectIds,['b']);
+restored.$destroy();app.$destroy();clearMocks();
 `));
 
 test('a rejected view save after switching tabs names the original tab once and permits close', () => runSvelteTest(appFixture + String.raw`
@@ -634,6 +673,22 @@ assert.deepEqual(writes,['held edits','held edits']);
 app.$destroy();clearMocks();
 `));
 
+test('app close retries a failed teardown while the selected tab is still initializing', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');
+const writes=[];
+state.backend.saveViewState=async({state})=>{writes.push(state.search);return 'saved';};
+state.retainUnmountedSession(tabSession('a',{search:'held edits'}),Promise.reject(Error('Storage offline')));
+const Project=await compileHeadless('ProjectView');
+const pending=Promise.withResolvers();
+const restoring=await mountHeadless(Project,{projectDetail:detail('a'),backend:{loadViewState:()=>pending.promise}});
+app.$inject_state({activeView:restoring});
+await state.close.request();
+assert.equal(finished,1);
+assert.deepEqual(writes,['held edits']);
+restoring.$destroy();pending.resolve({status:'missing'});
+app.$destroy();clearMocks();
+`));
+
 test('an inactive bulk draft survives view replacement and protects every destructive exit', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
 const editor=state.bulkEditorFor('a');
@@ -697,7 +752,7 @@ await state.handleSelectProject('a');
 let release;
 const save=new Promise(resolve=>{release=resolve;});
 app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,snapshotSession:()=>null,
- saveBeforeTabClose:()=>save,markTabViewSaved:()=>{}}});
+ canFlushView:()=>true,saveBeforeTabClose:()=>save,markTabViewSaved:()=>{}}});
 const opening=state.openLogResults({projectId:'a',logs:[{projectId:'a'}]});
 await new Promise(resolve=>setImmediate(resolve));
 const closing=state.handleCloseTab('a');
