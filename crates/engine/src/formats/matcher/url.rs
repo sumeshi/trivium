@@ -3,6 +3,7 @@ use std::{collections::HashMap, sync::LazyLock};
 
 use regex::Regex;
 
+use super::{is_field_separator, FIELD_NAME, FIELD_SEPARATORS};
 use crate::{error::AppError, formats::FormatDefinition};
 
 pub(super) fn is_builtin(definition: &FormatDefinition) -> Result<bool, AppError> {
@@ -22,8 +23,6 @@ pub(super) fn is_builtin(definition: &FormatDefinition) -> Result<bool, AppError
 pub(super) struct Segments<'a> {
     text: &'a str,
     cursor: usize,
-    in_url: bool,
-    labeled: bool,
     end: Option<usize>,
     nested_parentheses: Option<NestedParentheses>,
     matching_text: Option<String>,
@@ -34,8 +33,6 @@ impl<'a> Segments<'a> {
         Self {
             text,
             cursor: 0,
-            in_url: false,
-            labeled: false,
             end: None,
             nested_parentheses: None,
             matching_text: None,
@@ -74,47 +71,53 @@ impl<'a> Segments<'a> {
         static START: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(SCHEME).expect("valid URL scheme"));
         static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+            let field =
+                format!(r#"[{FIELD_SEPARATORS}][ \t]*{FIELD_NAME}[ \t]*=[ \t]*(?:{SCHEME}|['"])?"#);
             Regex::new(&format!(
-                r#"{SCHEME}|\([^\s<>"()]*\)|\[[^\s<>"\[\]]*\]|[\s<>"()\[\]]"#,
+                r#"{SCHEME}|\([^\s<>"()]*\)|\[[^\s<>"\[\]]*\]|{field}|'[{FIELD_SEPARATORS}]|[\s<>"()\[\]]"#,
             ))
             .expect("valid URL boundary tokens")
         });
-        loop {
-            if !self.in_url {
-                let Some(start) = START.find_at(self.text, self.cursor) else {
+        while let Some(start) = START.find_at(self.text, self.cursor) {
+            self.cursor = start.end();
+            let labeled = super::field_start(&self.text[..start.start()]).is_some();
+            let mut in_path = false;
+            loop {
+                let Some(token) = TOKEN.find_at(self.text, self.cursor) else {
                     return Ok(self.text.len());
                 };
-                self.cursor = start.end();
-                self.in_url = true;
-                self.labeled = super::before_field(&self.text[..start.start()]).is_some();
-            }
-            let Some(token) = TOKEN.find_at(self.text, self.cursor) else {
-                return Ok(self.text.len());
-            };
-            self.cursor = token.end();
-            match token.as_str().chars().next().expect("nonempty URL token") {
-                'h' | 'H' => {
-                    // A comma followed by key= can be URL content. Treat it
-                    // as a field separator only when both URLs have labels.
-                    let prefix = &self.text[..token.start()];
-                    let field = if self.labeled {
-                        super::before_field(prefix)
-                    } else {
-                        None
-                    };
-                    if let Some(before) = field
-                        .unwrap_or(prefix)
-                        .strip_suffix([',', ';', '|', '、', '，', '。', '；'])
-                    {
-                        self.labeled = field.is_some();
-                        return Ok(before.len());
+                self.cursor = token.end();
+                match token.as_str().chars().next().expect("nonempty URL token") {
+                    'h' | 'H' => {
+                        let prefix = &self.text[..token.start()];
+                        if let Some(before) = prefix.strip_suffix(is_field_separator) {
+                            self.cursor = token.start();
+                            return Ok(before.len());
+                        }
                     }
+                    ch if is_field_separator(ch) => {
+                        self.cursor = token.start() + ch.len_utf8();
+                        if !labeled {
+                            continue;
+                        }
+                        // A compact assignment such as ;view=full can be a path parameter.
+                        let field = token.as_str();
+                        if ch == ';' && field.ends_with('=') && !field.contains([' ', '\t']) {
+                            in_path = in_path
+                                || self.text[start.end()..token.start()].contains(['/', '?', '#']);
+                            if in_path {
+                                continue;
+                            }
+                        }
+                        return Ok(token.start());
+                    }
+                    '(' | '[' if token.len() > 1 => {}
+                    '(' if self.keep_nested_group(token.start(), check)? => {}
+                    _ => break,
                 }
-                '(' | '[' if token.len() > 1 => {}
-                '(' => self.in_url = self.keep_nested_group(token.start(), check)?,
-                _ => self.in_url = false,
             }
         }
+        Ok(self.text.len())
     }
 
     fn keep_nested_group(

@@ -295,14 +295,30 @@ impl<'a> FormatOccurrences<'a> {
     }
 }
 
-/// Return the text before a log field such as `user=` or `dst.url=`.
-fn before_field(text: &str) -> Option<&str> {
-    let label = text.strip_suffix('=')?;
-    let before = label
-        .trim_end_matches(|ch: char| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-'));
-    label[before.len()..]
-        .starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_')
-        .then_some(before)
+const FIELD_NAME: &str = r"[A-Za-z_][A-Za-z0-9_.-]*(?:\[[A-Za-z0-9_.-]+\])*";
+const FIELD_SEPARATORS: &str = ",;|、，。；";
+
+fn is_field_separator(ch: char) -> bool {
+    FIELD_SEPARATORS.contains(ch)
+}
+
+/// Inspect the original cell, even if the value regex captured only part
+/// of the assignment (as in `fields[src]='alice@example.org'`).
+fn field_start(prefix: &str) -> Option<usize> {
+    static LABEL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(r"(?:\A|[^A-Za-z0-9_.-])({FIELD_NAME})\z"))
+            .expect("valid log field label")
+    });
+    let text = prefix
+        .trim_end_matches([' ', '\t'])
+        .strip_suffix('=')?
+        .trim_end_matches([' ', '\t']);
+    // Bound the backwards search to the current assignment.
+    let tail = text
+        .rsplit(|ch: char| ch == '=' || ch.is_whitespace())
+        .next()?;
+    let name = LABEL.captures(tail)?.get(1)?;
+    Some(text.len() - name.len())
 }
 
 /// A renamed copy of the current shipped pattern keeps its matching rules.

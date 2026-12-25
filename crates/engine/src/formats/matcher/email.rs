@@ -22,10 +22,16 @@ pub(super) fn address_start(text: &str, value: Range<usize>) -> usize {
     if !text[value.end..].starts_with('\'') {
         return value.start;
     }
-    match text[value.clone()].split_once('\'') {
-        Some((prefix, _)) if prefix.is_empty() || super::before_field(prefix) == Some("") => {
-            value.start + prefix.len() + 1
-        }
-        _ => value.start,
+    let Some(index) = text[value.clone()].find('\'') else {
+        return value.start;
+    };
+    let quote = value.start + index;
+    let start = super::field_start(&text[..quote]).unwrap_or(quote);
+    if start <= value.start
+        || text[..start].ends_with(|ch| ch == '{' || super::is_field_separator(ch))
+    {
+        quote + 1
+    } else {
+        value.start
     }
 }
