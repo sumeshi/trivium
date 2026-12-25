@@ -3,7 +3,7 @@
   import { useWorkspace } from '../../workspace/context';
   import { formats, ensureFormatsLoaded } from '../../patterns/patternCatalog';
   import { formatDefinitionKey } from '../../patterns/formats';
-  import { rawText } from '../../utils/textareaText';
+  import { filterText } from '../../utils/textareaText';
   import ColumnPicker from './ColumnPicker.svelte';
   export let node: EditorFormatCondition;
   export let columns: string[] = [];
@@ -32,7 +32,7 @@
   {#if node.equals !== undefined}
     <label class="format-equals">Value
       <textarea class="condition-value" aria-label="Exact extracted value" rows={/[\r\n]/.test(node.equals) ? 3 : 1}
-        use:rawText={{ value: node.equals, edit: setValue }} autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+        use:filterText={{ value: node.equals, edit: setValue }} autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
     </label>
   {/if}
   {#if !node.columns.length}<span class="format-error">No columns selected.</span>{/if}

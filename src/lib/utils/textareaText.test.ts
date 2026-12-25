@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { applyTextHistory, trackTextHistory } from "./textHistory.ts";
-import { copyTextareaText, editedTextareaText, rawText, replaceTextareaRange, textForTextarea } from "./textareaText.ts";
+import { copyTextareaText, editedTextareaText, filterText, rawText, replaceTextareaRange, textForTextarea } from "./textareaText.ts";
 
 test("edits and paste retain the original line endings around the changed exact value", () => {
   const raw = "alpha\r\nbeta\rgamma\n";
@@ -281,4 +281,38 @@ test("an IME cancellation keeps undo and redo, and a committed conversion is one
   applyTextHistory(doc, true);
   assert.equal(input.value, "X日本");
   history.destroy();
+});
+
+test("live filters publish only committed IME edits and keep literal values on cancellation", () => {
+  const input = textarea(1);
+  const changes: [string, boolean | undefined][] = [];
+  const binding = { value: "A", metadata: true, edit: (text: string, exact?: boolean) => changes.push([text, exact]) };
+  const field = filterText(input, binding);
+  const candidate = (text: string) => {
+    input.value = text;
+    input.selectionStart = input.selectionEnd = text.length;
+    input.dispatchEvent(new Event("input"));
+  };
+  input.dispatchEvent(new Event("compositionstart"));
+  candidate("A文");
+  field.update(binding);
+  assert.equal(input.value, "A文");
+  candidate("A");
+  input.dispatchEvent(new Event("compositionend"));
+  assert.deepEqual(changes, []);
+
+  input.dispatchEvent(new Event("compositionstart"));
+  candidate("Aに");
+  candidate("A日");
+  assert.deepEqual(changes, []);
+  input.dispatchEvent(new Event("compositionend"));
+  menuUndo(input);
+  assert.deepEqual(changes, [["A日", undefined], ["A", true]]);
+
+  input.dispatchEvent(new Event("compositionstart"));
+  candidate("A本");
+  input.dispatchEvent(new Event("blur"));
+  input.dispatchEvent(new Event("compositionend"));
+  assert.deepEqual(changes.slice(2), [["A本", undefined]]);
+  field.destroy();
 });

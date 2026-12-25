@@ -8,6 +8,7 @@ type Checkpoint<T> = TextState<T> & Range;
 type Edit<T> = { before: Checkpoint<T>; after: Checkpoint<T> };
 
 interface ExactText<T> {
+  deferComposition: boolean;
   display: (value: string) => string;
   read: (value: string, selection?: TextSelection) => string;
   commit: (state: TextState<T>) => void;
@@ -84,7 +85,12 @@ export function trackTextHistory<T>(input: Field, state: TextState<T>, exact?: E
   }
 
   function update(next: TextState<T>) {
-    const changed = next.value !== state.value;
+    const pending = exact?.deferComposition && composition;
+    if (pending && next.value === pending.value) {
+      pending.metadata = next.metadata;
+      return;
+    }
+    const changed = pending || next.value !== state.value;
     state = next;
     if (!changed) return;
     undo.length = redo.length = 0;
@@ -148,10 +154,12 @@ export function trackTextHistory<T>(input: Field, state: TextState<T>, exact?: E
     const previous = composition;
     if (!previous) return;
     composition = undefined;
-    if (previous.value !== state.value) record(previous);
-    else if (previous.metadata !== undefined) {
+    if (previous.value !== state.value) {
+      record(previous);
+      if (exact?.deferComposition) exact.commit(state);
+    } else {
       state = previous;
-      exact?.commit(state);
+      if (previous.metadata !== undefined && !exact?.deferComposition) exact?.commit(state);
     }
   }
 
@@ -203,7 +211,7 @@ export function trackTextHistory<T>(input: Field, state: TextState<T>, exact?: E
       selection = undefined;
       if (previous) record(previous);
       else if (continues) undo[undo.length - 1].after = snapshot(lastRange);
-      exact?.commit(state);
+      if (!composition || !exact?.deferComposition) exact?.commit(state);
     }, { capture: true }),
   ];
   return {

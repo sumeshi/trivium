@@ -61,10 +61,16 @@ export function copyTextareaText(value: string, event: ClipboardEvent & { curren
 
 type TextBinding<T> = TextState<T> & { edit: (value: string, metadata?: T) => void };
 
-export function rawText<T>(input: HTMLTextAreaElement, binding: TextBinding<T>) {
+/** Live filters must not query or persist an unconfirmed IME candidate. */
+export function filterText<T>(input: HTMLTextAreaElement, binding: TextBinding<T>) {
+  return rawText(input, binding, true);
+}
+
+export function rawText<T>(input: HTMLTextAreaElement, binding: TextBinding<T>, deferComposition = false) {
   let edit = binding.edit;
   let paste: string | undefined;
   const history = trackTextHistory<T>(input, binding, {
+    deferComposition,
     display: textForTextarea,
     read(value, selection) {
       const next = paste !== undefined && textForTextarea(paste) === input.value

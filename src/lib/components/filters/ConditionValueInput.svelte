@@ -8,7 +8,7 @@
   import { conditionValues, hasLiteralValues, isIncompleteTextCondition } from "../../stores/condition";
   import { conditionValueHelp, createConditionValueChecker, isOrderedCondition } from "../../filters/conditionValueInput";
   import type { ConditionValueCheckState } from "../../filters/conditionValueInput";
-  import { rawText } from "../../utils/textareaText";
+  import { filterText } from "../../utils/textareaText";
   import { useWorkspace } from "../../workspace/context";
   const { backend, projectDetail, patchCondition } = useWorkspace();
 
@@ -70,7 +70,7 @@
       inputmode={kind === "int" && ordered ? "numeric" : undefined}
       placeholder={help.placeholder}
       title={inputHint}
-      use:rawText={{ value: node.value, metadata: literal, edit: setValue }}
+      use:filterText={{ value: node.value, metadata: literal, edit: setValue }}
       aria-label="Value"
       aria-describedby={`condition-help-${node.id} condition-check-${node.id}`}
       aria-invalid={invalid ? "true" : undefined}

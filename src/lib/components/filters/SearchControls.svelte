@@ -7,7 +7,7 @@
   import { createCompositionGuard } from '../../utils/keyboard';
   import { columnLabelList } from '../../columns/columnLabelFilter';
   import ColumnList from './ColumnList.svelte';
-  import { rawText } from '../../utils/textareaText';
+  import { filterText } from '../../utils/textareaText';
   import PatternPicker from '../patterns/PatternPicker.svelte';
   const { search, searchColumns, projectDetail, columnLabels, patternSnippets, addPatternSnippet, removePatternSnippet } = useWorkspace();
   const dispatch = createEventDispatcher<{ open: void; submit: void }>();
@@ -130,7 +130,7 @@
     <Icon name="search" className="search-icon" />
     <textarea rows="1" wrap="off" role="searchbox" placeholder={SEARCH_PLACEHOLDER} aria-label="Search rows"
       title={SEARCH_SYNTAX_HELP}
-      bind:this={searchInput} use:rawText={{ value: $search, edit: search.set }}
+      bind:this={searchInput} use:filterText={{ value: $search, edit: search.set }}
       on:compositionstart={searchComposition.start} on:compositionend={searchComposition.end}
       on:keydown={handleSearchKeydown}></textarea>
     {#if $search}
