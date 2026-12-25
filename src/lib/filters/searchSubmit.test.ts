@@ -233,6 +233,43 @@ assert.deepEqual(requests.at(-1).condition.children[1].columns,['c2']);
 project.$destroy();
 `));
 
+test('history keeps equivalent manual rules independent of Groups and time controls', () => runSvelteTest(projectFixture + String.raw`
+const {applyPresetView}=await import('./src/lib/presets/presetView.ts');
+const {submitSearch}=project.$capture_state();
+const submit=async()=>{await submitSearch();await settle();};
+const group=()=>workspace.filterByGroupPath(['c1'],[{label:'alice',value:'alice',count:1,children:[]}]);
+const preset=()=>applyPresetView(workspace,{condition:get(workspace.conditionPayload),hiddenColumns:[]});
+for(const [setup,convert] of [
+ [group,workspace.makeGroupRulesEditable],
+ [group,()=>workspace.filterByValue('c1','alice')],
+ [group,preset],
+ [()=>workspace.filterByRange('c1','1','5'),preset],
+ [()=>workspace.filterByRange('c1','1','5','time-analysis'),preset],
+]){
+ workspace.conditionTree.set({type:'group',id:'root',kind:'and',collapsed:false,children:[]});await submit();
+ setup();await submit();
+ workspace.addTagFilter('review');await submit();
+ workspace.goBack();await submit();
+ setup();await submit();
+ assert.equal(get(workspace.canGoForward),true,'selecting the same group or time range preserves Forward');
+ workspace.scrollTop.set(30*get(workspace.rowHeight));
+ const query=get(workspace.conditionPayload),reads=requests.length;
+ convert();await submit();
+ assert.deepEqual(get(workspace.conditionPayload),query);
+ assert.equal(requests.length,reads);
+ assert.equal(project.snapshotSession().view.logicalRow,30);
+ workspace.addTagFilter('review');await submit();
+ workspace.goBack();await submit();
+ assert.equal(get(workspace.groupSelection),null);
+ assert.equal(workspace.activePeriod('timeline'),null);
+ assert.equal(workspace.activePeriod('time-analysis'),null);
+ workspace.clearGroupFilter();workspace.clearTimelineRange();
+ assert.deepEqual(get(workspace.conditionPayload),query);
+ assert.equal(project.snapshotSession().view.logicalRow,30);
+}
+project.$destroy();
+`));
+
 test('rapid Back restores the last destination when a matching result is pending or already visible', () => runSvelteTest(projectFixture + String.raw`
 const {applyPresetView}=await import('./src/lib/presets/presetView.ts');
 const {submitSearch}=project.$capture_state();

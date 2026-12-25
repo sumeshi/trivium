@@ -103,12 +103,14 @@ function mapNode(node: EditorNode, visit: (node: EditorNode) => EditorNode): Edi
   };
 }
 
+const PERIOD_OWNERS = ["timeline", "time-analysis"];
+
 function normalizePeriods(root: EditorGroup, keepOwners: boolean): EditorGroup {
   const owners = new Map<string, EditorGroup | null>();
   const intact = (node: EditorGroup) => {
     if (!node.period || node.snippets?.length || node.kind !== "and" || node.children.length !== 2) return false;
     const { owner, column, start, end } = node.period;
-    if (owner !== "timeline" && owner !== "time-analysis") return false;
+    if (!PERIOD_OWNERS.includes(owner)) return false;
     const hasBound = (op: "ge" | "le", value: string) => node.children.some(child =>
       child.type === "condition" && child.column === column && child.op === op && !child.negated
       && child.value === value && conditionValues(child).length === 1);
@@ -424,12 +426,12 @@ export function createConditionState(scope: {
       type: "condition", id: crypto.randomUUID(), column, op, value,
       exact: true, negated: false,
     });
+    const owned = activePeriod(source);
     const range: EditorGroup = {
-      type: "group", id: crypto.randomUUID(), kind: "and", collapsed: false,
+      type: "group", id: owned?.id ?? crypto.randomUUID(), kind: "and", collapsed: false,
       period: { owner: source, column, start, end },
       children: [bound("ge", start), bound("le", end)],
     };
-    const owned = activePeriod(source);
     conditionTree.update(root => owned
       ? mapNode(root, (node) => node.id === owned.id ? range : node) as EditorGroup
       : appendConditionsAnd(root, [range]));
@@ -565,6 +567,9 @@ export function createConditionState(scope: {
 
   const patternSnippets = derived(conditionTree, root => root.snippets ?? []);
   const editableCondition = derived(conditionTree, conditionSource);
+  // Equal queries may still differ in which controls can remove their rules.
+  const ruleHistoryKey = derived([editableCondition, groupRuleIdsState], ([rules, groupIds]) =>
+    JSON.stringify([rules, groupIds, ...PERIOD_OWNERS.map(owner => activePeriod(owner)?.id)]));
   const conditionPayload = derived([editableCondition, patternColumns], ([source, targets]) => buildCondition(source, targets));
 
   return { conditionTree, restoreViewConditions: (root: EditorGroup) => setTree(root, true),
@@ -575,7 +580,7 @@ export function createConditionState(scope: {
     filterByRange, activePeriod, clearTimelineRange, addCondition, addGroup,
     filterByFormat, patchFormatCondition, addTagFilter, patchTagCondition,
     patternSnippets, addPatternSnippet, removePatternSnippet,
-    removeNode, moveNode, setGroupKind, toggleCollapsed, patchCondition, editableCondition, conditionPayload };
+    removeNode, moveNode, setGroupKind, toggleCollapsed, patchCondition, editableCondition, conditionPayload, ruleHistoryKey };
 }
 
 

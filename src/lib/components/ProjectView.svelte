@@ -101,7 +101,7 @@
     expandedCell, memoEditor, scrollLeft, pendingJump,
     bodyScrollEl, headerScrollEl, currentProjectId,
     viewGeneration, invalidateViewRequests, rowSelection, selectedCount, appliedFilters, sortRevision,
-    editableCondition, conditionTree, filterInputs, pendingFilters,
+    ruleHistoryKey, conditionTree, filterInputs, pendingFilters,
   } = workspace;
 
   const dispatch = createEventDispatcher<{
@@ -554,19 +554,16 @@
     }
   }
 
-  function filterState(filters: QueryFilters) {
+  function filterState(filters: QueryFilters, rules = get(ruleHistoryKey)) {
     const { search, flagFilter, bookmarkedOnly } = filters;
     const scope = effectiveSearchScopeKey(search, filters.searchColumns, filters.condition);
     const condition = JSON.stringify(filters.condition);
-    const editor = get(editableCondition);
-    // History follows edits, even when a pattern and a fixed rule produce the same query.
-    const rules = editor.patterns.length ? JSON.stringify(editor) : condition;
     return { search, flagFilter, bookmarkedOnly, scope, condition, rules };
   }
 
-  function observeFilters(filters: QueryFilters) {
+  function observeFilters(filters: QueryFilters, rules: string) {
     const previous = previousFilters;
-    const next = filterState(filters);
+    const next = filterState(filters, rules);
     previousFilters = next;
     const conditionChanged = next.condition !== previous.condition;
     const marksChanged = next.flagFilter !== previous.flagFilter || next.bookmarkedOnly !== previous.bookmarkedOnly;
@@ -584,7 +581,7 @@
 
   $: if (initialized) {
     const filters = $filterInputs;
-    observeFilters(filters);
+    observeFilters(filters, $ruleHistoryKey);
     if ($sortRevision !== lastSortRevision) {
       cancelNavigation();
       lastSortRevision = $sortRevision;

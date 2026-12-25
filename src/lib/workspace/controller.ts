@@ -75,11 +75,6 @@ export function createWorkspaceController(
     filterInputs,
     inputScope: derived([filterInputs, state.sortKey, state.sortDirection], ([filters]) => state.querySignature(filters)),
     captureRows,
-    makeGroupRulesEditable() {
-      conditions.makeGroupRulesEditable();
-      // Conversion changes provenance, not the query or its current scroll.
-      history.recordAppliedCondition(0, get(conditions.conditionTree), 0, null);
-    },
     iocEditor,
     bulkEditor,
     onDispose,
