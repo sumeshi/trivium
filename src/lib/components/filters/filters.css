@@ -270,7 +270,7 @@
 
 .search-field textarea {
   flex: 1;
-  min-width: 0;
+  min-width: min(20%, 130px);
   height: 18px;
   padding: 0;
   border: 0;
@@ -282,6 +282,11 @@
   outline: none;
   resize: none;
   scrollbar-width: none;
+}
+
+@media (max-width: 420px) {
+  .search-field { gap: 3px; padding: 0 4px; }
+  .search-icon { display: none; }
 }
 
 .flag-picker {

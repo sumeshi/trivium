@@ -201,10 +201,11 @@
   .search-help-trigger:hover { color: var(--fg); border-color: var(--accent-border); }
   .patterns-trigger { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; height: 25px; padding: 0 5px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--muted); font: inherit; font-size: 11px; white-space: nowrap; }
   .patterns-trigger:hover, .patterns-trigger.active { color: var(--accent); background: var(--surface-weak); }
-  .pattern-chips { display: flex; flex: 0 1 auto; align-items: center; gap: 3px; max-width: 40%; overflow-x: auto; scrollbar-width: thin; }
-  .pattern-chip { display: inline-flex; flex-shrink: 0; align-items: center; gap: 3px; padding: 1px 3px 1px 5px; border: 1px solid var(--accent-border); border-radius: 4px; color: var(--fg); background: var(--accent-soft); font-size: 10px; }
+  .scope-trigger, .pattern-chips { min-width: min(15%, 54px); }
+  .pattern-chips { display: flex; align-items: center; gap: 3px; max-width: 40%; overflow-x: auto; scroll-padding-inline: min(16px, 25%); scrollbar-width: thin; }
+  .pattern-chip { display: inline-flex; min-width: min(54px, 100%); align-items: center; gap: 3px; padding: 1px 3px 1px 5px; border: 1px solid var(--accent-border); border-radius: 4px; color: var(--fg); background: var(--accent-soft); font-size: 10px; }
   .pattern-chip > span { max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .pattern-chip button { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 18px; border: 0; padding: 0; color: var(--fg); background: transparent; }
+  .pattern-chip button { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 16px; height: 18px; border: 0; padding: 0; color: var(--fg); background: transparent; }
   .search-popover { position: absolute; top: calc(100% + var(--popover-gap)); right: var(--popover-right, 0px); width: min(430px, calc(100vw - 30px), var(--popover-width, 100vw)); max-height: var(--popover-height); overflow-y: auto; overscroll-behavior: contain; z-index: 45; padding: 9px; font-size: 11px; }
   .popover-above .search-popover { top: auto; bottom: calc(100% + var(--popover-gap)); }
   .search-popover p { margin: 5px 0; color: var(--muted); line-height: 1.5; }

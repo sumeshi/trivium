@@ -451,7 +451,7 @@
             on:click={() => void selectTool(tool.id)} on:keydown={(event) => void moveToolTab(event, tool.id)}>{tool.label}</button>
         {/each}
       </div>
-      <div class="analysis-body" class:extract-content={activeTool === 'extract'} id="analysis-tool-content" bind:this={drawerContentEl}
+      <div class="analysis-body" id="analysis-tool-content" bind:this={drawerContentEl}
         role="tabpanel" aria-labelledby={`tool-tab-${activeTool}`}>
         {#if activeTool === 'conditions'}
           <ConditionEditor on:convertGroups={convertGroupsToRules} />
@@ -555,7 +555,6 @@
   button:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 
   .analysis-body { flex: 1; min-height: 0; overflow: auto; padding: 10px; }
-  .analysis-body.extract-content { display: flex; flex-direction: column; overflow: hidden; }
   .analysis-drawer-footer { flex: 0 0 auto; padding: 5px 10px; border-top: 1px solid var(--border); }
   .analysis-drawer-footer button { width: 100%; }
   .flag-checkbox-option {

@@ -67,6 +67,21 @@ def _verify_duplicate_column_choices(web, root: Path) -> None:
         _extract_panel(web)
         search = web.node('[aria-label="Search rows"]')
         pattern = web.node('[aria-label="Find an extraction pattern"]')
+        assert web.script("""
+          const [search, pattern] = arguments;
+          const field = search.closest('.search-field'), body = pattern.closest('.analysis-body');
+          const list = body.querySelector('.pattern-list');
+          field.style.width = '320px';
+          body.style.maxHeight = '80px';
+          try {
+            body.scrollTop = body.scrollHeight;
+            return search.clientWidth >= 40 && list.clientHeight > 0
+              && list.getBoundingClientRect().top < body.getBoundingClientRect().bottom;
+          } finally {
+            field.style.width = body.style.maxHeight = '';
+            body.scrollTop = 0;
+          }
+        """, search, pattern), "Narrow search fields and short Extract panels keep their content reachable"
         web.click(search)
         web.script("arguments[0].setSelectionRange(1,4);", search)
         top = _top(web, pattern)
