@@ -140,7 +140,7 @@
 
     try {
       const saved = await saveAnnotation(editor.projectId, row, patch, {
-        detachedFailure: () => 'Failed to update note.',
+        detachedFailure: (_, source) => `Failed to update note for ${source}.`,
         isAttached,
       });
       if (!saved || !isAttached()) return;

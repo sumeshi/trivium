@@ -176,7 +176,7 @@ function setupMemo(){
  const errors=[];
  const calls=[];
  const workspace=createWorkspaceState(message=>errors.push(message));
- workspace.projectDetail.set({project:{meta:{id:projectId}},columns:['c1']});
+ workspace.projectDetail.set({project:{meta:{id:projectId,source_file_name:'notes.csv'}},columns:['c1']});
  workspace.currentProjectId.set(projectId);
  workspace.backend.set({updateFlag:()=>new Promise((resolve,reject)=>calls.push({resolve,reject}))});
  workspace.registerLoadedPage(0,0,[normalizeRow({...opened})],0);
@@ -199,7 +199,7 @@ for(const outcome of ['close','tab']){
  }
  calls[0].reject(new Error('disk full'));
  await saving;
- assert.deepEqual(errors,['Failed to update note.'],outcome);
+ assert.deepEqual(errors,['Failed to update note for notes.csv.'],outcome);
  if(outcome==='close'){
   assert.equal(get(workspace.memoEditor),null);
   assert.equal(get(workspace.rowsCache).get(0)?.memo,'','a failed save rolls back the optimistic draft');
@@ -211,7 +211,7 @@ for(const outcome of ['close','tab']){
   await retry;
   assert.equal(get(workspace.memoEditor),null);
   assert.equal(get(workspace.rowsCache).get(0)?.memo,'draft note');
-  assert.deepEqual(errors,['Failed to update note.']);
+  assert.deepEqual(errors,['Failed to update note for notes.csv.']);
   dialog.$destroy();
   workspace.dispose();
  }else{

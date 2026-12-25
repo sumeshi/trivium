@@ -14,7 +14,7 @@ const normalizeResponse=()=>({c1:{text:'row',kind:'string',truncated:false,lengt
 function setup(updateFlag){
  const errors=[];
  const workspace=createWorkspaceState(message=>errors.push(message));
- workspace.projectDetail.set({project:{meta:{id:projectId}},columns:['c1']});
+ workspace.projectDetail.set({project:{meta:{id:projectId,source_file_name:'bookmarks.csv'}},columns:['c1']});
  workspace.currentProjectId.set(projectId);
  workspace.backend.set({
   updateFlag,
@@ -45,7 +45,7 @@ try {
  await tick();
  calls[0].reject(new Error('Disk full.'));
  await saving;
- assert.deepEqual(errors,['Disk full.']);
+ assert.deepEqual(errors,['Could not save bookmark for bookmarks.csv. Disk full.']);
  assert.deepEqual(notices,[],'the workspace reports detached failures without a duplicate component event');
  assert.equal(get(workspace.rowsCache).get(0)?.bookmarked,false);
 
@@ -57,7 +57,7 @@ try {
  await retry;
  assert.equal(get(workspace.rowsCache).get(0)?.bookmarked,true);
  assert.equal(get(workspace.expandedCell)?.row.bookmarked,true);
- assert.deepEqual(errors,['Disk full.']);
+ assert.deepEqual(errors,['Could not save bookmark for bookmarks.csv. Disk full.']);
 } finally {
  dialog.$destroy();
  workspace.dispose();
@@ -74,7 +74,7 @@ dialog.$destroy();
 workspace.dispose();
 rejectSave(new Error('Disk full.'));
 await saving;
-assert.deepEqual(errors,['Disk full.']);
+assert.deepEqual(errors,['Could not save bookmark for bookmarks.csv. Disk full.']);
 
 const {workspace:reopenedWorkspace,errors:reopenedErrors}=setup(async()=>
  ({entry:{flag:'',memo:'',tags:[],bookmarked:true},revision:1,changed:true,flaggedRecords:0}));

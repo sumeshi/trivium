@@ -593,12 +593,24 @@ assert.equal(messages.length,1);
 stop();app.$destroy();clearMocks();
 `));
 
-test('a conflict on an autosave shared with teardown names the original tab only once', () => runSvelteTest(viewSaveFixture + String.raw`
+test('a shared save conflict survives a quick return to its tab and an unrelated completion', () => runSvelteTest(viewSaveFixture + String.raw`
 await switchAway('login',true);
+await state.handleSelectProject('a');
+const {mock}=await import('node:test');
+mock.timers.enable({apis:['setTimeout']});
 first.resolve(null);await settle();
 assert.equal(messages.length,1);
 assert.match(messages[0].message,/a\.csv.*changed elsewhere.*Refresh/);
 assert.doesNotMatch(messages[0].message,/This tab|b\.csv/);
+const {showToast,queueSaveError}=await import('./src/lib/utils/toast.ts');
+queueSaveError(messages[0].message);
+showToast('Extracted CSV ready');
+queueSaveError(messages[0].message);
+mock.timers.tick(3200);
+assert.deepEqual(get(toast),messages[0]);
+mock.timers.tick(3200);
+assert.equal(get(toast),null);
+mock.timers.reset();
 await state.close.request();
 assert.equal(finished,1);
 assert.deepEqual(writes,[['a','login']]);

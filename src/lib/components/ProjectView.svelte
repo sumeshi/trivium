@@ -75,6 +75,7 @@
   export let bulkEditor: ReturnType<typeof createBulkEditor> | undefined = undefined;
   export let onSessionSnapshot: (session: WorkspaceSession, saving?: Promise<void>) => void = () => {};
   export let notifyViewSave: ViewSaveNotice;
+  export let tabName: (id: string) => string;
   export let closing = false;
   export let temporary = false;
   export let extractPending: ExtractPending | null = null;
@@ -89,6 +90,7 @@
     () => annotationRefreshTimer !== null,
     bulkEditor,
     currentViewRow,
+    tabName,
   );
   provideWorkspace(workspace);
   const {

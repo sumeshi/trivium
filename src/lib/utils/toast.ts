@@ -41,3 +41,9 @@ export function queueToast(message: string, tone: ToastMessage["tone"]): void {
   if (timer === undefined) display(entry, true);
   else queued.push(entry);
 }
+
+/** A save can settle after a tab switch or while another action reports success. */
+export function queueSaveError(message: string): void {
+  const same = (entry?: ToastMessage) => entry?.tone === "error" && entry.message === message;
+  if (!same(activeQueued) && !queued.some(same)) queueToast(message, "error");
+}

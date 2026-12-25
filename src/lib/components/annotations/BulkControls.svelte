@@ -6,7 +6,7 @@
   import { errorMessage, isResultChanged } from "../../errors";
   import { buildBulkAnnotateArgs } from "../../annotations/bulkAnnotation";
   import type { BulkDraft, BulkFlag, BulkTarget, BulkTagOperation } from "../../annotations/bulkAnnotation";
-  import { showToast } from "../../utils/toast";
+  import { queueSaveError } from "../../utils/toast";
   import { FLAG_OPTIONS } from '../../table/state';
   import { useWorkspace } from "../../workspace/context";
 
@@ -82,7 +82,6 @@
       return;
     }
     const meta = get(projectDetail)?.project.meta;
-    const sourceName = meta?.source_file_name || meta?.name;
     const ticket = generation;
     const owned = () => alive && get(workspace.currentProjectId) === owner;
     const current = () => owned() && targetReady(target, get(resultStatus) === "ready", get(selectionReady));
@@ -104,8 +103,8 @@
       if (owned() && !isResultChanged(err)) operationError = detail;
       else {
         const action = operation === "undo" ? "undo bulk annotation" : "apply bulk annotation";
-        const source = sourceName ? ` for ${sourceName}` : "";
-        showToast(`Could not ${action}${source}. ${detail}`, "error");
+        const source = meta ? ` for ${workspace.sourceName(meta)}` : "";
+        queueSaveError(`Could not ${action}${source}. ${detail}`);
       }
     }
   };

@@ -125,7 +125,7 @@
     if (!target) return;
     try {
       await saveAnnotation(target.projectId, target.row, { bookmarked: !target.row.bookmarked }, {
-        detachedFailure: error => errorMessage(error, 'Failed to save bookmark.'),
+        detachedFailure: (error, source) => `Could not save bookmark for ${source}. ${errorMessage(error)}`,
         isAttached: () => alive && get(expandedCell) === target,
       });
     } catch (error) {

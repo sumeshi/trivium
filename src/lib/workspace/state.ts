@@ -11,7 +11,7 @@ import { columnPickerLabels } from "../columns/columnLabelFilter.ts";
 import type { ColumnDisplayFormat } from "../analysis/dateDisplay";
 import { virtualWindow } from "../table/virtualScroll.ts";
 import { tableRowHeight } from "../appearance/tableTextSize.ts";
-import { showToast } from "../utils/toast.ts";
+import { queueSaveError } from "../utils/toast.ts";
 import { annotationChangeAffectsResult } from "./annotations.ts";
 import { annotationVersions, annotationWriteVersion, invalidateAnnotationAnalyses, type RowChange } from "../annotations/annotationVersions.ts";
 import { emptyFilters, effectiveSearchColumns, orderSearchColumns, queryFilters } from "../filters/searchScope.ts";
@@ -20,15 +20,17 @@ import type { CachedRow, MemoEditorTarget } from "../table/state";
 
 export interface AnnotationSaveOptions {
   /** Message used when the initiating view can no longer report this failure. */
-  detachedFailure?: string | ((error: unknown) => string);
+  detachedFailure?: string | ((error: unknown, source: string) => string);
   /** False once the initiating dialog or row target has changed. */
   isAttached?: () => boolean;
 }
 
 /** Owns one active investigation's stores, bounded pages and row mutations. */
-export function createWorkspaceState(notifyError = (message: string) => showToast(message, "error")) {
+export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id: string) => string) {
   let disposed = false;
   const projectDetail = writable<LoadProjectResponse | null>(null);
+  const sourceName = (meta: LoadProjectResponse["project"]["meta"]) =>
+    tabName?.(meta.id) || meta.source_file_name || meta.name || meta.id;
   const backend = writable<Backend | null>(null);
 
   let labelMetadata: ColumnMeta[] | undefined;
@@ -403,17 +405,12 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     }
   }
 
-  function reportDetachedFailure(error: unknown, options: AnnotationSaveOptions): void {
-    const configured = options.detachedFailure;
-    notifyError(typeof configured === "function" ? configured(error)
-      : configured ?? "Failed to save annotation.");
-  }
-
   /** Reconcile every save against confirmed storage, then replay pending fields. */
   async function saveAnnotation(
     projectId: string, row: CachedRow, patch: AnnotationPatch, options: AnnotationSaveOptions = {},
   ): Promise<boolean> {
-    if (disposed || get(projectDetail)?.project.meta.id !== projectId) return false;
+    const meta = get(projectDetail)?.project.meta;
+    if (disposed || meta?.id !== projectId) return false;
     const rowIndex = row.row_index;
     const generation = get(viewGeneration);
     let state = pendingAnnotations.get(rowIndex);
@@ -467,17 +464,16 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
       if (state.scopeKey !== annotationScopeKey() || updated.revision < lastAnnotationRevision) needsAnnotationRefresh = true;
       return true;
     } catch (error) {
-      if (!isCurrent()) {
-        reportDetachedFailure(error, options);
-        return false;
+      if (isCurrent()) {
+        state.patches.delete(sequence);
+        publishAnnotation(rowIndex, state);
+        if (!options.isAttached || options.isAttached()) throw error;
       }
-      state.patches.delete(sequence);
-      publishAnnotation(rowIndex, state);
-      if (options.isAttached && !options.isAttached()) {
-        reportDetachedFailure(error, options);
-        return false;
-      }
-      throw error;
+      const source = sourceName(meta);
+      const failure = options.detachedFailure;
+      notifyError(typeof failure === "function" ? failure(error, source)
+        : failure ?? `Failed to save annotation for ${source}.`);
+      return false;
     } finally {
       if (isCurrent() && state.patches.size === 0) {
         pendingAnnotations.delete(rowIndex);
@@ -543,15 +539,13 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     const meta = get(projectDetail)?.project.meta;
     if (!meta?.id) return;
     interruptJump();
-    const sourceName = meta.source_file_name || meta.name || meta.id;
+    const failure = `Failed to save flag for ${sourceName(meta)}.`;
     const currentRow = get(rowsCache).get(row.row_index) ?? row;
     const nextFlag = normalizeFlag(currentRow.flag) === flag ? "" : flag;
     try {
-      await saveAnnotation(meta.id, row, { flag: nextFlag }, {
-        detachedFailure: () => `Failed to save flag for ${sourceName}.`,
-      });
+      await saveAnnotation(meta.id, row, { flag: nextFlag }, { detachedFailure: failure });
     } catch {
-      notifyError("Failed to save flag.");
+      notifyError(failure);
     }
   };
 
@@ -626,6 +620,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
   return {
     rowHeight: tableRowHeight,
     projectDetail,
+    sourceName,
     backend,
     columnLabels,
     currentProjectId,

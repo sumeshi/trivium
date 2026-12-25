@@ -16,8 +16,9 @@ export function createWorkspaceController(
   annotationRefreshPending = () => false,
   bulkEditor = createBulkEditor(),
   currentViewRow?: () => number,
+  tabName?: (id: string) => string,
 ) {
-  const state = createWorkspaceState();
+  const state = createWorkspaceState(undefined, tabName);
   const iocEditor = createIocEditor({
     backend: () => get(state.backend),
     project: () => get(state.projectDetail),

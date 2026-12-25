@@ -237,11 +237,11 @@ test("a race during Apply asks the user to apply again, with no visible preview 
 test("bulk failures stay visible after the drawer or source tab closes", () => runSvelteTest(String.raw`
 import { createWorkspaceController } from './src/lib/workspace/controller.ts';
 import { get } from 'svelte/store';
-import { toast } from './src/lib/utils/toast.ts';
+import { clearToasts, toast } from './src/lib/utils/toast.ts';
 const Panel=await compileHeadless('annotations/BulkControls');
 for(const operation of ['undo','apply']){
  for(const mode of ['same','query-changed','query-loading','other-case','drawer-closed','disposed']){
-  toast.set(null);
+  clearToasts();
   let reject;const pending=new Promise((resolve,no)=>{reject=no;});
   const workspace=createWorkspaceController();globalThis.__workspace=workspace;
   workspace.currentProjectId.set('case');

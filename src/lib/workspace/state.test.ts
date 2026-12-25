@@ -20,9 +20,9 @@ const baseline: FlagEntry = { flag: "", memo: "Sender: <alice@example.org>", tag
 function row(id = 2, entry = baseline): ProjectRow {
   return { row_index: id, cells: { c1: { truncated: false, length: Array.from(String(id)).length,  kind: "string", text: String(id) } }, ...entry };
 }
-function setup(id: string, entries = new Map([[2, { ...baseline }]])) {
+function setup(id: string, entries = new Map([[2, { ...baseline }]]), tabName?: (id: string) => string) {
   const errors: string[] = [];
-  const workspace = createWorkspaceState((message) => errors.push(message));
+  const workspace = createWorkspaceState((message) => errors.push(message), tabName);
   const detail = { project: { meta: { id } } } as LoadProjectResponse;
   workspace.projectDetail.set(detail);
   workspace.currentProjectId.set(id);
@@ -253,7 +253,8 @@ test("a failed save after a filter change adjusts project counts without subtrac
 for (const success of [true, false]) {
   for (const change of ["dispose", "project", "reload"] as const) {
     test(`a late flag ${success ? "success" : "failure"} leaves ${change} state intact`, async () => {
-      const state = setup(`flag-late-${change}-${success}`);
+      const id = `flag-late-${change}-${success}`;
+      const state = setup(id, undefined, projectId => `origin.csv [${projectId}]`);
       get(state.workspace.projectDetail)!.project.meta.source_file_name = "origin.csv";
       const saving = state.workspace.setFlag(get(state.workspace.rowsCache).get(2)!, "critical");
       if (change === "dispose") state.workspace.dispose();
@@ -273,7 +274,7 @@ for (const success of [true, false]) {
         assert.equal(get(state.workspace.rowsCache).get(2)?.flag, "suspicious");
         assert.equal(get(state.workspace.flaggedCount), 42);
       }
-      assert.deepEqual(state.errors, success ? [] : ["Failed to save flag for origin.csv."]);
+      assert.deepEqual(state.errors, success ? [] : [`Failed to save flag for origin.csv [${id}].`]);
       assert.equal(state.entries.get(2)?.flag, success ? "critical" : "");
       state.workspace.dispose();
     });

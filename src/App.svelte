@@ -29,7 +29,7 @@
   import type { FileDropEvent } from './lib/imports/fileDrop';
   import { createAppClose, installAppCloseListener } from './lib/workspace/appClose';
   import { acceptSave, flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from './lib/workspace/saveDrain';
-  import { clearToasts, queueToast, showToast } from './lib/utils/toast';
+  import { clearToasts, queueSaveError, queueToast, showToast } from './lib/utils/toast';
   import { initTheme } from './lib/appearance/theme';
   import { initTableTextSize } from './lib/appearance/tableTextSize';
   import { isSourceLog, logLabels } from './lib/analysis/logs';
@@ -250,9 +250,7 @@ The project stays in Recent either way.`,
     `Could not save view settings for ${tabName(projectId)}. ${message}`;
 
   const notifyViewSave = (message: string, projectId: string) => {
-    if (appDestroyed) return;
-    const notify = projectId === $projectState.selectedProjectId ? showToast : queueToast;
-    notify(viewSaveMessage(message, projectId), 'error');
+    if (!appDestroyed) queueSaveError(viewSaveMessage(message, projectId));
   };
 
   const captureActive = () => {
@@ -769,7 +767,7 @@ The project stays in Recent either way.`,
               saveDateTimeFormat={projectController.saveDateTimeFormat}
               extractError={$extractState.error?.projectId === $projectState.selectedProjectId ? $extractState.error.message : null}
               onSessionSnapshot={retainUnmountedSession}
-              {notifyViewSave}
+              {notifyViewSave} {tabName}
               on:refresh={handleRefreshRequest}
               on:summary={handleSummaryUpdate}
               on:iocsSaved={event => projectController.updateIocs(event.detail.projectId, event.detail.entries)}
