@@ -10,7 +10,7 @@
   import type { TimelineRange } from "../../analysis/timelineRange";
   import { requestTimelineHistogram } from "../../analysis/timelineRequests";
   import {
-    initialTimelineBucket, timelineAxisTicks, timelineBucketAt, timelineBucketSelection, timelineDomain,
+    adjacentTimelineBucket, initialTimelineBucket, timelineAxisTicks, timelineBucketAt, timelineBucketSelection, timelineDomain,
     timelineFlagMarkers, timelinePlotBuckets, timelineTagCounts, timelineTagLabel,
   } from "../../analysis/timelinePresentation";
 
@@ -167,8 +167,8 @@
   const inspectWithKeyboard = (event: KeyboardEvent) => {
     if (!buckets.length || isHistoryShortcut(event)) return;
     const current = inspectedIndex ?? 0;
-    if (event.key === "ArrowLeft") inspectedIndex = Math.max(0, current - 1);
-    else if (event.key === "ArrowRight") inspectedIndex = Math.min(buckets.length - 1, current + 1);
+    if (event.key === "ArrowLeft") inspectedIndex = adjacentTimelineBucket(buckets, current, -1);
+    else if (event.key === "ArrowRight") inspectedIndex = adjacentTimelineBucket(buckets, current, 1);
     else if (event.key === "Home") inspectedIndex = 0;
     else if (event.key === "End") inspectedIndex = buckets.length - 1;
     else if (event.key === "Enter" || event.key === " ") selectBuckets(current, current);

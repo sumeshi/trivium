@@ -31,6 +31,14 @@ export function timelinePlotBuckets(buckets: readonly HistogramBucket[]): readon
   return first?.start && first.start === buckets.at(-1)?.end ? buckets.slice(0, 1) : buckets;
 }
 
+export function adjacentTimelineBucket(buckets: readonly HistogramBucket[], current: number, step: -1 | 1): number {
+  for (let index = current + step; index >= 0 && index < buckets.length; index += step) {
+    const bucket = buckets[index];
+    if (bucket.start !== bucket.end || bucket.end_inclusive) return index;
+  }
+  return current;
+}
+
 /** Start with an annotated bucket when possible, otherwise the busiest bucket. */
 export function initialTimelineBucket(buckets: readonly HistogramBucket[]): number | null {
   const flagged = buckets.findIndex((bucket) => TIMELINE_MARKER_FLAGS.some((flag) => bucket.flags[flag] > 0));

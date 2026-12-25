@@ -84,9 +84,9 @@ const span={start:rawStart,end:rawEnd,
  start_utc:'2026-11-14T03:04:05.123456788Z',end_utc:'2026-11-14T03:04:05.123456789Z',
  duration_nanos:'1',count:2};
 const calls=[];
-globalThis.__workspace={filterByRange:(...args)=>calls.push(args)};
+globalThis.__workspace={filterByRange:(...args)=>calls.push(args),columnLabels:writable(new Map([['c000001','EventTime']]))};
 const List=await compileHeadless('analysis/TimeSpanList');
-const list=await mountHeadless(List,{column:'Timestamp',spans:[span],kind:'session'});
+const list=await mountHeadless(List,{column:'c000001',spans:[span],kind:'session'});
 try{
  await tick();
  const state=list.$capture_state();
@@ -95,13 +95,14 @@ try{
  assert.equal(state.shortTimelineLabel(state.sorted[0].start),rawStart);
  assert.equal(state.shortTimelineLabel(state.sorted[0].end),rawEnd);
  assert.equal(state.durationLabel(state.durationNanos(state.sorted[0])),'1ns');
- assert.match(state.spanTitle({...span,end:rawStart,end_utc:span.start_utc,duration_nanos:'0',count:1},'0s'),/all events at this instant/);
+ assert.match(state.spanTitle(span,'1ns'),/^Filter EventTime /);
+ assert.match(state.spanTitle({...span,end:rawStart,end_utc:span.start_utc,duration_nanos:'0',count:1},'0s'),/all events at this instant \(EventTime,/);
  state.selectSpan(state.sorted[0]);
- assert.deepEqual(calls,[['Timestamp',span.start_utc,span.end_utc,'time-analysis']]);
+ assert.deepEqual(calls,[['c000001',span.start_utc,span.end_utc,'time-analysis']]);
  assert.equal(span.start,rawStart);assert.equal(span.end,rawEnd);
 }finally{list.$destroy();}
 const gap=${JSON.stringify(shortSpan)};
-const gaps=await mountHeadless(List,{column:'Timestamp',spans:[gap],kind:'gap'});
+const gaps=await mountHeadless(List,{column:'c000001',spans:[gap],kind:'gap'});
 try{
  const state=gaps.$capture_state();
  const duration=state.durationLabel(state.durationNanos(gap));

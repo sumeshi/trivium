@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HistogramBucket } from "../types";
-import { initialTimelineBucket, timelineAxisTicks, timelineBucketAt, timelineBucketSelection, timelineFlagMarkers, timelineTagCounts, timelineTagLabel } from "./timelinePresentation.ts";
+import { adjacentTimelineBucket, initialTimelineBucket, timelineAxisTicks, timelineBucketAt, timelineBucketSelection, timelineFlagMarkers, timelineTagCounts, timelineTagLabel } from "./timelinePresentation.ts";
 import { parseTimelineNanos } from "./timelineRange.ts";
 
 function bucket(flags: HistogramBucket["flags"]): HistogramBucket {
@@ -170,6 +170,11 @@ test("tiny ranges retain exclusive intermediate edges and inclusive final points
     { start: end, end, end_inclusive: false, count: 0, flags },
     { start: end, end, end_inclusive: true, count: 1, flags: { ...flags, unflagged: 1 } },
   ];
+  assert.equal(adjacentTimelineBucket(buckets, 0, 1), 2);
+  assert.equal(adjacentTimelineBucket(buckets, 2, -1), 0);
+  assert.equal(adjacentTimelineBucket(buckets, 2, 1), 2);
+  const noEvents = { ...buckets[0], count: 0, flags };
+  assert.equal(adjacentTimelineBucket([noEvents, buckets[2]], 1, -1), 0);
   const partial = timelineBucketSelection(buckets, 0, 1)!;
   assert.deepEqual([partial.start, partial.end, partial.end_inclusive, partial.count], [start, end, false, 1]);
   const full = timelineBucketSelection(buckets, 0, 2)!;

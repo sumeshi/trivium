@@ -3,7 +3,7 @@
   import { durationLabel, durationNanos, rankedSpans } from "../../panelPresentation";
   import { shortTimelineLabel } from "../../analysis/timelineRange";
   import { useWorkspace } from "../../workspace/context";
-  const { filterByRange } = useWorkspace();
+  const { columnLabels, filterByRange } = useWorkspace();
 
   export let column: string;
   export let spans: TimeSpan[] = [];
@@ -19,13 +19,14 @@
     filterByRange(column, span.start_utc, span.end_utc, "time-analysis");
 
   const spanTitle = (span: TimeSpan, duration: string) => {
+    const label = $columnLabels.get(column) ?? column;
     const endpoints = span.start === span.end ? span.start : `${span.start} – ${span.end}`;
     if (kind === "session" && span.duration_nanos === "0") {
-      return `Filter all events at this instant (${column}, ${endpoints})`;
+      return `Filter all events at this instant (${label}, ${endpoints})`;
     }
     const measure = kind === "gap" ? `${duration} elapsed`
       : `${span.count.toLocaleString()} ${span.count === 1 ? "event" : "events"}`;
-    return `Filter ${column} (${endpoints}, ${measure})`;
+    return `Filter ${label} (${endpoints}, ${measure})`;
   };
 </script>
 

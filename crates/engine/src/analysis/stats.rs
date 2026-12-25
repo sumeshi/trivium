@@ -1,4 +1,4 @@
-use std::{borrow::Cow, cell::Cell, collections::HashMap};
+use std::{borrow::Cow, cell::Cell, cmp::Reverse, collections::HashMap, convert::identity};
 
 use polars::prelude::{DataType, Series};
 use serde::Serialize;
@@ -210,14 +210,14 @@ impl StatsAccumulator {
                 count,
             };
             if count <= rare_max {
-                if let Some(index) = insertion_index(&rare, &item, RARE_VALUES) {
+                if let Some(index) = insertion_index(&rare, &item, RARE_VALUES, identity) {
                     if rare.len() == RARE_VALUES {
                         rare.pop();
                     }
                     rare.insert(index, item.clone());
                 }
             }
-            if let Some(index) = insertion_index(&top, &item, TOP_VALUES) {
+            if let Some(index) = insertion_index(&top, &item, TOP_VALUES, Reverse) {
                 if top.len() == TOP_VALUES {
                     top.pop();
                 }
@@ -278,12 +278,16 @@ impl StatsAccumulator {
     }
 }
 
-fn insertion_index(items: &[ValueCount], candidate: &ValueCount, limit: usize) -> Option<usize> {
+fn insertion_index<K: Ord>(
+    items: &[ValueCount],
+    candidate: &ValueCount,
+    limit: usize,
+    rank: impl Fn(u64) -> K,
+) -> Option<usize> {
     let index = items
         .binary_search_by(|item| {
-            candidate
-                .count
-                .cmp(&item.count)
+            rank(item.count)
+                .cmp(&rank(candidate.count))
                 .then_with(|| item.value.cmp(&candidate.value))
                 .then_with(|| item.value_kind.cmp(&candidate.value_kind))
         })
