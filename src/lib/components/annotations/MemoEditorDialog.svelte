@@ -212,9 +212,7 @@
   };
 
   export function dismissWithEscape(event: KeyboardEvent) {
-    // Escape may cancel the IME candidate window without closing the editor.
     event.stopPropagation();
-    if (memoComposition.blocksShortcut(event) || tagComposition.blocksShortcut(event)) return;
     // Keep the dialog (and the draft) open while a save is in flight; the
     // window-level Escape handler must not close it either.
     event.preventDefault();

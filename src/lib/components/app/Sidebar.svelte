@@ -101,6 +101,7 @@
     tabindex="-1"
     on:compositionstart={composition.start}
     on:compositionend={composition.end}
+    on:focusout={composition.reset}
     transition:fly={{ x: -24, duration: 160 }}
   >
     <header class="drawer-header">

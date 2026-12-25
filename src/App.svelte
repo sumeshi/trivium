@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte';
   import { get } from 'svelte/store';
-  import { isHistoryShortcut } from './lib/utils/keyboard';
+  import { createCompositionGuard, isHistoryShortcut } from './lib/utils/keyboard';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWebview } from '@tauri-apps/api/webview';
@@ -168,8 +168,15 @@ The project stays in Recent either way.`,
   });
   const fileDropState = fileDrop.state;
   const pendingDrop = fileDrop.pending;
+  const composition = createCompositionGuard();
   const handleWindowKeydown = (event: KeyboardEvent) => {
     claimWorkspace();
+    // Native search fields and dialogs also act on Escape during conversion.
+    if (event.key === 'Escape' && composition.blocksShortcut(event)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
     // A base-select picker dispatches keys from its focused option.
     if (event.target instanceof HTMLOptionElement) {
       event.stopImmediatePropagation();
@@ -669,6 +676,8 @@ The project stays in Recent either way.`,
 </script>
 
 <svelte:window on:blur={() => fileDrop.clear()} on:keydown|capture={handleWindowKeydown}
+  on:compositionstart|capture={composition.start} on:compositionend|capture={composition.end}
+  on:focusout|capture={composition.reset}
   on:pointerdown|capture={claimWorkspace} on:input|capture={claimWorkspace} on:wheel|passive|capture={claimWorkspace} />
 
 <div class="app-shell" inert={workspaceBlocked}>

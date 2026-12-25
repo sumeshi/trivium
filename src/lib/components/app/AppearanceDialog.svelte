@@ -190,7 +190,8 @@
 
 <div class="dialog-backdrop appearance-backdrop" role="presentation">
   <!-- This modal owns the keyboard focus loop and prevents table shortcuts. -->
-  <div bind:this={dialog} class="dialog-surface appearance-dialog" role="dialog" aria-modal="true" aria-busy={busy} aria-labelledby="appearance-title" tabindex="-1" on:keydown={keydown} on:compositionstart={composition.start} on:compositionend={composition.end}>
+  <div bind:this={dialog} class="dialog-surface appearance-dialog" role="dialog" aria-modal="true" aria-busy={busy} aria-labelledby="appearance-title" tabindex="-1"
+    on:keydown={keydown} on:compositionstart={composition.start} on:compositionend={composition.end} on:focusout={composition.reset}>
     <PanelHeader divided id="appearance-title" title="Appearance" closeLabel="Close appearance" closeTitle="Close"
       disabled={busy} on:click={requestClose} />
     <div class="appearance-content">

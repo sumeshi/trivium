@@ -523,6 +523,13 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
         """)
         assert picker["overlay"] == "fixed" and picker["list"] == before_picker, picker
         assert picker["left"] >= picker["bodyLeft"] and picker["right"] <= picker["bodyRight"], picker
+        assert web.script("""
+          const input=document.querySelector('#extraction-column-list .column-search');
+          input.focus();
+          const escape=new KeyboardEvent('keydown',{key:'Escape',isComposing:true,bubbles:true,cancelable:true});
+          input.dispatchEvent(escape);
+          return escape.defaultPrevented && document.activeElement===input;
+        """), "Composing Escape leaves the picker and its parent drawer open"
         web.press("\ue00c")
         wait_for(lambda: web.script("return !document.querySelector('#extraction-column-list')&&!!document.querySelector('.extract-panel')&&document.activeElement.getAttribute('aria-label')==='Choose extraction columns';"),
                  bool, "Escape closes only the extraction column popover and restores its trigger focus")
