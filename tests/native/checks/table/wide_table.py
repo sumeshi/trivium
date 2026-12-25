@@ -121,7 +121,7 @@ def _offscreen_cell_context_menu(web, column: str) -> None:
 
 
 def _empty_result_recovery(web, columns: list[str], total: int) -> dict:
-    """A remounted narrow table must discard impossible stored scroll offsets."""
+    """Narrowing the visible columns while empty must clamp the horizontal scroll offset."""
     _horizontal_wheel(web, 2000)
     web.input('[aria-label="Search rows"]', 'no-such-wide-table-row', enter=True)
     web.results(0)
@@ -139,13 +139,12 @@ def _empty_result_recovery(web, columns: list[str], total: int) -> dict:
     assert [header['id'] for header in recovered['headers']] == kept, recovered
     assert all(row == kept for row in recovered['sourceColumns']), recovered
 
-    # The new body must also be observed after replacing the empty-state view.
     try:
         web.request('POST', web.route('window/rect'), {'width': 900, 'height': 827})
         wait_for(lambda: web.script("""const body=document.querySelector('.virtual-viewport'),
           footer=document.querySelector('.table-horizontal-scroll');
           return !!footer && Math.abs(footer.clientWidth-body.clientWidth)<=1;"""),
-            bool, 'the remounted table tracks native window resizing')
+            bool, 'the table tracks window resizing after an empty result')
         resized = _geometry(web)
         assert resized['viewport']['right'] - resized['viewport']['left'] < recovered['viewport']['right'] - recovered['viewport']['left'], resized
     finally:

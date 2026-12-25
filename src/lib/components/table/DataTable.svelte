@@ -852,120 +852,110 @@
       <button type="button" on:click={() => dispatch('retry')}>Retry</button>
     </div>
   {/if}
-  {#if $queryCountKnown && !$queryError && effectiveTotalRows === 0 && $pendingPages.size === 0}
-    <WallpaperLayer>
-    <div class="empty-rows">
-      <Icon name="search" size={22} />
-      <p>No rows match your filters.</p>
-      <span>Adjust the search or clear a filter to see more rows.</span>
-    </div>
-    </WallpaperLayer>
-  {:else}
-    <div class="table-scroll" style={`--table-text-scale: ${$tableTextSize / 100}; --row-height: ${$rowHeight}px;`}>
+  <div class="table-scroll" style={`--table-text-scale: ${$tableTextSize / 100}; --row-height: ${$rowHeight}px;`}>
+    <div
+      class="table-header-scroll"
+      style:width={viewportWidth}
+      role="presentation"
+      bind:this={$headerScrollEl}
+      on:wheel={forwardWheel}
+    >
       <div
-        class="table-header-scroll"
-        style:width={viewportWidth}
-        role="presentation"
-        bind:this={$headerScrollEl}
-        on:wheel={forwardWheel}
+        class="data-header"
+        use:protectRecycledActivation={headerActivationIdentity}
+        style={`grid-template-columns: ${gridTemplate}; width: ${effectiveTableWidth}px;`}
       >
-        <div
-          class="data-header"
-          use:protectRecycledActivation={headerActivationIdentity}
-          style={`grid-template-columns: ${gridTemplate}; width: ${effectiveTableWidth}px;`}
-        >
-          <div class="header-cell sticky-select" class:sticky={annotationLayout.pinControls}>
-            <input
-              type="checkbox"
-              bind:this={selectAllEl}
-              checked={$selectedCount > 0 && $selectedCount === $totalFilteredRows}
-              disabled={!$selectionReady || !$totalFilteredRows}
-              on:change={event => selectAllRows(event.currentTarget.checked)}
-              aria-label="Select all matching rows"
-              title="Select or clear all matching rows"
-            />
-          </div>
-          <div class="header-cell sticky-index" class:sticky={annotationLayout.pinControls}>#</div>
-          <div class="header-cell sticky-flag" class:sticky={annotationLayout.pinControls}>Flag</div>
-          <div class="header-cell sticky-memo note-heading" class:sticky={annotationLayout.pinNote}
-            class:frozenDataEdge={lastFrozen === null}>
-            <span class="note-label">Note</span>
-            <ColumnResizeHandle label="Note" width={annotationLayout.noteWidth} minWidth={MIN_MEMO_WIDTH} maxWidth={annotationLayout.maxNoteWidth}
-              tabIndex={0} on:focusin={(event) => revealResizeHandle(event.target as HTMLElement, null)}
-              on:resize={(event) => dispatch('noteWidth', event.detail)}
-              on:fit={() => fitColumn(null)} on:keydown={noteResizeKeydown} />
-          </div>
-          {#each renderedColumns as column (column.id)}
-            {@const direction = $sortKey === column.id ? $sortDirection : undefined}
-            {@const utcOffset = $columnFormats[column.id] !== 'iso' ? $columnFormats[column.id] : undefined}
-            <div
-              class="header-cell column-heading"
-              class:sticky={column.frozen}
-              class:stickyData={column.frozen}
-              class:lastFrozenData={lastFrozen === column.id}
-              data-column-id={column.id}
-              data-frozen={column.frozen}
-              class:dragging={draggedColumnId === column.id}
-              class:dropBefore={dropTarget?.id === column.id && !dropTarget.after}
-              class:dropAfter={dropTarget?.id === column.id && dropTarget.after}
-              style={`grid-column: ${column.index + 5};${column.frozen ? ` --sticky-data-left: ${column.left - frozenViewport.pan}px;` : ''}`}
-              class:sorted={!!direction}
-            >
-              <button type="button" class="column-sort"
-                on:pointerdown={(event) => beginColumnDrag(event, column.id)}
-                on:click={(event) => sortColumn(event, column.id)}
-                on:focus={() => focusColumn(column.index)}
-                on:mousedown={(event) => { if (event.button === 2) event.preventDefault(); }}
-                on:contextmenu={(event) => openColumnMenu(event, column.id)}
-                on:keydown={(event) => { columnTab(event, column.index); if (!event.defaultPrevented) columnHeaderKey(event, column.id); }}
-                aria-pressed={!!direction}
-                aria-label={columnSortLabel($columnLabels.get(column.id) ?? column.id, utcOffset, direction)}
-                aria-keyshortcuts="F2"
-                title={`Sort ${$columnLabels.get(column.id) ?? column.id}; drag to move; F2 to resize; right-click for actions`}>
-                <span class="column-heading-title">
-                  <span class="header-label">{$columnLabels.get(column.id) ?? column.id}</span>
-                  {#if utcOffset}
-                    <span class="column-utc-offset" title={`UTC${utcOffset}`} aria-hidden="true">{utcOffset}</span>
-                  {/if}
-                </span>
-                {#if direction}
-                  <span class="sort-indicator" aria-hidden="true">{direction === 'asc' ? '▲' : '▼'}</span>
+        <div class="header-cell sticky-select" class:sticky={annotationLayout.pinControls}>
+          <input
+            type="checkbox"
+            bind:this={selectAllEl}
+            checked={$selectedCount > 0 && $selectedCount === $totalFilteredRows}
+            disabled={!$selectionReady || !$totalFilteredRows}
+            on:change={event => selectAllRows(event.currentTarget.checked)}
+            aria-label="Select all matching rows"
+            title="Select or clear all matching rows"
+          />
+        </div>
+        <div class="header-cell sticky-index" class:sticky={annotationLayout.pinControls}>#</div>
+        <div class="header-cell sticky-flag" class:sticky={annotationLayout.pinControls}>Flag</div>
+        <div class="header-cell sticky-memo note-heading" class:sticky={annotationLayout.pinNote}
+          class:frozenDataEdge={lastFrozen === null}>
+          <span class="note-label">Note</span>
+          <ColumnResizeHandle label="Note" width={annotationLayout.noteWidth} minWidth={MIN_MEMO_WIDTH} maxWidth={annotationLayout.maxNoteWidth}
+            tabIndex={0} on:focusin={(event) => revealResizeHandle(event.target as HTMLElement, null)}
+            on:resize={(event) => dispatch('noteWidth', event.detail)}
+            on:fit={() => fitColumn(null)} on:keydown={noteResizeKeydown} />
+        </div>
+        {#each renderedColumns as column (column.id)}
+          {@const direction = $sortKey === column.id ? $sortDirection : undefined}
+          {@const utcOffset = $columnFormats[column.id] !== 'iso' ? $columnFormats[column.id] : undefined}
+          <div
+            class="header-cell column-heading"
+            class:sticky={column.frozen}
+            class:stickyData={column.frozen}
+            class:lastFrozenData={lastFrozen === column.id}
+            data-column-id={column.id}
+            data-frozen={column.frozen}
+            class:dragging={draggedColumnId === column.id}
+            class:dropBefore={dropTarget?.id === column.id && !dropTarget.after}
+            class:dropAfter={dropTarget?.id === column.id && dropTarget.after}
+            style={`grid-column: ${column.index + 5};${column.frozen ? ` --sticky-data-left: ${column.left - frozenViewport.pan}px;` : ''}`}
+            class:sorted={!!direction}
+          >
+            <button type="button" class="column-sort"
+              on:pointerdown={(event) => beginColumnDrag(event, column.id)}
+              on:click={(event) => sortColumn(event, column.id)}
+              on:focus={() => focusColumn(column.index)}
+              on:mousedown={(event) => { if (event.button === 2) event.preventDefault(); }}
+              on:contextmenu={(event) => openColumnMenu(event, column.id)}
+              on:keydown={(event) => { columnTab(event, column.index); if (!event.defaultPrevented) columnHeaderKey(event, column.id); }}
+              aria-pressed={!!direction}
+              aria-label={columnSortLabel($columnLabels.get(column.id) ?? column.id, utcOffset, direction)}
+              aria-keyshortcuts="F2"
+              title={`Sort ${$columnLabels.get(column.id) ?? column.id}; drag to move; F2 to resize; right-click for actions`}>
+              <span class="column-heading-title">
+                <span class="header-label">{$columnLabels.get(column.id) ?? column.id}</span>
+                {#if utcOffset}
+                  <span class="column-utc-offset" title={`UTC${utcOffset}`} aria-hidden="true">{utcOffset}</span>
                 {/if}
-              </button>
-              <button type="button" class="column-actions-trigger"
-                tabindex="-1"
-                aria-label={`Actions for column ${$columnLabels.get(column.id) ?? column.id}`}
-                title={`Search or filter ${$columnLabels.get(column.id) ?? column.id}`}
-                aria-haspopup="menu" aria-expanded={columnMenu?.columnId === column.id}
-                on:click={(event) => openColumnMenu(event, column.id)}
-                on:focus={() => focusColumn(column.index)}>
-                <Icon name="more" size={12} />
-              </button>
-              <ColumnResizeHandle label={$columnLabels.get(column.id) ?? column.id} width={column.width}
-                on:keydown={(event) => resizeKeydown(event, column.id, column.index)}
-                on:fit={() => fitColumn(column.id)}
-                on:resizing={(event) => trackColumnResize(column.id, event.detail)}
-                on:resize={(event) => dispatch('columnWidth', { columnId: column.id, width: event.detail.width })} />
-            </div>
-          {/each}
-        </div>
-      </div>
-      {#if !$queryCountKnown}
-        <div class="table-query-state" role={$queryError && !$queryError.cancelled ? 'alert' : 'status'} aria-live="polite">
-          {#if $queryError}
-            <p>{$queryError.cancelled ? $queryError.message : 'Could not load rows.'}</p>
-            {#if !$queryError.cancelled}<span>{$queryError.message}</span>{/if}
-          {:else}
-            <p>Loading rows…</p>
-          {/if}
-          {#if $queryError || $appliedResultLoading}
-            <button type="button" on:click={() => $queryError ? dispatch('retry') : dispatch('cancelSearch')}>
-              {$queryError ? 'Retry' : 'Cancel search'}
+              </span>
+              {#if direction}
+                <span class="sort-indicator" aria-hidden="true">{direction === 'asc' ? '▲' : '▼'}</span>
+              {/if}
             </button>
-          {/if}
-        </div>
-      {/if}
-      <WallpaperLayer pinnedWidth={Math.max(stickyWidth, frozenViewport.edge)}>
+            <button type="button" class="column-actions-trigger"
+              tabindex="-1"
+              aria-label={`Actions for column ${$columnLabels.get(column.id) ?? column.id}`}
+              title={`Search or filter ${$columnLabels.get(column.id) ?? column.id}`}
+              aria-haspopup="menu" aria-expanded={columnMenu?.columnId === column.id}
+              on:click={(event) => openColumnMenu(event, column.id)}>
+              <Icon name="more" size={12} />
+            </button>
+            <ColumnResizeHandle label={$columnLabels.get(column.id) ?? column.id} width={column.width}
+              on:keydown={(event) => resizeKeydown(event, column.id, column.index)}
+              on:fit={() => fitColumn(column.id)}
+              on:resizing={(event) => trackColumnResize(column.id, event.detail)}
+              on:resize={(event) => dispatch('columnWidth', { columnId: column.id, width: event.detail.width })} />
+          </div>
+        {/each}
+      </div>
+    </div>
+    {#if !$queryCountKnown}
+      <div class="table-query-state" role={$queryError && !$queryError.cancelled ? 'alert' : 'status'} aria-live="polite">
+        {#if $queryError}
+          <p>{$queryError.cancelled ? $queryError.message : 'Could not load rows.'}</p>
+          {#if !$queryError.cancelled}<span>{$queryError.message}</span>{/if}
+        {:else}
+          <p>Loading rows…</p>
+        {/if}
+        {#if $queryError || $appliedResultLoading}
+          <button type="button" on:click={() => $queryError ? dispatch('retry') : dispatch('cancelSearch')}>
+            {$queryError ? 'Retry' : 'Cancel search'}
+          </button>
+        {/if}
+      </div>
+    {/if}
+    <WallpaperLayer pinnedWidth={Math.max(stickyWidth, frozenViewport.edge)}>
       <div
         class="virtual-viewport"
         class:columns-fit={horizontalMaximum === 0}
@@ -998,29 +988,35 @@
           </div>
         </div>
       </div>
-      </WallpaperLayer>
-      {#if $tableWidth > 0 && horizontalMaximum > 1}
-        <div
-          class="table-horizontal-scroll"
-          bind:this={horizontalScrollEl}
-          style:width={viewportWidth}
-          role="scrollbar"
-          aria-label="Scroll table horizontally"
-          aria-controls="project-table-viewport"
-          aria-orientation="horizontal"
-          aria-valuemin="0"
-          aria-valuemax={horizontalMaximum}
-          aria-valuenow={Math.round($scrollLeft)}
-          title="Scroll table horizontally (Shift+wheel or arrow keys)"
-          tabindex="0"
-          on:scroll={handleHorizontalScroll}
-          on:keydown={handleHorizontalKey}
-        >
-          <div style={`width: ${effectiveTableWidth}px; height: 1px;`} aria-hidden="true"></div>
+      {#if $queryCountKnown && !$queryError && effectiveTotalRows === 0 && $pendingPages.size === 0}
+        <div class="empty-rows" role="status">
+          <Icon name="search" size={22} />
+          <p>No rows match your filters.</p>
+          <span>Adjust the search or clear a filter to see more rows.</span>
         </div>
       {/if}
-    </div>
-  {/if}
+    </WallpaperLayer>
+    {#if $tableWidth > 0 && horizontalMaximum > 1}
+      <div
+        class="table-horizontal-scroll"
+        bind:this={horizontalScrollEl}
+        style:width={viewportWidth}
+        role="scrollbar"
+        aria-label="Scroll table horizontally"
+        aria-controls="project-table-viewport"
+        aria-orientation="horizontal"
+        aria-valuemin="0"
+        aria-valuemax={horizontalMaximum}
+        aria-valuenow={Math.round($scrollLeft)}
+        title="Scroll table horizontally (Shift+wheel or arrow keys)"
+        tabindex="0"
+        on:scroll={handleHorizontalScroll}
+        on:keydown={handleHorizontalKey}
+      >
+        <div style={`width: ${effectiveTableWidth}px; height: 1px;`} aria-hidden="true"></div>
+      </div>
+    {/if}
+  </div>
 </section>
 
 {#if cellMenu}

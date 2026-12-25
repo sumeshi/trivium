@@ -34,11 +34,16 @@ def _verify_custom_datetime_format(web, root: Path) -> None:
     try:
         open_project(web, meta["name"])
         web.results(3)
+        web.write('[aria-label="Search rows"]', "no-such-value")
+        web.results(0)
+        assert web.script("return document.querySelector('.sticky-select input').disabled;")
         _action(web, column, "Parse date/time…")
         assert web.script("return document.querySelector('.datetime-format-dialog select').value;") == "auto"
         wait_for(preview, lambda values: values == ["No match"] * 3, "automatic detection previews all three source values")
         web.named("Cancel", popup)
         wait_for(header_focus, bool, "Cancel restores focus to the column header")
+        web.write('[aria-label="Search rows"]', "")
+        web.results(3)
 
         _action(web, column, "Parse date/time…")
         web.choose(f"{popup} select", "custom")

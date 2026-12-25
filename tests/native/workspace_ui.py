@@ -358,6 +358,7 @@ class WorkspaceView(WebView):
         state.update(self.script("""
           return {active:document.querySelector('[role=tab][aria-selected=true]')?.id??'',
             headers:[...document.querySelectorAll('.data-header .header-label')].map(e=>e.textContent.trim()),
+            empty:!!document.querySelector('.empty-rows'),
             selectedIds:[...document.querySelectorAll('.data-row input[aria-label^="Select row "]:checked')]
               .map(e=>Number(e.getAttribute('aria-label').replace('Select row ',''))),
             selectionTotal:Number(document.querySelectorAll('.table-meta-left strong')[1]?.textContent.replaceAll(',','')??0),
@@ -365,8 +366,6 @@ class WorkspaceView(WebView):
             views:document.querySelectorAll('.project-view').length,
             tabs:document.querySelectorAll('[role=tab]').length};
         """))
-        if not state.get("ready"):
-            state.update(self.script("return {total:Number(document.querySelector('.table-meta-left strong')?.textContent.replaceAll(',','')??-1),search:document.querySelector('[aria-label=\"Search rows\"]')?.value??''};"))
         return state
 
     def horizontal(self, delta: int) -> dict[str, int]:
@@ -380,9 +379,11 @@ class WorkspaceView(WebView):
 
     def results(self, count: int) -> dict[str, Any]:
         def ready(state: dict[str, Any]) -> bool:
-            if not state.get("ready"):
-                return count == 0 and state.get("total") == 0 and self.script("return !!document.querySelector('.empty-rows');")
-            if state["total"] != count or not state["rows"] or any(row["id"] is None for row in state["rows"]):
+            if not state.get("ready") or state["total"] != count:
+                return False
+            if count == 0:
+                return state["empty"] and not state["rows"]
+            if not state["rows"] or any(row["id"] is None for row in state["rows"]):
                 return False
             visible = [row for row in state["rows"] if row["bottom"] > state["top"] + .5 and row["top"] < state["bottom"] - .5]
             return bool(visible) and visible[0]["top"] <= state["top"] + 1 and (

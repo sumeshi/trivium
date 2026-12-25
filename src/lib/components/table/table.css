@@ -659,7 +659,6 @@
   clip-path: inset(0 0 0 clamp(0px, calc(var(--sticky-data) - var(--sticky-data-left)), 100%));
 }
 
-.table-body-surface.has-wallpaper .empty-rows { background: transparent; }
 .table-body-surface.has-wallpaper .large-page-notice { position: relative; z-index: 2; }
 
 .large-page-notice {
@@ -676,19 +675,19 @@
 }
 
 .empty-rows {
+  container-type: size;
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  flex: 1;
-  min-height: 180px;
-  padding: 32px;
+  padding: 0 8px;
   text-align: center;
   color: var(--muted);
-  border-radius: var(--radius);
-  border: 1px dashed var(--border);
-  background: var(--surface);
 }
 
 .empty-rows svg {
@@ -696,7 +695,7 @@
 }
 
 .empty-rows p {
-  margin: 2px 0 0;
+  margin: 0;
   color: var(--fg);
   font-size: 13px;
   font-weight: 500;
@@ -704,4 +703,8 @@
 
 .empty-rows span {
   font-size: 11.5px;
+}
+
+@container (height < 72px) {
+  .empty-rows svg, .empty-rows span { display: none; }
 }
