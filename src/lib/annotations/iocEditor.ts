@@ -19,6 +19,7 @@ export interface IocEditorState {
 interface EditorOptions {
   backend: () => Backend | null;
   project: () => LoadProjectResponse | null;
+  notifyFailure?: (meta: LoadProjectResponse['project']['meta'], message: string) => void;
   saved: (projectId: string, entries: IocEntry[]) => void;
 }
 
@@ -28,6 +29,7 @@ export function createIocEditor(options: EditorOptions) {
   let owner = '';
   let generation = 0;
   let disposed = false;
+  let panelOpen = false;
   let baseline: IocEntry[] = [];
   const expectedRules = () => options.project()?.ioc_error?.revision ?? baseline;
   const definitions = (entries: readonly IocEntry[]) => entries.map(({ id: _, ...entry }) => structuredClone(entry));
@@ -75,8 +77,8 @@ export function createIocEditor(options: EditorOptions) {
     expectedFailure = isIocRuleSourceError,
   ): Promise<boolean> {
     if (!editable()) return false;
-    const api = options.backend(), projectId = owner;
-    if (!api || !projectId || options.project()?.project.meta.id !== projectId) {
+    const api = options.backend(), projectId = owner, meta = options.project()?.project.meta;
+    if (!api || !projectId || meta?.id !== projectId) {
       report(new Error('Investigation is unavailable.'));
       return false;
     }
@@ -89,6 +91,7 @@ export function createIocEditor(options: EditorOptions) {
       return true;
     } catch (error) {
       if (current()) report(error);
+      if (!current() || !panelOpen) options.notifyFailure?.(meta, errorMessage(error));
       return false;
     } finally {
       if (current()) state.update(value => ({ ...value, busy: false }));
@@ -108,6 +111,10 @@ export function createIocEditor(options: EditorOptions) {
 
   return {
     state: { subscribe: state.subscribe },
+    attachPanel() {
+      panelOpen = true;
+      return () => { panelOpen = false; };
+    },
     initialize(projectId: string, entries: readonly IocEntry[]) {
       if (disposed) return;
       generation += 1;

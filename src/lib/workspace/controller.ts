@@ -3,6 +3,7 @@ import { createConditionState } from "../stores/condition.ts";
 import { createViewHistory } from "../stores/viewHistory.ts";
 import { createOwnedRequests } from "./requests.ts";
 import { derived, get } from "svelte/store";
+import { queueSaveError } from "../utils/toast.ts";
 import { createIocEditor } from "../annotations/iocEditor.ts";
 import { createBulkEditor } from "../annotations/bulkAnnotation.ts";
 import { hasPendingFilterWrites } from "../annotations/annotationWrites.ts";
@@ -22,6 +23,7 @@ export function createWorkspaceController(
   const iocEditor = createIocEditor({
     backend: () => get(state.backend),
     project: () => get(state.projectDetail),
+    notifyFailure: (meta, message) => queueSaveError(`IOC rules for ${state.sourceName(meta)}. ${message}`),
     saved: (projectId, entries) => {
       state.projectDetail.update(detail => detail?.project.meta.id === projectId
         ? { ...detail, iocs: entries, ioc_error: undefined } : detail);

@@ -53,9 +53,9 @@ def _toggle_rule(web, index: int) -> None:
 def _assert_rule_saved(web, index: int) -> None:
     wait_for(lambda: web.script("""
       const row=document.querySelectorAll('.ioc-row')[arguments[0]],actions=row?.querySelector('.ioc-rule-actions');
-      return !!actions&&!actions.querySelector('[aria-label^="Apply rule "]')&&[...actions.querySelectorAll('span')]
-        .some(e=>e.textContent.trim()==='Saved'&&!e.closest('button,label,a,[role=button],[role=switch]'));
-    """, index), bool, f"saved rule {index + 1} has a noninteractive Saved marker and no Apply control")
+      return !!actions&&!actions.querySelector('[aria-label^="Apply rule "]')&&
+        !!document.querySelector('.ioc-footer button.primary:disabled');
+    """, index), bool, f"saved rule {index + 1} has no Apply control or pending changes")
 
 
 def _select_rule(web, index: int) -> None:

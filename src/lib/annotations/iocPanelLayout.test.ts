@@ -88,6 +88,39 @@ assert.equal(get(editor.state).notice,'Rules saved.');
 panel.$destroy();controls.$destroy();workspace.dispose();clearMocks();
 `));
 
+test('an IOC apply failure after saving reports once even when its panel closes', () => runSvelteTest(String.raw`
+import {get} from 'svelte/store';
+import {createWorkspaceController} from './src/lib/workspace/controller.ts';
+import {persistAndApplyIocRule} from './src/lib/annotations/iocRules.ts';
+import {toast,clearToasts} from './src/lib/utils/toast.ts';
+const workspace=globalThis.__workspace=createWorkspaceController();
+const editor=workspace.iocEditor;
+workspace.projectDetail.set({project:{meta:{id:'case',source_file_name:'source.csv'}},columns:['c1']});
+let rejectApply;
+const api={saveIocs:async()=>{},bulkApply:()=>new Promise((_,reject)=>{rejectApply=reject;}),
+ applyIocRule:(args,progress)=>persistAndApplyIocRule(api,args,progress)};
+workspace.backend.set(api);
+const Panel=await compileHeadless('annotations/IocRulesPanel');
+for(const hidden of [false,true]){
+ editor.initialize('case',[]);
+ const panel=await mountHeadless(Panel);
+ editor.update(editor.add(),'query','Alice');
+ const saving=editor.save();
+ await tick();
+ if(hidden)panel.$destroy();
+ rejectApply(new Error('Target changed; preview again.'));
+ assert.equal(await saving,false);
+ assert.equal(editor.hasUnsavedChanges(),false);
+ const {error,entries}=get(editor.state);
+ assert.match(error,/Rules saved\. Apply failed/);
+ assert.equal(entries[0].pendingApply,true);
+ assert.deepEqual(get(toast),hidden?{message:'IOC rules for source.csv. '+error,tone:'error'}:null);
+ if(!hidden)panel.$destroy();
+}
+clearToasts();
+workspace.dispose();
+`));
+
 test('deleting IOC rules moves focus to a neighbor row or Add rule', () => runSvelteTest(String.raw`
 globalThis.document={activeElement:null,dispatchEvent(){},removeEventListener(){}};
 const {get}=await import('svelte/store');
@@ -157,7 +190,11 @@ try{
  assert.equal(get(editor.state).entries[45].query,'host:edited');assert.equal(calls.length,0,'selection never saves or applies');
  await panel.focusRule(get(editor.state).entries[58].id);
  assert.equal(state().activeEntry.cell.value,raw);
- assert.ok(state().summary(state().activeEntry).length<190,'the list preview stays bounded while the editor retains full text');
+ const {ruleText,summary}=state();
+ assert.deepEqual(['','Empty string','a ','a  b','null','—'].map(value=>ruleText({cell:{value}})),
+  ['Empty string','"Empty string"','"a "','"a  b"','"null"','"—"']);
+ assert.equal(ruleText({cell:{kind:'string',value:''}}),'""');
+ assert.ok(summary(ruleText(state().activeEntry)).length<190,'the list preview stays bounded while the editor retains full text');
  editor.selectForApply(state().activeEntry.id,true);await flush();
  assert.equal(state().applying,state().activeEntry.id);
  const applying=editor.save();await flush();assert.equal(state().busy,true);

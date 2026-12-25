@@ -5,6 +5,7 @@
   import { get } from 'svelte/store';
   import { confirm } from '@tauri-apps/plugin-dialog';
   import { IOC_CELL_TYPES, createIocValidator } from '../../annotations/iocRules';
+  import { exactValueLabel } from '../../ipcValues';
   import { rawText } from '../../utils/textareaText';
   import { SEARCH_SYNTAX_HELP } from '../../filters/searchHelp';
   import { chooseImportFile, forgetImportFile } from '../../utils/filePicker';
@@ -23,6 +24,7 @@
   let selectedId = '';
   let selectedPosition = 0;
   let focusTicket = 0;
+  onDestroy(iocEditor.attachPanel());
   onDestroy(() => { alive = false; });
   export function blocksProjectNavigation(): boolean {
     return picking;
@@ -43,10 +45,10 @@
   $: pendingProblem = problems.find((error, i) => error
     && ($editorState.entries[i].id === draft || $editorState.entries[i].id === applying));
 
-  const summary = (entry: IocEntry) => {
-    const text = entry.cell?.kind === 'string' ? JSON.stringify(entry.cell.value.slice(0, 180)) : entry.cell?.value ?? entry.query;
-    return text === '' ? entry.cell ? 'Empty string' : 'New query rule' : text.slice(0, 180) + (text.length > 180 ? '…' : '');
-  };
+  const ruleText = ({ cell, query }: IocEntry) => cell
+    ? exactValueLabel(cell.value, 'Empty string', undefined, { quoted: cell.kind === 'string' })
+    : query || 'New query rule';
+  const summary = (text: string) => text.length > 180 ? text.slice(0, 180) + '…' : text;
   export async function focusRule(id: string): Promise<void> {
     const index = get(editorState).entries.findIndex(entry => entry.id === id);
     if (!alive || index < 0) return;
@@ -217,6 +219,7 @@
       {#if $editorState.entries.length === 0}<p class="condition-count ioc-empty">No rules</p>{/if}
       {#each $editorState.entries as entry, index (entry.id)}
         {@const problem = problems[index]}
+        {@const text = ruleText(entry)}
         {@const flag = FLAG_OPTIONS.find(option => option.value === entry.flag)}
         {@const id = entry.id ?? ''}
         {@const checked = id === $editorState.applyId}
@@ -224,11 +227,11 @@
         <div class="ioc-row" class:selected={index === activeIndex} data-rule-id={entry.id} data-rule-index={index} role="listitem">
           <button type="button" class="ioc-select" aria-label={`Edit rule ${index + 1}`} aria-pressed={index === activeIndex}
             on:click={() => void focusRule(id)} title={problem ?? (entry.cell
-              ? `${$columnLabels.get(entry.cell.column) ?? entry.cell.column} equals ${entry.cell.value === '' ? 'Empty string' : entry.cell.value}`
+              ? `${$columnLabels.get(entry.cell.column) ?? entry.cell.column} equals ${text}`
               : entry.query || 'Edit this rule')}>
             <span class={`ioc-list-flag flag-${entry.flag}`} data-flag={entry.flag} title={flag?.label ?? `Invalid flag: ${entry.flag || '(empty)'}`} aria-label={flag?.label ?? `Invalid flag: ${entry.flag || '(empty)'}`}>{flag?.hint ?? '!'}</span>
             <span class="ioc-summary">
-              <span class="ioc-rule-text">{summary(entry)}</span>
+              <span class="ioc-rule-text" class:literal={Boolean(entry.cell)}>{summary(text)}</span>
               <span class="ioc-rule-meta">{entry.cell ? `${$columnLabels.get(entry.cell.column) ?? entry.cell.column} equals` : 'Query'}{entry.tag ? ` (tag: ${tagLabel(entry.tag)})` : ''}{problem ? ' (needs attention)' : ''}</span>
             </span>
           </button>
@@ -240,8 +243,6 @@
                 on:change={event => iocEditor.selectForApply(id, event.currentTarget.checked)} />
               <span aria-hidden="true">{checked ? 'On' : 'Off'}</span>
             </label>
-          {:else}
-            <span class="ioc-rule-status">Saved</span>
           {/if}
           <PanelAction icon="delete" label={`Delete rule ${index + 1}`} title="Delete rule"
             on:click={() => remove(id)} disabled={busy} />
@@ -266,7 +267,7 @@
 
 <style>
   .ioc-panel { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; height: 100%; }
-  .ioc-controls, .ioc-rule-actions, .ioc-footer { display: flex; align-items: center; gap: 6px; }
+  .ioc-controls, .ioc-footer { display: flex; align-items: center; gap: 6px; }
   .ioc-spacer { flex: 1; }
   .ioc-load-error { margin: 0; padding: 5px 6px; color: var(--danger); font-size: 11px; overflow-wrap: anywhere; }
   .ioc-empty { margin: 0; }
@@ -283,6 +284,7 @@
   .ioc-select:hover { background: var(--surface-weak); }
   .ioc-summary { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
   .ioc-rule-text, .ioc-rule-meta { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ioc-rule-text.literal { white-space: pre; }
   .ioc-rule-text { font-size: 11px; line-height: 14px; }
   .ioc-rule-meta { color: var(--muted); font-size: 10px; line-height: 12px; }
   .ioc-list-flag { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; flex: 0 0 22px; font-size: 12px; font-weight: 700; }
@@ -300,10 +302,9 @@
   .ioc-query { display: flex; align-items: flex-start; flex: 1; min-width: 0; }
   .ioc-labels textarea, .ioc-query textarea { font-family: inherit; line-height: 14px; resize: none; scrollbar-width: none; }
   .ioc-cell-value { flex: 1; min-height: 40px; resize: none; font-family: var(--font-mono); }
-  .ioc-rule-actions { flex: 0 0 auto; gap: 3px; padding-right: 3px; }
-  .ioc-apply, .ioc-rule-status { flex: 0 0 58px; color: var(--muted); font-size: 11px; }
-  .ioc-apply { display: flex; align-items: center; gap: 5px; min-height: 26px; cursor: pointer; }
-  .ioc-rule-status { text-align: center; }
+  .ioc-rule-actions { display: grid; grid-template-columns: 58px auto; align-items: center; flex: 0 0 auto; gap: 3px; padding-right: 3px; }
+  .ioc-rule-actions :global(button) { grid-column: 2; }
+  .ioc-apply { display: flex; align-items: center; gap: 5px; min-height: 26px; color: var(--muted); font-size: 11px; cursor: pointer; }
   .ioc-apply input { appearance: none; display: inline-flex; align-items: center; width: 27px; height: 16px; margin: 0; padding: 2px; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--surface-weak); color: inherit; cursor: inherit; }
   .ioc-apply input::after { content: ''; width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
   .ioc-apply input:checked { justify-content: flex-end; border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); }
