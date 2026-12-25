@@ -229,7 +229,7 @@ fn path_fields_split_only_unquoted_assignments_to_another_path() {
     );
     check(
         "posix-path",
-        r#"src=/tmp/a,dst=/etc/passwd、退避:/var/log/二;next="/tmp/a,dst=/tmp/b" /tmp/a,b;tag=x"#,
+        r#"cwd='/' src=/tmp/a,dst=/etc/passwd、退避:/var/log/二;next="/tmp/a,dst=/tmp/b" /tmp/a,b;tag=x note='end'"#,
         &[
             "/tmp/a",
             "/etc/passwd",

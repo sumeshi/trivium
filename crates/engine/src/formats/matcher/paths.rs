@@ -18,15 +18,16 @@ pub(super) fn separate_fields(
     check: &mut impl FnMut() -> Result<(), AppError>,
 ) -> Result<(), AppError> {
     const ROOT: &str = concat!(
-        r#"(?:/[^\x00\r\n/"<>|]|(?:[A-Za-z]:|\\\\[^\\\s"'<>|:/]+)\\[^\x00-\x1F"<>|:*?/]"#,
-        r#"|(?i:HK(?:LM|CU|CR|U|CC|EY_(?:LOCAL_MACHINE|CURRENT_USER|CLASSES_ROOT|USERS|CURRENT_CONFIG)))\\[^"'\r\n/<>|])"#,
+        r#"(?:/|(?:[A-Za-z]:|\\\\[^\\\s"'<>|:/]+)\\"#,
+        r#"|(?i:HK(?:LM|CU|CR|U|CC|EY_(?:LOCAL_MACHINE|CURRENT_USER|CLASSES_ROOT|USERS|CURRENT_CONFIG)))\\)"#,
     );
     static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
         let field = format!(r"[{FIELD_SEPARATORS}][ \t]*(?:{FIELD_NAME}|\p{{L}}[\w.-]*)[ \t]*[=:]");
         Regex::new(&format!(r#""{ROOT}[^"\r\n]*"|'{ROOT}[^'\r\n]*'|{field}"#)).unwrap()
     });
-    static START: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(&format!(r#"\A[ \t]*["']?{ROOT}"#)).unwrap());
+    static START: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(r#"\A[ \t]*(?:["']{ROOT}|{ROOT}[^\s"'/<>|])"#)).unwrap()
+    });
     for (index, token) in TOKEN.find_iter(text).enumerate() {
         if index.is_multiple_of(256) {
             check()?;
