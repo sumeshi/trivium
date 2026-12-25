@@ -257,7 +257,7 @@ impl<'a> FormatOccurrences<'a> {
                     // or overlapping captured values. Anchors keep full-cell meaning.
                     // The closing quote of a quoted path has already been paired.
                     self.offset = if ordinary_value.is_some()
-                        && shared_separator(&self.text[value.end()..whole.end()])
+                        && shared_separator(&self.matching[value.end()..whole.end()])
                     {
                         value.end()
                     } else {

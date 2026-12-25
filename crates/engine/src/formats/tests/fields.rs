@@ -216,6 +216,39 @@ fn a_url_inside_an_unmatched_scheme_keeps_its_original_closing_boundary() {
 }
 
 #[test]
+fn path_fields_split_only_unquoted_assignments_to_another_path() {
+    check(
+        "registry-path",
+        r#"src=HKCU\Software\Case Notes, dst=HKLM\Software\System;fields[copy]:'HKU\A, dst=HKLM\B'|HKCU\A,B;flag=a=b"#,
+        &[
+            r"HKCU\Software\Case Notes",
+            r"HKLM\Software\System",
+            r"HKU\A, dst=HKLM\B",
+            r"HKCU\A,B;flag=a=b",
+        ],
+    );
+    check(
+        "posix-path",
+        r#"src=/tmp/a,dst=/etc/passwd、退避:/var/log/二;next="/tmp/a,dst=/tmp/b" /tmp/a,b;tag=x"#,
+        &[
+            "/tmp/a",
+            "/etc/passwd",
+            "/var/log/二",
+            "/tmp/a,dst=/tmp/b",
+            "/tmp/a,b;tag=x",
+        ],
+    );
+    check(
+        "windows-path",
+        r#"src=C:\Temp\a,b;v=1,env=HKEY_FAKE\notes.txt,dst="C:\,Temp\O'Brien; dst=HKLM\Other""#,
+        &[
+            r"C:\Temp\a,b;v=1,env=HKEY_FAKE\notes.txt",
+            r"C:\,Temp\O'Brien; dst=HKLM\Other",
+        ],
+    );
+}
+
+#[test]
 fn path_lists_keep_internal_punctuation_and_exact_spans() {
     check(
         "posix-path",

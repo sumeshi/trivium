@@ -3,7 +3,7 @@ use std::{borrow::Cow, sync::LazyLock};
 
 use regex::Regex;
 
-use super::email;
+use super::{email, paths};
 use crate::error::AppError;
 
 pub(super) const FIELD_NAME: &str = r"[A-Za-z_][A-Za-z0-9_.-]*(?:\[[A-Za-z0-9_.-]+\])*";
@@ -45,6 +45,9 @@ pub(super) fn prepare(
     }
     if (text.contains('>') && (text.contains("->") || text.contains("=>"))) || text.contains("<-") {
         mask_arrows(input, text, kind, check)?;
+    }
+    if kind.ends_with("-path") && text.contains(['=', ':']) && text.contains(is_field_separator) {
+        paths::separate_fields(input, text, check)?;
     }
     if kind == "email" {
         // A URL cannot span whitespace. Avoid parsing unrelated links in the same cell.

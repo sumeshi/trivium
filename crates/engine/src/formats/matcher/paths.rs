@@ -1,10 +1,44 @@
-use std::{ops::Range, sync::LazyLock};
+use std::{borrow::Cow, ops::Range, sync::LazyLock};
 
 use regex::Regex;
 
-use super::{FormatOccurrence, FormatOccurrences};
+use super::{
+    fields::{FIELD_NAME, FIELD_SEPARATORS},
+    FormatOccurrence, FormatOccurrences,
+};
+use crate::error::AppError;
 
 pub(super) const QUOTED_CAPTURES: [&str; 2] = ["path_in_double_quotes", "path_in_single_quotes"];
+
+/// Skip quoted paths as a unit. An assignment inside a filename is ambiguous
+/// unless the next field itself starts with a path.
+pub(super) fn separate_fields(
+    input: &mut Cow<'_, str>,
+    text: &str,
+    check: &mut impl FnMut() -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    const ROOT: &str = concat!(
+        r#"(?:/[^\x00\r\n/"<>|]|(?:[A-Za-z]:|\\\\[^\\\s"'<>|:/]+)\\[^\x00-\x1F"<>|:*?/]"#,
+        r#"|(?i:HK(?:LM|CU|CR|U|CC|EY_(?:LOCAL_MACHINE|CURRENT_USER|CLASSES_ROOT|USERS|CURRENT_CONFIG)))\\[^"'\r\n/<>|])"#,
+    );
+    static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+        let field = format!(r"[{FIELD_SEPARATORS}][ \t]*(?:{FIELD_NAME}|\p{{L}}[\w.-]*)[ \t]*[=:]");
+        Regex::new(&format!(r#""{ROOT}[^"\r\n]*"|'{ROOT}[^'\r\n]*'|{field}"#)).unwrap()
+    });
+    static START: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r#"\A[ \t]*["']?{ROOT}"#)).unwrap());
+    for (index, token) in TOKEN.find_iter(text).enumerate() {
+        if index.is_multiple_of(256) {
+            check()?;
+        }
+        if !token.as_str().starts_with(['"', '\'']) && START.is_match(&text[token.end()..]) {
+            input
+                .to_mut()
+                .replace_range(token.range(), &"|".repeat(token.len()));
+        }
+    }
+    Ok(())
+}
 
 /// Balanced quotes establish the path boundaries independently of whitespace
 /// and file extensions. Keep the usual pattern for unquoted paths.
