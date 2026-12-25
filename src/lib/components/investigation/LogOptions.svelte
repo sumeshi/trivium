@@ -7,6 +7,7 @@
   import type { LoadProjectResponse } from '../../types';
   import type { LogInput, OpenLogsPayload } from '../../generated/engine';
   import { configureLog, countLog, eventColumns, logResults, scanLogs, type LogSource, type OpenLog } from '../../analysis/logs';
+  import { describeAppliedFilters } from '../../filters/appliedFilterSummary';
   import { createLatestRequest } from '../../utils/latestRequest';
   import Icon from '../Icon.svelte';
   import TemporaryIcon from '../TemporaryIcon.svelte';
@@ -137,7 +138,8 @@
                 {#if log.temporary}<TemporaryIcon />{/if}
                 <span>{log.name}</span>
                 {#if within && log.enabled && log.filterSummary.active}
-                  <span class="applied" role="img" title={log.filterSummary.text} aria-label={log.filterSummary.text}>
+                  {@const summary = input?.qualifiedSearch ? describeAppliedFilters(log.filters, log.labels, true) : log.filterSummary}
+                  <span class="applied" role="img" title={summary.text} aria-label={summary.text}>
                     <Icon name="filter" size={13} />
                   </span>
                 {/if}

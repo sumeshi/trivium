@@ -169,6 +169,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   };
   const initialize = (filters: QueryFilters, cancelledSearchPage?: number, position?: ResultPosition) => {
     cancel();
+    const previousProject = projectionProject;
     projectionProject = get(workspace.currentProjectId);
     projectedColumns = new Set(get(workspace.pageColumns));
     workspace.pageSize.set(sizeForProjection());
@@ -177,8 +178,10 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     cancelledPage = cancelledSearchPage ?? null;
     pendingPosition = position;
     resetCache();
+    if (previousProject !== projectionProject || JSON.stringify(get(workspace.appliedFilters)) !== JSON.stringify(applied)) {
+      workspace.clearSelection();
+    }
     workspace.appliedFilters.set(applied);
-    workspace.syncSelectionScope(projectionProject, JSON.stringify(applied));
     workspace.selectionNeedsValidation.set(get(workspace.selectedCount) > 0);
     options.scopeChanged();
     return !pageReadsPaused();
@@ -266,7 +269,15 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                 const isFresh = () => !request.cancelled && isCurrent() && annotationsCurrent(snapshot);
                 if (!isFresh()) return false;
                 workspace.observeAnnotations(snapshot);
-                workspace.recordTagUsage(filters, !!response.reads_tags);
+                if (response.qualified_search && get(workspace.qualifiedSearch) !== filters.search) {
+                  workspace.qualifiedSearch.set(filters.search);
+                  const effective = workspace.scopedFilters(filters);
+                  if (effective.searchColumns.length !== filters.searchColumns.length) {
+                    signature = workspace.querySignature(effective, payload.sortKey, payload.sortDirection);
+                    workspace.appliedFilters.set(effective);
+                  }
+                }
+                workspace.recordTagUsage(get(workspace.appliedFilters), !!response.reads_tags);
                 if (get(workspace.resultToken) !== response.result_token && get(workspace.queryCountKnown)) {
                   if (get(workspace.rowsCache).size > 0) {
                     void applyFilters(filters, false, true);

@@ -69,6 +69,8 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   }, [] as string[]);
 
   const search = writable("");
+  // Only the engine knows which terms inherit a column through OR.
+  const qualifiedSearch = writable<string | undefined>();
   const storedSearchColumns = writable<string[]>([]);
   // A preset or saved view can specify a different order for joined text.
   let restoredSearchOrder: string[] | undefined;
@@ -124,11 +126,12 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   const sortDirection = writable<"asc" | "desc">("asc");
 
   const scopedFilters = (filters: QueryFilters) => {
-    const columns = effectiveSearchColumns(filters.search, filters.searchColumns, filters.condition);
+    const columns = effectiveSearchColumns(filters.search, filters.searchColumns, filters.condition,
+      filters.search === get(qualifiedSearch));
     return queryFilters({ ...filters, searchColumns: columns.length ? searchColumnOrder(columns) : [] });
   };
-  const querySignature = (filters: QueryFilters) =>
-    JSON.stringify([scopedFilters(filters), get(sortKey), get(sortDirection)]);
+  const querySignature = (filters: QueryFilters, key = get(sortKey), direction = get(sortDirection)) =>
+    JSON.stringify([scopedFilters(filters), key, direction]);
 
   const isExporting = writable(false);
   const sortRevision = writable(0);
@@ -210,7 +213,6 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   const selectionNeedsValidation = writable(false);
   const selectionReady = derived([resultStatus, selectionNeedsValidation],
     ([status, validating]) => status === "ready" && !validating);
-  let selectionScope: { projectId: string | null; specSignature: string } | null = null;
 
   function toggleRowSelection(rowIndex: number): void {
     if (!get(selectionReady)) return;
@@ -242,12 +244,6 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     const matching = new Set(matchingIds);
     const retained = new Set([...ids].filter(id => matching.has(id)));
     if (retained.size !== ids.size) rowSelection.set({ ids: retained });
-  }
-
-  function syncSelectionScope(projectId: string | null, specSignature: string): void {
-    if (selectionScope?.projectId === projectId && selectionScope.specSignature === specSignature) return;
-    clearSelection();
-    selectionScope = { projectId, specSignature };
   }
 
   const expandedCell = writable<{
@@ -621,7 +617,6 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     resetPageCache();
     clearSelection();
     selectionNeedsValidation.set(false);
-    selectionScope = null;
     expandedCell.set(null);
     memoEditor.set(null);
     projectDetail.set(null);
@@ -640,6 +635,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     currentProjectId,
     hiddenColumns,
     search,
+    qualifiedSearch,
     searchColumns,
     flagFilter,
     bookmarkedOnly,
@@ -678,7 +674,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     reconcileSelection,
     toggleRowSelection,
     selectAllRows,
-    syncSelectionScope,
+    clearSelection,
     expandedCell,
     memoEditor,
     saveAnnotation,

@@ -75,7 +75,7 @@ export function createWorkspaceController(
     ...conditions,
     ...history,
     filterInputs,
-    inputScope: derived([filterInputs, state.sortKey, state.sortDirection], ([filters]) => state.querySignature(filters)),
+    inputScope: derived([filterInputs, state.sortKey, state.sortDirection, state.qualifiedSearch], ([filters]) => state.querySignature(filters)),
     captureRows,
     iocEditor,
     bulkEditor,

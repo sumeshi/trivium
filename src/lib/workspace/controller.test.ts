@@ -13,7 +13,6 @@ import { annotationVersions, markAnnotationsChanged, markBulkAnnotationsChanged,
 import { maxScrollTop, virtualWindow } from "../table/virtualScroll.ts";
 import { estimatePageBytes } from "../table/pageCache.ts";
 import { createWorkspaceView } from "./view.ts";
-import { effectiveSearchScopeKey } from "../filters/searchScope.ts";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -704,11 +703,9 @@ test("empty or whitespace search scope changes preserve cached pages, selection,
   workspace.scrollTop.set(640); workspace.scrollLeft.set(80); workspace.toggleRowSelection(23);
   const cached = get(workspace.rowsCache), applied = get(workspace.appliedFilters);
   const revision = queries.revision, signature = queries.signature;
-  const scopeKey = effectiveSearchScopeKey("", []);
   for (const search of ["", "  ", "\t\n", "\u0085", "\u2003\u2028"]) {
     workspace.search.set(search);
     workspace.searchColumns.set(["c1"]);
-    assert.equal(effectiveSearchScopeKey(search, get(workspace.searchColumns)), scopeKey);
     await queries.applyFilters({ ...filters(search), searchColumns: get(workspace.searchColumns) }, true, false);
     workspace.searchColumns.set([]);
     await queries.applyFilters(filters(search), true, false);

@@ -9,7 +9,9 @@ use crate::{
     error::AppError,
     import::columns::display_key,
     models::ColumnMeta,
-    search::{fold_case, is_tag_scope, search_scopes, trim_search_text},
+    search::{
+        fold_case, is_tag_scope, search_scopes, trim_search_text, validated_tokens, SearchToken,
+    },
 };
 
 use super::QuerySpec;
@@ -17,7 +19,8 @@ use super::QuerySpec;
 impl QuerySpec {
     /// Validate the original query and any requested sort column before
     /// rewriting search labels or consulting the result cache.
-    pub fn resolve_search_labels(&mut self, columns: &[ColumnMeta]) -> Result<(), AppError> {
+    /// Return whether every search term supplies its own column or tag scope.
+    pub fn resolve_search_labels(&mut self, columns: &[ColumnMeta]) -> Result<bool, AppError> {
         self.validate_filter()?;
         if let Some(search) = self.filters.search.as_mut() {
             let trimmed = trim_search_text(search);
@@ -44,10 +47,26 @@ impl QuerySpec {
             .filter(|search| search.contains(':'))
         {
             let rewritten = rewrite_scopes(search, columns)?;
-            crate::search::validate_search_query(&rewritten).map_err(AppError::InvalidInput)?;
+            let tokens = validated_tokens(&rewritten).map_err(AppError::InvalidInput)?;
             self.filters.search = Some(rewritten);
+            let qualified = tokens.iter().all(|token| match token {
+                SearchToken::Term { col, .. } | SearchToken::QuotedTerm { col, .. } => {
+                    col.as_deref().is_some_and(|name| !name.is_empty())
+                }
+                _ => true,
+            });
+            if qualified {
+                let mut uses_scope = false;
+                if let Some(rule) = &self.filters.condition {
+                    rule.visit_columns(&mut |column| uses_scope |= column.is_empty());
+                }
+                if !uses_scope {
+                    self.filters.search_columns = None;
+                }
+            }
+            return Ok(qualified);
         }
-        Ok(())
+        Ok(false)
     }
 }
 
@@ -240,6 +259,40 @@ mod tests {
             origin: None,
             alias: None,
             order: 0,
+        }
+    }
+
+    #[test]
+    fn explicit_search_terms_ignore_the_picker_unless_a_rule_needs_it() {
+        let columns = [
+            column("c000001", "User", "User"),
+            column("c000002", "Message", "Message"),
+        ];
+        for (search, qualified) in [
+            ("User:alice|bob", true),
+            (r#"-"User":"a b" @tag:*"#, true),
+            ("User:alice read", false),
+            ("User:alice | :bob", false),
+            (r#""User:alice""#, false),
+            (r#""":alice"#, false),
+        ] {
+            for rule in [None, QuerySpec::literal("read").filters.condition] {
+                let has_rule = rule.is_some();
+                let mut spec = QuerySpec::default();
+                spec.filters.condition = rule;
+                spec.filters.search = Some(search.into());
+                spec.filters.search_columns = Some(vec!["c000002".into()]);
+                assert_eq!(
+                    spec.resolve_search_labels(&columns).unwrap(),
+                    qualified,
+                    "{search}"
+                );
+                assert_eq!(
+                    spec.filters.search_columns.is_some(),
+                    !qualified || has_rule,
+                    "{search}"
+                );
+            }
         }
     }
 

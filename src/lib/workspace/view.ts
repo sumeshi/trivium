@@ -96,6 +96,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     return {
       projectId, view: buildViewState(viewport.logicalRow), rowSelection: structuredClone(get(workspace.rowSelection)),
       selectionSignature: viewport.signature, history: workspace.snapshotHistory(),
+      qualifiedSearch: get(workspace.qualifiedSearch),
       ...(queryError?.cancelled ? { cancelledSearchPage: queryError.page } : {}),
       scrollLeft: viewport.scrollLeft, writable: canSave(), writer,
       ...(persistent && (retryViewLoad || writer.revision === null) ? { retryViewLoad: true } : {}),

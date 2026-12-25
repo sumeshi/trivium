@@ -61,6 +61,23 @@ function setup(columns = ["c1"]) {
   return { workspace, queries, calls, cancelled, show, pages, finish };
 }
 
+test("only a new filter or project clears a selection before validation", async () => {
+  const { workspace, queries, finish } = setup();
+  const filters = get(workspace.appliedFilters);
+  workspace.queryCountKnown.set(true);
+  workspace.selectAllRows(true);
+  queries.initialize(filters);
+  assert.equal(get(workspace.selectedCount), TOTAL);
+  const changed = { ...filters, search: "other" };
+  queries.initialize(changed);
+  assert.equal(get(workspace.selectedCount), 0);
+  workspace.rowSelection.set({ ids: new Set([7]) });
+  workspace.currentProjectId.set("another-project");
+  queries.initialize(changed);
+  assert.equal(get(workspace.selectedCount), 0);
+  await finish();
+});
+
 test("whole-result selection survives a refresh but never expands to changed results", async () => {
   const { workspace, queries, calls, finish } = setup();
   const first = queries.requestPage(0);

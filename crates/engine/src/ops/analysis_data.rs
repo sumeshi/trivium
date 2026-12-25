@@ -42,6 +42,7 @@ pub(crate) struct AnalysisSource {
     pub revision: DataRevision,
     pub rows: RowSet,
     pub result_token: Option<String>,
+    pub qualified_search: bool,
     pub annotation_version: storage::AnnotationVersion,
 }
 
@@ -112,7 +113,7 @@ impl AnalysisSource {
             mut db,
             ..
         } = store.open_project_data(&project_id)?;
-        spec.resolve_search_labels(&meta.columns)?;
+        let qualified_search = spec.resolve_search_labels(&meta.columns)?;
         // Keep internal predicates outside the user's condition budget.
         if extra.as_ref().is_some_and(|node| node.reads_tags()) {
             return Err(AppError::InvalidInput(
@@ -175,6 +176,7 @@ impl AnalysisSource {
                 meta,
                 rows: ids,
                 result_token,
+                qualified_search,
                 annotation_version: ordered.version,
             },
             tx,

@@ -4,13 +4,13 @@
   import { describeAppliedFilters } from '../../filters/appliedFilterSummary';
   import { isUnrestrictedFlagFilter } from '../../filters/flagFilters';
   import { useWorkspace } from '../../workspace/context';
-  const { appliedFilters, resultStatus, queryError, columnLabels, search, searchColumns,
+  const { appliedFilters, qualifiedSearch, resultStatus, queryError, columnLabels, search, searchColumns,
     flagFilter, bookmarkedOnly, conditionTree } = useWorkspace();
   const dispatch = createEventDispatcher<{ clear: void }>();
   export let height = 26;
   export let temporary = false;
   let expanded = false;
-  $: description = describeAppliedFilters($appliedFilters, $columnLabels);
+  $: description = describeAppliedFilters($appliedFilters, $columnLabels, $appliedFilters.search === $qualifiedSearch);
   $: canClear = description.active || $search !== '' || $searchColumns.length > 0 ||
     !isUnrestrictedFlagFilter($flagFilter) || $bookmarkedOnly || $conditionTree.children.length > 0 || ($conditionTree.snippets?.length ?? 0) > 0;
 </script>

@@ -18,7 +18,6 @@ test("manual row selection uses original IDs and snapshots each change", () => {
 
 test("select all covers the whole result without loading pages or storing every row ID", () => {
   const workspace = createWorkspaceController();
-  workspace.syncSelectionScope("a", "filtered");
   workspace.totalRows.set(5_000_000);
   workspace.totalFilteredRows.set(2_000_000);
   workspace.resultToken.set("snapshot");
@@ -36,19 +35,11 @@ test("select all covers the whole result without loading pages or storing every 
   assert.deepEqual([...partial.ids], [4_000_000]);
   assert.ok(!isRowSelected(partial, 4_000_000));
   assert.ok(isRowSelected(partial, 1));
-  workspace.syncSelectionScope("a", "filtered");
-  assert.equal(get(workspace.selectedCount), 1_999_999);
   workspace.selectAllRows(true);
   assert.equal(get(workspace.selectedCount), 2_000_000);
   workspace.selectAllRows(false);
   assert.equal(get(workspace.selectedCount), 0);
   assert.ok(!isRowSelected(get(workspace.rowSelection), 1));
-  workspace.selectAllRows(true);
-  workspace.syncSelectionScope("a", "new filter");
-  assert.equal(get(workspace.selectedCount), 0);
-  workspace.toggleRowSelection(3);
-  workspace.syncSelectionScope("b", "new filter");
-  assert.equal(get(workspace.selectedCount), 0);
   workspace.dispose();
 });
 

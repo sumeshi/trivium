@@ -962,6 +962,7 @@ fn opening_matches_copies_the_annotations_that_selected_the_rows() {
         },
     };
     let preview = LogCount {
+        qualified_search: false,
         expected_count: 1,
         expected_result_token: None,
         expected_datetime_formats: Default::default(),

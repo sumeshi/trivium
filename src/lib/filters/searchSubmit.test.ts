@@ -158,6 +158,42 @@ assert.equal(restored.snapshotSession().scrollLeft,0);
 restored.$destroy();
 `));
 
+test('qualified terms ignore the picker until unscoped text or a rule needs it', () => runSvelteTest(projectFixture + String.raw`
+const {copyWorkspaceSession}=await import('./src/lib/workspace/session.ts');
+const read=backend.queryProjectRows;
+backend.queryProjectRows=async args=>({...await read(args),qualified_search:args.search==='User:alice|bob',
+  matching_selected_row_ids:args.selectedRowIds});
+const status=await mountHeadless(await compileHeadless('filters/FilterStatus'));
+const submit=async()=>{await project.$capture_state().submitSearch();await settle();};
+workspace.searchColumns.set(['c1']);
+workspace.search.set('User:alice|bob');
+await submit();
+workspace.toggleRowSelection(7);
+const reads=requests.length;
+workspace.searchColumns.set(['c2']);await submit();
+assert.equal(requests.length,reads);
+assert.equal(get(workspace.selectedCount),1);
+assert.equal(status.$capture_state().description.text,'Search: User:alice|bob');
+const session=copyWorkspaceSession(project.snapshotSession());
+assert.deepEqual(session.view.searchColumns,['c2']);
+const restored=await mountHeadless(Project,{projectDetail:detail,backend,session});
+await settle();
+assert.deepEqual([...get(restored.$capture_state().workspace.rowSelection).ids],[7]);
+restored.$destroy();
+workspace.addFilterCondition('','contains','read');await submit();
+assert.deepEqual(requests.at(-1).searchColumns,['c2']);
+assert.match(status.$capture_state().description.text,/Search in:/);
+workspace.searchColumns.set(['c1']);await submit();
+assert.deepEqual(requests.at(-1).searchColumns,['c1']);
+workspace.goBack();await submit();
+workspace.search.set('User:alice read');await submit();
+workspace.toggleRowSelection(7);
+workspace.searchColumns.set(['c2']);await submit();
+assert.deepEqual(requests.at(-1).searchColumns,['c2']);
+assert.equal(get(workspace.selectedCount),0);
+status.$destroy();project.$destroy();
+`));
+
 test('Enter flushes one pending search with the latest scope and rules without restarting unchanged results', () => runSvelteTest(projectFixture + String.raw`
 const Search=await compileHeadless('filters/SearchControls');
 const search=await mountHeadless(Search);

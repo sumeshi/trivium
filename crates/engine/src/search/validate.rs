@@ -19,10 +19,14 @@ pub(crate) fn parse_search_query_syntax(input: &str) -> Result<Vec<SearchToken>,
 /// Empty text intentionally means no filter. Nonempty text must describe an
 /// actual predicate, rather than silently falling back to that empty filter.
 pub fn validate_search_query(input: &str) -> Result<(), String> {
+    validated_tokens(input).map(drop)
+}
+
+pub(crate) fn validated_tokens(input: &str) -> Result<Vec<SearchToken>, String> {
     if input.len() > MAX_QUERY_BYTES {
         return Err("Invalid search query: text exceeds the 64 KiB limit.".into());
     }
-    parse_search_query_syntax(input).map(drop)
+    parse_search_query_syntax(input)
 }
 
 /// Validate raw tokens before translating annotation predicates into internal scopes.

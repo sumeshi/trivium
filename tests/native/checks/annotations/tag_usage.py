@@ -17,6 +17,10 @@ def _badge(web, row: int):
     return web.node(f'.data-row[data-row-index="{row}"] .row-tags-button')
 
 
+def _expect_scope(web, label: str) -> None:
+    assert web.script("return document.querySelector('.scope-current').textContent.trim();") == label
+
+
 def _verify_tag_page_focus(web, total: int) -> None:
     web.named("Open Mark")
     web.click(web.node("#tool-tab-tags"))
@@ -86,7 +90,8 @@ def _tag_panel_actions(web, owner: str, columns: dict[str, str], original_query:
         assert current == inventory, "Tag counts describe the whole case even when the result is empty"
 
     web.named('Search tag say "hi"', ".tags-panel")
-    web.applied(search="@tag:say%20%22hi%22", searchColumns=[columns["id"]])
+    web.applied(search="@tag:say%20%22hi%22")
+    _expect_scope(web, "id")
     web.results(1)
     assert row_ids() == [2], "A quoted tag from the case list searches its exact annotation label"
     wait_for(lambda: web.script("return !document.querySelector('#analysis-drawer')&&document.activeElement?.getAttribute('aria-label')==='Search rows';"),
@@ -124,9 +129,9 @@ def _tag_panel_actions(web, owner: str, columns: dict[str, str], original_query:
     web.close_drawer()
     _scope(web, "id")
     web.write('[aria-label="Search rows"]', original_query["search"])
-    web.applied(search=original_query["search"], searchColumns=original_query["searchColumns"])
+    web.applied(**{key: value for key, value in original_query.items() if key != "searchColumns"})
+    _expect_scope(web, "id")
     web.results(2)
-    assert web.query() == original_query, "The case-list action checks leave the remaining tag investigation unchanged"
     return {"quoted_tag_search": True, "search_scope_preserved": True, "search_focus_and_drawer_close": True,
             "and_with_existing_search_and_rule_rows": [], "punctuation_tag_rule_rows": [2],
             "source_rule_preserved": True, "tag_filter_keeps_drawer_open": True, "whole_case_counts_preserved": True}
@@ -229,7 +234,9 @@ def verify_tag_usage(web, data, root: Path, evidence: Path, report: dict) -> Non
         assert "trivium-tags-json" in output[0] and all("review" in json.loads(row["trivium-tags-json"]) for row in output)
 
         _scope(web, "id")
-        web.applied(search='@tag:"review"', searchColumns=[])
+        _expect_scope(web, "All columns")
+        web.applied(search='@tag:"review"')
+        web.results(2)
         web.write('[aria-label="Search rows"]', "tag:review")
         web.applied(search="tag:review")
         web.results(2)

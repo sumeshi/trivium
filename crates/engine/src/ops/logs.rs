@@ -33,6 +33,9 @@ pub struct LogQuery {
 #[derive(Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct LogCount {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub qualified_search: bool,
     pub expected_count: usize,
     pub expected_result_token: Option<String>,
     pub expected_datetime_formats: BTreeMap<String, Option<String>>,
@@ -108,6 +111,7 @@ pub fn count_log(
     let time = query.time_column(&source.meta)?;
     source.verify_revision()?;
     Ok(LogCount {
+        qualified_search: source.qualified_search,
         expected_count: source.rows.len(),
         expected_result_token: source.result_token,
         expected_datetime_formats: source

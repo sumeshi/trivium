@@ -30,6 +30,7 @@ export interface WorkspaceSession {
   view: ViewState;
   rowSelection: RowSelection;
   selectionSignature: string;
+  qualifiedSearch?: string;
   cancelledSearchPage?: number;
   history: History;
   scrollLeft: number;
@@ -48,6 +49,7 @@ export function copyWorkspaceSession(session: WorkspaceSession): WorkspaceSessio
     view: structuredClone(session.view),
     rowSelection: structuredClone(session.rowSelection),
     selectionSignature: session.selectionSignature,
+    ...(session.qualifiedSearch ? { qualifiedSearch: session.qualifiedSearch } : {}),
     ...(session.cancelledSearchPage !== undefined ? { cancelledSearchPage: session.cancelledSearchPage } : {}),
     history: structuredClone(session.history),
     scrollLeft: session.scrollLeft,

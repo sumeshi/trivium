@@ -14,7 +14,7 @@
   import FilterStatus from './filters/FilterStatus.svelte';
   import { isHistoryShortcut } from '../utils/keyboard';
   import { clearFilterInputs } from '../filters/appliedFilterSummary';
-  import { effectiveSearchScopeKey } from '../filters/searchScope';
+  import { usesSearchScope } from '../filters/searchScope';
   import type { LoadProjectResponse, QueryFilters, ViewState } from '../types';
   import type { Backend, ExportProjectArgs, OpenGroupCsvArgs, SaveDateTimeFormat } from '../backend';
   import type { ExtractIntent, ExtractPending } from '../patterns/extractTypes';
@@ -428,6 +428,7 @@
       children: []
     };
     search.set('');
+    workspace.qualifiedSearch.set(tabSession?.qualifiedSearch);
     searchColumns.set([]);
     flagFilter.set('all');
     bookmarkedOnly.set(false);
@@ -556,7 +557,7 @@
 
   function filterState(filters: QueryFilters, rules = get(ruleHistoryKey)) {
     const { search, flagFilter, bookmarkedOnly } = filters;
-    const scope = effectiveSearchScopeKey(search, filters.searchColumns, filters.condition);
+    const scope = JSON.stringify(filters.searchColumns);
     const condition = JSON.stringify(filters.condition);
     return { search, flagFilter, bookmarkedOnly, scope, condition, rules };
   }
@@ -573,7 +574,9 @@
       recordAppliedCondition(currentViewRow(), get(conditionTree), 0, workspace.snapshotGroupFilter());
     }
 
-    if (restore !== null || conditionChanged || marksChanged || next.search !== previous.search || next.scope !== previous.scope) {
+    const scopeChanged = next.scope !== previous.scope
+      && usesSearchScope(next.search, filters.condition, next.search === get(workspace.qualifiedSearch));
+    if (restore !== null || conditionChanged || marksChanged || next.search !== previous.search || scopeChanged) {
       const restoredRow = restore ?? (conditionChanged || marksChanged ? undefined : get(pendingFilters)?.restoredRow);
       scheduleFilterRefresh(filters, restoredRow);
     }

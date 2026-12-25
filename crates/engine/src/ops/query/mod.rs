@@ -104,6 +104,9 @@ pub struct QueryRowsResponse {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub reads_tags: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub qualified_search: bool,
     pub rows: Vec<ProjectRow>,
     /// Revision of the annotation snapshot used by these rows and counts.
     #[ts(type = "number")]
@@ -202,7 +205,7 @@ fn query_rows(
         revision,
         mut db,
     } = store.open_project_data(&payload.project_id)?;
-    payload.spec.resolve_search_labels(&meta.columns)?;
+    let qualified_search = payload.spec.resolve_search_labels(&meta.columns)?;
     let total_rows = meta.total_records;
     let columns: Vec<String> = schema_columns
         .iter()
@@ -303,6 +306,7 @@ fn query_rows(
         Ok(QueryRowsResponse {
             rows,
             reads_tags,
+            qualified_search,
             annotation_revision: version.revision,
             annotation_generation: version.generation,
             result_token,

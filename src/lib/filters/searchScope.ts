@@ -38,11 +38,10 @@ export function orderSearchColumns(selected: readonly string[], columnOrder: rea
 }
 
 /** The search box and unscoped Rules share the Search in selection. */
-export function effectiveSearchColumns(search: string, columns: readonly string[], condition?: ConditionNode | null): string[] {
-  const usesScope = normalizeSearchText(search).length > 0 || ruleUsesSearchScope(condition);
-  return usesScope ? [...columns] : [];
+export function usesSearchScope(search: string, condition?: ConditionNode | null, qualified = false): boolean {
+  return (!qualified && normalizeSearchText(search).length > 0) || ruleUsesSearchScope(condition);
 }
 
-export function effectiveSearchScopeKey(search: string, columns: readonly string[], condition?: ConditionNode | null): string {
-  return JSON.stringify(effectiveSearchColumns(search, columns, condition));
+export function effectiveSearchColumns(search: string, columns: readonly string[], condition?: ConditionNode | null, qualified = false): string[] {
+  return usesSearchScope(search, condition, qualified) ? [...columns] : [];
 }

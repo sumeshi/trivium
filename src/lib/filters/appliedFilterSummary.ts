@@ -3,7 +3,7 @@ import { columnLabelList } from "../columns/columnLabelFilter.ts";
 import type { ConditionNode, QueryFilters } from "../types";
 import type { WorkspaceController } from "../workspace/controller";
 import { FLAG_FILTER_VALUES, parseFlagFilter } from "./flagFilters.ts";
-import { normalizeSearchText, ruleUsesSearchScope } from "./searchScope.ts";
+import { normalizeSearchText, usesSearchScope } from "./searchScope.ts";
 
 const operators: Record<string, string> = {
   eq: "=", kind: "type is", ne: "≠", gt: ">", lt: "<", ge: "≥", le: "≤",
@@ -53,12 +53,12 @@ export interface AppliedFilterDescription {
 }
 
 /** Search scope alone does not hide rows; all four flag selections are unrestricted. */
-export function describeAppliedFilters(filters: QueryFilters, labels: ReadonlyMap<string, string>): AppliedFilterDescription {
+export function describeAppliedFilters(filters: QueryFilters, labels: ReadonlyMap<string, string>, qualified = false): AppliedFilterDescription {
   const result: AppliedFilterDescription["filters"] = [];
   const { condition } = filters;
   const hasSearch = Boolean(normalizeSearchText(filters.search));
   if (hasSearch) result.push({ label: "Search", value: filters.search });
-  if (hasSearch || ruleUsesSearchScope(condition)) {
+  if (usesSearchScope(filters.search, condition, qualified)) {
     result.push({ label: "Search in", value: columnLabelList(filters.searchColumns, labels) || "All data columns" });
   }
   const selectedFlags = parseFlagFilter(filters.flagFilter);
