@@ -2,6 +2,7 @@
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { get } from 'svelte/store';
   import LogResultRow from './LogResultRow.svelte';
+  import SearchLiteral from './SearchLiteral.svelte';
   import type { Backend } from '../../backend';
   import type { LoadProjectResponse } from '../../types';
   import type { LogInput, OpenLogsPayload } from '../../generated/engine';
@@ -116,7 +117,7 @@
 
 {#if sources.length || unavailable.length}
   <div class="controls">
-    {#if literal}<strong class="literal" title={literal}>{literal}</strong>{/if}
+    {#if literal}<SearchLiteral {literal} compact />{/if}
     <label><input type="checkbox" bind:checked={within}/>Apply each tab's filters</label>
   </div>
   <div class="scroll">
@@ -185,7 +186,6 @@
 {/if}
 
 <style>
-  .literal { margin-right: auto; max-width: 50%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   table { table-layout: fixed; min-width: 440px; }
   table.search { min-width: 520px; }
   .count { width: 78px; text-align: right; font-variant-numeric: tabular-nums; }

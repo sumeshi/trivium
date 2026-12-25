@@ -19,11 +19,12 @@ def _dismiss_on_backdrop(web, selector):
 
 def verify_investigation(web, data, root, evidence):
     dialog = ".investigation"
+    token = "token  x7 "
     cases = []
     for header, records, extra in [
-        ("time,user,agent", [(1, "token-x7", "abc host=stable id=4624"), (3, "token-x7", "abc host=stable id=4624"),
-                             (4, "token-x7", "adc host=stable id=4625")], 0),
-        ("when,account,client", [(2, "token-x7", "xyz"), (5, "token-x7", "other"), (6, "another-user", "xyz")], 998),
+        ("time,user,agent", [(1, token, "abc host=stable id=4624"), (3, token, "abc host=stable id=4624"),
+                             (4, token, "adc host=stable id=4625")], 0),
+        ("when,account,client", [(2, token, "xyz"), (5, token, "other"), (6, token.rstrip(), "xyz")], 998),
     ]:
         path = root / f"events-{uuid.uuid4().hex[:8]}.csv"
         header += "".join(f",field_{i}" for i in range(extra))
@@ -34,7 +35,7 @@ def verify_investigation(web, data, root, evidence):
         cases.append(web.command("create_project", {"path": str(path)})["meta"])
     first, second = cases
     undated = root / f"vpn-{uuid.uuid4().hex}.csv"
-    undated.write_text("account,ip,mixed\ntoken-x7,192.0.2.1,2026-01-02T00:00:00Z\nother,192.0.2.2,invalid\n", encoding="utf-8")
+    undated.write_text(f"account,ip,mixed\n{token},192.0.2.1,2026-01-02T00:00:00Z\nother,192.0.2.2,invalid\n", encoding="utf-8")
     vpn = web.command("create_project", {"path": str(undated)})["meta"]
     cases.append(vpn)
     open_project(web, vpn["name"])
@@ -157,7 +158,7 @@ def verify_investigation(web, data, root, evidence):
             web.script("window.__workspaceBeforeCommit?.release?.();delete window.__workspaceBeforeCommit;")
         wait_for(lambda: web.script("return document.querySelector('.investigation [role=status]')?.textContent"),
                  lambda text: text and text.startswith("6 matches in 3 logs") and f"{total_logs}/{total_logs}" in text, "cross-log counts", 10)
-        assert web.script("return document.querySelector('.investigation strong').textContent") == "token-x7"
+        assert web.script("return document.querySelector('.investigation strong').innerText") == json.dumps(token)
         assert log_names() == pending_order, "Finishing a search must not move a different log under the pointer"
 
     search()
@@ -178,7 +179,7 @@ def verify_investigation(web, data, root, evidence):
     web.tap(web.node('.row-detail-dialog a.row-detail-number[title="Go to source row"]'))
     wait_for(lambda: _active(web), lambda tab: tab == vpn["id"], "open the matching source log")
     wait_for(lambda: web.script("return document.querySelector('.row-detail-dialog')?.textContent"),
-             lambda text: text and "token-x7" in text and "not in the current results" in text,
+             lambda text: text and token in text and "not in the current results" in text,
              "a filtered-out source row remains readable")
     web.named("Close", ".row-detail-dialog")
     assert web.results(1)["search"] == "other"
@@ -194,6 +195,7 @@ def verify_investigation(web, data, root, evidence):
                  lambda text: text == f"{n} events with timestamps", "preview only mergeable events", 10)
 
     count(4)
+    assert web.script("return document.querySelector('.investigation strong').innerText") == json.dumps(token)
     assert web.script("return document.querySelector('.investigation .controls input').checked")
     preview(second, 1, "999/1000", "xyz", "2")
     web.tap(web.node(".investigation .controls label input"))
@@ -238,7 +240,7 @@ def verify_investigation(web, data, root, evidence):
     rows = web.command("query_project_rows", {"projectId": result, "offset": 0, "limit": 4})["rows"]
     stamps = [row["cells"]["c000001"]["text"] for row in rows]
     assert [stamp[-2:] for stamp in stamps] == ["1Z", "2Z", "3Z", "4Z"], stamps
-    assert rows[0]["cells"]["c000004"]["text"] == "user=token-x7"
+    assert rows[0]["cells"]["c000004"]["text"] == "user=" + json.dumps(token)
     assert rows[1]["cells"]["c000004"]["text"] == "client=xyz"
     web.click(web.node('.data-row[data-row-index="1"] .stickyData'))
     checkpoint = web.script("return performance.now()")

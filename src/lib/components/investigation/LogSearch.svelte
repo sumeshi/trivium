@@ -5,6 +5,7 @@
   import { countLog, isSourceLog, logResults, scanLogs, type LogResult, type OpenLog } from '../../analysis/logs';
   import { useWorkspace } from '../../workspace/context';
   import LogResultRow from './LogResultRow.svelte';
+  import SearchLiteral from './SearchLiteral.svelte';
   import PanelAction from '../PanelAction.svelte';
 
   export let backend: Backend;
@@ -42,7 +43,7 @@
   onDestroy(() => { alive = false; reads.dispose(); });
 </script>
 
-<strong title={literal}>{literal}</strong>
+<SearchLiteral {literal} />
 <div class="scroll">
   <table>
     <thead><tr><th>Log</th><th class="matches">Matches</th><th class="open" aria-label="Open results"></th></tr></thead>
@@ -77,7 +78,6 @@
 </div>
 
 <style>
-  strong { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12vh; overflow: auto; user-select: text; font-family: var(--font-mono); }
   table { table-layout: fixed; }
   .matches { width: 112px; white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
   .open { width: 30px; height: 32px; padding: 2px 0; }

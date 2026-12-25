@@ -117,10 +117,11 @@ test('ISO display does not infer datetime recognition from source text when meta
 });
 
 test('truncated source previews without a datetime key keep the preview error', () => {
-  const source = '2026-11-14';
-  const value = cell(source, { truncated: true });
-  assert.deepEqual(formatIsoCell(value), { text: `${source}…`, error: 'Timestamp preview is truncated.' });
-  assert.equal(value.text, source);
+  for (const [source, preview] of [['2026-11-14', '2026-11-14…'], ['   ', '"   "…']]) {
+    const value = cell(source, { truncated: true, length: source.length + 8 });
+    assert.deepEqual(formatIsoCell(value), { text: preview, error: 'Timestamp preview is truncated.' });
+    assert.equal(value.text, source);
+  }
 });
 
 test('ISO display keeps null, missing, empty and whitespace values unchanged', () => {
