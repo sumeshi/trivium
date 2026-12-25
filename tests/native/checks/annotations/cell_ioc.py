@@ -158,7 +158,7 @@ def _verify_mixed_rule_roundtrip(web, owner: str, raw: str, ids: dict, original:
         assert len(queries) == 1, "Each IOC write should reload this single page once"
 
     query = "cohort:keep -source_id:r1"
-    cell_tag, query_tag = 'z-cell,"証拠"', 'query,"調査"'
+    cell_tag, query_tag = 'z-cell,"証拠"', 'query  tag,"調査"'
     _select_rule(web, 0)
     web.write('[aria-label="Rule tag 1"]', cell_tag)
     web.click(web.node(".ioc-editor .flag-select-trigger"))
@@ -179,6 +179,8 @@ def _verify_mixed_rule_roundtrip(web, owner: str, raw: str, ids: dict, original:
     assert saved() == [pending[0], expected[1]], "Editing a pending import keeps it eligible without applying it"
     _assert_rule_switch(web, 0, False)
     _assert_rule_saved(web, 1)
+    assert json.dumps(query_tag, ensure_ascii=False) in web.script(
+        "return document.querySelectorAll('.ioc-rule-meta')[1].innerText;")
     updates = [item for item in web.trace(after=start) if item["name"] == "bulk_update"]
     assert len(updates) == 1 and updates[0]["request"]["search"] == query, "Only the new rule applies on save"
     check_refresh(start)

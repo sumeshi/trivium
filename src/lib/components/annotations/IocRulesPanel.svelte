@@ -48,7 +48,7 @@
   const ruleText = ({ cell, query }: IocEntry) => cell
     ? exactValueLabel(cell.value, 'Empty string', undefined, { quoted: cell.kind === 'string' })
     : query || 'New query rule';
-  const summary = (text: string) => text.length > 180 ? text.slice(0, 180) + '…' : text;
+  const summary = (text: string) => (text.length > 180 ? text.slice(0, 180) + '…' : text).replace(/\r\n?|\n/g, ' ');
   export async function focusRule(id: string): Promise<void> {
     const index = get(editorState).entries.findIndex(entry => entry.id === id);
     if (!alive || index < 0) return;
@@ -220,6 +220,8 @@
       {#each $editorState.entries as entry, index (entry.id)}
         {@const problem = problems[index]}
         {@const text = ruleText(entry)}
+        {@const field = entry.cell ? `${$columnLabels.get(entry.cell.column) ?? entry.cell.column} equals` : 'Query'}
+        {@const detail = field + (entry.tag ? ` (tag: ${tagLabel(entry.tag)})` : '')}
         {@const flag = FLAG_OPTIONS.find(option => option.value === entry.flag)}
         {@const id = entry.id ?? ''}
         {@const checked = id === $editorState.applyId}
@@ -227,12 +229,12 @@
         <div class="ioc-row" class:selected={index === activeIndex} data-rule-id={entry.id} data-rule-index={index} role="listitem">
           <button type="button" class="ioc-select" aria-label={`Edit rule ${index + 1}`} aria-pressed={index === activeIndex}
             on:click={() => void focusRule(id)} title={problem ?? (entry.cell
-              ? `${$columnLabels.get(entry.cell.column) ?? entry.cell.column} equals ${text}`
+              ? `${field} ${text}`
               : entry.query || 'Edit this rule')}>
             <span class={`ioc-list-flag flag-${entry.flag}`} data-flag={entry.flag} title={flag?.label ?? `Invalid flag: ${entry.flag || '(empty)'}`} aria-label={flag?.label ?? `Invalid flag: ${entry.flag || '(empty)'}`}>{flag?.hint ?? '!'}</span>
             <span class="ioc-summary">
-              <span class="ioc-rule-text" class:literal={Boolean(entry.cell)}>{summary(text)}</span>
-              <span class="ioc-rule-meta">{entry.cell ? `${$columnLabels.get(entry.cell.column) ?? entry.cell.column} equals` : 'Query'}{entry.tag ? ` (tag: ${tagLabel(entry.tag)})` : ''}{problem ? ' (needs attention)' : ''}</span>
+              <span class="ioc-rule-text">{summary(text)}</span>
+              <span class="ioc-rule-meta" title={problem ?? detail}>{summary(detail)}{problem ? ' (needs attention)' : ''}</span>
             </span>
           </button>
           <div class="ioc-rule-actions">
@@ -283,8 +285,7 @@
   .ioc-select { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; padding: 4px 6px; text-align: left; border: 0; background: transparent; color: var(--fg); }
   .ioc-select:hover { background: var(--surface-weak); }
   .ioc-summary { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
-  .ioc-rule-text, .ioc-rule-meta { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ioc-rule-text.literal { white-space: pre; }
+  .ioc-rule-text, .ioc-rule-meta { display: block; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
   .ioc-rule-text { font-size: 11px; line-height: 14px; }
   .ioc-rule-meta { color: var(--muted); font-size: 10px; line-height: 12px; }
   .ioc-list-flag { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; flex: 0 0 22px; font-size: 12px; font-weight: 700; }

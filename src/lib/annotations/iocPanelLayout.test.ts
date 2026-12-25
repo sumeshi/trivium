@@ -191,6 +191,7 @@ try{
  await panel.focusRule(get(editor.state).entries[58].id);
  assert.equal(state().activeEntry.cell.value,raw);
  const {ruleText,summary}=state();
+ assert.equal(summary('a  b\r\nc\nd'), 'a  b c d');
  assert.deepEqual(['','Empty string','a ','a  b','null','—'].map(value=>ruleText({cell:{value}})),
   ['Empty string','"Empty string"','"a "','"a  b"','"null"','"—"']);
  assert.equal(ruleText({cell:{kind:'string',value:''}}),'""');
