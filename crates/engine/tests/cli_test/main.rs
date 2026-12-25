@@ -2295,3 +2295,94 @@ fn automate_example_surfaces_top_level_warnings() {
         String::from_utf8_lossy(&output.stdout)
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn overwrite_checks_preserve_the_active_sqlite_writer_lock() {
+    use std::sync::{Arc, Mutex};
+    use trivium_engine::{
+        export::{write_export_file, SelectedOutput},
+        jobs::{queue_job, JobContext, JobKind},
+        ops::bulk::{bulk_preview, bulk_update_with_job, BulkAnnotatePayload},
+        store::ProjectsStore,
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+    let source = root.path().join("source.csv");
+    fs::write(&source, "id\n".to_owned() + &"a\n".repeat(300)).unwrap();
+    let mut cli = Session::start(root.path());
+    let project_id: Uuid =
+        serde_json::from_value(cli.call("import", json!({"path":source}))["meta"]["id"].clone())
+            .unwrap();
+    let edit: BulkAnnotatePayload = serde_json::from_value(json!({
+        "projectId":project_id, "target":"selection", "rowIndices":(0..257).collect::<Vec<_>>(), "memo":"bulk"
+    })).unwrap();
+    let preview = bulk_preview(&store, edit.clone()).unwrap();
+    let second = json!({"projectId":project_id,"row_index":296,"memo":"second"});
+    let output = root.path().join("output.csv");
+    let alias = root.path().join("alias.csv");
+    fs::write(&output, "before").unwrap();
+    let result = Arc::new(Mutex::new(None));
+    let job = JobContext::with_job(
+        queue_job(JobKind::Mutation, Some(project_id)).unwrap(),
+        Some(Arc::new({
+            let result = result.clone();
+            let store = store.clone();
+            let cli = Mutex::new(cli);
+            let second = second.clone();
+            move |event| {
+                if event.message.as_deref() != Some("Saving annotations") || event.done != 256 {
+                    return;
+                }
+                write_export_file(&store, &output, true, b"after").unwrap();
+                fs::hard_link(
+                    store
+                        .database_path(&project_id)
+                        .with_file_name("project.sqlite-shm"),
+                    &alias,
+                )
+                .unwrap();
+                let selection = SelectedOutput::capture(&alias).unwrap();
+                assert!(write_export_file(
+                    &store.clone().with_selected_output(selection),
+                    &alias,
+                    true,
+                    b"no"
+                )
+                .is_err());
+                *result.lock().unwrap() =
+                    Some(cli.lock().unwrap().request("update_flag", second.clone()));
+            }
+        })),
+    );
+    let bulk =
+        bulk_update_with_job(&store, edit.with_preview(preview.preview_token), &job).unwrap();
+    let rejected = result.lock().unwrap().take().unwrap();
+    assert_eq!(rejected["ok"], false, "{rejected}");
+    assert!(rejected["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("locked"));
+    let mut retry = Session::start(root.path());
+    assert_eq!(
+        retry.call("update_flag", second)["revision"],
+        bulk.revision + 1
+    );
+    retry.finish();
+    let db = rusqlite::Connection::open(store.database_path(&project_id)).unwrap();
+    let count = |memo: &str| {
+        db.query_row(
+            "SELECT count(*) FROM annotations WHERE json_extract(entry,'$.memo')=?1",
+            [memo],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap()
+    };
+    assert_eq!((count("bulk"), count("second")), (257, 1));
+    assert_eq!(
+        db.query_row("PRAGMA integrity_check", [], |row| row.get::<_, String>(0))
+            .unwrap(),
+        "ok"
+    );
+}

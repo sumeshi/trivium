@@ -22,9 +22,15 @@ fn preview_changed() -> AppError {
 }
 
 pub(super) struct SourceSnapshot {
-    pub(super) canonical_path: PathBuf,
+    pub(super) canonical_path: String,
     identity: Handle,
     stamp: SourceStamp,
+}
+
+pub(super) fn stored_path(path: PathBuf) -> Result<String, AppError> {
+    path.into_os_string().into_string().map_err(|_| {
+        AppError::InvalidImportSource("The resolved source path is not valid UTF-8. Move the file to a UTF-8 path before importing.".into())
+    })
 }
 
 fn open_source(path: &Path) -> std::io::Result<Handle> {
@@ -43,8 +49,8 @@ impl SourceSnapshot {
                 AppError::Message(format!("Failed to open file: {e}"))
             }
         };
-        let canonical_path = fs::canonicalize(path).map_err(open_error)?;
-        let identity = open_source(&canonical_path).map_err(open_error)?;
+        let canonical_path = stored_path(fs::canonicalize(path).map_err(open_error)?)?;
+        let identity = open_source(Path::new(&canonical_path)).map_err(open_error)?;
         let stamp = SourceStamp::read(identity.as_file())
             .map_err(|e| AppError::Message(format!("Failed to inspect file metadata: {e}")))?;
         Ok(Self {
@@ -55,7 +61,7 @@ impl SourceSnapshot {
     }
 
     pub(super) fn verify(&self) -> Result<(), AppError> {
-        let current = open_source(&self.canonical_path).map_err(|_| source_changed())?;
+        let current = open_source(Path::new(&self.canonical_path)).map_err(|_| source_changed())?;
         let current_stamp = SourceStamp::read(current.as_file()).map_err(|_| source_changed())?;
         if current != self.identity || self.stamp != current_stamp {
             return Err(source_changed());

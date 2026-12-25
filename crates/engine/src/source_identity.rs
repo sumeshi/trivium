@@ -103,7 +103,10 @@ impl SourceStamp {
         )
     }
 
-    fn from_metadata(meta: &fs::Metadata, #[cfg(windows)] file: &File) -> io::Result<Self> {
+    pub(crate) fn from_metadata(
+        meta: &fs::Metadata,
+        #[cfg(windows)] file: &File,
+    ) -> io::Result<Self> {
         let mut hash = Sha256::new();
         hash.update(meta.len().to_le_bytes());
         hash.update(nanos(meta.modified()?).to_le_bytes());

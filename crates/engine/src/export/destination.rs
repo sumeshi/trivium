@@ -117,6 +117,12 @@ fn existing_output(output: &Path, store: &ProjectsStore) -> Result<Option<Source
                 .into())
         }
     };
+    if destination_path.to_str().is_none() {
+        return Err(AppError::InvalidInput(
+            "Cannot verify an existing file outside a UTF-8 path. Choose a new file or move the source to a UTF-8 path and reimport it.".into(),
+        ));
+    }
+    let stamp = output_stamp(&destination).context("failed to inspect output revision")?;
     if matches_original_source(store, &destination_path, &destination).map_err(|error| {
         AppError::InvalidInput(format!(
             "Cannot verify the original evidence files. Retry or choose a new file name. {error}"
@@ -155,20 +161,22 @@ fn existing_output(output: &Path, store: &ProjectsStore) -> Result<Option<Source
             return Err(managed_error());
         }
     }
-    // A long scan can outlive the directory entry that the handle refers to.
-    if !same_file_if_present(output, &destination).map_err(|_| output_changed())? {
+    // A long scan can outlive the selected file or a concurrent edit.
+    if selected_stamp(output)
+        .map_err(|_| output_changed())?
+        .as_ref()
+        != Some(&stamp)
+    {
         return Err(output_changed());
     }
-    Ok(Some(
-        SourceStamp::read(destination.as_file()).context("failed to inspect output revision")?,
-    ))
+    Ok(Some(stamp))
 }
 
 // A partial scan can never authorize replacing an existing file.
 fn matches_original_source(
     store: &ProjectsStore,
     path: &Path,
-    destination: &same_file::Handle,
+    destination: &RegularFile,
 ) -> anyhow::Result<bool> {
     for entry in fs::read_dir(store.checked_projects_root()?)? {
         let entry = entry?;
@@ -193,30 +201,56 @@ fn matches_original_source(
     Ok(false)
 }
 
-fn same_file_if_present(path: &Path, destination: &same_file::Handle) -> io::Result<bool> {
-    match regular_file_identity(path) {
-        Ok(handle) => Ok(&handle == destination),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
+// Closing any descriptor for a SQLite file can release this process's POSIX locks.
+// Never open candidates on Unix, including hard links outside managed storage.
+#[cfg(unix)]
+type RegularFile = fs::Metadata;
+#[cfg(not(unix))]
+type RegularFile = same_file::Handle;
+
+fn regular_file_identity(path: &Path) -> io::Result<RegularFile> {
+    let metadata = fs::metadata(path)?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Not a regular file",
+        ));
     }
+    #[cfg(unix)]
+    return Ok(metadata);
+    #[cfg(not(unix))]
+    same_file::Handle::from_path(path)
 }
 
-// Use the nonblocking regular-file open on Unix before testing hard-link identity.
-// A selected pipe (or a managed entry replaced by one) must not stall an export.
-fn regular_file_identity(path: &Path) -> io::Result<same_file::Handle> {
+fn same_file_if_present(path: &Path, destination: &RegularFile) -> io::Result<bool> {
+    let file = match regular_file_identity(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
     #[cfg(unix)]
     {
-        same_file::Handle::from_file(crate::source_file::open_regular(path)?)
+        use std::os::unix::fs::MetadataExt;
+        Ok(file.dev() == destination.dev() && file.ino() == destination.ino())
     }
     #[cfg(not(unix))]
     {
-        if !fs::metadata(path)?.is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Not a regular file",
-            ));
-        }
-        same_file::Handle::from_path(path)
+        Ok(&file == destination)
+    }
+}
+
+fn output_stamp(file: &RegularFile) -> io::Result<SourceStamp> {
+    #[cfg(unix)]
+    return SourceStamp::from_metadata(file);
+    #[cfg(not(unix))]
+    SourceStamp::read(file.as_file())
+}
+
+fn selected_stamp(path: &Path) -> io::Result<Option<SourceStamp>> {
+    match regular_file_identity(path) {
+        Ok(file) => output_stamp(&file).map(Some),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -237,11 +271,7 @@ pub struct SelectedOutput {
 impl SelectedOutput {
     pub fn capture(path: &Path) -> io::Result<Self> {
         let directory = Self::directory(path)?;
-        let file = match regular_file_identity(path) {
-            Ok(file) => Some(SourceStamp::read(file.as_file())?),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error),
-        };
+        let file = selected_stamp(path)?;
         Ok(Self {
             path: path.to_owned(),
             directory,
@@ -256,12 +286,11 @@ impl SelectedOutput {
             .ok_or_else(|| io::Error::other("Choose an absolute output file path."))?;
         #[cfg(unix)]
         let directory = {
-            use std::os::unix::fs::OpenOptionsExt;
-            let directory = fs::OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_DIRECTORY | libc::O_NONBLOCK)
-                .open(parent)?;
-            SelectionIdentity::from_metadata(&directory.metadata()?)
+            let directory = fs::metadata(parent)?;
+            if !directory.is_dir() {
+                return Err(io::Error::other("Choose an output directory."));
+            }
+            SelectionIdentity::from_metadata(&directory)
         };
         #[cfg(windows)]
         let directory = SelectionIdentity::from_handle(same_file::Handle::from_path(parent)?)?;

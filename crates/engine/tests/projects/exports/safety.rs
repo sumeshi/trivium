@@ -207,3 +207,28 @@ fn export_preserves_managed_files_and_aliases_and_supports_annotation_only_outpu
         .to_string_lossy()
         .starts_with(".trivium-export-")));
 }
+
+#[cfg(unix)]
+#[test]
+fn import_and_overwrite_require_lossless_resolved_paths() {
+    use std::os::unix::{ffi::OsStrExt, fs::symlink};
+    let (root, store) = common::workspace();
+    let real = root
+        .path()
+        .join(std::ffi::OsStr::from_bytes(b"legacy-\xff"));
+    let alias = root.path().join("input");
+    fs::create_dir(&real).unwrap();
+    symlink(real, &alias).unwrap();
+    let source = alias.join("events.csv");
+    fs::write(&source, "id\n1\n").unwrap();
+    let error =
+        trivium_engine::export::write_export_file(&store, &source, true, b"replace").unwrap_err();
+    assert!(error.to_string().contains("UTF-8"), "{error}");
+    assert_eq!(fs::read_to_string(&source).unwrap(), "id\n1\n");
+    let error = ops::projects::create_project(&store, common::import_payload(&source)).unwrap_err();
+    assert!(error.to_string().contains("UTF-8"), "{error}");
+    assert!(ops::projects::list_projects(&store)
+        .unwrap()
+        .projects
+        .is_empty());
+}

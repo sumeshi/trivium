@@ -317,15 +317,11 @@ fn create_project_impl(
             .map(|name| name.to_string_lossy().to_string()),
         source_format: Some(source_format.to_string()),
         source_size: Some(copied.size),
-        source_path: Some(
-            if temporary {
-                temporary::source_path(store, &project_id, source_format)?
-            } else {
-                copied.snapshot.canonical_path.clone()
-            }
-            .to_string_lossy()
-            .to_string(),
-        ),
+        source_path: Some(if temporary {
+            source::stored_path(temporary::source_path(store, &project_id, source_format)?)?
+        } else {
+            copied.snapshot.canonical_path.clone()
+        }),
         import_report: Some(imported.report),
         created_with_version: crate::version::CURRENT.into(),
         has_json_types: imported.has_json_types,
