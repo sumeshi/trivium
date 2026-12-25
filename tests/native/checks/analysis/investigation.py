@@ -303,11 +303,18 @@ def verify_investigation(web, data, root, evidence):
         const list = document.querySelector('.investigation .scroll');
         list.style.height = '80px';
         list.scrollTop = list.scrollHeight;
-        return list.scrollTop > 0;
+        list.scrollLeft = list.scrollWidth;
+        const left = list.getBoundingClientRect().left;
+        return list.scrollTop > 0 && list.scrollLeft > 0 && [...list.querySelectorAll('tr')].every(row => {
+            const [field, baseline] = row.cells;
+            const rect = field.getBoundingClientRect();
+            return Math.abs(rect.left - left) < 2 && Math.abs(baseline.getBoundingClientRect().left - rect.right) < 2;
+        });
     """)
     web.named("Next", dialog)
     wait_for(lambda: web.script(fields), lambda names: set(names) == {"value", "host/name", "host", "status"}, "additional differences on page two")
-    assert web.script("return document.querySelector('.investigation .scroll').scrollTop") == 0
+    assert web.script("const list = document.querySelector('.investigation .scroll'); return !list.scrollTop && !list.scrollLeft")
+    assert web.script("return document.activeElement === document.querySelector('.investigation .controls')")
     web.named("Choose fields to ignore", dialog)
     web.tap(web.node('#ignored-fields label[title="host/name"]'))
     web.named("Close fields to ignore", "#ignored-fields")

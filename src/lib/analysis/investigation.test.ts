@@ -375,10 +375,11 @@ try {
 } finally {view.$destroy();workspace.dispose();}
 `));
 
-test('row comparison keeps rendered rows while reloading after ignored-field changes', () => runSvelteTest(String.raw`
-let resolveRead;
+test('row comparison keeps rendered rows during reload and retries the same selection and fields', () => runSvelteTest(String.raw`
+let read;
 const requests=[];
-const backend={getComparisonRows(args){requests.push(args);return new Promise(resolve=>resolveRead=resolve);}};
+const backend={getComparisonRows(args){requests.push(args);read=Promise.withResolvers();return read.promise;}};
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
 const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
 const workspace=globalThis.__workspace=createWorkspaceController();
 workspace.resultToken.set('token');
@@ -399,22 +400,31 @@ assert.equal(requests.length,1,'mounting the comparison starts its first read');
 assert.equal(requests[0].expectedResultToken,'token');
 assert.deepEqual(requests[0].rowIndices,[0,1]);
 assert.deepEqual(requests[0].ignoredColumns,[]);
-resolveRead(oldRows);
-for(let step=0;step<3;step++){await tick();await Promise.resolve();}
+read.resolve(oldRows);
+await settle();
 assert.deepEqual(view.$capture_state().rows,oldRows);
 const ignored=new Set(['b']);
 view.$inject_state({ignored,pendingIgnored:ignored,baselineRow:0});
 await tick();
-const next=new Set();
+const next=new Set(['a']);
 view.$inject_state({pendingIgnored:next});
 view.$capture_state().applyIgnored(next);
 assert.equal(view.$capture_state().loading,true,'the ignored-field reload marks the table busy');
 assert.equal(requests.length,2);
-assert.deepEqual(requests[1].ignoredColumns,[]);
+assert.deepEqual(requests[1].ignoredColumns,['a']);
 assert.equal(view.$capture_state().rows,oldRows,'previous comparison rows stay rendered while the reload is pending');
-resolveRead([{index:0,cells:{a:cell('one'),b:cell('1')}},{index:1,cells:{a:cell('two'),b:cell('2')}}]);
-for(let step=0;step<3;step++){await tick();await Promise.resolve();}
+read.reject(new Error('Temporary read error'));
+await settle();
+assert.match(view.$capture_state().error,/Temporary read error/);
+view.$inject_state({controls:{focus(){}}});
+view.$capture_state().retry();
+assert.deepEqual(requests[2].ignoredColumns,['a']);
+assert.deepEqual(requests[2].rowIndices,[0,1]);
+assert.equal(requests[2].expectedResultToken,'token');
+read.resolve([{index:0,cells:{b:cell('1')}},{index:1,cells:{b:cell('2')}}]);
+await settle();
 assert.equal(view.$capture_state().loading,false);
+assert.equal(view.$capture_state().error,'');
 assert.equal(view.$capture_state().rows.length,2);
 assert.ok('b' in view.$capture_state().rows[0].cells);
 view.$destroy();workspace.dispose();

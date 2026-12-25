@@ -9,6 +9,7 @@
   import { changeMarker, groupRows, difference, differs, type ComparedRow } from '../../analysis/compare';
   import { columnPickerLabels } from '../../columns/columnLabelFilter';
   import { createPanelRequest } from '../../panelRequest';
+  import PanelError from '../analysis/PanelError.svelte';
   import ColumnPicker from '../filters/ColumnPicker.svelte';
 
   export let projectDetail: LoadProjectResponse;
@@ -30,6 +31,7 @@
   let choosingFields = false;
   let onlyChanges = true, loading = false, error = '';
   let baselineRow = 0, offset = 0;
+  let controls: HTMLDivElement;
   const request = createPanelRequest((busy, message) => { loading = busy; error = message; });
   function applyIgnored(next: Set<string>) {
     if (next !== ignored && !error && next.size === ignored.size && [...next].every(id => ignored.has(id))) return;
@@ -48,6 +50,19 @@
       rows = result;
       fields = requested;
     });
+  }
+  const focusControls = () => controls.focus({ preventScroll: true });
+  function retry() {
+    focusControls();
+    applyIgnored(ignored);
+  }
+  function movePage(step: number) {
+    offset += step * pageSize;
+    if (!offset || offset + pageSize >= others.length) focusControls();
+  }
+  function revealPattern(event: FocusEvent) {
+    const header = event.currentTarget as HTMLTableCellElement;
+    if (!header.matches(':active')) header.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
   onMount(() => applyIgnored(ignored));
 
@@ -101,10 +116,10 @@
   $: shown = onlyChanges && base ? fields.filter(id => page.some(p => differs(base.cells[id], p.cells[id]))) : fields;
 </script>
 
-<div class="controls" aria-busy={loading}>
+<div class="controls" bind:this={controls} tabindex="-1" aria-busy={loading}>
   {#if loading}<span role="status">Reading {formatCount(total, 'row')}…</span>{/if}
   {#if error}
-    <span role="alert">{error}</span>
+    <PanelError message={error} {retry} />
   {:else if base}
     {#if !loading}<strong>{formatCount(rows.length, 'row')}, {formatCount(patterns.length, 'pattern')}</strong>{/if}
     <label>Baseline
@@ -120,18 +135,18 @@
   <ColumnPicker compact label="Ignore fields" heading="Fields to ignore" id="ignored-fields"
     {columns} {labels} bind:open={choosingFields} selection={pendingIgnored} on:change={event => pendingIgnored = event.detail} />
   {#if !error && others.length > pageSize}
-    <button disabled={loading || !offset} on:click={() => offset -= pageSize}>Previous</button>
-    <button disabled={loading || offset + pageSize >= others.length} on:click={() => offset += pageSize}>Next</button>
+    <button disabled={loading || !offset} on:click={() => movePage(-1)}>Previous</button>
+    <button disabled={loading || offset + pageSize >= others.length} on:click={() => movePage(1)}>Next</button>
   {/if}
 </div>
 {#if !error && base}
   {@const visible = [base, ...page]}
   {#key page}
     <div class="scroll" aria-busy={loading}>
-      <table>
-        <thead><tr><th>Field</th>
+      <table style:--value-count={visible.length}>
+        <thead><tr><th class="field">Field</th>
           {#each visible as pattern}
-            <th>
+            <th class:baseline={pattern === base} on:focusin={revealPattern}>
               {pattern === base ? 'Baseline' : 'Pattern'} ({formatCount(pattern.indices.length, 'row')})
               <div class="indices">
                 {#each pattern.indices as index}
@@ -144,12 +159,12 @@
         <tbody>
           {#each shown as id (id)}
             <tr data-column-id={id} use:observeField>
-              <td>{labels.get(id)}</td>
+              <td class="field">{labels.get(id)}</td>
               {#if inView.has(id) || typeof IntersectionObserver === 'undefined'}
                 {@const mixed = visible.some(p => p.cells[id]?.text != null && p.cells[id].kind !== 'string')}
                 {#each visible as pattern}
                   {@const cell = pattern.cells[id]}
-                  <td class="value" title={cell?.kind}>{#each difference(base.cells[id], cell, mixed) as part}{#if part.changed}
+                  <td class="value" class:baseline={pattern === base} title={cell?.kind}>{#each difference(base.cells[id], cell, mixed) as part}{#if part.changed}
                     {@const marker = changeMarker(part.text)}
                     <mark class:marker={Boolean(marker)} title={marker}>{part.text}</mark>
                   {:else}{part.text}{/if}{/each}</td>
@@ -168,9 +183,22 @@
 {/if}
 
 <style>
+  .scroll {
+    --field-width: clamp(76px, 15vw, 150px);
+    --value-width: min(180px, 100% - var(--field-width));
+    scroll-padding-left: var(--field-width);
+  }
+  table { table-layout: fixed; min-width: calc(var(--field-width) + var(--value-count) * var(--value-width)); }
+  th { z-index: 2; }
+  .field { position: sticky; left: 0; width: var(--field-width); background: var(--surface); overflow-wrap: anywhere; }
+  th.field { z-index: 3; }
+  @media (min-width: 580px) {
+    .scroll { scroll-padding-left: calc(var(--field-width) + var(--value-width)); }
+    .baseline { position: sticky; left: var(--field-width); background: var(--surface); border-right: 1px solid var(--border); }
+    th.baseline { z-index: 3; }
+  }
   .indices { display: flex; flex-wrap: wrap; gap: 3px; max-height: 75px; overflow: auto; margin-top: 4px; }
   .long { height: 70vh; }
-  .value { min-width: 180px; max-width: 420px; }
   mark { background: var(--danger-soft); color: var(--danger); font-weight: 600; }
   mark.marker { border-left: 2px solid currentColor; margin: 0 1px; }
   mark.marker:not(:empty) { border-left-style: dashed; }
