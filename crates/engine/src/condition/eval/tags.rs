@@ -1,13 +1,14 @@
 use super::{GroupKind, PreparedNode, PreparedTag};
 use crate::error::AppError;
 use serde::Deserialize;
+use uuid::Uuid;
 
 #[derive(Debug, Deserialize)]
 pub struct TagFilter {
     search: String,
     condition: Option<TagPredicate>,
-    #[serde(rename = "matchedRevision")]
-    matched_revision: Option<u64>,
+    #[serde(rename = "matchedGeneration")]
+    matched_generation: Option<Uuid>,
 }
 
 /// An opaque leaf stands for an unchanged source predicate, not a known match.
@@ -118,7 +119,7 @@ struct Changes {
 
 pub(crate) struct PreparedTagFilter {
     predicate: TagPredicate,
-    matched_revision: Option<u64>,
+    matched_generation: Option<Uuid>,
 }
 
 impl TagFilter {
@@ -145,15 +146,15 @@ impl TagFilter {
                 kind: GroupKind::And,
                 children,
             },
-            matched_revision: self.matched_revision,
+            matched_generation: self.matched_generation,
         })
     }
 }
 
 impl PreparedTagFilter {
-    pub(crate) fn affected(&self, before: &[String], after: &[String], revision: u64) -> bool {
+    pub(crate) fn affected(&self, before: &[String], after: &[String], generation: Uuid) -> bool {
         self.predicate.affected(before, after, || {
-            (self.matched_revision == Some(revision)).then_some(true)
+            (self.matched_generation == Some(generation)).then_some(true)
         })
     }
 }

@@ -93,14 +93,14 @@ test("row details reconcile bookmarks outside the page cache without changing a 
 
   const saving = workspace.saveAnnotation("detail", target, { bookmarked: false });
   const read = workspace.prepareDetailRead("detail", "c1");
-  assert.equal(read.open(row(8), 0), true);
+  assert.equal(read.open(row(8), { revision: 0 }), true);
   assert.equal(get(workspace.expandedCell)?.row.bookmarked, false, "pending bookmark overrides the saved value");
   workspace.openCell("detail", "c1", normalizeRow(row()));
   const late = workspace.prepareDetailRead("detail", "c1");
   gates[1].resolve();
   await saving;
   assert.deepEqual(entries.get(8), { ...baseline, bookmarked: false });
-  assert.equal(late.open(row(8), 0), false);
+  assert.equal(late.open(row(8), { revision: 0 }), false);
   assert.equal(get(workspace.expandedCell)?.rowIndex, 2);
   assert.equal(get(workspace.expandedCell)?.row.bookmarked, true);
   assertAnnotation(state, "", 0);
@@ -109,29 +109,29 @@ test("row details reconcile bookmarks outside the page cache without changing a 
 
 test("a newer detail invalidates old table pages and refreshes once, including result membership", () => {
   const { workspace } = setup("external");
-  workspace.applyAnnotationCounts(0, 0, 1);
+  workspace.observeAnnotations({ revision: 1 });
+  workspace.applyAnnotationCounts(0, 0);
   workspace.appliedFilters.update(filters => ({ ...filters, bookmarkedOnly: true }));
   workspace.queryCountKnown.set(true);
   workspace.toggleRowSelection(2);
   const detail = workspace.prepareDetailRead("external", "c1");
   const external = row(2, { ...baseline, bookmarked: false, memo: "changed" });
-  assert.ok(detail.open(external, 2));
+  assert.ok(detail.open(external, { revision: 2 }));
   assert.equal(get(workspace.expandedCell)?.row.memo, "changed");
-  assert.equal(workspace.annotationRevision(), 2);
+  assert.equal(workspace.annotationSnapshot().revision, 2);
   assert.ok(get(workspace.selectionNeedsValidation));
   assert.equal(get(workspace.rowsCache).size, 0);
-  workspace.registerLoadedPage(0, 0, [normalizeRow(row())], 1);
-  assert.equal(get(workspace.rowsCache).size, 0);
-  assert.equal(detail.open(row(), 1), false);
-  assert.ok(detail.open(external, 2));
+  assert.equal(detail.open(row(), { revision: 1 }), false);
+  assert.ok(detail.open(external, { revision: 2 }));
   const open = get(workspace.expandedCell)!;
-  workspace.registerLoadedPage(0, 0, [normalizeRow({ ...row(), cells: {} })], 3);
+  workspace.observeAnnotations({ revision: 3 });
+  workspace.registerLoadedPage(0, 0, [normalizeRow({ ...row(), cells: {} })]);
   assert.equal(get(workspace.expandedCell), open);
   assert.equal(open.row.bookmarked, true);
   assert.equal(open.row.cells.c1.text, "2");
   assert.equal(get(workspace.annotationRefreshRequested), 1);
-  detail.refresh(4, { ...external, cells: {} });
-  detail.refresh(3, row());
+  workspace.prepareDetailRead("external", "c1").refresh({ revision: 4 }, { ...external, cells: {} });
+  detail.refresh({ revision: 3 }, row());
   assert.equal(get(workspace.expandedCell), open);
   assert.equal(open.row.bookmarked, false);
   assert.equal(open.row.cells.c1.text, "2");
@@ -205,17 +205,19 @@ test("counts include other rows' pending flags while successes publish committed
 });
 
 test("save acknowledgments retain cached pages only when the local write accounts for the revision", async () => {
-  for (const { revision, changed, keepCached } of [
+  for (const { revision, changed, keepCached, previousGeneration = "original" } of [
     { revision: 6, changed: true, keepCached: true },
+    { revision: 6, changed: true, keepCached: false, previousGeneration: "replacement" },
     { revision: 6, changed: false, keepCached: false },
     { revision: 7, changed: true, keepCached: false },
   ]) {
     const { workspace } = setup("revision-after-save");
     const cached = normalizeRow(row());
-    workspace.registerLoadedPage(0, 0, [cached], 5);
+    workspace.observeAnnotations({ revision: 5, generation: "original" });
+    workspace.registerLoadedPage(0, 0, [cached]);
     const memo = changed ? "saved locally" : baseline.memo;
     workspace.backend.set({ ...get(workspace.backend)!,
-      updateFlag: async () => ({ entry: { ...baseline, memo }, revision, changed, flaggedRecords: 0 }),
+      updateFlag: async () => ({ entry: { ...baseline, memo }, revision, changed, previousGeneration, generation: "saved", flaggedRecords: 0 }),
     });
     await workspace.saveAnnotation("revision-after-save", cached, { memo });
     assert.equal(get(workspace.loadedPages).has(0), keepCached, `revision ${revision}, changed ${changed}`);
@@ -349,12 +351,14 @@ for (const initialFlag of ["", "critical"]) {
       [2, { ...baseline, flag: initialFlag }], [3, { ...baseline, flag: "safe" }],
     ]));
     const before = initialFlag ? 2 : 1, after = initialFlag ? 1 : 2;
-    workspace.applyAnnotationCounts(before, before, 0);
+    workspace.observeAnnotations({ revision: 0 });
+    workspace.applyAnnotationCounts(before, before);
     const saving = workspace.setFlag(get(workspace.rowsCache).get(2)!, "critical");
-    workspace.applyAnnotationCounts(before, before, 0);
+    workspace.applyAnnotationCounts(before, before);
     assert.equal(get(workspace.filteredFlaggedCount), after);
-    workspace.registerLoadedPage(1, 250, [normalizeRow(row(250))], 1);
-    workspace.applyAnnotationCounts(after, after, 1);
+    workspace.observeAnnotations({ revision: 1 });
+    workspace.registerLoadedPage(1, 250, [normalizeRow(row(250))]);
+    workspace.applyAnnotationCounts(after, after);
     assert.equal(get(workspace.flaggedCount), after);
     assert.equal(get(workspace.filteredFlaggedCount), after);
     gates[0].resolve();
@@ -408,8 +412,9 @@ for (const externalFlag of ["critical", ""]) {
     // A separate process then changes the persisted annotation at revision 2.
     const external = { ...baseline, flag: externalFlag, memo: "external revision 2" };
     state.entries.set(2, external);
-    state.workspace.registerLoadedPage(0, 0, [normalizeRow(row(2, external))], 2);
-    state.workspace.applyAnnotationCounts(externalFlag ? 1 : 0, externalFlag ? 1 : 0, 2);
+    state.workspace.observeAnnotations({ revision: 2 });
+    state.workspace.registerLoadedPage(0, 0, [normalizeRow(row(2, external))]);
+    state.workspace.applyAnnotationCounts(externalFlag ? 1 : 0, externalFlag ? 1 : 0);
     oldReply.resolve({ entry: { ...baseline, flag: "safe" }, revision: 1, changed: true, flaggedRecords: 1 });
     await saving;
     assert.equal(get(state.workspace.rowsCache).get(2)?.flag, externalFlag);

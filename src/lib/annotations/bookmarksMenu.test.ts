@@ -1,14 +1,14 @@
 import { test } from 'node:test';
 import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 
-test('bookmark pagination returns to the last available page after external removals', () => runSvelteTest(String.raw`
+test('bookmarks show a restored backup and return to the last available page after removals', () => runSvelteTest(String.raw`
 import { createWorkspaceController } from './src/lib/workspace/controller.ts';
 const workspace = createWorkspaceController();
 globalThis.__workspace = workspace;
 globalThis.__annotations = (await import('./src/lib/annotations/annotationVersions.ts')).annotationVersions;
 workspace.currentProjectId.set('case');
-workspace.observeAnnotationRevision(0);
-let revision = 0;
+workspace.observeAnnotations({ revision: 3, generation: "original" });
+let revision = 1;
 let total = 101;
 const offsets = [];
 workspace.backend.set({
@@ -16,7 +16,7 @@ workspace.backend.set({
     assert.equal(bookmarkedOnly, true);
     offsets.push(offset);
     const rows = Array.from({ length: Math.min(total - offset, limit) }, (_, i) => ({ row_index: i + offset }));
-    return { rows, total_filtered_rows: total, annotation_revision: revision };
+    return { rows, total_filtered_rows: total, annotation_revision: revision, annotation_generation: "restored-" + revision };
   },
 });
 const menu = await mountHeadless(await compileHeadless('annotations/BookmarksMenu'));
@@ -27,13 +27,15 @@ const settle = async () => {
   assert.equal(view().error, '');
 };
 await settle();
+assert.equal(view().bookmarks.length, 50);
+assert.equal(workspace.annotationSnapshot().revision, 1);
 view().movePage(1);
 await settle();
 total = 99;
 revision++;
 view().movePage(1);
 await settle();
-assert.equal(workspace.annotationRevision(), 1);
+assert.equal(workspace.annotationSnapshot().revision, 2);
 assert.equal(view().pageStart, 50);
 assert.equal(view().bookmarks.length, 49);
 view().movePage(-1);
@@ -56,7 +58,7 @@ const workspace = createWorkspaceController();
 globalThis.__workspace = workspace;
 globalThis.__annotations = (await import('./src/lib/annotations/annotationVersions.ts')).annotationVersions;
 workspace.currentProjectId.set('case');
-workspace.observeAnnotationRevision(0);
+workspace.observeAnnotations({ revision: 0 });
 let queries = 0;
 workspace.backend.set({
   async queryProjectRows() {

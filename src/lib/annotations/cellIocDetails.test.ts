@@ -8,7 +8,7 @@ const projectDetail=writable({project:{meta:{id:'case'}},columns:['c1','c2']});
 const expandedCell=writable(null);let reads=0;
 const full=(text,kind='string')=>({text,kind,jsonString:kind==='string',truncated:false,length:text===null?null:text.length});
 const row=(value)=>({row_index:91,cells:{c1:full(value),c2:full('')},tags:[],flag:'',bookmarked:false});
-const target=(value)=>({projectId:'case',rowIndex:91,columnId:'c1',row:row(value),annotationRevision:0});
+const target=(value)=>({projectId:'case',rowIndex:91,columnId:'c1',row:row(value),annotationSnapshot:{revision:0}});
 globalThis.__workspace={backend:writable({
  getRowCells:()=>{reads++;throw Error('complete detail values must not be fetched');},
  locateProjectRow:async()=>({position:0,annotation_revision:0,total_filtered_rows:1,total_rows:1})}),

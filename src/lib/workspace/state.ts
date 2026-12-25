@@ -13,7 +13,10 @@ import { virtualWindow } from "../table/virtualScroll.ts";
 import { tableRowHeight } from "../appearance/tableTextSize.ts";
 import { queueSaveError } from "../utils/toast.ts";
 import { annotationChangeAffectsResult } from "./annotations.ts";
-import { annotationVersions, annotationWriteVersion, invalidateAnnotationAnalyses, type RowChange } from "../annotations/annotationVersions.ts";
+import {
+  annotationVersions, annotationWriteVersion, followsSnapshot, invalidateAnnotationAnalyses,
+  sameSnapshot, type AnnotationSnapshot, type RowChange,
+} from "../annotations/annotationVersions.ts";
 import { emptyFilters, effectiveSearchColumns, orderSearchColumns, queryFilters } from "../filters/searchScope.ts";
 import { normalizeFlag, normalizeRow, applyAnnotationEntry } from "../table/state.ts";
 import type { CachedRow, MemoEditorTarget } from "../table/state";
@@ -134,7 +137,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   function invalidateViewRequests(): void {
     viewGeneration.update((value) => value + 1);
     pendingAnnotations.clear();
-    lastAnnotationRevision = -1;
+    lastSnapshot = { revision: -1 };
     externalAnnotationRevision.set(0);
     tagUsage = undefined;
     resultAnnotationVersion.set(0);
@@ -175,15 +178,13 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     pageSize, pageAt, currentVisiblePage, touchPage, registerLoadedPage: registerPage, resetPageCache,
   } = pages;
 
-  function registerLoadedPage(page: number, offset: number, rows: CachedRow[], annotationRevision?: number): void {
-    if (!isAnnotationRevisionCurrent(annotationRevision)) return;
-    observeAnnotationRevision(annotationRevision);
-    const reconciled = rows.map(row => reconcileRow(row, annotationRevision, true));
+  function registerLoadedPage(page: number, offset: number, rows: CachedRow[]): void {
+    const reconciled = rows.map(row => reconcileRow(row, true));
     registerPage(page, offset, reconciled);
     const detail = get(expandedCell);
     if (detail) {
       const row = reconciled.find(row => row.row_index === detail.rowIndex);
-      if (row) updateDetailAnnotation(row.row_index, annotationEntry(row), annotationRevision);
+      if (row) updateDetailAnnotation(row.row_index, annotationEntry(row), lastSnapshot);
     }
   }
 
@@ -247,7 +248,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     columnId: string;
     row: CachedRow;
     /** Last confirmed annotations for this row, even after its page is evicted. */
-    annotationRevision: number;
+    annotationSnapshot: AnnotationSnapshot;
   } | null>(null);
   const memoEditor = writable<MemoEditorTarget | null>(null);
 
@@ -255,13 +256,13 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     confirmed: FlagEntry;
     patches: Map<number, AnnotationPatch>;
     displayedFlag: string;
-    revision: number;
+    snapshot: AnnotationSnapshot;
     scopeKey: string;
   }
   // Retain only annotation fields for rows with outstanding saves, never row data.
   const pendingAnnotations = new Map<number, PendingAnnotation>();
   let annotationSequence = 0;
-  let lastAnnotationRevision = -1;
+  let lastSnapshot: AnnotationSnapshot = { revision: -1 };
   const annotationRefreshRequested = writable(0);
   const requestAnnotationRefresh = () => annotationRefreshRequested.update(value => value + 1);
   let needsAnnotationRefresh = false;
@@ -292,13 +293,11 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     return entry;
   }
 
-  function reconcileRow(row: CachedRow, revision: number | undefined, inResult: boolean): CachedRow {
+  function reconcileRow(row: CachedRow, inResult: boolean): CachedRow {
     const pending = pendingAnnotations.get(row.row_index);
     if (!pending) return row;
-    if (revision === undefined || revision >= pending.revision) {
-      pending.confirmed = annotationEntry(row);
-      if (revision !== undefined) pending.revision = revision;
-    }
+    pending.confirmed = annotationEntry(row);
+    pending.snapshot = lastSnapshot;
     const entry = pendingEntry(pending);
     if (inResult) {
       pending.scopeKey = annotationScopeKey();
@@ -307,7 +306,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     return applyAnnotationEntry(row, entry);
   }
 
-  function pendingFlagDelta(filtered = false, revision?: number): number {
+  function pendingFlagDelta(filtered = false, snapshot?: AnnotationSnapshot): number {
     let delta = 0;
     const scopeKey = filtered ? annotationScopeKey() : null;
     for (const state of pendingAnnotations.values()) {
@@ -316,29 +315,28 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
       if (!change) continue;
       // A newer page can count a committed edit without returning its row.
       // Trust those counts until the outstanding saves settle, then recount.
-      if (revision !== undefined && revision > state.revision) needsAnnotationRefresh = true;
+      if (snapshot && !sameSnapshot(snapshot, state.snapshot)) needsAnnotationRefresh = true;
       else delta += change;
     }
     return delta;
   }
 
-  function isAnnotationRevisionCurrent(revision?: number): boolean {
-    return revision === undefined || revision >= lastAnnotationRevision;
-  }
-
   function beginAnnotationRead(projectId: string) {
-    const version = annotationWriteVersion(projectId);
-    return (revision: number) => version === annotationWriteVersion(projectId) && isAnnotationRevisionCurrent(revision);
+    const writes = annotationWriteVersion(projectId);
+    const start = lastSnapshot;
+    // A competing read may have published a different copy while this one ran.
+    return (snapshot: AnnotationSnapshot) => writes === annotationWriteVersion(projectId)
+      && (start === lastSnapshot || sameSnapshot(snapshot, lastSnapshot));
   }
 
-  function observeAnnotationRevision(revision?: number, ownAdvance = 0): boolean {
-    if (revision === undefined || revision <= lastAnnotationRevision) return false;
-    const unseenChange = lastAnnotationRevision >= 0 && revision > lastAnnotationRevision + ownAdvance;
-    lastAnnotationRevision = revision;
+  function observeAnnotations(snapshot: AnnotationSnapshot, ownEdit = false): boolean {
+    if (sameSnapshot(lastSnapshot, snapshot)) return false;
+    const unseenChange = lastSnapshot.revision >= 0 && !ownEdit;
+    lastSnapshot = snapshot;
     const projectId = get(currentProjectId);
-    if (projectId) invalidateAnnotationAnalyses(projectId, revision);
+    if (projectId) invalidateAnnotationAnalyses(projectId, snapshot);
     if (unseenChange) {
-      externalAnnotationRevision.set(revision);
+      externalAnnotationRevision.update(value => value + 1);
       if (observeResultChange() && get(selectedCount) > 0) {
         selectionNeedsValidation.set(true);
       }
@@ -348,16 +346,14 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   }
 
   // Auxiliary reads can discover changes without delivering a new table page.
-  function refreshAnnotations(revision: number) {
-    if (observeAnnotationRevision(revision)) requestAnnotationRefresh();
+  function refreshAnnotations(snapshot: AnnotationSnapshot) {
+    if (observeAnnotations(snapshot)) requestAnnotationRefresh();
   }
 
   /** Backend counts describe committed annotations; add only outstanding changes. */
-  function applyAnnotationCounts(total: number, filtered: number, revision?: number): void {
-    if (!isAnnotationRevisionCurrent(revision)) return;
-    observeAnnotationRevision(revision);
-    flaggedCount.set(Math.max(0, total + pendingFlagDelta(false, revision)));
-    filteredFlaggedCount.set(Math.max(0, filtered + pendingFlagDelta(true, revision)));
+  function applyAnnotationCounts(total: number, filtered: number): void {
+    flaggedCount.set(Math.max(0, total + pendingFlagDelta(false, lastSnapshot)));
+    filteredFlaggedCount.set(Math.max(0, filtered + pendingFlagDelta(true, lastSnapshot)));
   }
 
   function detailForRow(rowIndex: number) {
@@ -365,10 +361,10 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     return detail?.rowIndex === rowIndex && detail.projectId === get(currentProjectId) ? detail : null;
   }
 
-  function updateDetailAnnotation(rowIndex: number, entry: FlagEntry, revision?: number) {
+  function updateDetailAnnotation(rowIndex: number, entry: FlagEntry, snapshot: AnnotationSnapshot) {
     const detail = detailForRow(rowIndex);
     if (!detail) return;
-    if (revision !== undefined) detail.annotationRevision = revision;
+    detail.annotationSnapshot = snapshot;
     const row = applyAnnotationEntry(detail.row, entry);
     if (row === detail.row) return;
     // Keep the open target stable for in-flight reads, even outside the page cache.
@@ -383,7 +379,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     state.displayedFlag = flag;
     const previouslyBlocked = get(largePages);
     updateCachedRow(rowIndex, (cached) => applyAnnotationEntry(cached, entry));
-    updateDetailAnnotation(rowIndex, entry, state.revision);
+    updateDetailAnnotation(rowIndex, entry, state.snapshot);
     const blocked = get(largePages);
     if (blocked !== previouslyBlocked) {
       for (const page of blocked) {
@@ -420,7 +416,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
       state = {
         confirmed: annotationEntry(baseline),
         patches: new Map(), displayedFlag: normalizeFlag(baseline.flag),
-        revision: open?.annotationRevision ?? Math.max(0, lastAnnotationRevision),
+        snapshot: open?.annotationSnapshot ?? lastSnapshot,
         scopeKey: annotationScopeKey(),
       };
       pendingAnnotations.set(rowIndex, state);
@@ -436,32 +432,36 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
       if (!api) throw new Error("Backend is not available.");
       const editsTags = snapshot.tags || snapshot.add_tags || snapshot.remove_tags;
       const filters = get(appliedFilters);
+      const before = lastSnapshot;
       const updated = await api.updateFlag({
         projectId, rowIndex, ...snapshot,
         ...(editsTags && tagUsage?.filters === filters && tagUsage.readsTags ? {
           tagFilter: {
-            filters, matchedRevision: lastAnnotationRevision >= 0 && get(rowsCache).has(rowIndex) ? lastAnnotationRevision : undefined,
+            filters, matchedGeneration: get(rowsCache).has(rowIndex) ? before.generation : undefined,
           },
         } : {}),
         ...(snapshot.memo !== undefined ? { expectedMemo: row.memo ?? null } : {}),
       });
       if (!isCurrent()) return false;
-      if (updated.revision >= state.revision) {
+      const committed = { revision: updated.revision, generation: updated.generation };
+      const ownEdit = updated.changed && followsSnapshot(lastSnapshot, updated);
+      const current = before === lastSnapshot || sameSnapshot(committed, lastSnapshot) || ownEdit;
+      if (current) {
         state.confirmed = { flag: normalizeFlag(updated.entry?.flag), memo: updated.entry?.memo ?? "",
           tags: [...(updated.entry?.tags ?? [])], bookmarked: updated.entry?.bookmarked ?? false };
-        state.revision = updated.revision;
+        state.snapshot = committed;
       }
       state.patches.delete(sequence);
       publishAnnotation(rowIndex, state);
-      if (updated.revision >= lastAnnotationRevision) {
-        if (observeAnnotationRevision(updated.revision, updated.changed ? 1 : 0)) {
+      if (current) {
+        if (observeAnnotations(committed, ownEdit)) {
           needsAnnotationRefresh = true;
         }
         flaggedCount.set(Math.max(0, updated.flaggedRecords + pendingFlagDelta()));
       }
       // A changed result may contain this row outside its loaded pages. Let the
       // existing query path recount it instead of guessing result membership.
-      if (state.scopeKey !== annotationScopeKey() || updated.revision < lastAnnotationRevision) needsAnnotationRefresh = true;
+      if (state.scopeKey !== annotationScopeKey() || !current) needsAnnotationRefresh = true;
       return true;
     } catch (error) {
       if (isCurrent()) {
@@ -555,7 +555,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   };
 
   const showCell = (projectId: string, columnId: string, row: CachedRow) => {
-    expandedCell.set({ projectId, rowIndex: row.row_index, columnId, row, annotationRevision: lastAnnotationRevision });
+    expandedCell.set({ projectId, rowIndex: row.row_index, columnId, row, annotationSnapshot: lastSnapshot });
   };
 
   function openCell(projectId: string, columnId: string, row: CachedRow) {
@@ -567,19 +567,19 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     const isFresh = beginAnnotationRead(projectId);
     const columns = get(pageColumns);
     const focus = resolveColumn(columnId);
-    function accept(revision: number, row?: ProjectRow) {
-      if (disposed || get(currentProjectId) !== projectId || !isFresh(revision)) return;
-      refreshAnnotations(revision);
-      return row && reconcileRow(normalizeRow(row), revision, false);
+    function accept(snapshot: AnnotationSnapshot, row?: ProjectRow) {
+      if (disposed || get(currentProjectId) !== projectId || !isFresh(snapshot)) return;
+      refreshAnnotations(snapshot);
+      return row && reconcileRow(normalizeRow(row), false);
     }
     return {
       pageColumns: columns.includes(focus) ? columns : [...columns, focus],
-      refresh(revision: number, row?: ProjectRow) {
-        const current = accept(revision, row);
-        if (current) updateDetailAnnotation(current.row_index, annotationEntry(current), revision);
+      refresh(snapshot: AnnotationSnapshot, row?: ProjectRow) {
+        const current = accept(snapshot, row);
+        if (current) updateDetailAnnotation(current.row_index, annotationEntry(current), snapshot);
       },
-      open(row: ProjectRow, revision: number) {
-        const current = accept(revision, row);
+      open(row: ProjectRow, snapshot: AnnotationSnapshot) {
+        const current = accept(snapshot, row);
         if (!current) return false;
         showCell(projectId, resolveColumn(columnId), current);
         return true;
@@ -669,11 +669,10 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     memoEditor,
     saveAnnotation,
     applyAnnotationCounts,
-    annotationRevision: () => lastAnnotationRevision,
-    isAnnotationRevisionCurrent,
+    annotationSnapshot: () => lastSnapshot,
     beginAnnotationRead,
     prepareDetailRead,
-    observeAnnotationRevision,
+    observeAnnotations,
     refreshAnnotations,
     recordTagUsage(filters: QueryFilters, readsTags: boolean) { tagUsage = { filters, readsTags }; },
     resultDependsOnAnnotations,

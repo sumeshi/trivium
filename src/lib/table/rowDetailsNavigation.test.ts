@@ -23,7 +23,7 @@ const location = (position: number | null, total = 3): LocateProjectRowResponse 
 
 function prepare(open: (row: ProjectRow) => void, refresh: (revision: number, row?: ProjectRow) => void = () => {}) {
   return (_projectId: string, columnId: string) => ({
-    pageColumns: [columnId], refresh,
+    pageColumns: [columnId], refresh: ({ revision }: { revision: number }, row?: ProjectRow) => refresh(revision, row),
     open(row: ProjectRow) { open(row); return true; },
   });
 }
@@ -121,7 +121,7 @@ test('a stale annotation snapshot retries just the adjacent position without los
     cancel() {}, changed(next) { state = next; },
     prepareDetailRead: () => ({
       pageColumns: ['message'], refresh() {},
-      open(next, revision) {
+      open(next, { revision }) {
         if (revision < 1) return false;
         current = { ...current, rowIndex: next.row_index };
         return true;
@@ -218,6 +218,26 @@ test('an external bookmark edit refreshes the original row even when result orde
   }
   assert.equal(current.revision, 2);
   assert.equal(reads, 1);
+  navigation.dispose();
+});
+
+test('a failed refresh cannot publish a location snapshot from before a local edit', async () => {
+  const current = currentRow();
+  const lookup = deferred<LocateProjectRowResponse>();
+  let state: DetailNavigationState | undefined;
+  const navigation = createRowDetailsNavigation({
+    current: () => current,
+    locate: () => lookup.promise,
+    async read() { throw new Error('read failed'); },
+    cancel() {}, changed(next) { state = next; },
+    prepareDetailRead: prepare(() => assert.fail(), revision => { current.revision = revision; }),
+  });
+  const loading = navigation.load({ projectId: scope.projectId, rowIndex: 41, columnId: 'message' }, scope);
+  current.revision++;
+  lookup.resolve(location(1));
+  await loading;
+  assert.equal(state?.error, 'read failed');
+  assert.equal(current.revision, 1);
   navigation.dispose();
 });
 

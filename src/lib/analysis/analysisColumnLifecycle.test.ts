@@ -151,21 +151,21 @@ try {
  reads.length=0;
  const bookmark={flag:'',previousFlag:'',bookmarked:true,bookmarkChanged:true,tagsChanged:false};
  const note={...bookmark,bookmarkChanged:false};
- markAnnotationsChanged('case',bookmark,1);
- markAnnotationsChanged('case',note,2);
- markAnnotationsChanged('case',{...note,flag:'safe'},3);
+ markAnnotationsChanged('case',bookmark, { revision: 1 });
+ markAnnotationsChanged('case',note, { revision: 2 });
+ markAnnotationsChanged('case',{...note,flag:'safe'}, { revision: 3 });
  await flush();await runTimers();
  assert.equal(reads.length,0,'notes, bookmarks and flags leave tag counts unchanged');
- markAnnotationsChanged('case',{...note,tagsChanged:true},4);
+ markAnnotationsChanged('case',{...note,tagsChanged:true}, { revision: 4 });
  await flush();await runTimers();
  assert.deepEqual(reads.map(read=>read.kind),['timeline']);
  await finishReads();
  timeline.$set({view:'flags'});
  await flush();await runTimers();await finishReads();
- markAnnotationsChanged('case',{...note,tagsChanged:true},5);
+ markAnnotationsChanged('case',{...note,tagsChanged:true}, { revision: 5 });
  await flush();await runTimers();
  assert.equal(reads.length,0,'tag edits leave the flag timeline unchanged');
- markAnnotationsChanged('case',{...note,flag:'safe'},6);
+ markAnnotationsChanged('case',{...note,flag:'safe'}, { revision: 6 });
  await flush();await runTimers();
  assert.deepEqual(reads.map(read=>read.kind),['timeline']);
  await finishReads();
@@ -203,7 +203,7 @@ try {
  assert.ok(reads.every(read=>read.args.bookmarkedOnly));
  await finishReads();
  const unbookmark={...bookmark,bookmarked:false};
- markAnnotationsChanged('case',unbookmark,7);
+ markAnnotationsChanged('case',unbookmark, { revision: 7 });
  await flush();await runTimers();
  assert.deepEqual(reads.map(read=>read.kind).sort(),['groups','histogram','stats','time','timeline']);
 } finally { for(const panel of panels)panel.$destroy();workspace.dispose(); }

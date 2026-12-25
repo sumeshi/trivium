@@ -6,6 +6,7 @@ use std::{
 
 use anyhow::{bail, Context, Result};
 use rusqlite::{Connection, OpenFlags};
+use uuid::Uuid;
 
 use crate::source_identity::DataRevision;
 
@@ -130,14 +131,14 @@ fn configure(mut db: Connection, allow_initialization: bool) -> Result<Connectio
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct AnnotationVersion {
     pub revision: u64,
-    generation: [u8; 16],
+    pub(crate) generation: Uuid,
 }
 
 impl AnnotationVersion {
     pub(crate) fn to_bytes(self) -> [u8; 24] {
         let mut bytes = [0; 24];
         bytes[..8].copy_from_slice(&self.revision.to_le_bytes());
-        bytes[8..].copy_from_slice(&self.generation);
+        bytes[8..].copy_from_slice(self.generation.as_bytes());
         bytes
     }
 }
@@ -168,7 +169,7 @@ pub(crate) fn annotation_state(db: &Connection) -> Result<AnnotationState> {
         Some(bytes) if bytes.len() == 24 && bytes[..8] == revision.to_le_bytes() => {
             AnnotationVersion {
                 revision,
-                generation: bytes[8..].try_into()?,
+                generation: Uuid::from_slice(&bytes[8..])?,
             }
         }
         Some(_) => bail!("Annotation version does not match the saved revision."),
@@ -238,7 +239,7 @@ pub(super) fn advance_revision(
     )?;
     let version = AnnotationVersion {
         revision: u64::try_from(revision)?,
-        generation: *uuid::Uuid::new_v4().as_bytes(),
+        generation: Uuid::new_v4(),
     };
     db.execute(
         "INSERT OR REPLACE INTO settings(key,value) VALUES('annotation_version', ?1)",

@@ -1398,7 +1398,7 @@ fn restored_copies_with_the_same_revision_cannot_reuse_membership_counts_or_bulk
     let mut bulk =
         json!({"projectId":id, "target":"filtered", "flagFilter":"critical", "memo":"checked"});
 
-    cli.call(
+    let first = cli.call(
         "update_flag",
         json!({"projectId":id, "row_index":0, "flag":"critical"}),
     );
@@ -1421,26 +1421,34 @@ fn restored_copies_with_the_same_revision_cannot_reuse_membership_counts_or_bulk
     restore(1);
     cli.call("list", json!({}));
     cli.call("load", json!({"projectId":id}));
-    assert_eq!(
-        cli.call(
-            "locate",
-            json!({"projectId":id,"rowIndex":1,"flagFilter":"critical"})
-        )["position"],
-        0
+    let location = cli.call(
+        "locate",
+        json!({"projectId":id,"rowIndex":1,"flagFilter":"critical"}),
     );
+    assert_eq!(location["position"], 0);
     let page = cli.call("query", critical.clone());
-    assert_eq!(page["annotation_revision"], 1);
+    assert_eq!(page["annotation_revision"], first["revision"]);
+    assert!(first["generation"].is_string());
+    assert_ne!(page["annotation_generation"], first["generation"]);
+    assert_eq!(
+        page["annotation_generation"],
+        location["annotation_generation"]
+    );
     assert_eq!(page["rows"][0]["row_index"], 1);
     assert_eq!(cli.call("query", alice)["annotated_filtered"], 0);
     let mut preview = bulk.clone();
     preview.as_object_mut().unwrap().remove("previewToken");
     let mut current = bulk.clone();
     current["previewToken"] = cli.call("bulk_preview", preview)["previewToken"].clone();
-    assert_eq!(cli.call("bulk_apply", current)["updated"], 1);
-    assert_eq!(
-        cli.call("query", critical.clone())["rows"][0]["memo"],
-        "checked"
+    let saved = cli.call("bulk_apply", current);
+    assert_eq!(saved["updated"], 1);
+    let updated = cli.call("query", critical.clone());
+    assert_eq!(updated["rows"][0]["memo"], "checked");
+    assert_ne!(
+        updated["annotation_generation"],
+        page["annotation_generation"]
     );
+    assert_eq!(updated["annotation_generation"], saved["generation"]);
     cli.finish();
 
     restore(0);

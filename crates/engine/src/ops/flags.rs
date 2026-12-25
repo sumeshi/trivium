@@ -103,7 +103,11 @@ pub fn update_annotation_checked(
     super::query::cache_after_edit(&project.revision.path, payload.row_index, &saved);
     saved.response.tag_match_changed = tag_filter.map(|filter| {
         saved.previous_tags != saved.tags()
-            && filter.affected(&saved.previous_tags, saved.tags(), saved.previous.revision)
+            && filter.affected(
+                &saved.previous_tags,
+                saved.tags(),
+                saved.previous.generation,
+            )
     });
     Ok(saved.response)
 }

@@ -179,7 +179,8 @@ function setupMemo(){
  workspace.projectDetail.set({project:{meta:{id:projectId,source_file_name:'notes.csv'}},columns:['c1']});
  workspace.currentProjectId.set(projectId);
  workspace.backend.set({updateFlag:()=>new Promise((resolve,reject)=>calls.push({resolve,reject}))});
- workspace.registerLoadedPage(0,0,[normalizeRow({...opened})],0);
+ workspace.observeAnnotations({ revision: 0 });
+ workspace.registerLoadedPage(0,0,[normalizeRow({...opened})]);
  globalThis.__workspace=workspace;
  workspace.editMemo(opened,projectId,null);
  return {workspace,errors,calls};
@@ -221,7 +222,8 @@ for(const outcome of ['close','tab']){
   fresh.projectDetail.set({project:{meta:{id:projectId}},columns:['c1']});
   fresh.currentProjectId.set(projectId);
   fresh.backend.set({updateFlag:()=>new Promise((resolve,reject)=>reopenedCalls.push({resolve,reject}))});
-  fresh.registerLoadedPage(0,0,[normalizeRow({...opened})],0);
+  fresh.observeAnnotations({ revision: 0 });
+  fresh.registerLoadedPage(0,0,[normalizeRow({...opened})]);
   globalThis.__workspace=fresh;
   fresh.editMemo(opened,projectId,null);
   const retryDialog=await mountHeadless(Dialog);

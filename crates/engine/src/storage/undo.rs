@@ -69,6 +69,7 @@ pub(super) fn apply_bulk_patch_with_limit(
         return Ok(BulkApplied {
             updated: 0,
             revision: expected_version.revision,
+            generation: expected_version.generation,
         });
     }
     let mut db = connection(path)?;
@@ -117,21 +118,22 @@ pub(super) fn apply_bulk_patch_with_limit(
         write_entry(&tx, index, next.as_ref())?;
         changed += 1;
     }
-    let revision = if changed > 0 {
-        let revision = advance_revision(&tx, delta)?.version.revision;
+    let version = if changed > 0 {
+        let version = advance_revision(&tx, delta)?.version;
         tx.execute(
             "INSERT INTO bulk_undo_state(singleton,revision) VALUES(1,?1)",
-            [i64::try_from(revision)?],
+            [i64::try_from(version.revision)?],
         )?;
-        revision
+        version
     } else {
-        expected_version.revision
+        expected_version
     };
     job.check_cancelled().map_err(anyhow::Error::new)?;
     commit_annotation_write(tx, source)?;
     Ok(BulkApplied {
         updated: changed,
-        revision,
+        revision: version.revision,
+        generation: version.generation,
     })
 }
 
@@ -177,13 +179,14 @@ pub(crate) fn undo_bulk_patch(
     }
     drop(entries);
     drop(statement);
-    let revision = advance_revision(&tx, delta)?.version.revision;
+    let version = advance_revision(&tx, delta)?.version;
     tx.execute("DELETE FROM bulk_undo", [])?;
     tx.execute("DELETE FROM bulk_undo_state", [])?;
     job.check_cancelled().map_err(anyhow::Error::new)?;
     commit_annotation_write(tx, source)?;
     Ok(BulkApplied {
         updated: count,
-        revision,
+        revision: version.revision,
+        generation: version.generation,
     })
 }

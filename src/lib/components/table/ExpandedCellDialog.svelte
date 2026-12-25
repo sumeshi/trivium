@@ -54,7 +54,7 @@
 
   const navigation = createRowDetailsNavigation({
     current: () => $expandedCell && navigationScope ? {
-      scope: $resultScopeKey, projectId: $expandedCell.projectId, rowIndex: $expandedCell.rowIndex, revision: $expandedCell.annotationRevision,
+      scope: $resultScopeKey, projectId: $expandedCell.projectId, rowIndex: $expandedCell.rowIndex, ...$expandedCell.annotationSnapshot,
     } : null,
     locate: (scope, rowIndex) => {
       const api = $backend;

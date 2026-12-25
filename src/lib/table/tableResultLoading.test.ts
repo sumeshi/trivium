@@ -22,7 +22,7 @@ assert.deepEqual(state.rowSlots,[],'loading and failed initial queries have no r
 const memo='Sender: <alice@example.org>\n"quoted"';
 workspace.registerLoadedPage(0,0,[normalizeRow({row_index:0,cells:{
  message:{kind:'string',text:'source',truncated:false},blank:{kind:'string',text:'',truncated:false}},
- flag:'critical',memo,tags:['restored'],bookmarked:true})],0);
+ flag:'critical',memo,tags:['restored'],bookmarked:true})]);
 await tick();
 assert.deepEqual(table.$capture_state().virtualRows,[],'a received cache stays hidden until the result is ready');
 workspace.queryCountKnown.set(true);workspace.appliedResultLoading.set(false);await tick();
@@ -77,7 +77,8 @@ workspace.totalRows.set(10000);workspace.totalFilteredRows.set(10000);
 workspace.viewportHeight.set(800);workspace.tableWidth.set(1200);workspace.queryCountKnown.set(true);
 const rows=start=>Array.from({length:250},(_,i)=>normalizeRow({row_index:start+i,
  cells:{c0:{kind:'string',text:String(start+i),truncated:false}},flag:'',memo:'',tags:[],bookmarked:false}));
-workspace.registerLoadedPage(0,0,rows(0),0);
+workspace.observeAnnotations({ revision: 0 });
+workspace.registerLoadedPage(0,0,rows(0));
 const Table=await compileHeadless('table/DataTable');
 const table=await mountHeadless(Table);await tick();
 const state=()=>table.$capture_state();
@@ -90,7 +91,7 @@ assert.equal(get(workspace.orderedColumns),ordered);assert.equal(get(workspace.v
 assert.equal(state().columnLayout,geometry,'a count summary creates no source-column geometry');
 assert.equal(state().renderedColumns,rendered);assert.equal(state().frozenViewport,frozen);
 let previous=state().virtualRows,slots=state().rowSlots;
-workspace.registerLoadedPage(3,750,rows(750),0);await tick();
+workspace.registerLoadedPage(3,750,rows(750));await tick();
 assert.equal(state().virtualRows,previous,'offscreen page publication creates no virtual-row wrappers');
 assert.equal(state().rowSlots,slots,'offscreen prefetch leaves every DOM slot entry intact');
 workspace.updateCachedRow(0,row=>({...row,memo:'visible annotation'}));await tick();
@@ -111,7 +112,7 @@ assert.equal(state().rowSlots.filter(entry=>entry!==retainedSlots.get(entry.valu
 workspace.scrollTop.set(230*get(workspace.rowHeight));await tick();
 previous=state().virtualRows;
 const pending=previous.filter(item=>item.row===null).length;assert.ok(pending>0);
-workspace.registerLoadedPage(1,250,rows(250),0);await tick();
+workspace.registerLoadedPage(1,250,rows(250));await tick();
 assert.equal(state().virtualRows.filter((item,i)=>item!==previous[i]).length,pending,'arriving evidence replaces every pending cell');
 assert.ok(state().virtualRows.every(item=>item.row!==null));
 detail={...detail,column_kinds:{c0:'datetime'}};

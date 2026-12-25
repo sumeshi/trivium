@@ -1,4 +1,5 @@
 import type { LocateProjectRowResponse, QueryProjectRowsResponse } from "../backend";
+import { readSnapshot, sameSnapshot, type AnnotationSnapshot } from "../annotations/annotationVersions.ts";
 import type { ProjectRow, QuerySpec } from "../types";
 import type { DetailTarget } from "./rowDetails";
 import { errorMessage } from "../errors.ts";
@@ -20,12 +21,12 @@ export interface DetailNavigationState {
 }
 
 interface NavigationOptions {
-  current: () => { scope: string; projectId: string; rowIndex: number; revision: number } | null;
+  current: () => (AnnotationSnapshot & { scope: string; projectId: string; rowIndex: number }) | null;
   locate: (scope: DetailResultScope, rowIndex: number) => Promise<LocateProjectRowResponse>;
   prepareDetailRead: (projectId: string, columnId: string) => {
     pageColumns: string[];
-    open: (row: ProjectRow, revision: number) => boolean;
-    refresh: (revision: number, row?: ProjectRow) => void;
+    open: (row: ProjectRow, snapshot: AnnotationSnapshot) => boolean;
+    refresh: (snapshot: AnnotationSnapshot, row?: ProjectRow) => void;
   };
   read: (scope: DetailResultScope, offset: number, limit: number, pageColumns: string[]) => Promise<QueryProjectRowsResponse>;
   cancel: () => void;
@@ -38,7 +39,7 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
   let disposed = false;
   let scope: DetailResultScope | null = null;
   let target: DetailTarget | null = null;
-  let location: Pick<LocateProjectRowResponse, "result_token" | "annotation_revision"> | undefined;
+  let location: (AnnotationSnapshot & { result_token?: string }) | undefined;
   let state: DetailNavigationState = { busy: false, position: null, total: 0, error: "" };
   const publish = () => options.changed({ ...state });
   const isCurrent = (ticket?: number) => {
@@ -57,7 +58,7 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
   };
   const setLocation = (result: LocateProjectRowResponse | QueryProjectRowsResponse) => {
     const position = "position" in result ? result.position : result.offset;
-    location = { result_token: result.result_token, annotation_revision: result.annotation_revision };
+    location = { result_token: result.result_token, ...readSnapshot(result) };
     state.position = position;
     state.total = result.total_filtered_rows;
     if (position === null) state.error = "This row is not in the current results.";
@@ -65,29 +66,28 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
 
   // Publishing a newer annotation revision can invalidate the table's result.
   // The dialog already knows its position if it came from that same revision.
-  function acceptRevision(revision: number) {
+  function acceptSnapshot(snapshot: AnnotationSnapshot) {
     const current = options.current();
     if (scope && current && scope.key !== current.scope
-      && current.revision === revision && location?.annotation_revision === revision) {
+      && location && sameSnapshot(current, snapshot) && sameSnapshot(location, snapshot)) {
       scope = { ...scope, key: current.scope };
     }
   }
 
   // The row can have left the filter and no longer be present on any refreshed page.
-  async function refreshAnchor(ticket: number, result: DetailResultScope, anchor: DetailTarget, revision: number) {
+  async function refreshAnchor(ticket: number, result: DetailResultScope, anchor: DetailTarget, snapshot: AnnotationSnapshot) {
     const current = options.current();
-    if (!current || revision <= current.revision) return;
+    if (!current || sameSnapshot(snapshot, current)) return;
     const detail = options.prepareDetailRead(anchor.projectId, anchor.columnId);
     const query = { ...emptyFilters(), sortKey: null, sortDirection: "asc" as const };
     try {
       const page = await options.read({ ...result, query }, anchor.rowIndex, 1, []);
       if (!isCurrent(ticket)) return;
       const row = page.rows[0];
-      detail.refresh(page.annotation_revision, row?.row_index === anchor.rowIndex ? row : undefined);
-      acceptRevision(page.annotation_revision);
+      detail.refresh(readSnapshot(page), row?.row_index === anchor.rowIndex ? row : undefined);
+      acceptSnapshot(readSnapshot(page));
     } catch (error) {
       if (!isCurrent(ticket)) return;
-      detail.refresh(revision);
       state.error = errorMessage(error, "Failed to refresh this row.");
     }
   }
@@ -97,7 +97,7 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
       const located = await options.locate(result, anchor.rowIndex);
       if (!isCurrent(ticket)) return;
       setLocation(located);
-      await refreshAnchor(ticket, result, anchor, located.annotation_revision);
+      await refreshAnchor(ticket, result, anchor, readSnapshot(located));
     } catch (error) {
       if (isCurrent(ticket)) state.error = errorMessage(error, "Failed to locate this row in the current results.");
     }
@@ -126,7 +126,7 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
       // Only relative moves need the previous lookup's position.
       if (typeof direction === "number" && (state.busy || state.position === null)) return;
       const anchor = target;
-      let staleRevision: number | undefined;
+      let staleSnapshot: AnnotationSnapshot | undefined;
       const columnId = typeof direction === "number" ? target.columnId : direction.columnId;
       const ticket = requests.next();
       const activeScope = scope;
@@ -141,7 +141,7 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
             ? state.position + direction : destination?.position;
           if (position == null) {
             state.error = "This row is not in the current results.";
-            staleRevision = destination?.annotation_revision;
+            staleSnapshot = destination ? readSnapshot(destination) : undefined;
             return;
           }
           if (position < 0 || position >= (destination?.total_filtered_rows ?? state.total)) return;
@@ -149,23 +149,23 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
           const response = await options.read(activeScope, position, 1, detail.pageColumns);
           if (!isCurrent(ticket)) return;
           if (response.result_token !== (destination ?? location)?.result_token) {
-            staleRevision = response.annotation_revision;
+            staleSnapshot = readSnapshot(response);
             if (attempt > 0) break;
             if (destination) continue;
             const located = await options.locate(activeScope, anchor.rowIndex);
             if (!isCurrent(ticket)) return;
             setLocation(located);
-            staleRevision = located.annotation_revision;
+            staleSnapshot = readSnapshot(located);
             if (located.position === null) return;
             continue;
           }
           if (response.offset !== position || response.rows.length !== 1) break;
           const row = response.rows[0];
           if (typeof direction !== "number" && row.row_index !== direction.rowIndex) break;
-          if (!detail.open(row, response.annotation_revision)) continue;
-          staleRevision = undefined;
+          if (!detail.open(row, readSnapshot(response))) continue;
+          staleSnapshot = undefined;
           setLocation(response);
-          acceptRevision(response.annotation_revision);
+          acceptSnapshot(readSnapshot(response));
           target = { ...target, rowIndex: row.row_index, columnId };
           return;
         }
@@ -177,7 +177,7 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
         if (isCurrent(ticket)) {
           // A failed absolute move may have cancelled the initial position lookup.
           if (!location) await resolveAnchor(ticket, activeScope, anchor);
-          else if (staleRevision !== undefined) await refreshAnchor(ticket, activeScope, anchor, staleRevision);
+          else if (staleSnapshot !== undefined) await refreshAnchor(ticket, activeScope, anchor, staleSnapshot);
         }
         if (isCurrent(ticket)) { state.busy = false; publish(); }
       }

@@ -435,6 +435,8 @@ pub(crate) fn patch_flag_if_current(
             tag_match_changed: None,
             entry,
             revision: current.version.revision,
+            generation: current.version.generation,
+            previous_generation: previous_version.generation,
             flagged_records: current.flagged_count,
             change,
         },

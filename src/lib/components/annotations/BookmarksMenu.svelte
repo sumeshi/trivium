@@ -2,7 +2,7 @@
   import Icon from '../Icon.svelte';
   import { createEventDispatcher, onDestroy } from 'svelte';
   import { get } from 'svelte/store';
-  import { annotationVersions } from '../../annotations/annotationVersions';
+  import { annotationVersions, readSnapshot } from '../../annotations/annotationVersions';
   import { awaitAnnotationWritesChecked } from '../../annotations/annotationWrites';
   import type { Backend, QueryProjectRowsArgs } from '../../backend';
   import { errorMessage } from '../../errors';
@@ -46,11 +46,14 @@
     try {
       await awaitAnnotationWritesChecked([query.projectId], 'Bookmarks', undefined, isCurrent);
       if (!isCurrent()) return;
+      const fresh = workspace.beginAnnotationRead(query.projectId);
       const page = await reads.run('bookmarks', api, requestId => api.queryProjectRows({
         ...query, offset, limit: pageSize, requestId,
       }));
-      if (!isCurrent() || !workspace.isAnnotationRevisionCurrent(page.annotation_revision)) return;
-      workspace.refreshAnnotations(page.annotation_revision);
+      if (!isCurrent()) return;
+      const snapshot = readSnapshot(page);
+      if (!fresh(snapshot)) throw new Error('Bookmarks changed while loading. Please retry.');
+      workspace.refreshAnnotations(snapshot);
       // The page already includes any revision it just published.
       request.version = latestVersion();
       if (offset > 0 && offset >= page.total_filtered_rows) {

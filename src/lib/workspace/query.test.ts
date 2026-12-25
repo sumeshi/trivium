@@ -573,7 +573,7 @@ function queryPayload(args: QueryProjectRowsArgs) {
 
 test("Retry after restoring a cancelled search refreshes analyses opened before the first page", async () => {
   const { workspace, queries, calls, filters } = queryStateSetup();
-  workspace.observeAnnotationRevision(8);
+  workspace.observeAnnotations({ revision: 8 });
   workspace.invalidateViewRequests();
   queries.initialize({ ...filters(), flagFilter: "critical" }, 0);
   assert.ok(get(workspace.queryError)?.cancelled);

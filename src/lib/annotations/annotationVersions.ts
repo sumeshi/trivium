@@ -1,5 +1,5 @@
 import { get, writable } from "svelte/store";
-import type { AnnotationChange, GroupKind, TagCondition } from "../generated/engine";
+import type { AnnotationChange, GroupKind, QueryRowsResponse, TagCondition } from "../generated/engine";
 import type { ConditionNode, QueryFilters } from "../types";
 
 export type RowChange = AnnotationChange & { unchangedTagsFor?: QueryFilters };
@@ -20,8 +20,24 @@ type AnnotationEvent = { projectId: string } & (
   | { kind: "bulk" }
 );
 
-// Analyses follow both local writes and newer revisions discovered while paging.
-type Versions = { revision?: number; all: number; flags: number; tags: number };
+// Revisions are ordered only within one copy of a project. A restored copy can
+// have a smaller revision, or the same revision with a different generation.
+export type AnnotationSnapshot = { revision: number; generation?: string };
+type AnnotationCommit = AnnotationSnapshot & { previousGeneration?: string };
+
+export function readSnapshot(page: Pick<QueryRowsResponse, "annotation_revision" | "annotation_generation">): AnnotationSnapshot {
+  return { revision: page.annotation_revision, generation: page.annotation_generation };
+}
+
+export function sameSnapshot(a: AnnotationSnapshot, b: AnnotationSnapshot): boolean {
+  return a.revision === b.revision && a.generation === b.generation;
+}
+
+export function followsSnapshot(previous: AnnotationSnapshot, edit: AnnotationCommit): boolean {
+  return previous.revision + 1 === edit.revision && previous.generation === edit.previousGeneration;
+}
+
+type Versions = AnnotationSnapshot & { all: number; flags: number; tags: number };
 const versions = writable<Record<string, Versions>>({});
 export const annotationVersions = { subscribe: versions.subscribe };
 const changes = writable<AnnotationEvent | null>(null);
@@ -32,35 +48,35 @@ const writes = new Map<string, number>();
 export const annotationWriteVersion = (projectId: string) => writes.get(projectId) ?? 0;
 
 // A commit and its refreshed page can arrive in either order, even across tabs.
-export function invalidateAnnotationAnalyses(projectId: string, revision?: number, change?: AnnotationChange): void {
+export function invalidateAnnotationAnalyses(projectId: string, snapshot?: AnnotationCommit, change?: AnnotationChange): void {
   const current = get(versions);
   const previous = current[projectId];
-  const last = previous?.revision ?? 0;
-  if (revision === last) return;
-  // A gap or a restored backup may include edits outside the reported change.
-  const unknown = !change || (revision !== undefined && revision !== last + 1);
+  const last = previous ?? { revision: 0 };
+  if (snapshot && sameSnapshot(last, snapshot)) return;
+  const unknown = !change || (snapshot && !followsSnapshot(last, snapshot));
+  const { revision, generation } = snapshot ?? last;
   const all = (previous?.all ?? 0) + 1;
   versions.set({ ...current, [projectId]: {
-    revision: revision ?? last, all,
+    revision, generation, all,
     flags: unknown || change.flag !== change.previousFlag ? all : previous?.flags ?? 0,
     tags: unknown || change.tagsChanged ? all : previous?.tags ?? 0,
   } });
 }
 
-function publish(event: AnnotationEvent, revision?: number): void {
+function publish(event: AnnotationEvent, snapshot?: AnnotationCommit): void {
   const { projectId } = event;
   writes.set(projectId, annotationWriteVersion(projectId) + 1);
-  invalidateAnnotationAnalyses(projectId, revision, event.kind === "single" ? event.change : undefined);
+  invalidateAnnotationAnalyses(projectId, snapshot, event.kind === "single" ? event.change : undefined);
   changes.set(event);
 }
 
-export function markAnnotationsChanged(projectId: string, change?: RowChange, revision?: number): void {
-  publish({ projectId, kind: "single", change }, revision);
+export function markAnnotationsChanged(projectId: string, change?: RowChange, snapshot?: AnnotationCommit): void {
+  publish({ projectId, kind: "single", change }, snapshot);
 }
 
 /** Bulk writes can complete after their drawer closes; cached rows still change. */
-export function markBulkAnnotationsChanged(projectId: string, revision?: number): void {
-  publish({ projectId, kind: "bulk" }, revision);
+export function markBulkAnnotationsChanged(projectId: string, snapshot?: AnnotationCommit): void {
+  publish({ projectId, kind: "bulk" }, snapshot);
 }
 
 export function forgetAnnotationVersion(projectId: string): void {

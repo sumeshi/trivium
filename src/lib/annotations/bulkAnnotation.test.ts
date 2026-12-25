@@ -176,13 +176,13 @@ mockIPC(command => {
   assert.ok(command === 'bulk_update' || command === 'bulk_undo');
   revision += updated;
   // Let a page observe Undo before the write response reaches the UI.
-  if (command === 'bulk_undo') workspace.observeAnnotationRevision(revision);
+  if (command === 'bulk_undo') workspace.observeAnnotations({ revision });
   return { updated, revision };
 });
 const workspace = createWorkspaceController();
 globalThis.__workspace = workspace;
 workspace.currentProjectId.set('case');
-workspace.observeAnnotationRevision(revision);
+workspace.observeAnnotations({ revision });
 workspace.projectDetail.set({project:{meta:{id:'case',total_records:1}},columns:[]});
 workspace.queryCountKnown.set(true);
 workspace.totalFilteredRows.set(1);
@@ -199,7 +199,7 @@ for (const operation of ['apply', 'undo']) {
   for (updated of [0, 1]) {
     await panel.$capture_state().run(operation);
     await tick();
-    workspace.observeAnnotationRevision(revision);
+    workspace.observeAnnotations({ revision });
     expected += updated;
     assert.equal(panel.$capture_state().count, updated);
     assert.equal(get(workspace.bulkEditor).draft, null);

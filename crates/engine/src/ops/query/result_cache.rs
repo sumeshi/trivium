@@ -475,7 +475,8 @@ mod tests;
 
 #[cfg(test)]
 fn version(revision: u64) -> AnnotationVersion {
-    let mut version = AnnotationVersion::default();
-    version.revision = revision;
-    version
+    AnnotationVersion {
+        revision,
+        ..Default::default()
+    }
 }

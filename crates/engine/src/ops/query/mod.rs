@@ -108,6 +108,9 @@ pub struct QueryRowsResponse {
     /// Revision of the annotation snapshot used by these rows and counts.
     #[ts(type = "number")]
     pub annotation_revision: u64,
+    #[serde(skip_serializing_if = "Uuid::is_nil")]
+    #[ts(as = "Option<Uuid>", optional)]
+    pub annotation_generation: Uuid,
     /// Annotated rows in the whole project (user flags only).
     pub annotated_total: usize,
     /// Annotated rows inside the current result set.
@@ -301,6 +304,7 @@ fn query_rows(
             rows,
             reads_tags,
             annotation_revision: version.revision,
+            annotation_generation: version.generation,
             result_token,
             annotated_total,
             annotated_filtered,

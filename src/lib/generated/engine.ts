@@ -282,9 +282,13 @@ export type UpdateFlagResponse = {
  */
 entry: FlagEntry | null,
 /**
- * Durable monotonic annotation revision for the project.
+ * Revision within this copy of the project.
  */
-revision: number,
+revision: number, generation?: string,
+/**
+ * Detect a replaced database even when this edit advanced by one revision.
+ */
+previousGeneration?: string,
 /**
  * Whole-project count after applying this update.
  */
@@ -313,7 +317,7 @@ result_token?: string, reads_tags?: boolean, rows: Array<ProjectRow>,
 /**
  * Revision of the annotation snapshot used by these rows and counts.
  */
-annotation_revision: number,
+annotation_revision: number, annotation_generation?: string,
 /**
  * Annotated rows in the whole project (user flags only).
  */
@@ -347,7 +351,7 @@ position: number | null,
 /**
  * Same ordered result identifier as the corresponding page.
  */
-result_token?: string, annotation_revision: number, total_rows: number, total_filtered_rows: number, };
+result_token?: string, annotation_revision: number, annotation_generation?: string, total_rows: number, total_filtered_rows: number, };
 export type AnalysisPage = { offset?: number | null, limit?: number | null, pageColumns?: Array<string> | null, };
 export type AnalysisRowsResponse = { rows: Array<ProjectRow>, offset: number, total: number, };
 export type GetCellPayload = { projectId: string,
@@ -638,7 +642,7 @@ export type BulkCount = { count: number,
  * Binds the edit, reviewed result, row set, evidence and annotation versions.
  */
 previewToken: string, };
-export type BulkApplied = { updated: number, revision: number, };
+export type BulkApplied = { updated: number, revision: number, generation?: string, };
 export type BulkUndoPayload = { projectId: string, };
 export type ValidateConditionValuesPayload = { kind: string, op: Op, values: Array<string>, };
 export type ConditionValueValidation = { valid: boolean, error: string | null,

@@ -97,7 +97,7 @@ export type AnnotationPatch = Partial<Omit<Wire.AnnotationPatch, "flag" | "tags"
 
 export interface UpdateFlagArgs extends AnnotationPatch, ProjectRowId {
   expectedMemo?: string | null;
-  tagFilter?: { filters: QueryFilters; matchedRevision?: number };
+  tagFilter?: { filters: QueryFilters; matchedGeneration?: string };
 }
 
 export type UpdateFlagResult = Omit<Wire.UpdateFlagResponse, "change" | "tagMatchChanged"> & { changed: boolean };
@@ -628,7 +628,7 @@ class NativeBackend implements Backend {
 
   private async performBulkUpdate(args: BulkUpdateArgs): Promise<BulkApplied> {
     const result = await invokeResult<Wire.BulkApplied>("bulk_update", { ...bulkFields(args), previewToken: args.previewToken }, args);
-    if (result.updated > 0) markBulkAnnotationsChanged(args.projectId, result.revision);
+    if (result.updated > 0) markBulkAnnotationsChanged(args.projectId, result);
     return result;
   }
 
@@ -646,7 +646,7 @@ class NativeBackend implements Backend {
         }
         throw error;
       });
-      if (result.updated > 0) markBulkAnnotationsChanged(snapshot.projectId, result.revision);
+      if (result.updated > 0) markBulkAnnotationsChanged(snapshot.projectId, result);
       return result;
     }, { expectedFailure: isBulkUndoRejected });
   }
@@ -722,7 +722,7 @@ class NativeBackend implements Backend {
     const fields = annotationFields(snapshot);
     const predicates = tagFilter && {
       search: tagFilter.filters.search, condition: conditionTags(tagFilter.filters.condition),
-      matchedRevision: tagFilter.matchedRevision,
+      matchedGeneration: tagFilter.matchedGeneration,
     };
     return queueAnnotationWrite(snapshot.projectId, async () => {
       const { change, tagMatchChanged, ...result } = await invoke<Wire.UpdateFlagResponse>("update_flag", {
@@ -737,7 +737,7 @@ class NativeBackend implements Backend {
       if (change) {
         // A queued edit may complete after the user has applied a different filter.
         const event = tagMatchChanged === false ? { ...change, unchangedTagsFor: tagFilter?.filters } : change;
-        markAnnotationsChanged(snapshot.projectId, event, result.revision);
+        markAnnotationsChanged(snapshot.projectId, event, result);
       }
       return { ...result, changed: Boolean(change) };
     }, {

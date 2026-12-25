@@ -9,7 +9,7 @@ import { createWorkspaceQuery } from "./query.ts";
 import { createWorkspaceNavigation } from "./navigation.ts";
 import { createOwnedRequests } from "./requests.ts";
 import { createWorkspaceAnnotationObserver } from "./annotations.ts";
-import { markAnnotationsChanged, markBulkAnnotationsChanged, forgetAnnotationVersion } from "../annotations/annotationVersions.ts";
+import { annotationVersions, markAnnotationsChanged, markBulkAnnotationsChanged, forgetAnnotationVersion } from "../annotations/annotationVersions.ts";
 import { maxScrollTop, virtualWindow } from "../table/virtualScroll.ts";
 import { estimatePageBytes } from "../table/pageCache.ts";
 import { createWorkspaceView } from "./view.ts";
@@ -353,7 +353,7 @@ test("choosing a bookmark clears only the bookmark filter and opens the row in c
         return position === 267 ? { ...row(100), bookmarked: true } : row(position);
       }), total),
   }, "bookmark-context", total);
-  workspace.observeAnnotationRevision(0);
+  workspace.observeAnnotations({ revision: 0 });
   workspace.totalFilteredRows.set(5);
   workspace.search.set(" needle ");
   workspace.searchColumns.set(["c1"]);
@@ -512,7 +512,7 @@ test("the destination page confirms a bookmark before leaving bookmarked rows, e
         return { ...response(offset, [{ ...row(offset), bookmarked }]), annotation_revision: 2 };
       },
     }, id);
-    workspace.observeAnnotationRevision(1);
+    workspace.observeAnnotations({ revision: 1 });
     workspace.bookmarkedOnly.set(true);
     queries.initialize({ ...filters(), bookmarkedOnly: true });
     workspace.queryCountKnown.set(true);
@@ -525,7 +525,7 @@ test("the destination page confirms a bookmark before leaving bookmarked rows, e
       return queries.applyFilters(filters(), false, false, top, context);
     });
     await settle();
-    if (bookmarked) markAnnotationsChanged(id, { previousFlag: "", flag: "critical", bookmarked: false, bookmarkChanged: false, tagsChanged: false }, 2);
+    if (bookmarked) markAnnotationsChanged(id, { previousFlag: "", flag: "critical", bookmarked: false, bookmarkChanged: false, tagsChanged: false }, { revision: 2 });
     lookup.resolve({ position: 500, total_rows: 5199, total_filtered_rows: 5199, annotation_revision: revision });
     assert.equal(await moving, bookmarked ? true : undefined);
     assert.deepEqual(reads, [500], "the verified context page is reused");
@@ -1059,6 +1059,7 @@ for (const included of [true, false]) {
           annotated_total: saved ? 1 : 0, annotated_filtered: saved && included ? 1 : 0, annotation_revision: saved ? 1 : 0 };
       },
     }, projectId);
+    workspace.observeAnnotations({ revision: 0 });
     workspace.registerLoadedPage(0, 0, [normalizeRow(row(2))]);
     const saving = workspace.setFlag(get(workspace.rowsCache).get(2)!, "critical");
     await queries.applyFilters(filters("a different query"), true, true);
@@ -1075,6 +1076,35 @@ for (const included of [true, false]) {
     workspace.dispose(); forgetAnnotationVersion(projectId);
   });
 }
+
+test("a restored snapshot replaces cached pages and cannot be displaced by an older in-flight read", async () => {
+  for (const revision of [3, 1, 0]) {
+    const projectId = `restored-${revision}`;
+    const page = (offset: number, restored: boolean) => ({
+      ...response(offset, [{ ...row(offset), memo: restored ? "restored" : "before" }]),
+      annotation_revision: restored ? revision : 3,
+      annotation_generation: restored ? revision ? "backup" : undefined : "original",
+    });
+    const delayed = deferred<QueryProjectRowsResponse>();
+    let reads = 0;
+    const { workspace, queries, errors } = setup({
+      queryProjectRows: async ({ offset = 0 }) => ++reads === 2 ? delayed.promise : page(offset, reads > 2),
+    }, projectId);
+    await queries.requestPage(0);
+    const late = queries.requestPage(1);
+    await settle();
+    await queries.requestPage(2);
+    assert.deepEqual([...get(workspace.loadedPages)], [2]);
+    delayed.resolve(page(PAGE_SIZE, false));
+    await late;
+    assert.equal(reads, 4);
+    assert.deepEqual([...get(workspace.rowsCache).values()].map(row => row.memo), ["restored", "restored"]);
+    assert.equal(get(annotationVersions)[projectId].all, 2);
+    assert.deepEqual(errors, []);
+    workspace.dispose();
+    forgetAnnotationVersion(projectId);
+  }
+});
 
 test("an older durable annotation page retries even when no frontend annotation event was observed", async () => {
   const pages: Array<ReturnType<typeof deferred<QueryProjectRowsResponse>>> = [];

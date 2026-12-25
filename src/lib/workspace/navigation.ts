@@ -1,4 +1,5 @@
 import { get, writable } from "svelte/store";
+import { readSnapshot, sameSnapshot } from "../annotations/annotationVersions.ts";
 import type { Backend } from "../backend";
 import type { WorkspaceController } from "./controller";
 import type { ContextPage, WorkspaceQuery } from "./query";
@@ -105,10 +106,11 @@ export function createWorkspaceNavigation(
       for (let attempt = 0; attempt < 2; attempt += 1) {
         if (!isCurrent()) return;
         // A cancelled or failed search has no positions. Read the source row directly.
+        const fresh = workspace.beginAnnotationRead(projectId);
         const result = status === "unavailable" ? null : await queries.runLookup(isCurrent, requestId =>
           options.backend.locateProjectRow({ ...contextQuery, projectId, rowIndex, requestId }));
         if (result === undefined || !isCurrent()) return;
-        if (readsAnnotations && !workspace.isAnnotationRevisionCurrent(result?.annotation_revision)) continue;
+        if (result && !fresh(readSnapshot(result))) continue;
         const position = result?.position ?? null;
         const openContext = showContext && get(workspace.bookmarkedOnly);
         let reload: Promise<void> | undefined;
@@ -118,10 +120,10 @@ export function createWorkspaceNavigation(
           if (!context || !isCurrent()) return;
           const { page } = context;
           const row = page.rows[position - page.offset];
-          if (!context.current() || page.annotation_revision < result.annotation_revision ||
+          if (!context.current() ||
               row?.row_index !== rowIndex || page.result_token !== result.result_token) continue;
           if (!row.bookmarked) {
-            workspace.refreshAnnotations(page.annotation_revision);
+            workspace.refreshAnnotations(readSnapshot(page));
             missingBookmark();
             return;
           }
@@ -141,7 +143,7 @@ export function createWorkspaceNavigation(
           if (result.result_token !== get(workspace.resultToken)) continue;
         }
         if (!result || position === null) {
-          if (result) workspace.refreshAnnotations(result.annotation_revision);
+          if (result && fresh(readSnapshot(result))) workspace.refreshAnnotations(readSnapshot(result));
           if (!source) {
             options.notify(`Row ${number.toLocaleString()} is not in the current filtered result.`);
             return;
@@ -152,20 +154,21 @@ export function createWorkspaceNavigation(
           const page = await readOriginal(detail.pageColumns);
           if (!isCurrent()) return;
           if (page?.rows[0]?.row_index !== rowIndex) throw new Error("Source row unavailable.");
-          if (!detail.open(page.rows[0], page.annotation_revision)) continue;
+          if (!detail.open(page.rows[0], readSnapshot(page))) continue;
           return true;
         }
         const checkPosition = (readsAnnotations || !!result.result_token)
           && (get(workspace.totalFilteredRows) !== result.total_filtered_rows
             || get(workspace.positionToRowIndex).get(position) !== rowIndex);
-        const needsPageCheck = checkPosition || result.annotation_revision > workspace.annotationRevision();
+        const snapshot = readSnapshot(result);
+        const needsPageCheck = checkPosition || !sameSnapshot(snapshot, workspace.annotationSnapshot());
         let bookmarked = get(workspace.rowsCache).get(rowIndex)?.bookmarked;
         if (needsPageCheck) {
           // An in-flight page must meet the same revision as the lookup it serves.
-          workspace.observeAnnotationRevision(result.annotation_revision);
+          if (fresh(snapshot)) workspace.observeAnnotations(snapshot);
           const delivered = await queries.readRowAtPosition(position);
           if (!delivered || !isCurrent()) return;
-          if (delivered.rowIndex !== rowIndex || !workspace.isAnnotationRevisionCurrent(delivered.annotationRevision)) continue;
+          if (delivered.rowIndex !== rowIndex || !sameSnapshot(delivered.snapshot, workspace.annotationSnapshot())) continue;
           bookmarked = delivered.bookmarked;
         }
         if (showContext && !bookmarked) {

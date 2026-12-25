@@ -28,6 +28,9 @@ pub struct LocateRowResponse {
     pub result_token: Option<String>,
     #[ts(type = "number")]
     pub annotation_revision: u64,
+    #[serde(skip_serializing_if = "Uuid::is_nil")]
+    #[ts(as = "Option<Uuid>", optional)]
+    pub annotation_generation: Uuid,
     pub total_rows: usize,
     pub total_filtered_rows: usize,
 }
@@ -59,10 +62,12 @@ pub fn locate_project_row_with_job(
         job.check_cancelled()?;
         job.report_progress(3, Some(3), Some("Row location ready".into()));
         revision.verify()?;
+        let version = crate::storage::annotation_state(&db)?.version;
         return Ok(LocateRowResponse {
             position: (payload.row_index < total_rows).then_some(payload.row_index),
             result_token: None,
-            annotation_revision: crate::storage::annotation_state(&db)?.version.revision,
+            annotation_revision: version.revision,
+            annotation_generation: version.generation,
             total_rows,
             total_filtered_rows: total_rows,
         });
@@ -106,6 +111,7 @@ pub fn locate_project_row_with_job(
         position,
         result_token: ordered.result.result_token,
         annotation_revision: ordered.version.revision,
+        annotation_generation: ordered.version.generation,
         total_rows,
         total_filtered_rows: ids.len(),
     })

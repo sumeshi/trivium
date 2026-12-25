@@ -254,6 +254,8 @@ fn counters_are_json_numbers_and_evidence_values_remain_exact_strings() {
         tag_match_changed: None,
         entry: None,
         revision: 91,
+        generation: uuid::Uuid::from_u128(91),
+        previous_generation: uuid::Uuid::from_u128(90),
         flagged_records: 2,
         change: Some(AnnotationChange {
             previous_flag: "critical".into(),
@@ -269,6 +271,8 @@ fn counters_are_json_numbers_and_evidence_values_remain_exact_strings() {
         json!({
             "entry": null,
             "revision": 91,
+            "generation": uuid::Uuid::from_u128(91),
+            "previousGeneration": uuid::Uuid::from_u128(90),
             "flaggedRecords": 2,
             "change": {
                 "previousFlag": "critical",

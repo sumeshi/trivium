@@ -388,6 +388,9 @@ pub struct BulkApplied {
     pub updated: usize,
     #[ts(type = "number")]
     pub revision: u64,
+    #[serde(skip_serializing_if = "Uuid::is_nil")]
+    #[ts(as = "Option<Uuid>", optional)]
+    pub generation: Uuid,
 }
 
 /// Result of a single-row annotation update.
@@ -399,9 +402,16 @@ pub struct BulkApplied {
 pub struct UpdateFlagResponse {
     /// `None` when the patch removed the last annotation on the row.
     pub entry: Option<FlagEntry>,
-    /// Durable monotonic annotation revision for the project.
+    /// Revision within this copy of the project.
     #[ts(type = "number")]
     pub revision: u64,
+    #[serde(skip_serializing_if = "Uuid::is_nil")]
+    #[ts(as = "Option<Uuid>", optional)]
+    pub generation: Uuid,
+    /// Detect a replaced database even when this edit advanced by one revision.
+    #[serde(skip_serializing_if = "Uuid::is_nil")]
+    #[ts(as = "Option<Uuid>", optional)]
+    pub previous_generation: Uuid,
     /// Whole-project count after applying this update.
     pub flagged_records: usize,
     /// `None` when the patch left the saved annotation unchanged.

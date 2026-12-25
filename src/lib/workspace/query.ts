@@ -1,5 +1,6 @@
 import { get } from "svelte/store";
 import type { Backend, QueryProjectRowsResponse } from "../backend";
+import { readSnapshot, type AnnotationSnapshot } from "../annotations/annotationVersions.ts";
 import type { QueryFilters, QuerySpec } from "../types";
 import { fittedPageSize, projectedPageSize } from "../table/pageCache.ts";
 import { PREFETCH_PAGES, normalizeRow } from "../table/state.ts";
@@ -226,6 +227,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     const offset = page * limit;
     const timing = beginPageTiming(offset, limit);
     pageRequests.set(key, request);
+    const initialCurrent = initial && workspace.beginAnnotationRead(projectId);
     const filters = get(workspace.appliedFilters);
     const payload = {
       projectId, ...filters, searchColumns: [...filters.searchColumns],
@@ -245,7 +247,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                 const selectionToCheck = get(workspace.selectionNeedsValidation)
                   ? { revision: selectionRevision, selected: get(workspace.rowSelection) } : null;
                 timing?.mark("dispatched");
-                const response = initial && !attempt && !selectionToCheck ? initial : await reads.runUntilCancelled(key, options.backend, (requestId) =>
+                const response = initial && !attempt && !selectionToCheck && initialCurrent?.(readSnapshot(initial)) ? initial : await reads.runUntilCancelled(key, options.backend, (requestId) =>
                   options.backend.queryProjectRows({
                     ...payload, requestId,
                     ...(selectionToCheck && !selectionToCheck.selected.all && selectionToCheck.selected.ids.size
@@ -253,9 +255,10 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                   }));
                 if (!response || request.cancelled || !isCurrent()) return true;
                 timing?.mark("responded");
-                const isFresh = () => !request.cancelled && isCurrent() && annotationsCurrent(response.annotation_revision);
+                const snapshot = readSnapshot(response);
+                const isFresh = () => !request.cancelled && isCurrent() && annotationsCurrent(snapshot);
                 if (!isFresh()) return false;
-                workspace.observeAnnotationRevision(response.annotation_revision);
+                workspace.observeAnnotations(snapshot);
                 workspace.recordTagUsage(filters, !!response.reads_tags);
                 if (get(workspace.resultToken) !== response.result_token && get(workspace.queryCountKnown)) {
                   if (get(workspace.rowsCache).size > 0) {
@@ -303,7 +306,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                 timing?.mark("normalized");
                 const size = fittedPageSize(limit, rows);
                 if (size === limit) {
-                  workspace.registerLoadedPage(page, response.offset, rows, response.annotation_revision);
+                  workspace.registerLoadedPage(page, response.offset, rows);
                 } else {
                   retirePageReads();
                   clearPages();
@@ -311,10 +314,10 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                   for (let start = 0; start < rows.length; start += size) {
                     const position = response.offset + start;
                     workspace.registerLoadedPage(workspace.pageAt(position), position,
-                      rows.slice(start, start + size), response.annotation_revision);
+                      rows.slice(start, start + size));
                   }
                 }
-                workspace.applyAnnotationCounts(response.annotated_total, response.annotated_filtered, response.annotation_revision);
+                workspace.applyAnnotationCounts(response.annotated_total, response.annotated_filtered);
                 request.observers?.forEach(observe => observe(response));
                 timing?.mark("published");
                 options.summary(response.annotated_total);
@@ -358,10 +361,10 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     const page = await runLookup(isCurrent, requestId => options.backend.queryProjectRows({
       ...query, projectId, requestId, offset, limit, pageColumns,
     }));
-    return page && { page, current: () => fresh(page.annotation_revision) && pageColumns === get(workspace.pageColumns) };
+    return page && { page, current: () => fresh(readSnapshot(page)) && pageColumns === get(workspace.pageColumns) };
   };
   const readRowAtPosition = async (position: number) => {
-    let delivered: { rowIndex: number | undefined; bookmarked: boolean; annotationRevision: number } | undefined;
+    let delivered: { rowIndex: number | undefined; bookmarked: boolean; snapshot: AnnotationSnapshot } | undefined;
     const query = revision;
     let epoch: number;
     do {
@@ -369,7 +372,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       await loadPage(workspace.pageAt(position), {
         force: true, owner: "jump", observe: response => {
           const row = response.rows[position - response.offset];
-          delivered = { rowIndex: row?.row_index, bookmarked: !!row?.bookmarked, annotationRevision: response.annotation_revision };
+          delivered = { rowIndex: row?.row_index, bookmarked: !!row?.bookmarked, snapshot: readSnapshot(response) };
         },
       });
       // Resizing pages and scrolling horizontally preserve result membership.

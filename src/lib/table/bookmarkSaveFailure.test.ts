@@ -22,7 +22,8 @@ function setup(updateFlag){
   locateProjectRow:async()=>({position:0,annotation_revision:0,total_rows:1,total_filtered_rows:1}),
   queryProjectRows:async()=>({offset:0,rows:[],total_rows:1,total_filtered_rows:1,annotated_total:0,annotated_filtered:0,annotation_revision:0}),
  });
- workspace.registerLoadedPage(0,0,[normalizeRow({...baseline})],0);
+ workspace.observeAnnotations({ revision: 0 });
+ workspace.registerLoadedPage(0,0,[normalizeRow({...baseline})]);
  globalThis.__workspace={...workspace,
   createReadScope:()=>({run:(_key,_api,work)=>work('detail-owner'),cancelAll(){},dispose(){}}),
  };
