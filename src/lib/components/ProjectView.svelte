@@ -632,7 +632,14 @@
     await tick();
     if (!initialized || destroyed || closing || projectId !== $currentProjectId) return;
     flushPendingFilters();
-    if (get(queryError)?.cancelled || event?.type === 'retry') void queries.retryFailedPage();
+    if (!get(queryError)?.cancelled && event?.type !== 'retry') return;
+    const target = $rowLocation;
+    const opener = document.activeElement;
+    const missing = target && !target.bookmark && !get(workspace.rowsCache).has(target.rowIndex);
+    await queries.retryFailedPage();
+    if (!missing) return;
+    await tick();
+    if (!destroyed && !closing && $rowLocation === target) dataTable?.focusSourceRow(target.rowIndex, opener);
   };
 
   const forceRefreshFilteredRows = (resetScroll: boolean, retryCancelled = false) => {

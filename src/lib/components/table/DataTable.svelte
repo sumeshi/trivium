@@ -274,9 +274,12 @@
 
   export function focusSourceRow(rowIndex: number, opener: Element | null) {
     const active = document.activeElement;
-    if (active !== opener && (opener?.isConnected || active !== document.body)) return;
+    // Recycling blurs the old cell even when its DOM node stays connected.
+    if (active !== opener && active !== document.body) return;
     const row = $bodyScrollEl?.querySelector<HTMLElement>(`.data-row[data-row-index="${rowIndex}"]`);
     if (!row) return;
+    const position = Number(row.dataset.position);
+    if (position < windowGeometry.visibleStart || position >= windowGeometry.visibleEnd) return;
     const visible = visibleTableColumns(columnLayout, $scrollLeft, $tableWidth, frozenViewport, [], 0);
     const previous = opener?.closest<HTMLElement>('[data-column-id]')?.dataset.columnId;
     const column = visible.find(item => item.id === previous) ?? visible[0];

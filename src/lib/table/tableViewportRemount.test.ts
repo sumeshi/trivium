@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 
-test('keyboard focus reveals unpinned Note controls and synchronizes the table', () => runSvelteTest(String.raw`
+test('keyboard focus reveals unpinned Note controls and follows source links across recycled rows', () => runSvelteTest(String.raw`
 import { get } from 'svelte/store';
 import { createWorkspaceController } from './src/lib/workspace/controller.ts';
 globalThis.document = {activeElement:null, dispatchEvent(){}, documentElement: {style: {setProperty(){}}}};
@@ -73,6 +73,23 @@ assert.equal(table.$capture_state().annotationLayout.pinNote, true);
 revealResizeHandle(offscreen, null);
 revealRowNoteControl(rowNote);
 assert.deepEqual([body.scrollLeft, header.scrollLeft, footer.scrollLeft, get(workspace.scrollLeft)], [12, 12, 12, 12]);
+
+const recycled = {isConnected: true, closest: () => ({dataset: {columnId: 'c2'}})};
+const target = {dataset: {columnId: 'c2'}, focus() { document.activeElement = this; }};
+workspace.totalFilteredRows.set(100);
+workspace.viewportHeight.set(320);
+await tick();
+const row = {dataset: {position: '12'}, querySelectorAll: () => [target]};
+body.querySelector = selector => selector.includes('data-row-index="42"') ? row : null;
+document.activeElement = document.body = {};
+table.focusSourceRow(42, recycled);
+assert.equal(document.activeElement, document.body, 'an offscreen row in the buffer cannot take focus');
+row.dataset.position = '2';
+table.focusSourceRow(42, recycled);
+assert.equal(document.activeElement, target, 'a blurred and recycled opener still hands focus to the destination');
+document.activeElement = rowNote;
+table.focusSourceRow(42, recycled);
+assert.equal(document.activeElement, rowNote, 'a later focus change wins');
 table.$destroy();
 workspace.dispose();
 `));
