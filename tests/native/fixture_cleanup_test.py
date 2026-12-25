@@ -23,9 +23,7 @@ def project_write_commands() -> set[str]:
                 "Uuid::nil" not in argument
                 for argument in re.findall(r"\brun_storage(?:_write)?\s*\(\s*([^,\n)]+)", segment)
             )
-            job_write = bool(re.search(
-                r"\brun_job_with_request\b[\s\S]*?\bJobKind::(?:Mutation|Import)\b", segment
-            ))
+            job_write = re.search(r"\bJobKind::(?:Mutation|Import)\b", segment)
             if storage_write or job_write:
                 discovered.add(name)
     return discovered
