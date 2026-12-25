@@ -53,9 +53,9 @@
     closed = true;
     dispatch('close', { restoreFocus });
   };
-  const shouldRestoreFocus = (keyboard: boolean) => {
+  const shouldRestoreFocus = (requested: boolean) => {
     const focused = document.activeElement;
-    return keyboard && (focused === document.body || Boolean(menuEl?.contains(focused)));
+    return requested && (focused === document.body || Boolean(menuEl?.contains(focused)));
   };
 
   const placeMenu = () => {
@@ -153,13 +153,13 @@
     close(shouldRestoreFocus(keyboard));
   };
 
-  const withFullValue = async (event: MouseEvent | undefined, use: (literal: CellLiteral) => void) => {
+  const withFullValue = async (event: MouseEvent | undefined, use: (literal: CellLiteral) => void, opensDialog = false) => {
     if (!filterable) return;
     const keyboard = event?.detail === 0;
     const cell = await readValue(keyboard);
     if (!cell?.current()) return;
     const literal = cellLiteral(projectId, columnId, cell.value, cell.kind);
-    close(shouldRestoreFocus(keyboard));
+    close(shouldRestoreFocus(keyboard || opensDialog));
     use(literal);
   };
 
@@ -180,7 +180,7 @@
       }
       if (across) dispatch('investigate', { mode: 'search', value });
       else addFilterCondition('', 'contains', value);
-    });
+    }, across);
   };
 
   const createIocRule = (event?: MouseEvent) => withFullValue(event, cell => dispatch('iocRule', cell));

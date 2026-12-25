@@ -159,11 +159,13 @@
     $visibleColumns.map(column => clampDataWidth(columnWidths.get(column) ?? MIN_DATA_WIDTH)), $frozenThrough, annotationLayout.dataStart);
   $: lastFrozen = columnLayout.columns[columnLayout.frozenCount - 1]?.id ?? null;
   $: focusedColumn = focusedColumnId ? columnLayout.byId.get(focusedColumnId) : undefined;
-  $: frozenViewport = frozenColumnViewport(columnLayout, stickyWidth, $tableWidth, $scrollLeft,
-    focusedColumn?.frozen ? undefined : focusedColumn?.width);
+  $: frozenViewport = {
+    ...frozenColumnViewport(columnLayout, stickyWidth, $tableWidth, $scrollLeft,
+      focusedColumn?.frozen ? undefined : focusedColumn?.width),
+    pinnedWidth: stickyWidth,
+  };
   $: {
-    const next = visibleTableColumns(columnLayout, $scrollLeft, $tableWidth,
-      { ...frozenViewport, pinnedWidth: stickyWidth }, renderedColumns, 2,
+    const next = visibleTableColumns(columnLayout, $scrollLeft, $tableWidth, frozenViewport, renderedColumns, 2,
       [focusedColumnId, columnDrag?.columnId ?? null, resizingColumnId]);
     if (next !== renderedColumns) {
       renderedColumns = next;
@@ -269,6 +271,18 @@
       restoringTableFocus = false;
     }
   };
+
+  export function focusSourceRow(rowIndex: number, opener: Element | null) {
+    const active = document.activeElement;
+    if (active !== opener && (opener?.isConnected || active !== document.body)) return;
+    const row = $bodyScrollEl?.querySelector<HTMLElement>(`.data-row[data-row-index="${rowIndex}"]`);
+    if (!row) return;
+    const visible = visibleTableColumns(columnLayout, $scrollLeft, $tableWidth, frozenViewport, [], 0);
+    const previous = opener?.closest<HTMLElement>('[data-column-id]')?.dataset.columnId;
+    const column = visible.find(item => item.id === previous) ?? visible[0];
+    const control = columnElement(row, column?.id, 'button.cell[data-column-id]') ?? row.querySelector('input');
+    if (control) restoreTableFocus(control);
+  }
 
   const restoreRowControlFocus = (owner: Pick<CellMenuState, 'projectId' | 'rowIndex' | 'trigger'> | null) => {
     if (!owner || owner.projectId !== projectId) return;
@@ -841,7 +855,7 @@
       {#if $selectedCount >= 2 && $selectionReady}
         <a class="row-link" href="#investigation-title" aria-haspopup="dialog" aria-disabled={overComparisonLimit}
           title={`Compare up to ${MAX_COMPARE_ROWS} rows`}
-          on:click|preventDefault={compareRows}>Compare rows…</a>
+          on:click|preventDefault={event => { event.currentTarget.focus({ preventScroll: true }); compareRows(); }}>Compare rows…</a>
       {/if}
     </div>
     <span class="table-meta-right">Flagged {$queryCountKnown ? $filteredFlaggedCount.toLocaleString() : '—'}</span>

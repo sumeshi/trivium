@@ -56,7 +56,7 @@ export function createWorkspaceNavigation(
     if (total <= 0) return;
     const target = clampRow(position, total);
     applyScrollOffset(center ? centeredTop(target) : target, total);
-    if (!pageReady) void queries.requestViewportPage(workspace.pageAt(target));
+    if (!pageReady) return queries.requestViewportPage(workspace.pageAt(target));
   };
 
   // Inputs can change before the debounced query advances its revision.
@@ -175,7 +175,11 @@ export function createWorkspaceNavigation(
           missingBookmark();
           return;
         }
-        scrollToRow(position, true, needsPageCheck);
+        const loading = scrollToRow(position, true, needsPageCheck);
+        if (source && loading) {
+          await loading;
+          if (!isCurrent()) return;
+        }
         if (showContext || source) location.set({ rowIndex, bookmark: !!showContext });
         return true;
       }

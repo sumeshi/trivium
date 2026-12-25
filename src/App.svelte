@@ -460,9 +460,11 @@ The project stays in Recent either way.`,
     const guard = () => projectController.navigationGuard(() =>
       projectId === $projectState.selectedProjectId && !workspaceBlocked && !sidebarOpen);
     let current = guard();
-    if (projectId !== $projectState.selectedProjectId &&
-      !await handleSelectProject(projectId, () => { current = guard(); })) return;
-    if (current() && activeView) visit(activeView, current);
+    const switching = projectId !== $projectState.selectedProjectId;
+    if (switching && !await handleSelectProject(projectId, () => { current = guard(); })) return;
+    if (!current() || !activeView) return;
+    if (switching && projectTabs && document.activeElement === document.body) projectTabs.focusCurrentTab();
+    visit(activeView, current);
   }
 
   async function jumpToSource({ projectId, rowIndex }: import('./lib/analysis/logs').RowTarget) {

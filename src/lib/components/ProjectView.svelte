@@ -64,8 +64,14 @@
   export let jumpToSource: (target: RowTarget) => void = () => {};
   let investigation: Investigation | null = null;
 
-  export function jumpFromLog(id: string, index: number, current?: () => boolean) {
-    if (projectDetail.project.meta.id === id) queueJump(() => navigation.jumpToSourceRow(index, current));
+  export function jumpFromLog(id: string, index: number, current = () => true) {
+    if (projectDetail.project.meta.id !== id) return;
+    const opener = document.activeElement;
+    queueJump(async () => {
+      if (!await navigation.jumpToSourceRow(index, current)) return;
+      await tick();
+      if (current() && $rowLocation?.rowIndex === index) dataTable?.focusSourceRow(index, opener);
+    });
   }
 
   export let projectDetail: LoadProjectResponse;
@@ -879,8 +885,8 @@
       logs={getOpenLogs().map(log => log.id === projectDetail.project.meta.id
         ? { ...log, view: view.buildViewState(0) } : log)}
       on:close={() => investigation = null}
-      on:submit={event => { investigation = null; dispatch('openLogResults', event.detail); }}
-      on:jump={event => { investigation = null; jumpToSource(event.detail); }} />
+      on:submit={event => dispatch('openLogResults', event.detail)}
+      on:jump={event => jumpToSource(event.detail)} />
   {/if}
   <DataTable {analysisBusy} {canSearchLogs} bind:this={dataTable} on:investigate={event => investigation = event.detail} {closing} {columnWidths} {noteColumnWidth} {ensureRangeLoaded} {saveDateTimeFormat} rowLocation={$rowLocation}
     on:nearby={(event) => dispatch('openNearbyResults', event.detail)}

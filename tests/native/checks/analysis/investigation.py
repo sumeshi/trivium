@@ -17,6 +17,11 @@ def _dismiss_on_backdrop(web, selector):
     wait_for(lambda: web.script("return !document.querySelector(arguments[0])", selector), bool, f"backdrop dismisses {selector}")
 
 
+def _focused(web, selector):
+    wait_for(lambda: web.script("return document.activeElement?.matches(arguments[0])", selector),
+             bool, f"focus reaches {selector}")
+
+
 def verify_investigation(web, data, root, evidence):
     dialog = ".investigation"
     token = "token  x7 "
@@ -54,6 +59,7 @@ def verify_investigation(web, data, root, evidence):
             return s.scrollHeight-s.clientHeight-s.scrollTop;
     """), lambda gap: gap is not None and abs(gap) <= 1, "comparison stays at the bottom as the final field wraps")
     _dismiss_on_backdrop(web, dialog)
+    _focused(web, ".table-meta-left a")
     web.tap(web.node('[aria-label="Select all matching rows"]'))
     web.named("Actions for column client")
     web.named("Search this column", ".column-context-menu")
@@ -95,7 +101,14 @@ def verify_investigation(web, data, root, evidence):
     web.named("Deselect all", "#ignored-fields")
     web.named("Close fields to ignore", "#ignored-fields")
     assert web.script("return document.querySelector('.investigation .indices button').textContent") == "#2"
-    _dismiss_on_backdrop(web, dialog)
+    web.named("#2", dialog)
+    _focused(web, '.data-row[data-row-index="1"] button.cell[data-column-id]')
+    web.press("\ue007")
+    web.named("Next row", ".row-detail-navigation")
+    wait_for(lambda: web.script("return document.querySelector('.row-detail-dialog a.row-detail-number')?.textContent"),
+             lambda label: label == "#3", "row details advance from the comparison target")
+    web.tap(web.node(".row-detail-dialog a.row-detail-number"))
+    _focused(web, '.data-row[data-row-index="2"] button.cell[data-column-id]')
     web.named("Actions for column agent")
     web.named("Hide this column", ".column-context-menu")
     web.write('[aria-label="Search rows"]', "abc")
@@ -124,9 +137,18 @@ def verify_investigation(web, data, root, evidence):
     preview(second, 3, "999/1000", "")
     web.named("Close", dialog)
     wait_for(lambda: web.script("return !document.querySelector('.investigation')"), bool, "timeline closes")
+    _focused(web, f'#project-tab-{first["id"]}')
     assert web.results(2)["search"] == "abc"
     web.write('[aria-label="Search rows"]', "")
     web.results(3)
+
+    origin = f'.data-row[data-row-index="0"] button[data-column-id="{first["columns"][1]["id"]}"]'
+    web.script("arguments[0].focus()", web.node(origin))
+    web.press("\ue03a", modifier="shift")
+    web.named("Search across logs…", ".cell-context-menu")
+    web.node(".investigation[open]")
+    web.press("\ue00c")
+    _focused(web, origin)
 
     total_logs = len(_tabs(web))
 
@@ -248,6 +270,7 @@ def verify_investigation(web, data, root, evidence):
     web.wait_ipc("locate_project_row", checkpoint, {"projectId": second["id"], "rowIndex": 0})
     assert web.results(2)["search"] == "xyz"
     web.node('.data-row[data-row-index="0"] .index[aria-current="location"]')
+    _focused(web, '.data-row[data-row-index="0"] button.cell[data-column-id]')
     check_temporary_tab(result)
     _menu(web, result)
     assert not web.script("return !!document.querySelector('.project-tab-context-menu [aria-label=\"Copy source path\"]')")
