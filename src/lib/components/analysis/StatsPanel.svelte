@@ -10,7 +10,7 @@
   import { shortTimelineLabel } from "../../analysis/timelineRange";
   import ValueCountList from "./ValueCountList.svelte";
   import { useWorkspace } from "../../workspace/context";
-  const { analysisQuery, requestAnnotationRefresh, resultAnnotationVersion, backend, columnLabels, projectDetail, createReadScope } = useWorkspace();
+  const { analysisQuery, beginPanelRead, requestAnnotationRefresh, resultAnnotationVersion, backend, columnLabels, projectDetail, createReadScope } = useWorkspace();
   const reads = createReadScope();
 
   export let resultReady: boolean;
@@ -108,6 +108,7 @@
       histogramError = `Choose between ${MIN_HISTOGRAM_BUCKETS} and ${MAX_HISTOGRAM_BUCKETS} histogram buckets.`;
       return;
     }
+    const observe = beginPanelRead(activeProjectId, spec.expectedResultToken);
     await histogramRequests.run(
       () => reads.run("histogram", api, (requestId) => api.histogram({
         requestId,
@@ -117,7 +118,10 @@
         asDatetime: activeMode === "datetime",
         ...spec,
       })),
-      next => { loadedHistogram = next; },
+      next => {
+        observe(next.annotation_snapshot);
+        loadedHistogram = next;
+      },
     );
   };
 

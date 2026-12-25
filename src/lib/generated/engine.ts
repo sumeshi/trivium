@@ -275,6 +275,7 @@ tags: Array<string>,
  * Independent bookmark flag.
  */
 bookmarked: boolean, };
+export type AnnotationVersion = { revision: number, generation?: string, };
 export type AnnotationChange = { previousFlag: string, flag: string, bookmarked: boolean, bookmarkChanged: boolean, tagsChanged: boolean, };
 export type UpdateFlagResponse = {
 /**
@@ -516,7 +517,7 @@ export type TimeAnalysisPayload = { projectId: string, column: string,
 asDatetime?: boolean, gapSeconds?: number, sessionMinutes?: number, burstWindowSeconds?: number, burstMin?: number, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
 export type GroupTreePayload = { projectId: string, groupColumns: Array<string>, groupGranularities?: Array<GroupGranularity>, timeColumn?: string | null, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
 export type TagCount = { tag: string, count: number, };
-export type TagInventory = { tags: Array<TagCount>, total: number, offset: number, pageSize: number, };
+export type TagInventory = { tags: Array<TagCount>, total: number, offset: number, pageSize: number, annotation_snapshot: AnnotationVersion, };
 export type ExtractScope = "all" | "filtered";
 export type ExtractPayload = { projectId: string, columns: Array<string>, format: FormatDefinition, scope: ExtractScope, expectedResultToken?: string, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
 export type LogQuery = { projectId: string, filters: QueryFilters, literal: string, time: string | null, };
@@ -549,7 +550,7 @@ export type Histogram = { column: string, kind: string, buckets: Array<Histogram
 /**
  * Present values that could not be parsed under the requested interpretation.
  */
-invalid: number, outside: number, full_range: HistogramRangeInfo | null, auto_focused: boolean, tags?: HistogramTagBreakdown, };
+invalid: number, outside: number, full_range: HistogramRangeInfo | null, auto_focused: boolean, tags?: HistogramTagBreakdown, annotation_snapshot?: AnnotationVersion, };
 export type TimeSpan = {
 /**
  * Original endpoint text for display and evidence inspection.

@@ -103,6 +103,9 @@ pub struct Histogram {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub tags: Option<HistogramTagBreakdown>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub annotation_snapshot: Option<crate::storage::AnnotationVersion>,
 }
 
 /// Equal-width buckets over the filtered row indexes. Every present value lands in one bucket.
@@ -231,6 +234,7 @@ fn integer_histogram<'a>(
         full_range: None,
         auto_focused: false,
         tags: None,
+        annotation_snapshot: None,
     })
 }
 

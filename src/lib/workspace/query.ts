@@ -192,6 +192,13 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     if (get(workspace.selectedCount) > 0 && !get(workspace.selectionNeedsValidation)) invalidateSelection();
   };
 
+  function beginPageRead(projectId: string) {
+    // A forced refresh can join an in-flight page. Only a later read can satisfy it.
+    const sequence = get(workspace.annotationRefreshRequested);
+    const fresh = workspace.beginAnnotationRead(projectId);
+    return (snapshot: AnnotationSnapshot) => sequence === get(workspace.annotationRefreshRequested) && fresh(snapshot);
+  }
+
   const loadPage = async (pageIndex: number, {
     force = false, owner = "explicit", observe, initial,
   }: {
@@ -227,7 +234,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     const offset = page * limit;
     const timing = beginPageTiming(offset, limit);
     pageRequests.set(key, request);
-    const initialCurrent = initial && workspace.beginAnnotationRead(projectId);
+    const initialCurrent = initial && beginPageRead(projectId);
     const filters = get(workspace.appliedFilters);
     const payload = {
       projectId, ...filters, searchColumns: [...filters.searchColumns],
@@ -243,7 +250,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
               (request.owner !== "viewport" || wantedPages.has(page)), async () => {
               request.running = true;
               try {
-                const annotationsCurrent = workspace.beginAnnotationRead(projectId);
+                const annotationsCurrent = beginPageRead(projectId);
                 const selectionToCheck = get(workspace.selectionNeedsValidation)
                   ? { revision: selectionRevision, selected: get(workspace.rowSelection) } : null;
                 timing?.mark("dispatched");
@@ -357,7 +364,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     const pageColumns = get(workspace.pageColumns);
     const limit = sizeForProjection();
     const offset = Math.floor(position / limit) * limit;
-    const fresh = workspace.beginAnnotationRead(projectId);
+    const fresh = beginPageRead(projectId);
     const page = await runLookup(isCurrent, requestId => options.backend.queryProjectRows({
       ...query, projectId, requestId, offset, limit, pageColumns,
     }));

@@ -10,6 +10,7 @@ globalThis.__annotations = writable({});
 globalThis.__workspace = {
   backend: writable(backend),
   currentProjectId: writable('case'),
+  beginPanelRead: () => () => false,
   createReadScope: () => ({ run: (_key, _api, callback) => callback('read'), cancel() {}, dispose() {} }),
 };
 const Panel = await compileHeadless('annotations/TagsPanel');
@@ -76,6 +77,7 @@ globalThis.__annotations = writable({});
 globalThis.__workspace = {
   backend: writable(backend),
   currentProjectId: writable('case'),
+  beginPanelRead: () => () => false,
   createReadScope: () => ({ run: (_key, _api, callback) => callback('read'), cancel() {}, dispose() {} }),
 };
 const Panel = await compileHeadless('annotations/TagsPanel');

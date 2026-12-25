@@ -183,7 +183,19 @@ fn panels_check_the_ordered_table_before_narrowing_to_an_observation() {
         0
     );
     assert_eq!(stats().unwrap().unique, 2);
-    histogram().unwrap();
+    let inventory = ops::tags::list_project_tags(
+        &store,
+        ops::tags::ListProjectTagsPayload {
+            project_id: id,
+            offset: 0,
+        },
+        &job,
+    )
+    .unwrap();
+    let snapshot =
+        json!({"revision": page.annotation_revision, "generation": page.annotation_generation});
+    assert_eq!(json!(inventory)["annotation_snapshot"], snapshot);
+    assert_eq!(json!(histogram().unwrap())["annotation_snapshot"], snapshot);
     time().unwrap();
     group_csv().unwrap();
 

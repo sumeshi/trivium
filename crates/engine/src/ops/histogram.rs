@@ -83,8 +83,9 @@ pub fn histogram_with_job(
         .range
         .as_ref()
         .map(|range| (range.min.as_str(), range.max.as_str()));
+    let snapshot = source.annotation_version;
     source.analyze_column(&projection[0], payload.as_datetime, job, |column, kind| {
-        histogram_series_annotated_kind(
+        let mut result = histogram_series_annotated_kind(
             &projection[0],
             column,
             payload.buckets as usize,
@@ -95,6 +96,8 @@ pub fn histogram_with_job(
             payload.tag_breakdown,
             column.datetime_format.as_ref(),
             job,
-        )
+        )?;
+        result.annotation_snapshot = Some(snapshot);
+        Ok(result)
     })
 }

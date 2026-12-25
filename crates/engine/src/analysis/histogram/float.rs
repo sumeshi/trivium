@@ -233,6 +233,7 @@ pub(super) fn histogram<'a>(
         full_range: None,
         auto_focused: false,
         tags: None,
+        annotation_snapshot: None,
     };
     let bins = bounds
         .map(|(min, max)| ExactBins::new(min, max, buckets, job))

@@ -589,6 +589,22 @@ test("Retry after restoring a cancelled search refreshes analyses opened before 
   forgetAnnotationVersion("query-state");
 });
 
+test("a refresh joined to an in-flight page still reads the newer annotations", async () => {
+  const { workspace, queries, calls } = queryStateSetup();
+  workspace.observeAnnotations({ revision: 2 });
+  const pending = queries.requestPage(0);
+  await settle();
+  workspace.requestAnnotationRefresh();
+  calls[0].resolve(TOTAL, 2);
+  await settle();
+  assert.equal(calls.length, 2);
+  calls[1].resolve(TOTAL, 3);
+  await pending;
+  assert.equal(workspace.annotationSnapshot().revision, 3);
+  workspace.dispose();
+  forgetAnnotationVersion("query-state");
+});
+
 test("a new annotation revision refreshes analyses once without invalidating fresh page reads", async () => {
   const { workspace, queries, calls, filters } = queryStateSetup();
   queries.initialize({ ...filters(), flagFilter: "critical" });

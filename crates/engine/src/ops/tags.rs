@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    error::AppError, jobs::JobContext, storage::existing_annotation_connection,
+    error::AppError,
+    jobs::JobContext,
+    storage::{existing_annotation_connection, AnnotationVersion},
     store::ProjectsStore,
 };
 
@@ -35,6 +37,8 @@ pub struct TagInventory {
     pub total: usize,
     pub offset: usize,
     pub page_size: usize,
+    #[serde(rename = "annotation_snapshot")]
+    pub annotation_snapshot: AnnotationVersion,
 }
 
 pub fn list_project_tags(
@@ -60,11 +64,16 @@ fn read_tag_inventory(
 ) -> Result<TagInventory, AppError> {
     let mut db = existing_annotation_connection(path)?;
     let tx = db.transaction().map_err(anyhow::Error::from)?;
-    crate::storage::annotation_state(&tx)?;
-    tag_inventory(&tx, offset, job).map_err(AppError::from)
+    let snapshot = crate::storage::annotation_state(&tx)?.version;
+    tag_inventory(&tx, offset, snapshot, job).map_err(AppError::from)
 }
 
-fn tag_inventory(db: &Connection, offset: usize, job: &JobContext) -> Result<TagInventory> {
+fn tag_inventory(
+    db: &Connection,
+    offset: usize,
+    annotation_snapshot: AnnotationVersion,
+    job: &JobContext,
+) -> Result<TagInventory> {
     let mut statement = db.prepare(
         "SELECT annotations.row_id, tag.value
          FROM annotations CROSS JOIN json_each(annotations.entry, '$.tags') AS tag
@@ -104,6 +113,7 @@ fn tag_inventory(db: &Connection, offset: usize, job: &JobContext) -> Result<Tag
         total,
         offset,
         page_size: PAGE_SIZE,
+        annotation_snapshot,
     })
 }
 
@@ -166,7 +176,8 @@ mod tests {
         tags_for(&db, 3, &["beta", "alpha", "beta"]);
         tags_for(&db, 9, &[" alpha ", "日本語"]);
         tags_for(&db, 10, &[]);
-        let result = tag_inventory(&db, 0, &JobContext::none()).unwrap();
+        let result =
+            tag_inventory(&db, 0, AnnotationVersion::default(), &JobContext::none()).unwrap();
         let counts: Vec<_> = result
             .tags
             .iter()
@@ -194,11 +205,11 @@ mod tests {
             .collect();
         tags_for(&db, 0, &tags.iter().map(String::as_str).collect::<Vec<_>>());
         let job = JobContext::none();
-        let first = tag_inventory(&db, 0, &job).unwrap();
+        let first = tag_inventory(&db, 0, AnnotationVersion::default(), &job).unwrap();
         assert_eq!(first.total, PAGE_SIZE + 1);
         assert_eq!(first.tags.len(), PAGE_SIZE);
         assert_eq!(first.tags[0].tag, "tag-000");
-        let last = tag_inventory(&db, usize::MAX, &job).unwrap();
+        let last = tag_inventory(&db, usize::MAX, AnnotationVersion::default(), &job).unwrap();
         assert_eq!(last.offset, PAGE_SIZE);
         assert_eq!(last.tags.len(), 1);
         assert_eq!(last.tags[0].tag, format!("tag-{PAGE_SIZE:03}"));

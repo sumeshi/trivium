@@ -20,7 +20,7 @@
   import { annotationVersions } from '../../annotations/annotationVersions';
   import { useWorkspace } from "../../workspace/context";
   const {
-    appliedFilters, analysisQuery, requestAnnotationRefresh, resultAnnotationVersion, backend, columnLabels, projectDetail, filterByRange, clearTimelineRange, createReadScope,
+    appliedFilters, analysisQuery, beginPanelRead, requestAnnotationRefresh, resultAnnotationVersion, backend, columnLabels, projectDetail, filterByRange, clearTimelineRange, createReadScope,
   } = useWorkspace();
 
   const reads = createReadScope();
@@ -48,6 +48,7 @@
   let autoFocus = true;
   let loading = false;
   let lastRequestKey = "";
+  let lastAnnotationVersion = 0;
   let requestTimer: ReturnType<typeof setTimeout> | null = null;
   let queued: Parameters<typeof loadHistogram> | null = null;
   let inFlight = false;
@@ -237,6 +238,7 @@
     focus: boolean,
     mode: typeof view
   ) => {
+    const observe = beginPanelRead(activeProjectId, spec.expectedResultToken);
     await requests.run(
       current => requestTimelineHistogram(
         () => !destroyed && resultReady && current(),
@@ -253,6 +255,10 @@
         }))),
       next => {
         if (!next) return;
+        if (observe(next.annotation_snapshot)) {
+          // This histogram already includes the snapshot it just published.
+          lastAnnotationVersion = $annotationVersions[activeProjectId]?.[mode] ?? 0;
+        }
         const nextBuckets = timelinePlotBuckets(next.buckets);
         const inspected = inspectedIndex === null ? null : buckets[inspectedIndex];
         const replacement = inspectedIndex === null ? null : nextBuckets[inspectedIndex];
@@ -321,8 +327,9 @@
 
   $: requestKey = JSON.stringify([
     resetKey, $analysisQuery.sortKey, $analysisQuery.sortDirection, $analysisQuery.expectedResultToken,
-    zoomRange, autoFocus, view, $resultAnnotationVersion, $annotationVersions[projectId]?.[view] ?? 0,
+    zoomRange, autoFocus, view, $resultAnnotationVersion,
   ]);
+  $: annotationVersion = $annotationVersions[projectId]?.[view] ?? 0;
   $: if (!resultReady) pauseGesture();
   $: if (!$backend || !projectId || !column || (!resultReady && loading)) {
     // Ignore any response that was already in flight.
@@ -332,8 +339,9 @@
     lastRequestKey = "";
     pauseGesture();
     error = "";
-  } else if (resultReady && requestKey !== lastRequestKey) {
+  } else if (resultReady && (requestKey !== lastRequestKey || annotationVersion !== lastAnnotationVersion)) {
     lastRequestKey = requestKey;
+    lastAnnotationVersion = annotationVersion;
     scheduleHistogram($backend, projectId, column, zoomRange, $analysisQuery, autoFocus, view);
   }
 

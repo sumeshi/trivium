@@ -329,7 +329,10 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
       && (start === lastSnapshot || sameSnapshot(snapshot, lastSnapshot));
   }
 
-  function observeAnnotations(snapshot: AnnotationSnapshot, ownEdit = false): boolean {
+  function observeAnnotations(
+    snapshot: AnnotationSnapshot,
+    { ownEdit, verifiedToken }: { ownEdit?: boolean; verifiedToken?: string } = {},
+  ): boolean {
     if (sameSnapshot(lastSnapshot, snapshot)) return false;
     const unseenChange = lastSnapshot.revision >= 0 && !ownEdit;
     lastSnapshot = snapshot;
@@ -337,7 +340,9 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     if (projectId) invalidateAnnotationAnalyses(projectId, snapshot);
     if (unseenChange) {
       externalAnnotationRevision.update(value => value + 1);
-      if (observeResultChange() && get(selectedCount) > 0) {
+      // A successful histogram with the current token already verified row membership and order.
+      const sameRows = verifiedToken !== undefined && verifiedToken === get(resultToken);
+      if (!sameRows && observeResultChange() && get(selectedCount) > 0) {
         selectionNeedsValidation.set(true);
       }
       resetPageCache();
@@ -346,8 +351,8 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   }
 
   // Auxiliary reads can discover changes without delivering a new table page.
-  function refreshAnnotations(snapshot: AnnotationSnapshot) {
-    if (observeAnnotations(snapshot)) requestAnnotationRefresh();
+  function refreshAnnotations(snapshot: AnnotationSnapshot, verifiedToken?: string) {
+    if (observeAnnotations(snapshot, { verifiedToken })) requestAnnotationRefresh();
   }
 
   /** Backend counts describe committed annotations; add only outstanding changes. */
@@ -454,7 +459,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
       state.patches.delete(sequence);
       publishAnnotation(rowIndex, state);
       if (current) {
-        if (observeAnnotations(committed, ownEdit)) {
+        if (observeAnnotations(committed, { ownEdit })) {
           needsAnnotationRefresh = true;
         }
         flaggedCount.set(Math.max(0, updated.flaggedRecords + pendingFlagDelta()));
@@ -671,6 +676,19 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     applyAnnotationCounts,
     annotationSnapshot: () => lastSnapshot,
     beginAnnotationRead,
+    beginPanelRead(projectId: string, verifiedToken?: string) {
+      const fresh = beginAnnotationRead(projectId);
+      return (snapshot?: AnnotationSnapshot) => {
+        if (!snapshot || disposed || get(currentProjectId) !== projectId) return false;
+        if (!fresh(snapshot)) {
+          // A concurrent edit makes the order ambiguous. Recheck against the table.
+          if (!sameSnapshot(snapshot, lastSnapshot)) requestAnnotationRefresh();
+          return false;
+        }
+        refreshAnnotations(snapshot, verifiedToken);
+        return true;
+      };
+    },
     prepareDetailRead,
     observeAnnotations,
     refreshAnnotations,

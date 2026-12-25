@@ -46,14 +46,12 @@
     try {
       await awaitAnnotationWritesChecked([query.projectId], 'Bookmarks', undefined, isCurrent);
       if (!isCurrent()) return;
-      const fresh = workspace.beginAnnotationRead(query.projectId);
+      const observe = workspace.beginPanelRead(query.projectId);
       const page = await reads.run('bookmarks', api, requestId => api.queryProjectRows({
         ...query, offset, limit: pageSize, requestId,
       }));
       if (!isCurrent()) return;
-      const snapshot = readSnapshot(page);
-      if (!fresh(snapshot)) throw new Error('Bookmarks changed while loading. Please retry.');
-      workspace.refreshAnnotations(snapshot);
+      if (!observe(readSnapshot(page))) throw new Error('Bookmarks changed while loading. Please retry.');
       // The page already includes any revision it just published.
       request.version = latestVersion();
       if (offset > 0 && offset >= page.total_filtered_rows) {

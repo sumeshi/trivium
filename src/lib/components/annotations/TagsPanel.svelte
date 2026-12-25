@@ -10,7 +10,7 @@
   import { tagLabel, tagSearch } from '../../filters/tagSearch';
   import { useWorkspace } from '../../workspace/context';
 
-  const { backend, currentProjectId, createReadScope } = useWorkspace();
+  const { backend, currentProjectId, createReadScope, beginPanelRead } = useWorkspace();
   const dispatch = createEventDispatcher<{ search: { query: string }; filter: { tag: string } }>();
   const reads = createReadScope();
   const requests = createLatestRequest();
@@ -40,12 +40,14 @@
     loading = true;
     error = '';
     try {
+      const observe = beginPanelRead(projectId);
       const result = await reads.run('tags', api, requestId =>
         api.listProjectTags({ projectId, offset: requestedOffset, requestId }));
       if (!isCurrent()) return;
+      observe(result.annotation_snapshot);
       inventory = result;
       // The response already contains the page the engine clamped to.
-      lastKey = pageKey(projectId, result.offset, revision);
+      lastKey = pageKey(projectId, result.offset, get(annotationVersions)[projectId]?.tags ?? 0);
       offset = result.offset;
       void keepPageFocus(result);
     } catch (cause) {

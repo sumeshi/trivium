@@ -1070,6 +1070,10 @@ fn analysis_limits_accept_documented_boundaries() {
     );
     let default_histogram = cli.call("histogram", json!({"projectId": id, "column": column}));
     assert_eq!(
+        default_histogram["annotation_snapshot"],
+        json!({"revision": 0})
+    );
+    assert_eq!(
         default_histogram["buckets"].as_array().unwrap().len(),
         DEFAULT_BUCKETS
     );

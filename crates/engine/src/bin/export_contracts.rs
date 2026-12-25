@@ -73,6 +73,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ops::projects::datetime_format::DateTimeFormatPreview,
         ops::projects::datetime_format::DateTimeFormatSetting,
         models::FlagEntry,
+        trivium_engine::storage::AnnotationVersion,
         models::AnnotationChange,
         models::UpdateFlagResponse,
         ops::view::ViewStateLoad,

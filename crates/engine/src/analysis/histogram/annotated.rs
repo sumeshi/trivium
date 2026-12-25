@@ -303,6 +303,7 @@ pub(super) fn datetime_histogram<'a>(
         full_range,
         auto_focused: suggested.is_some(),
         tags,
+        annotation_snapshot: None,
     })
 }
 

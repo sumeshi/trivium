@@ -18,6 +18,7 @@ for(const name of ['TimePanel','TimelinePanel']){
   columnLabels:writable(new Map()),
   analysisQuery:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
   filterByRange(){throw Error('Retiring analysis must not change filters.');},
+  beginPanelRead: () => () => false,
   createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){cancelled++;},cancelAll(){cancelled++;},dispose(){}})};
  const Panel=await compileHeadless('analysis/'+name);
  const timeInputs=column=>name==='TimePanel'?{inputs:{...DEFAULT_TIME_ANALYSIS_INPUTS,column}}:{column};
@@ -281,6 +282,7 @@ for(const settled of [true,false]){
   projectDetail:writable({project:{meta:{id:'case'}},columns:['amount','message'],column_kinds:{amount:'int',message:'string'}}),
   columnLabels:writable(new Map()),
   analysisQuery:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
+  beginPanelRead: () => () => false,
   createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){cancelled++;},cancelAll(){cancelled++;},dispose(){}})};
  const Panel=await compileHeadless('analysis/StatsPanel');
  const panel=await mountHeadless(Panel,{resultReady:true,column:'amount',rareMax:2,bucketCount:3});
@@ -327,6 +329,7 @@ const api = {
 globalThis.__annotations = writable({});
 globalThis.__workspace = {backend:writable(api), analysisQuery:appliedFilters, columnLabels:writable(new Map()),
   projectDetail:writable({project:{meta:{id:'case'}}, columns:['score'], column_kinds:{score:'int'}}),
+  beginPanelRead: () => () => false,
   createReadScope: () => ({run: (_key, _api, work) => work('request'),cancel(){},cancelAll(){},dispose(){}})};
 const panel = await mountHeadless(await compileHeadless('analysis/StatsPanel'), {resultReady:true,column:'score'});
 await tick();
@@ -388,6 +391,7 @@ globalThis.__workspace={backend:writable(api),
  projectDetail:writable({project:{meta:{id:'case'}},columns:['amount'],column_kinds:{amount:'int'}}),
  columnLabels:writable(new Map()),
  analysisQuery:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
+ beginPanelRead: () => () => false,
  createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){},cancelAll(){},dispose(){}})};
 const panel=await mountHeadless(await compileHeadless('analysis/StatsPanel'),{
  resultReady:true,column:'amount',rareMax:MIN_RARE_MAX,bucketCount:MAX_HISTOGRAM_BUCKETS});
@@ -411,4 +415,45 @@ await flush();
 assert.equal(histogramCalls.length,requested,'an explicit zero bucket count must not request a histogram');
 assert.match(panel.$capture_state().histogramError,new RegExp(String(MIN_HISTOGRAM_BUCKETS)));
 panel.$destroy();
+`));
+
+test('a panel reading a restored copy refreshes the table without repeating its own scan', () => runSvelteTest(String.raw`
+const {mock}=await import('node:test');
+const {get}=await import('svelte/store');
+const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
+globalThis.__annotations=(await import('./src/lib/annotations/annotationVersions.ts')).annotationVersions;
+mock.timers.enable({apis:['setTimeout']});
+const flush=()=>new Promise(resolve=>setImmediate(resolve));
+for(const name of ['analysis/TimelinePanel','analysis/StatsPanel','annotations/TagsPanel']){
+ const w=globalThis.__workspace=createWorkspaceController();
+ w.currentProjectId.set(name);
+ w.projectDetail.set({project:{meta:{id:name}},columns:['time'],column_kinds:{time:'datetime'}});
+ w.appliedFilters.update(filters=>({...filters,flagFilter:'safe|critical'}));
+ w.resultToken.set('unchanged');
+ w.observeAnnotations({revision:1,generation:'old'});
+ const snapshot={revision:1,generation:'restored'};
+ let scans=0;
+ w.backend.set({
+  cancelRequest:async()=>0,
+  columnStats:async()=>({column:'time',kind:'datetime',missing:0,top:[],rare:[]}),
+  histogram:async({expectedResultToken})=>{
+   assert.equal(expectedResultToken,'unchanged');
+   scans++;
+   return {column:'time',kind:'datetime',buckets:[],missing:0,invalid:0,outside:0,full_range:null,annotation_snapshot:snapshot};
+  },
+  listProjectTags:async()=>{
+   scans++;
+   return {tags:[],total:0,offset:0,pageSize:100,annotation_snapshot:snapshot};
+  },
+ });
+ const panel=await mountHeadless(await compileHeadless(name),name.startsWith('analysis')?{column:'time',resultReady:true}:{});
+ await flush();
+ for(let i=0;i<2;i++){mock.timers.tick(200);await flush();}
+ assert.deepEqual(w.annotationSnapshot(),snapshot,name);
+ assert.equal(get(w.annotationRefreshRequested),1,name);
+ assert.equal(scans,1,name);
+ panel.$destroy();
+ w.dispose();
+}
+mock.timers.reset();
 `));

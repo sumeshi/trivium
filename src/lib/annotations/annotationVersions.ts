@@ -1,5 +1,5 @@
 import { get, writable } from "svelte/store";
-import type { AnnotationChange, GroupKind, QueryRowsResponse, TagCondition } from "../generated/engine";
+import type { AnnotationChange, AnnotationVersion, GroupKind, QueryRowsResponse, TagCondition } from "../generated/engine";
 import type { ConditionNode, QueryFilters } from "../types";
 
 export type RowChange = AnnotationChange & { unchangedTagsFor?: QueryFilters };
@@ -22,7 +22,7 @@ type AnnotationEvent = { projectId: string } & (
 
 // Revisions are ordered only within one copy of a project. A restored copy can
 // have a smaller revision, or the same revision with a different generation.
-export type AnnotationSnapshot = { revision: number; generation?: string };
+export type AnnotationSnapshot = AnnotationVersion;
 type AnnotationCommit = AnnotationSnapshot & { previousGeneration?: string };
 
 export function readSnapshot(page: Pick<QueryRowsResponse, "annotation_revision" | "annotation_generation">): AnnotationSnapshot {
