@@ -27,7 +27,7 @@ fn input_format_changes_sort_locate_and_filter_without_reusing_old_membership() 
     fs::write(
         &source,
         format!(
-            "date,type\n01/02/2024,keep alpha\n02/01/2024,keep beta\n03/01/2024,drop\ninvalid,keep\n\"{}02/02/2024\",keep\n",
+            "date,type\n01/02/2024,keep alpha\n02/01/2024,keep beta\n03/01/2024,drop\n2024-02-15,keep\n\"{}02/02/2024\",keep\n",
             " ".repeat(160)
         ),
     )

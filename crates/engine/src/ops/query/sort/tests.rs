@@ -171,6 +171,11 @@ fn native_datetime_units_and_selected_indices_keep_source_ties() {
     let values = Series::new("value".into(), &[3_i64, 1, 2, 1])
         .cast(&DataType::Datetime(TimeUnit::Nanoseconds, None))
         .unwrap();
+    let custom = DateTimeFormat::compile("dd/MM/yyyy").unwrap();
+    assert!(matches!(
+        build_sort_key(&values, 0, Some(&custom)),
+        SortKey::Text(_)
+    ));
     let frame = DataFrame::new_infer_height(vec![values.into()]).unwrap();
     let selected = vec![3, 0, 1];
     assert_eq!(
@@ -242,7 +247,7 @@ fn case_insensitive_sort_lookup_prefers_an_exact_source_name() {
 }
 
 #[test]
-fn custom_sort_compares_valid_instants_and_falls_back_for_invalid_values() {
+fn custom_sort_compares_valid_instants_without_auto_detecting_other_formats() {
     let values = [
         Some("12/01/2024"),
         Some("02/02/2024"),
@@ -256,8 +261,8 @@ fn custom_sort_compares_valid_instants_and_falls_back_for_invalid_values() {
     let frame =
         DataFrame::new_infer_height(vec![Series::new("date".into(), &values).into()]).unwrap();
     for (direction, expected) in [
-        ("asc", [3, 6, 0, 2, 1, 4, 5]),
-        ("desc", [5, 4, 1, 0, 2, 6, 3]),
+        ("asc", [6, 0, 2, 1, 4, 3, 5]),
+        ("desc", [5, 3, 4, 1, 0, 2, 6]),
     ] {
         assert_eq!(
             sort_row_indices(

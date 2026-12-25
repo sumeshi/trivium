@@ -35,9 +35,9 @@ fn build_sort_key<'a>(
         if let Some((nanos, _)) = anyvalue_text(&value).and_then(|text| format.parse(&text)) {
             return SortKey::Datetime(i128::from(nanos));
         }
-        // Invalid custom-format values keep their normal numeric/text key
-        // instead of falling into the null/missing bucket.
     }
+    // A failed custom parse keeps the numeric or text key, never an inferred date.
+    let auto_datetime = datetime_format.is_none();
     // Native temporal values already have a unit. Scaling through i128 keeps
     // nanoseconds intact without parsing a display string or guessing epochs.
     match value {
@@ -49,7 +49,9 @@ fn build_sort_key<'a>(
         AnyValue::UInt16(value) => return SortKey::Int(i128::from(value)),
         AnyValue::UInt32(value) => return SortKey::Int(i128::from(value)),
         AnyValue::UInt64(value) => return SortKey::Int(i128::from(value)),
-        AnyValue::Datetime(value, unit, _) | AnyValue::DatetimeOwned(value, unit, _) => {
+        AnyValue::Datetime(value, unit, _) | AnyValue::DatetimeOwned(value, unit, _)
+            if auto_datetime =>
+        {
             let scale = match unit {
                 TimeUnit::Nanoseconds => 1,
                 TimeUnit::Microseconds => 1_000,
@@ -57,13 +59,13 @@ fn build_sort_key<'a>(
             };
             return SortKey::Datetime(i128::from(value) * scale);
         }
-        AnyValue::Date(days) => {
+        AnyValue::Date(days) if auto_datetime => {
             return SortKey::Datetime(i128::from(days) * 86_400 * 1_000_000_000);
         }
-        AnyValue::Time(nanos) => return SortKey::Datetime(i128::from(nanos)),
+        AnyValue::Time(nanos) if auto_datetime => return SortKey::Datetime(i128::from(nanos)),
         AnyValue::String(text) => {
             let text = text.trim();
-            if let Some(key) = parsed_text_key(text) {
+            if let Some(key) = parsed_text_key(text, auto_datetime) {
                 return key;
             }
             // ASCII lowercase is byte-for-byte unchanged. Other strings keep
@@ -85,11 +87,12 @@ fn build_sort_key<'a>(
         return SortKey::Missing;
     };
     let text = text.trim();
-    parsed_text_key(text).unwrap_or_else(|| SortKey::Text(Cow::Owned(text.to_lowercase())))
+    parsed_text_key(text, auto_datetime)
+        .unwrap_or_else(|| SortKey::Text(Cow::Owned(text.to_lowercase())))
 }
 
 // These are comparison keys only. Never rewrite the stored/displayed cell.
-fn parsed_text_key(text: &str) -> Option<SortKey<'static>> {
+fn parsed_text_key(text: &str, auto_datetime: bool) -> Option<SortKey<'static>> {
     // Share ordered conditions' numeric grammar; punctuation inside source
     // text must not silently become a different number during sorting.
     if let Ok(integer) = text.parse::<i128>() {
@@ -98,8 +101,8 @@ fn parsed_text_key(text: &str) -> Option<SortKey<'static>> {
     if let Some(number) = ExactNumber::parse(text) {
         return Some(SortKey::Number(Box::new(number)));
     }
-    if let Some(nanos) = parse_datetime_nanos(text) {
-        return Some(SortKey::Datetime(i128::from(nanos)));
+    if auto_datetime {
+        return parse_datetime_nanos(text).map(|nanos| SortKey::Datetime(i128::from(nanos)));
     }
     None
 }
