@@ -4,7 +4,7 @@ import type { WorkspaceController } from "../workspace/controller";
 import { columnLabelList } from "../columns/columnLabelFilter.ts";
 import { describeAppliedFilters } from "../filters/appliedFilterSummary.ts";
 import { emptyFilters } from "../filters/searchScope.ts";
-import { presetCondition } from "../stores/condition.ts";
+import { presetTree } from "../stores/condition.ts";
 import { displayColumnOrder } from "../columns/columnLayoutActions.ts";
 import { clampDataWidth } from "../table/state.ts";
 
@@ -41,7 +41,8 @@ export function presetPreview(preset: PresetData, labels: ReadonlyMap<string, st
     items.push(["Search", filters.search || "None"], ["Search in", names(filters.searchColumns) || "All columns"],
       ["Flags", values.get("Flags") ?? "All"], ["Bookmarks", values.get("Bookmarks") ?? "All rows"]);
   }
-  items.push(["Rules", values.get("Rules") ?? "None"],
+  items.push(["Patterns", preset.patterns?.map(pattern => pattern.name).join(", ") || "None"],
+    ["Rules", values.get("Rules") ?? "None"],
     ["Hidden columns", names(preset.hiddenColumns) || "None"],
     ["Sort", sortKey ? `${names([sortKey])} ${sortDirection === "desc" ? "↓" : "↑"}` : "None"]);
   if (columnOrder) items.push(["Column order", names(columnOrder) || "Source order"]);
@@ -64,14 +65,13 @@ export function applyPresetView(workspace: PresetWorkspace, preset: Omit<PresetD
     workspace.flagFilter.set(preset.filters.flagFilter);
     workspace.bookmarkedOnly.set(preset.filters.bookmarkedOnly);
   }
-  workspace.conditionTree.set(presetCondition(preset.condition) ?? {
-    type: "group", id: "root", kind: "and", collapsed: false, children: [],
-  });
+  workspace.conditionTree.set(presetTree(preset.condition, preset.patterns));
   workspace.hiddenColumns.set(new Set(preset.hiddenColumns));
   if (preset.columnOrder !== undefined) workspace.columnOrder.set([...preset.columnOrder]);
   const nextDirection = preset.sortDirection === "desc" ? "desc" : "asc";
-  const sortChanged = get(workspace.sortKey) !== preset.sortKey || get(workspace.sortDirection) !== nextDirection;
-  workspace.sortKey.set(preset.sortKey);
+  const nextKey = preset.sortKey ?? null;
+  const sortChanged = get(workspace.sortKey) !== nextKey || get(workspace.sortDirection) !== nextDirection;
+  workspace.sortKey.set(nextKey);
   workspace.sortDirection.set(nextDirection);
   if (sortChanged) workspace.sortRevision.update((revision) => revision + 1);
 }

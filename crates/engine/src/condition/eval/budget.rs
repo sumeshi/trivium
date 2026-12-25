@@ -8,20 +8,31 @@ const MAX_DEPTH: usize = 64;
 const MAX_PATTERNS: usize = 32;
 
 pub(crate) fn validate(root: &Node) -> Result<(), EvalError> {
-    validate_query(None, Some(root))
+    validate_query(None, Some(root), 0)
 }
 
 /// Validate before flattening the implicit AND or compiling any patterns.
 pub(super) fn validate_query(
     search: Option<&Node>,
     condition: Option<&Node>,
+    mut patterns: usize,
 ) -> Result<(), EvalError> {
-    let (mut pending, mut nodes) = match (search, condition) {
-        (Some(left), Some(right)) => (vec![(right, 2usize), (left, 2usize)], 1usize),
-        (Some(root), None) | (None, Some(root)) => (vec![(root, 1usize)], 0usize),
-        (None, None) => return Ok(()),
-    };
-    let mut patterns = 0usize;
+    if patterns > MAX_PATTERNS {
+        return Err(pattern_limit());
+    }
+    // Count Search AND (Rules AND Patterns) without expanding each saved pattern
+    // into a predicate over every column of the destination project.
+    let terms = patterns + usize::from(condition.is_some());
+    let join_patterns = usize::from(terms > 1);
+    let join_search = usize::from(search.is_some() && terms > 0);
+    let mut nodes = patterns + join_patterns + join_search;
+    let mut pending = Vec::new();
+    if let Some(root) = condition {
+        pending.push((root, 1 + join_search + join_patterns));
+    }
+    if let Some(root) = search {
+        pending.push((root, 1 + join_search));
+    }
     while let Some((node, depth)) = pending.pop() {
         nodes += 1;
         if nodes > MAX_NODES {

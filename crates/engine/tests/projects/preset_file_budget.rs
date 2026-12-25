@@ -100,6 +100,7 @@ fn oversized_encoded_output_cannot_replace_a_saved_preset_or_publish_a_new_one()
         let error = save_preset(
             &store,
             SavePresetPayload {
+                patterns: Vec::new(),
                 project_id: project.meta.id,
                 // JSON escaping doubles the encoded bytes; budget is not
                 // calculated from the unescaped Rust string length.

@@ -171,13 +171,25 @@ function toNode(node: EditorNode): ConditionNode | null {
   return { kind: node.kind, children };
 }
 
-export function buildCondition(root: EditorGroup, targets: readonly string[]): ConditionNode | null {
-  const manual = toNode(root);
-  const children: ConditionNode[] = manual ? [manual] : [];
-  for (const snippet of root.snippets ?? []) children.push({
-    columns: [...targets], format: structuredClone(snippet.format), negated: false,
-  });
-  return children.length === 0 ? null : children.length === 1 ? children[0] : { kind: "and" as const, children };
+/** Patterns follow Search in. Only an executable query binds them to columns. */
+export function conditionSource(root: EditorGroup) {
+  return {
+    condition: toNode(root),
+    patterns: (root.snippets ?? []).map(snippet => structuredClone(snippet.format)),
+  };
+}
+
+export function buildCondition(
+  { condition, patterns }: ReturnType<typeof conditionSource>, targets: readonly string[],
+): ConditionNode | null {
+  if (!patterns.length) return condition;
+  const children: ConditionNode[] = condition ? [condition] : [];
+  for (const format of patterns) children.push({ columns: [...targets], format, negated: false });
+  return children.length === 1 ? children[0] : { kind: "and", children };
+}
+
+function patternSnippet(format: FormatDefinition): FormatSnippet {
+  return { id: crypto.randomUUID(), format: structuredClone(format) };
 }
 
 /** One editor tree per active investigation. */
@@ -475,9 +487,9 @@ export function createConditionState(scope: {
   }
 
   function addPatternSnippet(format: FormatDefinition): void {
-    const snapshot = structuredClone(format);
-    conditionTree.update(root => root.snippets?.some(snippet => formatDefinitionKey(snippet.format) === formatDefinitionKey(snapshot))
-      ? root : { ...root, snippets: [...(root.snippets ?? []), { id: crypto.randomUUID(), format: snapshot }] });
+    const key = formatDefinitionKey(format);
+    conditionTree.update(root => root.snippets?.some(snippet => formatDefinitionKey(snippet.format) === key)
+      ? root : { ...root, snippets: [...(root.snippets ?? []), patternSnippet(format)] });
   }
 
   function removePatternSnippet(id: string): void {
@@ -552,7 +564,8 @@ export function createConditionState(scope: {
   }
 
   const patternSnippets = derived(conditionTree, root => root.snippets ?? []);
-  const conditionPayload = derived([conditionTree, patternColumns], ([root, targets]) => buildCondition(root, targets));
+  const editableCondition = derived(conditionTree, conditionSource);
+  const conditionPayload = derived([editableCondition, patternColumns], ([source, targets]) => buildCondition(source, targets));
 
   return { conditionTree, restoreViewConditions: (root: EditorGroup) => setTree(root, true),
     groupSelection: { subscribe: groupSelectionState.subscribe },
@@ -562,7 +575,7 @@ export function createConditionState(scope: {
     filterByRange, activePeriod, clearTimelineRange, addCondition, addGroup,
     filterByFormat, patchFormatCondition, addTagFilter, patchTagCondition,
     patternSnippets, addPatternSnippet, removePatternSnippet,
-    removeNode, moveNode, setGroupKind, toggleCollapsed, patchCondition, conditionPayload };
+    removeNode, moveNode, setGroupKind, toggleCollapsed, patchCondition, editableCondition, conditionPayload };
 }
 
 
@@ -629,6 +642,12 @@ function fromNode(value: unknown): EditorNode | null {
     return { type: "tag", id: crypto.randomUUID(), tag: value.tag, negated: value.negated === true };
   }
   return conditionFromNode(value);
+}
+
+export function presetTree(condition: ConditionNode | null | undefined, patterns: FormatDefinition[] = []): EditorGroup {
+  const root = presetCondition(condition) ?? rootGroup();
+  if (patterns.length) root.snippets = patterns.map(patternSnippet);
+  return root;
 }
 
 /** Returns an editor tree for a preset condition, or null when it is absent. */

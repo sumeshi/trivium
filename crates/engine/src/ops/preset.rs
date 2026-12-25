@@ -6,9 +6,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::query::{validate_qualified_search, QuerySpec};
-use crate::condition::{Node, Op, PreparedNode};
+use crate::condition::{eval::validate_filter_snapshot, Node, Op};
 use crate::error::AppError;
 use crate::export::atomic::{validate_destination, write_atomically};
+use crate::formats::FormatDefinition;
 use crate::jobs::JobContext;
 use crate::models::ColumnMeta;
 use crate::store::ProjectsStore;
@@ -33,6 +34,9 @@ pub struct PresetFile {
     pub name: Option<String>,
     #[serde(default)]
     pub condition: Option<Node>,
+    /// Search patterns follow Search in. Format rules keep their own columns.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub patterns: Vec<FormatDefinition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filters: Option<PresetFilters>,
     #[serde(default, rename = "hiddenColumns")]
@@ -66,6 +70,8 @@ pub struct SavePresetPayload {
     #[serde(default)]
     pub condition: Option<Node>,
     #[serde(default)]
+    pub patterns: Vec<FormatDefinition>,
+    #[serde(default)]
     pub filters: Option<PresetFilters>,
     #[serde(default, rename = "hiddenColumns")]
     pub hidden_columns: Vec<String>,
@@ -95,6 +101,8 @@ pub struct PresetData {
     pub version: String,
     pub name: Option<String>,
     pub condition: Option<Node>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub patterns: Vec<FormatDefinition>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub filters: Option<PresetFilters>,
     #[serde(rename = "hiddenColumns")]
@@ -129,6 +137,7 @@ pub fn save_preset(store: &ProjectsStore, payload: SavePresetPayload) -> Result<
         version: crate::version::CURRENT.into(),
         name: payload.name,
         condition: payload.condition,
+        patterns: payload.patterns,
         filters: payload.filters,
         hidden_columns: payload.hidden_columns,
         sort_key: payload.sort_key,
@@ -171,6 +180,7 @@ pub fn load_preset(
         version: preset.version,
         name: preset.name,
         condition: preset.condition,
+        patterns: preset.patterns,
         filters: preset.filters,
         hidden_columns: preset.hidden_columns,
         sort_key: preset.sort_key,
@@ -345,9 +355,6 @@ fn joins_source(node: &Node) -> bool {
 }
 
 fn validate_preset(preset: &PresetFile) -> Result<(), AppError> {
-    if let Some(condition) = &preset.condition {
-        PreparedNode::prepare(condition)?;
-    }
     let unique_columns = |columns: Vec<&str>| {
         let mut seen = HashSet::new();
         columns
@@ -365,6 +372,11 @@ fn validate_preset(preset: &PresetFile) -> Result<(), AppError> {
         ..QuerySpec::default()
     }
     .validate_filter()?;
+    validate_filter_snapshot(
+        filters.map(|filters| filters.search.as_str()),
+        preset.condition.as_ref(),
+        &preset.patterns,
+    )?;
     if let Some(filters) = filters {
         if !unique_columns(filters.search_columns.iter().map(String::as_str).collect()) {
             return Err(AppError::InvalidInput(

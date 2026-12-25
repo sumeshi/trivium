@@ -63,6 +63,7 @@ fn output(
         "Preset" => save_preset(
             store,
             SavePresetPayload {
+                patterns: Vec::new(),
                 project_id: first,
                 name: None,
                 condition: None,

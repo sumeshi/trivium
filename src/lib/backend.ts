@@ -22,7 +22,7 @@ import type {
   LoadProjectResponse,
   LoadViewStateResult,
   PresetData,
-  PresetFilters,
+  PresetSettings,
   QueryFilters,
   QuerySpec,
   TimeAnalysis,
@@ -151,16 +151,8 @@ export interface ExportIocsArgs {
   entries?: IocEntry[];
 }
 
-export interface SavePresetArgs {
+export interface SavePresetArgs extends PresetSettings {
   projectId: string;
-  name?: string | null;
-  condition?: unknown;
-  hiddenColumns: string[];
-  sortKey?: string | null;
-  sortDirection?: "asc" | "desc" | null;
-  columnOrder?: string[];
-  columnWidths?: Record<string, number>;
-  filters?: PresetFilters;
   destination: string;
   allowOverwrite?: boolean;
 }
@@ -690,19 +682,7 @@ class NativeBackend implements Backend {
   savePreset(args: SavePresetArgs): Promise<void> {
     return acceptSave(
       () => invoke<void>("save_preset", {
-        payload: {
-          projectId: args.projectId,
-          name: args.name ?? null,
-          condition: args.condition ?? null,
-          hiddenColumns: args.hiddenColumns,
-          sortKey: args.sortKey ?? null,
-          sortDirection: args.sortDirection ?? null,
-          ...(args.columnOrder !== undefined ? { columnOrder: args.columnOrder } : {}),
-          ...(args.columnWidths !== undefined ? { columnWidths: args.columnWidths } : {}),
-          ...(args.filters !== undefined ? { filters: args.filters } : {}),
-          destination: args.destination,
-          allowOverwrite: args.allowOverwrite ?? false,
-        },
+        payload: { ...args, allowOverwrite: args.allowOverwrite ?? false },
       }).catch(rethrowStorageRejection),
     );
   }

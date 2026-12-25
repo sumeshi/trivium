@@ -29,16 +29,19 @@ export type QuerySpec = QueryFilters & { sortKey: Wire.QuerySpec["sortKey"]; sor
 export type IocEntry = Wire.IocEntry & { id?: string };
 export type ColumnKind = "null" | "int" | "float" | "datetime" | "string";
 export type PresetFilters = Omit<QueryFilters, "condition">;
-export interface PresetData {
-  version: string;
+export interface PresetSettings {
   name?: string | null;
   condition?: ConditionNode | null;
+  patterns?: Wire.FormatDefinition[];
   hiddenColumns: string[];
-  sortKey: string | null;
-  sortDirection: "asc" | "desc" | null;
+  sortKey?: string | null;
+  sortDirection?: "asc" | "desc" | null;
   columnOrder?: string[];
   columnWidths?: Record<string, number>;
   filters?: PresetFilters;
+}
+export interface PresetData extends PresetSettings {
+  version: string;
   unknown_columns: string[];
 }
 export type LoadProjectResponse = Omit<Wire.LoadProjectResponse,

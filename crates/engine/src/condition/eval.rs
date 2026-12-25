@@ -7,6 +7,7 @@ use regex::{Regex, RegexBuilder};
 
 use crate::analysis::datetime::DateTimeFormat;
 use crate::error::AppError;
+use crate::formats::{CompiledFormat, FormatDefinition};
 use crate::search::{fold_case, TAG_ANY_COLUMN, TAG_EXACT_COLUMN};
 
 use super::model::{GroupKind, Node, Op};
@@ -127,10 +128,33 @@ pub(crate) fn checked_search_node(
     search: Option<&str>,
     condition: Option<&Node>,
 ) -> Result<Option<Node>, EvalError> {
+    checked_search_with_patterns(search, condition, 0)
+}
+
+fn checked_search_with_patterns(
+    search: Option<&str>,
+    condition: Option<&Node>,
+    patterns: usize,
+) -> Result<Option<Node>, EvalError> {
     let node = super::parse_resolved_search_node(search.unwrap_or_default())
         .map_err(|message| EvalError { message })?;
-    budget::validate_query(node.as_ref(), condition)?;
+    budget::validate_query(node.as_ref(), condition, patterns)?;
     Ok(node)
+}
+
+pub(crate) fn validate_filter_snapshot(
+    search: Option<&str>,
+    condition: Option<&Node>,
+    patterns: &[FormatDefinition],
+) -> Result<(), AppError> {
+    checked_search_with_patterns(search, condition, patterns.len())?;
+    if let Some(condition) = condition {
+        PreparedNode::prepare_inner(condition, false)?;
+    }
+    for pattern in patterns {
+        CompiledFormat::new(pattern)?;
+    }
+    Ok(())
 }
 
 impl PreparedNode {

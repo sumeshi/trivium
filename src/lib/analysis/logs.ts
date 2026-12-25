@@ -1,7 +1,7 @@
 import { writable } from "svelte/store";
 import { errorMessage } from "../errors.ts";
 import { describeAppliedFilters } from "../filters/appliedFilterSummary.ts";
-import { buildCondition } from "../stores/condition.ts";
+import { buildCondition, conditionSource } from "../stores/condition.ts";
 import { restoreView } from "../workspace/viewStateMapping.ts";
 import { waitForWorkspaceSave } from "../workspace/session.ts";
 import { effectiveSearchColumns, emptyFilters, queryFilters } from "../filters/searchScope.ts";
@@ -66,7 +66,7 @@ export async function configureLog(api: Pick<Backend, "loadViewState">, log: Ope
     throw new Error(unavailable);
   }
   const selectedColumns = [...new Set(view?.searchColumns)];
-  const condition = view ? buildCondition(view.condition, selectedColumns.length ? selectedColumns : ids) : null;
+  const condition = view ? buildCondition(conditionSource(view.condition), selectedColumns.length ? selectedColumns : ids) : null;
   const searchColumns = view ? effectiveSearchColumns(view.search, selectedColumns, condition) : [];
   const filters = view ? queryFilters({
     ...view, searchColumns, condition,

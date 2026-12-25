@@ -20,6 +20,9 @@ const workspace=createWorkspaceController();
 workspace.backend.set(createBackend());
 workspace.currentProjectId.set('case');
 workspace.projectDetail.set({project:{meta:{id:'case',name:'case',source_file_name:'case.csv'}},columns:['a','b']});
+const login={id:'login',name:'Login',pattern:'login'};
+workspace.addPatternSnippet(login);
+workspace.filterByFormat(['a'],login,'alice');
 workspace.search.set('\uFEFFb:" beacon "\u0085'); workspace.searchColumns.set(['b']);
 workspace.flagFilter.set('safe|critical'); workspace.bookmarkedOnly.set(true);
 globalThis.__workspace=workspace;
@@ -29,6 +32,7 @@ const panel=await mountHeadless(Presets,{columnWidths:widths,defaultColumnWidths
 const pending=panel.$capture_state().savePreset();
 assert.equal(typeof finishPicker,'function');
 assert.equal(panel.blocksDrawerNavigation(),true);
+workspace.conditionTree.update(root=>({...root,snippets:[]}));
 workspace.search.set('later edit'); workspace.searchColumns.set(['a']);
 workspace.flagFilter.set('none'); workspace.bookmarkedOnly.set(false);
 workspace.columnOrder.set(['b','a']); widths.set('a',400);
@@ -39,6 +43,8 @@ assert.equal(Object.hasOwn(saved,'columnOrder'),false,'an omitted layout order i
 assert.equal(Object.hasOwn(saved,'columnWidths'),false,'omitted layout widths are not sent as an empty reset');
 assert.ok(!JSON.stringify(saved).includes('columnOrder'),'saved JSON omits unchanged column order');
 assert.ok(!JSON.stringify(saved).includes('columnWidths'),'saved JSON omits unchanged column widths');
+assert.deepEqual(saved.patterns,[login]);
+assert.deepEqual(saved.condition,{columns:['a'],format:login,negated:false,equals:'alice'});
 assert.equal(saved.destination,'/chosen/preset.json');
 assert.equal(saved.allowOverwrite,true);
 assert.equal(get(workspace.search),'later edit','saving never reapplies the captured state');
@@ -60,7 +66,9 @@ workspace.projectDetail.set({project:{meta:{id:'case',name:'case'}},columns:['a'
 workspace.columnOrder.set(['b','a']);
 workspace.search.set('original');
 globalThis.__workspace=workspace;
-const preset={version:'0.8.0',condition:null,hiddenColumns:[],sortKey:null,sortDirection:'asc',unknown_columns:[],
+const login={id:'login',name:'Login',pattern:'login'};
+const fixed={columns:['a'],format:login,negated:false,equals:'alice'};
+const preset={version:'0.8.0',condition:fixed,patterns:[login],hiddenColumns:[],sortKey:null,sortDirection:'asc',unknown_columns:[],
  filters:{search:'loaded',searchColumns:[],flagFilter:'all',bookmarkedOnly:false}};
 mockIPC((command,args)=>{
  if(command==='choose_import_files') return '/chosen/preset.json';
@@ -78,6 +86,11 @@ panel.$capture_state().applyPreset();
 assert.equal(widthUpdates,0,'an omitted width layout emits no reset event');
 assert.deepEqual(get(workspace.columnOrder),['b','a'],'an omitted column order leaves the destination order');
 assert.equal(get(workspace.search),'loaded');
+assert.deepEqual(get(workspace.conditionPayload).children.map(c=>c.columns),[['a'],['a','b']]);
+workspace.searchColumns.set(['b']);
+assert.deepEqual(get(workspace.conditionPayload).children,[fixed,{columns:['b'],format:login,negated:false}]);
+workspace.removePatternSnippet(get(workspace.patternSnippets)[0].id);
+assert.deepEqual(get(workspace.conditionPayload),fixed);
 assert.equal(panel.$capture_state().error,'');
 panel.$destroy();workspace.dispose();clearMocks();
 `));

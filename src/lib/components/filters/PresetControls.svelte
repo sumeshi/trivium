@@ -13,7 +13,7 @@
   import { useWorkspace } from "../../workspace/context";
   const workspace = useWorkspace();
   const {
-    conditionPayload, backend, hiddenColumns, columnLabels, projectDetail, sortDirection, sortKey, columnOrder,
+    editableCondition, backend, hiddenColumns, columnLabels, projectDetail, sortDirection, sortKey, columnOrder,
     search, searchColumns, flagFilter, bookmarkedOnly,
   } = workspace;
 
@@ -50,12 +50,11 @@
     const projectId = meta.id, sourceName = meta.source_file_name || meta.name;
     const layout = changedPresetLayout($projectDetail.columns, get(columnOrder), columnWidths, defaultColumnWidths);
     const snapshot = structuredClone({
-      condition: $conditionPayload,
+      ...get(editableCondition),
       hiddenColumns: Array.from(get(hiddenColumns)),
       sortKey: get(sortKey),
       sortDirection: get(sortDirection),
-      ...(layout.columnOrder !== undefined ? { columnOrder: layout.columnOrder } : {}),
-      ...(layout.columnWidths !== undefined ? { columnWidths: layout.columnWidths } : {}),
+      ...layout,
       filters: { search: normalizeSearchText(get(search)), searchColumns: [...get(searchColumns)],
         flagFilter: get(flagFilter), bookmarkedOnly: get(bookmarkedOnly) },
     });

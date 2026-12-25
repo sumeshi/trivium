@@ -9,6 +9,7 @@ use trivium_engine::ops::rows::QueryFilters;
 use uuid::Uuid;
 
 use trivium_engine::condition::{Condition, Group, GroupKind, Node, Op, TagCondition};
+use trivium_engine::formats::FormatDefinition;
 use trivium_engine::ops;
 use trivium_engine::ops::preset::PresetFilters;
 use trivium_engine::ops::preset::{load_preset, save_preset, LoadPresetPayload, SavePresetPayload};
@@ -89,6 +90,7 @@ fn save_payload(
     destination: &Path,
 ) -> SavePresetPayload {
     SavePresetPayload {
+        patterns: Vec::new(),
         filters: None,
         allow_overwrite: false,
         project_id,
@@ -198,6 +200,7 @@ fn joined_preset_keeps_explicit_and_all_column_order_after_reordering() {
         negated: false,
     });
     let preset = |project_id, search_columns| SavePresetPayload {
+        patterns: Vec::new(),
         project_id,
         name: None,
         condition: Some(condition.clone()),
@@ -288,6 +291,7 @@ fn preset_reports_unknown_columns_case_insensitively() {
     save_preset(
         &store,
         SavePresetPayload {
+            patterns: Vec::new(),
             filters: None,
             allow_overwrite: false,
             project_id: id_a,
@@ -340,6 +344,7 @@ fn preset_without_condition_loads_sort_and_columns() {
     save_preset(
         &store,
         SavePresetPayload {
+            patterns: Vec::new(),
             filters: None,
             allow_overwrite: false,
             project_id: id_a,
@@ -427,6 +432,7 @@ fn matching_duplicate_header_schemas_preserve_their_source_positions() {
     save_preset(
         &store,
         SavePresetPayload {
+            patterns: Vec::new(),
             filters: None,
             allow_overwrite: false,
             project_id: projects[0],
@@ -889,12 +895,30 @@ fn absent_filter_snapshot_and_explicit_default_reset_remain_distinct() {
 }
 
 #[test]
-fn invalid_structured_rules_cannot_replace_or_load_a_saved_preset() {
+fn invalid_rules_and_patterns_cannot_replace_or_load_a_saved_preset() {
     let (root, store, source, target, ids) = setup();
     let destination = root.path().join("working-preset.json");
     save_preset(&store, save_payload(source, &ids, &destination)).unwrap();
     let original = fs::read(&destination).unwrap();
     let invalid_path = root.path().join("invalid-preset.json");
+    let reject = |condition: Option<Node>, patterns: Vec<FormatDefinition>, expected: &str| {
+        let mut file: serde_json::Value = serde_json::from_slice(&original).unwrap();
+        file["condition"] = serde_json::to_value(&condition).unwrap();
+        file["patterns"] = serde_json::to_value(&patterns).unwrap();
+        fs::write(&invalid_path, file.to_string()).unwrap();
+        let error = load_preset(&store, load_payload(Some(target), &invalid_path))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(expected), "{error}");
+
+        let mut payload = save_payload(source, &ids, &destination);
+        payload.condition = condition;
+        payload.patterns = patterns;
+        payload.allow_overwrite = true;
+        let error = save_preset(&store, payload).unwrap_err().to_string();
+        assert!(error.contains(expected), "{error}");
+        assert_eq!(fs::read(&destination).unwrap(), original);
+    };
     for (op, value, expected) in [
         (Op::Regex, "[", "["),
         (Op::Ge, "not a number or time", "not a number or time"),
@@ -912,21 +936,34 @@ fn invalid_structured_rules_cannot_replace_or_load_a_saved_preset() {
                 }),
             ],
         });
-        let mut payload = save_payload(source, &ids, &destination);
-        payload.condition = Some(rule.clone());
-        payload.allow_overwrite = true;
-        let error = save_preset(&store, payload).unwrap_err().to_string();
-        assert!(error.contains(expected), "{error}");
-        assert_eq!(fs::read(&destination).unwrap(), original);
-
-        let mut file: serde_json::Value = serde_json::from_slice(&original).unwrap();
-        file["condition"] = serde_json::to_value(rule).unwrap();
-        fs::write(&invalid_path, file.to_string()).unwrap();
-        let error = load_preset(&store, load_payload(Some(target), &invalid_path))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains(expected), "{error}");
+        reject(Some(rule), Vec::new(), expected);
     }
+
+    let pattern = |text: &str| FormatDefinition {
+        id: "login".into(),
+        name: "Login".into(),
+        pattern: text.into(),
+        value_group: None,
+        validation: None,
+        examples: None,
+    };
+    reject(None, vec![pattern("[")], "Invalid format regex");
+    let regex = Node::Condition(Condition {
+        column: ids["host"].clone(),
+        op: Op::Regex,
+        values: vec!["host".into(); 32],
+        negated: false,
+    });
+    reject(Some(regex), vec![pattern("login")], "32 compiled patterns");
+    let tag = Node::Tag(TagCondition {
+        tag: "a".into(),
+        negated: false,
+    });
+    let wide = Node::Group(Group {
+        kind: GroupKind::Or,
+        children: vec![tag; 1022],
+    });
+    reject(Some(wide), vec![pattern("login")], "1024 nodes");
 }
 
 #[test]
@@ -1343,6 +1380,7 @@ fn a_portable_search_cannot_rebind_an_id_like_header_or_a_duplicate_header() {
         save_preset(
             &store,
             SavePresetPayload {
+                patterns: Vec::new(),
                 project_id: first,
                 name: None,
                 condition: None,

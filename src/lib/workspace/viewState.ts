@@ -51,7 +51,7 @@ function structureKey(node: EditorNode): string {
   ]);
   if (node.type === "tag") return JSON.stringify(["tag", node.tag, node.negated]);
   return `g:${node.kind}:${node.literalEmpty === true}:${node.children.map((child) => structureKey(child)).join(",")}:s:${
-    (node.snippets ?? []).map(snippet => `${snippet.id}:${snippet.format.id}`).join(",")}`;
+    (node.snippets ?? []).map(snippet => formatDefinitionKey(snippet.format)).join(",")}`;
 }
 
 export function emptyHistory(condition: EditorGroup, offset: number): History {

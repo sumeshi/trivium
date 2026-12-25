@@ -15,7 +15,7 @@
   import { isHistoryShortcut } from '../utils/keyboard';
   import { clearFilterInputs } from '../filters/appliedFilterSummary';
   import { effectiveSearchScopeKey } from '../filters/searchScope';
-  import type { FlagFilterValue, LoadProjectResponse, QueryFilters, ViewState } from '../types';
+  import type { LoadProjectResponse, QueryFilters, ViewState } from '../types';
   import type { Backend, ExportProjectArgs, OpenGroupCsvArgs, SaveDateTimeFormat } from '../backend';
   import type { ExtractIntent, ExtractPending } from '../patterns/extractTypes';
   import { errorMessage } from '../errors';
@@ -101,7 +101,7 @@
     expandedCell, memoEditor, scrollLeft, pendingJump,
     bodyScrollEl, headerScrollEl, currentProjectId,
     viewGeneration, invalidateViewRequests, rowSelection, selectedCount, appliedFilters, sortRevision,
-    conditionPayload, conditionTree, filterInputs, pendingFilters,
+    editableCondition, conditionTree, filterInputs, pendingFilters,
   } = workspace;
 
   const dispatch = createEventDispatcher<{
@@ -123,11 +123,7 @@
   let filterStatusHeight = 26;
   let filterTimeout: ReturnType<typeof setTimeout> | null = null;
   let lastSortRevision = 0;
-  let lastSearchValue: string | null = null;
-  let lastFlagFilter: FlagFilterValue | null = null;
-  let lastBookmarkedOnly: boolean | null = null;
-  let lastSearchColumnsSignature: string | null = null;
-  let lastConditionJson = 'null';
+  let previousFilters: ReturnType<typeof filterState>;
   let applyingHistory: number | null = null;
   let appliedRestoreNonce = 0;
   let gotoRowInput: number | undefined;
@@ -371,7 +367,7 @@
   const jumpToEnteredRow = (number: number | undefined) => queueJump(() => navigation.jumpToEnteredRow(number));
   const jumpToGroupOccurrence = (rowIndex: number) => navigation.jumpToEnteredRow(rowIndex + 1);
   const jumpToBookmark = (event: CustomEvent<number>) => navigation.jumpToBookmark(event.detail, (top, context) => {
-    lastBookmarkedOnly = false;
+    previousFilters.bookmarkedOnly = false;
     bookmarkedOnly.set(false);
     return applyFilters({ ...get(appliedFilters), bookmarkedOnly: false }, false, false, top, context);
   });
@@ -486,11 +482,7 @@
       rowSelection.set(savedResult.rowSelection);
       if (get(selectedCount) > 0) queries.invalidateSelection();
     }
-    lastSearchValue = filters.search;
-    lastFlagFilter = filters.flagFilter;
-    lastBookmarkedOnly = filters.bookmarkedOnly;
-    lastSearchColumnsSignature = effectiveSearchScopeKey(filters.search, filters.searchColumns, filters.condition);
-    lastConditionJson = JSON.stringify(filters.condition);
+    previousFilters = filterState(filters);
     // Dialog state belongs to the previous project and must not be applied here.
     expandedCell.set(null);
     memoEditor.set(null);
@@ -556,45 +548,43 @@
     appliedRestoreNonce = $historyRestore.nonce;
     // A restore recorded for another project must not rewrite this project's view.
     if ($historyRestore.projectId === $currentProjectId) {
-      const previous = JSON.stringify(get(conditionPayload));
       workspace.restoreViewConditions(cloneTree($historyRestore.tree));
       workspace.restoreGroupFilter($historyRestore.groupFilter);
-      if (previous === JSON.stringify(get(conditionPayload))) {
-        applyingHistory = null;
-        if (!queries.pendingPosition) applyScrollOffset($historyRestore.offset);
-      } else {
-        // Keep the original logical row until the restored query supplies its
-        // own total. Clamping against the outgoing result loses deep offsets.
-        applyingHistory = $historyRestore.offset;
-      }
+      applyingHistory = $historyRestore.offset;
+    }
+  }
+
+  function filterState(filters: QueryFilters) {
+    const { search, flagFilter, bookmarkedOnly } = filters;
+    const scope = effectiveSearchScopeKey(search, filters.searchColumns, filters.condition);
+    const condition = JSON.stringify(filters.condition);
+    const editor = get(editableCondition);
+    // History follows edits, even when a pattern and a fixed rule produce the same query.
+    const rules = editor.patterns.length ? JSON.stringify(editor) : condition;
+    return { search, flagFilter, bookmarkedOnly, scope, condition, rules };
+  }
+
+  function observeFilters(filters: QueryFilters) {
+    const previous = previousFilters;
+    const next = filterState(filters);
+    previousFilters = next;
+    const conditionChanged = next.condition !== previous.condition;
+    const marksChanged = next.flagFilter !== previous.flagFilter || next.bookmarkedOnly !== previous.bookmarkedOnly;
+    const restore = applyingHistory;
+    applyingHistory = null;
+    if (restore === null && next.rules !== previous.rules) {
+      recordAppliedCondition(currentViewRow(), get(conditionTree), 0, workspace.snapshotGroupFilter());
+    }
+
+    if (restore !== null || conditionChanged || marksChanged || next.search !== previous.search || next.scope !== previous.scope) {
+      const restoredRow = restore ?? (conditionChanged || marksChanged ? undefined : get(pendingFilters)?.restoredRow);
+      scheduleFilterRefresh(filters, restoredRow);
     }
   }
 
   $: if (initialized) {
     const filters = $filterInputs;
-    const signature = effectiveSearchScopeKey(filters.search, filters.searchColumns, filters.condition);
-    const conditionJson = JSON.stringify(filters.condition);
-    const searchChanged = filters.search !== lastSearchValue;
-    const flagChanged = filters.flagFilter !== lastFlagFilter;
-    const bookmarkedChanged = filters.bookmarkedOnly !== lastBookmarkedOnly;
-    const searchColumnsChanged = signature !== lastSearchColumnsSignature;
-    const conditionChanged = conditionJson !== lastConditionJson;
-    const restoredRow = conditionChanged ? applyingHistory ?? undefined
-      : flagChanged || bookmarkedChanged ? undefined : $pendingFilters?.restoredRow;
-    if (conditionChanged && applyingHistory !== null) {
-      applyingHistory = null;
-    } else if (conditionChanged) {
-      recordAppliedCondition(currentViewRow(), get(conditionTree), 0, workspace.snapshotGroupFilter());
-    }
-
-    if (searchChanged || flagChanged || bookmarkedChanged || searchColumnsChanged || conditionChanged) {
-      scheduleFilterRefresh(filters, restoredRow);
-      lastSearchValue = filters.search;
-      lastFlagFilter = filters.flagFilter;
-      lastBookmarkedOnly = filters.bookmarkedOnly;
-      lastSearchColumnsSignature = signature;
-      lastConditionJson = conditionJson;
-    }
+    observeFilters(filters);
     if ($sortRevision !== lastSortRevision) {
       cancelNavigation();
       lastSortRevision = $sortRevision;
@@ -655,19 +645,12 @@
   const clearAllFilters = () => {
     if (!initialized || destroyed) return;
     const previousOffset = currentViewRow();
-    const previousCondition = JSON.stringify(get(conditionPayload));
+    const previous = filterState(get(filterInputs));
     clearFilterInputs(workspace);
-    const nextCondition = JSON.stringify(get(conditionPayload));
-    if (previousCondition !== nextCondition) {
+    previousFilters = filterState(get(filterInputs));
+    if (previous.rules !== previousFilters.rules) {
       recordAppliedCondition(previousOffset, get(conditionTree), 0);
     }
-    // Apply one clear operation immediately; the live-input observer must not
-    // schedule a duplicate query or add the same rules to history twice.
-    lastSearchValue = '';
-    lastFlagFilter = 'all';
-    lastBookmarkedOnly = false;
-    lastSearchColumnsSignature = '[]';
-    lastConditionJson = nextCondition;
     applyingHistory = null;
     cancelNavigation();
     void forceRefreshFilteredRows(true);

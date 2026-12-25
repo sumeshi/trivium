@@ -205,6 +205,68 @@ assert.equal(saves.at(-1).state.flagFilter,'safe');
 search.$destroy();project.$destroy();
 `));
 
+test('history distinguishes fixed rules from Patterns and keeps Forward when only Search in changes', () => runSvelteTest(projectFixture + String.raw`
+const {applyPresetView}=await import('./src/lib/presets/presetView.ts');
+const {submitSearch}=project.$capture_state();
+const submit=async()=>{await submitSearch();await settle();};
+const login={id:'login',name:'Login',pattern:'login'};
+workspace.searchColumns.set(['c1']);
+workspace.filterByFormat(['c1'],login);
+await submit();
+const reads=requests.length;
+const preset={condition:null,patterns:[login],hiddenColumns:[],sortKey:null,sortDirection:'asc',unknown_columns:[]};
+applyPresetView(workspace,preset);await submit();
+workspace.goBack();await submit();
+assert.equal(get(workspace.patternSnippets).length,0);
+workspace.goForward();await submit();
+assert.equal(get(workspace.patternSnippets).length,1);
+assert.equal(requests.length,reads,'identical queries reuse the displayed rows');
+workspace.addTagFilter('review');await submit();
+workspace.goBack();await submit();
+const before=workspace.snapshotHistory();
+workspace.searchColumns.set(['c2']);await submit();
+assert.deepEqual(requests.at(-1).condition.columns,['c2']);
+assert.deepEqual(workspace.snapshotHistory(),before);
+workspace.goForward();await submit();
+assert.equal(requests.at(-1).condition.children[0].tag,'review');
+assert.deepEqual(requests.at(-1).condition.children[1].columns,['c2']);
+project.$destroy();
+`));
+
+test('rapid Back restores the last destination when a matching result is pending or already visible', () => runSvelteTest(projectFixture + String.raw`
+const {applyPresetView}=await import('./src/lib/presets/presetView.ts');
+const {submitSearch}=project.$capture_state();
+const submit=async()=>{await submitSearch();await settle();};
+const height=get(workspace.rowHeight);
+workspace.viewportHeight.set(10*height);
+const login={id:'login',name:'Login',pattern:'login'};
+workspace.searchColumns.set(['c1']);
+workspace.filterByFormat(['c1'],login);await submit();
+workspace.scrollTop.set(62*height);
+applyPresetView(workspace,{patterns:[login],hiddenColumns:[]});await submit();
+workspace.scrollTop.set(35*height);
+workspace.addTagFilter('review');await submit();
+workspace.scrollTop.set(15*height);
+
+const gate=Promise.withResolvers(),read=backend.queryProjectRows;
+backend.queryProjectRows=async args=>{await gate.promise;return read(args);};
+const initial=requests.length;
+workspace.goBack();await submit();
+workspace.goBack();await submit();
+assert.equal(project.snapshotSession().view.logicalRow,62);
+gate.resolve();await settle();
+assert.equal(project.snapshotSession().view.logicalRow,62);
+assert.equal(requests.length,initial+1);
+
+workspace.goForward();await submit();
+workspace.goForward();await tick();
+workspace.goBack();await tick();
+workspace.goBack();await submit();
+assert.equal(project.snapshotSession().view.logicalRow,62);
+assert.equal(requests.length,initial+1,'the displayed rows already match');
+project.$destroy();
+`));
+
 test('Back before a rule runs leaves subsequent scrolling alone when a page arrives', () => runSvelteTest(projectFixture + String.raw`
 const height=get(workspace.rowHeight);
 const body={isConnected:true,scrollTop:35*height,scrollLeft:0,clientHeight:400,clientWidth:900};

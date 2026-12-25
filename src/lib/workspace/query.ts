@@ -286,7 +286,11 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                 if (needsMembershipCheck()) return false;
                 workspace.totalRows.set(response.total_rows);
                 workspace.totalFilteredRows.set(response.total_filtered_rows);
-                if (pendingPosition) await options.restoreViewport(response.total_filtered_rows, isFresh, pendingPosition);
+                while (pendingPosition && isFresh()) {
+                  const position = pendingPosition;
+                  await options.restoreViewport(response.total_filtered_rows, () => position === pendingPosition && isFresh(), position);
+                  if (position === pendingPosition) break;
+                }
                 if (!isCurrent()) return true;
                 if (!isFresh() || needsMembershipCheck()) return false;
                 pendingPosition = undefined;
@@ -488,7 +492,17 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     context?: ContextPage): Promise<void> => {
     if (disposed || !get(workspace.projectDetail)) return Promise.resolve();
     const sameScope = workspace.querySignature(filters) === signature;
-    if (!force && sameScope) return Promise.resolve();
+    if (!force && sameScope) {
+      // History can revisit the same rows at a different position, even during a read.
+      if (restoredRow === undefined) return Promise.resolve();
+      const position = nextPosition(false, restoredRow);
+      if (pendingPosition) {
+        pendingPosition = position;
+        return Promise.resolve();
+      }
+      const owner = revision;
+      return options.restoreViewport(get(workspace.totalFilteredRows), () => !disposed && revision === owner, position);
+    }
     const canLoadRows = initialize(filters, undefined, nextPosition(resetScroll, restoredRow));
     workspace.appliedResultLoading.set(canLoadRows);
     if (resetScroll) {

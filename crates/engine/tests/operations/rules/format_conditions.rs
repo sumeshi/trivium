@@ -291,8 +291,19 @@ fn saved_csv_and_jsonl_queries_match_any_source_cell_then_negate_the_aggregate()
 #[test]
 fn format_snapshots_and_all_column_references_survive_portable_presets() {
     let first = Fixture::new("csv", "alpha,beta\n10.0.0.1,none\nnone,8.8.8.8\n");
-    let second = Fixture::new("csv", "beta,alpha\nnone,10.0.0.1\n8.8.8.8,none\n");
+    let second = Fixture::new(
+        "csv",
+        "beta,event,alpha\nnone,login,10.0.0.1\n8.8.8.8,logout,none\n",
+    );
     let definition = ipv4(first.root.path());
+    let pattern = FormatDefinition {
+        id: "login".into(),
+        name: "Login".into(),
+        pattern: "login".into(),
+        value_group: None,
+        validation: None,
+        examples: None,
+    };
     let node = format(
         vec![
             common::id(&first.columns, "alpha"),
@@ -309,6 +320,7 @@ fn format_snapshots_and_all_column_references_survive_portable_presets() {
             project_id: first.id,
             name: None,
             condition: Some(node),
+            patterns: vec![pattern.clone()],
             filters: None,
             hidden_columns: vec![],
             sort_key: None,
@@ -329,6 +341,7 @@ fn format_snapshots_and_all_column_references_survive_portable_presets() {
     )
     .unwrap();
     assert!(loaded.unknown_columns.is_empty());
+    assert_eq!(loaded.patterns, [pattern]);
     let node = loaded.condition.unwrap();
     let Node::Format(condition) = &node else {
         panic!("format predicate was lost")
@@ -345,6 +358,11 @@ fn format_snapshots_and_all_column_references_survive_portable_presets() {
         ]
     );
     assert_eq!(second.query(node), [0]);
+    let all_columns = second.columns.values().cloned().collect();
+    assert_eq!(
+        second.query(format(all_columns, &loaded.patterns[0], None, false)),
+        [0]
+    );
 
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     for property in ["classifier", "classification"] {
