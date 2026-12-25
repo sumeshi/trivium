@@ -174,6 +174,21 @@ for(const id of ['a','b']){
 app.$destroy();clearMocks();
 `));
 
+test('a slow Recent selection keeps the drawer open after a newer import interaction', () => runSvelteTest(appFixture + String.raw`
+const read=Promise.withResolvers();
+heldReads.set('a',()=>read.promise);
+state.selectImportFiles(['one.csv','two.csv']);
+const selecting=state.handleSelectProject(['a']);
+await tick();
+state.handleWindowKeydown({key:'Enter'});
+read.resolve(detail('a'));await selecting;
+assert.equal(get(state.projectState).projectDetail.project.meta.id,'a');
+assert.equal(app.$capture_state().sidebarOpen,true,'dismissing the drawer would cancel column matching');
+await state.handleSelectProject(['a']);
+assert.equal(app.$capture_state().sidebarOpen,false,'a fresh selection still dismisses the drawer');
+app.$destroy();clearMocks();
+`));
+
 test('a completed import leaves Recent open while a newer case selection loads', () => runSvelteTest(appFixture + String.raw`
 let finishImport,finishRead;
 mockIPC((command,args)=>{

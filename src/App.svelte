@@ -283,6 +283,7 @@ The project stays in Recent either way.`,
   $: analysisBusy = $pendingAnalysisTab !== null;
   // Capture before the initiating action starts its job. Later input keeps the current view.
   function claimWorkspace() {
+    if (sidebarOpen && typeof sidebarOwner === 'string') claimSidebar();
     if ($pendingAnalysisTab || (!sidebarOpen && !tabCloseBusy)) projectController.claimNavigation();
   }
   const canLeaveProject = () => {
