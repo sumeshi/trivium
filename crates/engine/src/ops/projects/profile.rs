@@ -11,8 +11,10 @@ use crate::{
     ops::analysis_data::analysis_values,
     project_io::{read_project_schema_and_row_count, ProjectBatchReader},
     storage::{
-        compute_column_max_chars, load_setting_bytes, save_setting, COLUMN_WIDTH_SAMPLE_ROWS,
+        cache_setting, compute_column_max_chars, load_setting_bytes, load_setting_bytes_on,
+        save_setting, COLUMN_WIDTH_SAMPLE_ROWS,
     },
+    store::ProjectData,
     value_utils::json_kind,
 };
 
@@ -89,14 +91,10 @@ impl KindAccumulator {
     }
 }
 
-fn read_matching_profile(
-    project_dir: &Path,
-    signature: &Signature,
-) -> Result<Option<ColumnProfile>, AppError> {
-    let cached = load_setting_bytes(project_dir, PROFILE_KEY).map_err(AppError::from)?;
-    Ok(cached
+fn matching_profile(cached: Option<Vec<u8>>, signature: &Signature) -> Option<ColumnProfile> {
+    cached
         .and_then(|bytes| serde_json::from_slice::<ColumnProfile>(&bytes).ok())
-        .filter(|profile| &profile.signature == signature))
+        .filter(|profile| &profile.signature == signature)
 }
 
 fn profile_matches_columns(meta: &ProjectMeta, profile: &ColumnProfile) -> bool {
@@ -113,9 +111,13 @@ pub(in crate::ops) fn cached_column_kind(
     let directory = path.parent().expect("project data has a case directory");
     let (schema, rows) = read_project_schema_and_row_count(path).map_err(AppError::from)?;
     let signature = Signature::read(path, rows, &schema)?;
-    Ok(read_matching_profile(directory, &signature)?
-        .filter(|profile| profile.inference_version == INFERENCE_VERSION)
-        .and_then(|mut profile| serde_json::from_value(profile.kinds.remove(column)?.into()).ok()))
+    Ok(
+        matching_profile(load_setting_bytes(directory, PROFILE_KEY)?, &signature)
+            .filter(|profile| profile.inference_version == INFERENCE_VERSION)
+            .and_then(|mut profile| {
+                serde_json::from_value(profile.kinds.remove(column)?.into()).ok()
+            }),
+    )
 }
 
 pub(super) fn save_import_profile(
@@ -147,20 +149,28 @@ pub(super) fn save_import_profile(
 
 /// Use a matching cached profile or rebuild it through projected batches.
 pub(super) fn load_profile(
-    project_dir: &Path,
-    meta: &ProjectMeta,
-    schema: &[String],
+    data: &mut ProjectData,
     job: &JobContext,
 ) -> Result<ColumnProfile, AppError> {
     job.check_cancelled()?;
-    let path = project_dir.join("data.parquet");
+    let ProjectData {
+        meta,
+        schema,
+        revision,
+        db,
+    } = data;
     let rows = meta.total_records;
-    let signature = Signature::read(&path, rows, schema)?;
+    let signature = Signature {
+        revision: revision.identity,
+        rows,
+        schema: schema.to_vec(),
+    };
     let mut matching_widths = None;
-    if let Some(profile) = read_matching_profile(project_dir, &signature)?
+    if let Some(profile) = matching_profile(load_setting_bytes_on(db, PROFILE_KEY)?, &signature)
         .filter(|profile| profile_matches_columns(meta, profile))
     {
         if profile.inference_version == INFERENCE_VERSION {
+            revision.verify()?;
             return Ok(profile);
         }
         // The data did not change. Only inferred types are stale;
@@ -183,7 +193,8 @@ pub(super) fn load_profile(
             .collect()
     });
     let mut inferred = KindAccumulator::default();
-    let mut reader = ProjectBatchReader::open(&path, &projection).map_err(AppError::from)?;
+    let mut reader =
+        ProjectBatchReader::open(&revision.path, &projection).map_err(AppError::from)?;
     job.report_progress(0, Some(rows as u64), Some("Updating column types".into()));
     while let Some(batch) = reader.next_with_job(job) {
         let batch = batch.map_err(AppError::from)?;
@@ -213,11 +224,6 @@ pub(super) fn load_profile(
         kinds: inferred.finish(&meta.columns),
         widths,
     };
-    save_setting(
-        project_dir,
-        PROFILE_KEY,
-        &serde_json::to_value(&profile).map_err(anyhow::Error::from)?,
-    )
-    .map_err(AppError::from)?;
+    cache_setting(db, PROFILE_KEY, &profile, revision)?;
     Ok(profile)
 }

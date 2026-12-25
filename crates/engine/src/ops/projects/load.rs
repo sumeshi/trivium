@@ -26,12 +26,9 @@ pub fn load_column_kinds_with_job(
     job: &JobContext,
 ) -> Result<HashMap<String, String>, AppError> {
     job.check_cancelled()?;
-    let (meta, schema) = store.project_data(&project_id)?;
-    let dir = store.project_dir(&meta.id);
-    Ok(effective_kinds(
-        &meta,
-        load_profile(&dir, &meta, &schema, job)?.kinds,
-    ))
+    let mut data = store.open_project_data(&project_id)?;
+    let profile = load_profile(&mut data, job)?;
+    Ok(effective_kinds(&data.meta, profile.kinds))
 }
 
 pub fn load_project_with_job(
@@ -40,15 +37,12 @@ pub fn load_project_with_job(
     job: &JobContext,
 ) -> Result<LoadProjectResponse, AppError> {
     job.check_cancelled()?;
-    let crate::store::ProjectData {
-        meta, schema, db, ..
-    } = store.open_project_data(&request.project_id)?;
-    crate::storage::annotation_state(&db)?;
-    drop(db);
-    let dir = store.project_dir(&meta.id);
-    let profile = load_profile(&dir, &meta, &schema, job)?;
+    let mut data = store.open_project_data(&request.project_id)?;
+    crate::storage::annotation_state(&data.db)?;
+    let profile = load_profile(&mut data, job)?;
     job.check_cancelled()?;
-    let (iocs, ioc_error) = read_ioc_rules(&dir)?;
+    let meta = data.meta;
+    let (iocs, ioc_error) = read_ioc_rules(&store.project_dir(&meta.id))?;
     job.check_cancelled()?;
     let annotations = crate::annotation_columns::annotation_sources(&meta);
     let inferred_column_kinds = meta

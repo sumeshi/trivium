@@ -7,8 +7,8 @@ use crate::error::AppError;
 use crate::models::ProjectMeta;
 
 use super::sqlite::{
-    annotation_version, connect_existing, connect_read_only, open_for_registration,
-    project_database_path,
+    annotation_version, commit_project_write, connect_existing, connect_read_only,
+    open_for_registration, project_database_path,
 };
 
 pub fn read_project_meta(project_dir: &Path) -> Result<Option<ProjectMeta>> {
@@ -98,8 +98,7 @@ pub fn insert_project_meta(project_dir: &Path, meta: &ProjectMeta) -> Result<()>
          flagged_count=?2,deleted=0 WHERE singleton=1",
         rusqlite::params![serde_json::to_string(meta)?, count],
     )?;
-    tx.commit()?;
-    Ok(())
+    commit_project_write(tx)
 }
 
 fn metadata_for_edit(db: &Connection, project_id: uuid::Uuid) -> Result<ProjectMeta> {
@@ -140,20 +139,18 @@ pub(crate) fn update_description(
     let mut db = connect_existing(project_dir)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let meta = metadata_for_edit(&tx, project_id)?;
-    if !needs_update(
+    if needs_update(
         "description",
         meta.description.as_deref(),
         expected,
         description,
     )? {
-        return Ok(());
+        tx.execute(
+            "UPDATE project_state SET metadata=json_set(metadata,'$.description',?1) WHERE singleton=1",
+            [description],
+        )?;
     }
-    tx.execute(
-        "UPDATE project_state SET metadata=json_set(metadata,'$.description',?1) WHERE singleton=1",
-        [description],
-    )?;
-    tx.commit()?;
-    Ok(())
+    commit_project_write(tx)
 }
 
 pub(crate) fn update_datetime_format(
@@ -176,6 +173,7 @@ pub(crate) fn update_datetime_format(
         expected,
         pattern.as_deref(),
     )? {
+        commit_project_write(tx)?;
         return Ok(meta);
     }
     let mut formats = meta.datetime_formats.take().unwrap_or_default();
@@ -197,7 +195,7 @@ pub(crate) fn update_datetime_format(
          END WHERE singleton=1",
         [value],
     )?;
-    tx.commit()?;
+    commit_project_write(tx)?;
     Ok(meta)
 }
 
@@ -216,14 +214,14 @@ pub fn update_project_meta(
         "UPDATE project_state SET metadata=json_remove(?1,'$.flagged_records') WHERE singleton=1",
         [serde_json::to_string(&meta)?],
     )?;
-    tx.commit()?;
-    Ok(())
+    commit_project_write(tx)
 }
 
 pub fn remove_project_meta(project_dir: &Path) -> Result<()> {
-    let db = connect_existing(project_dir)?;
-    db.execute("UPDATE project_state SET deleted=1 WHERE singleton=1", [])?;
-    Ok(())
+    let mut db = connect_existing(project_dir)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    tx.execute("UPDATE project_state SET deleted=1 WHERE singleton=1", [])?;
+    commit_project_write(tx)
 }
 
 pub fn project_revision(project_dir: &Path) -> Result<u64> {

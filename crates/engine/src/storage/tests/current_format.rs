@@ -1,6 +1,84 @@
 use super::*;
 
 #[test]
+fn copied_read_only_case_rebuilds_its_profile_without_enabling_edits() {
+    use crate::ops::projects::{load_column_kinds_with_job, load_project, ProjectRequest};
+
+    let fixture = Fixture::new();
+    let (store, id) = fixture.import_csv("id,event\n1,reviewed\n");
+    let dir = store.project_dir(&id);
+    let db = store.database_path(&id);
+    upsert_flag(&db, 0, &entry("critical")).unwrap();
+    let mut saved = load_setting(&dir, "column_profile").unwrap().unwrap();
+    saved["kinds"]["c000001"] = serde_json::json!("string");
+    saved["widths"]["c000002"] = serde_json::json!(99);
+    save_setting(&dir, "column_profile", &saved).unwrap();
+    let original = fixture.path().join("original");
+    fs::rename(&dir, &original).unwrap();
+    fs::create_dir(&dir).unwrap();
+    for file in [PROJECT_DATABASE, "data.parquet"] {
+        fs::copy(original.join(file), dir.join(file)).unwrap();
+    }
+    let permissions = fs::metadata(&db).unwrap().permissions();
+    let mut read_only = permissions.clone();
+    read_only.set_readonly(true);
+    fs::set_permissions(&db, read_only).unwrap();
+    // A privileged Unix test runner can still write to a mode 0444 file.
+    #[cfg(unix)]
+    if fs::OpenOptions::new().write(true).open(&db).is_ok() {
+        return;
+    }
+    let loaded = load_project(&store, ProjectRequest { project_id: id }).unwrap();
+    assert_eq!(loaded.column_kinds[&loaded.columns[0]], "int");
+    assert_eq!(loaded.column_max_chars[&loaded.columns[1]], 8);
+    assert_eq!(
+        load_column_kinds_with_job(&store, id, &JobContext::none()).unwrap(),
+        loaded.column_kinds
+    );
+    assert_eq!(
+        load_setting(&dir, "column_profile").unwrap().unwrap(),
+        saved
+    );
+    assert!(save_setting_bytes(&dir, "view_state", b"{}").is_err());
+    assert!(patch_flag_atomic(&db, 0, &patch("safe")).is_err());
+    assert_eq!(load_flag(&db, 0).unwrap(), Some(entry("critical")));
+    // WAL files may still be read-only when the database becomes writable again.
+    fs::set_permissions(&db, permissions).unwrap();
+    load_project(&store, ProjectRequest { project_id: id }).unwrap();
+}
+
+#[test]
+fn replacing_data_during_profile_rebuild_rejects_the_result_and_cache() {
+    use crate::{
+        error::AppError,
+        ops::projects::{load_project_with_job, ProjectRequest},
+    };
+
+    let fixture = Fixture::new();
+    let (store, id) = fixture.import_csv("event\nreviewed\n");
+    let dir = store.project_dir(&id);
+    remove_setting(&dir, "column_profile").unwrap();
+    let path = dir.join("data.parquet");
+    let copy = dir.join("replacement.parquet");
+    let original = dir.join("original.parquet");
+    fs::copy(&path, &copy).unwrap();
+    let job = JobContext::with_job(
+        jobs::queue_job(JobKind::Load, Some(id)).unwrap(),
+        Some(Arc::new(move |progress| {
+            if progress.done == 0 {
+                fs::rename(&path, &original).unwrap();
+                fs::rename(&copy, &path).unwrap();
+            }
+        })),
+    );
+    let result = load_project_with_job(&store, ProjectRequest { project_id: id }, &job);
+    assert!(matches!(result, Err(AppError::Conflict(_))));
+    assert!(load_setting_bytes(&dir, "column_profile")
+        .unwrap()
+        .is_none());
+}
+
+#[test]
 fn existing_database_opens_do_not_recreate_missing_cases_or_database_files() {
     let fixture = Fixture::new();
     let directory = fixture.path().join("case");

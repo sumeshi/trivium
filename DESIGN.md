@@ -5,14 +5,14 @@
 - Give each piece of state one owner. Derive values where possible and define shared rules, validation, and limits once.
 - Use abstractions only when they clarify responsibilities. Keep distinct behaviors separate. Remove obsolete code, dependencies, and compatibility workarounds.
 - Write code and comments in English. Use clear names and reserve comments for non-obvious decisions.
-- Avoid repeated work. Measure performance under realistic workloads before optimizing or imposing limits. Budget caches by memory use when item sizes vary.
+- Avoid repeated work. Measure performance under realistic workloads before optimizing or imposing limits. Budget caches by memory use when item sizes vary. Keep reads independent of permission to save derived caches.
 
 ## Data integrity
 
 - Preserve values and precision. Distinguish missing values from empty strings and literal text. Never silently drop data or present stale results as current.
 - Put integrity checks in the shared operation so every caller gets them. Recheck inputs before publishing results or committing changes. Defer irreversible cleanup until the operation is final.
 - Distinguish temporary data from saved work. Show what users are about to delete or replace before they confirm. Block replacement if the original files cannot be verified. Identity checks must preserve active locks.
-- Keep previews small. Show the readable prefix and explain where parsing stopped. Leave recovery to an explicit import option. Check that the source still matches the preview before applying changes.
+- Keep previews small. Show the readable prefix and explain where parsing stopped. Leave recovery to an explicit import option. Check against the version the user reviewed. Background checks must never replace that version.
 - Distinguish a rejected request from a failed write. Explain rejections at the point of action. Keep actual write failures visible through retry and close.
 
 ## Compatibility

@@ -122,7 +122,7 @@ fn configure(mut db: Connection, allow_initialization: bool) -> Result<Connectio
              );
              PRAGMA user_version=1;",
         )?;
-        tx.commit()?;
+        commit_project_write(tx)?;
     }
     Ok(db)
 }
@@ -187,14 +187,43 @@ pub(super) fn annotation_write(
     Ok((tx, state))
 }
 
+/// Unix permits replacing an open database. Ask SQLite to check its own handle:
+/// opening and closing the path separately would release this process's locks.
+/// The Windows SQLite VFS opens the database without FILE_SHARE_DELETE.
+pub(super) fn verify_project_database(db: &Connection) -> Result<()> {
+    #[cfg(unix)]
+    {
+        let mut moved = 0;
+        db.file_control(
+            rusqlite::DEFAULT_NAME,
+            rusqlite::FileControl::HasMoved(&mut moved),
+        )?;
+        if moved != 0 {
+            return Err(crate::error::AppError::Conflict(
+                "The project database moved or was replaced. Reopen the project and try again."
+                    .into(),
+            )
+            .into());
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = db;
+    Ok(())
+}
+
+pub(super) fn commit_project_write(tx: rusqlite::Transaction<'_>) -> Result<()> {
+    verify_project_database(&tx)?;
+    tx.commit()?;
+    Ok(())
+}
+
 /// Recheck the data while row edits, the revision and undo are still reversible.
 pub(super) fn commit_annotation_write(
     tx: rusqlite::Transaction<'_>,
     source: &DataRevision,
 ) -> Result<()> {
     source.verify()?;
-    tx.commit()?;
-    Ok(())
+    commit_project_write(tx)
 }
 
 pub(super) fn advance_revision(

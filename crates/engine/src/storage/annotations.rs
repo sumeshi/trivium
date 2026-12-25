@@ -13,7 +13,7 @@ use crate::{
 
 use super::sqlite::{
     advance_revision, annotation_state, annotation_write, commit_annotation_write,
-    connect_existing, AnnotationVersion, PROJECT_DATABASE,
+    commit_project_write, connect_existing, AnnotationVersion, PROJECT_DATABASE,
 };
 
 pub(crate) fn connection(path: &Path) -> Result<Connection> {
@@ -310,7 +310,7 @@ pub(crate) fn copy_annotations(
         advance_revision(&tx, flagged)?;
     }
     job.check_cancelled()?;
-    tx.commit()?;
+    commit_project_write(tx)?;
     drop(db);
     progress(position);
     Ok(())
@@ -336,7 +336,7 @@ pub(crate) fn stage_annotations(
         write_entry(&tx, *index, Some(entry))?;
         count += usize::from(entry.is_flagged());
     }
-    tx.commit().map_err(anyhow::Error::from)?;
+    commit_project_write(tx)?;
     Ok(count)
 }
 
@@ -357,8 +357,7 @@ pub fn save_flags(path: &Path, flags: &HashMap<usize, FlagEntry>) -> Result<()> 
     tx.execute("DELETE FROM bulk_undo", [])?;
     tx.execute("DELETE FROM bulk_undo_state", [])?;
     advance_revision(&tx, 0)?;
-    tx.commit()?;
-    Ok(())
+    commit_project_write(tx)
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -368,8 +367,7 @@ pub fn upsert_flag(path: &Path, index: usize, entry: &FlagEntry) -> Result<()> {
     let old = read_entry(&tx, index)?;
     write_entry(&tx, index, Some(entry))?;
     advance_revision(&tx, flagged_count_delta(old.as_ref(), Some(entry)))?;
-    tx.commit()?;
-    Ok(())
+    commit_project_write(tx)
 }
 
 pub(crate) struct CommittedAnnotation {

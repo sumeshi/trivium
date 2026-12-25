@@ -1,5 +1,46 @@
 use super::*;
 
+#[cfg(unix)]
+#[test]
+fn restoring_the_database_rejects_detached_settings_and_annotation_writes() {
+    use crate::error::AppError;
+
+    let fixture = Fixture::new();
+    let (store, id) = fixture.import_csv("event\nreviewed\n");
+    let dir = store.project_dir(&id);
+    let backup = fixture.path().join("backup");
+    let previous = fixture.path().join("previous");
+    fs::create_dir(&backup).unwrap();
+    fs::copy(store.database_path(&id), project_database_path(&backup)).unwrap();
+    // The immutable data still matches, so its revision alone cannot detect this restore.
+    fs::hard_link(dir.join("data.parquet"), backup.join("data.parquet")).unwrap();
+    let mut project = store.open_project_data(&id).unwrap();
+    let saved = save_setting_bytes_checked(&dir, "view_state", b"{}", |_| {
+        fs::rename(&dir, &previous)?;
+        fs::rename(&backup, &dir)?;
+        Ok(true)
+    })
+    .map_err(AppError::from);
+    assert!(matches!(saved, Err(AppError::Conflict(_))), "{saved:?}");
+    project.revision.verify().unwrap();
+    let edit = patch_flag_if_current(
+        &mut project.db,
+        &project.revision,
+        0,
+        &patch("critical"),
+        None,
+    );
+    assert!(matches!(edit, Err(AppError::Conflict(_))));
+    drop(project);
+    for case in [dir, previous] {
+        assert!(load_setting_bytes(&case, "view_state").unwrap().is_none());
+        assert_eq!(project_revision(&case).unwrap(), 0);
+        assert!(load_flags(&project_database_path(&case))
+            .unwrap()
+            .is_empty());
+    }
+}
+
 #[test]
 fn annotation_revisions_read_the_sql_count_without_rewriting_metadata() {
     let fixture = Fixture::registered();
