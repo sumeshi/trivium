@@ -171,7 +171,7 @@ pub(super) fn load_profile(
     {
         if profile.inference_version == INFERENCE_VERSION {
             revision.verify()?;
-            return Ok((profile, ProjectAccess::check(db)?));
+            return Ok((profile, ProjectAccess::check(db, revision)?));
         }
         // The data did not change. Only inferred types are stale;
         // retain the import-time width sample exactly.

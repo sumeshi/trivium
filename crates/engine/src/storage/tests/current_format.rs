@@ -2,6 +2,7 @@ use super::*;
 
 #[test]
 fn copied_read_only_case_rebuilds_its_profile_without_enabling_edits() {
+    use crate::error::AppError;
     use crate::ops::projects::{load_column_kinds_with_job, load_project, ProjectRequest};
 
     let fixture = Fixture::new();
@@ -40,15 +41,48 @@ fn copied_read_only_case_rebuilds_its_profile_without_enabling_edits() {
         load_setting(&dir, "column_profile").unwrap().unwrap(),
         saved
     );
-    let rejected = save_setting_bytes_checked(&dir, "view_state", b"{}", |_| Ok(true))
-        .map_err(crate::error::AppError::from)
-        .unwrap_err();
-    assert!(rejected.is_rejection() && rejected.to_string().contains("read-only"));
-    assert!(patch_flag_atomic(&db, 0, &patch("safe")).is_err());
+    for write in [
+        save_setting_bytes_checked(&dir, "view_state", b"{}", |_| Ok(true)).map(drop),
+        patch_flag_atomic(&db, 0, &patch("safe")).map(drop),
+        update_description(&dir, id, None, Some("test")),
+        update_datetime_format(&dir, id, "c000001".into(), None, Some("yyyy".into())).map(drop),
+    ] {
+        let error = AppError::from(write.unwrap_err());
+        assert!(matches!(error, AppError::Conflict(message) if message.contains("read-only")));
+    }
     assert_eq!(load_flag(&db, 0).unwrap(), Some(entry("critical")));
     // WAL files may still be read-only when the database becomes writable again.
     fs::set_permissions(&db, permissions).unwrap();
     load_project(&store, ProjectRequest { project_id: id }).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn cached_profile_reports_read_only_wal_after_restoring_database_permissions() {
+    use crate::ops::projects::{load_project, ProjectRequest};
+
+    let fixture = Fixture::new();
+    let (store, id) = fixture.import_csv("event\nlogin\n");
+    let db = store.database_path(&id);
+    let load = || load_project(&store, ProjectRequest { project_id: id }).unwrap();
+    let permissions = fs::metadata(&db).unwrap().permissions();
+    let mut read_only = permissions.clone();
+    read_only.set_readonly(true);
+    fs::set_permissions(&db, read_only).unwrap();
+    if fs::OpenOptions::new().write(true).open(&db).is_ok() {
+        return;
+    }
+    assert!(load().read_only);
+    fs::set_permissions(&db, permissions.clone()).unwrap();
+    assert!(load().read_only);
+    for suffix in ["-shm", "-wal"] {
+        fs::set_permissions(
+            db.with_file_name(format!("{PROJECT_DATABASE}{suffix}")),
+            permissions.clone(),
+        )
+        .unwrap();
+    }
+    assert!(!load().read_only);
 }
 
 #[test]

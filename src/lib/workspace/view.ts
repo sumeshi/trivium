@@ -212,6 +212,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       }
     }
     if (persistent && detail.read_only && (session?.writable ?? true)) {
+      if (!state || saved) retryViewLoad = true;
       notify("This project is read-only. View changes will only last for this session.");
     }
     return saved;

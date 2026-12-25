@@ -7,8 +7,8 @@ use crate::error::AppError;
 use crate::models::ProjectMeta;
 
 use super::sqlite::{
-    annotation_version, commit_project_write, connect_existing, connect_read_only,
-    open_for_registration, project_database_path,
+    annotation_version, begin_project_write, commit_project_write, connect_existing,
+    connect_read_only, open_for_registration, project_database_path,
 };
 
 pub fn read_project_meta(project_dir: &Path) -> Result<Option<ProjectMeta>> {
@@ -80,7 +80,7 @@ pub fn project_was_registered(project_dir: &Path) -> Result<bool> {
 pub fn insert_project_meta(project_dir: &Path, meta: &ProjectMeta) -> Result<()> {
     crate::project_io::validate_project_storage(meta)?;
     let mut db = open_for_registration(project_dir)?;
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = begin_project_write(&mut db)?;
     let registered: bool = tx.query_row(
         "SELECT metadata IS NOT NULL OR deleted=1 FROM project_state WHERE singleton=1",
         [],
@@ -138,7 +138,7 @@ pub(crate) fn update_description(
     description: Option<&str>,
 ) -> Result<()> {
     let mut db = connect_existing(project_dir)?;
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = begin_project_write(&mut db)?;
     let meta = metadata_for_edit(&tx, project_id)?;
     if needs_update(
         "description",
@@ -162,7 +162,7 @@ pub(crate) fn update_datetime_format(
     pattern: Option<String>,
 ) -> Result<ProjectMeta> {
     let mut db = connect_existing(project_dir)?;
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = begin_project_write(&mut db)?;
     let mut meta = metadata_for_edit(&tx, project_id)?;
     let current = meta
         .datetime_formats
@@ -205,7 +205,7 @@ pub fn update_project_meta(
     update: impl FnOnce(&mut ProjectMeta),
 ) -> Result<()> {
     let mut db = connect_existing(project_dir)?;
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = begin_project_write(&mut db)?;
     let Some(mut meta) = read_metadata(&tx)? else {
         return Ok(());
     };
@@ -220,7 +220,7 @@ pub fn update_project_meta(
 
 pub fn remove_project_meta(project_dir: &Path) -> Result<()> {
     let mut db = connect_existing(project_dir)?;
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = begin_project_write(&mut db)?;
     tx.execute("UPDATE project_state SET deleted=1 WHERE singleton=1", [])?;
     commit_project_write(tx)
 }

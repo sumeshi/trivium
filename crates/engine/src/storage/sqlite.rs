@@ -5,7 +5,7 @@ use std::{
 };
 
 use anyhow::{bail, Context, Result};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{ffi::SQLITE_READONLY, Connection, OpenFlags};
 use uuid::Uuid;
 
 use crate::source_identity::DataRevision;
@@ -183,10 +183,59 @@ pub(crate) fn annotation_state(db: &Connection) -> Result<AnnotationState> {
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProjectAccess {
+    ReadOnly,
+    Writable,
+}
+
+impl ProjectAccess {
+    pub(crate) fn check(db: &Connection, source: &DataRevision) -> Result<Self> {
+        // A cached profile needs no write lock. Inspect WAL permissions without
+        // opening another handle that could interfere with SQLite's locks.
+        let sidecar_read_only = |suffix: &str| {
+            source
+                .path
+                .with_file_name(format!("{PROJECT_DATABASE}{suffix}"))
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.is_file() && meta.permissions().readonly())
+        };
+        let read_only = db.is_readonly(rusqlite::MAIN_DB)?
+            || sidecar_read_only("-shm")
+            || sidecar_read_only("-wal");
+        Ok(if read_only {
+            Self::ReadOnly
+        } else {
+            Self::Writable
+        })
+    }
+}
+
+// SQLite can discover a read-only WAL only when it tries to start a write.
+pub(super) fn try_project_write(db: &mut Connection) -> Result<Option<rusqlite::Transaction<'_>>> {
+    if db.is_readonly(rusqlite::MAIN_DB)? {
+        return Ok(None);
+    }
+    match db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate) {
+        Ok(tx) => Ok(Some(tx)),
+        Err(error) if error.sqlite_extended_error_code() == Some(SQLITE_READONLY) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub(super) fn begin_project_write(db: &mut Connection) -> Result<rusqlite::Transaction<'_>> {
+    try_project_write(db)?.ok_or_else(|| {
+        crate::error::AppError::Conflict(
+            "This project is read-only. Changes were not saved.".into(),
+        )
+        .into()
+    })
+}
+
 pub(super) fn annotation_write(
     db: &mut Connection,
 ) -> Result<(rusqlite::Transaction<'_>, AnnotationState)> {
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = begin_project_write(db)?;
     let state = annotation_state(&tx)?;
     Ok((tx, state))
 }

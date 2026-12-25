@@ -85,7 +85,8 @@ fn count_metadata_and_revision_fail_or_commit_with_the_annotation() {
     load_flags(&fixture.flags()).unwrap();
     let connection = sqlite::connect_existing(fixture.path()).unwrap();
     connection.execute_batch("CREATE TRIGGER fail_count BEFORE UPDATE OF revision ON project_state BEGIN SELECT RAISE(ABORT, 'fixture failure'); END;").unwrap();
-    assert!(patch_flag_atomic(&fixture.flags(), 0, &patch("critical")).is_err());
+    let failure = patch_flag_atomic(&fixture.flags(), 0, &patch("critical")).unwrap_err();
+    assert!(!crate::error::AppError::from(failure).is_rejection());
     assert_eq!(
         load_flag_snapshot(&fixture.flags()).unwrap(),
         (HashMap::new(), AnnotationVersion::default())

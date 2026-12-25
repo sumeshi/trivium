@@ -167,7 +167,7 @@ test("session restores bypass disk while preserving read-only view protection", 
   workspace.dispose();
 });
 
-test("read-only projects restore saved views and close after searching without a write", async () => {
+test("read-only sessions stay local until a reload restores a writable view", async () => {
   const { workspace, view, writes, notices } = setup({
     loadViewState: async () => ({ state: saved(), status: "ok", revision: "loaded" }),
   });
@@ -176,11 +176,19 @@ test("read-only projects restore saved views and close after searching without a
   workspace.search.set("temporary search");
   const session = view.snapshotSession()!;
   assert.equal(session.writable, false);
-  assert.equal((await view.loadSavedView(project, session, () => true))?.search, "temporary search");
+  assert.equal(session.retryViewLoad, true);
+  assert.equal((await view.loadSavedView(detail("view-test"), session, () => true))?.search, "temporary search");
   await view.flushPersist("view-test", false, true);
   assert.deepEqual(writes, []);
   assert.equal(notices.length, 1);
   assert.match(notices[0], /read-only/);
+  assert.equal(view.snapshotSession()?.retryViewLoad, true);
+
+  assert.equal((await view.loadSavedView(detail("view-test"), null, () => true))?.search, "restored");
+  assert.equal(view.snapshotSession()?.retryViewLoad, undefined);
+  workspace.search.set("persistent search");
+  await view.flushPersist("view-test", false, true);
+  assert.equal(writes.length, 1);
   workspace.dispose();
 });
 

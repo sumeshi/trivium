@@ -20,12 +20,12 @@ pub use metadata::{
 pub(crate) use metadata::{
     open_project_meta, read_project_source, update_datetime_format, update_description,
 };
-pub(crate) use settings::{cache_setting, load_setting_bytes_on, setting_revision, ProjectAccess};
+pub(crate) use settings::{cache_setting, load_setting_bytes_on, setting_revision};
 pub use settings::{
     load_setting, load_setting_bytes, remove_setting, save_setting, save_setting_bytes,
     save_setting_bytes_checked,
 };
-pub(crate) use sqlite::annotation_state;
+pub(crate) use sqlite::{annotation_state, ProjectAccess};
 pub use sqlite::{annotation_version, project_database_path, AnnotationVersion, PROJECT_DATABASE};
 pub(crate) use undo::{apply_bulk_patch, undo_bulk_patch};
 
