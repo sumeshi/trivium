@@ -5,7 +5,7 @@
   import SearchLiteral from './SearchLiteral.svelte';
   import type { Backend } from '../../backend';
   import type { LoadProjectResponse } from '../../types';
-  import type { LogInput, OpenLogsPayload } from '../../generated/engine';
+  import type { LogInput, LogLiteral, OpenLogsPayload } from '../../generated/engine';
   import { configureLog, countLog, eventColumns, logResults, scanLogs, type LogSource, type OpenLog } from '../../analysis/logs';
   import { describeAppliedFilters } from '../../filters/appliedFilterSummary';
   import { createLatestRequest } from '../../utils/latestRequest';
@@ -18,7 +18,7 @@
   export let backend: Backend;
   export let projectDetail: LoadProjectResponse;
   export let logs: OpenLog[];
-  export let literal = '';
+  export let literal: LogLiteral = '';
   const dispatch = createEventDispatcher<{ submit: OpenLogsPayload }>();
   const reads = useWorkspace().createReadScope();
   const request = createLatestRequest();

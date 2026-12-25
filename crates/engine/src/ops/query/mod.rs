@@ -16,7 +16,9 @@ pub use locate::{
     locate_project_row, locate_project_row_with_job, LocateRowPayload, LocateRowResponse,
 };
 pub(crate) use page::page_projection;
-pub(super) use project_target::{hash_row_ids, ordered_rows, resolve_population, QueryScope};
+pub(super) use project_target::{
+    hash_row_ids, ordered_rows, resolve_ordered, resolve_population, QueryPlan, QueryScope,
+};
 #[cfg(feature = "test-support")]
 pub use project_target::{resolve_project_target, ResolvedProjectTarget};
 pub(crate) use result_cache::{cache_after_edit, cache_remove_project};
@@ -269,9 +271,8 @@ fn query_rows(
                 let result = project_target::resolve_ordered(
                     store,
                     &meta,
-                    &payload.spec,
+                    QueryPlan::Table(&payload.spec, key.as_ref()),
                     &columns,
-                    key.clone(),
                     QueryScope {
                         revision: &revision,
                         annotations: None,
@@ -352,9 +353,8 @@ fn query_rows(
                 project_target::resolve_ordered(
                     store,
                     &meta,
-                    &payload.spec,
+                    QueryPlan::Table(&payload.spec, key.as_ref()),
                     &columns,
-                    key.clone(),
                     QueryScope {
                         revision: &revision,
                         annotations: Some((&flags, version)),

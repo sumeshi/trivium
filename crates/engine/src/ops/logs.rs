@@ -21,12 +21,27 @@ use crate::{
     store::{OriginSource, ProjectsStore, RowOrigin, RowOrigins},
 };
 
+/// A structured cell carries its display text. A string that happens to look
+/// like JSON is still a value.
+#[derive(Deserialize, ts_rs::TS)]
+#[serde(untagged)]
+pub enum LogLiteral {
+    Value(String),
+    Cell { cell: String },
+}
+
+impl From<&str> for LogLiteral {
+    fn from(text: &str) -> Self {
+        Self::Value(text.into())
+    }
+}
+
 #[derive(Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct LogQuery {
     pub project_id: Uuid,
     pub filters: QueryFilters,
-    pub literal: String,
+    pub literal: LogLiteral,
     pub time: Option<String>,
 }
 

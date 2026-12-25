@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import type { Backend } from '../../backend';
-  import type { OpenLogsPayload } from '../../generated/engine';
+  import type { LogLiteral, OpenLogsPayload } from '../../generated/engine';
   import { countLog, isSourceLog, logResults, scanLogs, type LogResult, type OpenLog } from '../../analysis/logs';
   import { useWorkspace } from '../../workspace/context';
   import LogResultRow from './LogResultRow.svelte';
@@ -11,7 +11,7 @@
   export let backend: Backend;
   export let projectId: string;
   export let logs: OpenLog[];
-  export let literal: string;
+  export let literal: LogLiteral;
   const dispatch = createEventDispatcher<{ submit: OpenLogsPayload; merge: OpenLog[] }>();
   const reads = useWorkspace().createReadScope();
   let alive = true;

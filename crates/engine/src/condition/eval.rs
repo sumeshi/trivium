@@ -52,7 +52,7 @@ pub fn reset_regex_compile_count() {
 #[derive(Debug)]
 pub enum PreparedNode {
     Condition(PreparedCondition),
-    Format(Box<PreparedFormat>),
+    Format(PreparedFormat),
     Tag(PreparedTag),
     Group(PreparedGroup),
 }
@@ -277,9 +277,7 @@ impl PreparedNode {
                     negated: condition.negated,
                 }))
             }
-            Node::Format(condition) => PreparedFormat::new(condition)
-                .map(Box::new)
-                .map(Self::Format),
+            Node::Format(condition) => PreparedFormat::new(condition).map(Self::Format),
             Node::Group(group) => Ok(Self::group(
                 group.kind,
                 group

@@ -168,7 +168,7 @@
 
   const searchValue = (across = false, event?: MouseEvent) => {
     if (!searchable) return;
-    return withFullValue(event, ({ value }) => {
+    return withFullValue(event, ({ value, kind }) => {
       if (across && (analysisBusy || !canSearchLogs)) return;
       if (!normalizeSearchText(value)) {
         dispatch('notify', { message: NO_SEARCH_TEXT, tone: 'error' });
@@ -178,8 +178,9 @@
         dispatch('notify', { message: 'This cell exceeds the 64 KiB search query limit.', tone: 'error' });
         return;
       }
-      if (across) dispatch('investigate', { mode: 'search', value });
-      else addFilterCondition('', 'contains', value);
+      if (across) {
+        dispatch('investigate', { mode: 'search', value: kind === 'array' || kind === 'object' ? { cell: value } : value });
+      } else addFilterCondition('', 'contains', value);
     }, across);
   };
 

@@ -22,6 +22,7 @@ use crate::{
 };
 
 use super::{
+    logs::LogLiteral,
     projects::cached_column_kind,
     query::{self, QueryScope, QuerySpec},
     row_set::{RowSet, SelectedRows, SelectionMode},
@@ -49,7 +50,7 @@ pub(crate) struct AnalysisSource {
 /// Table actions guard the displayed rows. Timeline previews guard the final events.
 pub(crate) enum MatchScope<'a> {
     Table { expected: Option<&'a str> },
-    Log { literal: &'a str },
+    Log { literal: &'a LogLiteral },
 }
 
 pub(super) fn result_changed() -> AppError {
@@ -131,27 +132,32 @@ impl AnalysisSource {
             extra
         };
         let columns = std::cell::OnceCell::new();
+        let filter_scope = |within| QueryScope {
+            revision: &revision,
+            annotations: None,
+            within,
+        };
         let filter = |stage: QuerySpec, within| {
             let ids: &Vec<String> = columns.get_or_init(|| meta.column_ids());
-            query::resolve_population(
-                store,
-                &meta,
-                &stage,
-                ids,
-                QueryScope {
-                    revision: &revision,
-                    annotations: None,
-                    within,
-                },
-                job,
-            )
-            .map(|(_, result)| result)
+            query::resolve_population(store, &meta, &stage, ids, filter_scope(within), job)
+                .map(|(_, result)| result)
         };
         let matches = match scope {
-            MatchScope::Log { literal } if !literal.is_empty() => {
-                Some(filter(QuerySpec::literal(literal), None)?)
-            }
-            _ => None,
+            MatchScope::Table { .. } => None,
+            MatchScope::Log { literal } => match literal {
+                LogLiteral::Value(text) if text.is_empty() => None,
+                LogLiteral::Value(text) if meta.has_json_types => Some(query::resolve_ordered(
+                    store,
+                    &meta,
+                    query::QueryPlan::LogValue(text),
+                    columns.get_or_init(|| meta.column_ids()),
+                    filter_scope(None),
+                    job,
+                )?),
+                LogLiteral::Value(text) | LogLiteral::Cell { cell: text } => {
+                    Some(filter(QuerySpec::literal(text), None)?)
+                }
+            },
         };
         let tx = db.transaction().map_err(anyhow::Error::from)?;
         let ordered =

@@ -375,6 +375,59 @@ fn timeline_input(query: LogQuery, count: LogCount, fields: Vec<String>) -> Open
 }
 
 #[test]
+fn log_literals_match_decoded_values_without_changing_table_rules_or_search() {
+    use serde_json::{from_value, json};
+    let (root, store) = common::workspace();
+    let path = root.path().join("accounts.jsonl");
+    fs::write(
+        &path,
+        r#"{"payload":[{"Account":"EXAMPLE\\Alice"}, "example\\alice"]}
+{"payload":["example\\alice"]}
+{"payload":["example\\\\alice"]}
+{"payload":["example","alice"]}
+{"payload":"example\\alice"}
+"#,
+    )
+    .unwrap();
+    let project_id = common::import(&store, &path);
+    let account = r"example\alice";
+    let rule = |text: &str| json!({"column":"","op":"contains","values":[text]});
+    let table = |mut args: serde_json::Value| {
+        args["projectId"] = json!(project_id);
+        ops::rows::query_project_rows(&store, from_value(args).unwrap())
+            .unwrap()
+            .rows
+            .len()
+    };
+    let count = |literal, filters| {
+        let query = LogQuery {
+            project_id,
+            time: None,
+            literal,
+            filters: from_value(filters).unwrap(),
+        };
+        count_log(&store, query, &JobContext::none())
+            .unwrap()
+            .expected_count
+    };
+    let matches = |text: &str, filters| count(text.into(), filters);
+    let array = r#"["example\\alice"]"#;
+    assert_eq!(
+        count(from_value(json!({"cell":array})).unwrap(), json!({})),
+        1
+    );
+    assert_eq!(matches(array, json!({})), 0);
+    assert_eq!(table(json!({"condition":rule(account)})), 1);
+    assert_eq!(matches(account, json!({})), 3);
+    assert_eq!(matches(r"example\\alice", json!({})), 1);
+    assert_eq!(matches("Account", json!({})), 0);
+    assert_eq!(table(json!({"condition":rule("Account")})), 1);
+    assert_eq!(table(json!({"search":"Account"})), 1);
+    assert_eq!(matches(account, json!({"condition":rule("Account")})), 1);
+    assert_eq!(matches(account, json!({"search":"Account"})), 1);
+}
+
+#[test]
 fn timeline_preview_and_output_intersect_tab_scope_with_an_all_column_literal() {
     let (root, store) = common::workspace();
     let path = root.path().join("vpn.csv");
@@ -445,7 +498,7 @@ fn timeline_fields_excluding_the_time_column_accept_csv_and_json_requests() {
         let query = || LogQuery {
             project_id,
             time: Some(time.clone()),
-            literal: String::new(),
+            literal: "".into(),
             filters: QueryFilters::default(),
         };
         let count = count_log(&store, query(), &job).unwrap();
@@ -521,7 +574,7 @@ fn timeline_keeps_distinct_source_labels_for_repeated_project_logs() {
         let query = || LogQuery {
             project_id: nearby.meta.id,
             time: Some(common::column_ids(&store, nearby.meta.id)["Timestamp"].clone()),
-            literal: String::new(),
+            literal: "".into(),
             filters: QueryFilters::default(),
         };
         let count = count_log(&store, query(), &job).unwrap();
@@ -549,7 +602,7 @@ fn timeline_discards_the_generated_project_if_an_earlier_input_was_deleted() {
             let query = || LogQuery {
                 project_id,
                 time: Some(ids["ts"].clone()),
-                literal: String::new(),
+                literal: "".into(),
                 filters: QueryFilters::default(),
             };
             LogInput {
@@ -592,7 +645,7 @@ fn nested_timelines_keep_source_labels_but_drop_jumps_to_deleted_or_replaced_dat
         let query = || LogQuery {
             project_id,
             time: Some(time.into()),
-            literal: String::new(),
+            literal: "".into(),
             filters: QueryFilters::default(),
         };
         LogInput {
@@ -670,7 +723,7 @@ fn timeline_includes_a_json_parent_containing_the_time_field() {
     let query = || LogQuery {
         project_id,
         time: Some(ids["/event/time"].clone()),
-        literal: String::new(),
+        literal: "".into(),
         filters: QueryFilters::default(),
     };
     let job = JobContext::none();
@@ -709,7 +762,7 @@ fn timeline_orders_pre_epoch_events_and_preserves_origins_at_equal_times() {
         let query = || LogQuery {
             project_id,
             time: Some(ids["time"].clone()),
-            literal: String::new(),
+            literal: "".into(),
             filters: QueryFilters::default(),
         };
         LogInput {
@@ -804,7 +857,7 @@ fn nearby_rows_keep_original_targets_after_closing_the_filtered_timeline() {
     let query = || LogQuery {
         project_id: nearby.meta.id,
         time: Some(common::column_ids(&store, nearby.meta.id)["Timestamp"].clone()),
-        literal: String::new(),
+        literal: "".into(),
         filters: QueryFilters::default(),
     };
     let count = count_log(&store, query(), &job).unwrap();
@@ -955,7 +1008,7 @@ fn opening_matches_copies_the_annotations_that_selected_the_rows() {
     let query = LogQuery {
         project_id,
         time: None,
-        literal: String::new(),
+        literal: "".into(),
         filters: QueryFilters {
             bookmarked_only: Some(true),
             ..Default::default()
@@ -1038,7 +1091,7 @@ fn timeline_accepts_the_full_rule_budget_and_rejects_reinterpreted_dates() {
     let query = || LogQuery {
         project_id,
         filters: filters.clone(),
-        literal: String::new(),
+        literal: "".into(),
         time: Some(ids["time"].clone()),
     };
     let count = count_log(&store, query(), &job).unwrap();
@@ -1101,7 +1154,7 @@ fn timeline_keeps_mixed_scalars_and_does_not_copy_hidden_fields_through_json_anc
     let query = || LogQuery {
         project_id,
         time: Some(ids["/time"].clone()),
-        literal: String::new(),
+        literal: "".into(),
         filters: QueryFilters::default(),
     };
     let job = JobContext::none();
@@ -1312,7 +1365,7 @@ fn grouped_and_nearby_views_keep_json_types_for_comparisons_and_timelines() {
         let query = || LogQuery {
             project_id: view.id,
             time: Some(view.columns[offset + 3].id.clone()),
-            literal: String::new(),
+            literal: "".into(),
             filters: QueryFilters::default(),
         };
         let count = count_log(&store, query(), &job).unwrap();
@@ -1369,7 +1422,7 @@ fn mixed_object_groups_preserve_type_and_protect_hidden_children() {
         let query = || LogQuery {
             project_id: groups.id,
             time: Some(groups.columns[3].id.clone()),
-            literal: String::new(),
+            literal: "".into(),
             filters: QueryFilters::default(),
         };
         let count = count_log(&store, query(), &job).unwrap();
@@ -1410,7 +1463,7 @@ fn grouped_and_nearby_timelines_only_suppress_nonempty_objects_with_hidden_child
         let query = || LogQuery {
             project_id,
             time: Some(time.clone()),
-            literal: String::new(),
+            literal: "".into(),
             filters: QueryFilters::default(),
         };
         let count = count_log(&store, query(), &job).unwrap();

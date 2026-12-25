@@ -9,13 +9,30 @@ use crate::{
 #[derive(Debug)]
 pub struct PreparedFormat {
     pub(super) columns: Vec<String>,
-    matcher: CompiledFormat,
-    equals: Option<String>,
+    matcher: ValueMatcher,
     negated: bool,
     input: FormatInput,
 }
 
+#[derive(Debug)]
+enum ValueMatcher {
+    Pattern {
+        format: Box<CompiledFormat>,
+        equals: Option<String>,
+    },
+    Contains(String),
+}
+
 impl PreparedFormat {
+    pub(crate) fn literal(columns: &[String], value: &str) -> Self {
+        Self {
+            columns: columns.to_vec(),
+            matcher: ValueMatcher::Contains(super::fold_case(value).into_owned()),
+            negated: false,
+            input: FormatInput::default(),
+        }
+    }
+
     pub(super) fn new(condition: &FormatCondition) -> Result<Self, EvalError> {
         if condition.columns.is_empty()
             || condition
@@ -27,13 +44,15 @@ impl PreparedFormat {
                 message: "A format condition needs at least one source column.".into(),
             });
         }
-        let matcher = CompiledFormat::new(&condition.format).map_err(|error| EvalError {
+        let format = CompiledFormat::new(&condition.format).map_err(|error| EvalError {
             message: error.to_string(),
         })?;
         Ok(Self {
             columns: condition.columns.clone(),
-            matcher,
-            equals: condition.equals.clone(),
+            matcher: ValueMatcher::Pattern {
+                format: Box::new(format),
+                equals: condition.equals.clone(),
+            },
             negated: condition.negated,
             input: FormatInput::default(),
         })
@@ -112,10 +131,15 @@ impl<F: FnMut() -> Result<(), AppError>> PrimitiveSink for Match<'_, F> {
     }
 
     fn visit(&mut self, text: &str, _transient: usize) -> Result<bool, AppError> {
-        self.condition.matcher.has_match_with_check(
-            text,
-            self.condition.equals.as_deref(),
-            self.check,
-        )
+        match &self.condition.matcher {
+            ValueMatcher::Pattern { format, equals } => {
+                format.has_match_with_check(text, equals.as_deref(), self.check)
+            }
+            ValueMatcher::Contains(value) => Ok(super::text_any(
+                Some(text),
+                std::slice::from_ref(value),
+                super::Op::Contains,
+            )),
+        }
     }
 }

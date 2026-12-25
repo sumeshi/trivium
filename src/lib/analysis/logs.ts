@@ -7,7 +7,7 @@ import { waitForWorkspaceSave } from "../workspace/session.ts";
 import { effectiveSearchColumns, emptyFilters, queryFilters } from "../filters/searchScope.ts";
 import type { RowSnapshot } from "../table/selection";
 import type { Backend } from "../backend";
-import type { ColumnMeta, LogInput } from "../generated/engine";
+import type { ColumnMeta, LogInput, LogLiteral } from "../generated/engine";
 import type { LoadProjectResponse, ViewState } from "../types";
 import { columnPickerLabels } from "../columns/columnLabelFilter.ts";
 import { displayColumnOrder } from "../columns/columnLayoutActions.ts";
@@ -15,7 +15,7 @@ import { datetimeAnalysisColumns } from "./analysisColumns.ts";
 
 export const temporaryHint = 'Closing this tab discards the temporary data and its annotations.';
 
-export type Investigation = { mode: "search" | "timeline"; value?: string } | { mode: "compare"; rows: RowSnapshot };
+export type Investigation = { mode: "search" | "timeline"; value?: LogLiteral } | { mode: "compare"; rows: RowSnapshot };
 export type { RowTarget } from "../generated/engine";
 export interface OpenLog {
   id: string;
@@ -89,7 +89,7 @@ export function eventColumns(log: LogSource) {
   return log.columns.filter(id => id !== log.time);
 }
 
-export async function countLog(api: Backend, log: OpenLog, literal: string, requestId: string,
+export async function countLog(api: Backend, log: OpenLog, literal: LogLiteral, requestId: string,
   filters = emptyFilters(), time?: string): Promise<LogInput> {
   const query = { projectId: log.id, filters, literal, time: time ?? null };
   const count = await api.countLog({ ...query, requestId });

@@ -882,7 +882,7 @@ fn json_timelines_skip_large_hidden_payloads_and_keep_sparse_reads_bounded() {
         let query = || LogQuery {
             project_id: f.id,
             time: Some(f.col("time")),
-            literal: String::new(),
+            literal: "".into(),
             filters: QueryFilters::default(),
         };
         let count = count_log(&f.store, query(), &job).unwrap();

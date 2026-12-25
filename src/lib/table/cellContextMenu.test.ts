@@ -240,6 +240,13 @@ cellRead.resolve({kind:'string',text:'value',truncated:false,length:5});
 await lookup;
 assert.deepEqual(searches,[],'the last source tab closed during the cell read');
 across.$destroy();
+for(const [kind,text] of [['string','["alice"]'],['array','["alice"]'],['object','{"user":"alice"}']]) {
+ const menu=await mountHeadless(Menu,{...props,preview:{kind,text}});
+ menu.$on('investigate',event=>searches.push(event.detail));
+ await menu.$capture_state().searchValue(true);
+ assert.deepEqual(searches.pop(),{mode:'search',value:kind==='string'?text:{cell:text}});
+ menu.$destroy();
+}
 const typed=await mountHeadless(Menu,{...props,preview:{text:'1',kind:'string',jsonString:true}});
 typed.$on('close',()=>typed.$set({columnId:''}));
 await typed.$capture_state().applyFilter('eq');

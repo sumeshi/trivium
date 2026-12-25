@@ -190,32 +190,59 @@ pub(in crate::ops) fn resolve_population(
         .filter(|_| result_cache::spec_depends_on_annotations(spec))
         .map(|(_, version)| version);
     let key = population_key(scope.revision, meta, spec, token, scope.within);
-    let result = resolve_ordered(store, meta, spec, columns, key.clone(), scope, job)?;
+    let result = resolve_ordered(
+        store,
+        meta,
+        QueryPlan::Table(spec, key.as_ref()),
+        columns,
+        scope,
+        job,
+    )?;
     Ok((key, result))
 }
 
-pub(super) fn resolve_ordered(
+pub(in crate::ops) enum QueryPlan<'a> {
+    Table(&'a QuerySpec, Option<&'a result_cache::QueryCacheKey>),
+    LogValue(&'a str),
+}
+
+pub(in crate::ops) fn resolve_ordered(
     store: &ProjectsStore,
     meta: &ProjectMeta,
-    spec: &QuerySpec,
+    plan: QueryPlan<'_>,
     columns: &[String],
-    key: Option<result_cache::QueryCacheKey>,
     scope: QueryScope<'_>,
     job: &JobContext,
 ) -> Result<CachedResult, AppError> {
+    let plain;
+    let log_key;
+    let (spec, key, value) = match plan {
+        QueryPlan::Table(spec, key) => (spec, key, None),
+        QueryPlan::LogValue(literal) => {
+            plain = QuerySpec::default();
+            // A table Contains rule searches rendered cells, including JSON syntax.
+            log_key =
+                result_cache::analysis_cache_key(meta, scope.revision, &("log-value", literal));
+            (&plain, log_key.as_ref(), Some(literal))
+        }
+    };
     let project_id = meta.id;
     let total_rows = meta.total_records;
     let empty = HashMap::new();
     let flags = scope.annotations.map_or(&empty, |(flags, _)| flags);
     let version = scope.annotations.map(|(_, version)| version);
     debug_assert!(scope.annotations.is_some() || !result_cache::spec_depends_on_annotations(spec));
-    singleflight::resolve_once(key.clone(), job, || {
-        let mut prepared = PreparedQuery::prepare(
-            columns,
-            spec.filters.search_columns.as_deref(),
-            spec.filters.search.as_deref(),
-            spec.filters.condition.as_ref(),
-        )?;
+    singleflight::resolve_once(key.cloned(), job, || {
+        let mut prepared = if let Some(literal) = value {
+            PreparedQuery::log_value(columns, literal)
+        } else {
+            PreparedQuery::prepare(
+                columns,
+                spec.filters.search_columns.as_deref(),
+                spec.filters.search.as_deref(),
+                spec.filters.condition.as_ref(),
+            )?
+        };
         // Refinement can remove predicates that still govern the final result.
         let membership = if result_cache::spec_depends_on_annotations(spec) {
             Some(result_cache::Membership {
@@ -230,9 +257,7 @@ pub(super) fn resolve_ordered(
         };
         // Validate the complete new query before reusing a narrower cached
         // population. Even an empty cached result must not hide invalid rules.
-        let refinement = key
-            .as_ref()
-            .and_then(|key| result_cache::cache_refinement(key, total_rows));
+        let refinement = key.and_then(|key| result_cache::cache_refinement(key, total_rows));
         let candidates = match refinement {
             Some(refinement)
                 if prepared.refine(
@@ -292,7 +317,8 @@ pub(super) fn resolve_ordered(
         }
         // Saved datetime formats can change condition matches and sort order.
         // Hash IDs once per resolved result so unrelated edits remain harmless.
-        let token = if scope.within.is_some()
+        let token = if value.is_some()
+            || scope.within.is_some()
             || membership.is_some()
             || spec.filters.condition.is_some()
             || spec.sort_key.as_deref().is_some_and(|key| !key.is_empty())

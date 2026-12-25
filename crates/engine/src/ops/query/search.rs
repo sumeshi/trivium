@@ -16,6 +16,7 @@ use crate::value_utils::anyvalue_to_search_string;
 const EVAL_BATCH_ROWS: usize = 1024;
 
 /// Compiled once per search. Only unscoped predicates need the selected search columns.
+#[derive(Default)]
 pub struct PreparedQuery {
     node: Option<PreparedNode>,
     required_columns: Vec<String>,
@@ -26,6 +27,15 @@ pub struct PreparedQuery {
 }
 
 impl PreparedQuery {
+    pub(super) fn log_value(column_names: &[String], literal: &str) -> Self {
+        let matcher = crate::condition::eval::PreparedFormat::literal(column_names, literal);
+        Self {
+            node: Some(PreparedNode::Format(matcher)),
+            required_columns: column_names.to_vec(),
+            ..Default::default()
+        }
+    }
+
     pub(super) fn prepare(
         column_names: &[String],
         requested_columns: Option<&[String]>,
