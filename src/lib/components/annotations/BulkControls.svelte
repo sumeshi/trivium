@@ -17,14 +17,17 @@
   $: ({ target, flag, memo, clearMemo, tag: tagInput, tagOperation } = $editor.form);
   let count: number | null = null;
   let resultKind: "applied" | "restored" = "applied";
-  let error = "";
+  let targetError = "";
+  let operationError = "";
+  $: error = targetError || operationError;
   let alive = true;
   let generation = 0;
 
-  const invalidate = () => {
+  const invalidate = (clearOperationError = true) => {
     generation += 1;
     count = null;
-    error = "";
+    targetError = "";
+    if (clearOperationError) operationError = "";
   };
   function edit(change: Partial<BulkDraft>) {
     editor.edit(change);
@@ -37,7 +40,7 @@
       if (initial) { initial = false; return; }
       const affected = (scope: BulkTarget) => store === workspace.currentProjectId
         || (store === rowSelection ? scope === "selection" : scope !== "all");
-      if (affected(get(editor).form.target)) invalidate();
+      if (affected(get(editor).form.target)) invalidate(store === workspace.currentProjectId);
       editor.retainDraft(affected);
     });
   });
@@ -75,7 +78,7 @@
     const rows = operation === "apply" ? workspace.captureRows(target) : null;
     if (typeof rows === "string") {
       count = null;
-      error = rows;
+      targetError = rows;
       return;
     }
     const meta = get(projectDetail)?.project.meta;
@@ -83,7 +86,7 @@
     const ticket = generation;
     const owned = () => alive && get(workspace.currentProjectId) === owner;
     const current = () => owned() && targetReady(target, get(resultStatus) === "ready", get(selectionReady));
-    error = ""; count = null;
+    targetError = ""; operationError = ""; count = null;
     try {
       // Closing the panel preserves an accepted Apply. Changes that affect
       // the target while mounted cancel a pending preview.
@@ -98,7 +101,7 @@
       resultKind = operation === "undo" ? "restored" : "applied";
     } catch (err) {
       const detail = errorMessage(err);
-      if (owned() && !isResultChanged(err)) error = detail;
+      if (owned() && !isResultChanged(err)) operationError = detail;
       else {
         const action = operation === "undo" ? "undo bulk annotation" : "apply bulk annotation";
         const source = sourceName ? ` for ${sourceName}` : "";

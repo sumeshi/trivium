@@ -441,6 +441,12 @@ assert.deepEqual(calls,['bulk_preview','bulk_update'],'the backend dispatched th
 workspace.search.set('a later search');
 rejectWrite(Error('synthetic database write failed'));await applying;await tick();
 assert.equal(panel.$capture_state().error,'synthetic database write failed');
+workspace.queryCountKnown.set(false);
+workspace.resultToken.set('later results');
+workspace.queryCountKnown.set(true);
+await tick();
+assert.equal(panel.$capture_state().error,'synthetic database write failed','the query result must not dismiss the failure');
+assert.equal(get(workspace.bulkEditor).draft.flag,'critical');
 assert.equal(get(workspace.bulkEditor).busy,false);
 assert.deepEqual(calls,['bulk_preview','bulk_update'],'failure cannot retry or retarget the write');
 panel.$destroy();workspace.dispose();clearMocks();
