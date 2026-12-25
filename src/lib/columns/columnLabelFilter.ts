@@ -22,5 +22,8 @@ export function filterColumnLabels(
   // search. Escaping keeps column lookup literal.
   const literal = query.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const matcher = new RegExp(literal, "iu");
-  return columns.filter(column => matcher.test(labels.get(column) ?? column));
+  return columns.filter(column => {
+    const label = labels.get(column) ?? column;
+    return matcher.test(label) || matcher.test(label.replace(/\s+/g, " "));
+  });
 }

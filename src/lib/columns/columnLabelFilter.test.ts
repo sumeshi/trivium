@@ -28,6 +28,12 @@ test("column selection uses literal text, keeps order and falls back to IDs", ()
   assert.deepEqual(filterColumnLabels(columns, labels, "  "), columns);
 });
 
+test("column lookup accepts the visible heading and preserves literal repeated spaces", () => {
+  const labels = new Map([["a", "Event ID (column 1)"], ["b", "Event  ID (column 2)"]]);
+  assert.deepEqual(filterColumnLabels(["a", "b"], labels, "Event ID (column 2)"), ["b"]);
+  assert.deepEqual(filterColumnLabels(["a", "b"], labels, "Event  ID"), ["b"]);
+});
+
 test("column pickers distinguish repeated source headers by their original positions", () => {
   const columns = Array.from({ length: 4096 }, (_, index) => `c${index + 1}`);
   const labels = new Map([["c1", "Host (column 1)"], ["c2", "Time"], ["c4096", "Host (column 4096)"]]);

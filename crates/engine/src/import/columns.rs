@@ -45,11 +45,25 @@ fn raw_position(c: &ColumnMeta) -> bool {
     c.origin.is_none() && c.source_position.is_some() && c.label == c.source
 }
 
+// Column pickers and accessible names collapse whitespace. Keep this separate
+// from the exact source names used by searches and portable rules.
+pub(crate) fn display_key(name: &str) -> String {
+    let mut key = String::with_capacity(name.len());
+    for word in name.split_whitespace() {
+        if !key.is_empty() {
+            key.push(' ');
+        }
+        key.push_str(word);
+    }
+    key
+}
+
 /// Resolve exact identity before projection. Search names must also be unique
 /// against case-folded headings, JSON pointers and reserved query scopes.
 fn resolve_names(columns: &mut [ColumnMeta], json: bool) {
     let mut exact = HashMap::new();
     let mut names = HashMap::<String, usize>::new();
+    let mut displayed = HashMap::<String, usize>::new();
     for c in columns.iter_mut() {
         if json && blank(&c.label) && c.source.starts_with('/') {
             c.label.clone_from(&c.source);
@@ -57,6 +71,7 @@ fn resolve_names(columns: &mut [ColumnMeta], json: bool) {
         exact.entry(c.source.clone()).or_insert((0, 0)).0 += 1;
         if !blank(&c.source) {
             let label = fold_case(&c.label);
+            *displayed.entry(display_key(&label)).or_default() += 1;
             if c.source != c.label {
                 let source = fold_case(&c.source);
                 if source != label {
@@ -83,10 +98,11 @@ fn resolve_names(columns: &mut [ColumnMeta], json: bool) {
         if c.source_occurrence.is_none() && (*total > 1 || collision || pointer_twin) {
             c.source_occurrence = (position == c.order + 1).then_some(*seen);
         }
-        if !unnamed && !collision && !raw_position(c) && !reserved(&c.label) {
+        let visually_repeated = displayed.get(&display_key(&folded)).is_some_and(|&n| n > 1);
+        if !unnamed && !collision && !visually_repeated && !raw_position(c) && !reserved(&c.label) {
             continue;
         }
-        if !unnamed && c.label != c.source && c.alias.is_none() && !json {
+        if !unnamed && visually_repeated && !c.needs_source_identity() {
             c.alias = Some(c.label.clone());
         }
         let suffix = if unnamed {
@@ -95,10 +111,19 @@ fn resolve_names(columns: &mut [ColumnMeta], json: bool) {
         } else {
             format!(" (column {position})")
         };
-        while names.contains_key(fold_case(&c.label).as_ref()) {
+        loop {
+            let key = fold_case(&c.label);
+            let display = display_key(&key);
+            if !names.contains_key(key.as_ref())
+                && !names.contains_key(&display)
+                && !displayed.contains_key(&display)
+            {
+                names.insert(key.into_owned(), 1);
+                displayed.insert(display, 1);
+                break;
+            }
             c.label.push_str(&suffix);
         }
-        names.insert(fold_case(&c.label).into_owned(), 1);
     }
 }
 

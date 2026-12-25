@@ -118,11 +118,11 @@ fn displayed_labels_search_the_same_column_even_when_a_literal_header_collides()
     let path = root.path().join("labels.csv");
     fs::write(
         &path,
-        "ip,ip,,column 3,IP (column 1)\na,0,0,0,0\n0,a,0,0,0\n0,0,a,0,0\n0,0,0,a,0\n0,0,0,0,a\n",
+        "ip ,ip ,,column 3,IP (column 1)\na,0,0,0,0\n0,a,0,0,0\n0,0,a,0,0\n0,0,0,a,0\n0,0,0,0,a\n",
     )
     .unwrap();
     let meta = create(&store, &path, None).meta;
-    assert_eq!(meta.columns[0].label, "ip (column 1) (column 1)");
+    assert_eq!(meta.columns[0].label, "ip  (column 1) (column 1)");
     assert_eq!(meta.columns[2].label, "column 3 (unnamed)");
 
     assert_eq!(
@@ -135,7 +135,7 @@ fn displayed_labels_search_the_same_column_even_when_a_literal_header_collides()
             meta.id,
             QuerySpec {
                 filters: QueryFilters {
-                    search: Some(format!(r#""{}":a"#, column.label)),
+                    search: Some(format!(r#""{}":a"#, column.label.replace("  ", " "))),
                     ..Default::default()
                 },
                 ..Default::default()
@@ -143,6 +143,62 @@ fn displayed_labels_search_the_same_column_even_when_a_literal_header_collides()
         );
         assert_eq!(page.total_filtered_rows, 1);
         assert_eq!(page.rows[0].row_index, column.order);
+    }
+}
+
+#[test]
+fn visually_identical_headings_keep_distinct_search_names_and_exported_sources() {
+    let (root, store) = common::workspace();
+    for (file, data) in [
+        (
+            "fields.csv",
+            "Event ID,Event  ID,Event ID (column 2)\na,b,c\n",
+        ),
+        (
+            "fields.jsonl",
+            r#"{"Event ID":"a","Event  ID":"b","Event ID (column 2)":"c"}"#,
+        ),
+    ] {
+        let path = root.path().join(file);
+        fs::write(&path, data).unwrap();
+        let meta = create(&store, &path, None).meta;
+        let labels = meta
+            .columns
+            .iter()
+            .map(|c| c.label.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            labels,
+            [
+                "Event ID (column 1)",
+                "Event ID (column 2) (column 2)",
+                "Event ID (column 2)"
+            ]
+        );
+        for (name, value) in [
+            ("Event ID", "a"),
+            ("Event  ID", "b"),
+            ("Event ID (column 2)", "c"),
+            ("Event ID (column 2) (column 2)", "b"),
+        ] {
+            let spec =
+                serde_json::from_value(json!({"search": format!(r#""{name}":{value}"#)})).unwrap();
+            assert_eq!(
+                query(&store, meta.id, spec).total_filtered_rows,
+                1,
+                "{file} {name:?}"
+            );
+        }
+        let rows = export(
+            &store,
+            meta.id,
+            &root.path().join(format!("out-{file}.csv")),
+            None,
+        );
+        assert_eq!(
+            rows[0][6..],
+            ["Event ID", "Event  ID", "Event ID (column 2)"]
+        );
     }
 }
 

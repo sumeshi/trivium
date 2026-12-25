@@ -76,15 +76,20 @@ impl<'a> ColumnIndex<'a> {
                 .entry(&c.source)
                 .and_modify(|v| *v = None)
                 .or_insert(Some(c));
-            let short = c
-                .source
-                .strip_prefix('/')
-                .filter(|s| c.source_occurrence.is_some() && c.label.starts_with(s));
+            let short = c.source.strip_prefix('/').filter(|s| {
+                c.alias.as_deref() == Some(*s)
+                    || c.source_occurrence.is_some() && c.label.starts_with(s)
+            });
+            let generated = c.label != c.source && c.source.strip_prefix('/') != Some(&c.label);
+            let rendered = generated
+                .then(|| Cow::Owned(crate::import::columns::display_key(&fold_case(&c.label))));
             for name in [c.source.as_str(), c.label.as_str()]
                 .into_iter()
                 .chain(short)
+                .map(fold_case)
+                .chain(rendered)
             {
-                let (first, other) = index.names.entry(fold_case(name)).or_insert((c, None));
+                let (first, other) = index.names.entry(name).or_insert((c, None));
                 if first.id != c.id && other.is_none() {
                     *other = Some(c);
                 }

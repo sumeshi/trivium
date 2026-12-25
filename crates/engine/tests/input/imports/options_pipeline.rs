@@ -51,10 +51,12 @@ fn preview_and_import_project_csv_by_source_position_before_storage() {
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
     let path = root.path().join("wide.csv");
     let duplicate = "x".repeat(120);
-    let headers = [duplicate.clone(), String::new(), duplicate.clone()]
+    let mut headers = [duplicate.clone(), String::new(), duplicate.clone()]
         .into_iter()
         .chain((3..24).map(|i| format!("col{i}")))
         .collect::<Vec<_>>();
+    headers[22] = "User".into();
+    headers[23] = "User ".into();
     let row = (0..24).map(|i| format!("value{i}")).collect::<Vec<_>>();
     fs::write(&path, format!("{}\n{}\n", headers.join(","), row.join(","))).unwrap();
     let preview = |options| {
@@ -69,6 +71,8 @@ fn preview_and_import_project_csv_by_source_position_before_storage() {
     let sample = preview(None);
     assert_eq!(sample.columns.len(), 20);
     assert_eq!(sample.column_sources, headers);
+    assert_eq!(sample.column_labels[&22], "User (column 23)");
+    assert!(sample.column_labels[&23].ends_with("(column 24)"));
     let last_only = ImportOptions {
         excluded_columns: headers[..23].iter().cloned().enumerate().collect(),
         ..Default::default()
@@ -99,6 +103,8 @@ fn preview_and_import_project_csv_by_source_position_before_storage() {
     assert_eq!(meta.columns[0].source_position, Some(3));
     assert_eq!(meta.columns[0].source_occurrence, Some(2));
     assert_eq!(meta.columns[1].source_position, None);
+    assert_eq!(meta.columns[1].label, sample.column_labels[&23]);
+    assert_eq!(meta.columns[1].source, "User ");
     assert_eq!(meta.columns[1].id, "c000002");
     assert_eq!(meta.columns[1].order, 1);
     let report = meta.import_report.unwrap();
@@ -114,7 +120,7 @@ fn preview_and_import_project_csv_by_source_position_before_storage() {
     assert_eq!(reopened.columns, meta.columns);
 
     let mut changed = headers.clone();
-    changed[23] = "col22".into();
+    changed[23] = "User".into();
     for schema in [changed.join(","), format!("{},extra", headers.join(","))] {
         fs::write(&path, format!("{schema}\n")).unwrap();
         let error = create_project(&store, payload(&path, Some(options.clone()))).unwrap_err();
