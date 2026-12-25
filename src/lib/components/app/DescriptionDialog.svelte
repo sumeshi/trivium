@@ -2,7 +2,7 @@
   import { createEventDispatcher, onDestroy } from 'svelte';
   import type { Backend } from '../../backend';
   import { errorMessage } from '../../errors';
-  import { dismissOnBackdrop } from '../../utils/dialogBackdrop';
+  import { dismissOnBackdrop, syncModal } from '../../utils/dialogBackdrop';
   import PanelHeader from '../PanelHeader.svelte';
 
   export let backend: Backend;
@@ -24,13 +24,7 @@
   export function hasChanges() { return !saving && draft !== (original ?? ''); }
   export function focusDraft() { field.focus(); }
 
-  $: if (dialog) {
-    if (closing && dialog.open) dialog.close();
-    if (!closing && !dialog.open) {
-      dialog.showModal();
-      field.focus();
-    }
-  }
+  $: if (dialog) syncModal(dialog, closing, field);
   onDestroy(() => dialog?.close());
 
   function cancel() {

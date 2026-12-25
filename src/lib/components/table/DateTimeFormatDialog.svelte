@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { dismissOnBackdrop } from '../../utils/dialogBackdrop';
+  import { dismissOnBackdrop, syncModal } from '../../utils/dialogBackdrop';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { get } from 'svelte/store';
   import type { DateTimeFormatPreview, SaveDateTimeFormat } from '../../backend';
@@ -78,11 +78,7 @@
   onMount(() => { active = true; });
   onDestroy(closeDialog);
 
-  // Yield the native modal to the close prompt but retain the draft for Keep open.
-  $: if (active && dialog) {
-    if (closing && dialog.open) dialog.close();
-    if (!closing && !dialog.open) dialog.showModal();
-  }
+  $: if (active && dialog) syncModal(dialog, closing);
 
   const dismiss = () => {
     closeDialog();

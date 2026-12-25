@@ -298,11 +298,16 @@ test("theme selection warnings are separate from catalog warnings and clear on s
     assert.equal(get(themeSelectionWarning), "");
     assert.equal(get(themeCatalogWarning), "");
     f.files.set("/managed/themes/broken.json", "{");
+    f.files.set("/managed/themes/another.json", "{");
     await initTheme();
     assert.match(get(themeCatalogWarning), /broken\.json/);
     await setTheme("light");
     assert.match(get(themeCatalogWarning), /broken\.json/);
     assert.equal(get(themeSelectionWarning), "");
+    f.files.set("/source/broken.json", JSON.stringify(custom("broken")));
+    await importThemeFile("/source/broken.json", () => true);
+    assert.doesNotMatch(get(themeCatalogWarning), /broken\.json/);
+    assert.match(get(themeCatalogWarning), /another\.json/);
   });
 });
 

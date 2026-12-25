@@ -1,3 +1,13 @@
+/** Yield the native top layer to the close prompt without discarding the dialog's state. */
+export function syncModal(dialog: HTMLDialogElement, closing: boolean, focus?: HTMLElement) {
+  if (closing) {
+    if (dialog.open) dialog.close();
+  } else if (!dialog.open) {
+    dialog.showModal();
+    focus?.focus({ preventScroll: true });
+  }
+}
+
 export function dismissOnBackdrop(dialog: HTMLElement, dismiss: () => void) {
   let startedOutside = false;
   function outside(event: MouseEvent) {

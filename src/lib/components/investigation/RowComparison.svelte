@@ -24,30 +24,32 @@
   const projectId = project.meta.id;
   const pageSize = 8;
   let rows: ComparedRow[] = [];
+  let fields: string[] = [];
   let ignored = new Set<string>();
   let pendingIgnored = ignored;
   let choosingFields = false;
   let onlyChanges = true, loading = false, error = '';
   let baselineRow = 0, offset = 0;
   const request = createPanelRequest((busy, message) => { loading = busy; error = message; });
-  function loadRows() {
-    void request.run(() => reads.run('rows', backend, requestId => backend.getComparisonRows({
-      projectId, requestId, ...target, ignoredColumns: [...ignored],
-    })), result => {
-      if (!rows.length) baselineRow = result[0]?.index ?? 0;
-      rows = result;
-    });
-  }
-  onMount(loadRows);
-
   function applyIgnored(next: Set<string>) {
     const needsMask = children.some(id => ignored.has(id) !== next.has(id));
     ignored = next;
-    // A pending read may omit fields that are still present in the displayed rows.
-    if (loading || error || !rows.length || needsMask || columns.some(id => !ignored.has(id) && !Object.hasOwn(rows[0].cells, id))) {
-      loadRows();
+    const requested = columns.filter(id => !next.has(id));
+    if (!loading && !error && rows.length && !needsMask && requested.every(id => Object.hasOwn(rows[0].cells, id))) {
+      fields = requested;
+      return;
     }
+    // Keep the previous projection intact until its replacement is ready.
+    void request.run(() => reads.run('rows', backend, requestId => backend.getComparisonRows({
+      projectId, requestId, ...target, ignoredColumns: [...next],
+    })), result => {
+      if (!rows.length) baselineRow = result[0]?.index ?? 0;
+      rows = result;
+      fields = requested;
+    });
   }
+  onMount(() => applyIgnored(ignored));
+
   let observer: IntersectionObserver | undefined;
   let inView = new Set<string>();
   function observeField(row: HTMLTableRowElement) {
@@ -90,7 +92,6 @@
 
   // Regroup on close so the dialog stays under the picker while choosing fields.
   $: if (!choosingFields && pendingIgnored !== ignored) applyIgnored(pendingIgnored);
-  $: fields = columns.filter(id => !ignored.has(id));
   $: patterns = groupRows(rows, fields);
   $: if (patterns.length) offset = 0;
   $: base = patterns.find(pattern => pattern.indices.includes(baselineRow));
@@ -100,10 +101,11 @@
 </script>
 
 <div class="controls" aria-busy={loading}>
+  {#if loading}<span role="status">Reading {formatCount(total, 'row')}…</span>{/if}
   {#if error}
     <span role="alert">{error}</span>
   {:else if base}
-    <strong>{formatCount(rows.length, 'row')}, {formatCount(patterns.length, 'pattern')}</strong>
+    {#if !loading}<strong>{formatCount(rows.length, 'row')}, {formatCount(patterns.length, 'pattern')}</strong>{/if}
     <label>Baseline
       <select bind:value={baselineRow} on:change={() => offset = 0} disabled={loading}>
         {#each patterns as pattern}
@@ -120,7 +122,6 @@
     <button disabled={loading || !offset} on:click={() => offset -= pageSize}>Previous</button>
     <button disabled={loading || offset + pageSize >= others.length} on:click={() => offset += pageSize}>Next</button>
   {/if}
-  {#if loading}<span role="status">Reading {formatCount(total, 'row')}…</span>{/if}
 </div>
 {#if !error && base}
   {@const visible = [base, ...page]}
@@ -155,7 +156,7 @@
               {/if}
             </tr>
           {:else}
-            <tr><td colspan={visible.length + 1}>No differences in the included fields.</td></tr>
+            {#if !loading}<tr><td colspan={visible.length + 1}>No differences in the included fields.</td></tr>{/if}
           {/each}
         </tbody>
       </table>

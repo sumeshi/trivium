@@ -2,7 +2,7 @@ import { mkdir, readDir } from "@tauri-apps/plugin-fs";
 import { cachedPreference, readPreference, saveLivePreference, writePreference } from "../preferences.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { appLocalDataDir, join } from "@tauri-apps/api/path";
-import { get, writable } from "svelte/store";
+import { derived, get, writable } from "svelte/store";
 import { createCachedTheme, createThemePreference, DEFAULT_THEME, EDITABLE_THEME_COLORS, getUserTheme, parseCachedThemePaint,
   parseSavedThemeReference, parseTheme, parseUserTheme, registerUserTheme, THEME_OPTIONS, THEME_PAINT_STORAGE_KEY,
   THEME_STORAGE_KEY, themeBase } from "./themeModel.ts";
@@ -23,10 +23,13 @@ let lastSelectedWrite = 0;
 let catalogRevision = 0;
 let catalogLoad = 0;
 const themeSources = new Map<string, { text: string; revision: number }>();
+const catalogIssues = writable({ invalid: [] as string[], message: "" });
 let pendingWrite = Promise.resolve();
 export const theme = writable<Theme>(DEFAULT_THEME);
 export const themeOptions = writable<Array<{ value: Theme; label: string }>>([...THEME_OPTIONS]);
-export const themeCatalogWarning = writable("");
+export const themeCatalogWarning = derived(catalogIssues, ({ invalid, message }) => [
+  invalid.length ? `Could not load themes: ${invalid.join(", ")}` : "", message,
+].filter(Boolean).join(" "));
 export const themeSelectionWarning = writable("");
 
 function applyThemeAttr(next: Theme) {
@@ -45,13 +48,19 @@ function applyDefinition(base: UserTheme["base"], colors: UserTheme["colors"]) {
   root.setAttribute("data-theme", base);
   for (const [key, value] of Object.entries(colors)) root.style.setProperty(`--${key}`, value);
 }
+function updatedSince(filename: string, readAt: number) {
+  return (themeSources.get(filename)?.revision ?? 0) > readAt;
+}
 function addCatalogTheme(definition: UserTheme, text: string, readAt?: number) {
   const value = `user:${definition.id}` as Theme;
-  if (readAt !== undefined && (themeSources.get(definition.id)?.revision ?? 0) > readAt) return value;
-  themeSources.set(definition.id, { text, revision: readAt ?? ++catalogRevision });
+  const filename = `${definition.id}.json`;
+  if (readAt !== undefined && updatedSince(filename, readAt)) return;
+  themeSources.set(filename, { text, revision: readAt ?? ++catalogRevision });
   registerUserTheme(definition);
   themeOptions.update(options => [...options.filter(option => option.value !== value), { value, label: definition.name }]);
-  return value;
+  if (readAt === undefined) {
+    catalogIssues.update(issues => ({ ...issues, invalid: issues.invalid.filter(name => name !== filename) }));
+  }
 }
 function queueWrite(work: () => Promise<void>, expectedFailure?: (error: unknown) => boolean) {
   const write = pendingWrite.then(work);
@@ -113,14 +122,16 @@ export async function initTheme() {
     }
     for (const name of bounded) await loadProfile(name);
     if (load === catalogLoad) {
-      const warnings = [];
-      if (invalid.length) warnings.push(`Could not load themes: ${invalid.join(", ")}`);
-      if (skipped) warnings.push(`Skipped ${formatCount(skipped, "file")} beyond the ${MAX_USER_THEMES}-theme limit.`);
-      themeCatalogWarning.set(warnings.join(" "));
+      catalogIssues.set({
+        invalid: invalid.filter(name => !updatedSince(name, readAt)),
+        message: skipped ? `Skipped ${formatCount(skipped, "file")} beyond the ${MAX_USER_THEMES}-theme limit.` : "",
+      });
     }
   } catch (error) {
     catalogFailed = true;
-    if (load === catalogLoad) themeCatalogWarning.set(error instanceof Error ? error.message : "Could not load custom themes.");
+    if (load === catalogLoad) catalogIssues.set({
+      invalid: [], message: error instanceof Error ? error.message : "Could not load custom themes.",
+    });
   }
   if (revision !== themeRevision) return;
   const saved = parseTheme(reference);
@@ -224,7 +235,7 @@ export function beginThemePreview() {
   previewOwner = selectionRevision;
   let saving = false;
   const source = getUserTheme(get(theme));
-  const target = { id: source?.id, text: source ? themeSources.get(source.id)?.text : undefined };
+  const target = { id: source?.id, text: source ? themeSources.get(`${source.id}.json`)?.text : undefined };
   applyThemeAttr(get(theme));
   const current = () => previewOwner === selectionRevision;
   return {

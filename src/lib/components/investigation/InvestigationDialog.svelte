@@ -1,7 +1,7 @@
 <script lang="ts">
   import PanelHeader from '../PanelHeader.svelte';
-  import { dismissOnBackdrop } from '../../utils/dialogBackdrop';
-  import { createEventDispatcher, onMount, onDestroy } from 'svelte';
+  import { dismissOnBackdrop, syncModal } from '../../utils/dialogBackdrop';
+  import { createEventDispatcher, onDestroy } from 'svelte';
   import type { Backend } from '../../backend';
   import type { LoadProjectResponse } from '../../types';
   import type { Investigation, OpenLog, RowTarget } from '../../analysis/logs';
@@ -13,18 +13,14 @@
   export let projectDetail: LoadProjectResponse;
   export let backend: Backend;
   export let logs: OpenLog[];
+  export let closing: boolean;
   const dispatch = createEventDispatcher<{ close: void; jump: RowTarget; submit: import('../../generated/engine').OpenLogsPayload }>();
   let dialog: HTMLDialogElement;
   let matches: OpenLog[] | null = null;
   $: timeline = investigation.mode === 'timeline' || !!matches;
   const comparing = investigation.mode === 'compare';
-  onMount(() => {
-    dialog?.showModal();
-    dialog?.focus({ preventScroll: true });
-  });
-  onDestroy(() => {
-    dialog?.close();
-  });
+  $: if (dialog) syncModal(dialog, closing, dialog);
+  onDestroy(() => dialog?.close());
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->

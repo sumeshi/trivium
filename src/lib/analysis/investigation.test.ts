@@ -87,6 +87,21 @@ test("timeline prefers a visible timestamp and leaves logs with only hidden time
   assert.deepEqual(mixed.times.other, ["sent", "received", "message"]);
 });
 
+test("investigations yield focus to the close prompt and resume on Keep open", () => runSvelteTest(String.raw`
+const Dialog = await compileHeadless('investigation/InvestigationDialog');
+let focused = 0;
+const dialog = {open:false, showModal(){this.open=true;}, close(){this.open=false;}, focus(){focused++;}};
+const view = await mountHeadless(Dialog, {investigation:{mode:'timeline'}, closing:false}, {inject:{dialog}});
+assert.equal(dialog.open, true);
+view.$set({closing:true}); await tick();
+assert.equal(dialog.open, false);
+view.$set({closing:false}); await tick();
+assert.equal(dialog.open, true);
+assert.equal(focused, 2);
+view.$destroy();
+assert.equal(dialog.open, false);
+`));
+
 test("bulk event field changes preserve the excluded time column's visibility", () => runSvelteTest(String.raw`
 const Picker = await compileHeadless('filters/ColumnPicker');
 const picker = await mountHeadless(Picker, {
@@ -334,6 +349,7 @@ try {
   view.$set({pendingIgnored:new Set(['child', 'host'])});
   await tick();
   assert.deepEqual(reads[1].ignoredColumns, ['child', 'host']);
+  assert.deepEqual(state().shown, ['host'], 'the previous rows keep their own fields until the read completes');
   view.$set({pendingIgnored:new Set(['child'])});
   await tick();
   assert.deepEqual(reads[2]?.ignoredColumns, ['child']);
@@ -344,5 +360,12 @@ try {
   assert.equal(state().loading, false);
   assert.deepEqual(state().rows, masked);
   assert.deepEqual(state().shown, ['host']);
+  assert.deepEqual(state().fields, ['event', 'host']);
+  view.$set({pendingIgnored:new Set()});
+  await tick();
+  assert.deepEqual(state().fields, ['event', 'host'], 'restored fields wait for their values');
+  reads[3].resolve(rows);
+  await settle();
+  assert.deepEqual(state().fields, columns);
 } finally { view.$destroy(); workspace.dispose(); }
 `));

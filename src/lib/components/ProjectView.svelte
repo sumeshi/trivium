@@ -916,7 +916,7 @@
   {/if}
 
   {#if investigation && initialized}
-    <InvestigationDialog {investigation} {projectDetail} {backend}
+    <InvestigationDialog {investigation} {projectDetail} {backend} {closing}
       logs={getOpenLogs().map(log => log.id === projectDetail.project.meta.id
         ? { ...log, view: view.buildViewState(0) } : log)}
       on:close={() => investigation = null}
