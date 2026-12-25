@@ -128,6 +128,7 @@ mod atomic_files;
 mod bulk_undo;
 mod current_format;
 mod mutations;
+mod read_only;
 
 #[test]
 fn projected_filters_and_full_page_share_one_annotation_snapshot() {

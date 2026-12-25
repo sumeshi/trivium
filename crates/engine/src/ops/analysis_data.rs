@@ -45,6 +45,7 @@ pub(crate) struct AnalysisSource {
     pub result_token: Option<String>,
     pub qualified_search: bool,
     pub annotation_version: storage::AnnotationVersion,
+    snapshot: storage::DatabaseSnapshot,
 }
 
 /// Table actions guard the displayed rows. Timeline previews guard the final events.
@@ -159,10 +160,9 @@ impl AnalysisSource {
                 }
             },
         };
-        let tx = db.transaction().map_err(anyhow::Error::from)?;
-        let ordered =
-            query::ordered_rows(store, &meta, &revision, &spec, &tx, matches.as_ref(), job)?;
-        let result = ordered.result;
+        let read = db.read_annotations()?;
+        let (_, result) =
+            query::ordered_rows(store, &meta, &revision, &spec, &read, matches.as_ref(), job)?;
         if let MatchScope::Table { expected } = scope {
             check_result(result.result_token.as_deref(), expected)?;
         }
@@ -176,20 +176,23 @@ impl AnalysisSource {
         } else {
             (result.ids, result.result_token)
         };
+        read.snapshot.verify()?;
         finish(
             Self {
+                snapshot: read.snapshot.clone(),
                 revision,
                 meta,
                 rows: ids,
                 result_token,
                 qualified_search,
-                annotation_version: ordered.version,
+                annotation_version: read.state.version,
             },
-            tx,
+            read.tx,
         )
     }
 
     pub(crate) fn verify_revision(&self) -> Result<(), AppError> {
+        self.snapshot.verify()?;
         self.revision.verify()
     }
 

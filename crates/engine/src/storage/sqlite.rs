@@ -1,14 +1,21 @@
 use std::{
+    fmt::Write,
     io::ErrorKind,
     path::{Path, PathBuf},
     time::Duration,
 };
 
 use anyhow::{bail, Context, Result};
-use rusqlite::{ffi::SQLITE_READONLY, Connection, OpenFlags};
+use rusqlite::{
+    ffi::{SQLITE_READONLY, SQLITE_READONLY_DIRECTORY},
+    Connection, OpenFlags,
+};
 use uuid::Uuid;
 
-use crate::source_identity::DataRevision;
+use crate::{
+    error::AppError,
+    source_identity::{revision, DataRevision},
+};
 
 pub const PROJECT_DATABASE: &str = "project.sqlite";
 
@@ -55,34 +62,156 @@ pub(super) fn open_for_registration(project_dir: &Path) -> Result<Connection> {
         .with_context(|| format!("failed to create project directory {project_dir:?}"))?;
     let db = Connection::open(&path)
         .with_context(|| format!("failed to open project database {path:?}"))?;
+    db.busy_timeout(Duration::from_secs(5))?;
     configure(db, true)
 }
 
-/// Case operations can race deletion after a metadata lookup. Only explicit
-/// registration may create the directory, database or schema.
-pub(crate) fn connect_existing(project_dir: &Path) -> Result<Connection> {
-    let path = checked_database_path(project_dir)?;
-    let flags = OpenFlags::default() & !OpenFlags::SQLITE_OPEN_CREATE;
-    let db = Connection::open_with_flags(&path, flags)
-        .with_context(|| format!("failed to open existing project database {path:?}"))?;
-    configure(db, false)
+pub(crate) struct ProjectDatabase {
+    connection: Connection,
+    pub snapshot: DatabaseSnapshot,
 }
 
-/// Evidence protection reads saved metadata independently of the project
-/// schema version. It must not make a future or unrecognized case openable.
-pub(crate) fn connect_read_only(project_dir: &Path) -> Result<Connection> {
+impl std::ops::Deref for ProjectDatabase {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        &self.connection
+    }
+}
+
+impl std::ops::DerefMut for ProjectDatabase {
+    fn deref_mut(&mut self) -> &mut Connection {
+        &mut self.connection
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct DatabaseSnapshot(Option<(PathBuf, [u8; 32])>);
+
+impl DatabaseSnapshot {
+    pub(crate) fn verify(&self) -> Result<()> {
+        if let Some((path, before)) = &self.0 {
+            if standalone_revision(path)? != *before {
+                return Err(AppError::Conflict(
+                    "Project changed during a read-only operation. Reopen it and try again.".into(),
+                )
+                .into());
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct AnnotationRead<'a> {
+    pub tx: rusqlite::Transaction<'a>,
+    pub state: AnnotationState,
+    pub snapshot: &'a DatabaseSnapshot,
+}
+
+impl ProjectDatabase {
+    pub(crate) fn read_annotations(&mut self) -> Result<AnnotationRead<'_>> {
+        let tx = self.connection.transaction()?;
+        let state = annotation_state(&tx)?;
+        self.snapshot.verify()?;
+        Ok(AnnotationRead {
+            tx,
+            state,
+            snapshot: &self.snapshot,
+        })
+    }
+
+    pub(crate) fn finish_read(self) -> Result<()> {
+        self.snapshot.verify()
+    }
+
+    fn read<T>(mut self, read: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
+        let result = read(&mut self.connection)?;
+        self.finish_read()?;
+        Ok(result)
+    }
+}
+
+/// Case operations may race deletion. Only registration may create a database.
+pub(crate) fn connect_existing(project_dir: &Path) -> Result<ProjectDatabase> {
+    open_existing(project_dir, OpenFlags::SQLITE_OPEN_READ_WRITE)
+}
+
+pub(super) fn read_existing<T>(
+    project_dir: &Path,
+    read: impl FnOnce(&mut Connection) -> Result<T>,
+) -> Result<T> {
+    connect_existing(project_dir)?.read(read)
+}
+
+/// Original file protection must also work with unknown schema versions.
+pub(super) fn read_raw<T>(
+    project_dir: &Path,
+    read: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+) -> Result<T> {
+    open_existing(project_dir, OpenFlags::SQLITE_OPEN_READ_ONLY)?.read(|db| Ok(read(db)?))
+}
+
+fn open_existing(project_dir: &Path, mode: OpenFlags) -> Result<ProjectDatabase> {
     let path = checked_database_path(project_dir)?;
-    let db = Connection::open_with_flags(
-        &path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .with_context(|| format!("failed to open existing project database {path:?}"))?;
-    db.busy_timeout(Duration::from_secs(5))?;
-    Ok(db)
+    let open = |filename: &Path, flags| {
+        let db = Connection::open_with_flags(filename, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+            .with_context(|| format!("failed to open existing project database {path:?}"))?;
+        db.busy_timeout(Duration::from_secs(5))?;
+        if mode == OpenFlags::SQLITE_OPEN_READ_ONLY {
+            db.pragma_query_value(None, "user_version", |_| Ok(()))?;
+            Ok(db)
+        } else {
+            configure(db, false)
+        }
+    };
+    match open(&path, mode) {
+        Ok(connection) => {
+            return Ok(ProjectDatabase {
+                connection,
+                snapshot: DatabaseSnapshot::default(),
+            })
+        }
+        Err(e)
+            if e.downcast_ref::<rusqlite::Error>()
+                .and_then(rusqlite::Error::sqlite_extended_error_code)
+                == Some(SQLITE_READONLY_DIRECTORY) => {}
+        Err(e) => return Err(e),
+    }
+
+    // A clean WAL database still needs writable space for SQLite to create its sidecars.
+    // Immutable reads skip locking and recovery. Reject a journal or changed file at either end.
+    let before = standalone_revision(&path)?;
+    let mut uri = String::from("file:");
+    for byte in path.as_os_str().as_encoded_bytes() {
+        write!(uri, "%{byte:02X}")?;
+    }
+    uri.push_str("?immutable=1");
+    let connection = open(
+        Path::new(&uri),
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+    )?;
+    Ok(ProjectDatabase {
+        connection,
+        snapshot: DatabaseSnapshot(Some((path, before))),
+    })
+}
+
+fn standalone_revision(path: &Path) -> Result<[u8; 32]> {
+    for suffix in ["-wal", "-shm", "-journal"] {
+        match path.with_file_name(format!("{PROJECT_DATABASE}{suffix}")).symlink_metadata() {
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+            Ok(_) => {
+                return Err(AppError::Conflict(
+                    "Cannot verify a read-only project with journal files. Open it in a writable folder.".into(),
+                ).into())
+            }
+        }
+    }
+    Ok(revision(path)?)
 }
 
 fn configure(mut db: Connection, allow_initialization: bool) -> Result<Connection> {
-    db.busy_timeout(Duration::from_secs(5))?;
     db.pragma_update(None, "cache_size", -2048)?;
     db.pragma_update(None, "foreign_keys", true)?;
     let version: u32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -147,7 +276,7 @@ impl AnnotationVersion {
 }
 
 pub fn annotation_version(project_dir: &Path) -> Result<AnnotationVersion> {
-    Ok(annotation_state(&connect_existing(project_dir)?)?.version)
+    read_existing(project_dir, |db| Ok(annotation_state(db)?.version))
 }
 
 pub(crate) struct AnnotationState {

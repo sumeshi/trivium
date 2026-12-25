@@ -162,6 +162,7 @@ pub(super) fn open_source_rows(
     };
     derived_csv::inherit_fields(&mut result, source, source_columns, job)?;
     crate::storage::copy_annotations(&tx, &rows, &store.database_path(&result.meta.id), job)?;
+    snapshot.verify_revision()?;
     let origins = if let Some(parent) = input {
         parent.remap(origins)
     } else {

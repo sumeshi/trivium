@@ -108,35 +108,33 @@ pub(in crate::ops) struct QueryScope<'a> {
     pub within: Option<&'a CachedResult>,
 }
 
-pub(in crate::ops) struct OrderedRows {
-    pub result: CachedResult,
-    pub version: AnnotationVersion,
-}
-
 /// A literal search can narrow the population before the user's filters run.
 pub(in crate::ops) fn ordered_rows(
     store: &ProjectsStore,
     meta: &ProjectMeta,
     revision: &DataRevision,
     spec: &QuerySpec,
-    tx: &rusqlite::Transaction<'_>,
+    read: &storage::AnnotationRead<'_>,
     within: Option<&CachedResult>,
     job: &JobContext,
-) -> Result<OrderedRows, AppError> {
+) -> Result<(Option<result_cache::QueryCacheKey>, CachedResult), AppError> {
     job.check_cancelled()?;
-    let version = storage::annotation_state(tx)?.version;
+    let version = read.state.version;
     let flags = if result_cache::spec_depends_on_annotations(spec) {
         let key = population_key(revision, meta, spec, Some(version), within);
         if let Some(result) = key.as_ref().and_then(result_cache::cache_lookup_if_present) {
-            return Ok(OrderedRows { result, version });
+            return Ok((key, result));
         }
-        Some(crate::ops::analysis_data::scoped_annotations(
-            tx,
+        let flags = crate::ops::analysis_data::scoped_annotations(
+            &read.tx,
             meta.total_records,
             within.map(|result| &result.ids),
             spec.filters.annotation_fields(),
             job,
-        )?)
+        )?;
+        // Verify lock-free reads before publishing membership to the shared cache.
+        read.snapshot.verify()?;
+        Some(flags)
     } else {
         None
     };
@@ -146,8 +144,7 @@ pub(in crate::ops) fn ordered_rows(
         within,
     };
     let columns = meta.column_ids();
-    let (_, result) = resolve_population(store, meta, spec, &columns, scope, job)?;
-    Ok(OrderedRows { result, version })
+    resolve_population(store, meta, spec, &columns, scope, job)
 }
 
 fn population_key(

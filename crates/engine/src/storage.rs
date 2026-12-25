@@ -25,7 +25,9 @@ pub use settings::{
     load_setting, load_setting_bytes, remove_setting, save_setting, save_setting_bytes,
     save_setting_bytes_checked,
 };
-pub(crate) use sqlite::{annotation_state, ProjectAccess};
+pub(crate) use sqlite::{
+    annotation_state, AnnotationRead, DatabaseSnapshot, ProjectAccess, ProjectDatabase,
+};
 pub use sqlite::{annotation_version, project_database_path, AnnotationVersion, PROJECT_DATABASE};
 pub(crate) use undo::{apply_bulk_patch, undo_bulk_patch};
 

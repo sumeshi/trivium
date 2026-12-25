@@ -8,19 +8,23 @@ use crate::models::ProjectMeta;
 
 use super::sqlite::{
     annotation_version, begin_project_write, commit_project_write, connect_existing,
-    connect_read_only, open_for_registration, project_database_path,
+    open_for_registration, project_database_path, read_existing, read_raw,
 };
 
 pub fn read_project_meta(project_dir: &Path) -> Result<Option<ProjectMeta>> {
     Ok(open_project_meta(project_dir)?.map(|(meta, _)| meta))
 }
 
-pub(crate) fn open_project_meta(project_dir: &Path) -> Result<Option<(ProjectMeta, Connection)>> {
+pub(crate) fn open_project_meta(
+    project_dir: &Path,
+) -> Result<Option<(ProjectMeta, super::sqlite::ProjectDatabase)>> {
     if !project_database_path(project_dir).try_exists()? {
         return Ok(None);
     }
     let db = connect_existing(project_dir)?;
-    Ok(read_metadata(&db)?.map(|meta| (meta, db)))
+    let meta = read_metadata(&db)?;
+    db.snapshot.verify()?;
+    Ok(meta.map(|meta| (meta, db)))
 }
 
 /// Export guards must work even when the saved schema or project ID is unreadable.
@@ -31,13 +35,17 @@ pub(crate) fn read_project_source(project_dir: &Path) -> Result<Option<(String, 
         }
         return Ok(None);
     }
-    let db = connect_read_only(project_dir)?;
-    let (deleted, source, identity): (i64, Option<String>, Option<String>) = db.query_row(
-        "SELECT deleted, CASE WHEN deleted=0 THEN json_extract(metadata, '$.source_path') END,
-            CASE WHEN deleted=0 THEN json_extract(metadata, '$.source_identity') END
-         FROM project_state WHERE singleton=1",
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    let (deleted, source, identity): (i64, Option<String>, Option<String>) = read_raw(
+        project_dir,
+        |db| {
+            db.query_row(
+                "SELECT deleted, CASE WHEN deleted=0 THEN json_extract(metadata, '$.source_path') END,
+                    CASE WHEN deleted=0 THEN json_extract(metadata, '$.source_identity') END
+                 FROM project_state WHERE singleton=1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+        },
     )?;
     match (deleted, source) {
         (1, _) => Ok(None),
@@ -69,12 +77,13 @@ pub fn project_was_registered(project_dir: &Path) -> Result<bool> {
     if !project_database_path(project_dir).try_exists()? {
         return Ok(false);
     }
-    let db = connect_existing(project_dir)?;
-    Ok(db.query_row(
-        "SELECT metadata IS NOT NULL OR deleted=1 FROM project_state WHERE singleton=1",
-        [],
-        |row| row.get(0),
-    )?)
+    read_existing(project_dir, |db| {
+        Ok(db.query_row(
+            "SELECT metadata IS NOT NULL OR deleted=1 FROM project_state WHERE singleton=1",
+            [],
+            |row| row.get(0),
+        )?)
+    })
 }
 
 pub fn insert_project_meta(project_dir: &Path, meta: &ProjectMeta) -> Result<()> {

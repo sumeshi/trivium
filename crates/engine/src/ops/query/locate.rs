@@ -63,6 +63,7 @@ pub fn locate_project_row_with_job(
         job.report_progress(3, Some(3), Some("Row location ready".into()));
         revision.verify()?;
         let version = crate::storage::annotation_state(&db)?.version;
+        db.finish_read()?;
         return Ok(LocateRowResponse {
             position: (payload.row_index < total_rows).then_some(payload.row_index),
             result_token: None,
@@ -73,12 +74,12 @@ pub fn locate_project_row_with_job(
         });
     }
 
-    let ordered = {
-        let tx = db.transaction().map_err(anyhow::Error::from)?;
-        ordered_rows(store, &meta, &revision, &payload.spec, &tx, None, job)?
-    };
-    drop(db);
-    let ids = ordered.result.ids;
+    let read = db.read_annotations()?;
+    let version = read.state.version;
+    let (_, result) = ordered_rows(store, &meta, &revision, &payload.spec, &read, None, job)?;
+    drop(read);
+    db.finish_read()?;
+    let ids = result.ids;
 
     job.check_cancelled()?;
     job.report_progress(2, Some(3), Some("Finding original row in result".into()));
@@ -109,9 +110,9 @@ pub fn locate_project_row_with_job(
     revision.verify()?;
     Ok(LocateRowResponse {
         position,
-        result_token: ordered.result.result_token,
-        annotation_revision: ordered.version.revision,
-        annotation_generation: ordered.version.generation,
+        result_token: result.result_token,
+        annotation_revision: version.revision,
+        annotation_generation: version.generation,
         total_rows,
         total_filtered_rows: ids.len(),
     })

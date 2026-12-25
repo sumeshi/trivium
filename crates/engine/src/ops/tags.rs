@@ -65,7 +65,10 @@ fn read_tag_inventory(
     let mut db = existing_annotation_connection(path)?;
     let tx = db.transaction().map_err(anyhow::Error::from)?;
     let snapshot = crate::storage::annotation_state(&tx)?.version;
-    tag_inventory(&tx, offset, snapshot, job).map_err(AppError::from)
+    let inventory = tag_inventory(&tx, offset, snapshot, job)?;
+    drop(tx);
+    db.finish_read()?;
+    Ok(inventory)
 }
 
 fn tag_inventory(

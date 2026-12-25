@@ -7,7 +7,6 @@ use std::{
 
 use anyhow::{anyhow, bail, Result};
 use parking_lot::Mutex;
-use rusqlite::Connection;
 use uuid::Uuid;
 
 use crate::{
@@ -32,7 +31,7 @@ pub(crate) struct ProjectData {
     pub meta: ProjectMeta,
     pub schema: Arc<[String]>,
     pub revision: DataRevision,
-    pub db: Connection,
+    pub db: storage::ProjectDatabase,
 }
 
 /// Index by import order, independent of displayed columns, sorting and tab names.
@@ -307,7 +306,7 @@ impl ProjectsStore {
         })
     }
 
-    fn open_project(&self, id: &Uuid) -> Result<Option<(ProjectMeta, Connection)>> {
+    fn open_project(&self, id: &Uuid) -> Result<Option<(ProjectMeta, storage::ProjectDatabase)>> {
         let directory = self.project_dir(id);
         if ordinary_directory_exists(&directory)? && !directory.join(PROJECT_DATABASE).exists() {
             bail!("Unsupported saved case {directory:?}: project.sqlite is required; files were preserved");

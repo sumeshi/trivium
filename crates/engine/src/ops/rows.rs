@@ -143,6 +143,8 @@ impl AnalysisPage {
             offset = range.start + page_rows.len();
             rows.extend(page_rows);
         }
+        drop(tx);
+        db.finish_read()?;
         revision.verify()?;
         Ok(AnalysisRowsResponse {
             rows,
@@ -164,7 +166,10 @@ fn read_page_rows(
     }
     let mut db = existing_annotation_connection(&store.database_path(&meta.id))?;
     let tx = db.transaction().map_err(anyhow::Error::from)?;
-    read_page_rows_with(store, meta, page, ids, &tx, job)
+    let rows = read_page_rows_with(store, meta, page, ids, &tx, job)?;
+    drop(tx);
+    db.finish_read()?;
+    Ok(rows)
 }
 
 fn read_page_rows_with(

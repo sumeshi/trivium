@@ -13,10 +13,10 @@ use crate::{
 
 use super::sqlite::{
     advance_revision, annotation_state, annotation_write, commit_annotation_write,
-    commit_project_write, connect_existing, AnnotationVersion, PROJECT_DATABASE,
+    commit_project_write, connect_existing, read_existing, AnnotationVersion, PROJECT_DATABASE,
 };
 
-pub(crate) fn connection(path: &Path) -> Result<Connection> {
+pub(crate) fn connection(path: &Path) -> Result<super::sqlite::ProjectDatabase> {
     connect_existing(project_dir(path)?)
 }
 
@@ -67,15 +67,16 @@ pub(crate) fn write_entry(db: &Connection, index: usize, entry: Option<&FlagEntr
 }
 
 pub fn load_flag_snapshot(path: &Path) -> Result<(HashMap<usize, FlagEntry>, AnnotationVersion)> {
-    let mut db = connection(path)?;
-    let tx = db.transaction()?;
-    let version = annotation_state(&tx)?.version;
-    let snapshot = (
-        load_matching_flags_on(&tx, AnnotationFields::Full, |_| Ok(true))?,
-        version,
-    );
-    tx.commit()?;
-    Ok(snapshot)
+    read_existing(project_dir(path)?, |db| {
+        let tx = db.transaction()?;
+        let version = annotation_state(&tx)?.version;
+        let snapshot = (
+            load_matching_flags_on(&tx, AnnotationFields::Full, |_| Ok(true))?,
+            version,
+        );
+        tx.commit()?;
+        Ok(snapshot)
+    })
 }
 
 /// Filter membership and histogram counts never need notes. Keep only rows
@@ -195,11 +196,12 @@ pub fn load_page_flag_snapshot(
     path: &Path,
     rows: &[usize],
 ) -> Result<(HashMap<usize, FlagEntry>, usize, u64)> {
-    let mut db = connection(path)?;
-    let tx = db.transaction()?;
-    let state = annotation_state(&tx)?;
-    let flags = load_page_flags_on(&tx, rows, AnnotationFields::Full, |_| Ok(()))?;
-    Ok((flags, state.flagged_count, state.version.revision))
+    read_existing(project_dir(path)?, |db| {
+        let tx = db.transaction()?;
+        let state = annotation_state(&tx)?;
+        let flags = load_page_flags_on(&tx, rows, AnnotationFields::Full, |_| Ok(()))?;
+        Ok((flags, state.flagged_count, state.version.revision))
+    })
 }
 
 pub(crate) fn load_page_flags_on(

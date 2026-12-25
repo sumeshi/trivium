@@ -6,7 +6,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::sqlite::{
-    begin_project_write, commit_project_write, connect_existing, try_project_write,
+    begin_project_write, commit_project_write, connect_existing, read_existing, try_project_write,
     verify_project_database, ProjectAccess,
 };
 use crate::source_identity::DataRevision;
@@ -19,7 +19,7 @@ pub(crate) fn setting_revision(bytes: Option<&[u8]>) -> String {
 }
 
 pub fn load_setting_bytes(project_dir: &Path, key: &str) -> Result<Option<Vec<u8>>> {
-    load_setting_bytes_on(&connect_existing(project_dir)?, key)
+    read_existing(project_dir, |db| load_setting_bytes_on(db, key))
 }
 
 pub(crate) fn load_setting_bytes_on(db: &Connection, key: &str) -> Result<Option<Vec<u8>>> {

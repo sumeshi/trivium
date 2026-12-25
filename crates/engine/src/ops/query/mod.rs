@@ -39,13 +39,12 @@ use crate::{
     project_io::{
         is_internal_column, read_page_dataframe_with_job, read_page_rows_dataframe_with_job,
     },
-    storage::{annotation_state, count_matching_flags_on},
+    storage::count_matching_flags_on,
     store::{ProjectData, ProjectsStore},
 };
 
 pub(super) use self::page::{analysis_all_ids, analysis_page_ids, is_unconditional_page};
 use super::{
-    analysis_data::scoped_annotations,
     row_set::{RowSet, SelectedRows},
     rows::{PageMode, PageRows, RowPage},
 };
@@ -251,19 +250,16 @@ fn query_rows(
         job.report_progress(3, Some(3), Some("Rows ready".into()));
         Ok(rows)
     };
-    let cache_key = |version| {
-        result_cache::query_cache_key(
+    let reads_tags = payload.spec.filters.reads_tags();
+    let needs_annotations = reads_tags || payload.spec.filters.filters_flags_or_bookmarks();
+    let data_result = if !unconditional && !needs_annotations {
+        let key = result_cache::query_cache_key(
             meta.id,
             &payload.spec,
             &revision,
             meta.datetime_formats.as_ref(),
-            version,
-        )
-    };
-    let reads_tags = payload.spec.filters.reads_tags();
-    let needs_annotations = reads_tags || payload.spec.filters.filters_flags_or_bookmarks();
-    let data_result = if !unconditional && !needs_annotations {
-        let key = cache_key(None);
+            None,
+        );
         let result = match key.as_ref().and_then(result_cache::cache_lookup_if_present) {
             Some(cached) => cached,
             None => {
@@ -290,11 +286,9 @@ fn query_rows(
         None
     };
 
-    let tx = db.transaction().map_err(anyhow::Error::from)?;
-
-    let state = annotation_state(&tx)?;
-    let version = state.version;
-    let annotated_total = state.flagged_count;
+    let read = db.read_annotations()?;
+    let version = read.state.version;
+    let annotated_total = read.state.flagged_count;
 
     let response = |rows, result_ids: Option<&RowSet>, result_token, annotated_filtered| {
         let matching_selected_row_ids = selected_row_ids
@@ -325,11 +319,11 @@ fn query_rows(
     if unconditional {
         job.check_cancelled()?;
         let row_ids: Vec<_> = page.range(total_rows)?.collect();
-        let prepared = page.prepare(store, &meta, &row_ids, &tx, job)?;
+        let prepared = page.prepare(store, &meta, &row_ids, &read.tx, job)?;
         // Close SQLite before decoding evidence. An open handle can block a
         // concurrent case directory rename on Windows even after commit.
-        drop(tx);
-        drop(db);
+        drop(read);
+        db.finish_read()?;
         let rows = read_page(&row_ids, prepared)?;
         return response(rows, None, None, annotated_total);
     }
@@ -339,43 +333,20 @@ fn query_rows(
     let (key, result) = if let Some(resolved) = data_result {
         resolved
     } else {
-        let key = cache_key(Some(version));
-        let result = match key.as_ref().and_then(result_cache::cache_lookup_if_present) {
-            Some(cached) => cached,
-            None => {
-                let flags = scoped_annotations(
-                    &tx,
-                    total_rows,
-                    None,
-                    payload.spec.filters.annotation_fields(),
-                    job,
-                )?;
-                project_target::resolve_ordered(
-                    store,
-                    &meta,
-                    QueryPlan::Table(&payload.spec, key.as_ref()),
-                    &columns,
-                    QueryScope {
-                        revision: &revision,
-                        annotations: Some((&flags, version)),
-                        within: None,
-                    },
-                    job,
-                )?
-            }
-        };
-        (key, result)
+        ordered_rows(store, &meta, &revision, &payload.spec, &read, None, job)?
     };
     job.check_cancelled()?;
     let row_ids = result.ids.page(page.range(result.ids.len())?);
-    let prepared = page.prepare(store, &meta, &row_ids, &tx, job)?;
+    let prepared = page.prepare(store, &meta, &row_ids, &read.tx, job)?;
     let annotated_filtered =
         result.filtered_flag_count(key.as_ref(), version, total_rows, annotated_total, || {
             let selected = SelectedRows::new(total_rows, &result.ids, job)?;
-            count_matching_flags_on(&tx, |id| selected.contains(id), job)
+            let count = count_matching_flags_on(&read.tx, |id| selected.contains(id), job)?;
+            read.snapshot.verify()?;
+            Ok(count)
         })?;
-    tx.commit().map_err(anyhow::Error::from)?;
-    drop(db);
+    drop(read);
+    db.finish_read()?;
     let rows = read_page(&row_ids, prepared)?;
     response(
         rows,

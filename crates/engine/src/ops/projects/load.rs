@@ -28,6 +28,7 @@ pub fn load_column_kinds_with_job(
     job.check_cancelled()?;
     let mut data = store.open_project_data(&project_id)?;
     let (profile, _) = load_profile(&mut data, job)?;
+    data.db.finish_read()?;
     Ok(effective_kinds(&data.meta, profile.kinds))
 }
 
@@ -44,6 +45,7 @@ pub fn load_project_with_job(
     let meta = data.meta;
     let (iocs, ioc_error) = read_ioc_rules(&store.project_dir(&meta.id))?;
     job.check_cancelled()?;
+    data.db.finish_read()?;
     let annotations = crate::annotation_columns::annotation_sources(&meta);
     let inferred_column_kinds = meta
         .datetime_formats
