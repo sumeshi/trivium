@@ -32,6 +32,13 @@
       ]
     },
     {
+      "text": "src=https://a.example.org,dst=https://b.example.org",
+      "values": [
+        "https://a.example.org",
+        "https://b.example.org"
+      ]
+    },
+    {
       "text": "IOC=hxxps://bad[.]example/path. Next.",
       "values": [
         "hxxps://bad[.]example/path"

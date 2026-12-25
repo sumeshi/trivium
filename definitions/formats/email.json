@@ -25,6 +25,14 @@
       ]
     },
     {
+      "text": "user='alice@example.org','o'connor@example.org' team=alice@example.org",
+      "values": [
+        "alice@example.org",
+        "o'connor@example.org",
+        "team=alice@example.org"
+      ]
+    },
+    {
       "text": "alice..bob@example.org test@example.1 missing@host",
       "values": []
     },

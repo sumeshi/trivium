@@ -71,6 +71,29 @@ fn assert_obsolete_pattern(definition: &FormatDefinition) {
 }
 
 #[test]
+fn builtin_email_quotes_keep_inner_punctuation_and_exact_offsets() {
+    let definition =
+        serde_json::from_str(include_str!("../../../../definitions/formats/email.json")).unwrap();
+    let matcher = CompiledFormat::new(&definition).unwrap();
+    let text = "宛先 user='o'connor=work@example.org','alice@example.org' 'unpaired@example.org";
+    let found = matcher.occurrences(text).collect::<Vec<_>>();
+    assert_eq!(
+        found.iter().map(|hit| hit.value).collect::<Vec<_>>(),
+        [
+            "o'connor=work@example.org",
+            "alice@example.org",
+            "'unpaired@example.org"
+        ]
+    );
+    for hit in found {
+        assert_eq!(&text[hit.start..hit.end], hit.value);
+        assert!(matcher.has_match(text, Some(hit.value)));
+    }
+    assert!(!matcher.has_match(text, Some("user='o'connor=work@example.org")));
+    assert!(!matcher.has_match("user='@example.org'", None));
+}
+
+#[test]
 fn builtin_urls_keep_nested_components_and_return_unmodified_evidence() {
     let definition =
         serde_json::from_str(include_str!("../../../../definitions/formats/url.json")).unwrap();
@@ -82,6 +105,8 @@ fn builtin_urls_keep_nested_components_and_return_unmodified_evidence() {
         "https://a.example/一、https://b.example/二，https://c.example/三。hxxps[:]//d[.]example/f；https://e.example/g ",
         "https://example.org/path、part?key=一，二 https://example.org/(a、https://other.example/b) ",
         "https://a.example/a|hxxps[:]//b[.]example/b ",
+        "src=https://a.example/a,b?ids=1,2,dst=hxxps[:]//b[.]example/b ",
+        "https://a.example/one,next=https://b.example/two ",
         "https://a.example/list/(first|https://b.example/b)?x=1|2 ",
         "https://example.org/list/(outer,(inner,https://nested.example.org/path)),https://next.example.org/ok ",
         "https://example.org/incomplete_(outer_(inner) https://last.example.org/ok",
@@ -101,6 +126,9 @@ fn builtin_urls_keep_nested_components_and_return_unmodified_evidence() {
         "https://example.org/(a、https://other.example/b)",
         "https://a.example/a",
         "hxxps[:]//b[.]example/b",
+        "https://a.example/a,b?ids=1,2",
+        "hxxps[:]//b[.]example/b",
+        "https://a.example/one,next=https://b.example/two",
         "https://a.example/list/(first|https://b.example/b)?x=1|2",
         "https://example.org/list/(outer,(inner,https://nested.example.org/path))",
         "https://next.example.org/ok",

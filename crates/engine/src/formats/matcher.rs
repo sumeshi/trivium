@@ -20,6 +20,7 @@ pub struct CompiledFormat {
     capture: usize,
     quoted_path_captures: Option<[usize; 2]>,
     separate_adjacent_urls: bool,
+    recognize_email_quotes: bool,
     bracketed_ipv6_after_colon: bool,
     recognize_mac_labels: bool,
 }
@@ -66,7 +67,7 @@ impl CompiledFormat {
         ipv4::is_builtin(definition)?;
         let builtin_ipv6 = ipv6::is_builtin(definition)?;
         let builtin_mac = mac::is_builtin(definition)?;
-        email::is_builtin(definition)?;
+        let builtin_email = email::is_builtin(definition)?;
         let pattern = definition.pattern.as_str();
         let quoted_pattern =
             paths::quoted_pattern(definition).map(|quoted| format!("(?:{quoted}|{pattern})"));
@@ -93,6 +94,7 @@ impl CompiledFormat {
             capture,
             quoted_path_captures,
             separate_adjacent_urls: builtin_url,
+            recognize_email_quotes: builtin_email,
             bracketed_ipv6_after_colon: builtin_ipv6,
             recognize_mac_labels: builtin_mac,
         };
@@ -236,7 +238,12 @@ impl<'a> FormatOccurrences<'a> {
             });
             if let Some(value) = value.filter(|value| value.start() < value.end()) {
                 if value.end() > self.offset {
-                    let raw = &self.text[value.start()..value.end()];
+                    let start = if self.matcher.recognize_email_quotes {
+                        email::address_start(self.text, value.range())
+                    } else {
+                        value.start()
+                    };
+                    let raw = &self.text[start..value.end()];
                     // Reuse delimiter context, e.g. `IP,IP`, without duplicating
                     // or overlapping captured values. Anchors keep full-cell meaning.
                     // The closing quote of a quoted path has already been paired.
@@ -252,9 +259,9 @@ impl<'a> FormatOccurrences<'a> {
                         return Ok(Some(self.unquoted_path(range)));
                     }
                     if (self.matcher.bracketed_ipv6_after_colon
-                        && !ipv6::accepts_boundary(&self.text[..value.start()], raw))
+                        && !ipv6::accepts_boundary(&self.text[..start], raw))
                         || (self.matcher.recognize_mac_labels
-                            && !mac::accepts_boundary(&self.text[..value.start()]))
+                            && !mac::accepts_boundary(&self.text[..start]))
                         || self
                             .matcher
                             .definition
@@ -265,7 +272,7 @@ impl<'a> FormatOccurrences<'a> {
                     }
                     return Ok(Some(FormatOccurrence {
                         value: raw,
-                        start: value.start(),
+                        start,
                         end: value.end(),
                     }));
                 }
@@ -286,6 +293,16 @@ impl<'a> FormatOccurrences<'a> {
         }
         Ok(None)
     }
+}
+
+/// Return the text before a log field such as `user=` or `dst.url=`.
+fn before_field(text: &str) -> Option<&str> {
+    let label = text.strip_suffix('=')?;
+    let before = label
+        .trim_end_matches(|ch: char| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-'));
+    label[before.len()..]
+        .starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_')
+        .then_some(before)
 }
 
 /// A renamed copy of the current shipped pattern keeps its matching rules.

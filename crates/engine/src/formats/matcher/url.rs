@@ -23,6 +23,7 @@ pub(super) struct Segments<'a> {
     text: &'a str,
     cursor: usize,
     in_url: bool,
+    labeled: bool,
     end: Option<usize>,
     nested_parentheses: Option<NestedParentheses>,
     matching_text: Option<String>,
@@ -34,6 +35,7 @@ impl<'a> Segments<'a> {
             text,
             cursor: 0,
             in_url: false,
+            labeled: false,
             end: None,
             nested_parentheses: None,
             matching_text: None,
@@ -68,7 +70,7 @@ impl<'a> Segments<'a> {
         // A balanced URL component protects its interior delimiter (for
         // example, /list/(first,https://other.example/path)). The same brackets
         // preceding a URL can wrap a list, so scan their contents in that case.
-        const SCHEME: &str = r"[,;|、，。；]?(?i:h(?:tt|xx)ps?)(?::|\[:\])//";
+        const SCHEME: &str = r"(?i:h(?:tt|xx)ps?)(?::|\[:\])//";
         static START: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(SCHEME).expect("valid URL scheme"));
         static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
@@ -84,14 +86,30 @@ impl<'a> Segments<'a> {
                 };
                 self.cursor = start.end();
                 self.in_url = true;
+                self.labeled = super::before_field(&self.text[..start.start()]).is_some();
             }
             let Some(token) = TOKEN.find_at(self.text, self.cursor) else {
                 return Ok(self.text.len());
             };
             self.cursor = token.end();
             match token.as_str().chars().next().expect("nonempty URL token") {
-                ',' | ';' | '|' | '、' | '，' | '。' | '；' => return Ok(token.start()),
-                'h' | 'H' => {}
+                'h' | 'H' => {
+                    // A comma followed by key= can be URL content. Treat it
+                    // as a field separator only when both URLs have labels.
+                    let prefix = &self.text[..token.start()];
+                    let field = if self.labeled {
+                        super::before_field(prefix)
+                    } else {
+                        None
+                    };
+                    if let Some(before) = field
+                        .unwrap_or(prefix)
+                        .strip_suffix([',', ';', '|', '、', '，', '。', '；'])
+                    {
+                        self.labeled = field.is_some();
+                        return Ok(before.len());
+                    }
+                }
                 '(' | '[' if token.len() > 1 => {}
                 '(' => self.in_url = self.keep_nested_group(token.start(), check)?,
                 _ => self.in_url = false,
