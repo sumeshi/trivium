@@ -20,6 +20,11 @@ export function displayString(text: string, missing = "—"): string {
   return text === "null" || text === missing || text.startsWith('"') ? JSON.stringify(text) : text;
 }
 
+/** Compare labels as rendered by single-line controls without changing the source text. */
+export function visibleLabel(text: string): string {
+  return text.trim().replace(/\s+/g, " ");
+}
+
 /** Render exact-value labels without hiding whitespace or colliding with placeholders. */
 export function exactValueLabel(value: string, emptyLabel: string, reservedLabel?: string,
   source?: { valueKind?: CellKind; quoted?: boolean }): string {
@@ -40,13 +45,16 @@ export function exactValueLabel(value: string, emptyLabel: string, reservedLabel
  * Empty strings stay blank, explicit nulls read "null", and a key absent from
  * the source record reads "—". The exact value is never parsed as a number.
  */
-export function displayText(cell: Cell | null | undefined): string {
+export function displayText(cell: Cell | null | undefined, layout: "row" | "detail" = "row"): string {
   if (!cell) return "";
   if (cell.kind === "null") return "null";
   if (cell.kind === "missing") return "—";
-  if (cell.quoted) return JSON.stringify(cell.text);
-  if (cell.kind === "string") return displayString(cell.text ?? "");
-  return cell.text ?? "";
+  const text = cell.text ?? "";
+  if (cell.kind !== "string") return text;
+  const multiline = text.includes("\n") || text.includes("\r");
+  if (multiline && layout === "detail") return text;
+  if (cell.quoted || multiline || text.includes("\t") || text.trim() !== text) return JSON.stringify(text);
+  return displayString(text);
 }
 
 /**

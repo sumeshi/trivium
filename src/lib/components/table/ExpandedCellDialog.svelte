@@ -459,7 +459,7 @@
                   {:else if value.text === ''}
                     <span class="row-field-value row-field-empty" data-value-kind="empty">Empty string</span>
                   {:else}
-                    <pre class="row-field-value">{displayText(value).replace(/\r\n?/g, '\n')}</pre>
+                    <pre class="row-field-value">{displayText(value, "detail").replace(/\r\n?/g, '\n')}</pre>
                   {/if}
                 {:else}
                   <span class="row-field-empty">Loading full value…</span>

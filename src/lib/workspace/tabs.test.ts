@@ -115,6 +115,24 @@ test("Recent appends unique tabs, checks duplicates within the batch and loads o
   controller.dispose();
 });
 
+test("duplicate prompts distinguish matching filenames by path, then by project", async () => {
+  const { backend, projects } = fixture();
+  for (const { meta } of projects) {
+    meta.source_sha256 = "a".repeat(64);
+    meta.source_file_name = "access.csv";
+    meta.source_path = meta.id === "b" ? "/b/access.csv" : "/a/access.csv";
+  }
+  const prompts: string[][] = [];
+  const controller = createProjectController(backend, undefined, async (...names) => {
+    prompts.push(names);
+    return false;
+  });
+  await controller.loadProjects();
+  await controller.selectProject(["a", "b", "c"]);
+  assert.deepEqual(prompts, [["/b/access.csv", "/a/access.csv"], ["/a/access.csv [c]", "/a/access.csv [a]"]]);
+  controller.dispose();
+});
+
 test("late duplicate confirmation cannot take over a newer selection or add partial tabs", async () => {
   const { backend, projects } = fixture();
   projects[0].meta.source_sha256 = projects[1].meta.source_sha256 = "a".repeat(64);

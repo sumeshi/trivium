@@ -22,7 +22,7 @@
       <button type="button" class="filter-summary" title={description.text}
         aria-label="Show applied filter details" aria-expanded={expanded} aria-controls="applied-filter-details"
         on:click={() => (expanded = !expanded)}>
-        <span>{description.text}</span><span class="detail-toggle" aria-hidden="true">{expanded ? '▾' : '▸'}</span>
+        <span>{description.text.replace(/\r\n?|\n/g, ' ')}</span><span class="detail-toggle" aria-hidden="true">{expanded ? '▾' : '▸'}</span>
       </button>
     {:else}
       <span class="filter-summary-empty">No filters applied</span>
@@ -47,7 +47,7 @@
   .filter-status-state { flex: 0 0 auto; font-weight: 600; }
   .has-filters .filter-status-state { color: var(--accent); }
   .filter-summary { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; border: 0; padding: 0; background: transparent; color: var(--fg); text-align: left; font-size: inherit; }
-  .filter-summary > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .filter-summary > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
   .detail-toggle { flex-shrink: 0; color: var(--muted); }
   .filter-summary-empty { flex: 1; }
   .temporary-result { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

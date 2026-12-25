@@ -7,6 +7,7 @@
 
   import { COMPARE_OPS } from '../../stores/condition';
   import { tagLabel } from '../../filters/tagSearch';
+  import { exactValueLabel } from '../../ipcValues';
   import { useWorkspace } from "../../workspace/context";
   const {
     columnLabels, addCondition, addGroup, moveNode, patchCondition, patchTagCondition, removeNode,
@@ -116,11 +117,12 @@
       </div>
     </div>
   {:else if managed}
+    {@const value = node.sourceValues?.join(" / ") ?? exactValueLabel(node.value, "(empty string)")}
     <div class="managed-rule" role="group" aria-label="Rule from Groups" data-condition-id={node.id}>
       <span class="managed-source" title="Managed by Groups. Use Convert to Rules to edit.">Group</span>
       <span class="managed-column" title={$columnLabels.get(node.column) ?? node.column}>{$columnLabels.get(node.column) ?? node.column}</span>
       <span class="managed-operator">{COMPARE_OPS.find(op => op.value === node.op)?.label ?? node.op}</span>
-      <span class="managed-value" title={node.value}>{node.sourceValues?.join(" / ") ?? (node.value === '' ? '(empty string)' : node.value)}</span>
+      <span class="managed-value" title={value}>{value}</span>
     </div>
   {:else}
     <div class="condition-row">
@@ -193,10 +195,10 @@
   .tag-condition { grid-template-columns: minmax(0, 1fr) 45px 77px; min-height: 27px; }
   .tag-value { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11px; }
   .tag-kind { color: var(--muted); }
-  .tag-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+  .tag-label, .managed-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
   .managed-rule { display: grid; grid-template-columns: auto minmax(45px, .7fr) auto minmax(0, 1fr); align-items: center; gap: 6px; min-height: 27px; padding: 3px 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-weak); font-size: 11px; }
   .managed-source { padding: 1px 4px; border: 1px solid var(--accent-border); border-radius: 3px; color: var(--accent); font-size: 10px; }
-  .managed-column, .managed-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .managed-column { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .managed-operator { color: var(--muted); }
   .condition-actions { display: flex; align-self: start; gap: 1px; justify-content: flex-end; }
   .branch-icon, .group-add { display: inline-flex; align-items: center; justify-content: center; gap: 3px; height: 25px; padding: 0; border: 1px solid transparent; border-radius: 3px; color: var(--muted); background: transparent; font-size: 13px; }

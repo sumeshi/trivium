@@ -28,6 +28,19 @@ test("count labels distinguish significant whitespace and literal placeholders",
   ]);
 });
 
+test("table and detail distinguish padded strings without changing the value or flattening detail lines", () => {
+  const cell = (text: string): Cell => ({ text, kind: "string", truncated: false, length: text.length });
+  for (const text of ["11 ", "false ", " null", " — ", "a\tb"]) {
+    assert.equal(displayText(cell(text)), JSON.stringify(text));
+    assert.equal(displayText(cell(text), "detail"), JSON.stringify(text));
+    assert.equal(copyText(cell(text)), text);
+  }
+  assert.equal(displayText(cell("a  b")), "a  b");
+  const lines = cell('"line 1"\nline 2');
+  assert.equal(displayText(lines), JSON.stringify(lines.text));
+  assert.equal(displayText(lines, "detail"), lines.text);
+});
+
 /** Reads a cell exactly as it arrives from the Tauri IPC JSON. */
 function fromIpc(json: string): Cell {
   return JSON.parse(json) as Cell;

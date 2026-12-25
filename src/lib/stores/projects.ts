@@ -1,6 +1,8 @@
 import { derived, get, writable } from "svelte/store";
 import { createOwnedRequests } from "../workspace/requests.ts";
 import { errorMessage, isJobCancelled } from "../errors.ts";
+import { visibleLabel } from "../ipcValues.ts";
+import { logLabels } from "../utils/logLabels.ts";
 import type { Backend, DateTimeFormatEdit } from "../backend";
 import type { ImportOptions, IocEntry, LoadProjectResponse, ProjectListing, ProjectSummary } from "../types";
 import { createImportPreview } from "../imports/importPreview.ts";
@@ -10,6 +12,7 @@ import {
 } from "../imports/importOptions.ts";
 
 type MetadataPatch = Partial<Pick<ProjectSummary["meta"], "description" | "flagged_records" | "datetime_formats">>;
+type OpenHashes = Map<string, ProjectSummary["meta"]>;
 
 export type WorkspaceProject = ProjectSummary & { temporary?: true };
 
@@ -310,13 +313,13 @@ export function createProjectController(
     }
   }
 
-  function rememberHash(hashes: Map<string, string>, { meta }: ProjectSummary) {
+  function rememberHash(hashes: OpenHashes, { meta }: ProjectSummary) {
     const hash = meta.source_sha256;
-    if (hash) hashes.set(hash, meta.source_file_name || meta.name);
+    if (hash) hashes.set(hash, meta);
   }
 
   function openHashes(current: ProjectsState, open = new Set(current.openProjectIds)) {
-    const hashes = new Map<string, string>();
+    const hashes: OpenHashes = new Map();
     for (const project of current.projects) {
       const { id } = project.meta;
       if (open.has(id) && !project.temporary) rememberHash(hashes, project);
@@ -324,10 +327,17 @@ export function createProjectController(
     return hashes;
   }
 
-  function duplicatePrompt(hashes: Map<string, string>, { meta }: ProjectSummary) {
+  function duplicatePrompt(hashes: OpenHashes, { meta }: ProjectSummary) {
     const hash = meta.source_sha256;
     const match = hash && hashes.get(hash);
-    if (match) return confirmDuplicate?.(meta.source_file_name || meta.name, match);
+    if (!match || !confirmDuplicate) return;
+    const name = meta.source_file_name || meta.name;
+    const existing = match.source_file_name || match.name;
+    if (visibleLabel(name) !== visibleLabel(existing)) return confirmDuplicate(name, existing);
+    const incoming = { id: meta.id, name: meta.source_path || name };
+    const open = { id: match.id, name: match.source_path || existing };
+    const labels = logLabels([incoming, open]);
+    return confirmDuplicate(labels.get(meta.id) ?? incoming.name, labels.get(match.id) ?? open.name);
   }
 
   function activateProject(projectId: string) {

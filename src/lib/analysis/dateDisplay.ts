@@ -71,8 +71,8 @@ export function formatIsoCell(cell: Cell | null | undefined, format: ColumnDispl
     } catch {
       result = { text: original, error: 'Timestamp is outside the display range.' };
     }
-  } else if (/^\p{White_Space}*$/u.test(original)) {
-    result = { text: original };
+  } else if (/^\p{White_Space}*$/u.test(cell.text ?? '')) {
+    result = { text: cell.text ?? '' };
   } else if (cell.truncated) {
     result = { text: `${original}…`, error: 'Timestamp preview is truncated.' };
   } else {

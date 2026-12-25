@@ -634,7 +634,7 @@
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre;
   color: color-mix(in srgb, var(--fg) 88%, var(--muted));
   font-family: var(--font-mono);
   font-size: calc(10.5px * var(--table-text-scale, 1));

@@ -1,5 +1,5 @@
 import type { ColumnMeta } from "../generated/engine";
-import { exactValueLabel } from "../ipcValues.ts";
+import { exactValueLabel, visibleLabel } from "../ipcValues.ts";
 
 export function columnLabelList(columns: readonly string[], labels: ReadonlyMap<string, string>): string {
   return columns.map(column => {
@@ -24,6 +24,6 @@ export function filterColumnLabels(
   const matcher = new RegExp(literal, "iu");
   return columns.filter(column => {
     const label = labels.get(column) ?? column;
-    return matcher.test(label) || matcher.test(label.replace(/\s+/g, " "));
+    return matcher.test(label) || (literal.includes(" ") && matcher.test(visibleLabel(label)));
   });
 }
