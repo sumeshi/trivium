@@ -282,10 +282,21 @@ def _verify_utc_grid_keyboard(web, heading):
     web.press("\ue007")
     focused_offset = lambda: web.script("return document.activeElement.getAttribute('aria-label');")
     wait_for(focused_offset, lambda label: label == "UTC+00:00", "UTC grid focuses the default offset")
-    for key, label in [("\ue015", "UTC+03:30"), ("\ue013", "UTC+00:00"),
-                       ("\ue014", "UTC+01:00"), ("\ue012", "UTC+00:00")]:
-        web.press(key)
-        assert focused_offset() == label, "Arrow keys follow the grid layout"
+    row, column = web.script("""
+        const origin = document.activeElement;
+        const buttons = [...document.querySelectorAll('.utc-offset-list [role=menuitemradio]')];
+        return ['offsetTop', 'offsetLeft'].map(axis => buttons
+            .filter(button => button[axis] === origin[axis])
+            .map(button => button.getAttribute('aria-label')));
+    """)
+    for line, backward, forward in [(column, "\ue013", "\ue015"), (row, "\ue012", "\ue014")]:
+        index = line.index("UTC+00:00")
+        assert len(line) > 1, line
+        step = 1 if index + 1 < len(line) else -1
+        web.press(forward if step == 1 else backward)
+        assert focused_offset() == line[index + step], "Arrow keys follow the grid layout"
+        web.press(backward if step == 1 else forward)
+        assert focused_offset() == "UTC+00:00"
 
 
 def _timezone(web, project, source, column, query, root):
@@ -293,6 +304,7 @@ def _timezone(web, project, source, column, query, root):
     _jump(web, ANCHOR_ID)
     heading = f'.data-header [data-column-id="{column}"]'
     _verify_utc_grid_keyboard(web, heading)
+    web.node('.column-context-menu [role="menuitemradio"][aria-label="UTC-02:30"]')
     offset = web.node('.column-context-menu [role="menuitemradio"][aria-label="UTC+05:30"]')
     web.tap(offset)
     badge = lambda: web.script("return document.querySelector(arguments[0])?.textContent.trim()??null;",
