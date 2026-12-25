@@ -107,7 +107,7 @@
       </label>
       <label class="condition-count">
         Burst over
-        <input type="number" min="0" step="1" bind:value={inputs.burstMin} aria-label="Burst minimum count" />
+        <input type="number" min="0" step="1" bind:value={inputs.burstMin} />
       </label>
     </div>
     {#if resultReady && error}
