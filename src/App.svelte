@@ -83,6 +83,7 @@ The project stays in Recent either way.`,
   let deleteCandidates: { id: string; name: string }[] | null = null;
   let header: Header | null = null;
   let projectTabs: ProjectTabs | null = null;
+  let retryProjectButton: HTMLButtonElement | null = null;
   let activeView: ProjectView | null = null;
   let closeReady = false;
   let closeListenerError = '';
@@ -569,10 +570,22 @@ The project stays in Recent either way.`,
     await tick();
   };
 
-  const restoreTabCloseFocus = async () => {
+  const restoreWorkspaceFocus = async (preferred?: HTMLElement | null) => {
     await tick();
-    if (!workspaceBlocked && !sidebarOpen && document.activeElement === document.body
-      && !projectTabs?.focusCurrentTab()) header?.focusProjectMenu();
+    if (workspaceBlocked || sidebarOpen || document.activeElement !== document.body) return;
+    if (preferred?.isConnected) preferred.focus();
+    else if (!projectTabs?.focusCurrentTab()) header?.focusProjectMenu();
+  };
+
+  const retryProject = async (event: MouseEvent) => {
+    const projectId = $projectState.selectedProjectId;
+    if (!projectId) return;
+    const hadFocus = event.currentTarget === document.activeElement;
+    let current: (() => boolean) | undefined;
+    await handleSelectProject(projectId, () => {
+      current = projectController.navigationGuard(() => $projectState.selectedProjectId === projectId);
+    });
+    if (hadFocus && current?.()) await restoreWorkspaceFocus(retryProjectButton);
   };
 
   const handleCloseTab = async (projectId: string, restoreFocus = false) => {
@@ -587,7 +600,7 @@ The project stays in Recent either way.`,
     } catch (error) {
       showToast(errorMessage(error, 'Failed to load the next project.'), 'error');
     } finally { tabCloseBusy = false; }
-    if (restoreFocus) await restoreTabCloseFocus();
+    if (restoreFocus) await restoreWorkspaceFocus();
   };
 
   const handleCloseTabs = async (keepProjectId: string | null, rightOnly = false, restoreFocus = false) => {
@@ -628,7 +641,7 @@ The project stays in Recent either way.`,
       });
     } catch (error) { showToast(errorMessage(error, 'Could not close the tabs.'), 'error'); }
     finally { tabCloseBusy = false; }
-    if (restoreFocus) await restoreTabCloseFocus();
+    if (restoreFocus) await restoreWorkspaceFocus();
   };
 
   const handleSummaryUpdate = (event: CustomEvent<{ projectId: string; flagged: number }>) => {
@@ -747,10 +760,7 @@ The project stays in Recent either way.`,
             {#if version && !$projectState.detailError.includes(`Created with Trivium ${version}`)}
               <p>Created with Trivium {version}.</p>
             {/if}
-            <button type="button" aria-label="Retry loading project" on:click={() => {
-              const projectId = $projectState.selectedProjectId;
-              if (projectId) void handleSelectProject(projectId);
-            }}>Retry</button>
+            <button type="button" aria-label="Retry loading project" bind:this={retryProjectButton} on:click={retryProject}>Retry</button>
             {#if $failedEditor?.draft}
               {#if $failedEditor.draft.memo}<textarea readonly aria-label="Bulk note" value={$failedEditor.draft.memo}></textarea>{/if}
               {#if $failedEditor.draft.tag}<textarea readonly aria-label="Bulk tag" value={$failedEditor.draft.tag}></textarea>{/if}

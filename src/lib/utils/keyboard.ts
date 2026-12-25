@@ -1,3 +1,18 @@
+import { tick } from "svelte";
+
+/** Keep the active control visible, or stop on its group at the end of navigation. */
+export async function keepNavigationFocus(group?: HTMLElement | null, fallback?: HTMLElement | null): Promise<void> {
+  const trigger = group?.ownerDocument.activeElement;
+  if (!group || !trigger || !group.contains(trigger)) return;
+  await tick();
+  if (document.activeElement !== trigger && document.activeElement !== document.body) return;
+  const target = !group.isConnected ? fallback
+    : !trigger.isConnected || trigger.matches(":disabled, [aria-disabled=true]") ? group : trigger;
+  if (!(target instanceof HTMLElement) || !target.isConnected) return;
+  if (target !== document.activeElement) target.focus({ preventScroll: true });
+  target.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 export function isHistoryShortcut(event: Pick<KeyboardEvent, "key" | "altKey">): boolean {
   return event.altKey && (event.key === "ArrowLeft" || event.key === "ArrowRight");
 }

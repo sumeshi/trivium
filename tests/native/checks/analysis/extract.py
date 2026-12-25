@@ -309,7 +309,7 @@ def _scan(web, project_id, values):
       state.observer=new MutationObserver(()=>state.samples.push(bounds()));
       state.observer.observe(document.querySelector('.extract-panel'),{attributes:true,subtree:true,childList:true});
     """)
-    web.named("Extract IPv4-like in a new tab", ".extract-panel")
+    web.named("Extract IPv4-like in a new tab", ".extract-panel", keyboard=True)
     entry = wait_for(lambda: next((item for item in reversed(web.trace(after=checkpoint))
         if item["name"] == "extract_values" and item["request"].get("projectId") == project_id), None),
         lambda value: bool(value and ("result" in value or "error" in value)), "real extraction creates a CSV")
@@ -320,6 +320,7 @@ def _scan(web, project_id, values):
     derived_id = new_tabs.pop().removeprefix("project-tab-")
     assert web.script("return document.querySelector('.project-tabs [role=tab][aria-selected=true]')?.id;") == f"project-tab-{project_id}"
     assert web.script("return !!document.querySelector('.extract-panel');"), "Extract remains open for another scan"
+    assert web.script("return document.activeElement.getAttribute('aria-label')==='Extract IPv4-like in a new tab';")
     assert not any(item["name"] in ("load_project", "query_project_rows")
                    and item["request"].get("projectId") == derived_id for item in web.trace(after=checkpoint)), "Background tabs retain metadata without loading row data"
     _settle(web)

@@ -37,13 +37,14 @@ def _failed_reload_retry(web, owner: str, version: str, root: Path, evidence: Pa
         web.screenshot(evidence / "project-load-error-retry.png")
         missing.rename(source)
         retry_start = web.checkpoint()
-        web.named("Retry loading project")
+        web.named("Retry loading project", keyboard=True)
         web.applied(projectId=owner)
         web.results(2)
         calls = web.trace(after=retry_start)
         assert len([entry for entry in calls if entry["name"] == "load_project" and entry["request"].get("projectId") == owner]) == 1
         assert not any(entry["name"] in {"create_project", "list_projects"} for entry in calls), "Retry reopens the saved case without importing or rescanning Recent"
         assert not web.script("return !!document.querySelector('.project-load-error');")
+        assert web.script("return document.activeElement.id===arguments[0];", f"project-tab-{owner}")
         row = web.command("query_project_rows", {"projectId": owner, "offset": 0, "limit": 1})["rows"][0]
         assert row["flag"] == "critical" and row["memo"] == "Keep until deletion is confirmed." and row["bookmarked"], row
         report["project_load_retry"] = {"actual_missing_case_data": True, "persistent_reason": True,

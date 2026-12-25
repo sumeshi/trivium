@@ -31,16 +31,20 @@ def _verify_tag_page_focus(web, total: int) -> None:
           if(nav?.querySelector('span')?.textContent.trim()!==arguments[0])return false;
           if(!arguments[1])return true;
           const rect=button.getBoundingClientRect(),body=document.querySelector('.analysis-body').getBoundingClientRect();
-          return nav.contains(button)&&button.textContent.trim()===arguments[1]
+          return nav.contains(button)&&(button===nav?'nav':button.textContent.trim())===arguments[1]
             &&rect.top>=body.top-1&&rect.bottom<=body.bottom+1;
-        """, f"{first}–{last} of {total}", focus), bool, "tag page and its focused navigation button are visible")
+        """, f"{first}–{last} of {total}", focus), bool, "tag page and its focused navigation are visible")
 
     expect_page(1, 100)
     web.script("document.querySelector('.tags-panel nav button:last-child').focus();")
-    for first, last, focus in ((101, 200, "Next"), (201, total, "Previous"),
-                               (101, 200, "Previous"), (1, 100, "Next")):
+    for first, last, focus in ((101, 200, "Next"), (201, total, "nav"),
+                               (101, 200, "Previous"), (1, 100, "nav")):
         web.press("\ue007")
         expect_page(first, last, focus)
+        if focus == "nav":
+            web.press("\ue007")
+            web.press("\ue004")
+            expect_page(first, last, "Previous" if first > 1 else "Next")
     web.close_drawer()
 
 

@@ -1,11 +1,13 @@
 <script lang="ts">
   import Icon from "../Icon.svelte";
   import { useWorkspace } from "../../workspace/context";
+  import { keepNavigationFocus } from "../../utils/keyboard";
   const { canGoBack, canGoForward, goBack, goForward } = useWorkspace();
-
+  let controls: HTMLElement;
+  $: if (!$canGoBack || !$canGoForward) void keepNavigationFocus(controls);
 </script>
 
-<div class="history-buttons" role="group" aria-label="Rule history">
+<div class="history-buttons" role="group" aria-label="Rule history" bind:this={controls} tabindex="-1">
   <button type="button" disabled={!$canGoBack} on:click={goBack} aria-label="Back" title="Previous rules (Alt+Left)">
     <Icon name="previous" size={14} />
   </button>

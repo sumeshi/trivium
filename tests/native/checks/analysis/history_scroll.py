@@ -51,14 +51,18 @@ def verify_history_scroll(web, data: dict, root: Path, report: dict) -> None:
         web.applied(projectId=owner, condition=rule)
         web.results(100)
         for _ in range(2):
-            web.named("Back", ".history-buttons")
+            web.named("Back", ".history-buttons", keyboard=True)
             web.applied(projectId=owner, condition=None)
             restored = web.result(5199, 4001)
             assert int(restored["scrollTop"] // 32) == saved_row, (saved_row, restored)
-            web.named("Forward", ".history-buttons")
+            assert web.script("return document.activeElement.matches('.history-buttons');")
+            web.press("\ue004")
+            assert web.script("return document.activeElement.matches('.history-buttons [aria-label=Forward]');")
+            web.press("\ue007")
             web.applied(projectId=owner, condition=rule)
             narrowed = web.results(100)
             assert narrowed["scrollTop"] < 32, narrowed
+            assert web.script("return document.activeElement.matches('.history-buttons');")
         report["history_scroll"] = {"source_rows": 5199, "filtered_rows": 100,
             "restored_logical_row": saved_row, "back_forward_roundtrips": 2}
     finally:

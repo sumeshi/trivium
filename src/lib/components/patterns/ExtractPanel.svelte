@@ -72,7 +72,8 @@
         <PanelAction icon="filter" label={'Filter by ' + entry.definition.name} {descriptionId}
           title="Filter current results" disabled={!selected.length || Boolean(pending)} on:click={() => filter(entry.definition)} />
         <PanelAction icon="open" label={'Extract ' + entry.definition.name + ' in a new tab'} {descriptionId}
-          title={blocked || 'Extract matching values in a new tab'} disabled={cannotRun} on:click={() => run(entry.definition)} />
+          title={blocked || 'Extract matching values in a new tab'} disabled={Boolean(blocked)}
+          aria-disabled={pending ? true : undefined} tabindex={pending ? -1 : undefined} on:click={() => run(entry.definition)} />
       </li>
     {:else}
       {#if $formatCatalogLoading || (!$formatCatalogLoaded && !$formatCatalogError)}

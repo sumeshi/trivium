@@ -1,5 +1,6 @@
 <script lang="ts">
   import { formatCount } from "../../utils/formatCount";
+  import { keepNavigationFocus } from "../../utils/keyboard";
   import Icon from "../Icon.svelte";
   import TimeColumnOptions from "./TimeColumnOptions.svelte";
   import { createPanelRequest } from "../../panelRequest";
@@ -28,6 +29,7 @@
   export let analysisBusy = false;
   export let resultReady = true;
   let panel: HTMLElement | null = null;
+  let pageControls: HTMLElement;
   let nextLevelSelect: HTMLSelectElement | undefined;
   let tree: GroupTreeResponse | null = null;
   let treeScope: GroupTreeArgs | null = null;
@@ -170,6 +172,11 @@
     page = 0;
   }
 
+  function movePage(step: -1 | 1) {
+    page = presentation.page + step;
+    void keepNavigationFocus(pageControls);
+  }
+
   function recalculate() {
     if (!loading && groupColumns.length > 0) refreshRevision += 1;
   }
@@ -230,10 +237,16 @@
     if (!treeReady || !tree) return;
     filterByGroupPath(tree.columns, path, "narrow");
     dispatch("submit");
+    void keepNavigationFocus(panel);
   }
 
   const pathLabel = (labels: ReadonlyMap<string, string>, selectedColumns: string[], path: GroupTreeNode[]) => path.map((part, index) =>
     `${labels.get(selectedColumns[index]) ?? selectedColumns[index]}: ${groupDisplayValue(part)}`).join(" / ");
+
+  function navigatePath(depth: number) {
+    void selectPath(depth);
+    void keepNavigationFocus(panel);
+  }
 
   async function selectPath(depth: number) {
     const selection = get(groupSelection);
@@ -248,11 +261,11 @@
   }
 </script>
 
-<section class="grouping-panel" aria-label="Nested grouping" bind:this={panel}>
+<section class="grouping-panel" aria-label="Nested grouping" bind:this={panel} tabindex="-1">
   <div class="group-setup-heading">
     <span class="section-label">Grouping</span>
     <div class="group-path-actions">
-      <button type="button" class="text-button" on:click={() => selectPath(($groupSelection?.path.length ?? 1) - 1)} disabled={!$groupSelection}
+      <button type="button" class="text-button" on:click={() => navigatePath(($groupSelection?.path.length ?? 1) - 1)} disabled={!$groupSelection}
         aria-label="Back one group" title="Remove the last group filter; keep grouping levels"><Icon name="previous" size={12} />Back</button>
       <button type="button" class="text-button" on:click={ungroupAll} disabled={groupColumns.length === 0 && !$groupSelection}
         title="Remove all grouping levels and their filters">Ungroup all</button>
@@ -330,10 +343,10 @@
   {/if}
   {#if $groupSelection}
     <nav class="group-path" aria-label="Selected group path">
-      <button type="button" class="text-button" on:click={() => selectPath(0)} title="Remove group filters; keep other Rules">All groups</button>
+      <button type="button" class="text-button" on:click={() => navigatePath(0)} title="Remove group filters; keep other Rules">All groups</button>
       {#each $groupSelection.path as part, index}
         <Icon name="next" size={14} />
-        <button type="button" class="path-part" on:click={() => selectPath(index + 1)}
+        <button type="button" class="path-part" on:click={() => navigatePath(index + 1)}
           aria-current={index === $groupSelection.path.length - 1 ? 'step' : undefined}
           title={`${$columnLabels.get($groupSelection.columns[index]) ?? $groupSelection.columns[index]}: ${groupDisplayValue(part)}`}>
           <span class="path-column">{$columnLabels.get($groupSelection.columns[index]) ?? $groupSelection.columns[index]}</span>
@@ -409,10 +422,10 @@
       {/each}
     </div>
     {#if presentation.pages > 1}
-      <nav class="group-pages" aria-label="Group result pages">
-        <button type="button" class="ghost compact-action" on:click={() => page = presentation.page - 1} disabled={presentation.page === 0} aria-label="Previous group page">Previous</button>
+      <nav class="group-pages" aria-label="Group result pages" bind:this={pageControls} tabindex="-1">
+        <button type="button" class="ghost compact-action" on:click={() => movePage(-1)} disabled={presentation.page === 0} aria-label="Previous group page">Previous</button>
         <span>{presentation.page + 1} / {presentation.pages} ({GROUP_PAGE_SIZE} per page)</span>
-        <button type="button" class="ghost compact-action" on:click={() => page = presentation.page + 1} disabled={presentation.page + 1 >= presentation.pages} aria-label="Next group page">Next</button>
+        <button type="button" class="ghost compact-action" on:click={() => movePage(1)} disabled={presentation.page + 1 >= presentation.pages} aria-label="Next group page">Next</button>
       </nav>
     {/if}
   {:else if !groupColumns.length}

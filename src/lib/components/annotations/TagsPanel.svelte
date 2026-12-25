@@ -7,6 +7,7 @@
   import { errorMessage } from '../../errors';
   import type { TagInventory } from '../../generated/engine';
   import { createLatestRequest } from '../../utils/latestRequest';
+  import { keepNavigationFocus } from '../../utils/keyboard';
   import { tagLabel, tagSearch } from '../../filters/tagSearch';
   import { useWorkspace } from '../../workspace/context';
 
@@ -22,6 +23,7 @@
   let nextPage: HTMLButtonElement;
   let retryButton: HTMLButtonElement;
   let panelEl: HTMLElement;
+  let pageControls: HTMLElement;
 
   $: if ($backend && $currentProjectId) {
     void reload($backend, $currentProjectId, offset, $annotationVersions[$currentProjectId]?.tags ?? 0);
@@ -49,7 +51,7 @@
       // The response already contains the page the engine clamped to.
       lastKey = pageKey(projectId, result.offset, get(annotationVersions)[projectId]?.tags ?? 0);
       offset = result.offset;
-      void keepPageFocus(result);
+      void keepNavigationFocus(pageControls, panelEl);
     } catch (cause) {
       if (!isCurrent()) return;
       error = errorMessage(cause, 'Could not load tags.');
@@ -82,18 +84,6 @@
       ? (inventory.offset > 0 ? previousPage : nextPage) : null;
     const target = error ? retryButton : pageButton;
     (target ?? panelEl)?.focus({ preventScroll: true });
-  }
-
-  async function keepPageFocus(page: TagInventory) {
-    if (!previousPage || !nextPage) return;
-    const active = document.activeElement;
-    if (active !== previousPage && active !== nextPage) return;
-    await tick();
-    if (inventory !== page || document.activeElement !== active || !active.isConnected) return;
-    const target = active === previousPage ? (page.offset === 0 ? nextPage : previousPage)
-      : page.offset + page.tags.length >= page.total ? previousPage : nextPage;
-    if (target !== active) target.focus({ preventScroll: true });
-    target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   onDestroy(() => {
@@ -138,12 +128,12 @@
       </tbody>
     </table>
     {#if inventory.total > inventory.pageSize}
-      <nav aria-label="Tag pages">
+      <nav aria-label="Tag pages" bind:this={pageControls} tabindex="-1">
         <button type="button" class="ghost compact-action" bind:this={previousPage}
-          aria-disabled={loading || Boolean(error) || inventory.offset === 0} on:click={() => movePage(-1)}>Previous</button>
+          disabled={inventory.offset === 0} aria-disabled={loading || Boolean(error) || undefined} on:click={() => movePage(-1)}>Previous</button>
         <span>{(inventory.offset + 1).toLocaleString()}–{(inventory.offset + inventory.tags.length).toLocaleString()} of {inventory.total.toLocaleString()}</span>
         <button type="button" class="ghost compact-action" bind:this={nextPage}
-          aria-disabled={loading || Boolean(error) || inventory.offset + inventory.tags.length >= inventory.total} on:click={() => movePage(1)}>Next</button>
+          disabled={inventory.offset + inventory.tags.length >= inventory.total} aria-disabled={loading || Boolean(error) || undefined} on:click={() => movePage(1)}>Next</button>
       </nav>
     {/if}
   {:else if !error}

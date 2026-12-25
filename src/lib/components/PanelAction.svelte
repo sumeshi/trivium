@@ -18,8 +18,8 @@
 <style>
   button { display: inline-grid; place-items: center; flex: 0 0 29px; width: 29px; height: 27px; border-radius: 4px; color: var(--fg); }
   button.dialog-close { color: var(--muted); width: 26px; height: 26px; flex-basis: 26px; }
-  button:hover:not(:disabled) { color: var(--fg); background: var(--hover); }
-  .remove:hover:not(:disabled) { color: var(--danger); background: var(--danger-soft); }
+  button:hover:not(:disabled, [aria-disabled="true"]) { color: var(--fg); background: var(--hover); }
+  .remove:hover:not(:disabled, [aria-disabled="true"]) { color: var(--danger); background: var(--danger-soft); }
   button:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
-  button:disabled { opacity: .45; }
+  button:disabled, button[aria-disabled="true"] { opacity: .45; cursor: default; }
 </style>

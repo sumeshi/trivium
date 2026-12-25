@@ -197,7 +197,7 @@ class WorkspaceView(WebView):
     def search_columns_trigger(self) -> dict[str, str]:
         return self.node('button[aria-controls="search-column-menu"]')
 
-    def named(self, name: str, container: str = "body") -> None:
+    def named(self, name: str, container: str = "body", *, keyboard: bool = False) -> None:
         element = wait_for(lambda: self.script(
             "const target=[...document.querySelectorAll(arguments[0]+' button,'+arguments[0]+' summary')]"
             ".find(e=>(e.getAttribute('aria-label')===arguments[1]||e.textContent.trim()===arguments[1])"
@@ -205,7 +205,11 @@ class WorkspaceView(WebView):
             "const drawer=target?.closest('.workspace-drawer');"
             "return drawer?.getAnimations().some(a=>a.pending||a.playState==='running')?null:target??null;", container, name,
         ), bool, f"enabled {name}")
-        self.click(element)
+        if keyboard:
+            self.script("arguments[0].focus();", element)
+            self.press("\ue007")
+        else:
+            self.click(element)
 
     def close_initial_menu(self) -> None:
         if self.read_only_script("return !!document.querySelector('.workspace-drawer');"):

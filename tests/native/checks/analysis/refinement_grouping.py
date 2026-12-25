@@ -429,11 +429,12 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
                  lambda titles: titles == [f"{name}: {value}" for name, value in path],
                  "Rules history Forward restores verified group ownership and its breadcrumb")
         for depth, count in ((2, 2), (1, 3), (0, 9)):
-            web.named("Back one group", ".grouping-panel")
+            web.named("Back one group", ".grouping-panel", keyboard=True)
             web.applied(projectId=project_id, condition=_condition(columns, path[:depth], original_or))
             web.results(count)
             assert len(_levels(web)) == 3, "Back changes the selected group path without removing configured levels"
         assert not web.script("return !!document.querySelector('[aria-label=\"Back one group\"]:not(:disabled)');"), "There is no unrelated Rules-history fallback after returning to all groups"
+        assert web.script("return document.activeElement.matches('.grouping-panel');")
         before_clear = web.query()
         _select_path(web, [value for _, value in path])
         web.applied(projectId=project_id, condition=expected)
