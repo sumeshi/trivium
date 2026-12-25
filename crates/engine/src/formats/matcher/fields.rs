@@ -46,12 +46,15 @@ pub(super) fn prepare(
     if (text.contains('>') && (text.contains("->") || text.contains("=>"))) || text.contains("<-") {
         mask_arrows(input, text, kind, check)?;
     }
-    if kind == "email"
-        && text
-            .rsplit_once('@')
-            .is_some_and(|(before, _)| before.contains("//"))
-    {
-        email::separate_url_fields(input, text, check)?;
+    if kind == "email" {
+        // A URL cannot span whitespace. Avoid parsing unrelated links in the same cell.
+        let candidate = |word: &str| {
+            word.rsplit_once('@')
+                .is_some_and(|(prefix, _)| prefix.contains("//"))
+        };
+        if candidate(text) && text.split_ascii_whitespace().any(candidate) {
+            email::separate_url_fields(input, text, check)?;
+        }
     }
     Ok(())
 }
