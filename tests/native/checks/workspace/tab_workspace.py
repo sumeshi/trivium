@@ -40,6 +40,14 @@ def verify_tab_workspace(web: WorkspaceView, data: dict[str, Any], root: Path, e
         web.choose('.condition-row select[aria-label="Column"]', data["columns"]["cohort"], index)
         web.write('.condition-row .condition-value[aria-label="Value"]', value, index)
         web.choose('.condition-row select[aria-label="Operator"]', "eq", index)
+    web.script("""document.querySelector('.condition-group .condition-group [aria-label="Move condition down"]').focus();""")
+    for direction, position in [("up", 2), ("down", 1)]:
+        web.press("\ue007")
+        assert web.script("""
+          const button=document.activeElement, value=document.querySelectorAll('.condition-value')[arguments[1]];
+          return value.value==='keep' && button.closest('.condition-row')===value.closest('.condition-row')
+            && button.getAttribute('aria-label')===arguments[0] && !button.disabled;
+        """, f"Move condition {direction}", position), "Keyboard movement follows the same rule at either boundary"
     conditions = web.script("return {kinds:[...document.querySelectorAll('select[aria-label=\"Combine conditions\"]')].map(e=>e.value),values:[...document.querySelectorAll('.condition-value[aria-label=\"Value\"]')].map(e=>e.value)};")
     assert conditions == {"kinds": ["and", "or"], "values": ["100", "keep", "drop"]}, conditions
     web.async_script("const done=arguments[arguments.length-1];requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)));")
