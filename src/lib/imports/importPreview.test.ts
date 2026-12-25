@@ -401,6 +401,6 @@ assert.equal(header.canAutoNavigate(),true,'the accepted write can continue afte
 assert.deepEqual(calls,[{projectId:'source-case',destination:'/chosen/source-report.jsonl',allowOverwrite:true}]);
 dialog.$destroy();
 finish();await exporting;
-assert.equal(get(toast).message,'Exported import report for source.jsonl.');
+assert.equal(get(toast).message,'Exported import report for source.jsonl [source-c].');
 header.$destroy();clearMocks();
 `));

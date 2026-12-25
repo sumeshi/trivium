@@ -28,26 +28,6 @@ export interface OpenLog {
 
 export const isSourceLog = (log: { temporary?: boolean }) => !log.temporary;
 
-export function logLabels(logs: Pick<OpenLog, "id" | "name">[]): Map<string, string> {
-  const names = new Map<string, number>();
-  const prefixes = new Map<string, number>();
-  const short = ({ name, id }: Pick<OpenLog, "id" | "name">) => `${name} [${id.slice(0, 8)}]`;
-  for (const log of logs) {
-    names.set(log.name, (names.get(log.name) ?? 0) + 1);
-    const prefix = short(log);
-    prefixes.set(prefix, (prefixes.get(prefix) ?? 0) + 1);
-  }
-  const labels = new Map<string, string>();
-  for (const log of logs) {
-    if (names.get(log.name) === 1) continue;
-    const prefix = short(log);
-    let label = prefixes.get(prefix) === 1 ? prefix : `${log.name} [${log.id}]`;
-    while (names.has(label)) label += ` [${log.id}]`;
-    labels.set(log.id, label);
-  }
-  return labels;
-}
-
 export type LogResult = { input?: LogInput; error?: string };
 
 export function logResults(logs: readonly OpenLog[]) {

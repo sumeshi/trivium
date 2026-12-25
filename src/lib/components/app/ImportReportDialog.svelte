@@ -1,13 +1,11 @@
 <script lang="ts">
   import PanelHeader from '../PanelHeader.svelte';
-  import { chooseSaveDestination, forgetSaveDestination } from '../../saveDestination';
+  import { saveProjectFile } from '../../saveDestination';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { cycleFocus, isTabKey } from '../../utils/keyboard';
-  import { acceptSavePreparation } from '../../workspace/saveDrain';
   import { errorMessage } from '../../errors';
   import { delimiterLabel } from '../../imports/importOptions';
   import { createOwnedRequests } from '../../workspace/requests';
-  import { showToast } from '../../utils/toast';
   import type { Backend } from '../../backend';
   import type { SkippedRecordsPage } from '../../generated/engine';
   import type { ImportReport } from '../../types';
@@ -98,33 +96,22 @@
   };
   const exportReport = async () => {
     if (!backend || !projectId || exportStage !== null) return;
-    const service = backend, owner = projectId, sourceName = fileName;
+    const service = backend, owner = projectId;
     const isCurrent = () => !destroyed && projectId === owner && backend === service;
-    const stem = (sourceName.split(/[/\\]/).at(-1) ?? 'data').replace(/\.[^.]*$/, '') || 'data';
+    const stem = (fileName.split(/[/\\]/).at(-1) ?? 'data').replace(/\.[^.]*$/, '') || 'data';
     exportStage = 'destination'; error = ''; notice = '';
     try {
-      await acceptSavePreparation(async () => {
-        const destination = await chooseSaveDestination('importReport', `trivium-import-report-${stem}.jsonl`, owner);
-        if (!destination) return;
-        if (!isCurrent()) {
-          await forgetSaveDestination('importReport', destination, owner);
-          return;
-        }
-        // Native Save confirms replacing an existing destination.
-        exportStage = 'running';
-        try {
+      const saved = await saveProjectFile({
+        kind: 'importReport', projectId: owner, sourceName: fileName, isCurrent,
+        suggestedName: `trivium-import-report-${stem}.jsonl`,
+        write: async destination => {
+          exportStage = 'running';
           await service.exportImportReport({ projectId: owner, destination, allowOverwrite: true });
-        } catch (error) {
-          await forgetSaveDestination('importReport', destination, owner);
-          throw error;
-        }
-        if (isCurrent()) notice = 'Report exported.';
-        else showToast(`Exported import report for ${sourceName}.`);
+        },
       });
+      if (saved) notice = 'Report exported.';
     } catch (failure) {
-      const message = errorMessage(failure, 'Failed to export import report.');
-      if (isCurrent()) error = message;
-      else if (!isChoosingExportDestination()) showToast(message, 'error');
+      if (isCurrent()) error = errorMessage(failure, 'Failed to export import report.');
     } finally {
       exportStage = null;
     }

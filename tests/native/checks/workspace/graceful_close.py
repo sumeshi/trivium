@@ -270,12 +270,14 @@ def _cancelled_export(app, data: dict, root: Path, report: dict) -> str:
     open_project(web, data["name"])
     web.applied(projectId=data["id"])
     before = web.checkpoint()
-    web.named("Cancel CSV export", ".background-notices")
+    cancel_label = f"Cancel CSV export for {case['meta']['source_file_name']}"
+    web.named(cancel_label, ".background-notices")
     cancel = wait_for(lambda: next((entry for entry in web.trace(after=before)
         if entry["name"] == "cancel_operation_request" and "result" in entry), None),
         bool, "explicit cancellation reached native before the held export")
     assert cancel["requestId"]
-    assert web.script("""return !!document.querySelector('button[aria-label="Cancel CSV export"]')?.disabled;""")
+    assert web.script("""return Array.from(document.querySelectorAll('.background-notices button'))
+        .some(button => button.getAttribute('aria-label') === arguments[0] && button.disabled);""", cancel_label)
 
     target = NormalWindowClose(app.application)
     target.request(); _closing(web)

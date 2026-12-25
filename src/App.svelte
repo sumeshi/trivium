@@ -32,7 +32,8 @@
   import { clearToasts, queueSaveError, queueToast, showToast } from './lib/utils/toast';
   import { initTheme } from './lib/appearance/theme';
   import { initTableTextSize } from './lib/appearance/tableTextSize';
-  import { isSourceLog, logLabels } from './lib/analysis/logs';
+  import { isSourceLog } from './lib/analysis/logs';
+  import { logLabels } from './lib/utils/logLabels';
   import { createProjectController, type NavigationMode } from './lib/stores/projects';
   import { formatCount } from './lib/utils/formatCount';
   import { errorMessage } from './lib/errors';
@@ -205,8 +206,12 @@ The project stays in Recent either way.`,
     const project = projectsById.get(id);
     return project ? [project] : [];
   });
-  $: tabLabels = logLabels(openProjects.map(({ meta }) => ({ id: meta.id, name: meta.source_file_name || meta.name })));
   $: retainedTabs = new Set([...$projectState.openProjectIds, ...$projectState.deletingProjectIds]);
+  $: tabLabels = logLabels([
+    ...openProjects.map(({ meta }) => ({ id: meta.id, name: meta.source_file_name || meta.name })),
+    ...$pendingExports.filter(task => !retainedTabs.has(task.projectId))
+      .map(task => ({ id: task.projectId, name: task.sourceName })),
+  ]);
   $: for (const tabs of [sessions, bulkEditors]) {
     for (const id of tabs.keys()) if (!retainedTabs.has(id)) tabs.delete(id);
   }
@@ -814,7 +819,7 @@ The project stays in Recent either way.`,
         <span role="status" title={task.sourceName}>
           {task.cancelling ? 'Cancelling CSV export…' : 'Exporting CSV…'} {task.sourceName}
         </span>
-        <button type="button" aria-label="Cancel CSV export" disabled={task.cancelling}
+        <button type="button" aria-label={`Cancel CSV export for ${task.sourceName}`} disabled={task.cancelling}
           on:click={() => void projectExports.cancel(task.requestId)}>Cancel</button>
       </div>
     {/each}

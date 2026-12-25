@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
+import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
 
 import { buildExportArgs, createProjectExports, exportFileName } from "./exportFlow.ts";
 import type { ExportProjectArgs, ExportResult } from "../backend.ts";
@@ -96,32 +97,65 @@ test("project cancellation routes to the owner and uses the actual native comple
   assert.deepEqual(get(exports.pending), []);
 });
 
-test("simultaneous CSV completions display both results with their source names", async (t) => {
+test("simultaneous same-name CSV exports retain both tab labels through completion", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const deliveries = new Map<string, { resolve: (result: ExportResult) => void; reject: (error: string) => void }>();
   const exports = createProjectExports({
     exportProject: ({ projectId }) => new Promise((resolve, reject) => deliveries.set(projectId, { resolve, reject })),
     cancelOperation: async () => 0,
   }, queueToast, showToast);
-  const first = exports.start({ projectId: "alpha", destination: "/chosen/a.csv" }, "alpha-source.csv");
-  const second = exports.start({ projectId: "beta", destination: "/chosen/b.csv" }, "beta-source.csv");
+  const first = exports.start({ projectId: "alpha", destination: "/chosen/a.csv" }, "case.csv [alpha]");
+  const second = exports.start({ projectId: "beta", destination: "/chosen/b.csv" }, "case.csv [beta]");
+  assert.deepEqual(get(exports.pending).map(task => task.sourceName), ["case.csv [alpha]", "case.csv [beta]"]);
 
   deliveries.get("alpha")!.reject("Choose its destination again.");
   deliveries.get("beta")!.resolve({ rows: 1, columns: [], columnIds: [], warnings: ["One column was renamed."] });
   await Promise.all([first, second]);
   assert.deepEqual(get(exports.pending), []);
   assert.deepEqual(get(toast), {
-    message: "Failed to export CSV for alpha-source.csv. Choose its destination again.",
+    message: "Failed to export CSV for case.csv [alpha]. Choose its destination again.",
     tone: "error",
   });
   t.mock.timers.tick(3200);
   assert.deepEqual(get(toast), {
-    message: "Exported 1 row to CSV for beta-source.csv. One column was renamed.",
+    message: "Exported 1 row to CSV for case.csv [beta]. One column was renamed.",
     tone: "success",
   });
   t.mock.timers.tick(3200);
   assert.equal(get(toast), null);
 });
+
+test("a detached file save failure survives another tab's success", () => runSvelteTest(String.raw`
+globalThis.window={};
+const {mock}=await import("node:test");
+const {mockIPC,clearMocks}=await import("@tauri-apps/api/mocks");
+const {get}=await import("svelte/store");
+const {toast}=await import("./src/lib/utils/toast.ts");
+const {saveProjectFile}=await import("./src/lib/saveDestination.ts");
+mock.timers.enable({apis:["setTimeout"]});
+const forgotten=[];
+mockIPC((command,args)=>{
+  if(command==="choose_save_destination")return "/out/"+args.suggestedName;
+  assert.equal(command,"forget_save_destination");forgotten.push(args.projectId);
+});
+const save=(kind,id,fail)=>{
+  let attached=true;
+  return saveProjectFile({
+    kind,projectId:id,sourceName:"security.csv",suggestedName:id,
+    isCurrent:()=>attached,
+    write:async()=>{attached=false;if(fail)throw Error("Disk full");},
+  });
+};
+await save("preset","a",true);
+await save("importReport","b",false);
+assert.deepEqual(forgotten,["a"]);
+assert.deepEqual(get(toast),{message:"Could not save preset for security.csv [a]. Disk full",tone:"error"});
+mock.timers.tick(3200);
+assert.deepEqual(get(toast),{message:"Exported import report for security.csv [b].",tone:"success"});
+mock.timers.tick(3200);
+assert.equal(get(toast),null);
+mock.timers.reset();clearMocks();
+`));
 
 test("immediate notifications still replace one another without discarding queued completions", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });

@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
-import { configureLog, logLabels } from "./logs.ts";
+import { configureLog } from "./logs.ts";
+import { logLabels } from "../utils/logLabels.ts";
 import { incompleteParents } from "../columns/jsonParents.ts";
 import { difference, groupRows } from "./compare.ts";
 import type { Cell, ViewState, LoadViewStateResult } from "../types";

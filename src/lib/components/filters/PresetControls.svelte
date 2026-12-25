@@ -1,6 +1,6 @@
 <script lang="ts">
   import PanelAction from '../PanelAction.svelte';
-  import { chooseSaveDestination, forgetSaveDestination } from '../../saveDestination';
+  import { saveProjectFile } from '../../saveDestination';
   import { errorMessage } from "../../errors";
   import { get } from 'svelte/store';
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
@@ -10,7 +10,6 @@
   import { normalizeSearchText } from '../../filters/searchScope';
   import { chooseImportFile, forgetImportFile } from '../../utils/filePicker';
   import { acceptSavePreparation } from '../../workspace/saveDrain';
-  import { showToast } from '../../utils/toast';
   import { useWorkspace } from "../../workspace/context";
   const workspace = useWorkspace();
   const {
@@ -33,7 +32,6 @@
   let saveButton: HTMLButtonElement | undefined;
   onDestroy(() => { destroyed = true; });
   $: busy = phase !== null;
-  const writeStarted = () => phase === 'writing-preset';
 
   export function blocksDrawerNavigation(): boolean {
     return phase === 'choosing-destination' || phase === 'reading-preset';
@@ -48,8 +46,8 @@
     if (!ready || !$backend || !$projectDetail || phase) {
       return;
     }
-    const service = $backend, projectId = $projectDetail.project.meta.id;
-    const sourceName = $projectDetail.project.meta.source_file_name ?? $projectDetail.project.meta.name;
+    const service = $backend, meta = $projectDetail.project.meta;
+    const projectId = meta.id, sourceName = meta.source_file_name || meta.name;
     const layout = changedPresetLayout($projectDetail.columns, get(columnOrder), columnWidths, defaultColumnWidths);
     const snapshot = structuredClone({
       condition: $conditionPayload,
@@ -65,36 +63,20 @@
     clearMessages();
     phase = 'choosing-destination';
     try {
-      await acceptSavePreparation(async () => {
-        const destination = await chooseSaveDestination('preset', presetFileName(sourceName), projectId);
-        if (!destination) return;
-        if (!isCurrent()) {
-          await forgetSaveDestination('preset', destination, projectId);
-          return;
-        }
-        phase = 'writing-preset';
-        const fileName = destination.split(/[\\/]/).pop() ?? '';
-        // The native Save dialog confirms replacing an existing destination.
-        try {
-          await service.savePreset({
-            projectId,
-            name: fileName.replace(/\.json$/i, '') || null,
-            ...snapshot,
-            destination,
-            allowOverwrite: true,
+      const saved = await saveProjectFile({
+        kind: 'preset', projectId, sourceName, isCurrent, suggestedName: presetFileName(sourceName),
+        write: destination => {
+          phase = 'writing-preset';
+          const fileName = destination.split(/[\\/]/).pop() ?? '';
+          return service.savePreset({
+            projectId, name: fileName.replace(/\.json$/i, '') || null,
+            ...snapshot, destination, allowOverwrite: true,
           });
-        } catch (error) {
-          await forgetSaveDestination('preset', destination, projectId);
-          throw error;
-        }
-        if (isCurrent()) notice = 'Preset saved.';
-        else showToast(`Preset saved for ${sourceName}.`);
+        },
       });
+      if (saved) notice = 'Preset saved.';
     } catch (err) {
-      console.error(err);
-      const message = errorMessage(err, 'Failed to save preset.');
-      if (isCurrent()) error = message;
-      else if (writeStarted()) showToast(`Could not save preset for ${sourceName}. ${message}`, 'error');
+      if (isCurrent()) error = errorMessage(err, 'Failed to save preset.');
     } finally {
       phase = null;
     }

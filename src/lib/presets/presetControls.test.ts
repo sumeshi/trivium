@@ -43,7 +43,7 @@ assert.equal(saved.destination,'/chosen/preset.json');
 assert.equal(saved.allowOverwrite,true);
 assert.equal(get(workspace.search),'later edit','saving never reapplies the captured state');
 panel.$destroy(); finishSave(); await pending;
-assert.equal(get(toast)?.message,'Preset saved for case.csv.');
+assert.equal(get(toast)?.message,'Preset saved for case.csv [case].');
 workspace.dispose(); clearMocks();
 `));
 

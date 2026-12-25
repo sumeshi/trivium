@@ -90,7 +90,7 @@ export function createProjectExports(
     } catch (error) {
       if (!get(pending).some(item => item.requestId === requestId)) return;
       setCancelling(false);
-      notifyCancelError(errorMessage(error, "Could not cancel CSV export."), "error");
+      notifyCancelError(`Could not cancel CSV export for ${task.sourceName}. ${errorMessage(error)}`, "error");
     }
   }
 

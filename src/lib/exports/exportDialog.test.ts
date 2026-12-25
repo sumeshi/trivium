@@ -252,7 +252,7 @@ const api={loadViewState:async()=>({status:'missing'}),saveViewState:async()=>{}
   annotated_total:0,annotated_filtered:0,annotation_revision:0})};
 const runProjectExport=(args,name)=>{exports.push({args,name});start();return new Promise(resolve=>{finish=resolve;});};
 const View=await compileHeadless('ProjectView');
-const view=await mountHeadless(View,{projectDetail:detail,backend:api,runProjectExport});
+const view=await mountHeadless(View,{projectDetail:detail,backend:api,runProjectExport,tabName:()=> 'source.csv [12345678]'});
 const notifications=[];
 view.$on('notify',event=>notifications.push(event.detail));
 await new Promise(resolve=>setImmediate(resolve));await tick();
@@ -281,7 +281,7 @@ assert.equal(view.canAutoNavigate(),false);
 choose('/chosen/source.csv');await started;
 assert.deepEqual(exports,[{args:{projectId:'source-case',destination:'/chosen/source.csv',scope:'filtered',
   search:'',searchColumns:[],condition:null,flagFilter:'all',bookmarkedOnly:false,sortKey:null,sortDirection:'asc',
-  columns:['c1'],includeAnnotations:false,allowOverwrite:true},name:'Original case'}]);
+  columns:['c1'],includeAnnotations:false,allowOverwrite:true},name:'source.csv [12345678]'}]);
 assert.equal(view.canAutoNavigate(),true,'a running background export no longer holds tab navigation');
 finish();await exporting;
 state.openExportDialog();await tick();

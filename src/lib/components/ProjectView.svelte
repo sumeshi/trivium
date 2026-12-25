@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
-  import { chooseSaveDestination, forgetSaveDestination } from '../saveDestination';
+  import { saveProjectFile } from '../saveDestination';
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
   import InvestigationDialog from './investigation/InvestigationDialog.svelte';
@@ -43,7 +43,6 @@
   import { createWorkspaceView } from "../workspace/view";
   import { createWorkspaceAnnotationObserver } from "../workspace/annotations";
   import type { ColumnDisplayFormat } from "../analysis/dateDisplay";
-  import { acceptSavePreparation } from '../workspace/saveDrain';
   import type { NearbyIntent } from '../analysis/nearbyEvents';
   import type { createBulkEditor } from '../annotations/bulkAnnotation';
 
@@ -731,30 +730,18 @@
     const projectId = projectDetail.project.meta.id;
     const generation = get(viewGeneration);
     const projectName = projectDetail.project.meta.name;
-    const sourceName = projectDetail.project.meta.source_file_name || projectName;
+    const sourceName = workspace.sourceName(projectDetail.project.meta);
     const isCurrent = () => !destroyed && generation === get(viewGeneration)
       && projectId === get(currentProjectId);
     exportStage = 'destination';
     try {
-      await acceptSavePreparation(async () => {
-        const suggested = exportFileName(projectName);
-        const selected = await chooseSaveDestination('project', suggested, projectId);
-        if (!selected) return;
-        if (!isCurrent()) {
-          await forgetSaveDestination('project', selected, projectId);
-          return;
-        }
-        const args = buildExportArgs(projectId, snapshot, options, selected);
-        // The native Save dialog confirms replacement before returning a path.
-        exportStage = 'running';
-        let started;
-        try {
-          started = await runProjectExport({ ...args, allowOverwrite: true }, sourceName);
-        } catch (error) {
-          await forgetSaveDestination('project', selected, projectId);
-          throw error;
-        }
-        if (started === false) await forgetSaveDestination('project', selected, projectId);
+      await saveProjectFile({
+        kind: 'project', projectId, sourceName, isCurrent, suggestedName: exportFileName(projectName),
+        write: destination => {
+          exportStage = 'running';
+          const args = buildExportArgs(projectId, snapshot, options, destination);
+          return runProjectExport({ ...args, allowOverwrite: true }, sourceName);
+        },
       });
     } catch (error) {
       if (!isCurrent()) return;

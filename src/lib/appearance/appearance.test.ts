@@ -8,7 +8,7 @@ import type { UserTheme } from "./themeModel.ts";
 import { ERROR_MESSAGES, MAX_THEME_BYTES, MAX_USER_THEMES } from "../generated/engine.ts";
 import { initTheme, importThemeFile, setTheme, theme, themeCatalogWarning, themeSelectionWarning } from "./theme.ts";
 import { setTableTextSize } from "./tableTextSize.ts";
-import { clearToasts, toast } from "../utils/toast.ts";
+import { clearToasts, showToast, toast } from "../utils/toast.ts";
 import { clearWallpaper, importWallpaper, initWallpaper, setWallpaperSettings, wallpaper, wallpaperWarning } from "./appearance.ts";
 import { DEFAULT_WALLPAPER, parseWallpaperImage, parseWallpaperSettings, wallpaperVisible } from "./appearanceModel.ts";
 import { flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from "../workspace/saveDrain.ts";
@@ -372,18 +372,24 @@ test("a replacement requested during startup waits for saved wallpaper strength"
   });
 });
 
-test("rejected appearance preferences warn immediately without blocking close", async () => {
+test("refused live settings survive unrelated feedback without blocking close", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   await environment(async f => {
     const invalid = "Preferences must contain at most 4 KiB of valid JSON.";
     for (const [failure, message] of [
       [ERROR_MESSAGES.storageQueueFull, ERROR_MESSAGES.storageQueueFull],
       [{ rejection: invalid }, invalid],
     ] as const) {
-      for (const change of [() => setTheme("dark"), () => setTableTextSize(115)]) {
+      for (const [label, change] of [
+        ["theme", () => setTheme("dark")],
+        ["table text size", () => setTableTextSize(115)],
+      ] as const) {
         f.holdWrite(Promise.reject(failure));
         try {
           await change();
-          assert.deepEqual(get(toast), { message, tone: "error" });
+          showToast("SHA-256 copied.");
+          t.mock.timers.tick(3200);
+          assert.deepEqual(get(toast), { message: `Could not save ${label}. ${message}`, tone: "error" });
           await flushAllSaves();
         } finally { clearToasts(); }
       }
@@ -599,7 +605,7 @@ dialog.$on('close',()=>dialog.$destroy());
 for(const strength of [20,35,40])dialog.$capture_state().changeWallpaper({strength});
 dialog.$capture_state().requestClose();
 await flushAllSaves();
-assert.deepEqual(messages,['Unexpected file type in application preferences.']);
+assert.deepEqual(messages,['Could not save background settings. Unexpected file type in application preferences.']);
 unsubscribe();clearMocks();
 `));
 

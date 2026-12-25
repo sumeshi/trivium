@@ -1,8 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { errorMessage, isExpectedStorageFailure, rethrowStorageRejection } from "./errors.ts";
-import { showToast } from "./utils/toast.ts";
+import { queueSaveError } from "./utils/toast.ts";
 
-type Preference = "theme.json" | "appearance.json" | "table-text-size.json";
+const labels = {
+  "theme.json": "theme",
+  "appearance.json": "background settings",
+  "table-text-size.json": "table text size",
+};
+type Preference = keyof typeof labels;
 
 export function cachedPreference(key: string): string | null {
   try { return localStorage.getItem(key); } catch { return null; }
@@ -23,6 +28,6 @@ export async function saveLivePreference(key: Preference, text: string): Promise
   try { await writePreference(key, text); }
   catch (error) {
     if (!isExpectedStorageFailure(error)) throw error;
-    showToast(errorMessage(error, "Could not save this setting."), "error");
+    queueSaveError(`Could not save ${labels[key]}. ${errorMessage(error)}`);
   }
 }
