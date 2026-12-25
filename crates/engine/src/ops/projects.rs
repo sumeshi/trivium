@@ -278,7 +278,7 @@ fn create_project_impl(
     // CSV and JSON parsers may wrap a cancelled reader as a parse error.
     job.check_cancelled()?;
     let mut imported = imported?;
-    diagnostics.finish(imported.report.issue_count)?;
+    let import_issues_sha256 = diagnostics.finish(imported.report.issue_count)?;
     imported.report.delimiter = if source_format == "csv" {
         Some(
             char::from(
@@ -322,6 +322,8 @@ fn create_project_impl(
         } else {
             copied.snapshot.canonical_path.clone()
         }),
+        source_identity: (!temporary).then(|| copied.snapshot.stamp.evidence_id()),
+        import_issues_sha256,
         import_report: Some(imported.report),
         created_with_version: crate::version::CURRENT.into(),
         has_json_types: imported.has_json_types,

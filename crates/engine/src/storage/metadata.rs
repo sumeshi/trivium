@@ -23,8 +23,8 @@ pub(crate) fn open_project_meta(project_dir: &Path) -> Result<Option<(ProjectMet
     Ok(read_metadata(&db)?.map(|meta| (meta, db)))
 }
 
-/// Export guards only need the original path, even when the saved schema or ID is unreadable.
-pub(crate) fn read_project_source(project_dir: &Path) -> Result<Option<String>> {
+/// Export guards must work even when the saved schema or project ID is unreadable.
+pub(crate) fn read_project_source(project_dir: &Path) -> Result<Option<(String, Option<String>)>> {
     if !project_database_path(project_dir).try_exists()? {
         if project_dir.join("data.parquet").try_exists()? {
             bail!("Project database is missing.");
@@ -32,15 +32,16 @@ pub(crate) fn read_project_source(project_dir: &Path) -> Result<Option<String>> 
         return Ok(None);
     }
     let db = connect_read_only(project_dir)?;
-    let (deleted, source): (i64, Option<String>) = db.query_row(
-        "SELECT deleted, CASE WHEN deleted=0 THEN json_extract(metadata, '$.source_path') END
+    let (deleted, source, identity): (i64, Option<String>, Option<String>) = db.query_row(
+        "SELECT deleted, CASE WHEN deleted=0 THEN json_extract(metadata, '$.source_path') END,
+            CASE WHEN deleted=0 THEN json_extract(metadata, '$.source_identity') END
          FROM project_state WHERE singleton=1",
         [],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
     match (deleted, source) {
         (1, _) => Ok(None),
-        (0, Some(source)) if Path::new(&source).is_absolute() => Ok(Some(source)),
+        (0, Some(source)) if Path::new(&source).is_absolute() => Ok(Some((source, identity))),
         _ => bail!("Project has no verifiable original path."),
     }
 }

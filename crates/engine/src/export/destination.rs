@@ -123,11 +123,13 @@ fn existing_output(output: &Path, store: &ProjectsStore) -> Result<Option<Source
         ));
     }
     let stamp = output_stamp(&destination).context("failed to inspect output revision")?;
-    if matches_original_source(store, &destination_path, &destination).map_err(|error| {
-        AppError::InvalidInput(format!(
-            "Cannot verify the original evidence files. Retry or choose a new file name. {error}"
-        ))
-    })? {
+    if matches_original_source(store, &destination_path, &destination, &stamp.evidence_id())
+        .map_err(|error| {
+            AppError::InvalidInput(format!(
+                "Cannot verify the original evidence files. Retry or choose a new file name. {error}"
+            ))
+        })?
+    {
         return Err(source_evidence_error());
     }
     let mut pending = directories;
@@ -177,14 +179,15 @@ fn matches_original_source(
     store: &ProjectsStore,
     path: &Path,
     destination: &RegularFile,
+    evidence_id: &str,
 ) -> anyhow::Result<bool> {
     for entry in fs::read_dir(store.checked_projects_root()?)? {
         let entry = entry?;
         if !entry.file_type()?.is_dir() {
             continue;
         }
-        let Some(source) =
-            crate::storage::read_project_source(&entry.path()).with_context(|| {
+        let Some((source, identity)) = crate::storage::read_project_source(&entry.path())
+            .with_context(|| {
                 format!(
                     "Could not read project {}.",
                     entry.file_name().to_string_lossy()
@@ -194,7 +197,10 @@ fn matches_original_source(
             continue;
         };
         let source = Path::new(&source);
-        if matches_managed_path(path, source, false) || same_file_if_present(source, destination)? {
+        if identity.as_deref() == Some(evidence_id)
+            || matches_managed_path(path, source, false)
+            || same_file_if_present(source, destination)?
+        {
             return Ok(true);
         }
     }

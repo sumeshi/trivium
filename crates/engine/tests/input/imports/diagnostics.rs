@@ -243,13 +243,16 @@ fn corrupted_or_missing_complete_journal_never_exports_an_apparently_complete_re
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
     let source = root.path().join("bad.jsonl");
-    fs::write(&source, "invalid\n{\"value\":1}\n").unwrap();
+    fs::write(&source, "invalid\n".repeat(31) + "{\"value\":1}\n").unwrap();
     let project = create(&store, &source, None, true);
     let journal = store.project_dir(&project.meta.id).join(ISSUES_FILE);
-    let original = fs::read(&journal).unwrap();
+    let original = fs::read_to_string(&journal).unwrap();
+    let changed_tail = original.replace(r#""sourceRecord":31"#, r#""sourceRecord":30"#);
+    assert_ne!(changed_tail, original);
     let destination = root.path().join("saved.jsonl");
     fs::write(&destination, "previous output").unwrap();
     for damaged in [
+        changed_tail.as_bytes(),
         b"not JSON\n".as_slice(),
         b"",
         b"{\"sourceRecord\":1,\"action\":\"skipped\",\"reason\":\"changed\"}\n",

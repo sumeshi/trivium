@@ -8,6 +8,7 @@ use std::{
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
@@ -170,9 +171,13 @@ pub fn export_import_report_with_job(
                     "report": summary_report,
                 }),
             )?;
-            match open_journal(&store.project_dir(&meta.id), report)? {
-                Some(reader) => write_journal(reader, writer, meta.id, report, job),
-                None => Ok(0),
+            let journal = open_journal(&store.project_dir(&meta.id), report)?;
+            match (journal, meta.import_issues_sha256.as_deref()) {
+                (Some(reader), Some(digest)) if report.issue_count > 0 => {
+                    write_journal(reader, writer, meta.id, report, digest, job)
+                }
+                (None, None) => Ok(0),
+                _ => Err(invalid_journal()),
             }
         },
     )?;
@@ -235,8 +240,10 @@ fn write_journal(
     writer: &mut impl Write,
     project_id: Uuid,
     report: &ImportReport,
+    expected_digest: &str,
     job: &JobContext,
 ) -> Result<usize, AppError> {
+    let mut digest = Sha256::new();
     let mut line = Vec::new();
     let mut count = 0;
     while let Some(entry) = read_saved_issue(&mut reader, &mut line, project_id, job)? {
@@ -248,10 +255,11 @@ fn write_journal(
         {
             return Err(invalid_journal());
         }
+        digest.update(&line);
         write_issue(writer, &entry.issue)?;
         count += 1;
     }
-    if count != report.issue_count {
+    if count != report.issue_count || expected_digest != format!("{:x}", digest.finalize()) {
         return Err(invalid_journal());
     }
     Ok(count)

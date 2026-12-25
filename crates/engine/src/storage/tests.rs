@@ -109,6 +109,8 @@ fn meta(id: Uuid) -> ProjectMeta {
         source_format: None,
         source_size: None,
         source_path: None,
+        source_identity: None,
+        import_issues_sha256: None,
         created_with_version: crate::version::CURRENT.into(),
         has_json_types: false,
         datetime_formats: None,

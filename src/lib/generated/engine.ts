@@ -159,7 +159,7 @@ source_size: number | null,
  * Absolute path of the evidence file as it was when the project was
  * created. Export refuses to overwrite this file, even with consent.
  */
-source_path: string | null,
+source_path: string | null, source_identity?: string, import_issues_sha256?: string,
 /**
  * Decoding choices and recovery diagnostics for imported data.
  */

@@ -41,6 +41,12 @@ pub struct ProjectMeta {
     /// Absolute path of the evidence file as it was when the project was
     /// created. Export refuses to overwrite this file, even with consent.
     pub source_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source_identity: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub import_issues_sha256: Option<String>,
     /// Decoding choices and recovery diagnostics for imported data.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

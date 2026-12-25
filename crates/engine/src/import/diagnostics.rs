@@ -8,6 +8,7 @@ use std::{
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::options::{ImportIssue, ImportIssueAction, ImportReport};
@@ -65,6 +66,8 @@ pub struct IssueSink {
 struct Journal {
     path: PathBuf,
     writer: Option<BufWriter<File>>,
+    line: Vec<u8>,
+    digest: Sha256,
     count: usize,
     error: Option<String>,
     finished: bool,
@@ -86,6 +89,8 @@ impl IssueSink {
         let journal = Journal {
             path: path.to_path_buf(),
             writer: None,
+            line: Vec::new(),
+            digest: Sha256::new(),
             count: 0,
             error: None,
             finished: false,
@@ -121,9 +126,18 @@ impl IssueSink {
                         .open(&journal.path)?,
                 ));
             }
-            let writer = journal.writer.as_mut().unwrap();
-            serde_json::to_writer(&mut *writer, entry).map_err(std::io::Error::other)?;
-            writer.write_all(b"\n")
+            let Journal {
+                writer,
+                line,
+                digest,
+                ..
+            } = &mut *journal;
+            line.clear();
+            serde_json::to_writer(&mut *line, entry).map_err(std::io::Error::other)?;
+            line.push(b'\n');
+            writer.as_mut().unwrap().write_all(line)?;
+            digest.update(line);
+            Ok(())
         })();
         match result {
             Ok(()) => journal.count += 1,
@@ -133,7 +147,7 @@ impl IssueSink {
 
     /// A failed journal is an import failure, never an apparently complete
     /// report. Flush and close before the staging directory is published.
-    pub fn finish(&self, expected_issues: usize) -> Result<(), AppError> {
+    pub fn finish(&self, expected_issues: usize) -> Result<Option<String>, AppError> {
         let mut journal = self.journal.lock();
         if let Some(error) = &journal.error {
             return Err(failure(error));
@@ -152,7 +166,7 @@ impl IssueSink {
             }
         }
         journal.finished = true;
-        Ok(())
+        Ok((journal.count != 0).then(|| format!("{:x}", journal.digest.clone().finalize())))
     }
 }
 

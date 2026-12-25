@@ -218,6 +218,8 @@ fn saved_case(store: &ProjectsStore, mut series: Series) -> Uuid {
             source_format: None,
             source_size: None,
             source_path: None,
+            source_identity: None,
+            import_issues_sha256: None,
             import_report: None,
             json_parents: None,
             created_with_version: trivium_engine::version::CURRENT.into(),

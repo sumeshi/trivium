@@ -100,6 +100,14 @@ fn existing_outputs_require_a_complete_source_check_but_new_files_do_not() {
         .unwrap_err()
         .to_string()
         .contains("original evidence file"));
+    let moved = fixture.root.join("moved.csv");
+    fs::rename(&source, &moved).unwrap();
+    assert!(validate_destination(&output, &fixture.store, true).is_ok());
+    fs::write(&source, "replacement").unwrap();
+    assert!(validate_destination(&moved, &fixture.store, true)
+        .unwrap_err()
+        .to_string()
+        .contains("original evidence file"));
     let damaged = fixture.store.project_dir(&Uuid::new_v4());
     fs::create_dir_all(&damaged).unwrap();
     fs::write(

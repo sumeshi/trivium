@@ -24,7 +24,7 @@ fn preview_changed() -> AppError {
 pub(super) struct SourceSnapshot {
     pub(super) canonical_path: String,
     identity: Handle,
-    stamp: SourceStamp,
+    pub(super) stamp: SourceStamp,
 }
 
 pub(super) fn stored_path(path: PathBuf) -> Result<String, AppError> {

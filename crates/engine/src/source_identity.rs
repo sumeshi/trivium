@@ -20,6 +20,12 @@ pub(crate) struct FileIdentity {
 }
 
 impl FileIdentity {
+    fn update_hash(&self, hash: &mut Sha256) {
+        hash.update(self.volume.to_le_bytes());
+        hash.update(self.index.to_le_bytes());
+        hash_optional_time(hash, self.created);
+    }
+
     #[cfg(unix)]
     pub(crate) fn from_metadata(meta: &fs::Metadata) -> Self {
         use std::os::unix::fs::MetadataExt;
@@ -91,6 +97,8 @@ fn hash_optional_time(hash: &mut Sha256, time: Option<SystemTime>) {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct SourceStamp {
     pub len: u64,
+    identity: FileIdentity,
+    modified: SystemTime,
     digest: Output<Sha256>,
 }
 
@@ -109,7 +117,8 @@ impl SourceStamp {
     ) -> io::Result<Self> {
         let mut hash = Sha256::new();
         hash.update(meta.len().to_le_bytes());
-        hash.update(nanos(meta.modified()?).to_le_bytes());
+        let modified = meta.modified()?;
+        hash.update(nanos(modified).to_le_bytes());
         #[cfg(unix)]
         let id = {
             use std::os::unix::fs::MetadataExt;
@@ -119,18 +128,27 @@ impl SourceStamp {
         };
         #[cfg(windows)]
         let id = FileIdentity::from_file(file)?;
-        #[cfg(any(unix, windows))]
-        {
-            hash.update(id.volume.to_le_bytes());
-            hash.update(id.index.to_le_bytes());
-            hash_optional_time(&mut hash, id.created);
-        }
+        id.update_hash(&mut hash);
         #[cfg(windows)]
         hash.update(windows_change_time(file)?.to_le_bytes());
         Ok(Self {
             len: meta.len(),
+            identity: id,
+            modified,
             digest: hash.finalize(),
         })
+    }
+
+    /// A rename changes ctime. Where birth time is absent, include size and
+    /// mtime to avoid mistaking a recycled file number for the original.
+    pub(crate) fn evidence_id(&self) -> String {
+        let mut hash = Sha256::new();
+        self.identity.update_hash(&mut hash);
+        if self.identity.created.is_none() {
+            hash.update(self.len.to_le_bytes());
+            hash.update(nanos(self.modified).to_le_bytes());
+        }
+        format!("{:x}", hash.finalize())
     }
 
     fn token(&self, content: Sha256) -> String {
