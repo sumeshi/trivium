@@ -84,12 +84,13 @@
     if (!menuEl || event.defaultPrevented) return;
     const inside = event.target instanceof Node && menuEl.contains(event.target);
     if (event.key === 'Escape') {
-      if (inside) {
-        // Handle the top menu before document listeners can close the drawer underneath it.
+      // Disabling the active menu item during a read can move focus to the body.
+      const restoreFocus = inside || (busy && event.target === document.body && document.activeElement === document.body);
+      if (restoreFocus) {
         event.preventDefault();
         event.stopPropagation();
       }
-      close(inside);
+      close(restoreFocus);
       return;
     }
     if (!inside || event.altKey || event.ctrlKey || event.metaKey) return;

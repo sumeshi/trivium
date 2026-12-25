@@ -37,7 +37,7 @@ for (const confirm of [false, true]) {
 
 test('cell menu keyboard navigation stays in the enabled actions and Escape restores the trigger', () => runSvelteTest(String.raw`
 globalThis.Node = class {};
-globalThis.document = {dispatchEvent: () => true, activeElement: null};
+globalThis.document = {dispatchEvent: () => true, activeElement: null, body: new Node()};
 globalThis.__workspace = {createReadScope: () => ({dispose(){}})};
 const Menu = await compileHeadless('table/CellContextMenu');
 const props = {projectId: 'case', rowIndex: 1, columnId: 'c1', preview: {text: null, kind: 'null'}, x: 0, y: 0};
@@ -51,22 +51,21 @@ const menuEl = {contains: target => buttons.includes(target), querySelectorAll(s
   return buttons;
 }};
 menu.$inject_state({menuEl});
-const {handleWindowKeydown, handleWindowFocus} = menu.$capture_state();
 const events = [];
 menu.$on('close', event => events.push(event.detail));
-const press = (key, target = document.activeElement) => {
+const press = (panel, key, target = document.activeElement) => {
   let prevented = false, stopped = false;
-  handleWindowKeydown({key, target, preventDefault(){ prevented = true; }, stopPropagation(){ stopped = true; }});
+  panel.$capture_state().handleWindowKeydown({key, target, preventDefault(){ prevented = true; }, stopPropagation(){ stopped = true; }});
   return {prevented, stopped};
 };
 buttons[0].focus();
-assert.deepEqual(press('ArrowDown', outside), {prevented: false, stopped: false});
+assert.deepEqual(press(menu, 'ArrowDown', outside), {prevented: false, stopped: false});
 for (const [key, index] of [['ArrowUp', 1], ['ArrowDown', 0], ['End', 1], ['Home', 0]]) {
-  assert.deepEqual(press(key), {prevented: true, stopped: false});
+  assert.deepEqual(press(menu, key), {prevented: true, stopped: false});
   assert.equal(document.activeElement, buttons[index]);
 }
-assert.deepEqual(press('Escape'), {prevented: true, stopped: true});
-handleWindowFocus({target: outside});
+assert.deepEqual(press(menu, 'Escape'), {prevented: true, stopped: true});
+menu.$capture_state().handleWindowFocus({target: outside});
 assert.deepEqual(events, [{restoreFocus: true}]);
 menu.$destroy();
 
@@ -74,13 +73,20 @@ const tabbed = await mountHeadless(Menu, props);
 tabbed.$inject_state({menuEl});
 tabbed.$on('close', event => events.push(event.detail));
 tabbed.$capture_state().handleWindowFocus({target: outside});
-tabbed.$capture_state().handleWindowKeydown({
-  key: 'Escape', target: outside,
-  preventDefault(){ assert.fail('Escape outside the menu must remain available'); },
-  stopPropagation(){ assert.fail('Escape outside the menu must propagate'); },
-});
+assert.deepEqual(press(tabbed, 'Escape', outside), {prevented: false, stopped: false});
 assert.deepEqual(events, [{restoreFocus: true}, {restoreFocus: false}]);
 tabbed.$destroy();
+
+for (const [busy, target, restoreFocus] of [[true, document.body, true], [true, outside, false], [false, document.body, false]]) {
+  const pending = await mountHeadless(Menu, props);
+  pending.$inject_state({menuEl, busy});
+  document.activeElement = target;
+  const closes = [];
+  pending.$on('close', event => closes.push(event.detail));
+  assert.deepEqual(press(pending, 'Escape'), {prevented: restoreFocus, stopped: restoreFocus});
+  assert.deepEqual(closes, [{restoreFocus}]);
+  pending.$destroy();
+}
 `));
 
 test('a column menu dismisses when focus leaves without reclaiming focus', () => runSvelteTest(String.raw`
