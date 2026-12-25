@@ -5,9 +5,8 @@ use polars::prelude::{BinaryChunked, DataFrame, StringChunked};
 
 use super::{json::JsonSelection, PrimitiveSink};
 use crate::{
-    analysis::group_time::GroupGranularity,
     error::AppError,
-    models::{ColumnOrigin, ProjectMeta},
+    models::{ColumnMeta, ProjectMeta},
     project_io::{INTERNAL_JSON_TYPES, INTERNAL_ORIGINAL},
     value_utils::json_kind,
 };
@@ -43,9 +42,9 @@ impl FormatInput {
                     covered.extend(parent.children.iter());
                 }
             }
-            columns.retain(|id| !covered.contains(id) || meta.column(id).is_some_and(|c| {
-                matches!(&c.origin, Some(ColumnOrigin::Group { granularity, .. }) if *granularity != GroupGranularity::Exact)
-            }));
+            columns.retain(|id| {
+                !covered.contains(id) || meta.column(id).is_some_and(ColumnMeta::is_calendar_group)
+            });
         }
         for id in columns {
             input.fields.push(meta.require_column(id)?.order);

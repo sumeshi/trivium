@@ -109,11 +109,7 @@ fn grouped_json_patterns_scan_values_once_and_skip_only_generated_missing_labels
         &job,
     )
     .unwrap();
-    let records = csv::Reader::from_path(result.meta.source_path.unwrap())
-        .unwrap()
-        .records()
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
+    let records = group_values(result);
     assert_eq!(records, [record("192.0.2.3", "2", "1")]);
     for (id, pattern, expected) in [
         (id("/e"), "^alice$", 1),
@@ -133,6 +129,46 @@ fn grouped_json_patterns_scan_values_once_and_skip_only_generated_missing_labels
         .unwrap();
         assert_eq!(result.rows.len(), expected, "{pattern}");
     }
+}
+
+#[test]
+fn regrouped_calendar_values_are_searched_alongside_their_json_parent() {
+    use serde_json::{from_value, json};
+    let case = Case::new(
+        "events.jsonl",
+        r#"{"event":{"ts":"2025-01-02T00:00:00Z"}}
+{"event":"legacy"}"#,
+    );
+    let job = JobContext::none();
+    let mut id = case.id;
+    let mut columns = vec![
+        source_column(&case, "/event"),
+        source_column(&case, "/event/ts"),
+    ];
+    for granularity in ["year", "exact"] {
+        let group = crate::ops::group::open_group_csv(
+            &case.store,
+            from_value(json!({
+                "projectId":id, "groupColumns":columns, "groupGranularities":["exact", granularity]
+            }))
+            .unwrap(),
+            &job,
+        )
+        .unwrap();
+        id = group.meta.id;
+        columns = group.meta.columns[..2]
+            .iter()
+            .map(|c| c.id.clone())
+            .collect();
+    }
+    let format = all_columns(&case, Some("^2025$")).format;
+    let request = json!({
+        "projectId":id, "columns":columns, "format":format,
+        "condition":{"columns":columns, "format":format}
+    });
+    let result = extract_values(&case.store, from_value(request).unwrap(), &job).unwrap();
+    let records = group_values(result);
+    assert_eq!(records, [record("2025", "1", "1")]);
 }
 
 #[test]
@@ -185,11 +221,7 @@ fn exact_groups_distinguish_json_containers_from_identical_text() {
                 ]}
             });
             let result = extract_values(&case.store, from_value(request).unwrap(), &job).unwrap();
-            let rows = csv::Reader::from_path(result.meta.source_path.unwrap())
-                .unwrap()
-                .records()
-                .collect::<Result<Vec<_>, _>>()
-                .unwrap();
+            let rows = group_values(result);
             assert_eq!(rows, [record(expected, "1", "1")]);
         }
     }

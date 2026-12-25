@@ -108,6 +108,14 @@ impl Drop for Case {
 fn ipv4() -> FormatDefinition {
     serde_json::from_str(include_str!("../../../../../definitions/formats/ipv4.json")).unwrap()
 }
+fn group_values(result: ProjectSummary) -> Vec<csv::StringRecord> {
+    csv::Reader::from_path(result.meta.source_path.unwrap())
+        .unwrap()
+        .records()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
+}
+
 fn record(value: &str, count: &str, rows: &str) -> csv::StringRecord {
     csv::StringRecord::from(vec![value, count, rows])
 }

@@ -75,6 +75,21 @@ impl ColumnMeta {
         }
     }
 
+    pub(crate) fn is_calendar_group(&self) -> bool {
+        // Regrouping a column with missing values wraps its origin in an exact group.
+        let mut origin = self.origin.as_ref();
+        while let Some(ColumnOrigin::Group {
+            granularity, input, ..
+        }) = origin
+        {
+            if *granularity != crate::analysis::group_time::GroupGranularity::Exact {
+                return true;
+            }
+            origin = input.as_deref();
+        }
+        false
+    }
+
     pub(crate) fn source_key(&self) -> SourceKey<'_> {
         // A case-only collision affects searches, not an exact source match.
         (
