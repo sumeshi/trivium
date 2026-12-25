@@ -1,26 +1,17 @@
 //! Preserve punctuation inside URL components while still recognizing adjacent URLs.
-use std::{collections::HashMap, sync::LazyLock};
+use std::{borrow::Cow, collections::HashMap, sync::LazyLock};
 
 use regex::Regex;
 
-use super::{is_field_separator, FIELD_NAME, FIELD_SEPARATORS};
-use crate::{error::AppError, formats::FormatDefinition};
-
-pub(super) fn is_builtin(definition: &FormatDefinition) -> Result<bool, AppError> {
-    static BUILTIN: LazyLock<FormatDefinition> = LazyLock::new(|| {
-        serde_json::from_str(include_str!("../../../../../definitions/formats/url.json"))
-            .expect("valid built-in URL definition")
-    });
-    const PREVIOUS_PATTERNS: [&str; 4] = [
-        "732b3ee502fe9142de9caf7dfa05b89b196d4e48701f5def2171cdb532ea3634",
-        "503a5128379827604a31b39a80a90d2e5025cb6cd0ab37d44bb23b7b627e7d6b",
-        "e31c684a6b1a2d0543880e82493b5b9e94851f1dbf4166658634af1715744471",
-        "47378d6275edbc7f84f08d6b95d7023b463a2175c3eacd9685ab98b152854f74",
-    ];
-    super::is_builtin(definition, &BUILTIN, &PREVIOUS_PATTERNS)
-}
+use super::fields::{is_field_separator, FIELD_NAME, FIELD_SEPARATORS};
+use crate::error::AppError;
 
 const SCHEME: &str = r"(?i:h(?:tt|xx)ps?)(?::|\[:\])//";
+
+pub(super) fn starts_with_scheme(value: &str) -> bool {
+    static START: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"\A{SCHEME}")).unwrap());
+    START.is_match(value)
+}
 
 /// Within a URL, a slash starts the path even when its first segment looks
 /// like a CIDR prefix. The usual IP validator checks the raw host and port.
@@ -42,7 +33,6 @@ pub(super) struct Segments<'a> {
     cursor: usize,
     end: Option<usize>,
     nested_parentheses: Option<NestedParentheses>,
-    matching_text: Option<String>,
 }
 
 impl<'a> Segments<'a> {
@@ -52,26 +42,22 @@ impl<'a> Segments<'a> {
             cursor: 0,
             end: None,
             nested_parentheses: None,
-            matching_text: None,
         }
-    }
-
-    pub(super) fn matching_text(&self) -> &str {
-        self.matching_text.as_deref().unwrap_or(self.text)
     }
 
     pub(super) fn end_at(
         &mut self,
         offset: usize,
+        matching: &mut Cow<'_, str>,
         check: &mut impl FnMut() -> Result<(), AppError>,
     ) -> Result<usize, AppError> {
         let len = self.text.len();
         let mut end = match self.end {
             Some(end) => end,
-            None => self.next_boundary(check)?,
+            None => self.next_boundary(matching, check)?,
         };
         while offset >= end && end < len {
-            end = self.next_boundary(check)?;
+            end = self.next_boundary(matching, check)?;
         }
         self.end = Some(end);
         Ok(end)
@@ -79,6 +65,7 @@ impl<'a> Segments<'a> {
 
     fn next_boundary(
         &mut self,
+        matching: &mut Cow<'_, str>,
         check: &mut impl FnMut() -> Result<(), AppError>,
     ) -> Result<usize, AppError> {
         // A balanced URL component protects its interior delimiter (for
@@ -87,17 +74,22 @@ impl<'a> Segments<'a> {
         static START: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(SCHEME).expect("valid URL scheme"));
         static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-            let field =
-                format!(r#"[{FIELD_SEPARATORS}][ \t]*{FIELD_NAME}[ \t]*=[ \t]*(?:{SCHEME}|['"])?"#);
+            let field = format!(
+                r#"[{FIELD_SEPARATORS}][ \t]*{FIELD_NAME}[ \t]*(?:=[ \t]*(?:{SCHEME}|['"])?|:[ \t]*{SCHEME})"#
+            );
+            let access_log = r#"\|[1-5][0-9]{2}\|(?:[0-9]+|-)(?:\z|[|\s"'])"#;
             Regex::new(&format!(
-                r#"{SCHEME}|\([^\s<>"()]*\)|\[[^\s<>"\[\]]*\]|{field}|'[{FIELD_SEPARATORS}]|[\s<>"()\[\]]"#,
+                r#"{SCHEME}|\([^\s<>"()]*\)|\[[^\s<>"\[\]]*\]|{field}|{access_log}|'[{FIELD_SEPARATORS}]|[\s<>"()\[\]]"#,
             ))
             .expect("valid URL boundary tokens")
         });
         while let Some(start) = START.find_at(self.text, self.cursor) {
             self.cursor = start.end();
-            let labeled = super::field_start(&self.text[..start.start()]).is_some();
+            let labeled = super::fields::field_start(&self.text[..start.start()]).is_some();
+            let pipe_log = self.text[..start.start()].trim_end().ends_with('|');
+            let mut scanned = start.end();
             let mut in_path = false;
+            let mut in_query = false;
             loop {
                 let Some(token) = TOKEN.find_at(self.text, self.cursor) else {
                     return Ok(self.text.len());
@@ -113,22 +105,33 @@ impl<'a> Segments<'a> {
                     }
                     ch if is_field_separator(ch) => {
                         self.cursor = token.start() + ch.len_utf8();
+                        let component = &self.text[scanned..token.start()];
+                        scanned = token.start();
+                        in_query |= component.contains(['?', '#']);
+                        in_path |= in_query || component.contains('/');
+                        // HTTP status and byte count in a pipe-delimited access log.
+                        if ch == '|' && token.as_str().as_bytes()[1].is_ascii_digit() {
+                            if pipe_log || !in_query {
+                                return Ok(token.start());
+                            }
+                            continue;
+                        }
                         if !labeled {
                             continue;
                         }
                         // A compact assignment such as ;view=full can be a path parameter.
                         let field = token.as_str();
-                        if ch == ';' && field.ends_with('=') && !field.contains([' ', '\t']) {
-                            in_path = in_path
-                                || self.text[start.end()..token.start()].contains(['/', '?', '#']);
-                            if in_path {
-                                continue;
-                            }
+                        if in_path
+                            && ch == ';'
+                            && field.ends_with('=')
+                            && !field.contains([' ', '\t'])
+                        {
+                            continue;
                         }
                         return Ok(token.start());
                     }
                     '(' | '[' if token.len() > 1 => {}
-                    '(' if self.keep_nested_group(token.start(), check)? => {}
+                    '(' if self.keep_nested_group(token.start(), matching, check)? => {}
                     _ => break,
                 }
             }
@@ -139,6 +142,7 @@ impl<'a> Segments<'a> {
     fn keep_nested_group(
         &mut self,
         start: usize,
+        matching: &mut Cow<'_, str>,
         check: &mut impl FnMut() -> Result<(), AppError>,
     ) -> Result<bool, AppError> {
         if self
@@ -159,9 +163,7 @@ impl<'a> Segments<'a> {
         // delimiters in the same segment the matcher sees, keeping byte offsets.
         let interior = start + 1..end - 1;
         let masked = self.text[interior.clone()].replace(['(', ')'], "~");
-        self.matching_text
-            .get_or_insert_with(|| self.text.to_owned())
-            .replace_range(interior, &masked);
+        matching.to_mut().replace_range(interior, &masked);
         self.cursor = end;
         Ok(true)
     }

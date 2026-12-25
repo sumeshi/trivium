@@ -1,22 +1,3 @@
-use std::sync::LazyLock;
-
-use crate::{error::AppError, formats::FormatDefinition};
-
-pub(super) fn is_builtin(definition: &FormatDefinition) -> Result<bool, AppError> {
-    static BUILTIN: LazyLock<FormatDefinition> = LazyLock::new(|| {
-        serde_json::from_str(include_str!("../../../../../definitions/formats/ipv6.json"))
-            .expect("valid built-in IPv6 definition")
-    });
-    super::is_builtin(
-        definition,
-        &BUILTIN,
-        &[
-            "fb7809976795097295e00f286c5f885947f647626e2a4e0b35618a005ede575d",
-            "44b099f258689f7b2fdc63b6d5d607f5de6ff3e9606e2fe7b75c55c0522fa8ec",
-        ],
-    )
-}
-
 pub(super) fn accepts_boundary(leading: &str, value: &str) -> bool {
     let Some(prefix) = leading.strip_suffix(':') else {
         return true;

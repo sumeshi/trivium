@@ -1,20 +1,6 @@
-use std::{ops::Range, sync::LazyLock};
+use std::{borrow::Cow, ops::Range, sync::LazyLock};
 
-use crate::{error::AppError, formats::FormatDefinition};
-
-pub(super) fn is_builtin(definition: &FormatDefinition) -> Result<bool, AppError> {
-    static BUILTIN: LazyLock<FormatDefinition> = LazyLock::new(|| {
-        serde_json::from_str(include_str!(
-            "../../../../../definitions/formats/email.json"
-        ))
-        .expect("valid built-in email definition")
-    });
-    super::is_builtin(
-        definition,
-        &BUILTIN,
-        &["ede201b91558f403b3cc812dbff24a3efcaf619071f230745bb615a01f5dfba8"],
-    )
-}
+use crate::error::AppError;
 
 pub(super) fn address_start(text: &str, value: Range<usize>) -> usize {
     // Both apostrophes and equals signs are valid in a local part. Only
@@ -26,12 +12,63 @@ pub(super) fn address_start(text: &str, value: Range<usize>) -> usize {
         return value.start;
     };
     let quote = value.start + index;
-    let start = super::field_start(&text[..quote]).unwrap_or(quote);
+    let start = super::fields::field_start(&text[..quote]).unwrap_or(quote);
     if start <= value.start
-        || text[..start].ends_with(|ch| ch == '{' || super::is_field_separator(ch))
+        || text[..start].ends_with(|ch| ch == '{' || super::fields::is_field_separator(ch))
     {
         quote + 1
     } else {
         value.start
     }
+}
+
+/// In a URL, isolate path segments and query values. Outside URLs, all of
+/// these delimiters can legally belong to the local part of an address.
+pub(super) fn separate_url_fields(
+    input: &mut Cow<'_, str>,
+    text: &str,
+    check: &mut impl FnMut() -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    #[derive(Clone, Copy)]
+    enum Component {
+        Path,
+        Key,
+        Value,
+        NestedPath,
+    }
+    use Component::*;
+
+    static URL: LazyLock<super::CompiledFormat> = LazyLock::new(|| {
+        let definition = crate::formats::catalog::definitions()
+            .expect("valid built-in formats")
+            .iter()
+            .find(|d| d.id == "url")
+            .expect("built-in URL");
+        super::CompiledFormat::new(definition).expect("valid built-in URL matcher")
+    });
+    let mut urls = URL.occurrences(text);
+    while let Some(hit) = urls.next_with_check(check)? {
+        if !hit.value.contains('@') {
+            continue;
+        }
+        let mut component = Path;
+        for (offset, byte) in hit.value.bytes().enumerate() {
+            if offset.is_multiple_of(4096) {
+                check()?;
+            }
+            component = match (component, byte) {
+                (Path | NestedPath, b'/') => component,
+                (Path | NestedPath, b'?') | (Key | Value | NestedPath, b'&') => Key,
+                (Key, b'=') if super::url::starts_with_scheme(&hit.value[offset + 1..]) => {
+                    NestedPath
+                }
+                (Key, b'=') => Value,
+                (_, b'#') => Path,
+                _ => continue,
+            };
+            let pos = hit.start + offset;
+            input.to_mut().replace_range(pos..pos + 1, " ");
+        }
+    }
+    Ok(())
 }

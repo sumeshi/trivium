@@ -1,19 +1,3 @@
-use std::sync::LazyLock;
-
-use crate::{error::AppError, formats::FormatDefinition};
-
-pub(super) fn is_builtin(definition: &FormatDefinition) -> Result<bool, AppError> {
-    static BUILTIN: LazyLock<FormatDefinition> = LazyLock::new(|| {
-        serde_json::from_str(include_str!("../../../../../definitions/formats/mac.json"))
-            .expect("valid built-in MAC definition")
-    });
-    super::is_builtin(
-        definition,
-        &BUILTIN,
-        &["1789c5ce499f5197dcf0fd5a6b57b5532c629f695e341940b531c5aa8d17002c"],
-    )
-}
-
 pub(super) fn accepts_boundary(leading: &str) -> bool {
     let Some(prefix) = leading.strip_suffix(':') else {
         return true;

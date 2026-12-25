@@ -1,13 +1,13 @@
-use std::sync::LazyLock;
+use std::{borrow::Cow, sync::LazyLock};
 
 use regex::{Regex, RegexBuilder};
-use sha2::{Digest, Sha256};
 
-use super::{catalog::validate_format_id, FormatDefinition, FormatExample};
+use super::{catalog, FormatDefinition, FormatExample};
 use crate::{error::AppError, limits::MAX_FORMAT_BYTES};
 
+mod builtin;
 mod email;
-mod ipv4;
+mod fields;
 mod ipv6;
 mod mac;
 mod paths;
@@ -20,10 +20,7 @@ pub struct CompiledFormat {
     capture: usize,
     quoted_path_captures: Option<[usize; 2]>,
     url_host_capture: Option<usize>,
-    separate_adjacent_urls: bool,
-    recognize_email_quotes: bool,
-    bracketed_ipv6_after_colon: bool,
-    recognize_mac_labels: bool,
+    builtin: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,13 +37,14 @@ pub struct FormatOccurrences<'a> {
     offset: usize,
     finished: bool,
     attempts: usize,
+    matching: Cow<'a, str>,
     url_segments: Option<url::Segments<'a>>,
     path_tail: Option<std::ops::Range<usize>>,
 }
 
 impl CompiledFormat {
     pub fn new(definition: &FormatDefinition) -> Result<Self, AppError> {
-        validate_format_id(&definition.id)?;
+        catalog::validate_format_id(&definition.id)?;
         if serde_json::to_vec(definition)
             .map_err(|error| AppError::Other(error.into()))?
             .len()
@@ -64,14 +62,14 @@ impl CompiledFormat {
         {
             return Err(AppError::InvalidInput("A format needs a name (maximum 128 bytes) and a nonempty pattern (maximum 32 KiB).".into()));
         }
-        let builtin_url = url::is_builtin(definition)?;
-        let builtin_ipv4 = ipv4::is_builtin(definition)?;
-        let builtin_ipv6 = ipv6::is_builtin(definition)?;
-        let builtin_mac = mac::is_builtin(definition)?;
-        let builtin_email = email::is_builtin(definition)?;
+        let builtin = builtin::identify(definition)?;
         let pattern = definition.pattern.as_str();
-        let quoted = paths::quoted_pattern(definition)?;
-        let ip_host = (builtin_ipv4 || builtin_ipv6).then(|| url::ip_host_pattern(builtin_ipv6));
+        let quoted = paths::quoted_pattern(builtin);
+        let ip_host = match builtin {
+            Some("ipv4") => Some(url::ip_host_pattern(false)),
+            Some("ipv6") => Some(url::ip_host_pattern(true)),
+            _ => None,
+        };
         let extended = quoted
             .as_ref()
             .or(ip_host.as_ref())
@@ -101,10 +99,7 @@ impl CompiledFormat {
             capture,
             quoted_path_captures,
             url_host_capture,
-            separate_adjacent_urls: builtin_url,
-            recognize_email_quotes: builtin_email,
-            bracketed_ipv6_after_colon: builtin_ipv6,
-            recognize_mac_labels: builtin_mac,
+            builtin,
         };
         let examples = definition.examples.as_deref().unwrap_or(&[]);
         if examples.len() > 128 {
@@ -149,9 +144,8 @@ impl CompiledFormat {
             finished: false,
             attempts: 0,
             path_tail: None,
-            url_segments: self
-                .separate_adjacent_urls
-                .then(|| url::Segments::new(text)),
+            matching: Cow::Borrowed(text),
+            url_segments: (self.builtin == Some("url")).then(|| url::Segments::new(text)),
         }
     }
 
@@ -197,21 +191,26 @@ impl<'a> FormatOccurrences<'a> {
             if self.attempts.is_multiple_of(256) {
                 check()?;
             }
+            if self.attempts == 0 {
+                if let Some(kind) = self.matcher.builtin {
+                    fields::prepare(&mut self.matching, self.text, kind, check)?;
+                }
+            }
             self.attempts = self.attempts.wrapping_add(1);
             if let Some(tail) = self.path_tail.take() {
                 return Ok(Some(self.unquoted_path(tail)));
             }
-            let (end, matching_text) = if let Some(segments) = &mut self.url_segments {
-                let end = segments.end_at(self.offset, check)?;
-                (end, segments.matching_text())
+            let end = if let Some(segments) = &mut self.url_segments {
+                segments.end_at(self.offset, &mut self.matching, check)?
             } else {
-                (self.text.len(), self.text)
+                self.text.len()
             };
             let captures = self
                 .matcher
                 .regex
-                .captures_at(&matching_text[..end], self.offset);
-            let partial_url_mask = !std::ptr::eq(matching_text, self.text)
+                .captures_at(&self.matching[..end], self.offset);
+            let partial_url_mask = self.url_segments.is_some()
+                && matches!(self.matching, Cow::Owned(_))
                 && captures
                     .as_ref()
                     .and_then(|captures| captures.get(self.matcher.capture))
@@ -248,7 +247,7 @@ impl<'a> FormatOccurrences<'a> {
             });
             if let Some(value) = value.filter(|value| value.start() < value.end()) {
                 if value.end() > self.offset {
-                    let start = if self.matcher.recognize_email_quotes {
+                    let start = if self.matcher.builtin == Some("email") {
                         email::address_start(self.text, value.range())
                     } else {
                         value.start()
@@ -271,9 +270,9 @@ impl<'a> FormatOccurrences<'a> {
                         }
                         return Ok(Some(self.unquoted_path(range)));
                     }
-                    if (self.matcher.bracketed_ipv6_after_colon
+                    if (self.matcher.builtin == Some("ipv6")
                         && !ipv6::accepts_boundary(&self.text[..start], raw))
-                        || (self.matcher.recognize_mac_labels
+                        || (self.matcher.builtin == Some("mac")
                             && !mac::accepts_boundary(&self.text[..start]))
                         || self
                             .matcher
@@ -306,56 +305,6 @@ impl<'a> FormatOccurrences<'a> {
         }
         Ok(None)
     }
-}
-
-const FIELD_NAME: &str = r"[A-Za-z_][A-Za-z0-9_.-]*(?:\[[A-Za-z0-9_.-]+\])*";
-const FIELD_SEPARATORS: &str = ",;|、，。；";
-
-fn is_field_separator(ch: char) -> bool {
-    FIELD_SEPARATORS.contains(ch)
-}
-
-/// Inspect the original cell, even if the value regex captured only part
-/// of the assignment (as in `fields[src]='alice@example.org'`).
-fn field_start(prefix: &str) -> Option<usize> {
-    static LABEL: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(&format!(r"(?:\A|[^A-Za-z0-9_.-])({FIELD_NAME})\z"))
-            .expect("valid log field label")
-    });
-    let text = prefix
-        .trim_end_matches([' ', '\t'])
-        .strip_suffix('=')?
-        .trim_end_matches([' ', '\t']);
-    // Bound the backwards search to the current assignment.
-    let tail = text
-        .rsplit(|ch: char| ch == '=' || ch.is_whitespace())
-        .next()?;
-    let name = LABEL.captures(tail)?.get(1)?;
-    Some(text.len() - name.len())
-}
-
-/// Identify current built-ins and refuse known earlier snapshots before use.
-fn is_builtin(
-    definition: &FormatDefinition,
-    current: &FormatDefinition,
-    previous_patterns: &[&str],
-) -> Result<bool, AppError> {
-    if definition.validation != current.validation || definition.value_group != current.value_group
-    {
-        return Ok(false);
-    }
-    if definition.pattern == current.pattern {
-        return Ok(true);
-    }
-    if previous_patterns
-        .contains(&format!("{:x}", Sha256::digest(definition.pattern.as_bytes())).as_str())
-    {
-        return Err(AppError::InvalidInput(format!(
-            "Pattern '{}' uses an obsolete built-in definition. Recreate this rule or extraction using the current '{}' pattern.",
-            definition.name, current.name
-        )));
-    }
-    Ok(false)
 }
 
 fn shared_separator(suffix: &str) -> bool {

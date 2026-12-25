@@ -75,7 +75,7 @@ pub fn validate_format_id(id: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-fn builtins() -> Result<&'static [FormatDefinition], AppError> {
+pub(super) fn definitions() -> Result<&'static [FormatDefinition], AppError> {
     static DEFINITIONS: OnceLock<Result<Vec<FormatDefinition>, String>> = OnceLock::new();
     DEFINITIONS
         .get_or_init(|| {
@@ -91,14 +91,28 @@ fn builtins() -> Result<&'static [FormatDefinition], AppError> {
                             "Built-in format ID must match its unique file name: {id}"
                         ));
                     }
-                    CompiledFormat::new(&definition)
-                        .map_err(|error| format!("Invalid built-in format {id}: {error}"))?;
                     Ok(definition)
                 })
                 .collect()
         })
         .as_deref()
         .map_err(|message| error(message.clone()))
+}
+
+fn builtins() -> Result<&'static [FormatDefinition], AppError> {
+    static VALIDATED: OnceLock<Result<(), String>> = OnceLock::new();
+    let definitions = definitions()?;
+    VALIDATED
+        .get_or_init(|| {
+            definitions.iter().try_for_each(|definition| {
+                CompiledFormat::new(definition)
+                    .map(|_| ())
+                    .map_err(|error| format!("Invalid built-in format {}: {error}", definition.id))
+            })
+        })
+        .as_ref()
+        .map_err(|message| error(message.clone()))?;
+    Ok(definitions)
 }
 
 fn directory(root: &Path, create: bool) -> Result<bool, AppError> {
