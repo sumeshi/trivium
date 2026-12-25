@@ -20,6 +20,23 @@ pub(super) fn is_builtin(definition: &FormatDefinition) -> Result<bool, AppError
     super::is_builtin(definition, &BUILTIN, &PREVIOUS_PATTERNS)
 }
 
+const SCHEME: &str = r"(?i:h(?:tt|xx)ps?)(?::|\[:\])//";
+
+/// Within a URL, a slash starts the path even when its first segment looks
+/// like a CIDR prefix. The usual IP validator checks the raw host and port.
+pub(super) fn ip_host_pattern(ipv6: bool) -> String {
+    let host = if ipv6 {
+        r"\[[0-9A-Fa-f:.]+(?:%[A-Za-z0-9_.-]+)?\]"
+    } else {
+        r"[0-9][0-9.\[\]{}()]*[0-9]"
+    };
+    let user = format!(r#"(?:[^\s/?#@"'<>{FIELD_SEPARATORS}]+@)?"#);
+    let end = format!(r#"(?:\z|[/?#\s<>"'!(){FIELD_SEPARATORS}])"#);
+    format!(
+        r"(?:\A|[^\p{{L}}\p{{N}}_]){SCHEME}{user}(?P<url_host>{host}(?:(?::|\[:\])[0-9]{{1,5}})?){end}"
+    )
+}
+
 pub(super) struct Segments<'a> {
     text: &'a str,
     cursor: usize,
@@ -67,7 +84,6 @@ impl<'a> Segments<'a> {
         // A balanced URL component protects its interior delimiter (for
         // example, /list/(first,https://other.example/path)). The same brackets
         // preceding a URL can wrap a list, so scan their contents in that case.
-        const SCHEME: &str = r"(?i:h(?:tt|xx)ps?)(?::|\[:\])//";
         static START: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(SCHEME).expect("valid URL scheme"));
         static TOKEN: LazyLock<Regex> = LazyLock::new(|| {

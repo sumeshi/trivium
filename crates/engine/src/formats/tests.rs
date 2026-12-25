@@ -113,6 +113,44 @@ fn builtin_ipv6_matches_colon_delimited_brackets_without_accepting_bare_suffixes
 }
 
 #[test]
+fn url_ip_hosts_stop_before_paths_but_standalone_cidr_stays_intact() {
+    for (source, host, endpoint, cidr) in [
+        (
+            include_str!("../../../../definitions/formats/ipv4.json"),
+            "192.0.2.1",
+            "192.0.2.1:443",
+            "192.0.2.1/24",
+        ),
+        (
+            include_str!("../../../../definitions/formats/ipv6.json"),
+            "[2001:db8::1]",
+            "[2001:db8::1]:443",
+            "2001:db8::/64",
+        ),
+    ] {
+        let mut definition: FormatDefinition = serde_json::from_str(source).unwrap();
+        definition.id = "copied-ip".into();
+        let matcher = CompiledFormat::new(&definition).unwrap();
+        let urls = format!(
+            "→ https://{host}/24?format=json,http://{endpoint}/login HXXPS[:]//user@{host}/"
+        );
+        assert!(matcher.has_match(&urls, Some(host)));
+        assert!(!matcher.has_match(&urls, Some(cidr)));
+        let text = format!(
+            "{urls} {cidr} {host}/bad https://{host}:65536/ url=https://{endpoint}|user=me@{host}/test"
+        );
+        let hits = matcher.occurrences(&text).collect::<Vec<_>>();
+        assert_eq!(
+            hits.iter().map(|hit| hit.value).collect::<Vec<_>>(),
+            [host, endpoint, host, cidr, endpoint]
+        );
+        for hit in hits {
+            assert_eq!(&text[hit.start..hit.end], hit.value);
+        }
+    }
+}
+
+#[test]
 fn builtin_ip_periods_keep_sentence_boundaries_without_rescuing_malformed_suffixes() {
     for (source, text, expected) in [
         (

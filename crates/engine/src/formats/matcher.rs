@@ -19,6 +19,7 @@ pub struct CompiledFormat {
     regex: Regex,
     capture: usize,
     quoted_path_captures: Option<[usize; 2]>,
+    url_host_capture: Option<usize>,
     separate_adjacent_urls: bool,
     recognize_email_quotes: bool,
     bracketed_ipv6_after_colon: bool,
@@ -64,14 +65,18 @@ impl CompiledFormat {
             return Err(AppError::InvalidInput("A format needs a name (maximum 128 bytes) and a nonempty pattern (maximum 32 KiB).".into()));
         }
         let builtin_url = url::is_builtin(definition)?;
-        ipv4::is_builtin(definition)?;
+        let builtin_ipv4 = ipv4::is_builtin(definition)?;
         let builtin_ipv6 = ipv6::is_builtin(definition)?;
         let builtin_mac = mac::is_builtin(definition)?;
         let builtin_email = email::is_builtin(definition)?;
         let pattern = definition.pattern.as_str();
-        let quoted_pattern =
-            paths::quoted_pattern(definition).map(|quoted| format!("(?:{quoted}|{pattern})"));
-        let regex = RegexBuilder::new(quoted_pattern.as_deref().unwrap_or(pattern))
+        let quoted = paths::quoted_pattern(definition);
+        let ip_host = (builtin_ipv4 || builtin_ipv6).then(|| url::ip_host_pattern(builtin_ipv6));
+        let extended = quoted
+            .as_ref()
+            .or(ip_host.as_ref())
+            .map(|extra| format!("(?:{extra}|{pattern})"));
+        let regex = RegexBuilder::new(extended.as_deref().unwrap_or(pattern))
             .size_limit(2 * 1024 * 1024)
             .dfa_size_limit(2 * 1024 * 1024)
             .build()
@@ -85,14 +90,17 @@ impl CompiledFormat {
         } else {
             0
         };
-        let quoted_path_captures = quoted_pattern.is_some().then(|| {
+        let quoted_path_captures = quoted.map(|_| {
             paths::QUOTED_CAPTURES.map(|name| capture_index(name).expect("built-in path capture"))
         });
+        let url_host_capture =
+            ip_host.map(|_| capture_index("url_host").expect("built-in IP host capture"));
         let compiled = Self {
             definition: definition.clone(),
             regex,
             capture,
             quoted_path_captures,
+            url_host_capture,
             separate_adjacent_urls: builtin_url,
             recognize_email_quotes: builtin_email,
             bracketed_ipv6_after_colon: builtin_ipv6,
@@ -229,7 +237,9 @@ impl<'a> FormatOccurrences<'a> {
                 return Ok(None);
             };
             let whole = captures.get(0).expect("a regex capture has a full match");
-            let ordinary_value = captures.get(self.matcher.capture);
+            let ordinary_value = captures
+                .get(self.matcher.capture)
+                .or_else(|| captures.get(self.matcher.url_host_capture?));
             let value = ordinary_value.or_else(|| {
                 self.matcher
                     .quoted_path_captures?
