@@ -152,11 +152,11 @@ fn visually_identical_headings_keep_distinct_search_names_and_exported_sources()
     for (file, data) in [
         (
             "fields.csv",
-            "Event ID,Event  ID,Event ID (column 2)\na,b,c\n",
+            "Event ID,Event  ID,Event ID (column 2), actor  name , c000001 ,@tag \na,b,c,d,e,f\n",
         ),
         (
             "fields.jsonl",
-            r#"{"Event ID":"a","Event  ID":"b","Event ID (column 2)":"c"}"#,
+            r#"{"Event ID":"a","Event  ID":"b","Event ID (column 2)":"c"," actor  name ":"d"," c000001 ":"e","@tag ":"f"}"#,
         ),
     ] {
         let path = root.path().join(file);
@@ -172,7 +172,10 @@ fn visually_identical_headings_keep_distinct_search_names_and_exported_sources()
             [
                 "Event ID (column 1)",
                 "Event ID (column 2) (column 2)",
-                "Event ID (column 2)"
+                "Event ID (column 2)",
+                "actor name",
+                "c000001 (column 5)",
+                "@tag (column 6)"
             ]
         );
         for (name, value) in [
@@ -180,6 +183,13 @@ fn visually_identical_headings_keep_distinct_search_names_and_exported_sources()
             ("Event  ID", "b"),
             ("Event ID (column 2)", "c"),
             ("Event ID (column 2) (column 2)", "b"),
+            ("actor name", "d"),
+            (" actor  name ", "d"),
+            ("c000001 (column 5)", "e"),
+            (" c000001 ", "e"),
+            ("@tag (column 6)", "f"),
+            ("@tag ", "f"),
+            ("c000001", "a"),
         ] {
             let spec =
                 serde_json::from_value(json!({"search": format!(r#""{name}":{value}"#)})).unwrap();
@@ -197,7 +207,14 @@ fn visually_identical_headings_keep_distinct_search_names_and_exported_sources()
         );
         assert_eq!(
             rows[0][6..],
-            ["Event ID", "Event  ID", "Event ID (column 2)"]
+            [
+                "Event ID",
+                "Event  ID",
+                "Event ID (column 2)",
+                " actor  name ",
+                " c000001 ",
+                "@tag "
+            ]
         );
     }
 }

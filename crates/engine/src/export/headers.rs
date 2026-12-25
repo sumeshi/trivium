@@ -5,8 +5,8 @@ use std::{
 
 use crate::{
     error::AppError,
+    import::columns::{display_key, display_space},
     models::{ColumnMeta, ProjectMeta},
-    search::fold_case,
 };
 
 fn column_headers(source: &ProjectMeta) -> impl Iterator<Item = (&ColumnMeta, &str)> {
@@ -65,11 +65,11 @@ impl<'a> GeneratedHeaders<'a> {
         let mut reserved = HashSet::new();
         for (column, header) in column_headers(source) {
             if header != column.source && header != column.label {
-                reserved.insert(fold_case(header));
+                reserved.insert(display_key(header));
             }
-            reserved.insert(fold_case(&column.label));
+            reserved.insert(display_key(&column.label));
             if column.label != column.source {
-                reserved.insert(fold_case(&column.source));
+                reserved.insert(display_key(&column.source));
             }
         }
         Self(reserved)
@@ -81,10 +81,14 @@ impl<'a> GeneratedHeaders<'a> {
             // The trace also becomes a top-level JSON key and a /key pointer.
             for column in &source.columns {
                 if let Some(key) = column.source.split('/').nth(1) {
-                    headers.0.insert(fold_case(key));
+                    headers.0.insert(display_key(key));
                 }
-                if let Some(label) = column.label.strip_prefix('/') {
-                    headers.0.insert(fold_case(label));
+                if let Some(label) = column
+                    .label
+                    .trim_start_matches(display_space)
+                    .strip_prefix('/')
+                {
+                    headers.0.insert(display_key(label));
                 }
             }
         }
@@ -99,7 +103,7 @@ impl<'a> GeneratedHeaders<'a> {
             let base = if name.is_empty() { "Column" } else { name };
             self.metric(&format!("{base} ({kind})"))
         };
-        self.0.insert(Cow::Owned(fold_case(&header).into_owned()));
+        self.0.insert(Cow::Owned(display_key(&header).into_owned()));
         header
     }
 
@@ -113,7 +117,7 @@ impl<'a> GeneratedHeaders<'a> {
 
     fn next(&self, name: &str, prefix: &str, suffix: &str) -> String {
         // A second grouping may see only Count (2). Never recycle Count.
-        let base = fold_case(name);
+        let base = display_key(name);
         let last = self
             .0
             .iter()
@@ -132,7 +136,7 @@ impl<'a> GeneratedHeaders<'a> {
         loop {
             index = index.checked_add(1).unwrap_or(2);
             let header = format!("{name}{prefix}{index}{suffix}");
-            if !self.0.contains(&fold_case(&header)) {
+            if !self.0.contains(&display_key(&header)) {
                 return header;
             }
         }

@@ -171,7 +171,7 @@ impl Case {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("source.csv");
         let mut csv = csv::Writer::from_path(&path).unwrap();
-        csv.write_record(["time", "message", "Source row", "Source row (2)", "time2"])
+        csv.write_record(["time", "message", "Source row", "Source  row (2) ", "time2"])
             .unwrap();
         for (index, time) in [
             "2026-12-03T12:00:00.123456789Z",
@@ -312,7 +312,7 @@ fn nearby_csv_keeps_exact_time_order_source_values_annotations_and_normal_export
             "time",
             "message",
             "Source row",
-            "Source row (2)",
+            "Source  row (2) ",
             "time2"
         ]
     );
@@ -392,7 +392,7 @@ fn nearby_json_keeps_original_types_missing_columns_and_collision_free_provenanc
         r#"{"time":"2026-01-01T00:00:01Z","evidence":null,"Source row":{"key":"original"},"precise":9223372036854775808.00000000000001}"#,
         r#"{"time":"2026-01-01T00:00:00Z"}"#,
         r#"{"time":"2026-01-01T00:00:02Z","evidence":""}"#,
-        r#"{"time":"2026-01-01T00:10:00Z","onlyOutside":"untouched","":{"Source row (2)":"inner"},"ſource row (3)":"alias"}"#,
+        r#"{"time":"2026-01-01T00:10:00Z","onlyOutside":"untouched","":{"Source row (2)":"inner"},"ſource  row (3) ":"alias"," ":{"Source row (4)":"nested"}}"#,
     ];
     for extension in ["json", "jsonl"] {
         let root = tempfile::tempdir().unwrap();
@@ -427,13 +427,13 @@ fn nearby_json_keeps_original_types_missing_columns_and_collision_free_provenanc
             .ends_with(".jsonl"));
         assert!(is_temporary_project(&store, &result.meta.id));
         assert_eq!(list_projects(&store).unwrap().projects.len(), 1);
-        assert_eq!(result.meta.columns[0].source, "/Source row (4)");
+        assert_eq!(result.meta.columns[0].source, "/Source row (5)");
         let ids = common::column_ids(&store, result.meta.id);
         let output = common::rows(&store, result.meta.id);
         assert_eq!(
             output
                 .iter()
-                .map(|row| common::cell_text(row, &ids["/Source row (4)"]))
+                .map(|row| common::cell_text(row, &ids["/Source row (5)"]))
                 .collect::<Vec<_>>(),
             [Some("2"), Some("1"), Some("3")]
         );
@@ -457,7 +457,7 @@ fn nearby_json_keeps_original_types_missing_columns_and_collision_free_provenanc
             Some("9223372036854775808.00000000000001")
         );
         let retained = fs::read_to_string(result.meta.source_path.as_ref().unwrap()).unwrap();
-        assert!(retained.contains(r#""Source row (4)":1"#));
+        assert!(retained.contains(r#""Source row (5)":1"#));
         assert!(retained.contains(r#""evidence":null"#));
         assert_eq!(fs::read_to_string(path).unwrap(), original);
         let destination = root.path().join("nearby-export.csv");

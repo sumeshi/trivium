@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 
 use crate::{
     models::ColumnMeta,
@@ -33,8 +33,12 @@ pub(crate) fn identify(sources: &[String], json: bool) -> Vec<ColumnMeta> {
     columns
 }
 
+pub(crate) fn display_space(c: char) -> bool {
+    c.is_whitespace() || c == '\u{feff}'
+}
+
 pub(crate) fn blank(name: &str) -> bool {
-    name.chars().all(|c| c.is_whitespace() || c == '\u{feff}')
+    name.chars().all(display_space)
 }
 
 pub(crate) fn reserved(name: &str) -> bool {
@@ -45,17 +49,24 @@ fn raw_position(c: &ColumnMeta) -> bool {
     c.origin.is_none() && c.source_position.is_some() && c.label == c.source
 }
 
-// Column pickers and accessible names collapse whitespace. Keep this separate
-// from the exact source names used by searches and portable rules.
-pub(crate) fn display_key(name: &str) -> String {
+/// The case-insensitive name shown by single-line column controls.
+/// Only the display and search layers use this key. Source names stay exact.
+pub(crate) fn display_key(name: &str) -> Cow<'_, str> {
+    let name = name.trim_matches(display_space);
+    if !name.contains("  ") && !name.contains(|c: char| c != ' ' && display_space(c)) {
+        return fold_case(name);
+    }
     let mut key = String::with_capacity(name.len());
-    for word in name.split_whitespace() {
+    for word in fold_case(name)
+        .split(display_space)
+        .filter(|word| !word.is_empty())
+    {
         if !key.is_empty() {
             key.push(' ');
         }
         key.push_str(word);
     }
-    key
+    Cow::Owned(key)
 }
 
 /// Resolve exact identity before projection. Search names must also be unique
@@ -70,15 +81,11 @@ fn resolve_names(columns: &mut [ColumnMeta], json: bool) {
         }
         exact.entry(c.source.clone()).or_insert((0, 0)).0 += 1;
         if !blank(&c.source) {
-            let label = fold_case(&c.label);
-            *displayed.entry(display_key(&label)).or_default() += 1;
-            if c.source != c.label {
-                let source = fold_case(&c.source);
-                if source != label {
-                    *names.entry(source.into_owned()).or_default() += 1;
-                }
+            for name in std::iter::once(&c.label).chain((c.source != c.label).then_some(&c.source))
+            {
+                *names.entry(fold_case(name).into_owned()).or_default() += 1;
+                *displayed.entry(display_key(name).into_owned()).or_default() += 1;
             }
-            *names.entry(label.into_owned()).or_default() += 1;
         }
     }
     for c in columns {
@@ -98,11 +105,12 @@ fn resolve_names(columns: &mut [ColumnMeta], json: bool) {
         if c.source_occurrence.is_none() && (*total > 1 || collision || pointer_twin) {
             c.source_occurrence = (position == c.order + 1).then_some(*seen);
         }
-        let visually_repeated = displayed.get(&display_key(&folded)).is_some_and(|&n| n > 1);
-        if !unnamed && !collision && !visually_repeated && !raw_position(c) && !reserved(&c.label) {
+        let display = display_key(&c.label);
+        let repeated = displayed.get(display.as_ref()).is_some_and(|&n| n > 1);
+        if !unnamed && !repeated && !raw_position(c) && !reserved(&display) {
             continue;
         }
-        if !unnamed && visually_repeated && !c.needs_source_identity() {
+        if !unnamed && !c.needs_source_identity() {
             c.alias = Some(c.label.clone());
         }
         let suffix = if unnamed {
@@ -112,14 +120,9 @@ fn resolve_names(columns: &mut [ColumnMeta], json: bool) {
             format!(" (column {position})")
         };
         loop {
-            let key = fold_case(&c.label);
-            let display = display_key(&key);
-            if !names.contains_key(key.as_ref())
-                && !names.contains_key(&display)
-                && !displayed.contains_key(&display)
-            {
-                names.insert(key.into_owned(), 1);
-                displayed.insert(display, 1);
+            let display = display_key(&c.label);
+            if !displayed.contains_key(display.as_ref()) {
+                displayed.insert(display.into_owned(), 1);
                 break;
             }
             c.label.push_str(&suffix);

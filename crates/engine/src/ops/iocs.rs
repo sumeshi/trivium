@@ -276,16 +276,18 @@ fn prepare_csv_query(
             return Err(unshareable());
         }
         if !positional {
-            let is_source = fold_case(scope) == fold_case(&column.source);
+            let name = fold_case(scope);
+            let source = fold_case(&column.source);
+            if name == source {
+                return Ok(None);
+            }
             if matches!(direction, CsvColumns::Import) {
-                if scope.starts_with('/') && !is_source {
+                // A JSON pointer may use its short name, never a local display alias.
+                if scope.starts_with('/') || source.strip_prefix('/') != Some(name.as_ref()) {
                     return Err(AppError::Message(format!(
                         "IOC rule {rule}: query source column {scope:?} was not found in this project."
                     )));
                 }
-                return Ok(None);
-            }
-            if is_source {
                 return Ok(None);
             }
         }

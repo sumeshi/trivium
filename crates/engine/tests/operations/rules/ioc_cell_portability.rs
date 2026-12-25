@@ -804,6 +804,41 @@ fn quoted_generated_labels_do_not_make_unnamed_columns_portable() {
 }
 
 #[test]
+fn imported_queries_cannot_bind_to_display_only_names() {
+    let fixture = Fixture::new();
+    let path = fixture.root.path().join("ioc.csv");
+    let source = fixture.case("source.csv", "User (column 2),Host name\na,b\n");
+    for (file, data) in [
+        ("target.csv", "User,User ,Host  name\na,b,c\n"),
+        (
+            "target.jsonl",
+            r#"{"User":"a","User ":"b","Host  name":"c"}"#,
+        ),
+    ] {
+        let target = fixture.case(file, data);
+        let before = fixture.snapshot(target.id);
+        let prefix = if file.ends_with(".jsonl") { "/" } else { "" };
+        for (query, original) in [
+            (r#""User (column 2)":b"#, format!(r#""{prefix}User ":b"#)),
+            (r#""Host name":c"#, format!(r#""{prefix}Host  name":c"#)),
+        ] {
+            fixture
+                .export(source.id, &path, vec![query_rule(query)])
+                .unwrap();
+            assert!(fixture.import(target.id, &path).is_err());
+            assert_eq!(fixture.snapshot(target.id), before);
+            // The same local search is shareable once bound to the actual source.
+            fixture
+                .export(target.id, &path, vec![query_rule(query)])
+                .unwrap();
+            let exported = read_ioc_csv(&path).unwrap();
+            assert_eq!(exported[0].query, original);
+        }
+        assert!(fixture.import(target.id, &path).is_ok());
+    }
+}
+
+#[test]
 fn query_ioc_csv_exports_json_display_names_as_source_pointers() {
     let fixture = Fixture::new();
     let first = fixture.case(

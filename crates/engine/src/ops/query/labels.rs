@@ -7,6 +7,7 @@ use std::{
 
 use crate::{
     error::AppError,
+    import::columns::display_key,
     models::ColumnMeta,
     search::{fold_case, is_tag_scope, search_scopes, trim_search_text},
 };
@@ -80,14 +81,11 @@ impl<'a> ColumnIndex<'a> {
                 c.alias.as_deref() == Some(*s)
                     || c.source_occurrence.is_some() && c.label.starts_with(s)
             });
-            let generated = c.label != c.source && c.source.strip_prefix('/') != Some(&c.label);
-            let rendered = generated
-                .then(|| Cow::Owned(crate::import::columns::display_key(&fold_case(&c.label))));
-            for name in [c.source.as_str(), c.label.as_str()]
-                .into_iter()
+            for name in std::iter::once(c.source.as_str())
+                .chain((c.source != c.label).then_some(c.label.as_str()))
                 .chain(short)
                 .map(fold_case)
-                .chain(rendered)
+                .chain(std::iter::once(display_key(&c.label)))
             {
                 let (first, other) = index.names.entry(name).or_insert((c, None));
                 if first.id != c.id && other.is_none() {
