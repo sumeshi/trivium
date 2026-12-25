@@ -88,12 +88,8 @@
 
 <style>
   .condition-value-input { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-  .condition-value { min-width: 0; width: 100%; min-height: 27px; max-height: 160px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--fg); font: inherit; font-size: 11px; line-height: 17px; white-space: pre; }
-  .condition-value[aria-invalid="true"] { border-color: var(--danger); }
   .value-help { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
   .value-check { margin: 0; font-size: 10px; line-height: 1.45; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .value-check:empty { display: none; }
   .value-check.invalid { color: var(--danger); }
-  textarea.condition-value { resize: vertical; }
-  .condition-value:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 </style>

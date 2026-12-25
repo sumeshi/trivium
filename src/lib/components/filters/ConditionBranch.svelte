@@ -190,6 +190,10 @@
   .condition-row { display: grid; grid-template-columns: minmax(0, 1fr) 96px 77px; align-items: center; gap: 4px; min-width: 0; }
   .condition-row select, .condition-row input { min-width: 0; width: 100%; height: 27px; padding: 0 6px; font-size: 11px; }
   .condition-row :global(.condition-value-input), .condition-row :global(.format-fields) { grid-column: 1 / 3; min-width: 0; }
+  .condition-row :global(.condition-value) { min-width: 0; width: 100%; min-height: 27px; max-height: 160px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--fg); font: inherit; font-size: 11px; line-height: 17px; white-space: pre; }
+  .condition-row :global(.condition-value[aria-invalid="true"]) { border-color: var(--danger); }
+  .condition-row :global(textarea.condition-value) { resize: vertical; }
+  .condition-row :global(.condition-value:focus-visible) { outline: var(--focus-ring); outline-offset: 1px; }
   .condition-not { display: flex; flex-direction: row; align-items: center; justify-content: flex-end; gap: 3px; padding-right: 4px; font-size: 10px; color: var(--muted); }
   .condition-not input { width: 12px; height: 12px; }
   .tag-condition { grid-template-columns: minmax(0, 1fr) 45px 77px; min-height: 27px; }

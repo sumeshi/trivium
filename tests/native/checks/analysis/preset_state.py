@@ -188,6 +188,26 @@ def verify_preset_state(web, data: dict, case: dict, source: Path, ids: dict[str
         web.applied(condition=changed)
         web.results(1)
 
+        exact = {"columns": [ids["message"]], "format": {"id": "message", "name": "Message", "pattern": "(?s).+"},
+                 "equals": "Service\r\nerror", "negated": False}
+        path = root / "multiline-pattern-preset.json"
+        path.write_text(json.dumps({**base, "condition": exact}), encoding="utf-8")
+        web.drawer("Presets")
+        _load_preset(web, path)
+        web.applied(condition=exact)
+        web.drawer("Conditions")
+        field = web.node('[aria-label="Exact extracted value"]')
+        assert web.script("""
+            const input = arguments[0];
+            input.focus();
+            input.setSelectionRange(input.value.length, input.value.length);
+            return input.value;
+        """, field) == "Service\nerror"
+        web.press("x")
+        web.applied(condition={**exact, "equals": exact["equals"] + "x"})
+        web.text_history()
+        web.applied(condition=exact)
+
         for index, (condition, expected_count) in enumerate([
             ({"column": ids["host"], "op": "in", "values": ["alpha,beta", "gamma", " beta ", ""], "negated": False}, 1),
             # An empty values array matches no rows. text_any also ignores an
