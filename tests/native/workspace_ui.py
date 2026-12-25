@@ -400,6 +400,11 @@ class WorkspaceView(WebView):
         return wait_for(lambda: self.command("load_view_state", {"projectId": project_id}, request=True)["state"],
                         lambda state: state is not None and predicate(state), description)
 
+    def wait_for_flag_failure(self, source_name: str) -> None:
+        wait_for(lambda: self.script("return document.querySelector('.toast.error')?.textContent.trim();"),
+                 lambda text: text == f"Failed to save flag for {source_name}.",
+                 "the flag save failure identifies its source")
+
     def query(self) -> dict[str, Any]:
         request = self.applied()
         return {key: request.get(key) for key in ["projectId", "search", "searchColumns", "condition", "flagFilter", "bookmarkedOnly", "sortKey", "sortDirection"]}

@@ -380,8 +380,7 @@ def _failed_save(app, root: Path, report: dict, *, sqlite_failure=False) -> str:
             _install_transport(web, [])
             web.script("window.__normalClose.failNext=true;")
         web.named("Safe", ".data-row")
-        wait_for(lambda: web.script("return document.querySelector('.toast.error')?.textContent??'';"),
-                 lambda text: "Failed to save flag" in text, "the deliberately failed save is reported")
+        web.wait_for_flag_failure(case["meta"]["source_file_name"])
     finally:
         if database is not None:
             database.execute("ROLLBACK")

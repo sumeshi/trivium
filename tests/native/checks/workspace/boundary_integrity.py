@@ -135,7 +135,8 @@ def _read_critical(destination: Path) -> list[dict]:
     return rows
 
 
-def _ordered_export(web, owner: str, root: Path, report: dict) -> None:
+def _ordered_export(web, meta: dict, root: Path, report: dict) -> None:
+    owner = meta["id"]
     unfiltered = root / "queued-export.csv"
     destination = root / "ordered-export.csv"
     blocked = root / "blocked-export.csv"
@@ -188,8 +189,8 @@ def _ordered_export(web, owner: str, root: Path, report: dict) -> None:
         approve_test_output(web, blocked, "project", owner)
         web.script("window.__boundaryTransport.failNext=true;")
         web.named("Safe", '.data-row[data-row-index="0"]')
-        wait_for(lambda: web.script("return !window.__boundaryTransport.failNext&&document.querySelector('.toast.error')?.textContent.includes('Failed to save flag.');"),
-                 bool, "the rejected native annotation response is shown")
+        web.wait_for_flag_failure(meta["source_file_name"])
+        assert web.script("return !window.__boundaryTransport.failNext;")
         start = web.checkpoint()
         _export(web, blocked, 1)
         wait_for(lambda: web.script("return document.querySelector('.toast.error')?.textContent??'';"),
@@ -224,7 +225,7 @@ def verify_boundary_integrity(web, data: dict, root: Path, evidence: Path, repor
         open_project(web, case["meta"]["name"])
         web.results(2)
         _ioc_queries(web, owner, root, report)
-        _ordered_export(web, owner, root, report)
+        _ordered_export(web, case["meta"], root, report)
         web.screenshot(evidence / "boundary-export-integrity.png")
     finally:
         if web.script("return [...document.querySelectorAll('.ioc-panel .ioc-footer button')].some(e=>e.textContent.trim()==='Discard'&&!e.disabled);"):
