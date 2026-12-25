@@ -1,8 +1,8 @@
 <script lang="ts">
   import PanelHeader from '../PanelHeader.svelte';
   import { saveProjectFile } from '../../saveDestination';
-  import { createEventDispatcher, onDestroy, onMount } from 'svelte';
-  import { cycleFocus, isTabKey } from '../../utils/keyboard';
+  import { createEventDispatcher, onDestroy } from 'svelte';
+  import { modal } from '../../utils/dialogBackdrop';
   import { errorMessage } from '../../errors';
   import { delimiterLabel } from '../../imports/importOptions';
   import { createOwnedRequests } from '../../workspace/requests';
@@ -10,6 +10,7 @@
   import type { SkippedRecordsPage } from '../../generated/engine';
   import type { ImportReport } from '../../types';
 
+  export let closing = false;
   export let report: ImportReport;
   export let fileName: string;
   export let format: string | null | undefined;
@@ -17,9 +18,7 @@
   export let projectId: string | undefined = undefined;
   const dispatch = createEventDispatcher<{ close: void }>();
   const reads = createOwnedRequests();
-  let closeButton: HTMLButtonElement;
   let reportBody: HTMLDivElement;
-  let reportFooter: HTMLElement | undefined;
   let showSkipped = false;
   let previewPage: SkippedRecordsPage | null = null;
   let previewPageIndex = 0;
@@ -37,23 +36,11 @@
     return exportStage === 'destination';
   }
 
-  onMount(() => closeButton?.focus());
+  const dismiss = () => dispatch('close');
   onDestroy(() => {
     destroyed = true;
     reads.dispose();
   });
-  const closeOutside = (event: MouseEvent) => {
-    if (event.target === event.currentTarget) dispatch('close');
-  };
-  const keyboard = (event: KeyboardEvent) => {
-    event.stopPropagation();
-    if (event.key === 'Escape') { event.preventDefault(); dispatch('close'); }
-    else if (isTabKey(event)) {
-      event.preventDefault();
-      const buttons = Array.from(reportFooter?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []);
-      cycleFocus([closeButton, reportBody, ...buttons], event.shiftKey);
-    }
-  };
   const loadSkipped = async (pageIndex: number) => {
     if (!backend || !projectId || previewLoading) return;
     const service = backend, owner = projectId;
@@ -119,12 +106,9 @@
   $: positionLabel = format === 'json' ? 'Element' : 'Line';
 </script>
 
-<div class="dialog-backdrop import-report-backdrop" role="presentation" on:click={closeOutside}>
-  <!-- The modal owns its keyboard focus and lets the report scroll with arrow keys. -->
-  <div class="dialog-surface import-report-dialog" role="dialog" aria-modal="true" aria-labelledby="import-report-title"
-    tabindex="-1" on:keydown={keyboard}>
+<dialog class="import-report-dialog" aria-labelledby="import-report-title" use:modal={{ closing, dismiss }}>
     <PanelHeader divided id="import-report-title" title={showSkipped ? 'Skipped records' : 'Import report'}
-      closeLabel="Close import report" bind:closeButton on:click={() => dispatch('close')} />
+      closeLabel="Close import report" on:click={dismiss} />
     <!-- A keyboard-focusable scroll region is the modal's second tab stop. -->
     <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
     <div id="import-report-body" class="report-body" role="region" bind:this={reportBody} tabindex="0"
@@ -191,7 +175,7 @@
       {/if}
     </div>
     {#if backend && projectId}
-      <footer bind:this={reportFooter}>
+      <footer>
         <div>
           {#if error}<p class="report-error" role="alert">{error}</p>{/if}
           {#if notice}<p class="report-hint" role="status">{notice}</p>{/if}
@@ -210,17 +194,15 @@
             <button type="button" class="ghost" aria-controls="import-report-body"
               on:click={togglePreview}>{showSkipped ? 'Report details' : 'Preview skipped'}</button>
           {/if}
-          <button type="button" class="ghost" disabled={exporting}
+          <button type="button" class="ghost" aria-disabled={exporting}
             on:click={exportReport}>{exporting ? 'Exporting…' : 'Export JSONL'}</button>
         </div>
       </footer>
     {/if}
-  </div>
-</div>
+</dialog>
 
 <style>
-  .import-report-backdrop { z-index: 220; }
-  .import-report-dialog { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; width: min(680px, calc(100vw - 32px)); max-height: calc(100vh - 48px); }
+  .import-report-dialog[open] { padding: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; width: min(680px, calc(100vw - 32px)); max-height: calc(100vh - 48px); }
   .report-body { overflow: auto; min-height: 0; padding: 12px; font-size: 11px; line-height: 1.5; }
   .report-file { margin: 0 0 10px; overflow-wrap: anywhere; font-weight: 600; }
   dl { display: grid; grid-template-columns: minmax(140px, auto) 1fr; gap: 3px 16px; margin: 0 0 12px; }

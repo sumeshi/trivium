@@ -12,7 +12,7 @@
   import FilterControls from './filters/FilterControls.svelte';
   import HistoryButtons from './filters/HistoryButtons.svelte';
   import FilterStatus from './filters/FilterStatus.svelte';
-  import { isHistoryShortcut } from '../utils/keyboard';
+  import { isWorkspaceHistoryShortcut } from '../utils/keyboard';
   import { clearFilterInputs } from '../filters/appliedFilterSummary';
   import { filterIdentity, usesSearchScope } from '../filters/searchScope';
   import type { LoadProjectResponse, QueryFilters, ViewState } from '../types';
@@ -756,14 +756,7 @@
   const handleKeydown = (event: KeyboardEvent) => {
     if (investigation) return;
     if (closing || event.defaultPrevented) return;
-    const target = event.target as HTMLElement | null;
-    const typing = !!target && (
-      target.tagName === 'INPUT' ||
-      target.tagName === 'TEXTAREA' ||
-      target.tagName === 'SELECT' ||
-      target.isContentEditable
-    );
-    if (!typing && isHistoryShortcut(event)) {
+    if (isWorkspaceHistoryShortcut(event)) {
       event.preventDefault();
       if (!$memoEditor) {
         if (event.key === 'ArrowLeft') goBack();

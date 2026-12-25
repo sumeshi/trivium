@@ -222,14 +222,14 @@
   </div>
 </header>
 
-{#if appearanceOpen}<AppearanceDialog bind:this={appearanceDialog} on:close={() => { appearanceOpen = false; void restoreHeaderFocus(); }} />{/if}
+{#if appearanceOpen}<AppearanceDialog {closing} bind:this={appearanceDialog} on:close={() => { appearanceOpen = false; void restoreHeaderFocus(); }} />{/if}
 {#if descriptionOpen && meta && backend && !temporary}
   <DescriptionDialog bind:this={descriptionDialog} {backend} {closing} projectId={meta.id} description={meta.description}
     on:descriptionSaved on:close={() => { descriptionOpen = false; void restoreHeaderFocus(); }} />
 {/if}
 {#if importReportOpen && meta?.import_report}
   {#key meta.id}
-    <ImportReportDialog bind:this={importReportDialog} {backend} projectId={meta.id} report={meta.import_report} {fileName} format={meta.source_format} on:close={closeImportReport} />
+    <ImportReportDialog {closing} bind:this={importReportDialog} {backend} projectId={meta.id} report={meta.import_report} {fileName} format={meta.source_format} on:close={closeImportReport} />
   {/key}
 {/if}
 

@@ -89,7 +89,7 @@ def _copy_notice(web, message: str) -> None:
     notice = wait_for(lambda: web.script("""
       const toast=document.querySelector('.background-notices .toast.success[role=status]');
       if(!toast)return null;
-      const host=toast.parentElement,rect=toast.getBoundingClientRect();
+      const host=toast.closest('.background-notices'),rect=toast.getBoundingClientRect();
       return {message:toast.textContent.trim(),fixed:getComputedStyle(host).position==='fixed',
         right:rect.left>=innerWidth/2,bottom:rect.top>=innerHeight/2};
     """), lambda value: value and value["message"] == message, "copy succeeds in the existing bottom-right notification")

@@ -48,6 +48,13 @@ def _verify_import_report_keyboard_return(web) -> None:
         wait_for(lambda: web.script("""
           return document.activeElement===document.querySelector('.import-report-dialog .dialog-close');
         """), bool, "opening Import report focuses its Close button")
+        web.press("\ue004")
+        assert web.script("return document.activeElement.id === 'import-report-body';")
+        web.press("\ue004", modifier="shift")
+        web.press("\ue004", modifier="shift")
+        assert web.script("return document.activeElement.textContent.trim() === 'Export JSONL';")
+        web.press("\ue004")
+        assert web.script("return document.activeElement.matches('.import-report-dialog .dialog-close');")
         web.press("\ue00c")
         wait_for(lambda: web.script("""
           return !document.querySelector('.import-report-dialog')&&document.activeElement===arguments[0];
@@ -56,8 +63,11 @@ def _verify_import_report_keyboard_return(web) -> None:
 
 def _dismiss_report_from_outside(web) -> None:
     point = {"x": 8, "y": 8}
-    assert web.script("return document.elementFromPoint(arguments[0],arguments[1])?.classList.contains('import-report-backdrop');",
-                      point["x"], point["y"]), "The pointer must hit the backdrop outside the dialog"
+    assert web.script("""
+      const dialog = document.querySelector('.import-report-dialog:modal');
+      const rect = dialog.getBoundingClientRect();
+      return arguments[0] < rect.left || arguments[1] < rect.top;
+    """, point["x"], point["y"]), "The pointer must hit the backdrop outside the dialog"
     web.request("POST", web.route("actions"), {"actions": [{"type": "pointer", "id": "native-mouse",
         "parameters": {"pointerType": "mouse"}, "actions": [
             {"type": "pointerMove", **point, "origin": "viewport", "duration": 0},
@@ -233,6 +243,7 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
         wait_for(exported.is_file, bool, "real engine exports every import diagnostic")
         wait_for(lambda: web.script("return document.querySelector('.import-report-dialog [role=status]')?.textContent;"),
                  lambda text: text == "Report exported.", "report export reports completion")
+        assert web.script("return !!document.activeElement.closest('.import-report-dialog');")
         entries = [json.loads(line) for line in exported.read_text(encoding="utf-8").splitlines()]
         summary, issues = entries[0], entries[1:]
         assert summary["type"] == "summary" and summary["diagnosticsComplete"] is True, summary

@@ -262,17 +262,6 @@ const report={encoding:'utf-8',bom:false,hasHeaders:true, recover: true, restore
 const saved=structuredClone(report),calls=[];let failure=false;
 const backend={exportImportReport:async args=>{calls.push(args);if(failure)throw new Error('Disk unavailable');return {destination:args.destination,issuesWritten:1,complete:true};}};
 const dialog=await mountHeadless(Report,{report,fileName:'source.csv',format:'csv',projectId:'owner',backend});
-const focus=[];
-const closeButton={focus(){focus.push('close');}},reportBody={focus(){focus.push('report');}},exportButton={focus(){focus.push('export');}};
-const previewButton={focus(){focus.push('preview');}};
-const reportFooter={querySelectorAll:selector=>{assert.equal(selector,'button:not(:disabled)');return [previewButton,exportButton];}};
-dialog.$inject_state({closeButton,reportBody,reportFooter});await tick();
-const key=shiftKey=>({key:'Tab',shiftKey,stopPropagation(){},preventDefault(){}});
-document.activeElement=reportBody;dialog.$capture_state().keyboard(key(false));
-document.activeElement=previewButton;dialog.$capture_state().keyboard(key(false));
-document.activeElement=exportButton;dialog.$capture_state().keyboard(key(false));
-document.activeElement=closeButton;dialog.$capture_state().keyboard(key(true));
-assert.deepEqual(focus,['preview','export','close','export']);
 await dialog.$capture_state().exportReport();
 assert.deepEqual(calls,[{projectId:'owner',destination:'/output/report.jsonl',allowOverwrite:true}]);
 assert.equal(dialog.$capture_state().notice,'Report exported.');
@@ -284,7 +273,7 @@ assert.equal(pickers,3);
 assert.deepEqual(report,saved);dialog.$destroy();clearMocks();
 `));
 
-test('skipped record details are loaded on demand and the backdrop dismisses either view', () => runSvelteTest(String.raw`
+test('skipped record details load on demand and pending reads are cancelled on close', () => runSvelteTest(String.raw`
 globalThis.HTMLElement=class {};
 const Report=await compileHeadless('app/ImportReportDialog');
 const report={encoding:'utf-8',bom:false,hasHeaders:null, recover: true, restoreAnnotations: false,sourceRecords:3,importedRecords:1,skippedRecords:2,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:2,issues:[]};
@@ -298,11 +287,6 @@ const backend={cancelRequest:async id=>{cancelled.push(id);},previewSkippedRecor
     : {records:[{sourceRecord:2,reason:'Malformed',preview:{text:'<example>',truncated:true}}],nextCursor:42};
 }};
 const dialog=await mountHeadless(Report,{report,fileName:'evidence.jsonl',format:'jsonl',projectId:'owner',backend});
-const backdrop={},inside={};let closed=0;
-dialog.$on('close',()=>closed++);
-const outside=target=>dialog.$capture_state().closeOutside({target,currentTarget:backdrop});
-outside(inside);assert.equal(closed,0);
-outside(backdrop);assert.equal(closed,1);
 assert.deepEqual(calls,[]);
 await dialog.$capture_state().togglePreview();
 assert.equal(dialog.$capture_state().previewPage.records[0].preview.text,'<example>');
@@ -316,8 +300,6 @@ assert.equal(new Set(calls.map(request=>request.requestId)).size,3);
 await dialog.$capture_state().togglePreview();
 await dialog.$capture_state().togglePreview();
 assert.equal(calls.length,3);
-outside(inside);assert.equal(closed,1);
-outside(backdrop);assert.equal(closed,2);
 hold=true;
 const pending=dialog.$capture_state().loadSkipped(0);
 dialog.$destroy();

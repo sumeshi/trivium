@@ -92,6 +92,10 @@ def verify_theme_editor(web, definition: dict, managed: Path, directory: Path,
     assert web.script("return arguments[0].value;", name) == initial_name
     assert web.script("return arguments[0].value;", web.node('[aria-label="Accent color code"]')) == _accent(web)
     web.write('[aria-label="Accent color code"]', "#ddeeff")
+    web.press("\ue00c")
+    wait_for(lambda: web.script("return document.activeElement === arguments[0]", name),
+             bool, "Escape keeps a changed draft open and focuses its name")
+    assert _accent(web) == "#ddeeff"
     assert web.script("""
       const input=document.querySelector('[aria-label="Theme name"]');
       input.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:'名'}));

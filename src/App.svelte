@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte';
   import { get } from 'svelte/store';
-  import { createCompositionGuard, isHistoryShortcut } from './lib/utils/keyboard';
+  import { createCompositionGuard, isWorkspaceHistoryShortcut } from './lib/utils/keyboard';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWebview } from '@tauri-apps/api/webview';
@@ -141,6 +141,7 @@ The project stays in Recent either way.`,
     forgetUnusedFiles(get(projectState).pendingFilePaths, paths);
     projectController.setPendingFiles(paths);
   };
+  const hasOpenDialog = () => document.querySelector('dialog:modal, [aria-modal="true"]:not(.workspace-drawer)') !== null;
   const fileDrop = createFileDrop({
     resolve: (batch, accept, retain) => {
       if (accept) claimSidebar();
@@ -153,7 +154,7 @@ The project stays in Recent either way.`,
       : close.isBlocked() ? 'Finish the close request before adding files.'
       : tabCloseBusy ? 'Wait for tabs to close before adding files.'
       : $projectState.creating ? 'An import is already running.'
-      : document.querySelector('dialog:modal, [aria-modal="true"]:not(.workspace-drawer)') ? 'Close the dialog before adding files.' : null,
+      : hasOpenDialog() ? 'Close the dialog before adding files.' : null,
     select: (paths) => {
       selectImportFiles(paths);
       sidebarOpen = true;
@@ -184,7 +185,7 @@ The project stays in Recent either way.`,
     }
     if (event.key === 'Escape') fileDrop.clear();
     if (sidebarOpen && !workspaceBlocked && sidebar?.handleKeyboard(event)) return;
-    if ((tabCloseBusy || sidebarOpen) && isHistoryShortcut(event)) {
+    if (isWorkspaceHistoryShortcut(event) && (tabCloseBusy || sidebarOpen || hasOpenDialog())) {
       // Global history shortcuts can otherwise bypass the inert workspace.
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -840,7 +841,9 @@ The project stays in Recent either way.`,
 
 <style>
   .workspace-surface { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-  .background-notices { position: fixed; right: 20px; bottom: 44px; z-index: 300; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: min(420px, calc(100vw - 40px)); pointer-events: none; }
+  .background-notices, :global(dialog > .toast-region) { position: fixed; right: 20px; bottom: 44px; z-index: 300; max-width: min(420px, calc(100vw - 40px)); pointer-events: none; }
+  .background-notices { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+  .background-notices :global(.toast-region) { display: contents; }
   .background-progress { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--fg); box-shadow: var(--shadow-strong); font-size: 11px; pointer-events: auto; }
   .background-progress span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .background-progress button { padding: 3px 6px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface-weak); color: var(--fg); font: inherit; }

@@ -1,6 +1,6 @@
 <script lang="ts">
   import PanelHeader from '../PanelHeader.svelte';
-  import { dismissOnBackdrop, syncModal } from '../../utils/dialogBackdrop';
+  import { closeModal, dismissOnBackdrop, syncModal } from '../../utils/dialogBackdrop';
   import { createEventDispatcher, onDestroy } from 'svelte';
   import type { Backend } from '../../backend';
   import type { OpenLogsPayload } from '../../generated/engine';
@@ -22,14 +22,14 @@
   const comparing = investigation.mode === 'compare';
   $: if (dialog) syncModal(dialog, closing, dialog);
   const dismiss = () => {
-    dialog.close();
+    closeModal(dialog);
     dispatch('close');
   };
   const submit = (event: CustomEvent<OpenLogsPayload>) => {
     dismiss();
     dispatch('submit', event.detail);
   };
-  onDestroy(() => dialog?.close());
+  onDestroy(() => closeModal(dialog));
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->

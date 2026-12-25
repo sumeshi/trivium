@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { dismissOnBackdrop, syncModal } from '../../utils/dialogBackdrop';
+  import { closeModal, dismissOnBackdrop, syncModal } from '../../utils/dialogBackdrop';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { get } from 'svelte/store';
   import type { DateTimeFormatPreview, SaveDateTimeFormat } from '../../backend';
@@ -72,7 +72,7 @@
     active = false;
     clearTimeout(previewTimer);
     reads.dispose();
-    if (dialog?.open) dialog.close();
+    closeModal(dialog);
   };
 
   onMount(() => { active = true; });
@@ -195,5 +195,4 @@
   td code { white-space: pre-wrap; }
   .error { color: var(--danger); }
   .dialog-actions { display: flex; justify-content: flex-end; gap: 6px; }
-  button[aria-disabled="true"] { opacity: .5; cursor: default; }
 </style>

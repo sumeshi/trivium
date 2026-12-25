@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { dismissOnBackdrop, syncModal } from '../../utils/dialogBackdrop';
+  import { closeModal, dismissOnBackdrop, syncModal } from '../../utils/dialogBackdrop';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { get } from 'svelte/store';
   import { NEARBY_DURATIONS } from '../../analysis/nearbyEvents';
@@ -56,7 +56,7 @@
     active = false;
     reads?.dispose();
     reads = undefined;
-    if (dialog?.open) dialog.close();
+    closeModal(dialog);
   };
 
   onMount(() => {

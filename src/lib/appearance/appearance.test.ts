@@ -474,7 +474,7 @@ mockIPC(command=>{
 });
 let focused=0,revealed=0;
 dialog.$inject_state({draft:structuredClone(initial),initialDraft:initial,paintedDraft:structuredClone(initial),preview:beginThemePreview(),
- dialog:{focus(){}},themeNameInput:{
+ themeNameInput:{
   focus(){focused++;},scrollIntoView(options){assert.equal(options.block,'nearest');revealed++;},
  }});
 await tick();
@@ -507,7 +507,7 @@ let focused=0,revealed=0,closed=0;
 const preview={cancel(){}};
 dialog.$on('close',()=>{closed++;});
 dialog.$inject_state({draft:structuredClone(initial),initialDraft:initial,paintedDraft:structuredClone(initial),preview,
- dialog:{focus(){}},themeNameInput:{focus(){focused++;},scrollIntoView(){revealed++;}}});
+ themeNameInput:{focus(){focused++;},scrollIntoView(){revealed++;}}});
 await tick();
 dialog.$capture_state().requestClose();
 assert.equal(closed,1,'an untouched editor closes without a guard');
@@ -516,25 +516,16 @@ dialog.$inject_state({draft:low,paintedDraft:structuredClone(low)});
 await tick();
 assert.match(dialog.$capture_state().contrastWarning,/Main text.*window background/);
 assert.ok(dialog.$capture_state().validDraft);
-const pressEscape=()=>{
- let prevented=false;
- dialog.$capture_state().keydown({key:'Escape',isComposing:false,keyCode:0,timeStamp:0,
-  preventDefault(){prevented=true;},stopPropagation(){}});
- assert.equal(prevented,true);
-};
-pressEscape();
-assert.equal(closed,1,'Escape must not discard an unsaved draft');
-assert.equal(focused,1);
-assert.equal(revealed,1);
 dialog.$capture_state().requestClose();
 assert.equal(closed,1,'Close must not discard an unsaved draft');
-assert.equal(focused,2);
+assert.equal(focused,1);
+assert.equal(revealed,1);
 dialog.$capture_state().discardColors();
 await tick();
 assert.equal(dialog.$capture_state().draft,null,'Cancel editing explicitly discards');
 assert.equal(dialog.$capture_state().message,'Save or cancel your theme changes before closing.');
-pressEscape();
-assert.equal(closed,2,'Escape closes after the draft is discarded');
+dialog.$capture_state().requestClose();
+assert.equal(closed,2,'the dialog closes after the draft is discarded');
 dialog.$destroy();
 `));
 

@@ -233,6 +233,7 @@ input[type="checkbox"]:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .toast {
   pointer-events: none;
+  overflow-wrap: anywhere;
   max-width: min(420px, calc(100vw - 40px));
   padding: 10px 14px;
   border-radius: var(--radius);
@@ -352,12 +353,13 @@ dialog:focus,
   color: var(--fg);
 }
 
-.ghost:hover:not(:disabled) {
+.ghost:hover:not(:disabled, [aria-disabled="true"]) {
   border-color: var(--border-strong);
   background: var(--hover);
 }
 
-.ghost:disabled {
+.ghost:disabled,
+.ghost[aria-disabled="true"] {
   opacity: 0.45;
   cursor: default;
 }
@@ -381,11 +383,12 @@ dialog:focus,
   border-color: var(--accent-fill-border);
 }
 
-.primary:not(:disabled):hover {
+.primary:not(:disabled, [aria-disabled="true"]):hover {
   filter: brightness(1.06);
 }
 
-.primary:disabled {
+.primary:disabled,
+.primary[aria-disabled="true"] {
   opacity: 0.5;
   cursor: not-allowed;
 }

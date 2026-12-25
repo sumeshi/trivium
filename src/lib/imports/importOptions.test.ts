@@ -140,24 +140,3 @@ assert.deepEqual(original,{encoding:'auto',hasHeaders:true,recover:false});
 assert.deepEqual(changes,[{encoding:'auto',hasHeaders:true,recover:true}]);
 controls.$destroy();
 `));
-
-test('the saved import report allows keyboard scrolling, traps focus, and Escape closes without changing data', () => runSvelteTest(String.raw`
-globalThis.HTMLElement=class {};
-const Report=await compileHeadless('app/ImportReportDialog');
-const report={encoding:'UTF-8',bom:false,hasHeaders:null, recover: true, restoreAnnotations: false,sourceRecords:2,importedRecords:1,skippedRecords:1,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:1,issues:[]};
-const dialog=await mountHeadless(Report,{report,fileName:'evidence.jsonl',format:'jsonl'});
-const focus=[];let closed=0;
-const closeButton={focus(){focus.push('close');}},reportBody={focus(){focus.push('report');}};
-dialog.$inject_state({closeButton,reportBody});await tick();
-dialog.$on('close',()=>closed++);
-const keyboard=dialog.$capture_state().keyboard;
-const event=(key,extra={})=>({key,stopPropagation(){},preventDefault(){},...extra});
-document.activeElement=closeButton;keyboard(event('Tab'));
-document.activeElement=reportBody;keyboard(event('Tab',{shiftKey:true}));
-keyboard(event('ArrowDown',{preventDefault(){throw new Error('Report scrolling must remain available');}}));
-keyboard(event('Enter'));assert.equal(closed,0);
-keyboard(event('Escape'));assert.equal(closed,1);
-assert.deepEqual(focus,['report','close']);
-assert.equal(report.skippedRecords,1);
-dialog.$destroy();
-`));

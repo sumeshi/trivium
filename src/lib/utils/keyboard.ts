@@ -2,6 +2,12 @@ export function isHistoryShortcut(event: Pick<KeyboardEvent, "key" | "altKey">):
   return event.altKey && (event.key === "ArrowLeft" || event.key === "ArrowRight");
 }
 
+export function isWorkspaceHistoryShortcut(event: KeyboardEvent): boolean {
+  if (!isHistoryShortcut(event)) return false;
+  const target = event.target as HTMLElement | null;
+  return !target || !(target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+}
+
 /** WebKitGTK can report Shift+Tab as Unidentified while preserving code=Tab. */
 export function isTabKey(event: Pick<KeyboardEvent, "key" | "code">): boolean {
   return event.key === "Tab" || (event.key === "Unidentified" && event.code === "Tab");

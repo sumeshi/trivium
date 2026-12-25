@@ -1,9 +1,26 @@
+import { cycleFocus, isTabKey } from "./keyboard.ts";
+
+// Only the notification belongs above the backdrop. Background actions stay inert.
+function moveToasts(from: Element, to: Element) {
+  const region = from.querySelector(".toast-region");
+  if (region) to.append(region);
+}
+
+export function closeModal(dialog?: HTMLDialogElement) {
+  if (!dialog?.open) return;
+  const home = document.querySelector(".background-notices");
+  if (home) moveToasts(dialog, home);
+  dialog.close();
+}
+
 /** Yield the native top layer to the close prompt without discarding the dialog's state. */
 export function syncModal(dialog: HTMLDialogElement, closing: boolean, focus?: HTMLElement) {
   if (closing) {
-    if (dialog.open) dialog.close();
+    closeModal(dialog);
   } else if (!dialog.open) {
     dialog.showModal();
+    const home = document.querySelector(".background-notices");
+    if (home) moveToasts(home, dialog);
     focus?.focus({ preventScroll: true });
   }
 }
@@ -30,4 +47,43 @@ export function dismissOnBackdrop(dialog: HTMLElement, dismiss: () => void) {
     dialog.removeEventListener("pointerdown", down);
     dialog.removeEventListener("click", click);
   } };
+}
+
+export function dialogControls(dialog: HTMLDialogElement) {
+  return [...dialog.querySelectorAll<HTMLElement>(
+    "button, input, select, textarea, a[href], [tabindex='0']",
+  )].filter(control => !control.matches(":disabled, [tabindex='-1']") && control.getClientRects().length);
+}
+
+type ModalOptions = { closing: boolean; dismiss: () => void; initialFocus?: HTMLElement };
+
+export function modal(dialog: HTMLDialogElement, options: ModalOptions) {
+  const backdrop = dismissOnBackdrop(dialog, () => options.dismiss());
+  const cancel = (event: Event) => {
+    event.preventDefault();
+    options.dismiss();
+  };
+  const keydown = (event: KeyboardEvent) => {
+    event.stopPropagation();
+    if (!isTabKey(event) || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    const controls = dialogControls(dialog);
+    cycleFocus(controls.length ? controls : [dialog], event.shiftKey);
+  };
+  const update = (next: ModalOptions) => {
+    options = next;
+    syncModal(dialog, options.closing, options.initialFocus);
+  };
+  dialog.addEventListener("cancel", cancel);
+  dialog.addEventListener("keydown", keydown);
+  update(options);
+  return {
+    update,
+    destroy() {
+      backdrop.destroy();
+      dialog.removeEventListener("cancel", cancel);
+      dialog.removeEventListener("keydown", keydown);
+      closeModal(dialog);
+    },
+  };
 }

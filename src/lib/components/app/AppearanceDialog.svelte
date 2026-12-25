@@ -1,7 +1,7 @@
 <script lang="ts">
   import PanelHeader from '../PanelHeader.svelte';
   import { chooseSaveDestination, exportDefinitionFile, forgetSaveDestination } from '../../saveDestination';
-  import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
+  import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { confirm } from '@tauri-apps/plugin-dialog';
   import { beginThemePreview, theme, themeOptions, setTheme, importThemeFile, themeCatalogWarning,
     themeSelectionWarning } from '../../appearance/theme';
@@ -14,10 +14,12 @@
   import { errorMessage } from '../../errors';
   import { chooseImportFile, forgetImportFile } from '../../utils/filePicker';
   import type { WallpaperSettings } from '../../appearance/appearanceModel';
-  import { createCompositionGuard, isTabKey } from '../../utils/keyboard';
+  import { dialogControls, modal } from '../../utils/dialogBackdrop';
+
+  export let closing = false;
 
   const dispatch = createEventDispatcher<{ close: void }>();
-  let dialog: HTMLElement;
+  let dialog: HTMLDialogElement;
   let editColorsButton: HTMLButtonElement;
   let themeNameInput: HTMLInputElement | undefined;
   let busy = false;
@@ -33,7 +35,6 @@
   let paintedDraft: UserTheme | null = null;
   let preview: ReturnType<typeof beginThemePreview> | null = null;
   let destroyed = false;
-  const composition = createCompositionGuard();
   $: validDraft = draft ? validThemeDraft(draft) : null;
   $: contrastWarning = paintedDraft ? themeContrastWarning(paintedDraft) : '';
   $: canRemoveWallpaper = Boolean($wallpaper.image || $wallpaperWarning);
@@ -89,9 +90,6 @@
     paintedDraft = structuredClone(initialDraft);
     preview?.apply(paintedDraft);
   };
-  const focusableControls = () => [...dialog.querySelectorAll<HTMLElement>(
-    'button:not(:disabled),select:not(:disabled),input:not(:disabled)',
-  )].filter(control => control.getClientRects().length > 0);
   const run = async (operation: () => Promise<unknown>) => {
     if (busy) return;
     const previousFocus = document.activeElement;
@@ -104,8 +102,8 @@
     finally {
       busy = false;
       await tick();
-      if (dialog?.isConnected && (document.activeElement === dialog || document.activeElement === document.body)) {
-        const controls = focusableControls();
+      if (dialog?.open && (document.activeElement === dialog || document.activeElement === document.body)) {
+        const controls = dialogControls(dialog);
         (controls.find(control => control === previousFocus) ?? controls[0])?.focus({ preventScroll: true });
       }
     }
@@ -168,30 +166,14 @@
       failed = true; message = errorMessage(error, 'Could not save background settings.');
     });
   };
-  const keydown = (event: KeyboardEvent) => {
-    event.stopPropagation();
-    if (composition.blocksShortcut(event)) return;
-    if (event.key === 'Escape') { event.preventDefault(); requestClose(); }
-    if (!isTabKey(event)) return;
-    if (busy) { event.preventDefault(); return; }
-    const controls = focusableControls();
-    if (!controls.length) { event.preventDefault(); dialog.focus(); return; }
-    const first = controls[0], last = controls.at(-1);
-    const active = document.activeElement;
-    if (event.shiftKey && (active === first || active === dialog)) { event.preventDefault(); last?.focus(); }
-    else if (!event.shiftKey && (active === last || active === dialog)) { event.preventDefault(); first?.focus(); }
-  };
-  onMount(() => { dialog?.querySelector<HTMLElement>('button')?.focus(); });
   onDestroy(() => {
     destroyed = true;
     cancelEditing();
   });
 </script>
 
-<div class="dialog-backdrop appearance-backdrop" role="presentation">
-  <!-- This modal owns the keyboard focus loop and prevents table shortcuts. -->
-  <div bind:this={dialog} class="dialog-surface appearance-dialog" role="dialog" aria-modal="true" aria-busy={busy} aria-labelledby="appearance-title" tabindex="-1"
-    on:keydown={keydown} on:compositionstart={composition.start} on:compositionend={composition.end} on:focusout={composition.reset}>
+<dialog bind:this={dialog} class="appearance-dialog" aria-busy={busy} aria-labelledby="appearance-title"
+  use:modal={{ closing, dismiss: requestClose }}>
     <PanelHeader divided id="appearance-title" title="Appearance" closeLabel="Close appearance" closeTitle="Close"
       disabled={busy} on:click={requestClose} />
     <div class="appearance-content">
@@ -237,12 +219,10 @@
       {#if $themeCatalogWarning}<p class="status error" role="status">{$themeCatalogWarning}</p>{/if}
       {#if $wallpaperWarning}<p class="status error" role="status">{$wallpaperWarning}</p>{/if}
     </div>
-  </div>
-</div>
+</dialog>
 
 <style>
-  .appearance-backdrop { z-index: 200; }
-  .appearance-dialog { width: min(460px, 94vw); max-height: min(720px, 92vh); display: flex; flex-direction: column; }
+  .appearance-dialog[open] { padding: 0; width: min(460px, 94vw); max-height: min(720px, 92vh); display: flex; flex-direction: column; }
   .appearance-content { overflow-y: auto; min-height: 0; padding: 0 14px 12px; scroll-padding-block: 8px; }
   .settings-section { display: grid; gap: 8px; padding: 13px 0; }
   .settings-section + .settings-section { border-top: 1px solid var(--border); }

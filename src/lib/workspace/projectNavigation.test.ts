@@ -484,6 +484,23 @@ assert.deepEqual(state.sessions.get('a'),fallback);
 app.$destroy();clearMocks();
 `));
 
+test('an open modal blocks workspace history even when the focused control disappears', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');
+for (const open of [false, true, false]) {
+ document.querySelector = () => open ? {} : null;
+ for (const key of ['ArrowLeft', 'ArrowRight']) {
+  for (const target of [document.body, {tagName:'TEXTAREA'}, {tagName:'INPUT'}, {isContentEditable:true}]) {
+   let prevented = false, stopped = false;
+   state.handleWindowKeydown({key, altKey: true, target,
+     preventDefault() { prevented = true; }, stopImmediatePropagation() { stopped = true; }});
+   assert.equal(prevented, open && target === document.body);
+   assert.equal(stopped, prevented);
+  }
+ }
+}
+app.$destroy();clearMocks();
+`));
+
 test('tab close holds the live view and its filters until the final save succeeds', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
 const {toast}=await import('./src/lib/utils/toast.ts');

@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { createEventDispatcher, onDestroy } from 'svelte';
+  import { createEventDispatcher } from 'svelte';
   import type { Backend } from '../../backend';
   import { errorMessage } from '../../errors';
-  import { dismissOnBackdrop, syncModal } from '../../utils/dialogBackdrop';
+  import { modal } from '../../utils/dialogBackdrop';
   import PanelHeader from '../PanelHeader.svelte';
 
   export let backend: Backend;
@@ -16,16 +16,12 @@
   }>();
   const original = description;
   let draft = original ?? '';
-  let dialog: HTMLDialogElement;
   let field: HTMLTextAreaElement;
   let saving = false;
   let error = '';
 
   export function hasChanges() { return !saving && draft !== (original ?? ''); }
   export function focusDraft() { field.focus(); }
-
-  $: if (dialog) syncModal(dialog, closing, field);
-  onDestroy(() => dialog?.close());
 
   function cancel() {
     if (!saving) dispatch('close');
@@ -48,16 +44,14 @@
   }
 </script>
 
-<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<dialog bind:this={dialog} aria-labelledby="description-title" use:dismissOnBackdrop={cancel}
-  on:cancel|preventDefault={cancel} on:keydown|stopPropagation>
+<dialog aria-labelledby="description-title" use:modal={{ closing, dismiss: cancel, initialFocus: field }}>
   <form aria-busy={saving} on:submit|preventDefault={save}>
     <PanelHeader id="description-title" title="Edit description" disabled={saving} on:click={cancel} />
     <textarea bind:this={field} bind:value={draft} aria-label="Description" rows="4" readonly={saving}></textarea>
     {#if error}<p role="alert">{error}</p>{/if}
     <div class="dialog-actions">
       <button type="button" class="ghost" disabled={saving} on:click={cancel}>Cancel</button>
-      <button type="submit" class="primary" disabled={saving || draft === (original ?? '')}>Save</button>
+      <button type="submit" class="primary" disabled={draft === (original ?? '')} aria-disabled={saving || undefined}>Save</button>
     </div>
   </form>
 </dialog>

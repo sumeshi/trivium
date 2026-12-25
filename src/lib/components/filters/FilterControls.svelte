@@ -318,7 +318,7 @@
   const interactiveTargets = [
     'button,a[href],input,select,textarea,label,summary,[contenteditable]:not([contenteditable="false"]),[draggable="true"]',
     '[role="button"],[role="tab"],[role="menuitem"],[role="checkbox"],[role="switch"],[role="slider"],[role="separator"],[role="scrollbar"]',
-    '[role="dialog"],[role="menu"],[role="listbox"],.cell-dialog-backdrop,.drawer-backdrop,.workspace-options,.search-controls,.column-panel,.flag-menu,.bookmark-menu',
+    'dialog,[role="dialog"],[role="menu"],[role="listbox"],.cell-dialog-backdrop,.drawer-backdrop,.workspace-options,.search-controls,.column-panel,.flag-menu,.bookmark-menu',
   ].join(',');
   const handleClickOutside = (event: MouseEvent) => {
     const start = pointerStart;
