@@ -516,7 +516,7 @@ backend.saveViewState=async({state})=>{
 const open=async()=>{
  await state.handleSelectProject('a');
  const view=await mountHeadless(Project,{projectDetail:detail('a'),backend,
-  session:state.sessions.get('a'),onSessionSnapshot:state.retainUnmountedSession});
+  session:state.sessions.get('a'),onSessionSnapshot:state.retainUnmountedSession,notifyViewSave:state.notifyViewSave});
  app.$inject_state({activeView:view});await settle();
  return view;
 };
@@ -538,28 +538,70 @@ assert.deepEqual(get(state.projectState).openProjectIds,['b']);
 restored.$destroy();app.$destroy();clearMocks();
 `));
 
-test('a rejected view save after switching tabs names the original tab once and permits close', () => runSvelteTest(appFixture + String.raw`
+const viewSaveFixture = appFixture + String.raw`
 const {toast}=await import('./src/lib/utils/toast.ts');
-await state.handleSelectProject('a');
-const messages=[],writes=[];
+const first=Promise.withResolvers(),messages=[],writes=[];
 const stop=toast.subscribe(entry=>{if(entry)messages.push(entry);});
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
 const Project=await compileHeadless('ProjectView');
-const backend={loadViewState:async()=>({status:'missing',revision:'missing'}),cancelRequest:async()=>0,
- queryProjectRows:async()=>({rows:[],offset:0,total_rows:1,total_filtered_rows:1,
-  annotated_total:0,annotated_filtered:0,annotation_revision:0}),
- saveViewState:async({projectId,state})=>{
-  writes.push([projectId,state.search]);
-  throw {rejection:'Invalid search query'};
- }};
-const project=await mountHeadless(Project,{projectDetail:detail('a'),backend,onSessionSnapshot:state.retainUnmountedSession});
-await new Promise(resolve=>setImmediate(resolve));
-project.$capture_state().workspace.search.set('login |');await tick();
-await state.handleSelectProject('b');
-project.$destroy();
+const backend=state.backend;
+backend.loadViewState=async()=>({status:'missing',revision:'missing'});
+backend.queryProjectRows=async()=>({rows:[],offset:0,total_rows:1,total_filtered_rows:1,
+ annotated_total:0,annotated_filtered:0,annotation_revision:0});
+backend.saveViewState=async({projectId,state})=>{
+ writes.push([projectId,state.search]);
+ return writes.length===1?first.promise:'saved';
+};
+const switchAway=async(search,autosave=false)=>{
+ await state.handleSelectProject('a');
+ const project=await mountHeadless(Project,{projectDetail:detail('a'),backend,
+  onSessionSnapshot:state.retainUnmountedSession,notifyViewSave:state.notifyViewSave});
+ await settle();
+ project.$capture_state().workspace.search.set(search);await tick();
+ if(autosave){void project.$capture_state().flushPersist('a');await settle();}
+ await state.handleSelectProject('b');
+ project.$destroy();await settle();
+ assert.equal(get(state.projectState).selectedProjectId,'b');
+};
+`;
+
+test('a rejected view save after switching tabs names the original tab once and permits close', () => runSvelteTest(viewSaveFixture + String.raw`
+await switchAway('login |');
+first.reject({rejection:'Invalid search query'});
 await state.close.request();
 assert.equal(finished,1);
 assert.deepEqual(writes,[['a','login |']]);
 assert.deepEqual(messages,[{message:'Could not save view settings for a.csv. Invalid search query',tone:'error'}]);
+stop();app.$destroy();clearMocks();
+`));
+
+test('a failed teardown write identifies the source tab before close and keeps the edit for retry', () => runSvelteTest(viewSaveFixture + String.raw`
+const other=summary('b');other.meta.source_file_name='a.csv';
+backend.listProjects=async()=>({projects:[summary('a'),other],warnings:[]});
+await state.projectController.loadProjects(true);
+await switchAway('login');
+first.reject(Error('Database is locked'));await settle();
+assert.deepEqual(messages,[{message:'Could not save view settings for a.csv [a]. Database is locked',tone:'error'}]);
+await state.close.request();
+assert.equal(get(state.closeState).phase,'failed');
+assert.equal(finished,0);
+assert.deepEqual(writes,[['a','login']]);
+await state.close.retry();
+assert.equal(finished,1);
+assert.deepEqual(writes,[['a','login'],['a','login']]);
+assert.equal(messages.length,1);
+stop();app.$destroy();clearMocks();
+`));
+
+test('a conflict on an autosave shared with teardown names the original tab only once', () => runSvelteTest(viewSaveFixture + String.raw`
+await switchAway('login',true);
+first.resolve(null);await settle();
+assert.equal(messages.length,1);
+assert.match(messages[0].message,/a\.csv.*changed elsewhere.*Refresh/);
+assert.doesNotMatch(messages[0].message,/This tab|b\.csv/);
+await state.close.request();
+assert.equal(finished,1);
+assert.deepEqual(writes,[['a','login']]);
 stop();app.$destroy();clearMocks();
 `));
 

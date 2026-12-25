@@ -36,7 +36,7 @@
   import { createProjectController, type NavigationMode } from './lib/stores/projects';
   import { formatCount } from './lib/utils/formatCount';
   import { errorMessage } from './lib/errors';
-  import { copyWorkspaceSession, reportViewConflict, saveWorkspaceView, tabViewSaves } from './lib/workspace/session';
+  import { copyWorkspaceSession, saveWorkspaceView, tabViewSaves } from './lib/workspace/session';
   import type { WorkspaceSession } from './lib/workspace/session';
 
   // The window's native close guard is installed before any editable UI opens.
@@ -211,12 +211,16 @@ The project stays in Recent either way.`,
     for (const id of tabs.keys()) if (!retainedTabs.has(id)) tabs.delete(id);
   }
 
+  function tabName(id: string) {
+    const meta = projectsById.get(id)?.meta;
+    return tabLabels.get(id) || meta?.source_file_name || meta?.name || id;
+  }
+
   function bulkDraftMessage(ids: readonly string[], canWait = false) {
     for (const id of ids) {
       const edit = bulkEdit(id);
       if (!edit?.draft || (edit.busy && canWait)) continue;
-      const meta = projectsById.get(id)?.meta;
-      const name = tabLabels.get(id) || meta?.source_file_name || meta?.name || id;
+      const name = tabName(id);
       return edit.busy ? 'Wait for the bulk edit in ' + name + ' to finish.'
         : 'Apply or discard the bulk edit in ' + name + ' before closing.';
     }
@@ -238,10 +242,17 @@ The project stays in Recent either way.`,
 
   const retainUnmountedSession = (session: WorkspaceSession, saving?: Promise<void>) => {
     const snapshot = retainSession(session);
-    if (snapshot && saving) {
-      tabViewSaves.set(snapshot, saving);
-      void saving.then(() => reportViewConflict(snapshot.writer, message => showToast(message, 'error')), () => {});
-    }
+    if (snapshot && saving) tabViewSaves.set(snapshot, saving);
+    void saving?.catch(() => {});
+  };
+
+  const viewSaveMessage = (message: string, projectId: string) =>
+    `Could not save view settings for ${tabName(projectId)}. ${message}`;
+
+  const notifyViewSave = (message: string, projectId: string) => {
+    if (appDestroyed) return;
+    const notify = projectId === $projectState.selectedProjectId ? showToast : queueToast;
+    notify(viewSaveMessage(message, projectId), 'error');
   };
 
   const captureActive = () => {
@@ -495,10 +506,9 @@ The project stays in Recent either way.`,
     if (!session.writable) return;
     const previous = tabViewSaves.get(session);
     if (previous && await previous.then(() => true, () => false)) return;
-    const saving = saveWorkspaceView(backend, session.projectId, session.view, session.writer, message => showToast(message, 'error'));
+    const saving = saveWorkspaceView(backend, session.projectId, session.view, session.writer, { notify: notifyViewSave });
     tabViewSaves.set(session, saving);
     await saving;
-    reportViewConflict(session.writer, message => showToast(message, 'error'));
   };
 
   const retryRetainedViews = async (activeProjectId: string | null) => {
@@ -522,7 +532,7 @@ The project stays in Recent either way.`,
       }
     } catch (error) {
       const detail = errorMessage(error, 'Could not write view settings.');
-      throw new Error(`Could not save the tab's view. ${detail} Close the tab again to retry.`);
+      throw new Error(`${viewSaveMessage(detail, projectId)} Close the tab again to retry.`);
     }
   };
 
@@ -742,7 +752,7 @@ The project stays in Recent either way.`,
               getOpenLogs={() => openProjects.map(({ meta, temporary }) => {
                 const tab = sessions.get(meta.id);
                 return {
-                  id: meta.id, name: tabLabels.get(meta.id) || meta.source_file_name || meta.name,
+                  id: meta.id, name: tabName(meta.id),
                   columnsMeta: meta.columns, view: tab?.view, temporary,
                 };
               })}
@@ -759,6 +769,7 @@ The project stays in Recent either way.`,
               saveDateTimeFormat={projectController.saveDateTimeFormat}
               extractError={$extractState.error?.projectId === $projectState.selectedProjectId ? $extractState.error.message : null}
               onSessionSnapshot={retainUnmountedSession}
+              {notifyViewSave}
               on:refresh={handleRefreshRequest}
               on:summary={handleSummaryUpdate}
               on:iocsSaved={event => projectController.updateIocs(event.detail.projectId, event.detail.entries)}

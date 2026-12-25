@@ -19,7 +19,6 @@
   import type { Backend, ExportProjectArgs, OpenGroupCsvArgs, SaveDateTimeFormat } from '../backend';
   import type { ExtractIntent, ExtractPending } from '../patterns/extractTypes';
   import { errorMessage } from '../errors';
-  import { showToast } from '../utils/toast';
   import { buildExportArgs, exportFileName } from '../exports/exportFlow';
   import './project-view.css';
   import './filters/filters.css';
@@ -29,7 +28,7 @@
 
   import { cloneTree } from '../workspace/viewState';
   import type { GroupPanelSettings, SavedGroupPanel } from '../analysis/grouping';
-  import type { WorkspaceSession } from '../workspace/session';
+  import type { ViewSaveNotice, WorkspaceSession } from '../workspace/session';
   import {
     MEMO_COL_WIDTH, MIN_MEMO_WIDTH, MAX_MEMO_WIDTH,
     WIDTH_LIMIT_CHARS, CHAR_PIXEL, COLUMN_PADDING, clampDataWidth,
@@ -75,6 +74,7 @@
   export let session: WorkspaceSession | null = null;
   export let bulkEditor: ReturnType<typeof createBulkEditor> | undefined = undefined;
   export let onSessionSnapshot: (session: WorkspaceSession, saving?: Promise<void>) => void = () => {};
+  export let notifyViewSave: ViewSaveNotice;
   export let closing = false;
   export let temporary = false;
   export let extractPending: ExtractPending | null = null;
@@ -258,7 +258,6 @@
     if ($pendingFilters?.resetScroll) return 0;
     return $pendingFilters?.restoredRow ?? queries.pendingPosition?.logicalRow ?? rowOffset();
   }
-  const viewSource = projectDetail.project.meta.source_file_name || projectDetail.project.meta.name;
   const view = createWorkspaceView(workspace, {
     backend,
     isReady: () => initialized && !destroyed,
@@ -275,10 +274,8 @@
       return body?.isConnected ? body.scrollLeft : get(scrollLeft);
     },
     signature: () => queries.signature,
-    notify: (message) => {
-      if (destroyed) showToast(`Could not save view settings for ${viewSource}. ${message}`, 'error');
-      else dispatch('notify', { message, tone: 'error' });
-    },
+    notify: (message) => dispatch('notify', { message, tone: 'error' }),
+    notifySave: notifyViewSave,
   });
   const { flushPersist, schedulePersist } = view;
   export const canFlushView = view.canFlush;
@@ -804,8 +801,7 @@
     if (annotationRefreshTimer) clearTimeout(annotationRefreshTimer);
     const snapshot = snapshotSession();
     // Snapshot the owned stores before disposal releases the row cache.
-    const saving = closePrepared || temporary ? undefined : flushPersist(projectDetail.project.meta.id, false, true);
-    void saving?.catch(() => {});
+    const saving = closePrepared || temporary ? undefined : flushPersist(projectDetail.project.meta.id, true, true);
     if (snapshot) onSessionSnapshot(snapshot, saving);
     destroyed = true;
     workspace.dispose();

@@ -16,13 +16,12 @@ export interface WorkspaceViewport {
 
 export interface ViewWriter {
   revision: string | null;
-  notified?: boolean;
 }
 
-export function reportViewConflict(writer: ViewWriter | undefined, notify: (message: string) => void) {
-  if (writer?.revision !== null || writer.notified) return;
-  writer.notified = true;
-  notify("View settings changed elsewhere. This tab stopped saving its view. Refresh to load the saved settings. Annotations still save normally.");
+export type ViewSaveNotice = (message: string, projectId: string) => void;
+export interface ViewSaveFeedback {
+  notify: ViewSaveNotice;
+  notifyOnError?: boolean;
 }
 
 /** Inactive tabs retain controls and row IDs, never row data or page caches. */
@@ -71,7 +70,7 @@ export function saveWorkspaceView(
   projectId: string,
   state: ViewState,
   writer: ViewWriter = { revision: "missing" },
-  notify?: (message: string) => void,
+  feedback?: ViewSaveFeedback,
 ): Promise<void> {
   return acceptSave(() => {
     const snapshot = structuredClone(state);
@@ -79,6 +78,9 @@ export function saveWorkspaceView(
     const next = previous.catch(() => {}).then(async () => {
       if (writer.revision === null) return;
       writer.revision = await backend.saveViewState({ projectId, state: snapshot, expectedRevision: writer.revision });
+      if (writer.revision === null) {
+        feedback?.notify("View settings changed elsewhere. Refresh to load the saved settings and resume saving. Annotations still save normally.", projectId);
+      }
     });
     pendingSaves.set(projectId, next);
     void next.finally(() => {
@@ -86,9 +88,10 @@ export function saveWorkspaceView(
     }).catch(() => {});
     return next;
   }).catch(error => {
-    if (!notify || isJobLimitError(error) || !isStorageRejected(error)) throw error;
     // An incomplete query can be edited again, but cannot be flushed by retrying close.
-    notify(errorMessage(error, "View settings were not saved."));
+    const rejected = !isJobLimitError(error) && isStorageRejected(error);
+    if (feedback && (rejected || feedback.notifyOnError)) feedback.notify(errorMessage(error, "View settings were not saved."), projectId);
+    if (!feedback || !rejected) throw error;
   });
 }
 

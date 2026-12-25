@@ -2,9 +2,9 @@ import { get } from "svelte/store";
 import type { Backend } from "../backend";
 import type { LoadProjectResponse, LoadViewStateResult, ViewState } from "../types";
 import type { WorkspaceController } from "./controller";
-import type { ViewWriter, WorkspaceSession, WorkspaceViewport } from "./session";
+import type { ViewSaveFeedback, ViewSaveNotice, ViewWriter, WorkspaceSession, WorkspaceViewport } from "./session";
 import { cloneTree, type SavedView } from "./viewState.ts";
-import { reportViewConflict, saveWorkspaceView, tabViewSaves, waitForWorkspaceSave } from "./session.ts";
+import { saveWorkspaceView, tabViewSaves, waitForWorkspaceSave } from "./session.ts";
 import { restoreView } from "./viewStateMapping.ts";
 import { pruneGroupGranularities, type GroupPanelState } from "../analysis/grouping.ts";
 
@@ -20,6 +20,7 @@ interface ViewOptions {
   /** Temporary projects keep tab snapshots in memory but never load or save view_state. */
   persist?: boolean;
   notify: (message: string) => void;
+  notifySave?: ViewSaveNotice;
 }
 
 /** View persistence and lightweight tab snapshots share a single projection. */
@@ -100,23 +101,21 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       ...(viewport.viewport ? { viewport: viewport.viewport } : {}),
     };
   };
-  type ViewSave = { signature: string; saving: Promise<void> };
+  type ViewSave = { signature: string; saving: Promise<void>; feedback?: ViewSaveFeedback };
   let saves: { latest?: ViewSave; confirmed?: ViewSave } = {};
-  const rememberSave = (signature: string, saving: Promise<void>) => {
+  const rememberSave = (next: ViewSave) => {
     const owner = saves;
-    const next = { signature, saving };
     owner.latest = next;
     // Writes settle in order. A failed edit leaves the last successful view intact.
-    void saving.then(
+    void next.saving.then(
       () => { owner.confirmed = next; },
       () => { if (owner.latest === next) owner.latest = owner.confirmed; },
     );
-    return saving;
   };
   const markRestored = (session: WorkspaceSession | null) => {
     if (!writable) return;
     const saving = session ? tabViewSaves.get(session) : Promise.resolve();
-    if (saving) rememberSave(JSON.stringify(buildViewState()), saving);
+    if (saving) rememberSave({ signature: JSON.stringify(buildViewState()), saving });
   };
   const markRestoredRow = (requested: number, actual: number) => {
     if (requested === actual || !saves.latest) return;
@@ -130,19 +129,19 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     if (!canFlush(projectId)) return;
     const state = buildViewState();
     const signature = JSON.stringify(state);
-    const owner = writer;
-    try {
-      // An unchanged tab must wait for its own write without overwriting a
-      // newer view saved by another process. A save rejection can still reach
-      // the app after the originating tab has been unmounted.
-      await (saves.latest?.signature === signature ? saves.latest.saving
-        : rememberSave(signature, saveWorkspaceView(options.backend, projectId, state, owner, options.notify)));
-      if (!disposed && owner === writer) reportViewConflict(owner, notify);
-    } catch (error) {
-      console.error("[view] failed to save view state:", error);
-      if (notifyOnError) notify("Failed to save view settings. Evidence and annotations are unchanged.");
-      if (strict) throw error;
+    // The write owns its notification even when autosave and teardown await it together.
+    let latest = saves.latest;
+    if (latest?.signature !== signature) {
+      const feedback = { notify: options.notifySave ?? options.notify, notifyOnError };
+      const saving = saveWorkspaceView(options.backend, projectId, state, writer, feedback);
+      latest = { signature, saving, feedback };
+      rememberSave(latest);
+    } else if (latest.feedback && !notifyOnError) {
+      // An explicit close joining an autosave owns the retry warning.
+      latest.feedback.notifyOnError = false;
     }
+    if (strict) return latest.saving;
+    await latest.saving.catch(error => console.error("[view] failed to save view state:", error));
   };
   const schedulePersist = () => {
     if (suspended || !canSave()) return;

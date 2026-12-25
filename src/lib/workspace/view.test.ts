@@ -467,6 +467,29 @@ test("a busy storage queue leaves the same view eligible for retry without recor
   workspace.dispose();
 });
 
+test("a pending autosave and its final flush share one failure notice unless close owns the warning", async () => {
+  for (const switching of [true, false]) {
+    const id = switching ? "switching" : "closing";
+    const gate = deferred<void>();
+    let writes = 0;
+    const { workspace, view, notices } = setup({ saveViewState: async () => {
+      writes++;
+      await gate.promise;
+      throw Error("Storage offline");
+    } }, id);
+    const autosave = view.flushPersist(id);
+    const final = view.flushPersist(id, switching, true);
+    if (switching) workspace.dispose();
+    gate.resolve();
+    await assert.rejects(final, /Storage offline/);
+    await autosave;
+    await assert.rejects(flushAllSaves(), /save or export failed/);
+    assert.equal(writes, 1);
+    assert.deepEqual(notices, switching ? ["Storage offline"] : []);
+    if (!switching) workspace.dispose();
+  }
+});
+
 test("a strict close retries failed changes but accepts a revert to the last confirmed view", async () => {
   let fail = true;
   const writes: ViewState[] = [];
