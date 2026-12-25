@@ -3,10 +3,7 @@
 mod column;
 pub(crate) use column::AnalysisColumn;
 
-use std::{
-    collections::{HashMap, HashSet},
-    path::PathBuf,
-};
+use std::collections::{HashMap, HashSet};
 
 use polars::prelude::{DataFrame, Series};
 use uuid::Uuid;
@@ -18,8 +15,9 @@ use crate::{
     jobs::JobContext,
     models::{ColumnMeta, FlagEntry, ProjectMeta},
     project_io::ProjectBatchReader,
+    source_identity::DataRevision,
     storage::{self, AnnotationFields},
-    store::ProjectsStore,
+    store::{ProjectData, ProjectsStore},
     value_utils::{json_kind, CellColumns},
 };
 
@@ -41,8 +39,7 @@ pub(super) fn analysis_values<'a>(
 
 pub(crate) struct AnalysisSource {
     pub meta: ProjectMeta,
-    pub path: PathBuf,
-    revision: [u8; 32],
+    pub revision: DataRevision,
     pub rows: RowSet,
     pub result_token: Option<String>,
     pub annotation_version: storage::AnnotationVersion,
@@ -109,10 +106,12 @@ impl AnalysisSource {
         finish: impl FnOnce(Self, rusqlite::Transaction<'_>) -> Result<T, AppError>,
     ) -> Result<T, AppError> {
         job.check_cancelled()?;
-        let path = store.project_dir(&project_id).join("data.parquet");
-        let revision = crate::source_identity::revision(&path);
-        let (meta, _, mut db) = store.open_project_data(&project_id)?;
-        let revision = revision.map_err(anyhow::Error::from)?;
+        let ProjectData {
+            meta,
+            revision,
+            mut db,
+            ..
+        } = store.open_project_data(&project_id)?;
         spec.resolve_search_labels(&meta.columns)?;
         // Keep internal predicates outside the user's condition budget.
         if extra.as_ref().is_some_and(|node| node.reads_tags()) {
@@ -139,6 +138,7 @@ impl AnalysisSource {
                 &stage,
                 ids,
                 QueryScope {
+                    revision: &revision,
                     annotations: None,
                     within,
                 },
@@ -153,7 +153,8 @@ impl AnalysisSource {
             _ => None,
         };
         let tx = db.transaction().map_err(anyhow::Error::from)?;
-        let ordered = query::ordered_rows(store, &meta, &spec, &tx, matches.as_ref(), job)?;
+        let ordered =
+            query::ordered_rows(store, &meta, &revision, &spec, &tx, matches.as_ref(), job)?;
         let result = ordered.result;
         if let MatchScope::Table { expected } = scope {
             check_result(result.result_token.as_deref(), expected)?;
@@ -170,7 +171,6 @@ impl AnalysisSource {
         };
         finish(
             Self {
-                path,
                 revision,
                 meta,
                 rows: ids,
@@ -182,14 +182,7 @@ impl AnalysisSource {
     }
 
     pub(crate) fn verify_revision(&self) -> Result<(), AppError> {
-        if crate::source_identity::revision(&self.path).map_err(anyhow::Error::from)?
-            != self.revision
-        {
-            return Err(AppError::Conflict(
-                "The source data changed. Try again.".into(),
-            ));
-        }
-        Ok(())
+        self.revision.verify()
     }
 
     pub(super) fn visit_batches(
@@ -249,14 +242,14 @@ impl AnalysisSource {
         name: &str,
         job: &JobContext,
     ) -> Result<ColumnKind, AppError> {
-        if let Ok(Some(kind)) = cached_column_kind(&self.path, name) {
+        if let Ok(Some(kind)) = cached_column_kind(&self.revision.path, name) {
             job.check_cancelled()?;
             return Ok(kind);
         }
         let mut inferred = KindFlags::default();
         let field = self.meta.require_column(name)?;
         let projection = CellColumns::projection(&self.meta, [field]);
-        let mut reader = ProjectBatchReader::open(&self.path, &projection)?;
+        let mut reader = ProjectBatchReader::open(&self.revision.path, &projection)?;
         while let Some(batch) = reader.next_with_job(job) {
             let batch = batch?;
             let series = analysis_values(&batch.frame, field)?;
@@ -285,33 +278,15 @@ impl AnalysisSource {
         let columns = &projection;
         let reader = match &self.rows {
             RowSet::Range { excluded, .. } => {
-                ProjectBatchReader::excluding(&self.path, columns, excluded)
+                ProjectBatchReader::excluding(&self.revision.path, columns, excluded)
             }
             RowSet::Ids(ids) if ids.len() < self.meta.total_records => {
-                ProjectBatchReader::for_rows(&self.path, columns, ids)
+                ProjectBatchReader::for_rows(&self.revision.path, columns, ids)
             }
-            _ => ProjectBatchReader::open(&self.path, columns),
+            _ => ProjectBatchReader::open(&self.revision.path, columns),
         };
         reader.map_err(AppError::from)
     }
-}
-
-pub(super) fn selected_annotations(
-    store: &ProjectsStore,
-    meta: &ProjectMeta,
-    rows: &RowSet,
-    job: &JobContext,
-) -> Result<HashMap<usize, FlagEntry>, AppError> {
-    job.check_cancelled()?;
-    let mut db = storage::existing_annotation_connection(&store.database_path(&meta.id))?;
-    let tx = db.transaction().map_err(anyhow::Error::from)?;
-    scoped_annotations(
-        &tx,
-        meta.total_records,
-        Some(rows),
-        AnnotationFields::Full,
-        job,
-    )
 }
 
 pub(super) fn scoped_annotations(

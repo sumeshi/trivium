@@ -10,6 +10,7 @@ use polars::prelude::{
 
 use crate::models::{ColumnMeta, ProjectMeta};
 use crate::source_file::open_data_file;
+use crate::source_identity::DataRevision;
 
 mod footer;
 mod page;
@@ -84,13 +85,14 @@ pub fn read_project_schema_and_row_count(path: &Path) -> Result<(Vec<String>, us
 pub(crate) fn project_data_schema(
     path: &Path,
     meta: &ProjectMeta,
-) -> Result<std::sync::Arc<[String]>> {
+) -> Result<(std::sync::Arc<[String]>, DataRevision)> {
     let mut file = match open_data_file(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             bail!("Project data file missing.")
         }
         file => file?,
     };
+    let revision = DataRevision::read(path, &file)?;
     let footer = footer::read(&mut file).context("Cannot read the project data footer.")?;
     let matches_id = match footer.project_ids.as_slice() {
         [Some(id)] => *id == meta.id.to_string(),
@@ -120,7 +122,7 @@ pub(crate) fn project_data_schema(
     {
         bail!("Project data columns do not match project.sqlite.");
     }
-    Ok(schema.clone())
+    Ok((schema.clone(), revision))
 }
 
 fn project_identity(id: uuid::Uuid) -> KeyValueMetadata {

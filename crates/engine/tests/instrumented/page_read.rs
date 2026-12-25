@@ -344,6 +344,65 @@ fn sorted_pages_keep_the_requested_order_without_a_full_frame() {
 }
 
 #[test]
+fn changed_evidence_cannot_publish_or_cache_analysis_rows() {
+    use serde_json::{from_value, json};
+    use std::{sync::Arc, time::Duration};
+    use trivium_engine::{
+        error::AppError,
+        jobs::{queue_job, JobKind},
+        ops::{
+            dupes::duplicate_rows_page, rows::result_cache_stats,
+            surround::surrounding_rows_with_job,
+        },
+    };
+
+    let _guard = common::serial();
+    let (root, store) = common::workspace();
+    let csv = root.path().join("events.csv");
+    fs::write(
+        &csv,
+        "time,key\n2025-04-15T00:00:02Z,A\n2025-04-15T00:00:01Z,A\n",
+    )
+    .unwrap();
+    let project_id = common::import(&store, &csv);
+    let columns = common::column_ids(&store, project_id);
+    clear_result_cache();
+    let change_during_scan = || {
+        let path = store.project_dir(&project_id).join("data.parquet");
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        JobContext::with_job(
+            queue_job(JobKind::Analysis, Some(project_id)).unwrap(),
+            Some(Arc::new(move |progress| {
+                if progress.total == Some(progress.done) {
+                    fs::File::options()
+                        .write(true)
+                        .open(&path)
+                        .unwrap()
+                        .set_modified(modified + Duration::from_secs(10))
+                        .unwrap();
+                }
+            })),
+        )
+    };
+    let duplicates = json!({
+        "projectId": project_id, "mode": "duplicates", "columns": [columns["key"]], "limit": 1
+    });
+    let nearby = json!({
+        "projectId": project_id, "mode": "neighbors", "count": 1,
+        "column": columns["time"], "rowIndex": 0
+    });
+    let page = duplicate_rows_page(
+        &store,
+        from_value(duplicates).unwrap(),
+        &change_during_scan(),
+    );
+    assert!(matches!(page, Err(AppError::Conflict(_))), "{page:?}");
+    let all = surrounding_rows_with_job(&store, from_value(nearby).unwrap(), &change_during_scan());
+    assert!(matches!(all, Err(AppError::Conflict(_))), "{all:?}");
+    assert_eq!(result_cache_stats().entries, 0);
+}
+
+#[test]
 fn analysis_pages_reuse_only_the_row_ids_across_annotation_edits() {
     use serde_json::{from_value, json};
     use trivium_engine::{

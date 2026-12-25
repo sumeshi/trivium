@@ -29,7 +29,7 @@ interface Navigation {
 export function createResultTabs(backend: Backend, projects: ReturnType<typeof createProjectController>, nav: Navigation) {
   const pending = writable<Pending | null>(null);
   const report = (message: string) => showToast(message, 'error');
-  const extractions = createExtractScan(backend, projects.discardTemporaryProject, report);
+  const extractions = createExtractScan(backend, report);
   const isOpen = (id: string) => get(projects.state).openProjectIds.includes(id);
 
   function cancelAnalysisTab(retiring?: readonly string[]) {
@@ -48,7 +48,7 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
   async function publish(result: ProjectSummary, source: Pending | null) {
     const id = result.meta.id;
     if (nav.closing() || (source && (get(pending) !== source || !allOpen(source.dependencies)))) {
-      await projects.discardTemporaryProject(id);
+      await backend.deleteProject(id);
       return;
     }
     // After publication the new tab owns its detail read.

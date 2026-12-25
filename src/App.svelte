@@ -108,7 +108,6 @@ The project stays in Recent either way.`,
       if (draft) throw new Error(draft);
       await activeView?.flushForClose();
       await retryUnmountedTabViews();
-      await projectController.cleanupTemporaryProjects(tick);
     },
     seal: sealSaveAdmission,
     finish: () => invoke<void>('finish_app_close'),
@@ -433,23 +432,31 @@ The project stays in Recent either way.`,
     }
   };
 
+  async function followProjectLink(projectId: string, visit: (view: ProjectView, current: () => boolean) => void) {
+    const guard = () => projectController.navigationGuard(() =>
+      projectId === $projectState.selectedProjectId && !workspaceBlocked && !sidebarOpen);
+    let current = guard();
+    if (projectId !== $projectState.selectedProjectId &&
+      !await handleSelectProject(projectId, () => { current = guard(); })) return;
+    if (current() && activeView) visit(activeView, current);
+  }
+
   async function jumpToSource({ projectId, rowIndex }: import('./lib/analysis/logs').RowTarget) {
     if (!projectsById.has(projectId)) {
       showToast('The source project is no longer available.', 'error');
       return;
     }
-    if (projectId !== $projectState.selectedProjectId && !await handleSelectProject(projectId)) return;
-    if (projectId === $projectState.selectedProjectId) activeView?.jumpFromLog(projectId, rowIndex);
+    await followProjectLink(projectId, (view, current) => view.jumpFromLog(projectId, rowIndex, current));
   }
 
-  const handleSelectProject = async (selection: string | string[]) => {
+  const handleSelectProject = async (selection: string | string[], onActivate?: () => void) => {
     const projectId = typeof selection === 'string' ? selection : selection[0];
     if (editsBlocked() || (projectId !== $projectState.selectedProjectId && !canLeaveProject())) return;
     const owner = sidebarOpen ? claimSidebar(projectId) : null;
     try {
       return await acceptSave(async () => {
         captureActive();
-        const ready = await readProject(() => projectController.selectProject(selection), 'Failed to load project data.');
+        const ready = await readProject(() => projectController.selectProject(selection, onActivate), 'Failed to load project data.');
         if (ready && owner !== null) closeSidebar(owner);
         await tick();
         return ready;
@@ -461,7 +468,7 @@ The project stays in Recent either way.`,
   };
 
   const canOpenTimelineFor = (projectId: string) => {
-    if (editsBlocked() || closing || analysisBusy) return false;
+    if (workspaceBlocked || sidebarOpen || analysisBusy) return false;
     if (!$projectState.openProjectIds.includes(projectId)
       || $projectState.deletingProjectIds.includes(projectId)) return false;
     if (!activeView) return false;
@@ -472,15 +479,11 @@ The project stays in Recent either way.`,
 
   const handleOpenTimeline = async (projectId: string) => {
     if (!canOpenTimelineFor(projectId)) return;
-    if (projectId !== $projectState.selectedProjectId) {
-      if (!await handleSelectProject(projectId)) return;
-      await tick();
-      if ($projectState.selectedProjectId !== projectId || !canOpenTimelineFor(projectId)) return;
-    }
-    if (!activeView) return;
-    if (activeView.openTimeline() === false) {
-      showToast('Could not open the unified timeline right now.', 'error');
-    }
+    await followProjectLink(projectId, (view, current) => {
+      if (canOpenTimelineFor(projectId) && !view.openTimeline(current)) {
+        showToast('Could not open the unified timeline right now.', 'error');
+      }
+    });
   };
 
   const saveInactiveTabView = async (session: WorkspaceSession) => {

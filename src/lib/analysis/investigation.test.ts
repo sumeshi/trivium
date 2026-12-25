@@ -41,6 +41,10 @@ test("unvisited tabs use saved filters and visibility without silently widening 
   assert.equal((await configureLog(api, tab, kinds)).filterSummary.active, false);
   status = "unreadable";
   await assert.rejects(configureLog(api, tab, kinds), /saved settings/);
+  const temporary = await configureLog({ loadViewState: async () => assert.fail("temporary tabs have no saved view") },
+    { ...tab, temporary: true }, kinds);
+  assert.equal(temporary.enabled, false);
+  assert.equal(temporary.filterSummary.active, false);
 });
 
 test("configureLog drops idle search columns but keeps them for an unscoped rule", async () => {
@@ -272,6 +276,76 @@ try {
   assert.deepEqual(submitted.logs[0].fields,['msg','host','client','id','os']);
   assert.deepEqual(submitted.logs[1].fields,['t','client','msg','ip','id']);
 } finally {panel.$destroy();}
+`));
+
+test('changing another log keeps the current count, while changing its own scope cancels it', () => runSvelteTest(String.raw`
+const {createOwnedRequests}=await import('./src/lib/workspace/requests.ts');
+globalThis.__workspace={createReadScope:createOwnedRequests};
+const kinds={sent:'datetime',received:'datetime'};
+const logs=['a','b'].map(id=>({id,name:id,columnsMeta:Object.keys(kinds).map(id=>({id,label:id})),view:{
+  hiddenColumns:[],columnWidths:{},logicalRow:0,sortKey:null,sortDirection:'asc',
+  search:'vpn',flagFilter:'all',bookmarkedOnly:false,searchColumns:[],condition:null,
+}}));
+const reads=[],cancelled=[];
+const backend={
+  loadColumnKinds:async()=>kinds,
+  countLog:args=>new Promise(resolve=>reads.push({...args,resolve})),
+  cancelRequest:async id=>cancelled.push(id),
+};
+let timer;
+globalThis.setTimeout=fn=>{timer=fn;};
+const panel=await mountHeadless(await compileHeadless('investigation/LogOptions'),{
+  projectDetail:{project:{meta:{id:'a'}},column_kinds:kinds},logs,backend,
+});
+const state=panel.$capture_state;
+const change=async(id,patch)=>{
+  panel.$set({sources:state().sources.map(log=>log.id===id?{...log,...patch}:log)});
+  await tick();
+};
+try {
+  await new Promise(resolve=>setImmediate(resolve));await tick();
+  const first=timer();
+  await change('b',{enabled:false});
+  reads[0].resolve({expectedCount:5});
+  await first;await timer();await tick();
+  assert.deepEqual(reads.map(r=>r.projectId),['a']);
+  assert.deepEqual(cancelled,[]);
+  assert.equal(state().total,5);
+  await change('a',{time:'received'});
+  const second=timer();
+  panel.$set({within:false});await tick();
+  assert.deepEqual(cancelled,[reads[1].requestId]);
+  const third=timer();
+  assert.equal(reads[2].time,'received');
+  assert.equal(reads[2].filters.search,'');
+  await change('a',{enabled:false});
+  assert.deepEqual(cancelled,[reads[1].requestId,reads[2].requestId]);
+  reads[2].resolve({expectedCount:9});reads[1].resolve({expectedCount:6});
+  await Promise.all([second,third]);await tick();
+  assert.equal(state().total,0);
+} finally { panel.$destroy(); }
+`));
+
+test('closing the comparison picker with the original fields keeps the current page', () => runSvelteTest(String.raw`
+const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
+const workspace=globalThis.__workspace=createWorkspaceController();
+const rows=Array.from({length:10},(_,index)=>({index,cells:{host:{kind:'string',text:'host'+index}}}));
+workspace.queryCountKnown.set(true);
+workspace.rowSelection.set({ids:new Set(rows.map(r=>r.index))});
+const view=await mountHeadless(await compileHeadless('investigation/RowComparison'),{
+  projectDetail:{project:{meta:{id:'case',columns:[{id:'host',label:'Host'}]}},columns:['host']},
+  backend:{getComparisonRows:async()=>rows},snapshot:workspace.captureRows('selection'),
+});
+try {
+  await new Promise(resolve=>setImmediate(resolve));await tick();
+  view.$set({offset:8});await tick();
+  const page=view.$capture_state().page;
+  assert.deepEqual(page.map(p=>p.indices),[[9]]);
+  view.$set({choosingFields:true,pendingIgnored:new Set(['host'])});await tick();
+  view.$set({pendingIgnored:new Set()});await tick();
+  view.$set({choosingFields:false});await tick();
+  assert.equal(view.$capture_state().page,page,'retain the keyed table and its scroll position');
+} finally {view.$destroy();workspace.dispose();}
 `));
 
 test('row comparison keeps rendered rows while reloading after ignored-field changes', () => runSvelteTest(String.raw`

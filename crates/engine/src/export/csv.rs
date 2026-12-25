@@ -113,7 +113,6 @@ pub fn export_project_with_job(
         }
     };
     let destination = Path::new(&payload.destination);
-    let validate = || validate_destination(destination, store, payload.allow_overwrite);
     AnalysisSource::open_matching(
         store,
         payload.project_id,
@@ -130,7 +129,11 @@ pub fn export_project_with_job(
                 include_annotations.then_some(tx),
                 payload.columns.as_deref(),
                 destination,
-                validate,
+                || {
+                    let mode = validate_destination(destination, store, payload.allow_overwrite)?;
+                    source.verify_revision()?;
+                    Ok(mode)
+                },
                 job,
             )
         },
@@ -303,7 +306,6 @@ fn write_source(
             ));
         }
         drop(tx);
-        source.verify_revision()?;
         if let Some(sorter) = sorter {
             job.report_progress(2, Some(3), Some("Ordering CSV".into()));
             sorter.finish(job)?.write_in_order(writer, written, job)?;

@@ -787,6 +787,36 @@ fn timestamp_less_single_log_with_no_matches_is_rejected() {
 }
 
 #[test]
+fn opening_matches_checks_the_preview_before_copying_annotations() {
+    let (_root, store, project_id, _) = setup();
+    let job = JobContext::none();
+    let query = |literal: &str| LogQuery {
+        project_id,
+        time: None,
+        literal: literal.into(),
+        filters: QueryFilters::default(),
+    };
+    let preview = |text| count_log(&store, query(text), &job).unwrap();
+    let open = |count| open_logs_csv(&store, timeline_input(query("beta"), count, vec![]), &job);
+    // Both sets have three matches. Only the new set contains the damaged note.
+    let original = preview("alpha");
+    let current = preview("beta");
+    rusqlite::Connection::open(store.database_path(&project_id))
+        .unwrap()
+        .execute(
+            "INSERT INTO annotations(row_id,entry,flagged) VALUES(2,'invalid',0)",
+            [],
+        )
+        .unwrap();
+    assert!(matches!(
+        open(original),
+        Err(trivium_engine::error::AppError::StaleResult(_))
+    ));
+    assert!(open(current).is_err());
+    assert_eq!(store.try_all().unwrap().len(), 1);
+}
+
+#[test]
 fn opening_matches_copies_the_annotations_that_selected_the_rows() {
     use trivium_engine::jobs::{queue_job, JobKind, ProgressFn};
 

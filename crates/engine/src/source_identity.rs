@@ -88,7 +88,7 @@ fn hash_optional_time(hash: &mut Sha256, time: Option<SystemTime>) {
     }
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct SourceStamp {
     pub len: u64,
     digest: Output<Sha256>,
@@ -150,6 +150,32 @@ pub(crate) fn revision(path: &Path) -> io::Result<[u8; 32]> {
     #[cfg(not(windows))]
     let stamp = SourceStamp::from_metadata(&fs::metadata(path)?)?;
     Ok(stamp.digest.into())
+}
+
+/// Keep the identity of the handle whose Parquet footer was checked against SQLite.
+/// Workspace copies can share a project ID, so cache keys also include the path.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct DataRevision {
+    pub path: Box<Path>,
+    pub identity: [u8; 32],
+}
+
+impl DataRevision {
+    pub fn read(path: &Path, file: &File) -> io::Result<Self> {
+        Ok(Self {
+            path: path.into(),
+            identity: SourceStamp::read(file)?.digest.into(),
+        })
+    }
+
+    pub fn verify(&self) -> Result<(), AppError> {
+        if revision(&self.path).map_err(anyhow::Error::from)? != self.identity {
+            return Err(AppError::Conflict(
+                "The source data changed. Try again.".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 // Cover the entire preview even when a four-byte BOM precedes it.

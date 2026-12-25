@@ -83,7 +83,7 @@ pub(super) fn resolve_once(
                 Some(cached) => Ok(cached),
                 None => resolve().and_then(|cached| {
                     job.check_cancelled()?;
-                    cache_store(key.clone(), cached.clone());
+                    cache_store(key.clone(), cached.clone())?;
                     Ok(cached)
                 }),
             };

@@ -1,5 +1,5 @@
 //! Require explicit overwrite consent and protect managed storage and original evidence files.
-use crate::{error::AppError, store::ProjectsStore};
+use crate::{error::AppError, source_identity::SourceStamp, store::ProjectsStore};
 use anyhow::Context;
 use std::{
     collections::HashSet,
@@ -9,10 +9,10 @@ use std::{
 
 /// The validator is the single source of overwrite authorization for the
 /// final filesystem operation; a preceding existence check is not a lock.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PublishMode {
     CreateNew,
-    Replace,
+    Replace(SourceStamp),
 }
 
 fn normalize(path: &Path) -> PathBuf {
@@ -69,28 +69,28 @@ pub(crate) fn validate_destination(
     store: &ProjectsStore,
     allow_overwrite: bool,
 ) -> Result<PublishMode, AppError> {
-    let allow_overwrite = match &store.selected_output {
-        Some(selection) => selection.check(destination)? && allow_overwrite,
-        None => allow_overwrite,
-    };
-    if !existing_output(destination, store)? {
-        return Ok(PublishMode::CreateNew);
+    let current = existing_output(destination, store)?;
+    if let Some(selection) = &store.selected_output {
+        selection.check(destination, &current)?;
     }
+    let Some(stamp) = current else {
+        return Ok(PublishMode::CreateNew);
+    };
     if !allow_overwrite {
         return Err(AppError::OverwriteRequired(format!(
             "Overwrite confirmation required: {}",
             destination.display()
         )));
     }
-    Ok(PublishMode::Replace)
+    Ok(PublishMode::Replace(stamp))
 }
 
 /// Managed case and configuration trees are not export directories. Desktop
 /// preference paths are configured explicitly or detected from the desktop
 /// workspace layout; an ordinary CLI store's parent stays usable.
-fn existing_output(destination: &Path, store: &ProjectsStore) -> Result<bool, AppError> {
+fn existing_output(output: &Path, store: &ProjectsStore) -> Result<Option<SourceStamp>, AppError> {
     let (directories, files) = store.managed_output_paths();
-    let destination_path = canonical_path(destination).context("failed to resolve output path")?;
+    let destination_path = canonical_path(output).context("failed to resolve output path")?;
     for directory in &directories {
         let path = canonical_path(directory).context("failed to resolve managed storage")?;
         if matches_managed_path(&destination_path, &path, true) {
@@ -103,9 +103,9 @@ fn existing_output(destination: &Path, store: &ProjectsStore) -> Result<bool, Ap
             return Err(managed_error());
         }
     }
-    let destination = match regular_file_identity(destination) {
+    let destination = match regular_file_identity(output) {
         Ok(identity) => identity,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
             return Err(AppError::InvalidInput(
                 "Choose a regular file as the output destination.".into(),
@@ -155,7 +155,13 @@ fn existing_output(destination: &Path, store: &ProjectsStore) -> Result<bool, Ap
             return Err(managed_error());
         }
     }
-    Ok(true)
+    // A long scan can outlive the directory entry that the handle refers to.
+    if !same_file_if_present(output, &destination).map_err(|_| output_changed())? {
+        return Err(output_changed());
+    }
+    Ok(Some(
+        SourceStamp::read(destination.as_file()).context("failed to inspect output revision")?,
+    ))
 }
 
 // A partial scan can never authorize replacing an existing file.
@@ -225,11 +231,25 @@ type SelectionIdentity = same_file::Handle;
 pub struct SelectedOutput {
     path: PathBuf,
     directory: SelectionIdentity,
-    file: Option<SelectionIdentity>,
+    file: Option<SourceStamp>,
 }
 
 impl SelectedOutput {
     pub fn capture(path: &Path) -> io::Result<Self> {
+        let directory = Self::directory(path)?;
+        let file = match regular_file_identity(path) {
+            Ok(file) => Some(SourceStamp::read(file.as_file())?),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        Ok(Self {
+            path: path.to_owned(),
+            directory,
+            file,
+        })
+    }
+
+    fn directory(path: &Path) -> io::Result<SelectionIdentity> {
         let parent = path
             .parent()
             .filter(|_| path.is_absolute() && path.file_name().is_some())
@@ -247,43 +267,22 @@ impl SelectedOutput {
         let directory = SelectionIdentity::from_handle(same_file::Handle::from_path(parent)?)?;
         #[cfg(not(any(unix, windows)))]
         let directory = same_file::Handle::from_path(parent)?;
-        #[cfg(unix)]
-        let file = match crate::source_file::open_regular(path) {
-            Ok(file) => Some(SelectionIdentity::from_metadata(&file.metadata()?)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error),
-        };
-        #[cfg(not(unix))]
-        let file = match regular_file_identity(path) {
-            Ok(file) => Some(file),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error),
-        };
-        #[cfg(windows)]
-        let file = file.map(SelectionIdentity::from_handle).transpose()?;
-        Ok(Self {
-            path: path.to_owned(),
-            directory,
-            file,
-        })
+        Ok(directory)
     }
 
-    fn check(&self, path: &Path) -> Result<bool, AppError> {
-        let current = Self::capture(path).map_err(|_| {
-            AppError::InvalidInput(
-                "The selected output changed. Choose its destination again.".into(),
-            )
-        })?;
-        if self.path != current.path
-            || self.directory != current.directory
-            || self.file != current.file
+    fn check(&self, path: &Path, file: &Option<SourceStamp>) -> Result<(), AppError> {
+        if self.path != path
+            || self.file != *file
+            || self.directory != Self::directory(path).map_err(|_| output_changed())?
         {
-            return Err(AppError::InvalidInput(
-                "The selected output changed. Choose its destination again.".into(),
-            ));
+            return Err(output_changed());
         }
-        Ok(self.file.is_some())
+        Ok(())
     }
+}
+
+pub(super) fn output_changed() -> AppError {
+    AppError::InvalidInput("The selected output changed. Choose its destination again.".into())
 }
 
 fn matches_managed_path(destination: &Path, managed: &Path, directory: bool) -> bool {

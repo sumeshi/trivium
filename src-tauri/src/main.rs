@@ -125,13 +125,17 @@ fn main() {
         ])
         .build(context)
         .expect("error while building tauri application")
-        .run(|app, event| {
-            if let tauri::RunEvent::ExitRequested { api, .. } = event {
-                if !app.state::<CloseState>().approved() {
-                    api.prevent_exit();
-                    request_app_close(app);
-                }
+        .run(|app, event| match event {
+            tauri::RunEvent::ExitRequested { api, .. } if !app.state::<CloseState>().approved() => {
+                api.prevent_exit();
+                request_app_close(app);
             }
+            tauri::RunEvent::Exit => {
+                trivium_engine::ops::projects::discard_owned_results(
+                    &app.state::<AppState>().projects,
+                );
+            }
+            _ => {}
         });
 }
 

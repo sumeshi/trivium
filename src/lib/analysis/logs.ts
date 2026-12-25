@@ -75,7 +75,7 @@ export async function configureLog(api: Pick<Backend, "loadViewState">, log: Ope
   const ids = log.columnsMeta.map(c => c.id);
   let state = log.view;
   const unavailable = "Open this tab first to review its saved settings.";
-  if (!state) {
+  if (!state && !log.temporary) {
     await waitForWorkspaceSave(log.id);
     const saved = await api.loadViewState({ projectId: log.id });
     if (saved.status === "ok" && saved.state) state = saved.state;

@@ -1,9 +1,5 @@
 //! Nearby source events become an ordinary, independently annotated result case.
-use std::{
-    collections::{BTreeMap, HashMap},
-    io::Write,
-    sync::Arc,
-};
+use std::{collections::BTreeMap, io::Write};
 
 use anyhow::Context;
 use polars::prelude::DataFrame;
@@ -17,17 +13,16 @@ use crate::{
         sorted_runs::ExternalSorter,
     },
     jobs::JobContext,
-    models::{ColumnMeta, FlagEntry, ProjectMeta, ProjectSummary},
+    models::{ColumnMeta, ProjectMeta, ProjectSummary},
     project_io::{ProjectBatch, ProjectBatchReader, INTERNAL_ORIGINAL},
     store::{ProjectsStore, RowOrigins},
     value_utils::{anyvalue_text, json_kind},
 };
 
 use super::{
-    analysis_data::{selected_annotations, AnalysisSource},
+    analysis_data::{AnalysisSource, MatchScope},
     derived_csv,
     query::QuerySpec,
-    row_set::RowSet,
     surround::{surrounding_indices, SurroundMode},
 };
 
@@ -53,45 +48,52 @@ pub fn open_nearby_csv(
     if payload.minutes == 0 {
         return Err(AppError::Message("Choose a positive time window.".into()));
     }
-    let mut snapshot =
-        AnalysisSource::open(store, payload.project_id, QuerySpec::default(), None, job)?;
-    let source = &snapshot.meta;
-    derived_csv::check_datetime_formats(source, &payload.expected_datetime_formats)?;
-    let column = source.require_column(&payload.column_id)?;
-    let rows = surrounding_indices(
+    AnalysisSource::open_matching(
         store,
-        source,
-        column,
-        payload.row_index,
-        SurroundMode::Window,
-        u64::from(payload.minutes) * 60,
+        payload.project_id,
+        QuerySpec::default(),
+        MatchScope::Table { expected: None },
+        None,
         job,
-    )?;
-    let source_row = payload.row_index + 1;
-    let timestamp_label = &column.label;
-    let description = format!(
-        "Nearby events from {} around source row {} ({}, ±{} minutes)",
-        source.source_file_name.as_deref().unwrap_or(&source.name),
-        source_row,
-        timestamp_label,
-        payload.minutes,
-    );
-    snapshot.rows = RowSet::Ids(Arc::new(rows));
-    let flags = selected_annotations(store, source, &snapshot.rows, job)?;
-    open_source_rows(
-        store,
-        &snapshot,
-        flags,
-        &format!("nearby-{}m-{}", payload.minutes, source_row),
-        description,
-        job,
+        |mut snapshot, tx| {
+            let source = &snapshot.meta;
+            derived_csv::check_datetime_formats(source, &payload.expected_datetime_formats)?;
+            let column = source.require_column(&payload.column_id)?;
+            let rows = surrounding_indices(
+                store,
+                source,
+                column,
+                payload.row_index,
+                SurroundMode::Window,
+                u64::from(payload.minutes) * 60,
+                job,
+            )?;
+            let source_row = payload.row_index + 1;
+            let timestamp_label = &column.label;
+            let description = format!(
+                "Nearby events from {} around source row {} ({}, ±{} minutes)",
+                source.source_file_name.as_deref().unwrap_or(&source.name),
+                source_row,
+                timestamp_label,
+                payload.minutes,
+            );
+            snapshot.rows = rows.into();
+            open_source_rows(
+                store,
+                &snapshot,
+                tx,
+                &format!("nearby-{}m-{}", payload.minutes, source_row),
+                description,
+                job,
+            )
+        },
     )
 }
 
 pub(super) fn open_source_rows(
     store: &ProjectsStore,
     snapshot: &AnalysisSource,
-    mut flags: HashMap<usize, FlagEntry>,
+    tx: rusqlite::Transaction<'_>,
     prefix: &str,
     description: String,
     job: &JobContext,
@@ -99,21 +101,16 @@ pub(super) fn open_source_rows(
     let source = &snapshot.meta;
     crate::import::check_generated_columns(source.columns.len() + 1)?;
     let rows = snapshot.rows.clone().into_ids();
-    let mut remapped = HashMap::new();
     let input = store.row_origins(&source.id);
     let mut origins = Vec::new();
-    for (position, original) in rows.iter().enumerate() {
-        if position.is_multiple_of(1024) {
-            job.check_cancelled()?;
-        }
-        if let Some(parent) = &input {
+    if let Some(parent) = &input {
+        for (position, original) in rows.iter().enumerate() {
+            if position.is_multiple_of(1024) {
+                job.check_cancelled()?;
+            }
             origins.push(parent.row(*original)?);
         }
-        if let Some(entry) = flags.remove(original) {
-            remapped.insert(position, entry);
-        }
     }
-    drop(flags);
     let json = source.is_json();
     let extension = if json { "jsonl" } else { "csv" };
     let filename = format!(
@@ -163,8 +160,17 @@ pub(super) fn open_source_rows(
             |output, builder| selected.write_csv(output, builder, &trace),
         )?
     };
-    let result =
-        derived_csv::finish_result(store, source, result, source_columns, Some(&remapped), job)?;
+    let result = derived_csv::finish_result(
+        store,
+        source,
+        result,
+        source_columns,
+        |id| {
+            crate::storage::copy_annotations(&tx, &rows, &store.database_path(id), job)?;
+            snapshot.verify_revision()
+        },
+        job,
+    )?;
     let origins = if let Some(parent) = input {
         parent.remap(origins)
     } else {
@@ -292,7 +298,7 @@ impl SourceRows<'_> {
     ) -> Result<(), AppError> {
         let rows = self.rows;
         let job = self.job;
-        let mut reader = ProjectBatchReader::for_rows(&self.snapshot.path, columns, rows)?;
+        let mut reader = ProjectBatchReader::for_rows(&self.snapshot.revision.path, columns, rows)?;
         let progress = |written: usize| {
             job.report_progress(
                 written as u64,
@@ -314,7 +320,7 @@ impl SourceRows<'_> {
                 encode(output, &batch, &positions)?;
                 progress(written);
             }
-            return self.snapshot.verify_revision();
+            return Ok(());
         }
         // Interleaved timestamps would repeatedly decode the same batches.
         // Encode in source order, then merge the records by their output positions.
@@ -351,7 +357,6 @@ impl SourceRows<'_> {
         }
         drop(ranks);
         drop(reader);
-        self.snapshot.verify_revision()?;
         sorter.finish(job)?.write_in_order(output, rows.len(), job)
     }
 }

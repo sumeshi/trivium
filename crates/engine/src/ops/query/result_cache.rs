@@ -8,8 +8,10 @@ use std::{collections::BTreeMap, mem::size_of, path::Path, sync::OnceLock};
 
 use crate::{
     condition::eval::TagPredicate,
+    error::AppError,
     models::{AnnotationChange, ProjectMeta},
     ops::row_set::RowSet,
+    source_identity::DataRevision,
     storage::{AnnotationVersion, CommittedAnnotation},
 };
 use parking_lot::Mutex;
@@ -160,13 +162,6 @@ pub struct ResultCacheStats {
     pub hits: u64,
     pub misses: u64,
     pub evictions: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct DataRevision {
-    // Portable copies can share a case UUID and revisions in different workspaces.
-    path: Box<Path>,
-    identity: [u8; 32],
 }
 
 /// Cache key: project, normalized spec, data revision, saved input formats,
@@ -333,13 +328,6 @@ impl ResultCache {
     }
 }
 
-fn data_revision(path: &Path) -> Option<DataRevision> {
-    Some(DataRevision {
-        path: path.into(),
-        identity: crate::source_identity::revision(path).ok()?,
-    })
-}
-
 /// True when the resolved ids depend on annotation state.
 ///
 /// Data-only searches retain their ids across annotation edits. Flag,
@@ -351,27 +339,33 @@ pub(crate) fn spec_depends_on_annotations(spec: &QuerySpec) -> bool {
 pub(crate) fn query_cache_key(
     project_id: Uuid,
     spec: &QuerySpec,
-    path: &Path,
+    revision: &DataRevision,
     formats: Option<&BTreeMap<String, String>>,
     annotation_token: Option<AnnotationVersion>,
 ) -> Option<QueryCacheKey> {
     let clauses = Clauses::new(spec)?;
-    cache_key(project_id, clauses, path, formats, annotation_token)
+    cache_key(project_id, clauses, revision, formats, annotation_token)
 }
 
 pub(super) fn analysis_cache_key(
     meta: &ProjectMeta,
-    path: &Path,
+    revision: &DataRevision,
     selection: &impl serde::Serialize,
 ) -> Option<QueryCacheKey> {
     let clauses = Clauses::analysis(selection)?;
-    cache_key(meta.id, clauses, path, meta.datetime_formats.as_ref(), None)
+    cache_key(
+        meta.id,
+        clauses,
+        revision,
+        meta.datetime_formats.as_ref(),
+        None,
+    )
 }
 
 fn cache_key(
     project_id: Uuid,
     spec: Clauses,
-    parquet_path: &Path,
+    data_revision: &DataRevision,
     datetime_formats: Option<&BTreeMap<String, String>>,
     annotation_token: Option<AnnotationVersion>,
 ) -> Option<QueryCacheKey> {
@@ -379,7 +373,7 @@ fn cache_key(
         project_id,
         spec: spec.into(),
         within: None,
-        data_revision: data_revision(parquet_path)?,
+        data_revision: data_revision.clone(),
         datetime_formats: datetime_formats
             .filter(|formats| !formats.is_empty())
             .map(serde_json::to_string)
@@ -420,8 +414,10 @@ pub(crate) fn cache_peek(key: &QueryCacheKey) -> Option<CachedResult> {
         .map(|(_, result)| result.clone())
 }
 
-pub(crate) fn cache_store(key: QueryCacheKey, result: CachedResult) {
+pub(super) fn cache_store(key: QueryCacheKey, result: CachedResult) -> Result<(), AppError> {
+    key.data_revision.verify()?;
     global_cache().lock().insert(key, result);
+    Ok(())
 }
 
 /// Only a committed, single-row edit proves which previous snapshot can be reused.

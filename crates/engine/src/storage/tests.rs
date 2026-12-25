@@ -174,6 +174,51 @@ fn annotation_pages_skip_unrequested_entries_and_stop_at_the_requested_prefix() 
 }
 
 #[test]
+fn copying_result_annotations_preserves_positions_and_rolls_back_on_a_late_error() {
+    let source = Fixture::registered();
+    let result = Fixture::registered();
+    let mut db = existing_annotation_connection(&source.flags()).unwrap();
+    let tx = db.transaction().unwrap();
+    let last = crate::project_io::PROJECT_BATCH_ROWS;
+    let rows: Vec<_> = (0..=last).rev().collect();
+    let job = JobContext::none();
+    annotations::write_entry(&tx, last, Some(&entry("safe"))).unwrap();
+    tx.execute(
+        "INSERT INTO annotations(row_id,entry,flagged) VALUES(0,'invalid',0)",
+        [],
+    )
+    .unwrap();
+    assert!(copy_annotations(&tx, &rows, &result.flags(), &job).is_err());
+    assert!(load_flags(&result.flags()).unwrap().is_empty());
+    assert_eq!(annotation_version(result.path()).unwrap().revision, 0);
+
+    annotations::write_entry(&tx, 0, Some(&entry(""))).unwrap();
+    let guard = jobs::queue_job(JobKind::Analysis, None).unwrap();
+    let cancel = JobContext::with_job(
+        guard,
+        Some(Arc::new(|event| {
+            if event.done > 0 && Some(event.done) < event.total {
+                jobs::request_cancel(event.id);
+            }
+        })),
+    );
+    let error = copy_annotations(&tx, &rows, &result.flags(), &cancel).unwrap_err();
+    assert!(matches!(
+        crate::error::AppError::from(error),
+        crate::error::AppError::Cancelled
+    ));
+    assert!(load_flags(&result.flags()).unwrap().is_empty());
+
+    copy_annotations(&tx, &rows, &result.flags(), &job).unwrap();
+    let (flags, count, revision) = load_page_flag_snapshot(&result.flags(), &[0, last]).unwrap();
+    assert_eq!(
+        flags,
+        HashMap::from([(0, entry("safe")), (last, entry(""))])
+    );
+    assert_eq!((count, revision), (1, 1));
+}
+
+#[test]
 fn missing_or_stale_annotation_versions_are_not_reconstructed() {
     let fixture = Fixture::registered();
     let path = fixture.flags();

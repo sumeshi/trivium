@@ -14,6 +14,7 @@ use crate::{
     error::AppError,
     models::{ProjectMeta, ProjectWarning, RowTarget},
     project_io::project_data_schema,
+    source_identity::DataRevision,
     storage::{self, PROJECT_DATABASE},
 };
 
@@ -25,6 +26,13 @@ pub(crate) use staging::{remove_workspace_directory, StagingLease};
 pub(crate) struct TemporaryLease {
     pub _file: File,
     pub origins: Option<Arc<RowOrigins>>,
+}
+
+pub(crate) struct ProjectData {
+    pub meta: ProjectMeta,
+    pub schema: Arc<[String]>,
+    pub revision: DataRevision,
+    pub db: Connection,
 }
 
 /// Index by import order, independent of displayed columns, sorting and tab names.
@@ -277,21 +285,24 @@ impl ProjectsStore {
     }
 
     pub(crate) fn project_data(&self, id: &Uuid) -> Result<(ProjectMeta, Arc<[String]>), AppError> {
-        let (meta, schema, _) = self.open_project_data(id)?;
-        Ok((meta, schema))
+        let data = self.open_project_data(id)?;
+        Ok((data.meta, data.schema))
     }
 
-    pub(crate) fn open_project_data(
-        &self,
-        id: &Uuid,
-    ) -> Result<(ProjectMeta, Arc<[String]>, Connection), AppError> {
+    pub(crate) fn open_project_data(&self, id: &Uuid) -> Result<ProjectData, AppError> {
         let (meta, db) = self
             .open_project(id)
             .map_err(AppError::from)?
             .ok_or_else(|| AppError::NotFound("Project not found.".into()))?;
-        let schema = project_data_schema(&self.project_dir(id).join("data.parquet"), &meta)
-            .map_err(AppError::from)?;
-        Ok((meta, schema, db))
+        let (schema, revision) =
+            project_data_schema(&self.project_dir(id).join("data.parquet"), &meta)
+                .map_err(AppError::from)?;
+        Ok(ProjectData {
+            meta,
+            schema,
+            revision,
+            db,
+        })
     }
 
     fn open_project(&self, id: &Uuid) -> Result<Option<(ProjectMeta, Connection)>> {

@@ -585,9 +585,9 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
         target = NormalWindowClose(app.application)
         target.request()
         wait_for(target.exited, bool, "normal window close removes all remaining temporary CSVs before exiting")
+        assert all(not Path(item["meta"]["source_path"]).exists() for item in generated)
         app.end_session(captured_diagnostics=before_close)
         web = app.start()
-        assert all(not Path(item["meta"]["source_path"]).exists() for item in generated)
         assert {item["meta"]["id"] for item in web.saved_projects()} == project_ids
         assert source.read_bytes() == original and source.is_file()
         report["extract"] = {"named_pattern_search": True, "shared_search_columns": True,

@@ -44,7 +44,7 @@ pub(crate) fn write_atomically<T>(
     write: impl FnOnce(&Path, &mut BufWriter<File>) -> Result<T, AppError>,
 ) -> Result<T, AppError> {
     job.check_cancelled()?;
-    validate()?;
+    let approved = validate()?;
     let parent = destination
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -75,10 +75,12 @@ pub(crate) fn write_atomically<T>(
     // Revalidate aliases after a potentially long write, then enforce consent
     // in the publication itself. A newly created output must never overwrite
     // another writer that arrived after the final existence check.
-    let mode = validate()?;
+    if validate()? != approved {
+        return Err(super::destination::output_changed());
+    }
     job.check_cancelled()?;
-    match mode {
-        PublishMode::Replace => pending
+    match approved {
+        PublishMode::Replace(_) => pending
             .persist(destination)
             .context("failed to finalize output")?,
         PublishMode::CreateNew => {
@@ -166,6 +168,27 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn overwrite_consent_does_not_cover_an_edit_during_export() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = crate::store::ProjectsStore::new(directory.path().into()).unwrap();
+        let destination = directory.path().join("existing.csv");
+        fs::write(&destination, b"original").unwrap();
+        let error = write_atomically(
+            &destination,
+            &JobContext::none(),
+            || validate_destination(&destination, &store, true),
+            |_, writer| {
+                writer.write_all(b"export").unwrap();
+                fs::write(&destination, b"concurrent edit").unwrap();
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("output changed"));
+        assert_eq!(fs::read(&destination).unwrap(), b"concurrent edit");
+    }
+
     #[test]
     fn competing_unapproved_writers_publish_once_and_never_replace_each_other() {
         use std::{
@@ -277,13 +300,14 @@ mod tests {
         fs::create_dir(&directory).unwrap();
         let destination = directory.join("saved.csv");
         fs::write(&destination, b"old destination").unwrap();
+        let store = crate::store::ProjectsStore::new(directory.join("workspace")).unwrap();
         let guard = queue_job(JobKind::Export, None).unwrap();
         let id = guard.id();
         let job = JobContext::with_job(guard, None);
         let result = write_atomically(
             &destination,
             &job,
-            || Ok(PublishMode::Replace),
+            || validate_destination(&destination, &store, true),
             |workspace, writer| {
                 fs::write(workspace.join("intermediate-run"), b"temporary").context("run")?;
                 writer.write_all(b"replacement").context("output")?;
@@ -293,7 +317,7 @@ mod tests {
         );
         assert_eq!(result.unwrap_err().to_string(), "Cancelled.");
         assert_eq!(fs::read(&destination).unwrap(), b"old destination");
-        assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(&directory).unwrap().count(), 2);
         fs::remove_dir_all(directory).unwrap();
     }
 }

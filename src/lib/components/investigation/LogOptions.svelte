@@ -4,7 +4,7 @@
   import LogResultRow from './LogResultRow.svelte';
   import type { Backend } from '../../backend';
   import type { LoadProjectResponse } from '../../types';
-  import type { OpenLogsPayload } from '../../generated/engine';
+  import type { LogInput, OpenLogsPayload } from '../../generated/engine';
   import { configureLog, countLog, eventColumns, logResults, scanLogs, type LogSource, type OpenLog } from '../../analysis/logs';
   import { createLatestRequest } from '../../utils/latestRequest';
   import Icon from '../Icon.svelte';
@@ -52,12 +52,20 @@
   }
 
   let lastWithin = within;
+  let counting: { id: string; time: string; result: Promise<LogInput> } | undefined;
   $: scope = sources.length ? JSON.stringify(sources.map(s => s.enabled ? [s.time, useTabFilters(s, within)] : null)) : '';
   $: if (scope) schedule();
 
+  function count(log: LogSource) {
+    if (counting?.id === log.id) return counting.result;
+    const filters = useTabFilters(log, within) ? log.filters : undefined;
+    const result = reads.run('count', backend, id => countLog(backend, log, literal, id, filters, log.time));
+    counting = { id: log.id, time: log.time, result };
+    return result;
+  }
+
   function schedule() {
     clearTimeout(timer);
-    reads.cancelAll();
     const ticket = request.next();
     const current = () => request.isCurrent(ticket);
     const selected = sources.filter(s => s.enabled && s.time);
@@ -65,22 +73,31 @@
     preview = logResults(selected);
     countFailed = false;
     const pending: LogSource[] = [];
+    let reuseCount = false;
     for (const log of selected) {
       const cached = previous.get(log.id);
       const input = cached && get(cached).input;
-      if (input?.time === log.time && useTabFilters(log, lastWithin) === useTabFilters(log, within)) {
+      const sameFilters = useTabFilters(log, lastWithin) === useTabFilters(log, within);
+      if (sameFilters && input?.time === log.time) {
         preview.get(log.id)!.set({ input });
+      } else if (sameFilters && counting?.id === log.id && counting.time === log.time) {
+        // Finish the unchanged scan before starting any newly selected logs.
+        reuseCount = true;
+        pending.unshift(log);
       } else pending.push(log);
+    }
+    if (counting && !reuseCount) {
+      reads.cancel('count');
+      counting = undefined;
     }
     lastWithin = within;
     loading = pending.length > 0;
     if (!loading) return;
     timer = setTimeout(async () => {
-      await scanLogs(pending, current,
-        log => reads.run('count', backend, id => countLog(backend, log, literal, id, useTabFilters(log, within) ? log.filters : undefined, log.time)),
+      await scanLogs(pending, current, count,
         (log, input) => preview.get(log.id)!.set({ input }),
         (log, error) => { preview.get(log.id)!.set({ error }); countFailed = true; });
-      if (current()) loading = false;
+      if (current()) { counting = undefined; loading = false; }
     }, previous.size ? 200 : 0);
   }
 

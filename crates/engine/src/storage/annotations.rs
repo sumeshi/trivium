@@ -47,9 +47,15 @@ pub(crate) fn read_entry(db: &Connection, index: usize) -> Result<Option<FlagEnt
 
 pub(crate) fn write_entry(db: &Connection, index: usize, entry: Option<&FlagEntry>) -> Result<()> {
     if let Some(entry) = entry {
-        db.execute("INSERT INTO annotations(row_id,entry,flagged) VALUES(?1,?2,?3)
-                    ON CONFLICT(row_id) DO UPDATE SET entry=excluded.entry,flagged=excluded.flagged",
-            params![i64::try_from(index)?, serde_json::to_string(entry)?, entry.is_flagged()])?;
+        db.prepare_cached(
+            "INSERT INTO annotations(row_id,entry,flagged) VALUES(?1,?2,?3)
+             ON CONFLICT(row_id) DO UPDATE SET entry=excluded.entry,flagged=excluded.flagged",
+        )?
+        .execute(params![
+            i64::try_from(index)?,
+            serde_json::to_string(entry)?,
+            entry.is_flagged()
+        ])?;
     } else {
         db.execute(
             "DELETE FROM annotations WHERE row_id=?1",
@@ -257,6 +263,55 @@ pub(crate) fn visit_page_flags_on(
             }
         }
     }
+    Ok(())
+}
+
+/// Copy annotations into an empty result in display order. Missing entries
+/// still occupy an output row, including in reordered time windows.
+pub(crate) fn copy_annotations(
+    source: &rusqlite::Transaction<'_>,
+    rows: &[usize],
+    destination: &Path,
+    job: &JobContext,
+) -> Result<()> {
+    job.check_cancelled()?;
+    if !source.prepare("SELECT 1 FROM annotations")?.exists([])? {
+        return Ok(());
+    }
+    let mut db = connection(destination)?;
+    let (tx, _) = annotation_write(&mut db)?;
+    let mut position = 0usize;
+    let mut copied = false;
+    let mut flagged = 0;
+    let progress = |done| {
+        job.report_progress(
+            done as u64,
+            Some(rows.len() as u64),
+            Some("Copying annotations".into()),
+        );
+    };
+    for page in rows.chunks(crate::project_io::PROJECT_BATCH_ROWS) {
+        visit_page_flags_on(source, page, AnnotationFields::Full, |_, entry| {
+            if position > 0 && position.is_multiple_of(256) {
+                progress(position);
+            }
+            job.check_cancelled()?;
+            if let Some(entry) = entry {
+                write_entry(&tx, position, Some(&entry))?;
+                flagged += i64::from(entry.is_flagged());
+                copied = true;
+            }
+            position += 1;
+            Ok(true)
+        })?;
+    }
+    if copied {
+        advance_revision(&tx, flagged)?;
+    }
+    job.check_cancelled()?;
+    tx.commit()?;
+    drop(db);
+    progress(position);
     Ok(())
 }
 

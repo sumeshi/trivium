@@ -13,8 +13,8 @@ use crate::{
     error::AppError,
     export::limited::write_limited,
     jobs::JobContext,
-    models::{ColumnMeta, ColumnOrigin, FlagEntry, JsonParent, ProjectMeta, ProjectSummary},
-    storage::{save_flags, update_project_meta},
+    models::{ColumnMeta, ColumnOrigin, JsonParent, ProjectMeta, ProjectSummary},
+    storage::update_project_meta,
     store::{ProjectsStore, StagingLease},
 };
 
@@ -289,7 +289,7 @@ pub(super) fn finish_result<'a>(
     source: &ProjectMeta,
     result: ProjectSummary,
     source_columns: impl IntoIterator<Item = Field<'a>>,
-    flags: Option<&HashMap<usize, FlagEntry>>,
+    finish: impl FnOnce(&Uuid) -> Result<(), AppError>,
     job: &JobContext,
 ) -> Result<ProjectSummary, AppError> {
     let annotations = crate::annotation_columns::annotation_sources(source);
@@ -304,13 +304,6 @@ pub(super) fn finish_result<'a>(
         id: result.meta.id,
         ready: false,
     };
-    if let Some(flags) = flags {
-        job.report_progress(1, Some(1), Some("Copying annotations".into()));
-        job.check_cancelled()?;
-        if !flags.is_empty() {
-            save_flags(&store.database_path(&pending.id), flags)?;
-        }
-    }
     job.check_cancelled()?;
     let known: HashSet<_> = annotations.known.into_iter().collect();
     let mut formats = BTreeMap::new();
@@ -364,6 +357,8 @@ pub(super) fn finish_result<'a>(
             meta.json_parents = (!parents.is_empty()).then_some(parents);
         }
     })?;
+    job.check_cancelled()?;
+    finish(&pending.id)?;
     job.check_cancelled()?;
     let meta = store
         .try_find(&pending.id)?

@@ -27,7 +27,7 @@ mod test_support;
 pub use load::{load_column_kinds_with_job, load_project, load_project_with_job};
 pub(super) use profile::cached_column_kind;
 use profile::save_import_profile;
-pub use temporary::is_temporary_project;
+pub use temporary::{discard_owned_results, is_temporary_project};
 #[cfg(feature = "test-support")]
 pub use test_support::{arm_delete_fault, DeleteFault, DeleteFaultGuard};
 
@@ -337,9 +337,11 @@ fn create_project_impl(
 
     crate::storage::insert_project_meta(staging.path(), &metadata).map_err(AppError::from)?;
 
-    let schema = project_data_schema(&parquet_path, &metadata).map_err(AppError::from)?;
+    let (schema, revision) =
+        project_data_schema(&parquet_path, &metadata).map_err(AppError::from)?;
     save_import_profile(
         staging.path(),
+        revision.identity,
         metadata.total_records,
         &schema,
         imported.column_kinds,

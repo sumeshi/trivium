@@ -101,7 +101,6 @@ export function createProjectController(
   let importRequestId: string | null = null;
   let refreshDuringImport: (() => void) | null = null;
   const deletingProjects = new Set<string>();
-  const pendingTemporaryDiscards = new Set<string>();
   const importProgress = writable<{ index: number; total: number; fileName: string } | null>(null);
   const state = writable<ProjectsState>({
     projects: [], openProjectIds: [], selectedProjectId: null, projectDetail: null,
@@ -337,13 +336,19 @@ export function createProjectController(
   }
 
   /** Only the first accepted tab needs a detail read. */
-  async function selectProject(selection: string | readonly string[]): Promise<boolean> {
+  async function selectProject(selection: string | readonly string[], onActivate?: () => void): Promise<boolean> {
+    const activate = (id: string) => {
+      const ready = activateProject(id);
+      // Capture follow-up navigation after duplicate confirmation and the tab's own claim.
+      onActivate?.();
+      return ready;
+    };
     const canContinue = navigationGuard(() => canNavigate("explicit"));
     const current = get(state);
     if (typeof selection === "string") {
       if (deletingProjects.has(selection)) throw new Error("This project is being deleted. Wait for it to finish.");
       if (current.openProjectIds.includes(selection) || !current.projects.some(item => item.meta.id === selection)) {
-        return activateProject(selection);
+        return activate(selection);
       }
     }
     const ids = typeof selection === "string" ? [selection] : selection;
@@ -373,7 +378,7 @@ export function createProjectController(
       const openProjectIds = [...new Set([...latest.openProjectIds, ...targets])];
       state.update(value => ({ ...value, openProjectIds }));
     }
-    return activateProject(targets[0]);
+    return activate(targets[0]);
   }
 
   /** A generated CSV is already imported; opening it needs no second import. */
@@ -387,13 +392,6 @@ export function createProjectController(
       isLoadingProjects: false,
       openProjectIds: value.openProjectIds.includes(id) ? value.openProjectIds : [...value.openProjectIds, id] }));
     if (activate) await selectProject(id);
-  }
-
-  /** Keep a generated result without a tab hidden until its deletion succeeds. */
-  async function discardTemporaryProject(id: string) {
-    pendingTemporaryDiscards.add(id);
-    await backend.deleteProject(id);
-    pendingTemporaryDiscards.delete(id);
   }
 
   /** Closing a tab only changes this workspace; it never deletes a project. */
@@ -659,30 +657,6 @@ export function createProjectController(
     return { adjacentLoadFailed };
   }
 
-  /** The close caller has already flushed and prepared its active view.
-   * Delete inactive CSVs first and never mount a neighboring case during exit.
-   * A failed removal keeps that case and its tab available for an explicit retry.
-   */
-  async function cleanupTemporaryProjects(afterClose: () => Promise<void> = async () => {}) {
-    const { selectedProjectId: active, projects } = get(state);
-    const ids = [...pendingTemporaryDiscards, ...projects.filter(project => project.temporary).map(project => project.meta.id)]
-      .sort((a, b) => Number(a === active) - Number(b === active));
-    await afterClose();
-    for (const id of ids) {
-      await backend.deleteProject(id);
-      pendingTemporaryDiscards.delete(id);
-      const wasSelected = get(state).selectedProjectId === id;
-      if (wasSelected) { claimNavigation(); reads.cancelAll(); }
-      state.update(value => ({ ...value,
-        projects: value.projects.filter(project => project.meta.id !== id),
-        openProjectIds: value.openProjectIds.filter(projectId => projectId !== id),
-        ...(value.selectedProjectId === id ? {
-          selectedProjectId: null, projectDetail: null, isLoadingDetail: false, detailError: "", retrySavedView: false,
-        } : {}) }));
-      await afterClose();
-    }
-  }
-
   function patchActiveProject(projectId: string | undefined, patch: MetadataPatch) {
     state.update((value) => {
       const detail = value.projectDetail;
@@ -739,7 +713,7 @@ export function createProjectController(
     dispose, preview, importProgress: { subscribe: importProgress.subscribe },
     state: { subscribe: state.subscribe }, canCreateProject, loadProjects, updateIocs, saveDateTimeFormat,
     claimNavigation, navigationGuard, loadProjectDetail, selectProject, closeProject, refreshSelected, createProjects, cancelImport,
-    deleteProject, deleteProjects, adoptTemporaryProject, discardTemporaryProject, cleanupTemporaryProjects,
+    deleteProject, deleteProjects, adoptTemporaryProject,
     setPendingDescription, setPendingDelimiter, setPendingColumns, setPendingFiles, setPendingRestoreAnnotations, setPendingImportOptions,
     resetPending, updateSummary,
   };

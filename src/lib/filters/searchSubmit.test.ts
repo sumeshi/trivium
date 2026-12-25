@@ -98,6 +98,46 @@ assert.equal(get(active.expandedCell),null);
 restored.$destroy();
 `));
 
+test('timeline and source links recheck ownership through view restoration and row lookup', () => runSvelteTest(restoreFixture + String.raw`
+for(const keep of [false,true]){
+ const view=await mountHeadless(Project,{projectDetail:detail,backend,session});
+ let current=true;
+ assert.equal(view.openTimeline(()=>current),true);
+ current=keep;
+ await settle();
+ assert.equal(view.$capture_state().investigation?.mode,keep?'timeline':undefined);
+ view.$destroy();
+}
+const lookup=Promise.withResolvers();
+backend.locateProjectRow=()=>lookup.promise;
+const view=await mountHeadless(Project,{projectDetail:detail,backend,session});
+let current=true;
+view.jumpFromLog(session.projectId,42,()=>current);
+await settle();
+const active=view.$capture_state().workspace;
+assert.ok(get(active.pendingJump));
+current=false;
+lookup.resolve({position:null,total_rows:100,total_filtered_rows:0,annotation_revision:0});
+await settle();
+assert.equal(get(active.pendingJump),null);
+assert.equal(requests.some(r=>r.limit===1),false,'an abandoned link cannot open a hidden row');
+
+const reload=Promise.withResolvers();
+backend.locateProjectRow=async()=>({position:42,total_rows:100,total_filtered_rows:100,annotation_revision:0,result_token:'new'});
+backend.queryProjectRows=async args=>{await reload.promise;return {...await read(args),result_token:'new'};};
+current=true;
+view.jumpFromLog(session.projectId,42,()=>current);
+await settle();
+assert.equal(get(active.resultStatus),'pending');
+current=false;
+reload.resolve();
+await settle();
+assert.equal(get(active.resultToken),'new');
+assert.equal(get(active.scrollTop),0,'a refreshed result cannot scroll to an abandoned source link');
+assert.equal(view.snapshotSession().view.logicalRow,0);
+view.$destroy();
+`));
+
 test('clearing filters during tab restore discards the saved horizontal offset', () => runSvelteTest(restoreFixture + String.raw`
 session.scrollLeft=1000;
 let release;

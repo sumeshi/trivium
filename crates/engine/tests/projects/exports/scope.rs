@@ -632,7 +632,7 @@ fn failed_finalize_keeps_the_existing_destination_and_removes_the_export_workspa
 }
 
 #[test]
-fn cancelled_export_leaves_the_destination_untouched() {
+fn late_cancellation_or_source_change_preserves_the_destination() {
     let _lock = EXPORT_HOOK_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
@@ -640,62 +640,50 @@ fn cancelled_export_leaves_the_destination_untouched() {
     let root = directory.path();
     let id = create(&store, root);
     let destination = root.join("existing.csv");
-    fs::write(&destination, "existing").expect("failed to write existing destination");
+    fs::write(&destination, b"existing").unwrap();
 
-    let guard = queue_job(JobKind::Export, Some(id)).expect("job");
-    let job_id = guard.id();
-    let job = JobContext::with_job(guard, None);
-    let hook_destination = destination.clone();
-    let observed = Arc::new(AtomicBool::new(false));
-    let hook_observed = Arc::clone(&observed);
-    let _hook = AfterWriteHook::set(move |path| {
-        if path != hook_destination {
-            return;
+    for cancel in [true, false] {
+        let guard = queue_job(JobKind::Export, Some(id)).unwrap();
+        let job_id = guard.id();
+        let job = JobContext::with_job(guard, None);
+        let hook_destination = destination.clone();
+        let source = store.project_dir(&id).join("data.parquet");
+        let _hook = AfterWriteHook::set(move |path| {
+            if path != hook_destination {
+                return;
+            }
+            if cancel {
+                assert!(request_cancel(job_id));
+            } else {
+                fs::write(&source, b"changed during export").unwrap();
+            }
+        });
+        let error = export_project_with_job(
+            &store,
+            ExportProjectPayload {
+                allow_overwrite: true,
+                project_id: id,
+                destination: destination.to_string_lossy().into_owned(),
+                scope: Some("all".into()),
+                spec: QuerySpec::default(),
+                columns: None,
+                row_indices: None,
+                include_annotations: None,
+            },
+            &job,
+        )
+        .unwrap_err();
+        if cancel {
+            assert_eq!(error.to_string(), "Cancelled.");
+        } else {
+            assert!(
+                matches!(error, trivium_engine::error::AppError::Conflict(_)),
+                "{error}"
+            );
         }
-        let workspaces = export_workspaces(path.parent().expect("destination parent"));
-        assert_eq!(
-            workspaces.len(),
-            1,
-            "the export workspace must exist before cancellation"
-        );
-        hook_observed.store(true, Ordering::SeqCst);
-        assert!(
-            request_cancel(job_id),
-            "the export job must remain cancellable after writing"
-        );
-    });
-
-    let error = export_project_with_job(
-        &store,
-        ExportProjectPayload {
-            allow_overwrite: true,
-            project_id: id,
-            destination: destination.to_string_lossy().to_string(),
-            scope: Some("all".to_string()),
-            spec: QuerySpec::default(),
-            columns: None,
-            row_indices: None,
-            include_annotations: None,
-        },
-        &job,
-    )
-    .expect_err("cancelled export must fail");
-    drop(_hook);
-    assert!(
-        observed.load(Ordering::SeqCst),
-        "cancellation must happen after the export workspace is created"
-    );
-    assert_eq!(error.to_string(), "Cancelled.");
-    assert_eq!(
-        fs::read_to_string(&destination).expect("destination missing"),
-        "existing",
-        "a cancelled export must not change the destination"
-    );
-    assert!(
-        export_workspaces(root).is_empty(),
-        "export workspace left behind: {:?}",
-        export_workspaces(root)
-    );
+        assert_eq!(fs::read(&destination).unwrap(), b"existing");
+        assert!(export_workspaces(root).is_empty());
+    }
 }
 
 #[test]

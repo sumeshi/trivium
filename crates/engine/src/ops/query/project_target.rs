@@ -21,6 +21,7 @@ use crate::{
     jobs::JobContext,
     models::{FlagEntry, ProjectMeta},
     ops::row_set::RowSet,
+    source_identity::DataRevision,
     storage::{self, AnnotationVersion},
     store::ProjectsStore,
 };
@@ -61,7 +62,7 @@ pub fn resolve_project_target(
     job: &JobContext,
 ) -> Result<ResolvedProjectTarget, AppError> {
     job.check_cancelled()?;
-    let (meta, _) = store.project_data(&project_id)?;
+    let crate::store::ProjectData { meta, revision, .. } = store.open_project_data(&project_id)?;
     job.check_cancelled()?;
     let mut spec = spec.clone();
     spec.resolve_search_labels(&meta.columns)?;
@@ -77,6 +78,7 @@ pub fn resolve_project_target(
         &spec,
         &columns,
         QueryScope {
+            revision: &revision,
             annotations: Some((&flags, version)),
             within: None,
         },
@@ -90,6 +92,7 @@ pub fn resolve_project_target(
                 .filter(|index| flags.get(index).is_some_and(FlagEntry::is_flagged))
                 .count())
         })?;
+    revision.verify()?;
     Ok(ResolvedProjectTarget {
         ids: result.ids.into_ids(),
         annotated_total,
@@ -99,8 +102,8 @@ pub fn resolve_project_target(
     })
 }
 
-#[derive(Default)]
 pub(in crate::ops) struct QueryScope<'a> {
+    pub revision: &'a DataRevision,
     pub annotations: Option<(&'a HashMap<usize, FlagEntry>, AnnotationVersion)>,
     pub within: Option<&'a CachedResult>,
 }
@@ -114,6 +117,7 @@ pub(in crate::ops) struct OrderedRows {
 pub(in crate::ops) fn ordered_rows(
     store: &ProjectsStore,
     meta: &ProjectMeta,
+    revision: &DataRevision,
     spec: &QuerySpec,
     tx: &rusqlite::Transaction<'_>,
     within: Option<&CachedResult>,
@@ -122,7 +126,7 @@ pub(in crate::ops) fn ordered_rows(
     job.check_cancelled()?;
     let version = storage::annotation_state(tx)?.version;
     let flags = if result_cache::spec_depends_on_annotations(spec) {
-        let key = population_key(store, meta, spec, Some(version), within);
+        let key = population_key(revision, meta, spec, Some(version), within);
         if let Some(result) = key.as_ref().and_then(result_cache::cache_lookup_if_present) {
             return Ok(OrderedRows { result, version });
         }
@@ -137,6 +141,7 @@ pub(in crate::ops) fn ordered_rows(
         None
     };
     let scope = QueryScope {
+        revision,
         annotations: flags.as_ref().map(|flags| (flags, version)),
         within,
     };
@@ -146,17 +151,16 @@ pub(in crate::ops) fn ordered_rows(
 }
 
 fn population_key(
-    store: &ProjectsStore,
+    revision: &DataRevision,
     meta: &ProjectMeta,
     spec: &QuerySpec,
     version: Option<AnnotationVersion>,
     within: Option<&CachedResult>,
 ) -> Option<result_cache::QueryCacheKey> {
-    let path = store.project_dir(&meta.id).join("data.parquet");
     result_cache::query_cache_key(
         meta.id,
         spec,
-        &path,
+        revision,
         meta.datetime_formats.as_ref(),
         version,
     )?
@@ -185,7 +189,7 @@ pub(in crate::ops) fn resolve_population(
         .annotations
         .filter(|_| result_cache::spec_depends_on_annotations(spec))
         .map(|(_, version)| version);
-    let key = population_key(store, meta, spec, token, scope.within);
+    let key = population_key(scope.revision, meta, spec, token, scope.within);
     let result = resolve_ordered(store, meta, spec, columns, key.clone(), scope, job)?;
     Ok((key, result))
 }
@@ -201,7 +205,6 @@ pub(super) fn resolve_ordered(
 ) -> Result<CachedResult, AppError> {
     let project_id = meta.id;
     let total_rows = meta.total_records;
-    let path = store.project_dir(&project_id).join("data.parquet");
     let empty = HashMap::new();
     let flags = scope.annotations.map_or(&empty, |(flags, _)| flags);
     let version = scope.annotations.map(|(_, version)| version);
@@ -267,7 +270,7 @@ pub(super) fn resolve_ordered(
         #[cfg(feature = "test-support")]
         crate::project_io::record_column_read_projection(&projection);
         let (filtered, annotated_filtered) = resolve_batches(
-            &path,
+            &scope.revision.path,
             total_rows,
             &projection,
             spec,
@@ -296,6 +299,7 @@ pub(super) fn resolve_ordered(
         {
             let mut hash = Sha256::new();
             hash.update(project_id.as_bytes());
+            hash.update(scope.revision.identity);
             Some(hash_row_ids(hash, &filtered, job)?)
         } else {
             None

@@ -7,7 +7,7 @@ use crate::{
     annotation::AnnotationPatch,
     error::{AppError, BulkUndoRejection},
     jobs::JobContext,
-    storage::{apply_bulk_patch, undo_bulk_patch, AnnotationVersion},
+    storage::{apply_bulk_patch, undo_bulk_patch},
     store::ProjectsStore,
 };
 
@@ -61,7 +61,7 @@ pub type BulkApplyRequest = ResultRequest<BulkApplyPayload>;
 #[derive(Debug, Serialize, ts_rs::TS)]
 pub struct BulkCount {
     pub count: usize,
-    /// Binds the edit, reviewed result, row set, and annotation version.
+    /// Binds the edit, reviewed result, row set, evidence and annotation versions.
     #[serde(rename = "previewToken")]
     pub preview_token: String,
 }
@@ -73,8 +73,7 @@ pub struct BulkUndoPayload {
 }
 
 struct BulkTarget {
-    rows: RowSet,
-    version: AnnotationVersion,
+    source: AnalysisSource,
     token: String,
 }
 
@@ -112,10 +111,9 @@ fn resolve_bulk_target(
         }
         _ => return Err(AppError::InvalidInput("Unknown bulk target.".into())),
     };
-    let rows = source.rows;
-    let version = source.annotation_version;
-    hash.update(version.to_bytes());
-    let token = match &rows {
+    hash.update(source.revision.identity);
+    hash.update(source.annotation_version.to_bytes());
+    let token = match &source.rows {
         RowSet::Range { total, excluded } => {
             hash.update(b"all");
             hash.update((*total as u64).to_le_bytes());
@@ -123,11 +121,8 @@ fn resolve_bulk_target(
         }
         RowSet::Ids(ids) => hash_row_ids(hash, ids, job)?,
     };
-    Ok(BulkTarget {
-        rows,
-        version,
-        token,
-    })
+    source.verify_revision()?;
+    Ok(BulkTarget { source, token })
 }
 
 pub fn bulk_preview(
@@ -150,7 +145,7 @@ pub fn bulk_preview_with_job(
         job,
     )?;
     Ok(BulkCount {
-        count: target.rows.len(),
+        count: target.source.rows.len(),
         preview_token: target.token,
     })
 }
@@ -184,12 +179,14 @@ pub fn bulk_update_with_job(
         ));
     }
     job.check_cancelled()?;
+    let source = target.source;
     apply_bulk_patch(
         &store.database_path(&edit.project_id),
-        target.rows.iter(),
+        source.rows.iter(),
         &edit.patch,
-        target.version,
+        source.annotation_version,
         job,
+        &source.revision,
     )
     .map_err(AppError::from)
 }

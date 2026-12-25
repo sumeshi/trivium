@@ -15,13 +15,13 @@ function detail(id: string): LoadProjectResponse {
     iocs: [] };
 }
 function fixture(overrides: Partial<Backend> = {}) {
-  const loaded: string[] = [], deleted: string[] = [];
+  const loaded: string[] = [];
   const backend = { listProjects: async () => ({ projects: [summary('source')], warnings: [] }),
     loadProject: async (id: string) => { loaded.push(id); return detail(id); },
-    deleteProject: async (id: string) => { deleted.push(id); }, ...overrides } as Backend;
+    ...overrides } as Backend;
   const controller = createProjectController(backend);
   const temporaryIds = () => get(controller.state).projects.filter(project => project.temporary).map(project => project.meta.id);
-  return { controller, loaded, deleted, temporaryIds };
+  return { controller, loaded, temporaryIds };
 }
 
 test('generated CSVs open in the ordinary controller and survive Recent refreshes', async () => {
@@ -73,52 +73,5 @@ test('deleting a generated tab waits for teardown and forgets it only after succ
   assert.deepEqual(f.temporaryIds(), []);
   assert.deepEqual(get(f.controller.state).openProjectIds, ['source']);
   assert.ok(!get(f.controller.state).projects.some(project => project.meta.id === 'extract'));
-  f.controller.dispose();
-});
-
-test('normal close removes inactive generated CSVs before the flushed active one without loading a new case', async () => {
-  const f = fixture();
-  await f.controller.selectProject('source');
-  await f.controller.adoptTemporaryProject(summary('active'), true);
-  await f.controller.adoptTemporaryProject(summary('inactive'), false);
-  const loads = [...f.loaded];
-  await f.controller.cleanupTemporaryProjects(async () => {});
-  assert.deepEqual(f.deleted, ['inactive', 'active']);
-  assert.deepEqual(f.loaded, loads);
-  assert.deepEqual(f.temporaryIds(), []);
-  assert.deepEqual(get(f.controller.state).openProjectIds, ['source']);
-  assert.equal(get(f.controller.state).selectedProjectId, null);
-  f.controller.dispose();
-});
-
-test('failed close cleanup retains its generated case and tab for a later retry', async () => {
-  const f = fixture({ deleteProject: async () => { throw new Error('Storage is unavailable.'); } });
-  await f.controller.adoptTemporaryProject(summary('extract'), true);
-  await assert.rejects(f.controller.cleanupTemporaryProjects(), /Storage is unavailable/);
-  assert.deepEqual(f.temporaryIds(), ['extract']);
-  assert.equal(get(f.controller.state).selectedProjectId, 'extract');
-  assert.ok(get(f.controller.state).openProjectIds.includes('extract'));
-  f.controller.dispose();
-});
-
-test('normal close retries an unpublished generated result without opening a tab', async () => {
-  let storageAvailable = false;
-  const attempts: string[] = [];
-  const f = fixture({ deleteProject: async id => {
-    attempts.push(id);
-    if (!storageAvailable) throw new Error('Storage is unavailable.');
-  } });
-  await f.controller.loadProjects();
-  await f.controller.selectProject('source');
-  await assert.rejects(f.controller.discardTemporaryProject('late'), /Storage is unavailable/);
-  assert.deepEqual(get(f.controller.state).openProjectIds, ['source']);
-  assert.deepEqual(get(f.controller.state).projects.map(project => project.meta.id), ['source']);
-  await assert.rejects(f.controller.cleanupTemporaryProjects(), /Storage is unavailable/);
-  storageAvailable = true;
-  await f.controller.cleanupTemporaryProjects();
-  await f.controller.cleanupTemporaryProjects();
-  assert.deepEqual(attempts, ['late', 'late', 'late']);
-  assert.deepEqual(get(f.controller.state).openProjectIds, ['source']);
-  assert.equal(get(f.controller.state).selectedProjectId, 'source');
   f.controller.dispose();
 });

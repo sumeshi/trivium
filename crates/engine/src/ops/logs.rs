@@ -116,12 +116,54 @@ pub fn count_log(
     })
 }
 
+impl LogInput {
+    fn check_preview<'a>(
+        &self,
+        source: &'a AnalysisSource,
+    ) -> Result<Option<&'a ColumnMeta>, AppError> {
+        let time = self.query.time_column(&source.meta)?;
+        if time
+            .iter()
+            .map(|col| &col.id)
+            .ne(self.count.expected_datetime_formats.keys())
+        {
+            return Err(AppError::Message(
+                "The time column changed. Preview the timeline again.".into(),
+            ));
+        }
+        check_datetime_formats(&source.meta, &self.count.expected_datetime_formats)?;
+        super::analysis_data::check_result(
+            source.result_token.as_deref(),
+            self.count.expected_result_token.as_deref(),
+        )?;
+        if source.rows.len() != self.count.expected_count {
+            return Err(AppError::Message(
+                "The matches changed. Run the search again.".into(),
+            ));
+        }
+        Ok(time)
+    }
+}
+
 pub fn open_logs_csv(
     store: &ProjectsStore,
     payload: OpenLogsPayload,
     job: &JobContext,
 ) -> Result<ProjectSummary, AppError> {
     let logs = payload.logs;
+    if let [log] = logs.as_slice() {
+        if log.query.time.is_none() {
+            return log.query.resolve(store, job, |source, tx| {
+                log.check_preview(&source)?;
+                if source.rows.len() == 0 {
+                    source.verify_revision()?;
+                    return Err(AppError::Message("No matching events.".into()));
+                }
+                let description = format!("{} matches in {}", source.rows.len(), log.name);
+                super::nearby::open_source_rows(store, &source, tx, "matches", description, job)
+            });
+        }
+    }
     let mut counts = Vec::new();
     let workspace = GeneratedWorkspace::new(store)?;
     let mut events = ExternalSorter::new(&workspace.path.join("events"))?;
@@ -129,52 +171,14 @@ pub fn open_logs_csv(
     let mut sources = LogSourceTable::default();
     let mut remaining = derived_csv::RESULT_BYTES;
     for log in &logs {
-        let (source, flags) = log.query.resolve(store, job, |source, tx| {
-            let flags = if logs.len() == 1 && log.query.time.is_none() {
-                source.annotations(&tx, crate::storage::AnnotationFields::Full, job)?
-            } else {
-                HashMap::new()
-            };
-            Ok((source, flags))
-        })?;
-        let time = log.query.time_column(&source.meta)?;
-        if time
-            .iter()
-            .map(|col| &col.id)
-            .ne(log.count.expected_datetime_formats.keys())
-        {
-            return Err(AppError::Message(
-                "The time column changed. Preview the timeline again.".into(),
-            ));
-        }
-        check_datetime_formats(&source.meta, &log.count.expected_datetime_formats)?;
-        super::analysis_data::check_result(
-            source.result_token.as_deref(),
-            log.count.expected_result_token.as_deref(),
-        )?;
-        if source.rows.len() != log.count.expected_count {
-            return Err(AppError::Message(
-                "The matches changed. Run the search again.".into(),
-            ));
-        }
-        if time.is_none() && logs.len() != 1 {
+        let source = log.query.resolve(store, job, |source, _| Ok(source))?;
+        let Some(time) = log.check_preview(&source)? else {
             return Err(AppError::Message("Choose a timestamp for each log.".into()));
-        }
+        };
         if source.rows.len() == 0 {
             source.verify_revision()?;
             continue;
         }
-        let Some(time) = time else {
-            let description = format!("{} matches in {}", source.rows.len(), log.name);
-            return super::nearby::open_source_rows(
-                store,
-                &source,
-                flags,
-                "matches",
-                description,
-                job,
-            );
-        };
         let parent = store.row_origins(&log.query.project_id);
         let top_slot = if parent.is_none() {
             Some(sources.push(log.query.project_id, &log.name)?)

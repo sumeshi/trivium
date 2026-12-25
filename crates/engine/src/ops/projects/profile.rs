@@ -120,12 +120,17 @@ pub(in crate::ops) fn cached_column_kind(
 
 pub(super) fn save_import_profile(
     project_dir: &Path,
+    revision: [u8; 32],
     rows: usize,
     schema: &[String],
     kinds: HashMap<String, String>,
     widths: HashMap<String, usize>,
 ) -> Result<(), AppError> {
-    let signature = Signature::read(&project_dir.join("data.parquet"), rows, schema)?;
+    let signature = Signature {
+        revision,
+        rows,
+        schema: schema.to_vec(),
+    };
     let profile = ColumnProfile {
         inference_version: INFERENCE_VERSION,
         signature,

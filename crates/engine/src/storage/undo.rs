@@ -8,6 +8,7 @@ use crate::{
     error::{messages, AppError, BulkUndoRejection},
     jobs::JobContext,
     models::{BulkApplied, FlagEntry},
+    source_identity::DataRevision,
 };
 
 use super::{
@@ -27,12 +28,13 @@ fn checkpoint(job: &JobContext, index: usize) -> Result<()> {
 
 /// Previous/applied entries live on disk. Neither undo nor its validation
 /// retains a vector proportional to the number of changed annotations.
-pub fn apply_bulk_patch(
+pub(crate) fn apply_bulk_patch(
     path: &Path,
     rows: impl IntoIterator<Item = usize, IntoIter: ExactSizeIterator>,
     patch: &AnnotationPatch,
     expected_version: AnnotationVersion,
     job: &JobContext,
+    source: &DataRevision,
 ) -> Result<BulkApplied> {
     let limit = super::settings::load_setting(
         path.parent()
@@ -48,7 +50,7 @@ pub fn apply_bulk_patch(
     })
     .transpose()?
     .unwrap_or(MAX_BULK_UNDO_BYTES);
-    apply_bulk_patch_with_limit(path, rows, patch, expected_version, job, limit)
+    apply_bulk_patch_with_limit(path, rows, patch, expected_version, job, limit, source)
 }
 
 pub(super) fn apply_bulk_patch_with_limit(
@@ -58,6 +60,7 @@ pub(super) fn apply_bulk_patch_with_limit(
     expected_version: AnnotationVersion,
     job: &JobContext,
     max_bytes: usize,
+    source: &DataRevision,
 ) -> Result<BulkApplied> {
     job.check_cancelled().map_err(anyhow::Error::new)?;
     let rows = rows.into_iter();
@@ -125,6 +128,8 @@ pub(super) fn apply_bulk_patch_with_limit(
         expected_version.revision
     };
     job.check_cancelled().map_err(anyhow::Error::new)?;
+    // Reject a source swap during a long write while the edits and undo are still reversible.
+    source.verify()?;
     tx.commit()?;
     Ok(BulkApplied {
         updated: changed,

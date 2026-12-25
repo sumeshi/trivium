@@ -15,12 +15,12 @@ use crate::{
     ops::query::{result_cache::query_cache_key, QuerySpec},
 };
 
-fn key() -> QueryCacheKey {
-    let path = std::env::temp_dir().join(format!("trivium-flight-{}", Uuid::new_v4()));
-    std::fs::write(&path, b"revision").unwrap();
-    let key = query_cache_key(Uuid::new_v4(), &QuerySpec::default(), &path, None, None).unwrap();
-    std::fs::remove_file(path).unwrap();
-    key
+fn key() -> (tempfile::NamedTempFile, QueryCacheKey) {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let revision = crate::source_identity::DataRevision::read(file.path(), file.as_file()).unwrap();
+    let key =
+        query_cache_key(Uuid::new_v4(), &QuerySpec::default(), &revision, None, None).unwrap();
+    (file, key)
 }
 
 fn wait_for_waiters(key: &QueryCacheKey, waiters: usize) {
@@ -61,7 +61,7 @@ fn cancellable_job() -> JobContext {
 #[test]
 fn concurrent_cold_queries_share_work_and_cancelled_or_panicking_owners_do_not_poison_waiters() {
     for owner_behavior in ["success", "cancel", "panic"] {
-        let key = key();
+        let (_file, key) = key();
         let calls = Arc::new(AtomicUsize::new(0));
         let (started_tx, started_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
@@ -126,7 +126,7 @@ fn concurrent_cold_queries_share_work_and_cancelled_or_panicking_owners_do_not_p
 
 #[test]
 fn cancelling_a_waiter_leaves_the_owner_and_other_cache_users_alive() {
-    let key = key();
+    let (_file, key) = key();
     let (started_tx, started_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
     let owner_key = key.clone();

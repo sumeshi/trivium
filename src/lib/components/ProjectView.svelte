@@ -54,17 +54,19 @@
     return !closing && !analysisBusy && canAutoNavigate();
   }
 
-  export function openTimeline(): boolean {
+  let pendingTimeline: (() => boolean) | null = null;
+  export function openTimeline(current: () => boolean): boolean {
     if (!canOpenTimeline()) return false;
-    investigation = { mode: 'timeline' };
+    if (initialized) investigation = { mode: 'timeline' };
+    else pendingTimeline = current;
     return true;
   }
 
   export let jumpToSource: (target: RowTarget) => void = () => {};
   let investigation: Investigation | null = null;
 
-  export function jumpFromLog(id: string, index: number) {
-    if (projectDetail.project.meta.id === id) queueJump(() => navigation.jumpToSourceRow(index));
+  export function jumpFromLog(id: string, index: number, current?: () => boolean) {
+    if (projectDetail.project.meta.id === id) queueJump(() => navigation.jumpToSourceRow(index, current));
   }
 
   export let projectDetail: LoadProjectResponse;
@@ -529,6 +531,8 @@
     }
     annotationObserver.initialize();
     initialized = true;
+    if (pendingTimeline?.() && canOpenTimeline()) investigation = { mode: 'timeline' };
+    pendingTimeline = null;
     await tick();
     if (destroyed || generation !== get(viewGeneration)) return;
     view.markRestored(tabSession);

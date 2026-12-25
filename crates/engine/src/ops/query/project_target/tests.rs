@@ -114,3 +114,47 @@ fn input_format_changes_sort_locate_and_filter_without_reusing_old_membership() 
     exact.filters.condition = Some(condition(date, Op::Eq, "01/02/2024"));
     assert_eq!(query(&exact), [0]);
 }
+
+#[test]
+fn changed_evidence_cannot_publish_a_page_or_reuse_its_token() {
+    use crate::{
+        jobs::{queue_job, JobKind},
+        ops::rows::query_project_rows_with_job,
+    };
+    let root = tempfile::tempdir().unwrap();
+    let csv = root.path().join("events.csv");
+    fs::write(&csv, "result\nfailed\npassed\n").unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let payload = serde_json::from_value(serde_json::json!({"path": csv})).unwrap();
+    let project_id = create_project(&store, payload).unwrap().meta.id;
+    let query = || QueryRowsPayload {
+        project_id,
+        spec: QuerySpec {
+            sort_key: Some("c000001".into()),
+            ..Default::default()
+        },
+        offset: None,
+        limit: None,
+    };
+    let token = || {
+        query_project_rows(&store, query())
+            .unwrap()
+            .result_token
+            .unwrap()
+    };
+    let before = token();
+    let data = store.project_dir(&project_id).join("data.parquet");
+    let replacement = root.path().join("copy.parquet");
+    fs::copy(&data, &replacement).unwrap();
+    let job = JobContext::with_job(
+        queue_job(JobKind::Query, Some(project_id)).unwrap(),
+        Some(std::sync::Arc::new(move |progress| {
+            if progress.message.as_deref() == Some("Rows ready") {
+                fs::rename(&replacement, &data).unwrap();
+            }
+        })),
+    );
+    let result = query_project_rows_with_job(&store, query(), &job);
+    assert!(matches!(result, Err(AppError::Conflict(_))), "{result:?}");
+    assert_ne!(token(), before);
+}

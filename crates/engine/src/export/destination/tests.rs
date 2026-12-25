@@ -340,18 +340,21 @@ fn unix_selection_identity_is_revalidated_from_metadata_before_publication() {
     let path = folder.join("result.csv");
     fs::write(&path, b"original").unwrap();
     let selection = SelectedOutput::capture(&path).unwrap();
-    assert!(selection.check(&path).unwrap());
+    let check = |selected: &SelectedOutput| {
+        selected.check(&path, &existing_output(&path, &fixture.store).unwrap())
+    };
+    check(&selection).unwrap();
 
     fs::rename(&path, folder.join("original.csv")).unwrap();
     fs::write(&path, b"replacement").unwrap();
-    let error = selection.check(&path).unwrap_err();
+    let error = check(&selection).unwrap_err();
     assert_eq!(error.code().as_str(), "invalid_input");
 
     let replacement = SelectedOutput::capture(&path).unwrap();
     fs::rename(&folder, fixture.root.join("old-folder")).unwrap();
     fs::create_dir(&folder).unwrap();
     fs::write(&path, b"new directory").unwrap();
-    assert!(replacement.check(&path).is_err());
+    assert!(check(&replacement).is_err());
 }
 
 #[cfg(windows)]
@@ -389,6 +392,11 @@ fn queued_saves_recheck_the_selected_file_and_its_parent_before_publication() {
     fs::write(&path, "later file").unwrap();
     assert!(write_export_file(&new, &path, true, b"new output").is_err());
     assert_eq!(fs::read(&path).unwrap(), b"later file");
+
+    let edited = grant();
+    fs::write(&path, "edited in place").unwrap();
+    assert!(write_export_file(&edited, &path, true, b"new output").is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"edited in place");
 
     let replacement = grant();
     fs::rename(&path, folder.join("original.json")).unwrap();

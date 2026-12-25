@@ -65,8 +65,8 @@ export function createWorkspaceNavigation(
   const { inputScope } = workspace;
 
   const jumpToOriginalRow = async (number: number | undefined,
-    { showContext, source }: { showContext?: ShowContext; source?: boolean } = {}) => {
-    if (disposed || !options.isReady() || options.isFilterPending()) return;
+    { showContext, source }: { showContext?: ShowContext; source?: () => boolean } = {}) => {
+    if (disposed || !options.isReady() || options.isFilterPending() || (source && !source())) return;
     const status = get(workspace.resultStatus);
     if (status === "pending" || (status === "unavailable" && !source)) return;
     const total = get(workspace.totalRows);
@@ -93,7 +93,7 @@ export function createWorkspaceNavigation(
     interruptJump();
     const ticket = { cancel: queries.cancelLookup };
     pendingJump.set(ticket);
-    const isCurrent = () => get(pendingJump) === ticket && options.isReady() &&
+    const isCurrent = () => get(pendingJump) === ticket && options.isReady() && (!source || source()) &&
       generation === get(workspace.viewGeneration) && revision === queries.revision &&
       !options.isFilterPending() && get(workspace.resultStatus) === status &&
       projectId === get(workspace.currentProjectId) && signature === liveScope;
@@ -132,8 +132,9 @@ export function createWorkspaceNavigation(
             page, position, projectId, querySignature: contextSignature, resultToken: result.result_token,
           });
         } else if (!openContext && result && result.result_token !== get(workspace.resultToken)) {
+          // A source link can lose ownership during reload. Defer its scroll until the row is verified.
           const top = position === null ? rowOffset() : centeredTop(position);
-          reload = queries.applyFilters(get(workspace.appliedFilters), false, true, top);
+          reload = queries.applyFilters(get(workspace.appliedFilters), false, true, source ? undefined : top);
         }
         if (reload && result) {
           revision = queries.revision;
@@ -209,7 +210,7 @@ export function createWorkspaceNavigation(
   return {
     location, rowOffset, applyScrollOffset, queueJump, runQueuedJump, cancelNavigation,
     jumpToEnteredRow: (number: number | undefined) => jumpToOriginalRow(number),
-    jumpToSourceRow: (rowIndex: number) => jumpToOriginalRow(rowIndex + 1, { source: true }),
+    jumpToSourceRow: (rowIndex: number, current = () => true) => jumpToOriginalRow(rowIndex + 1, { source: current }),
     jumpToBookmark: (rowIndex: number, showContext: ShowContext) => jumpToOriginalRow(rowIndex + 1, { showContext }),
     jumpToFirstRow: () => jumpToBoundary(false),
     jumpToLastRow: () => jumpToBoundary(true),

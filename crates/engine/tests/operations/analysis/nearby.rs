@@ -704,40 +704,57 @@ fn invalid_nearby_inputs_do_not_create_cases_or_staging_files() {
 }
 
 #[test]
-fn cancellation_and_annotation_failure_remove_an_imported_nearby_case() {
+fn nearby_discards_the_result_on_cancellation_failed_save_or_source_change() {
+    use trivium_engine::error::AppError;
+    #[derive(Clone, Copy)]
+    enum Failure {
+        Cancel,
+        MissingResult,
+        ChangedSource,
+    }
     let case = Case::new();
-    for fail_save in [false, true] {
+    let entry = FlagEntry {
+        flag: "critical".into(),
+        memo: None,
+        tags: vec![],
+        bookmarked: false,
+    };
+    save_flags(
+        &case.store.database_path(&case.id),
+        &HashMap::from([(0, entry)]),
+    )
+    .unwrap();
+    for failure in [
+        Failure::Cancel,
+        Failure::MissingResult,
+        Failure::ChangedSource,
+    ] {
         let guard = jobs::queue_job(JobKind::Analysis, Some(case.id)).unwrap();
-        let id = guard.id();
         let store = case.store.clone();
         let source = case.id;
-        save_flags(
-            &store.database_path(&source),
-            &HashMap::from([(
-                0,
-                FlagEntry {
-                    flag: "critical".into(),
-                    memo: None,
-                    tags: vec![],
-                    bookmarked: false,
-                },
-            )]),
-        )
-        .unwrap();
+        let replacement = case.root.path().join("replacement.parquet");
         let progress = Arc::new(move |event: jobs::JobProgress| {
             if event.message.as_deref() != Some("Copying annotations") {
                 return;
             }
-            if fail_save {
-                let result = store
-                    .try_all()
-                    .unwrap()
-                    .into_iter()
-                    .find(|m| m.id != source)
-                    .unwrap();
-                fs::remove_file(store.database_path(&result.id)).unwrap();
-            } else {
-                jobs::request_cancel(id);
+            match failure {
+                Failure::Cancel => {
+                    jobs::request_cancel(event.id);
+                }
+                Failure::MissingResult => {
+                    let result = store
+                        .try_all()
+                        .unwrap()
+                        .into_iter()
+                        .find(|m| m.id != source)
+                        .unwrap();
+                    fs::remove_file(store.database_path(&result.id)).unwrap();
+                }
+                Failure::ChangedSource => {
+                    let data = store.project_dir(&source).join("data.parquet");
+                    fs::copy(&data, &replacement).unwrap();
+                    fs::rename(&replacement, data).unwrap();
+                }
             }
         });
         let error = open_nearby_csv(
@@ -746,8 +763,10 @@ fn cancellation_and_annotation_failure_remove_an_imported_nearby_case() {
             &JobContext::with_job(guard, Some(progress)),
         )
         .unwrap_err();
-        if !fail_save {
-            assert_eq!(error.to_string(), "Cancelled.");
+        match failure {
+            Failure::Cancel => assert!(matches!(error, AppError::Cancelled)),
+            Failure::ChangedSource => assert!(matches!(error, AppError::Conflict(_))),
+            Failure::MissingResult => assert!(!error.is_rejection()),
         }
         case.assert_only_source();
     }

@@ -4,7 +4,10 @@ use trivium_engine::{
     jobs::JobContext,
     ops::{
         group::open_group_csv,
-        projects::{delete_project, list_projects, ProjectRequest},
+        projects::{
+            arm_delete_fault, delete_project, discard_owned_results, list_projects, DeleteFault,
+            ProjectRequest,
+        },
     },
     store::ProjectsStore,
 };
@@ -124,4 +127,29 @@ fn preserve_legacy_temporary_cases_and_release_leases_on_normal_delete() {
     let restarted = ProjectsStore::new(workspace).unwrap();
     assert_eq!(list_projects(&restarted).unwrap().projects.len(), 1);
     assert!(restarted.project_dir(&legacy).is_dir());
+}
+
+#[test]
+fn exit_only_discards_owned_results_and_leaves_failed_deletions_for_the_next_scan() {
+    let root = tempfile::tempdir().unwrap();
+    let owner = ProjectsStore::new(root.path().to_owned()).unwrap();
+    let other = ProjectsStore::new(root.path().to_owned()).unwrap();
+    let source = import_source(&owner, &root.path().join("source.csv"));
+    let active_elsewhere = open_result(&other, source);
+    let results = [open_result(&owner, source), open_result(&owner, source)];
+    let _failure = arm_delete_fault(&owner.trash_root(), DeleteFault::Rename);
+    discard_owned_results(&owner);
+    assert_eq!(
+        results
+            .iter()
+            .filter(|id| owner.project_dir(id).exists())
+            .count(),
+        1
+    );
+    drop(owner);
+    let listing = list_projects(&other).unwrap();
+    assert_eq!(listing.projects.len(), 1);
+    assert_eq!(listing.projects[0].meta.id, source);
+    assert!(other.project_dir(&active_elsewhere).is_dir());
+    assert!(results.iter().all(|id| !other.project_dir(id).exists()));
 }

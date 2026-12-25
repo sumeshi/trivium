@@ -197,7 +197,11 @@ impl AnalysisSource {
         let cached = if let Some(ids) = self.rows.explicit() {
             cache_selection(self.selected_reader(&projection)?, ids, job)?
         } else if self.meta.total_records <= PROJECT_BATCH_ROWS {
-            Some(read_project_columns_with_job(&self.path, &projection, job)?)
+            Some(read_project_columns_with_job(
+                &self.revision.path,
+                &projection,
+                job,
+            )?)
         } else {
             None
         };
@@ -229,7 +233,7 @@ impl AnalysisSource {
                 ..
             } = &column.data
             {
-                if let Ok(Some(kind)) = super::cached_column_kind(&self.path, &field.id) {
+                if let Ok(Some(kind)) = super::cached_column_kind(&self.revision.path, &field.id) {
                     job.check_cancelled()?;
                     return Ok(kind);
                 }
@@ -277,7 +281,7 @@ fn a_replayed_column_cannot_publish_results_after_its_source_is_replaced() {
     let meta = create_project(&store, payload).unwrap().meta;
     let job = JobContext::none();
     let source = AnalysisSource::open(&store, meta.id, QuerySpec::default(), None, &job).unwrap();
-    let path = source.path.clone();
+    let path = source.revision.path.clone();
     let result = source.analyze_column(&meta.columns[0].id, true, &job, |input, _| {
         input.visit(&job, |_| Ok(()))?;
         let replacement = root.path().join("replacement.parquet");

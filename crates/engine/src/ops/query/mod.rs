@@ -38,7 +38,7 @@ use crate::{
         is_internal_column, read_page_dataframe_with_job, read_page_rows_dataframe_with_job,
     },
     storage::{annotation_state, count_matching_flags_on},
-    store::ProjectsStore,
+    store::{ProjectData, ProjectsStore},
 };
 
 pub(super) use self::page::{analysis_all_ids, analysis_page_ids, is_unconditional_page};
@@ -193,10 +193,13 @@ fn query_rows(
 ) -> Result<QueryRowsResponse, AppError> {
     job.check_cancelled()?;
     job.report_progress(0, Some(3), Some("Reading project metadata".into()));
-    let (meta, schema_columns, mut db) = store.open_project_data(&payload.project_id)?;
+    let ProjectData {
+        meta,
+        schema: schema_columns,
+        revision,
+        mut db,
+    } = store.open_project_data(&payload.project_id)?;
     payload.spec.resolve_search_labels(&meta.columns)?;
-    let project_dir = store.project_dir(&meta.id);
-    let parquet_path = project_dir.join("data.parquet");
     let total_rows = meta.total_records;
     let columns: Vec<String> = schema_columns
         .iter()
@@ -215,14 +218,14 @@ fn query_rows(
             PageMode::Table => {
                 let frame = if unconditional {
                     read_page_dataframe_with_job(
-                        &parquet_path,
+                        &revision.path,
                         &page.projection,
                         offset.min(total_rows),
                         ids.len(),
                         job,
                     )?
                 } else {
-                    read_page_rows_dataframe_with_job(&parquet_path, &page.projection, ids, job)?
+                    read_page_rows_dataframe_with_job(&revision.path, &page.projection, ids, job)?
                 };
                 job.check_cancelled()?;
                 job.report_progress(2, Some(3), Some("Building page".into()));
@@ -244,7 +247,7 @@ fn query_rows(
         result_cache::query_cache_key(
             meta.id,
             &payload.spec,
-            &parquet_path,
+            &revision,
             meta.datetime_formats.as_ref(),
             version,
         )
@@ -263,7 +266,11 @@ fn query_rows(
                     &payload.spec,
                     &columns,
                     key.clone(),
-                    QueryScope::default(),
+                    QueryScope {
+                        revision: &revision,
+                        annotations: None,
+                        within: None,
+                    },
                     job,
                 )?;
                 db =
@@ -289,6 +296,7 @@ fn query_rows(
                 None => Ok(ids.iter().copied().filter(|&id| id < total_rows).collect()),
             })
             .transpose()?;
+        revision.verify()?;
         Ok(QueryRowsResponse {
             rows,
             reads_tags,
@@ -340,6 +348,7 @@ fn query_rows(
                     &columns,
                     key.clone(),
                     QueryScope {
+                        revision: &revision,
                         annotations: Some((&flags, version)),
                         within: None,
                     },

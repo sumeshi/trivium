@@ -104,7 +104,7 @@ pub fn open_group_csv(
             Ok(types)
         },
     )?;
-    derived_csv::finish_result(store, &source, grouped, fields, None, job)
+    derived_csv::finish_result(store, &source, grouped, fields, |_| Ok(()), job)
 }
 
 fn group_headers<'a>(

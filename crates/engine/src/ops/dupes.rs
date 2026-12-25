@@ -5,7 +5,7 @@ use crate::analysis::dupes::DuplicateIndex;
 use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::project_io::ProjectBatchReader;
-use crate::store::ProjectsStore;
+use crate::store::{ProjectData, ProjectsStore};
 use crate::value_utils::{json_kind, CellColumns};
 
 pub use super::rows::AnalysisRowsResponse as DupesResponse;
@@ -84,8 +84,7 @@ fn duplicate_rows_read(
     if payload.columns.is_empty() {
         return Err(AppError::InvalidInput("Select at least one column.".into()));
     }
-    let (meta, _) = store.project_data(&payload.project_id)?;
-    let parquet_path = store.project_dir(&meta.id).join("data.parquet");
+    let ProjectData { meta, revision, .. } = store.open_project_data(&payload.project_id)?;
     let selected = meta.column_set(&payload.columns)?;
     let fields: Vec<_> = meta
         .columns
@@ -95,7 +94,7 @@ fn duplicate_rows_read(
     let projection = CellColumns::projection(&meta, fields.iter().copied());
     let resolve = || {
         let mut keys =
-            ProjectBatchReader::open(&parquet_path, &projection).map_err(AppError::from)?;
+            ProjectBatchReader::open(&revision.path, &projection).map_err(AppError::from)?;
         let mut index = DuplicateIndex::new(keys.total_rows())?;
         while let Some(batch) = keys.next_with_job(job) {
             let batch = batch.map_err(AppError::from)?;
@@ -116,21 +115,10 @@ fn duplicate_rows_read(
         let (total, selected) = index.finish(payload.mode == DupeMode::Duplicates, job)?;
         Ok((total, selected.take(total)))
     };
+    let key = ("dupes", payload.mode, &projection);
     if all {
-        page.read_all(
-            store,
-            &meta,
-            &("dupes", payload.mode, &projection),
-            job,
-            resolve,
-        )
+        page.read_all(store, &meta, &revision, &key, job, resolve)
     } else {
-        page.read(
-            store,
-            &meta,
-            &("dupes", payload.mode, &projection),
-            job,
-            resolve,
-        )
+        page.read(store, &meta, &revision, &key, job, resolve)
     }
 }

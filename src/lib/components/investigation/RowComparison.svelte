@@ -32,6 +32,7 @@
   let baselineRow = 0, offset = 0;
   const request = createPanelRequest((busy, message) => { loading = busy; error = message; });
   function applyIgnored(next: Set<string>) {
+    if (next !== ignored && !error && next.size === ignored.size && [...next].every(id => ignored.has(id))) return;
     const needsMask = children.some(id => ignored.has(id) !== next.has(id));
     ignored = next;
     const requested = columns.filter(id => !next.has(id));

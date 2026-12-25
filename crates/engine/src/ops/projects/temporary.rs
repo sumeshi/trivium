@@ -115,6 +115,18 @@ pub(super) fn release(store: &ProjectsStore, id: &Uuid) {
     }
 }
 
+/// Called on final exit. Unreleased leases are reclaimed on the next project scan.
+pub fn discard_owned_results(store: &ProjectsStore) {
+    let ids: Vec<_> = store.temporary_leases.lock().keys().copied().collect();
+    for project_id in ids {
+        if is_temporary_project(store, &project_id) {
+            if let Err(error) = delete_project(store, ProjectRequest { project_id }) {
+                eprintln!("[projects] could not clean up temporary result {project_id}: {error:#}");
+            }
+        }
+    }
+}
+
 /// Called only for verified temporary results. Older versions did not
 /// record a lease, so their cases cannot be distinguished from live tabs.
 pub(super) fn reap_abandoned(store: &ProjectsStore, id: Uuid) -> anyhow::Result<()> {

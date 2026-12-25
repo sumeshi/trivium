@@ -46,13 +46,19 @@ pub fn locate_project_row_with_job(
     job: &JobContext,
 ) -> Result<LocateRowResponse, AppError> {
     job.check_cancelled()?;
-    let (meta, _, mut db) = store.open_project_data(&payload.project_id)?;
+    let crate::store::ProjectData {
+        meta,
+        revision,
+        mut db,
+        ..
+    } = store.open_project_data(&payload.project_id)?;
     payload.spec.resolve_search_labels(&meta.columns)?;
     job.report_progress(0, Some(3), Some("Reading project metadata".into()));
     let total_rows = meta.total_records;
     if is_unconditional_page(&payload.spec) {
         job.check_cancelled()?;
         job.report_progress(3, Some(3), Some("Row location ready".into()));
+        revision.verify()?;
         return Ok(LocateRowResponse {
             position: (payload.row_index < total_rows).then_some(payload.row_index),
             result_token: None,
@@ -64,7 +70,7 @@ pub fn locate_project_row_with_job(
 
     let ordered = {
         let tx = db.transaction().map_err(anyhow::Error::from)?;
-        ordered_rows(store, &meta, &payload.spec, &tx, None, job)?
+        ordered_rows(store, &meta, &revision, &payload.spec, &tx, None, job)?
     };
     drop(db);
     let ids = ordered.result.ids;
@@ -95,6 +101,7 @@ pub fn locate_project_row_with_job(
     };
     job.check_cancelled()?;
     job.report_progress(3, Some(3), Some("Row location ready".into()));
+    revision.verify()?;
     Ok(LocateRowResponse {
         position,
         result_token: ordered.result.result_token,

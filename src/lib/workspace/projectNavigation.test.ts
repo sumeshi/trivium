@@ -236,7 +236,7 @@ await state.handleSelectProject('b');
 heldReads.delete('a');
 await state.handleSelectProject('a');
 const jumps=[];
-app.$inject_state({activeView:{jumpFromLog:(...args)=>jumps.push(args)}});
+app.$inject_state({activeView:{jumpFromLog:(id,index)=>jumps.push([id,index])}});
 read.resolve(detail('a'));
 await link;
 assert.deepEqual(jumps,[]);
@@ -268,6 +268,29 @@ assert.equal(app.$capture_state().sidebarOpen,true,'the first selection does not
 await state.handleSelectProject('a');
 assert.deepEqual(loaded,['a'],'the already-ready case needs no reload');
 assert.equal(app.$capture_state().sidebarOpen,false);
+app.$destroy();clearMocks();
+`));
+
+test('a source link owns its row jump after duplicate confirmation', () => runSvelteTest(appFixture + String.raw`
+const prompt=Promise.withResolvers(),jumps=[];
+mockIPC((command,args)=>{
+ if(command==='list_projects')return {projects:['a','b'].map(id=>({meta:{...summary(id).meta,source_sha256:'same'}})),warnings:[]};
+ if(command==='load_project')return detail(args.request.projectId);
+ if(command==='plugin:dialog|message')return prompt.promise;
+ throw Error(command);
+});
+await state.projectController.loadProjects(true);
+await state.handleSelectProject('a');
+app.$inject_state({activeView:{
+ unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,snapshotSession:()=>null,
+ jumpFromLog:(id,index,current)=>jumps.push([id,index,current()]),
+}});
+const link=state.jumpToSource({projectId:'b',rowIndex:4});
+await tick();
+assert.equal(get(state.projectState).selectedProjectId,'a');
+prompt.resolve('Open anyway');
+await link;
+assert.deepEqual(jumps,[['b',4,true]]);
 app.$destroy();clearMocks();
 `));
 
@@ -880,7 +903,7 @@ await state.handleSelectProject('group-results');
 assert.equal(get(state.projectState).projectDetail.project.meta.id,'group-results');
 await state.close.request();
 assert.equal(finished,1);
-assert.deepEqual(deleted,['group-results']);
+assert.deepEqual(deleted,[]);
 app.$destroy();
 clearMocks();
 `));
@@ -1104,7 +1127,28 @@ assert.match(project.unsavedDraftMessage(),/date\/time/);
 format.$destroy();table.$destroy();project.$destroy();app.$destroy();clearMocks();
 `));
 
-test('close retry cleans up a cancelled analysis whose first deletion failed', () => runSvelteTest(appFixture + String.raw`
+test('Keep open after a failed native close preserves every temporary tab and the active result', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');
+await state.projectController.adoptTemporaryProject(summary('active'));
+await state.projectController.adoptTemporaryProject(summary('other'),false);
+const before=get(state.projectState);
+mockIPC((command,args)=>{
+ if(command==='delete_project'){deleted.push(args.request.projectId);return;}
+ if(command==='finish_app_close') throw new Error('Storage drain failed.');
+ if(command==='cancel_app_close') return;
+ throw new Error(command);
+});
+await state.close.request();
+assert.equal(get(state.closeState).phase,'failed');
+await state.close.keepOpen();
+assert.equal(get(state.closeState).phase,'idle');
+assert.deepEqual(deleted,[]);
+assert.deepEqual(get(state.projectState).openProjectIds,before.openProjectIds);
+assert.equal(get(state.projectState).projectDetail.project.meta.id,'active');
+app.$destroy();clearMocks();
+`));
+
+test('failed deletion of an unpublished result is reported once before native cleanup', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
 const operation=groups();
 await new Promise(resolve=>setImmediate(resolve));
@@ -1122,7 +1166,7 @@ assert.match(get(state.closeState).message,/save or export failed/);
 failDelete=false;
 await state.close.retry();
 assert.equal(finished,1);
-assert.deepEqual(deleted,['cancelled-result','cancelled-result']);
+assert.deepEqual(deleted,['cancelled-result']);
 assert.deepEqual(get(state.projectState).openProjectIds,['a']);
 app.$destroy();
 clearMocks();
@@ -1218,7 +1262,7 @@ assert.equal(get(state.projectState).selectedProjectId,'late-result');
 assert.match(get(state.projectState).detailError,/file missing/);
 await state.close.request();
 assert.equal(finished,1);
-assert.deepEqual(deleted,['late-result']);
+assert.deepEqual(deleted,[]);
 app.$destroy();
 clearMocks();
 `));
@@ -1251,6 +1295,31 @@ assert.equal(state.canOpenTimelineFor('a'),false);
 await state.handleOpenTimeline('a');
 assert.equal(get(state.projectState).selectedProjectId,'b');
 assert.deepEqual(events,['b']);
+app.$destroy();clearMocks();
+`));
+
+test('delayed timeline and source links yield to newer workspace input and dialogs', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject(['a','b']);
+const events=[];
+app.$inject_state({activeView:{
+ unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,canOpenTimeline:()=>true,snapshotSession:()=>null,
+ openTimeline:()=>events.push('timeline'),jumpFromLog:()=>events.push('row'),
+}});
+for (const id of ['b','a']) {
+ const started=Promise.withResolvers(),read=Promise.withResolvers();
+ heldReads.set(id,()=>{started.resolve();return read.promise;});
+ const opening=id==='b'?state.handleOpenTimeline(id):state.jumpToSource({projectId:id,rowIndex:1});
+ await started.promise;
+ if(id==='b'){
+  app.$inject_state({sidebarOpen:true});await tick();
+  state.requestDeleteProjects(['a']);await tick();
+  assert.equal(app.$capture_state().workspaceBlocked,true);
+ }else state.claimWorkspace();
+ read.resolve(detail(id));await opening;
+ assert.equal(get(state.projectState).selectedProjectId,id);
+ assert.deepEqual(events,[]);
+ app.$inject_state({sidebarOpen:false,deleteCandidates:null});await tick();
+}
 app.$destroy();clearMocks();
 `));
 

@@ -631,7 +631,7 @@ remove_tags?: Array<string>,
 bookmarked?: boolean | null, };
 export type BulkCount = { count: number,
 /**
- * Binds the edit, reviewed result, row set, and annotation version.
+ * Binds the edit, reviewed result, row set, evidence and annotation versions.
  */
 previewToken: string, };
 export type BulkApplied = { updated: number, revision: number, };

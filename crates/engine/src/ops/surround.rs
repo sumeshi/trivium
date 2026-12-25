@@ -8,7 +8,7 @@ use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::models::{ColumnMeta, ProjectMeta};
 use crate::project_io::ProjectBatchReader;
-use crate::store::ProjectsStore;
+use crate::store::{ProjectData, ProjectsStore};
 use anyhow::Context;
 
 pub use super::rows::AnalysisRowsResponse as SurroundingRowsResponse;
@@ -94,7 +94,7 @@ fn surrounding_rows_read(
     job: &JobContext,
 ) -> Result<SurroundingRowsResponse, AppError> {
     job.check_cancelled()?;
-    let (meta, _) = store.project_data(&payload.project_id)?;
+    let ProjectData { meta, revision, .. } = store.open_project_data(&payload.project_id)?;
     let field = meta.require_column(&payload.column)?;
     let key = (
         "surround",
@@ -116,9 +116,9 @@ fn surrounding_rows_read(
         Ok((rows.len(), rows.into_iter()))
     };
     if all {
-        page.read_all(store, &meta, &key, job, resolve)
+        page.read_all(store, &meta, &revision, &key, job, resolve)
     } else {
-        page.read(store, &meta, &key, job, resolve)
+        page.read(store, &meta, &revision, &key, job, resolve)
     }
 }
 

@@ -8,7 +8,7 @@ use crate::jobs::JobContext;
 use crate::models::{ColumnMeta, ProjectMeta, ProjectRow};
 use crate::ops::rows::{check_all_size, RowPage};
 use crate::search::trim_search_text;
-use crate::store::ProjectsStore;
+use crate::source_identity::DataRevision;
 use crate::value_utils::CellColumns;
 
 /// Parse once per query population, rather than splitting a combination for
@@ -136,15 +136,14 @@ fn analysis_cacheable(total: usize) -> bool {
 }
 
 pub(in crate::ops) fn analysis_page_ids<I: Iterator<Item = usize>>(
-    store: &ProjectsStore,
+    revision: &DataRevision,
     meta: &ProjectMeta,
     selection: &impl serde::Serialize,
     page: &RowPage,
     job: &JobContext,
     resolve: impl FnOnce() -> Result<(usize, I), AppError>,
 ) -> Result<(usize, Vec<usize>), AppError> {
-    let path = store.project_dir(&meta.id).join("data.parquet");
-    let key = result_cache::analysis_cache_key(meta, &path, selection);
+    let key = result_cache::analysis_cache_key(meta, revision, selection);
     if let Some(cached) = key.as_ref().and_then(result_cache::cache_lookup) {
         let total = cached.ids.len();
         return Ok((total, cached.ids.page(page.range(total)?).into_owned()));
@@ -168,20 +167,19 @@ pub(in crate::ops) fn analysis_page_ids<I: Iterator<Item = usize>>(
         return Err(mismatch());
     }
     let requested = ids[range].to_vec();
-    result_cache::cache_store(key, result_cache::CachedResult::new(ids, 0, None));
+    result_cache::cache_store(key, result_cache::CachedResult::new(ids, 0, None))?;
     Ok((total, requested))
 }
 
 pub(in crate::ops) fn analysis_all_ids<I: Iterator<Item = usize>>(
-    store: &ProjectsStore,
+    revision: &DataRevision,
     meta: &ProjectMeta,
     selection: &impl serde::Serialize,
     columns: usize,
     job: &JobContext,
     resolve: impl FnOnce() -> Result<(usize, I), AppError>,
 ) -> Result<Arc<Vec<usize>>, AppError> {
-    let path = store.project_dir(&meta.id).join("data.parquet");
-    let key = result_cache::analysis_cache_key(meta, &path, selection);
+    let key = result_cache::analysis_cache_key(meta, revision, selection);
     if let Some(cached) = key.as_ref().and_then(result_cache::cache_lookup) {
         check_all_size(cached.ids.len(), columns)?;
         return Ok(cached.ids.into_ids());
@@ -198,7 +196,7 @@ pub(in crate::ops) fn analysis_all_ids<I: Iterator<Item = usize>>(
     };
     let cached = result_cache::CachedResult::new(ids, 0, None);
     let ids = cached.ids.clone().into_ids();
-    result_cache::cache_store(key, cached);
+    result_cache::cache_store(key, cached)?;
     Ok(ids)
 }
 

@@ -6,9 +6,9 @@ mod undo;
 
 pub(crate) use annotations::connection as existing_annotation_connection;
 pub(crate) use annotations::{
-    annotation_count_up_to, count_matching_flags_on, load_matching_flags_on, load_page_flags_on,
-    patch_flag_if_current, stage_annotations, visit_page_flags_on, AnnotationFields,
-    CommittedAnnotation, SCAN_RATIO,
+    annotation_count_up_to, copy_annotations, count_matching_flags_on, load_matching_flags_on,
+    load_page_flags_on, patch_flag_if_current, stage_annotations, visit_page_flags_on,
+    AnnotationFields, CommittedAnnotation, SCAN_RATIO,
 };
 pub use annotations::{
     apply_flag_batch, load_flag_snapshot, load_flags, load_page_flag_snapshot, patch_flag_atomic,
@@ -28,7 +28,8 @@ pub use settings::{
 };
 pub(crate) use sqlite::annotation_state;
 pub use sqlite::{annotation_version, project_database_path, AnnotationVersion, PROJECT_DATABASE};
-pub use undo::{apply_bulk_patch, undo_bulk_patch};
+pub(crate) use undo::apply_bulk_patch;
+pub use undo::undo_bulk_patch;
 
 use std::{
     collections::{HashMap, VecDeque},

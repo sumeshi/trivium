@@ -21,6 +21,7 @@ use crate::{
     jobs::JobContext,
     models::{ColumnMeta, ProjectMeta, ProjectRow},
     project_io::ProjectBatchReader,
+    source_identity::DataRevision,
     storage::{existing_annotation_connection, visit_page_flags_on, AnnotationFields},
     store::ProjectsStore,
     value_utils::CellColumns,
@@ -69,6 +70,7 @@ impl AnalysisPage {
         self,
         store: &ProjectsStore,
         meta: &ProjectMeta,
+        revision: &DataRevision,
         selection: &impl Serialize,
         job: &JobContext,
         resolve: impl FnOnce() -> Result<(usize, I), AppError>,
@@ -82,9 +84,10 @@ impl AnalysisPage {
             PageMode::Bounded,
         )?;
         let (total, ids) =
-            super::query::analysis_page_ids(store, meta, selection, &page, job, resolve)?;
+            super::query::analysis_page_ids(revision, meta, selection, &page, job, resolve)?;
         job.check_cancelled()?;
         let rows = read_page_rows(store, meta, &page, &ids, job)?;
+        revision.verify()?;
         Ok(AnalysisRowsResponse {
             rows,
             offset: page.offset,
@@ -96,6 +99,7 @@ impl AnalysisPage {
         self,
         store: &ProjectsStore,
         meta: &ProjectMeta,
+        revision: &DataRevision,
         selection: &impl Serialize,
         job: &JobContext,
         resolve: impl FnOnce() -> Result<(usize, I), AppError>,
@@ -109,7 +113,7 @@ impl AnalysisPage {
             PageMode::Bounded,
         )?;
         let ids = super::query::analysis_all_ids(
-            store,
+            revision,
             meta,
             selection,
             page.visible.len(),
@@ -139,6 +143,7 @@ impl AnalysisPage {
             offset = range.start + page_rows.len();
             rows.extend(page_rows);
         }
+        revision.verify()?;
         Ok(AnalysisRowsResponse {
             rows,
             offset: 0,
