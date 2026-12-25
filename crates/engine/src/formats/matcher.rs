@@ -70,7 +70,7 @@ impl CompiledFormat {
         let builtin_mac = mac::is_builtin(definition)?;
         let builtin_email = email::is_builtin(definition)?;
         let pattern = definition.pattern.as_str();
-        let quoted = paths::quoted_pattern(definition);
+        let quoted = paths::quoted_pattern(definition)?;
         let ip_host = (builtin_ipv4 || builtin_ipv6).then(|| url::ip_host_pattern(builtin_ipv6));
         let extended = quoted
             .as_ref()
@@ -266,6 +266,9 @@ impl<'a> FormatOccurrences<'a> {
                     };
                     if ordinary_value.is_some() && self.matcher.quoted_path_captures.is_some() {
                         let range = value.range();
+                        if paths::is_closing_tag(self.text, &range) {
+                            continue;
+                        }
                         return Ok(Some(self.unquoted_path(range)));
                     }
                     if (self.matcher.bracketed_ipv6_after_colon
@@ -329,13 +332,6 @@ fn field_start(prefix: &str) -> Option<usize> {
         .next()?;
     let name = LABEL.captures(tail)?.get(1)?;
     Some(text.len() - name.len())
-}
-
-/// A renamed copy of the current shipped pattern keeps its matching rules.
-fn matches_builtin_pattern(definition: &FormatDefinition, current: &FormatDefinition) -> bool {
-    definition.pattern == current.pattern
-        && definition.validation == current.validation
-        && definition.value_group == current.value_group
 }
 
 /// Identify current built-ins and refuse known earlier snapshots before use.

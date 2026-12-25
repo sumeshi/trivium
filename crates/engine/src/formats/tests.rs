@@ -225,7 +225,11 @@ fn builtin_paths_preserve_whitespace_inside_matching_quotes() {
         ),
     ];
     for (source, text, expected, truncated) in cases {
-        let definition = serde_json::from_str(source).unwrap();
+        let definition: FormatDefinition = serde_json::from_str(source).unwrap();
+        let mut previous = definition.clone();
+        previous.examples = None;
+        previous.pattern = definition.pattern.replace(r#"\s"'<>|,;"#, r#"\s"',;"#);
+        assert_obsolete_pattern(&previous);
         let matcher = CompiledFormat::new(&definition).unwrap();
         let found = matcher.occurrences(text).collect::<Vec<_>>();
         assert_eq!(

@@ -3,22 +3,26 @@ use std::{ops::Range, sync::LazyLock};
 use regex::Regex;
 
 use super::{FormatOccurrence, FormatOccurrences};
-use crate::formats::FormatDefinition;
+use crate::{error::AppError, formats::FormatDefinition};
 
 pub(super) const QUOTED_CAPTURES: [&str; 2] = ["path_in_double_quotes", "path_in_single_quotes"];
 
 /// Balanced quotes establish the path boundaries independently of whitespace
 /// and file extensions. Keep the usual pattern for unquoted paths.
-pub(super) fn quoted_pattern(definition: &FormatDefinition) -> Option<String> {
-    let (prefix, posix) = [
-        (&*WINDOWS, r"[A-Za-z]:\\", false),
-        (&*UNC, r"\\\\[^\\\s\x22\x27<>|:/]+\\", false),
-        (&*POSIX, "/", true),
-    ]
-    .into_iter()
-    .find_map(|(builtin, prefix, posix)| {
-        super::matches_builtin_pattern(definition, builtin).then_some((prefix, posix))
-    })?;
+pub(super) fn quoted_pattern(definition: &FormatDefinition) -> Result<Option<String>, AppError> {
+    // An obsolete snapshot would otherwise silently lose quoted-path matching.
+    const OLD_WINDOWS: &str = "0a1442791c5d3642f65ec15bc5af4aeed4aeb9131e3d55226b96a7b66b6b15bb";
+    const OLD_UNC: &str = "7e5c0272e077069618bfba0c476cfb4e30a2d7f9bec67fa582ca78fac23a2754";
+    const OLD_POSIX: &str = "9a018900059b194cfd54819eede75d5d3a0b66cdd0c748fb9013c8cd0a72958c";
+    let (prefix, posix) = if super::is_builtin(definition, &WINDOWS, &[OLD_WINDOWS])? {
+        (r"[A-Za-z]:\\", false)
+    } else if super::is_builtin(definition, &UNC, &[OLD_UNC])? {
+        (r"\\\\[^\\\s\x22\x27<>|:/]+\\", false)
+    } else if super::is_builtin(definition, &POSIX, &[OLD_POSIX])? {
+        ("/", true)
+    } else {
+        return Ok(None);
+    };
     let quoted = |name, quote| {
         let body = if posix {
             let component = format!(r"[^\x00\r\n/{quote}]+");
@@ -28,11 +32,20 @@ pub(super) fn quoted_pattern(definition: &FormatDefinition) -> Option<String> {
         };
         format!("{quote}(?P<{name}>{prefix}{body}){quote}")
     };
-    Some(format!(
+    Ok(Some(format!(
         "{}|{}",
         quoted(QUOTED_CAPTURES[0], r"\x22"),
         quoted(QUOTED_CAPTURES[1], r"\x27"),
-    ))
+    )))
+}
+
+// Exclude </tag> without losing input redirections such as </tmp/input.
+pub(super) fn is_closing_tag(text: &str, range: &Range<usize>) -> bool {
+    text[..range.start].ends_with('<')
+        && text[range.clone()]
+            .strip_prefix('/')
+            .is_some_and(|name| !name.contains('/'))
+        && text[range.end..].trim_start().starts_with('>')
 }
 
 impl<'a> FormatOccurrences<'a> {

@@ -1,7 +1,7 @@
 {
   "id": "posix-path",
   "name": "POSIX path candidate",
-  "pattern": "(?:\\A|[^\\p{L}\\p{N}_.:/\\\\\\-])(?P<value>/(?:[^\\s/\"'<>|]+/)*[^\\s/\"'<>|]+/?)(?:\\z|[\\s\"',;)\\]}])",
+  "pattern": "(?:\\A|[^\\p{L}\\p{N}_.:/\\\\\\-])(?P<value>/(?:[^\\s/\"'<>|]+/)*[^\\s/\"'<>|]+/?)(?:\\z|[\\s\"'<>|,;)\\]}])",
   "valueGroup": "value",
   "examples": [
     {
@@ -15,6 +15,14 @@
       "text": "file=\"/tmp/case_notes/report.txt\"",
       "values": [
         "/tmp/case_notes/report.txt"
+      ]
+    },
+    {
+      "text": "<paths>/var/log/auth.log|/tmp/audit.log</paths> cat </tmp/input",
+      "values": [
+        "/var/log/auth.log",
+        "/tmp/audit.log",
+        "/tmp/input"
       ]
     },
     {
