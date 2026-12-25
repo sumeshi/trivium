@@ -21,7 +21,8 @@ const body = {};
 globalThis.document = { activeElement: previous, body };
 const Dialog = await compileHeadless('app/CloseDialog');
 const dialogComponent = await mountHeadless(Dialog, { phase: 'waiting', message: 'Saving changes before closing…' });
-dialogComponent.$inject_state({ dialog });
+const details = { ...makeButton('message'), scrollHeight: 72, clientHeight: 72 };
+dialogComponent.$inject_state({ dialog, details });
 await tick(); await tick();
 assert.equal(document.activeElement, dialog, 'waiting dialog focuses its container when no buttons exist');
 const press = (key, { code = key, shiftKey = false } = {}) => {
@@ -54,6 +55,11 @@ assert.equal(document.activeElement, retry, 'Shift+Tab from the dialog container
 assert.equal(press('Tab'), true);
 assert.equal(document.activeElement, keepOpen, 'Tab from the dialog container enters the first button');
 
+details.scrollHeight = 136;
+press('Tab', { shiftKey: true });
+assert.equal(document.activeElement, details, 'overflowing messages join the focus loop');
+press('Tab');
+assert.equal(document.activeElement, keepOpen);
 dialog.buttons = [];
 dialogComponent.$set({ phase: 'recovering' });
 for (let step = 0; step < 3; step++) { await tick(); await Promise.resolve(); }

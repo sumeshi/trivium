@@ -29,7 +29,7 @@
   import type { FileDropEvent } from './lib/imports/fileDrop';
   import { createAppClose, installAppCloseListener } from './lib/workspace/appClose';
   import { acceptSave, flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from './lib/workspace/saveDrain';
-  import { clearToasts, queueSaveError, queueToast, showToast } from './lib/utils/toast';
+  import { clearToasts, queueSaveError, queueToast, showToast, takePendingCloseWarnings } from './lib/utils/toast';
   import { initTheme } from './lib/appearance/theme';
   import { initTableTextSize } from './lib/appearance/tableTextSize';
   import { isSourceLog } from './lib/analysis/logs';
@@ -38,7 +38,7 @@
   import { formatCount } from './lib/utils/formatCount';
   import { errorMessage } from './lib/errors';
   import { copyWorkspaceSession, saveWorkspaceView, tabViewSaves } from './lib/workspace/session';
-  import type { WorkspaceSession } from './lib/workspace/session';
+  import type { ViewSaveNotice, WorkspaceSession } from './lib/workspace/session';
 
   // The window's native close guard is installed before any editable UI opens.
   sealSaveAdmission();
@@ -102,7 +102,12 @@ The project stays in Recent either way.`,
         else activeView?.focusUnsavedDraft();
       });
     },
-    freeze: () => { extractions.cancel(); cancelAnalysisTab(); activeView?.pauseForClose(); },
+    freeze: () => {
+      takePendingCloseWarnings().forEach(close.requireConfirmation);
+      extractions.cancel();
+      cancelAnalysisTab();
+      activeView?.pauseForClose();
+    },
     drain: flushAllSaves,
     flushActive: async () => {
       await tick();
@@ -263,8 +268,13 @@ The project stays in Recent either way.`,
   const viewSaveMessage = (message: string, projectId: string) =>
     `Could not save view settings for ${tabName(projectId)}. ${message}`;
 
-  const notifyViewSave = (message: string, projectId: string) => {
-    if (!appDestroyed) queueSaveError(viewSaveMessage(message, projectId));
+  const notifyViewSave: ViewSaveNotice = (message, projectId, kind) => {
+    if (appDestroyed) return;
+    const warning = kind === 'conflict'
+      ? `View settings for ${tabName(projectId)} changed elsewhere. Closing will discard local view changes. Reload the project to resume saving.`
+      : undefined;
+    if (warning && close.requireConfirmation(warning)) return;
+    queueSaveError(viewSaveMessage(message, projectId), warning);
   };
 
   const captureActive = () => {

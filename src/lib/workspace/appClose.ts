@@ -52,6 +52,14 @@ export function createAppClose(operations: AppCloseOperations) {
   let generation = 0;
   let disposed = false;
   let active: Promise<void> | null = null;
+  const notices: string[] = [];
+
+  // An accepted save can report a conflict during either drain, even for an inactive tab.
+  function requireConfirmation(message: string): boolean {
+    if (get(state).phase !== "waiting") return false;
+    notices.push(message);
+    return true;
+  }
 
   function request(explicitRetry = false): Promise<void> {
     const phase = get(state).phase;
@@ -66,6 +74,7 @@ export function createAppClose(operations: AppCloseOperations) {
     }
     const attempt = ++generation;
     const current = () => !disposed && attempt === generation;
+    notices.length = 0;
     state.set({ phase: "waiting", message: "Saving changes before closing…" });
     const operation = (async () => {
       let observedFailure = false;
@@ -87,21 +96,25 @@ export function createAppClose(operations: AppCloseOperations) {
         catch (error) { observedFailure = true; throw error; }
         if (flushFailed) { observedFailure = true; throw flushFailure; }
         if (!current()) return;
-        operations.seal();
-        try { await operations.finish(); }
-        catch (error) { observedFailure = true; throw error; }
+        if (!notices.length) {
+          operations.seal();
+          try { await operations.finish(); }
+          catch (error) { observedFailure = true; throw error; }
+          return;
+        }
       } catch (error) {
-        if (!current()) return;
-        let message = errorMessage(error, "Changes could not be saved.");
-        state.set({ phase: "recovering", message });
-        await Promise.resolve();
-        if (!current()) return;
-        try { await operations.cancelNative(observedFailure); }
-        catch { message += " Could not reset the close request; keep the app open and try again."; }
-        if (!current()) return;
-        operations.resume();
-        state.set({ phase: "failed", message });
+        notices.unshift(errorMessage(error, "Changes could not be saved."));
       }
+      if (!current()) return;
+      let message = notices.join(" ");
+      state.set({ phase: "recovering", message });
+      await Promise.resolve();
+      if (!current()) return;
+      try { await operations.cancelNative(observedFailure); }
+      catch { message += " Could not reset the close request; keep the app open and try again."; }
+      if (!current()) return;
+      operations.resume();
+      state.set({ phase: "failed", message });
     })();
     active = operation;
     void operation.finally(() => { if (active === operation) active = null; }).catch(() => {});
@@ -133,7 +146,7 @@ export function createAppClose(operations: AppCloseOperations) {
   }
 
   return {
-    state: { subscribe: state.subscribe }, request, keepOpen,
+    state: { subscribe: state.subscribe }, request, keepOpen, requireConfirmation,
     retry: () => request(true),
     isBlocked: () => get(state).phase !== "idle",
     dispose: () => { disposed = true; generation += 1; },

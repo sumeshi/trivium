@@ -7,7 +7,7 @@ interface ToastMessage {
 
 export const toast = writable<ToastMessage | null>(null);
 
-const queued: ToastMessage[] = [];
+let queued: (ToastMessage & { closeWarning?: string })[] = [];
 let activeQueued: ToastMessage | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -24,7 +24,7 @@ function display(entry: ToastMessage, queuedMessage = false): void {
   activeQueued = queuedMessage ? entry : undefined;
   timer = setTimeout(() => {
     const next = queued.shift();
-    if (next) display(next, true);
+    if (next) display({ message: next.message, tone: next.tone }, true);
     else clearToasts();
   }, 3200);
   toast.set(entry);
@@ -36,14 +36,21 @@ export function showToast(message: string, tone: ToastMessage["tone"] = "success
   display({ message, tone });
 }
 
-export function queueToast(message: string, tone: ToastMessage["tone"]): void {
+export function queueToast(message: string, tone: ToastMessage["tone"], closeWarning?: string): void {
   const entry = { message, tone };
   if (timer === undefined) display(entry, true);
-  else queued.push(entry);
+  else queued.push({ ...entry, closeWarning });
 }
 
 /** A save can settle after a tab switch or while another action reports success. */
-export function queueSaveError(message: string): void {
+export function queueSaveError(message: string, closeWarning?: string): void {
   const same = (entry?: ToastMessage) => entry?.tone === "error" && entry.message === message;
-  if (!same(activeQueued) && !queued.some(same)) queueToast(message, "error");
+  if (!same(activeQueued) && !queued.some(same)) queueToast(message, "error", closeWarning);
+}
+
+/** Hand off only warnings that have never reached the screen. */
+export function takePendingCloseWarnings(): string[] {
+  const warnings = queued.flatMap(entry => entry.closeWarning ?? []);
+  queued = queued.filter(entry => !entry.closeWarning);
+  return warnings;
 }

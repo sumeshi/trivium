@@ -593,12 +593,16 @@ backend.saveViewState=async({projectId,state})=>{
  writes.push([projectId,state.search]);
  return writes.length===1?first.promise:'saved';
 };
-const switchAway=async(search,autosave=false)=>{
+const openView=async search=>{
  await state.handleSelectProject('a');
  const project=await mountHeadless(Project,{projectDetail:detail('a'),backend,
   onSessionSnapshot:state.retainUnmountedSession,notifyViewSave:state.notifyViewSave});
  await settle();
  project.$capture_state().workspace.search.set(search);await tick();
+ return project;
+};
+const switchAway=async(search,autosave=false)=>{
+ const project=await openView(search);
  if(autosave){void project.$capture_state().flushPersist('a');await settle();}
  await state.handleSelectProject('b');
  project.$destroy();await settle();
@@ -657,6 +661,45 @@ assert.equal(finished,1);
 assert.deepEqual(writes,[['a','login']]);
 stop();app.$destroy();clearMocks();
 `));
+
+test('a conflict on the final view save keeps the local filters available and never retries a stale revision', () => runSvelteTest(viewSaveFixture + String.raw`
+const project=await openView('login');
+app.$inject_state({activeView:project});
+const closing=state.close.request();
+await settle();
+assert.deepEqual(writes,[['a','login']]);
+first.resolve(null);await closing;
+assert.equal(finished,0);
+assert.match(get(state.closeState).message,/a\.csv.*changed elsewhere.*discard/);
+assert.equal(messages.length,0);
+await state.close.keepOpen();
+assert.equal(get(project.$capture_state().workspace.search),'login');
+assert.equal(project.snapshotSession().retryViewLoad,true);
+await state.close.request();
+assert.equal(finished,1);
+assert.equal(writes.length,1);
+project.$destroy();stop();app.$destroy();clearMocks();
+`));
+
+for (const timing of ['queued', 'during close']) {
+  test(`an unseen autosave conflict (${timing}) on an inactive tab needs explicit confirmation`, () => runSvelteTest(viewSaveFixture + String.raw`
+await switchAway('login',true);
+const {showToast}=await import('./src/lib/utils/toast.ts');
+showToast('Export complete');
+if ('${timing}'==='queued') { first.resolve(null); await settle(); }
+const closing=state.close.request();
+if ('${timing}'!=='queued') first.resolve(null);
+await closing;
+assert.equal(get(state.closeState).phase,'failed');
+assert.match(get(state.closeState).message,/a\.csv.*changed elsewhere/);
+await state.close.request();
+assert.equal(finished,0);
+await state.close.retry();
+assert.equal(finished,1);
+assert.deepEqual(writes,[['a','login']]);
+stop();app.$destroy();clearMocks();
+`));
+}
 
 test('inactive tab close reuses a successful teardown and retries a failed one from the retained snapshot', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');await state.handleSelectProject('b');

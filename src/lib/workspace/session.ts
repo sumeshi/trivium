@@ -18,7 +18,7 @@ export interface ViewWriter {
   revision: string | null;
 }
 
-export type ViewSaveNotice = (message: string, projectId: string) => void;
+export type ViewSaveNotice = (message: string, projectId: string, kind: "conflict" | "error") => void;
 export interface ViewSaveFeedback {
   notify: ViewSaveNotice;
   notifyOnError?: boolean;
@@ -83,7 +83,7 @@ export function saveWorkspaceView(
       if (writer.revision === null) return;
       writer.revision = await backend.saveViewState({ projectId, state: snapshot, expectedRevision: writer.revision });
       if (writer.revision === null) {
-        feedback?.notify("View settings changed elsewhere. Refresh to load the saved settings and resume saving. Annotations still save normally.", projectId);
+        feedback?.notify("View settings changed elsewhere. Refresh to load the saved settings and resume saving. Annotations still save normally.", projectId, "conflict");
       }
     });
     pendingSaves.set(projectId, next);
@@ -94,7 +94,7 @@ export function saveWorkspaceView(
   }).catch(error => {
     // An incomplete query can be edited again, but cannot be flushed by retrying close.
     const rejected = !isJobLimitError(error) && isStorageRejected(error);
-    if (feedback && (rejected || feedback.notifyOnError)) feedback.notify(errorMessage(error, "View settings were not saved."), projectId);
+    if (feedback && (rejected || feedback.notifyOnError)) feedback.notify(errorMessage(error, "View settings were not saved."), projectId, "error");
     if (!feedback || !rejected) throw error;
   });
 }
