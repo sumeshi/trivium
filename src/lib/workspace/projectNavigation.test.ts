@@ -516,7 +516,16 @@ state.handleWindowKeydown({key:'ArrowLeft',altKey:true,preventDefault(){prevente
 assert.ok(prevented&&stopped,'the global history shortcut cannot edit the view during its final save');
 await state.handleSelectProject('b');
 assert.equal(get(state.projectState).selectedProjectId,'a');
-rejectSave(Error('Temporary storage error'));await initial;
+const {ERROR_MESSAGES}=await import('./src/lib/errors.ts');
+const {flushAllSaves}=await import('./src/lib/workspace/saveDrain.ts');
+rejectSave(ERROR_MESSAGES.storageQueueFull);await initial;
+assert.equal(get(state.projectState).selectedProjectId,'a');
+assert.ok(get(toast)?.message.includes(ERROR_MESSAGES.storageQueueFull));
+await flushAllSaves();
+
+const retry=state.handleCloseTab('a');
+rejectSave(Error('Temporary storage error'));await retry;
+await assert.rejects(flushAllSaves(),/save or export failed/);
 assert.deepEqual(get(state.projectState).openProjectIds,['a']);
 assert.equal(get(state.projectState).selectedProjectId,'a');
 assert.equal(state.sessions.get('a').view.search,'latest filters');

@@ -547,7 +547,7 @@ The project stays in Recent either way.`,
       }
     } catch (error) {
       const detail = errorMessage(error, 'Could not write view settings.');
-      throw new Error(`${viewSaveMessage(detail, projectId)} Close the tab again to retry.`);
+      throw new Error(`${viewSaveMessage(detail, projectId)} Close the tab again to retry.`, { cause: error });
     }
   };
 
