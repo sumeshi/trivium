@@ -838,7 +838,29 @@ assert.equal(get(state.pendingAnalysisTab),null);
 app.$destroy();clearMocks();
 `));
 
+test('a source lost during a Recent refresh explains missing results before and after submission', () => runSvelteTest(appFixture + String.raw`
+const {toast,clearToasts}=await import('./src/lib/utils/toast.ts');
+await state.handleSelectProject(['a','b']);
+const open=()=>state.openLogResults({projectId:'a',logs:[{projectId:'a'},{projectId:'b'}]});
+const pending=open();
+await new Promise(resolve=>setImmediate(resolve));
+listedProjects=['a'];
+await state.refreshRecent();
+logJobs.shift()(summary('late'));
+await pending;
+assert.deepEqual(deleted,['late']);
+assert.deepEqual(get(state.projectState).openProjectIds,['a']);
+const warning={tone:'error',message:'A source log is no longer open.'};
+assert.deepEqual(get(toast),warning);
+clearToasts();
+await open();
+assert.equal(logJobs.length,0);
+assert.deepEqual(get(toast),warning);
+app.$destroy();clearMocks();
+`));
+
 test('cancelled log results are discarded and a failed close keeps published results available', () => runSvelteTest(appFixture + String.raw`
+const {toast}=await import('./src/lib/utils/toast.ts');
 await state.handleSelectProject('a');
 const request={projectId:'a',logs:[{projectId:'a',name:'a.csv',time:'timestamp'}]};
 const open=()=>state.openLogResults(request);
@@ -848,6 +870,7 @@ state.cancelAnalysisTab();
 logJobs.shift()(summary('discarded'));
 await cancelled;
 assert.deepEqual(deleted,['discarded']);
+assert.equal(get(toast),null,'explicit cancellation stays silent');
 assert.deepEqual(get(state.projectState).openProjectIds,['a']);
 const published=open();
 await new Promise(resolve=>setImmediate(resolve));

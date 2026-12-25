@@ -29,6 +29,10 @@ function patchSummary(project: WorkspaceProject, patch?: MetadataPatch): Workspa
   return patch ? { ...project, meta: { ...project.meta, ...patch } } : project;
 }
 
+function remainingWarnings(warnings: ProjectListing["warnings"], removed: ReadonlySet<string>) {
+  return warnings.filter(({ project_id }) => project_id === null || !removed.has(project_id));
+}
+
 export interface ProjectsState {
   projects: WorkspaceProject[];
   openProjectIds: string[];
@@ -36,7 +40,7 @@ export interface ProjectsState {
   projectDetail: LoadProjectResponse | null;
   isLoadingProjects: boolean;
   deletingProjectIds: string[];
-  projectsError: string;
+  projectWarnings: ProjectListing["warnings"];
   isLoadingDetail: boolean;
   detailError: string;
   /** The current load should retry reading settings instead of using its cached tab view. */
@@ -97,14 +101,14 @@ export function createProjectController(
     return () => !disposed && revision === navigationRevision && allowed();
   }
 
-  let pendingListEdits: Map<string, MetadataPatch> | null = null;
+  let pendingListEdits: { patches: Map<string, MetadataPatch>; removed: Set<string> } | null = null;
   let importRequestId: string | null = null;
   let refreshDuringImport: (() => void) | null = null;
   const deletingProjects = new Set<string>();
   const importProgress = writable<{ index: number; total: number; fileName: string } | null>(null);
   const state = writable<ProjectsState>({
     projects: [], openProjectIds: [], selectedProjectId: null, projectDetail: null,
-    isLoadingProjects: false, deletingProjectIds: [], projectsError: "", isLoadingDetail: false, creating: false, cancellingImport: false,
+    isLoadingProjects: false, deletingProjectIds: [], projectWarnings: [], isLoadingDetail: false, creating: false, cancellingImport: false,
     projectsLoaded: false, detailError: "", retrySavedView: false, pendingDescription: "", pendingFilePaths: [],
     pendingDelimiters: new Map(), pendingColumns: new Map(), pendingRestoreAnnotations: false,
     pendingImportOptions: defaultImportOptions(),
@@ -222,9 +226,9 @@ export function createProjectController(
     if (disposed) return;
     if (get(state).projectsLoaded && !force) return;
     refreshDuringImport?.();
-    const edits = new Map<string, MetadataPatch>();
+    const edits = { patches: new Map<string, MetadataPatch>(), removed: new Set<string>() };
     pendingListEdits = edits;
-    state.update((value) => ({ ...value, isLoadingProjects: true, projectsError: "" }));
+    state.update((value) => ({ ...value, isLoadingProjects: true, projectWarnings: [] }));
     let listing: ProjectListing;
     try {
       listing = await backend.listProjects();
@@ -232,7 +236,7 @@ export function createProjectController(
       if (pendingListEdits !== edits) return;
       pendingListEdits = null;
       state.update((value) => ({ ...value, isLoadingProjects: false,
-        projectsError: errorMessage(error, "Could not load saved projects.") }));
+        projectWarnings: [{ project_id: null, message: errorMessage(error, "Could not load saved projects.") }] }));
       throw error;
     }
     if (pendingListEdits !== edits) return;
@@ -240,13 +244,14 @@ export function createProjectController(
     const current = get(state);
     // During a batch, a directory scan can see a project before its import reply arrives.
     const known = refreshDuringImport && new Set(current.projects.map(project => project.meta.id));
-    const retained = new Set(listing.warnings.map(warning => warning.project_id));
+    const projectWarnings = remainingWarnings(listing.warnings, edits.removed);
+    const retained = new Set(projectWarnings.map(warning => warning.project_id));
     const temporary = current.projects.filter(project => project.temporary);
     const temporaryIds = new Set(temporary.map(project => project.meta.id));
     // Keep edits committed after this read started without discarding other discoveries.
     const projects = [
-      ...listing.projects.filter(({ meta }) => !temporaryIds.has(meta.id) && (!known || known.has(meta.id)))
-        .map(project => patchSummary(project, edits.get(project.meta.id))),
+      ...listing.projects.filter(({ meta }) => !temporaryIds.has(meta.id) && !edits.removed.has(meta.id) && (!known || known.has(meta.id)))
+        .map(project => patchSummary(project, edits.patches.get(project.meta.id))),
       ...temporary,
     ];
     const discovered = new Set(projects.map(project => project.meta.id));
@@ -272,7 +277,7 @@ export function createProjectController(
     }
     state.update((value) => ({
       ...value, projects, openProjectIds, projectsLoaded: true, isLoadingProjects: false,
-      projectsError: listing.warnings.map(warning => warning.message).join("\n"),
+      projectWarnings,
       selectedProjectId: nextId,
       projectDetail: selectedExists ? value.projectDetail : null,
       isLoadingDetail: selectedExists ? value.isLoadingDetail : !!nextId,
@@ -386,10 +391,7 @@ export function createProjectController(
     const id = summary.meta.id;
     if (disposed) { await backend.deleteProject(id); return; }
     const snapshot = { ...structuredClone(summary), temporary: true as const };
-    // A list read started before adoption must not prune the new tab.
-    pendingListEdits = null;
     state.update(value => ({ ...value, projects: [snapshot, ...value.projects.filter(project => project.meta.id !== id)],
-      isLoadingProjects: false,
       openProjectIds: value.openProjectIds.includes(id) ? value.openProjectIds : [...value.openProjectIds, id] }));
     if (activate) await selectProject(id);
   }
@@ -566,16 +568,16 @@ export function createProjectController(
   function beginDeletion(ids: readonly string[]) {
     if (ids.some(id => deletingProjects.has(id))) throw new Error("This project is already being deleted.");
     for (const id of ids) deletingProjects.add(id);
-    pendingListEdits = null;
-    state.update(value => ({ ...value, deletingProjectIds: [...deletingProjects], isLoadingProjects: false }));
+    state.update(value => ({ ...value, deletingProjectIds: [...deletingProjects] }));
   }
 
   function finishDeletion(ids: readonly string[], removed: Set<string>) {
     for (const id of ids) deletingProjects.delete(id);
     if (disposed) return;
     // A delayed discovery must not restore an acknowledged deletion.
-    pendingListEdits = null;
-    state.update(value => ({ ...value, deletingProjectIds: [...deletingProjects], isLoadingProjects: false,
+    for (const id of removed) pendingListEdits?.removed.add(id);
+    state.update(value => ({ ...value, deletingProjectIds: [...deletingProjects],
+      projectWarnings: remainingWarnings(value.projectWarnings, removed),
       projects: value.projects.filter(project => !removed.has(project.meta.id)),
       openProjectIds: value.openProjectIds.filter(id => !removed.has(id)),
     }));
@@ -663,7 +665,8 @@ export function createProjectController(
       const id = value.selectedProjectId;
       if (!detail || !id || (projectId && projectId !== id)) return value;
       const project = patchSummary(detail.project, patch);
-      if (pendingListEdits) pendingListEdits.set(id, { ...pendingListEdits.get(id), ...patch });
+      const patches = pendingListEdits?.patches;
+      patches?.set(id, { ...patches.get(id), ...patch });
       return {
         ...value,
         projectDetail: { ...detail, project,
@@ -689,7 +692,7 @@ export function createProjectController(
     columnReads.dispose();
     importProgress.set(null);
     state.update((value) => ({
-      ...value, projects: [], openProjectIds: [], selectedProjectId: null,
+      ...value, projects: [], projectWarnings: [], openProjectIds: [], selectedProjectId: null,
       projectDetail: null, isLoadingProjects: false, deletingProjectIds: [], isLoadingDetail: false, detailError: "", retrySavedView: false,
       pendingFilePaths: [], pendingDelimiters: new Map(), pendingColumns: new Map(), pendingRestoreAnnotations: false,
       pendingImportOptions: defaultImportOptions(),

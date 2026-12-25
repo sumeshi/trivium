@@ -109,8 +109,12 @@ busy.openMenu(pointer(),'b');busy.runMenuAction('all');busy.selectProject('b');b
 busy.navigate(key('Delete'),0);busy.navigate(key('ArrowRight'),0);
 assert.equal(tabs.$capture_state().menuState,null);assert.deepEqual(emitted,[]);
 tabs.$set({busy:false});await tick();
-tabs.$capture_state().navigate(key('Delete'),0);
-assert.deepEqual(emitted,[['keyboardClose','a']],'Delete requests keyboard focus restoration after the batch');
+const active=tabs.$capture_state();
+active.navigate(key('Delete'),0);
+active.closeProject('a',{detail:0});
+active.closeProject('a',{detail:1});
+assert.deepEqual(emitted,[['keyboardClose','a'],['keyboardClose','a'],['close','a']],
+ 'Delete and keyboard activation of the close button restore focus without changing pointer behavior');
 tabs.$destroy();
 `));
 

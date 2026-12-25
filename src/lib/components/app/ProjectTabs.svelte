@@ -46,19 +46,21 @@
     openMenu(event, projectId);
     return true;
   };
+  const closeProject = (projectId: string, click?: MouseEvent) => {
+    if (!busy) dispatch(click?.detail ? 'close' : 'keyboardClose', projectId);
+  };
   const runMenuAction = (action: 'timeline' | 'close' | 'others' | 'right' | 'all') => {
     const target = menuState?.projectId;
     closeMenu(true);
     const index = projects.findIndex(project => project.meta.id === target);
     if (busy || !target || index < 0) return;
     if (action === 'timeline') { if (!analysisBusy && canOpenTimeline(target)) dispatch('timeline', target); }
-    else if (action === 'close') dispatch('keyboardClose', target);
+    else if (action === 'close') closeProject(target);
     else if (action === 'others' && projects.length > 1) dispatch('closeOthers', target);
     else if (action === 'right' && index < projects.length - 1) dispatch('closeRight', target);
     else if (action === 'all') dispatch('closeAll');
   };
   const selectProject = (projectId: string) => { if (!busy) dispatch('select', projectId); };
-  const closeProject = (projectId: string) => { if (!busy) dispatch('close', projectId); };
   $: if (menuState && (busy || !projects.some(project => project.meta.id === menuState?.projectId))) closeMenu();
   $: contextIndex = menuState ? projects.findIndex(project => project.meta.id === menuState?.projectId) : -1;
   $: contextProject = projects[contextIndex];
@@ -137,7 +139,7 @@
     if (busy || !project || isHistoryShortcut(event) || contextKey(event, project.meta.id)) return;
     if (event.key === 'Delete') {
       event.preventDefault();
-      dispatch('keyboardClose', project.meta.id);
+      closeProject(project.meta.id);
       return;
     }
     const next = event.key === 'ArrowRight' ? (index + 1) % projects.length
@@ -195,7 +197,7 @@
           title={temporary ? 'Close and remove this temporary result' : 'Close tab and keep the project and annotations'}
           tabindex={selectedProjectId === project.meta.id ? 0 : -1}
           disabled={busy} aria-haspopup="menu"
-          on:click={() => closeProject(project.meta.id)}
+          on:click={(event) => closeProject(project.meta.id, event)}
           on:contextmenu={(event) => openMenu(event, project.meta.id)}
           on:keydown={(event) => contextKey(event, project.meta.id)}
         >

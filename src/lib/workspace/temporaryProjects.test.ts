@@ -43,12 +43,15 @@ test('generated CSVs open in the ordinary controller and survive Recent refreshe
   f.controller.dispose();
 });
 
-test('inactive generated CSVs retain only summaries and do not steal the current tab', async () => {
+test('inactive generated CSVs retain only summaries without interrupting Recent or switching tabs', async () => {
   const f = fixture();
   await f.controller.selectProject('source');
   const original = summary('extract');
+  const refreshing = f.controller.loadProjects();
   await f.controller.adoptTemporaryProject(original, false);
   original.meta.name = 'changed outside';
+  await refreshing;
+  assert.deepEqual(get(f.controller.state).projects.filter(isSourceLog).map(project => project.meta.id), ['source']);
   assert.equal(get(f.controller.state).selectedProjectId, 'source');
   assert.deepEqual(f.loaded, ['source']);
   assert.equal(get(f.controller.state).projects.find(project => project.meta.id === 'extract')!.meta.name, 'extract');

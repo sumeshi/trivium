@@ -680,7 +680,7 @@ The project stays in Recent either way.`,
       selectedProjectId={$projectState.selectedProjectId}
       isLoadingProjects={$projectState.isLoadingProjects}
       deletingProjectIds={$projectState.deletingProjectIds} {deleteErrors}
-      projectsError={$projectState.projectsError}
+      projectsError={$projectState.projectWarnings.map(warning => warning.message).join('\n')}
       creating={$projectState.creating}
       cancellingImport={$projectState.cancellingImport}
       pendingDescription={$projectState.pendingDescription}

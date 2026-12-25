@@ -43,12 +43,12 @@ test("saved-case discovery failures remain visible until a successful retry with
     return { projects: [summary("a"), summary("b"), summary("c")], warnings: [] };
   } });
   await assert.rejects(controller.loadProjects(), /Cannot read saved case/);
-  assert.match(get(controller.state).projectsError, /files were preserved/);
+  assert.deepEqual(get(controller.state).projectWarnings, [{ project_id: null, message: "Cannot read saved case; its files were preserved." }]);
   assert.equal(get(controller.state).projectsLoaded, false);
   assert.equal(get(controller.state).isLoadingProjects, false);
   failed = false;
   await controller.loadProjects();
-  assert.equal(get(controller.state).projectsError, "");
+  assert.deepEqual(get(controller.state).projectWarnings, []);
   assert.deepEqual(get(controller.state).projects, projects);
   await controller.selectProject("a");
   failed = true;
@@ -56,7 +56,7 @@ test("saved-case discovery failures remain visible until a successful retry with
   assert.deepEqual(get(controller.state).projects, projects);
   assert.deepEqual(get(controller.state).openProjectIds, ["a"]);
   assert.equal(get(controller.state).projectDetail?.project.meta.id, "a");
-  assert.match(get(controller.state).projectsError, /files were preserved/);
+  assert.match(get(controller.state).projectWarnings[0].message, /files were preserved/);
   controller.dispose();
 });
 
@@ -68,7 +68,7 @@ test("a late discovery failure cannot replace a newer successful project list", 
   await controller.loadProjects(true);
   old.reject(new Error("stale discovery failure"));
   await first;
-  assert.equal(get(controller.state).projectsError, "");
+  assert.deepEqual(get(controller.state).projectWarnings, []);
   assert.equal(get(controller.state).projectsLoaded, true);
   assert.deepEqual(get(controller.state).projects, projects);
   controller.dispose();
@@ -476,7 +476,7 @@ test("Recent retains pending deletions and removes only the acknowledged case wi
   f.controller.dispose();
 });
 
-test("a delayed Recent refresh cannot resurrect a case after its deletion commits", async () => {
+test("a delayed Recent refresh keeps new flag counts without reviving a deleted case", async () => {
   const deletion = deferred<void>();
   const staleList = deferred<ProjectListing>();
   let lists = 0;
@@ -494,15 +494,45 @@ test("a delayed Recent refresh cannot resurrect a case after its deletion commit
   assert.equal(get(f.controller.state).projects.length, 3);
   deletion.resolve();
   await deleting;
-  staleList.resolve({ projects: [summary("a"), summary("b"), summary("c")], warnings: [] });
+  const updated = summary("c");
+  updated.meta.flagged_records = 3;
+  staleList.resolve({ projects: [summary("a"), summary("b"), updated], warnings: [] });
   await refreshing;
-  assert.deepEqual(get(f.controller.state).projects.map(project => project.meta.id), ["b", "c"]);
+  assert.deepEqual(get(f.controller.state).projects, [summary("b"), updated]);
+  assert.equal(lists, 2);
   assert.equal(get(f.controller.state).selectedProjectId, "b");
   assert.deepEqual(get(f.controller.state).openProjectIds, ["b"]);
   assert.deepEqual(get(f.controller.state).deletingProjectIds, []);
   assert.equal(get(f.controller.state).isLoadingProjects, false);
   f.controller.dispose();
 });
+
+for (const first of ["refresh", "deletion"]) {
+  test(`Recent drops only successfully deleted projects' warnings when ${first} finishes first`, async () => {
+    const scan = deferred<ProjectListing>(), deletion = deferred<void>();
+    const warnings = ["a", "b", "c", null].map(project_id => ({ project_id, message: "Cannot read project." }));
+    let initial = true;
+    const { controller } = fixture({
+      listProjects: async () => initial ? { projects: ["a", "b", "c"].map(summary), warnings: [] } : scan.promise,
+      deleteProject: async id => {
+        if (id === "b") throw new Error("Locked");
+        await deletion.promise;
+      },
+    });
+    await controller.loadProjects();
+    initial = false;
+    const refreshing = controller.loadProjects(true);
+    const deleting = controller.deleteProjects(["a", "b"], async () => {}, () => true);
+    if (first === "deletion") { deletion.resolve(); await deleting; }
+    scan.resolve({ projects: [], warnings });
+    await refreshing;
+    if (first === "refresh") { assert.deepEqual(get(controller.state).projectWarnings, warnings); deletion.resolve(); }
+    assert.deepEqual([...(await deleting).failures.keys()], ["b"]);
+    assert.deepEqual(get(controller.state).projectWarnings, warnings.slice(1));
+    assert.deepEqual(get(controller.state).projects, [summary("b"), summary("c")]);
+    controller.dispose();
+  });
+}
 
 test("discovery keeps an in-flight deletion in place even if storage has already removed it", async () => {
   const deletion = deferred<void>();
@@ -604,9 +634,9 @@ test("partial discovery shows readable cases and preserves an open unreadable ca
   };
   const startup = await refresh();
   assert.deepEqual(startup.projects, [summary("a")]);
-  assert.equal(startup.projectsError, warning.message);
+  assert.deepEqual(startup.projectWarnings, [warning]);
   listing = { projects: [summary("a"), summary("b")], warnings: [] };
-  assert.equal((await refresh()).projectsError, "");
+  assert.deepEqual((await refresh()).projectWarnings, []);
   await controller.selectProject("b");
   const before = get(controller.state).projectDetail;
   listing = { projects: [summary("c")], warnings: [warning] };
@@ -617,7 +647,7 @@ test("partial discovery shows readable cases and preserves an open unreadable ca
   listing = { projects: [summary("c")], warnings: [] };
   const removed = await refresh();
   assert.deepEqual(removed.openProjectIds, []);
-  assert.equal(removed.projectsError, "");
+  assert.deepEqual(removed.projectWarnings, []);
   controller.dispose();
 });
 

@@ -39,15 +39,20 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
     void backend.cancelRequest(job.requestId).catch(() => {});
   }
 
-  function allOpen(ids: ReadonlySet<string>) {
+  function checkSources(ids: ReadonlySet<string>) {
     const open = new Set(get(projects.state).openProjectIds);
-    for (const id of ids) if (!open.has(id)) return false;
+    for (const id of ids) {
+      if (!open.has(id)) {
+        report('A source log is no longer open.');
+        return false;
+      }
+    }
     return true;
   }
 
   async function publish(result: ProjectSummary, source: Pending | null) {
     const id = result.meta.id;
-    if (nav.closing() || (source && (get(pending) !== source || !allOpen(source.dependencies)))) {
+    if (nav.closing() || (source && (get(pending) !== source || !checkSources(source.dependencies)))) {
       await backend.deleteProject(id);
       return;
     }
@@ -80,7 +85,7 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
   async function open(args: OpenGroupCsvArgs | OpenLogsPayload | NearbyIntent, label: Pending['label'], generate: (id: string) => Promise<ProjectSummary>) {
     const { projectId } = args;
     const dependencies = new Set([projectId, ...analysisSourceIds(args)]);
-    if (nav.editsBlocked() || !allOpen(dependencies)) return;
+    if (nav.editsBlocked() || !checkSources(dependencies)) return;
     if (get(pending)) return report('Wait for the current results tab to finish opening.');
     const failure = `Could not open ${label}.`;
     const job = { projectId, dependencies, label, requestId: crypto.randomUUID(), canActivate: projects.navigationGuard(nav.canActivate) };
