@@ -73,6 +73,7 @@ const meta={id:'stable-table',total_records:10000,flagged_records:0,
 let detail={project:{meta},columns,column_kinds:{c0:'string'},
  column_max_chars:{},iocs:[]};
 workspace.projectDetail.set(detail);workspace.currentProjectId.set('stable-table');
+workspace.columnFormatPreferences.set({c0:'+09:00'});
 workspace.totalRows.set(10000);workspace.totalFilteredRows.set(10000);
 workspace.viewportHeight.set(800);workspace.tableWidth.set(1200);workspace.queryCountKnown.set(true);
 const rows=start=>Array.from({length:250},(_,i)=>normalizeRow({row_index:start+i,
@@ -84,8 +85,11 @@ const table=await mountHeadless(Table);await tick();
 const state=()=>table.$capture_state();
 const labels=get(workspace.columnLabels),ordered=get(workspace.orderedColumns),visible=get(workspace.visibleColumns);
 const geometry=state().columnLayout,rendered=state().renderedColumns,frozen=state().frozenViewport;
+const formats=[];
+const unsubscribe=workspace.columnFormats.subscribe(active=>formats.push(active));
 detail={...detail,project:{meta:{...detail.project.meta,flagged_records:1}}};
 workspace.projectDetail.set(detail);await tick();
+assert.deepEqual(formats,[{}],'a count summary does not invalidate displayed formats');
 assert.equal(get(workspace.columnLabels),labels);
 assert.equal(get(workspace.orderedColumns),ordered);assert.equal(get(workspace.visibleColumns),visible);
 assert.equal(state().columnLayout,geometry,'a count summary creates no source-column geometry');
@@ -117,7 +121,10 @@ assert.equal(state().virtualRows.filter((item,i)=>item!==previous[i]).length,pen
 assert.ok(state().virtualRows.every(item=>item.row!==null));
 detail={...detail,column_kinds:{c0:'datetime'}};
 workspace.projectDetail.set(detail);await tick();
-assert.equal(state().columnKinds.c0,'datetime','changed kind metadata still reaches the rows');
+detail={...detail,column_kinds:{c0:'string'}};
+workspace.projectDetail.set(detail);await tick();
+unsubscribe();
+assert.deepEqual(formats,[{},{c0:'+09:00'},{}],'only the datetime interpretation activates a saved offset');
 assert.equal(state().columnLayout,geometry,'kind changes need no new column geometry');
 const renamed = detail.project.meta.columns.map(c=>c.id==='c0'?{...c,label:'Time'}:c);
 detail={...detail,project:{meta:{...detail.project.meta,columns:renamed}}};

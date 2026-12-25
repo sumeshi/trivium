@@ -23,7 +23,7 @@
     MIN_MEMO_WIDTH, MIN_DATA_WIDTH, MAX_DATA_WIDTH, clampDataWidth, BUFFER,
   } from '../../table/state';
   import type { CachedRow, VirtualRow } from '../../table/state';
-  import type { Cell, ColumnKind } from '../../types';
+  import type { Cell } from '../../types';
   import type { SaveDateTimeFormat } from '../../backend';
   import { isRowSelected } from '../../table/selection';
   import CellContextMenu from './CellContextMenu.svelte';
@@ -45,7 +45,7 @@
   import { tableTextSize } from '../../appearance/tableTextSize';
   const {
     rowsCache, pendingPages, totalRows, totalFilteredRows, filteredFlaggedCount, visibleColumns,
-    orderedColumns, columnOrder, columnFormats, columnWindow, pageColumns,
+    orderedColumns, columnOrder, columnKinds, columnFormats, columnWindow, pageColumns,
     sortKey, sortDirection, bodyScrollEl, headerScrollEl, viewportHeight, scrollTop, scrollLeft, rowHeight,
     tableWidth, projectDetail, columnLabels, toggleSort,
     positionToRowIndex, largePages, overflowPages, pageSize, rowSelection, selectedCount, selectionReady, captureRows,
@@ -118,14 +118,8 @@
   let previousRowHeight = get(rowHeight);
   let resizingRows = false;
   let rowResizeRevision = 0;
-  const emptyColumnKinds: Readonly<Record<string, ColumnKind>> = {};
-  let columnKinds = emptyColumnKinds;
-  $: {
-    const next = $projectDetail?.column_kinds ?? emptyColumnKinds;
-    if (next !== columnKinds) columnKinds = next;
-  }
-  $: deferredTimes = deferredTimeColumns($visibleColumns, $pageColumns, columnKinds);
-  $: hasDatetimeColumn = Boolean(deferredTimes?.size) || Object.values(columnKinds).includes('datetime');
+  $: deferredTimes = deferredTimeColumns($visibleColumns, $pageColumns, $columnKinds);
+  $: hasDatetimeColumn = Boolean(deferredTimes?.size) || Object.values($columnKinds).includes('datetime');
 
   const resizeRows = async (height: number) => {
     const previous = previousRowHeight;
@@ -315,7 +309,7 @@
     if (!projectId) return;
     const cell = row.cells[column];
     if (column && !cell) return;
-    const timeColumns = nearbyTimeColumns($projectDetail?.columns ?? [], columnKinds, column, row.cells, $hiddenColumns, deferredTimes);
+    const timeColumns = nearbyTimeColumns($projectDetail?.columns ?? [], $columnKinds, column, row.cells, $hiddenColumns, deferredTimes);
     focusedColumnId = column || null;
     columnMenu = null;
     if ((!cell || cell.kind === 'missing') && !timeColumns.length) {
@@ -903,8 +897,7 @@
           </div>
           {#each renderedColumns as column (column.id)}
             {@const direction = $sortKey === column.id ? $sortDirection : undefined}
-            {@const utcOffset = columnKinds[column.id] === 'datetime' && $columnFormats[column.id] !== 'iso'
-              ? $columnFormats[column.id] : undefined}
+            {@const utcOffset = $columnFormats[column.id] !== 'iso' ? $columnFormats[column.id] : undefined}
             <div
               class="header-cell column-heading"
               class:sticky={column.frozen}
@@ -996,7 +989,7 @@
                 selected={item.row ? isRowSelected($rowSelection, item.row.row_index) : false}
                 selectionDisabled={!$selectionReady}
                 {largePage} showLargeNotice={largePage && (item.position === startIndex || item.position % $pageSize === 0)}
-                columns={renderedColumns} columnCount={$visibleColumns.length} {gridTemplate} {columnKinds}
+                columns={renderedColumns} columnCount={$visibleColumns.length} {gridTemplate}
                 pinControls={annotationLayout.pinControls} pinNote={annotationLayout.pinNote}
                 frozenPan={frozenViewport.pan} {lastFrozen}
                 {focusColumn} {openCellMenu} {columnTab}
@@ -1063,7 +1056,7 @@
       label={$columnLabels.get(columnMenu.columnId) ?? columnMenu.columnId}
       frozen={columnLayout.byId.get(columnMenu.columnId)?.frozen ?? false}
       displayFormat={$columnFormats[columnMenu.columnId] ?? 'original'}
-      columnKind={columnKinds[columnMenu.columnId]}
+      columnKind={$columnKinds[columnMenu.columnId]}
       x={columnMenu.x} y={columnMenu.y}
       on:search={(event) => searchColumn(event.detail.columnId)}
       on:hide={(event) => void hideColumn(event.detail.columnId)}

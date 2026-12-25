@@ -11,7 +11,7 @@ workspace.projectDetail.set({project:{meta:{id:'case',total_records:1,columns:[
 ]}},columns:['c1','c2'],column_kinds:{c1:'datetime'},column_max_chars:{},iocs:[]});
 workspace.currentProjectId.set('case');
 workspace.totalRows.set(1);workspace.totalFilteredRows.set(1);workspace.queryCountKnown.set(true);
-workspace.columnFormats.set({c1:'+09:00'});
+workspace.columnFormatPreferences.set({c1:'+09:00'});
 const Row=await compileHeadless('table/TableRow');
 const row=await mountHeadless(Row,{
  projectId:'case',position:0,gridTemplate:'',frozenPan:0,lastFrozen:null,columns:[],columnCount:0,

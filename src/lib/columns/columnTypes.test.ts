@@ -66,8 +66,9 @@ const {pathToFileURL}=await import('node:url');
 const {get}=await import('svelte/store');
 const {compile}=await import('svelte/compiler');
 const {render}=await import('svelte/server');
-const columnFormats=writable({c1:'iso'});
-globalThis.__workspace={columnFormats,search:writable(''),setFlag(){},editMemo(){},openCell(){},handleCellKeydown(){},toggleRowSelection(){}};
+const {createWorkspaceState}=await import('./src/lib/workspace/state.ts');
+const workspace=globalThis.__workspace=createWorkspaceState();
+workspace.columnFormatPreferences.set({c1:'iso'});
 const filename=resolve('src/lib/components/table/TableRow.svelte');
 let source=await readFile(filename,'utf8');
 source=source.replace(/import \{ useWorkspace \} from [^;]+;/,'const useWorkspace=()=>globalThis.__workspace;')
@@ -87,13 +88,15 @@ const props={row,position:0,projectId:'case',columns:[{id:'c1',index:0,frozen:fa
  frozenPan:0,lastFrozen:null,focusColumn(){},openCellMenu(){},columnTab(){}};
 const text=html=>html.match(/class="cell-text">([\s\S]*?)<\/span>/)?.[1].replace(/<!--[\s\S]*?-->/g,'').trim();
 for(const kind of ['string','int','float','null',undefined,'datetime']){
- const html=render(Row,{props:{...props,columnKinds:kind?{c1:kind}:{}}}).body;
+ workspace.projectDetail.set({column_kinds:kind?{c1:kind}:{}});
+ const html=render(Row,{props}).body;
  assert.equal(text(html),kind==='datetime'?'2026-11-19T00:00:00.123456789Z':raw,kind);
- assert.deepEqual(get(columnFormats),{c1:'iso'},'unsupported saved presentation stays untouched');
+ assert.deepEqual(get(workspace.columnFormatPreferences),{c1:'iso'},'unsupported saved presentation stays untouched');
  assert.equal(row.cells.c1.text,raw,'source evidence is never reformatted');
 }
-columnFormats.set({});
-assert.equal(text(render(Row,{props:{...props,columnKinds:{c1:'datetime'}}}).body),raw,'original display remains original');
-columnFormats.set({c1:'-03:30'});
-assert.equal(text(render(Row,{props:{...props,columnKinds:{c1:'datetime'}}}).body),'2026-11-18T20:30:00.123456789-03:30');
+workspace.columnFormatPreferences.set({});
+assert.equal(text(render(Row,{props}).body),raw,'original display remains original');
+workspace.columnFormatPreferences.set({c1:'-03:30'});
+assert.equal(text(render(Row,{props}).body),'2026-11-18T20:30:00.123456789-03:30');
+workspace.dispose();
 `));

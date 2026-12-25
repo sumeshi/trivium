@@ -4,7 +4,6 @@
   import { iconPaths } from '../icons';
   import { beforeUpdate } from 'svelte';
   import type { CachedRow } from '../../table/state';
-  import type { ColumnKind } from '../../types';
   import { FLAG_OPTIONS, normalizeFlag } from '../../table/state';
   import type { TableColumn } from '../../columns/columnWindow';
   import { isTabKey } from '../../utils/keyboard';
@@ -27,7 +26,6 @@
   export let largePage = false;
   export let showLargeNotice = false;
   export let columns: readonly TableColumn[];
-  export let columnKinds: Readonly<Record<string, ColumnKind>> = {};
   export let columnCount: number;
   export let gridTemplate: string;
   export let pinControls = true;
@@ -230,7 +228,7 @@
         row && column.id in row.displayCache
           ? row.displayCache[column.id]
           : null}
-      {@const displayFormat = columnKinds[column.id] === 'datetime' ? $columnFormats[column.id] : undefined}
+      {@const displayFormat = $columnFormats[column.id]}
       {@const formatted = row && displayFormat ? formatIsoCell(row.cells[column.id], displayFormat) : null}
       <button
         type="button"

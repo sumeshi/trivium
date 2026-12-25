@@ -95,7 +95,7 @@
   const {
     goBack, goForward, historyRestore, recordAppliedCondition, resetHistory,
     restoreHistory, setHistoryProject, projectDetail: projectDetailStore, backend: backendStore,
-    visibleColumns, hiddenColumns, frozenThrough, columnOrder, columnFormats, columnLabels, search, searchColumns, flagFilter,
+    visibleColumns, hiddenColumns, frozenThrough, columnOrder, columnFormatPreferences, columnLabels, search, searchColumns, flagFilter,
     bookmarkedOnly, sortKey, sortDirection, isExporting,
     totalRows, totalFilteredRows, appliedResultLoading, resultStatus, queryError, flaggedCount,
     expandedCell, memoEditor, scrollLeft, pendingJump,
@@ -241,12 +241,12 @@
   const changeColumnFormat = (event: CustomEvent<{ columnId: string; format: 'original' | ColumnDisplayFormat }>) => {
     const { columnId, format } = event.detail;
     if (!projectDetail.columns.includes(columnId)) return;
-    const formats = get(columnFormats);
+    const formats = get(columnFormatPreferences);
     if ((formats[columnId] ?? 'original') === format) return;
     const next = { ...formats };
     if (format === 'original') delete next[columnId];
     else next[columnId] = format;
-    columnFormats.set(next);
+    columnFormatPreferences.set(next);
   };
 
   // During the debounce the view and history already belong to the new filters,
@@ -438,7 +438,7 @@
     hiddenColumns.set(new Set());
     frozenThrough.set(undefined);
     columnOrder.set([]);
-    columnFormats.set({});
+    columnFormatPreferences.set({});
     initializeColumnWidths();
 
     const saved = await view.loadSavedView(detail, tabSession, () =>
@@ -463,7 +463,7 @@
     hiddenColumns.set(new Set(saved?.hiddenColumns ?? []));
     frozenThrough.set(saved?.frozenThrough);
     columnOrder.set(saved?.columnOrder ?? []);
-    columnFormats.set(saved?.columnFormats ?? {});
+    columnFormatPreferences.set(saved?.columnFormats ?? {});
     sortKey.set(saved?.sortKey ?? null);
     sortDirection.set(saved?.sortDirection ?? 'asc');
     initializeColumnWidths(saved?.columnWidths);

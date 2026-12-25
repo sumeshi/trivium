@@ -49,7 +49,16 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   /** Missing keeps the first-visible default; empty explicitly unfreezes data. */
   const frozenThrough = writable<string | undefined>(undefined);
   const columnOrder = writable<string[]>([]);
-  const columnFormats = writable<Record<string, ColumnDisplayFormat>>({});
+  let kindMetadata: LoadProjectResponse["column_kinds"] | undefined;
+  const columnKinds = derived(projectDetail, (detail, set) => {
+    if (detail?.column_kinds === kindMetadata) return;
+    kindMetadata = detail?.column_kinds;
+    set(kindMetadata ?? {});
+  }, {} as LoadProjectResponse["column_kinds"]);
+  // Auto can turn a manually parsed timestamp back into a mixed text column.
+  const columnFormatPreferences = writable<Record<string, ColumnDisplayFormat>>({});
+  const columnFormats = derived([columnKinds, columnFormatPreferences], ([kinds, formats]) =>
+    Object.fromEntries(Object.entries(formats).filter(([id]) => kinds[id] === "datetime")));
   let orderColumns: LoadProjectResponse["columns"] | undefined;
   let previousOrder: string[] | undefined;
   const orderedColumns = derived([projectDetail, columnOrder], ([detail, order], set) => {
@@ -717,6 +726,8 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     pageColumns,
     frozenThrough,
     columnOrder,
+    columnKinds,
+    columnFormatPreferences,
     columnFormats,
     orderedColumns,
     toggleSort,

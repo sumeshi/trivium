@@ -53,7 +53,7 @@ test("workspace snapshots capture owned controls/history/IDs and flush a stable 
   workspace.recordAppliedCondition(4, get(workspace.conditionTree), 2999);
   workspace.rowSelection.set({ ids: new Set([2, 4567]) });
   workspace.columnOrder.set(['c1']);
-  workspace.columnFormats.set({ c1: 'iso' });
+  workspace.columnFormatPreferences.set({ c1: 'iso' });
   workspace.hiddenColumns.set(new Set(["c1"]));
   workspace.frozenThrough.set("");
   workspace.registerLoadedPage(0, 0, [normalizeRow({ row_index: 2,

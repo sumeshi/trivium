@@ -82,7 +82,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       columnWidths: Object.fromEntries(options.columnWidths()),
       ...(options.noteColumnWidth ? { noteColumnWidth: options.noteColumnWidth() } : {}),
       columnOrder: [...get(workspace.columnOrder)],
-      columnFormats: { ...get(workspace.columnFormats) },
+      columnFormats: { ...get(workspace.columnFormatPreferences) },
       ...(groupPanel ? { groupPanel } : {}),
       logicalRow,
     };
@@ -160,7 +160,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     for (const store of [workspace.search, workspace.searchColumns, workspace.flagFilter,
       workspace.bookmarkedOnly, workspace.sortKey, workspace.sortDirection,
       workspace.hiddenColumns, workspace.frozenThrough, workspace.conditionTree, workspace.groupSelection,
-      workspace.scrollTop, workspace.scrollLeft, workspace.columnOrder, workspace.columnFormats]) {
+      workspace.scrollTop, workspace.scrollLeft, workspace.columnOrder, workspace.columnFormatPreferences]) {
       let initial = true;
       subscriptions.push(store.subscribe(() => {
         if (initial) { initial = false; return; }
