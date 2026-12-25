@@ -168,6 +168,10 @@ pub struct ImportReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub derived_annotation_columns: Option<Vec<String>>,
+    /// Generated columns that contain possible annotation data under new headings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub derived_possible_annotation_columns: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub warnings: Vec<String>,

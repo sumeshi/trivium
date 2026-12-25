@@ -85,13 +85,14 @@ pub fn update_annotation_checked(
         .tag_filter
         .map(crate::condition::eval::TagFilter::prepare)
         .transpose()?;
-    let (meta, _) = store.project_data(&payload.project_id)?;
-    if payload.row_index >= meta.total_records {
+    let mut project = store.open_project_data(&payload.project_id)?;
+    if payload.row_index >= project.meta.total_records {
         return Err(AppError::NotFound("Row index out of range.".into()));
     }
 
     let mut saved = patch_flag_if_current(
-        &store.database_path(&payload.project_id),
+        &mut project.db,
+        &project.revision,
         payload.row_index,
         &payload.patch,
         request
@@ -99,11 +100,7 @@ pub fn update_annotation_checked(
             .as_ref()
             .map(|memo| memo.as_deref().unwrap_or_default()),
     )?;
-    super::query::cache_after_edit(
-        &store.project_dir(&payload.project_id).join("data.parquet"),
-        payload.row_index,
-        &saved,
-    );
+    super::query::cache_after_edit(&project.revision.path, payload.row_index, &saved);
     saved.response.tag_match_changed = tag_filter.map(|filter| {
         saved.previous_tags != saved.tags()
             && filter.affected(&saved.previous_tags, saved.tags(), saved.previous.revision)

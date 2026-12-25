@@ -54,6 +54,7 @@ fn sqlite_cases_persist_annotations_settings_and_metadata() {
     let id = Uuid::new_v4();
     let store = ProjectsStore::new(fixture.path().into()).unwrap();
     store.insert(meta(id)).unwrap();
+    fs::write(store.project_dir(&id).join("data.parquet"), b"evidence").unwrap();
     patch_flag_atomic(&store.database_path(&id), 5, &patch("critical")).unwrap();
     save_setting(
         &store.project_dir(&id),

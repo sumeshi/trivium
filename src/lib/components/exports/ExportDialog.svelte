@@ -159,9 +159,11 @@
               <span>Exclude possible annotation columns ({possibleLabels.length})</span>
             </label>
             <p class="export-hint export-column-names">{possibleLabels.join(', ')}</p>
-            <p class="export-hint" role="status">
-              These names may belong to older annotations or ordinary source data. Review them before sharing.
-            </p>
+            {#if !excludePossibleAnnotations}
+              <p class="export-hint" role="status">
+                These columns may contain older annotations or ordinary source data. Review them before sharing.
+              </p>
+            {/if}
           {/if}
         </div>
       </fieldset>

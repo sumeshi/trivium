@@ -11,12 +11,17 @@ pub(super) fn open_csv(
     job: &JobContext,
 ) -> Result<ProjectSummary, AppError> {
     let ExtractedTable {
+        revision,
+        history,
         headers,
         values,
         filename,
         description,
     } = table;
-    let options = derived_csv::CsvOptions::default();
+    let options = derived_csv::CsvOptions {
+        fields: &[derived_csv::Field::Computed(history)],
+        ..Default::default()
+    };
     derived_csv::open_csv(store, &filename, description, job, options, move |csv| {
         csv.write_record(headers)
             .map_err(|error| AppError::Other(error.into()))?;
@@ -37,5 +42,6 @@ pub(super) fn open_csv(
             .map_err(|error| AppError::Other(error.into()))?;
         }
         Ok(None)
-    })
+    })?
+    .publish(job, [&revision])
 }

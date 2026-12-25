@@ -41,6 +41,7 @@ fn export_without_history(
         .columns
         .iter()
         .filter(|id| !detail.annotation_source_columns.contains(id))
+        .filter(|id| !detail.possible_annotation_columns.contains(id))
         .cloned()
         .collect();
     let result = export_project(
@@ -221,6 +222,106 @@ fn restored_columns_follow_source_ids_into_nearby_and_group_results() {
     let text = export_without_history(&store, &detail, &root.path().join("group.csv"));
     assert!(!text.contains("private"));
     assert!(text.contains("Alice"));
+}
+
+#[test]
+fn timeline_export_warns_only_for_annotation_fields_in_the_event() {
+    use trivium_engine::ops::{
+        flags::update_annotation,
+        logs::{count_log, open_logs_csv, LogInput, LogQuery, OpenLogsPayload},
+    };
+
+    let (root, store) = common::workspace();
+    let path = root.path().join("restored.csv");
+    fs::write(&path, concat!(
+        "trivium-safe,trivium-suspicious,trivium-critical,trivium-memo,trivium-tags-json,trivium-bookmarked,time,msg,trivium-tags\n",
+        "0,0,0,previous memo,[],0,2024-01-01T00:00:00Z,hello,previous tag\n"
+    )).unwrap();
+    let project_id = import(&store, &path, true);
+    update_annotation(
+        &store,
+        serde_json::from_value(json!({
+            "projectId":project_id, "row_index":0, "memo":null
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let ids = common::column_ids(&store, project_id);
+    let job = JobContext::none();
+    let log = |field: &str, literal: &str| {
+        let query = || LogQuery {
+            project_id,
+            time: Some(ids["time"].clone()),
+            literal: literal.into(),
+            filters: Default::default(),
+        };
+        LogInput {
+            count: count_log(&store, query(), &job).unwrap(),
+            query: query(),
+            name: field.into(),
+            fields: vec![ids[field].to_ascii_uppercase()],
+        }
+    };
+    for (field, expected, warning) in [
+        ("trivium-memo", "previous memo", "previous memos"),
+        ("trivium-tags", "previous tag", "older Trivium annotations"),
+        ("msg", "hello", ""),
+    ] {
+        let logs = vec![log(field, ""), log("trivium-memo", "no matches")];
+        let result = open_logs_csv(&store, OpenLogsPayload { project_id, logs }, &job).unwrap();
+        let detail = load(&store, result.meta.id);
+        let event = common::column_ids(&store, result.meta.id)["Event"].clone();
+        assert_eq!(
+            detail.annotation_source_columns.contains(&event),
+            field == "trivium-memo"
+        );
+        assert_eq!(
+            detail.possible_annotation_columns.contains(&event),
+            field == "trivium-tags"
+        );
+
+        let extracted = trivium_engine::ops::extract::extract_values(
+            &store,
+            serde_json::from_value(json!({
+                "projectId":result.meta.id, "columns":[event], "scope":"all",
+                "format":{"id":"word","name":"Word","pattern":"previous|hello"}
+            }))
+            .unwrap(),
+            &job,
+        )
+        .unwrap();
+        let value = extracted.meta.columns[0].id.clone();
+        let extracted = load(&store, extracted.meta.id);
+        assert_eq!(
+            extracted.annotation_source_columns.contains(&value),
+            field == "trivium-memo"
+        );
+        assert_eq!(
+            extracted.possible_annotation_columns.contains(&value),
+            field == "trivium-tags"
+        );
+
+        let output = root.path().join(format!("{field}.csv"));
+        let export = export_project(
+            &store,
+            serde_json::from_value(json!({
+                "projectId":result.meta.id, "destination":output, "includeAnnotations":false
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(fs::read_to_string(output).unwrap().contains(expected));
+        if warning.is_empty() {
+            assert!(export.warnings.is_empty());
+        } else {
+            assert!(export
+                .warnings
+                .iter()
+                .any(|message| message.contains(warning)));
+            let clean = root.path().join(format!("clean-{field}.csv"));
+            assert!(!export_without_history(&store, &detail, &clean).contains(expected));
+        }
+    }
 }
 
 #[test]

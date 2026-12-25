@@ -687,6 +687,49 @@ fn late_cancellation_or_source_change_preserves_the_destination() {
 }
 
 #[test]
+fn diff_rechecks_both_inputs_before_replacing_the_destination() {
+    use trivium_engine::ops::diff::{diff_projects, DiffProjectsPayload};
+
+    let _lock = EXPORT_HOOK_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let (directory, store) = common::workspace();
+    let root = directory.path();
+    let first = create(&store, root);
+    let second = common::import(&store, &root.join("events.csv"));
+    let key = common::id(&common::column_ids(&store, first), "id");
+    let destination = root.join("existing.csv");
+    fs::write(&destination, b"existing").unwrap();
+    for id in [first, second] {
+        let target = destination.clone();
+        let source = store.project_dir(&id).join("data.parquet");
+        let replacement = root.join("replacement.parquet");
+        fs::copy(&source, &replacement).unwrap();
+        let _hook = AfterWriteHook::set(move |path| {
+            if path == target {
+                fs::rename(&replacement, &source).unwrap();
+            }
+        });
+        let result = diff_projects(
+            &store,
+            DiffProjectsPayload {
+                project_id_a: first,
+                project_id_b: second,
+                key_columns: vec![key.clone()],
+                destination: Some(destination.to_string_lossy().into_owned()),
+                allow_overwrite: true,
+            },
+        );
+        assert!(
+            matches!(result, Err(trivium_engine::error::AppError::Conflict(_))),
+            "{result:?}"
+        );
+        assert_eq!(fs::read(&destination).unwrap(), b"existing");
+        assert!(export_workspaces(root).is_empty());
+    }
+}
+
+#[test]
 fn export_then_restore_roundtrips_tags_bookmark_and_memo() {
     let (directory, store) = common::workspace();
     let root = directory.path();

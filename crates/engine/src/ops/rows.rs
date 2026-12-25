@@ -19,7 +19,7 @@ use crate::{
     error::AppError,
     flags::normalize_flag_value,
     jobs::JobContext,
-    models::{ColumnMeta, ProjectMeta, ProjectRow},
+    models::{ColumnMeta, ProjectMeta, ProjectRow, RowTarget},
     project_io::ProjectBatchReader,
     source_identity::DataRevision,
     storage::{existing_annotation_connection, visit_page_flags_on, AnnotationFields},
@@ -254,6 +254,9 @@ impl RowPage {
         job: &JobContext,
     ) -> Result<PageRows, AppError> {
         let origins = store.row_origins(&meta.id);
+        // A temporary result keeps its own data if a source is replaced or deleted.
+        // Check each original revision once per page, even across multiple log labels.
+        let mut available = HashMap::new();
         let mut page = PageRows {
             rows: Vec::with_capacity(ids.len()),
             bytes: 0,
@@ -277,9 +280,21 @@ impl RowPage {
                     )
                 })
                 .unwrap_or_default();
+            let origin = if let Some(input) = &origins {
+                let (row, source) = input.resolve(id)?;
+                let valid = available
+                    .entry(&source.revision)
+                    .or_insert_with(|| source.revision.verify().is_ok());
+                valid.then_some(RowTarget {
+                    project_id: source.project_id,
+                    row_index: row.row_index,
+                })
+            } else {
+                None
+            };
             let row = ProjectRow {
                 row_index: id,
-                origin: origins.as_ref().map(|input| input.get(id)).transpose()?,
+                origin,
                 cells: HashMap::new(),
                 flag,
                 memo,

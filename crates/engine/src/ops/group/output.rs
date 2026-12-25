@@ -50,7 +50,7 @@ pub fn open_group_csv(
     let include_times = payload.groups.action.time_column.is_some();
     let granularities = payload.groups.action.group_granularities.clone();
     // Use a fixed fractional width for the generated timestamp columns.
-    let (source, mut result) = build_tree(
+    let (source, revision, mut result) = build_tree(
         store,
         payload.groups,
         payload.expected_datetime_formats,
@@ -78,7 +78,7 @@ pub fn open_group_csv(
     } else {
         csv::QuoteStyle::Necessary
     };
-    let grouped = derived_csv::open_csv(
+    let mut grouped = derived_csv::open_csv(
         store,
         &filename,
         description,
@@ -104,7 +104,8 @@ pub fn open_group_csv(
             Ok(types)
         },
     )?;
-    derived_csv::finish_result(store, &source, grouped, fields, |_| Ok(()), job)
+    derived_csv::inherit_fields(&mut grouped, &source, fields, job)?;
+    grouped.publish(job, [&revision])
 }
 
 fn group_headers<'a>(

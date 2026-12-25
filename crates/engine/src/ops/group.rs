@@ -14,6 +14,7 @@ use crate::analysis::temporal::datetime_value_nanos;
 use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::models::{CellKind, ProjectMeta};
+use crate::source_identity::DataRevision;
 use crate::store::ProjectsStore;
 use crate::value_utils::{analysis_value, anyvalue_to_search_string, json_kind};
 
@@ -107,7 +108,7 @@ pub fn group_tree_with_job(
         job,
         Output::Preview(exact_match),
     )
-    .map(|(_, tree)| tree)
+    .map(|(_, _, tree)| tree)
 }
 
 enum Output {
@@ -121,7 +122,7 @@ fn build_tree(
     expected_datetime_formats: BTreeMap<String, Option<String>>,
     job: &JobContext,
     output: Output,
-) -> Result<(ProjectMeta, GroupTreeResponse), AppError> {
+) -> Result<(ProjectMeta, DataRevision, GroupTreeResponse), AppError> {
     let payload = request.action;
     let requested: Vec<String> = payload
         .group_columns
@@ -314,6 +315,7 @@ fn build_tree(
         .collect();
     Ok((
         source.meta,
+        source.revision,
         GroupTreeResponse {
             columns: resolved,
             nodes,

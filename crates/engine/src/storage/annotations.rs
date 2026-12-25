@@ -8,11 +8,12 @@ use crate::{
     error::AppError,
     jobs::JobContext,
     models::{AnnotationChange, FlagEntry, UpdateFlagResponse},
+    source_identity::DataRevision,
 };
 
 use super::sqlite::{
-    advance_revision, annotation_state, annotation_write, connect_existing, AnnotationVersion,
-    PROJECT_DATABASE,
+    advance_revision, annotation_state, annotation_write, commit_annotation_write,
+    connect_existing, AnnotationVersion, PROJECT_DATABASE,
 };
 
 pub(crate) fn connection(path: &Path) -> Result<Connection> {
@@ -339,6 +340,7 @@ pub(crate) fn stage_annotations(
     Ok(count)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn save_flags(path: &Path, flags: &HashMap<usize, FlagEntry>) -> Result<()> {
     let mut db = connection(path)?;
     let (tx, _) = annotation_write(&mut db)?;
@@ -359,33 +361,15 @@ pub fn save_flags(path: &Path, flags: &HashMap<usize, FlagEntry>) -> Result<()> 
     Ok(())
 }
 
-pub fn apply_flag_batch(path: &Path, changes: &[(usize, Option<FlagEntry>)]) -> Result<()> {
-    if changes.is_empty() {
-        return Ok(());
-    }
+#[cfg(any(test, feature = "test-support"))]
+pub fn upsert_flag(path: &Path, index: usize, entry: &FlagEntry) -> Result<()> {
     let mut db = connection(path)?;
     let (tx, _) = annotation_write(&mut db)?;
-    let mut delta = 0;
-    for (index, entry) in changes {
-        let old = read_entry(&tx, *index)?;
-        delta += flagged_count_delta(old.as_ref(), entry.as_ref());
-        write_entry(&tx, *index, entry.as_ref())?;
-    }
-    advance_revision(&tx, delta)?;
+    let old = read_entry(&tx, index)?;
+    write_entry(&tx, index, Some(entry))?;
+    advance_revision(&tx, flagged_count_delta(old.as_ref(), Some(entry)))?;
     tx.commit()?;
     Ok(())
-}
-
-pub fn upsert_flag(path: &Path, index: usize, entry: &FlagEntry) -> Result<()> {
-    apply_flag_batch(path, &[(index, Some(entry.clone()))])
-}
-
-pub fn patch_flag_atomic(
-    path: &Path,
-    index: usize,
-    patch: &AnnotationPatch,
-) -> Result<UpdateFlagResponse> {
-    Ok(patch_flag_if_current(path, index, patch, None)?.response)
 }
 
 pub(crate) struct CommittedAnnotation {
@@ -406,13 +390,13 @@ impl CommittedAnnotation {
 }
 
 pub(crate) fn patch_flag_if_current(
-    path: &Path,
+    db: &mut Connection,
+    source: &DataRevision,
     index: usize,
     patch: &AnnotationPatch,
     expected_memo: Option<&str>,
 ) -> Result<CommittedAnnotation, AppError> {
-    let mut db = connection(path)?;
-    let (tx, state) = annotation_write(&mut db)?;
+    let (tx, state) = annotation_write(db)?;
     let previous = read_entry(&tx, index)?;
     if patch.memo.is_some() {
         let saved = previous.as_ref().and_then(|entry| entry.memo.as_deref());
@@ -443,7 +427,7 @@ pub(crate) fn patch_flag_if_current(
     } else {
         state
     };
-    tx.commit().map_err(anyhow::Error::from)?;
+    commit_annotation_write(tx, source)?;
     Ok(CommittedAnnotation {
         previous: previous_version,
         flag_count_changed: delta != 0,

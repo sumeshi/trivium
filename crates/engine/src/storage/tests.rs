@@ -11,7 +11,8 @@ use uuid::Uuid;
 use crate::{
     annotation::AnnotationPatch,
     jobs::{self, JobContext, JobKind},
-    models::{FlagEntry, ProjectMeta},
+    models::{FlagEntry, ProjectMeta, UpdateFlagResponse},
+    source_identity::DataRevision,
     store::ProjectsStore,
 };
 
@@ -25,6 +26,20 @@ fn count_flagged(path: &Path) -> Result<usize> {
     Ok(load_page_flag_snapshot(path, &[])?.1)
 }
 
+fn data_revision(database: &Path) -> Result<DataRevision> {
+    let path = database.with_file_name("data.parquet");
+    Ok(DataRevision::read(&path, &fs::File::open(&path)?)?)
+}
+
+fn patch_flag_atomic(
+    path: &Path,
+    index: usize,
+    patch: &AnnotationPatch,
+) -> Result<UpdateFlagResponse> {
+    let mut db = existing_annotation_connection(path)?;
+    Ok(patch_flag_if_current(&mut db, &data_revision(path)?, index, patch, None)?.response)
+}
+
 struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
@@ -35,6 +50,7 @@ impl Fixture {
     fn registered() -> Self {
         let fixture = Self::new();
         insert_project_meta(fixture.path(), &meta(Uuid::new_v4())).unwrap();
+        fs::write(fixture.path().join("data.parquet"), b"evidence").unwrap();
         fixture
     }
     fn import_csv(&self, csv: &str) -> (ProjectsStore, Uuid) {

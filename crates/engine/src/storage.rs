@@ -10,10 +10,9 @@ pub(crate) use annotations::{
     load_page_flags_on, patch_flag_if_current, stage_annotations, visit_page_flags_on,
     AnnotationFields, CommittedAnnotation, SCAN_RATIO,
 };
-pub use annotations::{
-    apply_flag_batch, load_flag_snapshot, load_flags, load_page_flag_snapshot, patch_flag_atomic,
-    save_flags, upsert_flag,
-};
+pub use annotations::{load_flag_snapshot, load_flags, load_page_flag_snapshot};
+#[cfg(any(test, feature = "test-support"))]
+pub use annotations::{save_flags, upsert_flag};
 pub use metadata::{
     insert_project_meta, project_revision, project_was_registered, read_project_meta,
     remove_project_meta, update_project_meta,
@@ -28,8 +27,7 @@ pub use settings::{
 };
 pub(crate) use sqlite::annotation_state;
 pub use sqlite::{annotation_version, project_database_path, AnnotationVersion, PROJECT_DATABASE};
-pub(crate) use undo::apply_bulk_patch;
-pub use undo::undo_bulk_patch;
+pub(crate) use undo::{apply_bulk_patch, undo_bulk_patch};
 
 use std::{
     collections::{HashMap, VecDeque},

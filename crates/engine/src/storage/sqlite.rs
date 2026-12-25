@@ -7,6 +7,8 @@ use std::{
 use anyhow::{bail, Context, Result};
 use rusqlite::{Connection, OpenFlags};
 
+use crate::source_identity::DataRevision;
+
 pub const PROJECT_DATABASE: &str = "project.sqlite";
 
 pub fn project_database_path(project_dir: &Path) -> PathBuf {
@@ -183,6 +185,16 @@ pub(super) fn annotation_write(
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let state = annotation_state(&tx)?;
     Ok((tx, state))
+}
+
+/// Recheck the data while row edits, the revision and undo are still reversible.
+pub(super) fn commit_annotation_write(
+    tx: rusqlite::Transaction<'_>,
+    source: &DataRevision,
+) -> Result<()> {
+    source.verify()?;
+    tx.commit()?;
+    Ok(())
 }
 
 pub(super) fn advance_revision(

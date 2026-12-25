@@ -40,8 +40,7 @@ fn annotation_revisions_read_the_sql_count_without_rewriting_metadata() {
 
 #[test]
 fn count_metadata_and_revision_fail_or_commit_with_the_annotation() {
-    let fixture = Fixture::new();
-    insert_project_meta(fixture.path(), &meta(Uuid::new_v4())).unwrap();
+    let fixture = Fixture::registered();
     load_flags(&fixture.flags()).unwrap();
     let connection = sqlite::connect_existing(fixture.path()).unwrap();
     connection.execute_batch("CREATE TRIGGER fail_count BEFORE UPDATE OF revision ON project_state BEGIN SELECT RAISE(ABORT, 'fixture failure'); END;").unwrap();
@@ -149,6 +148,7 @@ fn inactive_cases_retain_no_database_handles() {
     for index in 0..32 {
         let case = fixture.path().join(index.to_string());
         insert_project_meta(&case, &meta(Uuid::new_v4())).unwrap();
+        fs::write(case.join("data.parquet"), b"evidence").unwrap();
         save_setting(&case, "profile", &serde_json::json!({"index": index})).unwrap();
         patch_flag_atomic(&project_database_path(&case), 1, &patch("safe")).unwrap();
         let moved = fixture.path().join(format!("moved-{index}"));

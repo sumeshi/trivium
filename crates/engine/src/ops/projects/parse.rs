@@ -121,7 +121,7 @@ fn import_csv(
                 .fields
                 .get(i)
                 .copied()
-                .unwrap_or(Field::Computed)
+                .unwrap_or(Field::Computed(None))
                 .origin();
         }
     }
@@ -163,7 +163,12 @@ fn import_csv(
         return Err(AppError::Message("Unexpected generated row count.".into()));
     }
     writer.finish().map_err(AppError::from)?;
-    let summary = importer.into_summary();
+    let mut summary = importer.into_summary();
+    for (field, column) in options.fields.iter().zip(&summary.columns) {
+        if let Field::Computed(Some(history)) = field {
+            history.record(&mut summary.report, column.id.clone());
+        }
+    }
     Ok(ImportedSource {
         has_json_types,
         column_kinds: kinds.finish(&summary.columns),

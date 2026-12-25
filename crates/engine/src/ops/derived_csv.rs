@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     fs::File,
     io::{BufWriter, Write},
     path::PathBuf,
@@ -14,6 +14,7 @@ use crate::{
     export::limited::write_limited,
     jobs::JobContext,
     models::{ColumnMeta, ColumnOrigin, JsonParent, ProjectMeta, ProjectSummary},
+    source_identity::DataRevision,
     storage::update_project_meta,
     store::{ProjectsStore, StagingLease},
 };
@@ -106,14 +107,14 @@ impl Default for CsvOptions<'_> {
 
 pub(super) type RowTypes = Option<Vec<Vec<u8>>>;
 
-pub(super) fn open_csv(
-    store: &ProjectsStore,
+pub(super) fn open_csv<'s>(
+    store: &'s ProjectsStore,
     filename: &str,
     description: String,
     job: &JobContext,
     options: CsvOptions<'_>,
     write: impl FnOnce(&mut csv::Writer<&mut dyn Write>) -> Result<RowTypes, AppError>,
-) -> Result<ProjectSummary, AppError> {
+) -> Result<PendingResult<'s>, AppError> {
     open_encoded_csv(
         store,
         filename,
@@ -129,14 +130,14 @@ pub(super) fn open_csv(
     )
 }
 
-pub(super) fn open_encoded_csv(
-    store: &ProjectsStore,
+pub(super) fn open_encoded_csv<'s>(
+    store: &'s ProjectsStore,
     filename: &str,
     description: String,
     job: &JobContext,
     options: CsvOptions<'_>,
     write: impl FnOnce(&mut dyn Write, &csv::WriterBuilder) -> Result<RowTypes, AppError>,
-) -> Result<ProjectSummary, AppError> {
+) -> Result<PendingResult<'s>, AppError> {
     open_generated(
         store,
         filename,
@@ -158,14 +159,14 @@ pub(super) fn open_encoded_csv(
     )
 }
 
-pub(super) fn open_jsonl(
-    store: &ProjectsStore,
+pub(super) fn open_jsonl<'s>(
+    store: &'s ProjectsStore,
     filename: &str,
     description: String,
     job: &JobContext,
     columns: &[ColumnMeta],
     write: impl FnOnce(&mut dyn Write) -> Result<(), AppError>,
-) -> Result<ProjectSummary, AppError> {
+) -> Result<PendingResult<'s>, AppError> {
     open_generated(
         store,
         filename,
@@ -180,15 +181,15 @@ pub(super) fn open_jsonl(
     )
 }
 
-fn open_generated<'a>(
-    store: &ProjectsStore,
+fn open_generated<'a, 's>(
+    store: &'s ProjectsStore,
     filename: &str,
     description: String,
     job: &JobContext,
     limit: u64,
     delimiter: Option<&str>,
     write: impl FnOnce(&mut dyn Write) -> Result<GeneratedColumns<'a>, AppError>,
-) -> Result<ProjectSummary, AppError> {
+) -> Result<PendingResult<'s>, AppError> {
     job.check_cancelled()?;
     let workspace = GeneratedWorkspace::new(store)?;
     let path = workspace.path.join(filename);
@@ -198,7 +199,7 @@ fn open_generated<'a>(
     file.flush().context("failed to flush result source")?;
     drop(file);
     job.check_cancelled()?;
-    create_temporary_project_with_job(
+    let result = create_temporary_project_with_job(
         store,
         CreateProjectPayload {
             import_options: None,
@@ -211,14 +212,39 @@ fn open_generated<'a>(
         },
         job,
         columns,
-    )
+    )?;
+    Ok(PendingResult {
+        store,
+        meta: result.meta,
+        ready: false,
+    })
 }
 
 /// A result remains private until its data and annotations are both complete.
-struct PendingResult<'a> {
+pub(super) struct PendingResult<'a> {
     store: &'a ProjectsStore,
-    id: Uuid,
+    pub(super) meta: ProjectMeta,
     ready: bool,
+}
+
+impl PendingResult<'_> {
+    pub(super) fn publish<'a>(
+        mut self,
+        job: &JobContext,
+        sources: impl IntoIterator<Item = &'a DataRevision>,
+    ) -> Result<ProjectSummary, AppError> {
+        job.check_cancelled()?;
+        let meta = self
+            .store
+            .try_find(&self.meta.id)?
+            .ok_or_else(|| AppError::Message("Generated result is unavailable.".into()))?;
+        for source in sources {
+            source.verify()?;
+        }
+        job.check_cancelled()?;
+        self.ready = true;
+        Ok(ProjectSummary { meta })
+    }
 }
 
 impl Drop for PendingResult<'_> {
@@ -229,31 +255,31 @@ impl Drop for PendingResult<'_> {
         let removed = match delete_project(
             self.store,
             ProjectRequest {
-                project_id: self.id,
+                project_id: self.meta.id,
             },
         ) {
             Ok(()) => true,
             Err(error) => {
                 eprintln!(
                     "[workspace] failed to delete temporary result {} through the deletion workspace: {error}; removing directly",
-                    self.id
+                    self.meta.id
                 );
                 // This newly generated directory is exclusively ours. A failed
                 // annotation write may also leave its metadata unreadable.
                 crate::store::remove_workspace_directory(
-                    &self.store.project_dir(&self.id),
+                    &self.store.project_dir(&self.meta.id),
                     "temporary result workspace",
                 )
             }
         };
         if removed {
-            super::projects::release_temporary_lease(self.store, &self.id);
+            super::projects::release_temporary_lease(self.store, &self.meta.id);
         } else {
             // Leave the marker unlocked so the next workspace scan can retry.
-            self.store.temporary_leases.lock().remove(&self.id);
+            self.store.temporary_leases.lock().remove(&self.meta.id);
             eprintln!(
                 "[workspace] temporary result {} could not be removed; retaining its lease for cleanup",
-                self.id
+                self.meta.id
             );
         }
     }
@@ -263,13 +289,13 @@ impl Drop for PendingResult<'_> {
 pub(super) enum Field<'a> {
     Original(&'a ColumnMeta),
     Group(&'a ColumnMeta, GroupGranularity, Option<&'a str>),
-    Computed,
+    Computed(Option<crate::annotation_columns::AnnotationHistory>),
 }
 
 impl Field<'_> {
     pub(super) fn origin(self) -> Option<ColumnOrigin> {
         match self {
-            Self::Computed => Some(ColumnOrigin::Computed),
+            Self::Computed(_) => Some(ColumnOrigin::Computed),
             Self::Original(column) => column.origin.clone(),
             Self::Group(column, granularity, missing) => Some(ColumnOrigin::Group {
                 source: column.original_source().to_owned(),
@@ -284,14 +310,12 @@ impl Field<'_> {
 }
 
 /// Trailing columns are generated metrics.
-pub(super) fn finish_result<'a>(
-    store: &ProjectsStore,
+pub(super) fn inherit_fields<'a>(
+    result: &mut PendingResult<'_>,
     source: &ProjectMeta,
-    result: ProjectSummary,
     source_columns: impl IntoIterator<Item = Field<'a>>,
-    finish: impl FnOnce(&Uuid) -> Result<(), AppError>,
     job: &JobContext,
-) -> Result<ProjectSummary, AppError> {
+) -> Result<(), AppError> {
     let annotations = crate::annotation_columns::annotation_sources(source);
     let track_annotations = !annotations.known.is_empty() || !annotations.possible.is_empty();
     let csv = !result.meta.is_json();
@@ -299,26 +323,19 @@ pub(super) fn finish_result<'a>(
         .json_parents
         .as_deref()
         .filter(|p| csv && !p.is_empty());
-    let mut pending = PendingResult {
-        store,
-        id: result.meta.id,
-        ready: false,
-    };
     job.check_cancelled()?;
-    let known: HashSet<_> = annotations.known.into_iter().collect();
     let mut formats = BTreeMap::new();
-    let mut mapped = Vec::new();
     let mut remap = HashMap::new();
-    let mut columns = result.meta.columns;
+    let mut columns = std::mem::take(&mut result.meta.columns);
     for (column, field) in columns.iter_mut().zip(source_columns) {
         let original = match field {
-            Field::Computed => continue,
+            Field::Computed(_) => continue,
             Field::Original(c) | Field::Group(c, ..) => c,
         };
         let id = &original.id;
         column.source_position = original.source_position;
         column.source_occurrence = original.source_occurrence;
-        if json_parents.is_some() {
+        if json_parents.is_some() || track_annotations {
             let transformed =
                 matches!(field, Field::Group(_, level, _) if level != GroupGranularity::Exact);
             remap.insert(id, (&column.id, transformed));
@@ -340,31 +357,32 @@ pub(super) fn finish_result<'a>(
         if let Some(pattern) = source.datetime_formats.as_ref().and_then(|f| f.get(id)) {
             formats.insert(column.id.clone(), pattern.clone());
         }
-        if known.contains(id) {
-            mapped.push(column.id.clone());
-        }
     }
     let parents = json_parents.map(|parents| JsonParent::project(parents, &remap));
-    update_project_meta(&store.project_dir(&pending.id), |meta| {
+    let project_ids = |ids: Vec<String>| {
+        ids.iter()
+            .filter_map(|id| match remap.get(id) {
+                Some(&(output, false)) => Some(output.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let known = track_annotations.then(|| project_ids(annotations.known));
+    let possible = project_ids(annotations.possible);
+    update_project_meta(&result.store.project_dir(&result.meta.id), |meta| {
         meta.columns = columns;
         if !formats.is_empty() {
             meta.datetime_formats = Some(formats);
         }
         if let Some(report) = &mut meta.import_report {
-            report.derived_annotation_columns = track_annotations.then_some(mapped);
+            report.derived_annotation_columns = known;
+            report.derived_possible_annotation_columns = possible;
         }
         if let Some(parents) = parents {
             meta.json_parents = (!parents.is_empty()).then_some(parents);
         }
     })?;
-    job.check_cancelled()?;
-    finish(&pending.id)?;
-    job.check_cancelled()?;
-    let meta = store
-        .try_find(&pending.id)?
-        .ok_or_else(|| AppError::Message("Generated result is unavailable.".into()))?;
-    pending.ready = true;
-    Ok(ProjectSummary { meta })
+    Ok(())
 }
 
 pub(super) fn safe_name(name: &str) -> String {
@@ -428,15 +446,16 @@ mod tests {
                 },
             )
         };
-        let error = open(expected.len() - 1).unwrap_err();
+        let error = open(expected.len() - 1).err().unwrap();
         assert_eq!(error.to_string(), result_too_large().to_string());
         assert!(store.try_all().unwrap().is_empty());
         assert_eq!(store.staging_root().read_dir().unwrap().count(), 0);
 
         let project = open(expected.len()).unwrap();
-        let path = project.meta.source_path.unwrap();
+        let path = project.meta.source_path.as_ref().unwrap();
         assert_eq!(fs::read(path).unwrap(), expected);
         assert_eq!(store.staging_root().read_dir().unwrap().count(), 0);
+        drop(project);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -465,11 +484,7 @@ mod tests {
 
         // Force delete_project to fail before the publication rename.
         fs::write(store.trash_root(), b"blocked deletion workspace").unwrap();
-        drop(PendingResult {
-            store: &store,
-            id,
-            ready: false,
-        });
+        drop(result);
 
         assert!(!store.project_dir(&id).exists());
         assert!(!lease_path.exists());

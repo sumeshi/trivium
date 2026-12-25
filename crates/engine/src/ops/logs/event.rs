@@ -9,6 +9,7 @@ use polars::prelude::{Column, DataFrame, Series};
 use serde_json::Value;
 
 use crate::{
+    annotation_columns::AnnotationHistory,
     error::AppError,
     import::{record_limit::MAX_RECORD_BYTES, visit_fields},
     models::{ColumnMeta, ProjectMeta},
@@ -19,6 +20,7 @@ use crate::{
 
 pub(super) struct Fields<'a> {
     pub projection: Vec<String>,
+    pub history: Option<AnnotationHistory>,
     source: &'a ProjectMeta,
     columns: Vec<&'a ColumnMeta>,
     labels: Vec<String>,
@@ -32,15 +34,11 @@ impl<'a> Fields<'a> {
         time: &ColumnMeta,
         ids: &[String],
     ) -> Result<Self, AppError> {
-        let mut selected = HashSet::with_capacity(ids.len());
+        let mut selected = HashSet::with_capacity(ids.len() + 1);
         let mut columns = Vec::with_capacity(ids.len());
         for id in ids {
             let field = source.require_column(id)?;
-            // The timestamp is already the projection key and output column.
-            // It still counts as selected for JSON parent completeness so a
-            // parent containing the time child is not treated as partial.
             if field.id == time.id {
-                selected.insert(field.id.as_str());
                 continue;
             }
             if !selected.insert(field.id.as_str()) {
@@ -48,13 +46,16 @@ impl<'a> Fields<'a> {
             }
             columns.push(field);
         }
+        let history = AnnotationHistory::selected(source, |id| selected.contains(id.as_str()));
+        // The separately selected timestamp counts toward JSON parent completeness.
+        selected.insert(time.id.as_str());
         let mut projection = vec![time.id.clone()];
         let mut paths = HashMap::new();
         // In sparse logs even one byte per selected cell can exceed the entire JSON input.
         let sparse = source.source_size.is_some_and(|bytes| {
             bytes <= (source.total_records as u64).saturating_mul(columns.len() as u64)
         });
-        let complete = columns.len() + 1 == source.columns.len();
+        let complete = selected.len() == source.columns.len();
         let wide = source.columns.len() > 64 && (complete || sparse);
         if !columns.is_empty() {
             if source.is_json() && wide {
@@ -71,6 +72,7 @@ impl<'a> Fields<'a> {
             }
         }
         Ok(Self {
+            history,
             labels: columns.iter().map(|c| event_label(&c.label)).collect(),
             incomplete: source.incomplete_json_parents(&selected),
             projection,

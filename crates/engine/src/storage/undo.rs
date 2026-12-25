@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use anyhow::Result;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::{
     annotation::{apply_annotation_patch, AnnotationPatch},
@@ -13,7 +13,7 @@ use crate::{
 
 use super::{
     annotations::{connection, flagged_count_delta, read_entry, write_entry},
-    sqlite::{advance_revision, annotation_write, AnnotationVersion},
+    sqlite::{advance_revision, annotation_write, commit_annotation_write, AnnotationVersion},
 };
 
 /// Maximum retained serialized undo payload per project (one operation).
@@ -128,19 +128,20 @@ pub(super) fn apply_bulk_patch_with_limit(
         expected_version.revision
     };
     job.check_cancelled().map_err(anyhow::Error::new)?;
-    // Reject a source swap during a long write while the edits and undo are still reversible.
-    source.verify()?;
-    tx.commit()?;
+    commit_annotation_write(tx, source)?;
     Ok(BulkApplied {
         updated: changed,
         revision,
     })
 }
 
-pub fn undo_bulk_patch(path: &Path, job: &JobContext) -> Result<BulkApplied> {
+pub(crate) fn undo_bulk_patch(
+    db: &mut Connection,
+    source: &DataRevision,
+    job: &JobContext,
+) -> Result<BulkApplied> {
     job.check_cancelled().map_err(anyhow::Error::new)?;
-    let mut db = connection(path)?;
-    let (tx, _) = annotation_write(&mut db)?;
+    let (tx, _) = annotation_write(db)?;
     let exists = tx
         .query_row(
             "SELECT revision FROM bulk_undo_state WHERE singleton=1",
@@ -149,7 +150,7 @@ pub fn undo_bulk_patch(path: &Path, job: &JobContext) -> Result<BulkApplied> {
         )
         .optional()?;
     if exists.is_none() {
-        return Err(BulkUndoRejection::NoOperation.into());
+        return Err(AppError::BulkUndoRejected(BulkUndoRejection::NoOperation).into());
     }
     let mut statement =
         tx.prepare("SELECT row_id,previous_entry,applied_entry FROM bulk_undo ORDER BY row_id")?;
@@ -168,7 +169,7 @@ pub fn undo_bulk_patch(path: &Path, job: &JobContext) -> Result<BulkApplied> {
             .map(|text| serde_json::from_str(&text))
             .transpose()?;
         if read_entry(&tx, index)? != applied {
-            return Err(BulkUndoRejection::AnnotationChanged.into());
+            return Err(AppError::BulkUndoRejected(BulkUndoRejection::AnnotationChanged).into());
         }
         delta += flagged_count_delta(applied.as_ref(), previous.as_ref());
         write_entry(&tx, index, previous.as_ref())?;
@@ -180,7 +181,7 @@ pub fn undo_bulk_patch(path: &Path, job: &JobContext) -> Result<BulkApplied> {
     tx.execute("DELETE FROM bulk_undo", [])?;
     tx.execute("DELETE FROM bulk_undo_state", [])?;
     job.check_cancelled().map_err(anyhow::Error::new)?;
-    tx.commit()?;
+    commit_annotation_write(tx, source)?;
     Ok(BulkApplied {
         updated: count,
         revision,

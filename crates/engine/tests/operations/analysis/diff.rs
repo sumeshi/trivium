@@ -108,6 +108,35 @@ fn diff_preserves_duplicate_counts() {
 }
 
 #[test]
+fn diff_without_csv_rechecks_the_first_input_after_reading_the_second() {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    use trivium_engine::{
+        error::AppError,
+        jobs::{queue_job, JobContext, JobKind},
+        ops::diff::diff_projects_with_job,
+    };
+
+    let (root, store, id_a, id_b, ids) = setup();
+    let data = store.project_dir(&id_a).join("data.parquet");
+    let replacement = root.path().join("replacement.parquet");
+    fs::copy(&data, &replacement).unwrap();
+    let read_first = AtomicBool::new(false);
+    let job = JobContext::with_job(
+        queue_job(JobKind::Analysis, None).unwrap(),
+        Some(Arc::new(move |progress| {
+            if progress.total == Some(progress.done) && read_first.swap(true, Ordering::Relaxed) {
+                fs::rename(&replacement, &data).unwrap();
+            }
+        })),
+    );
+    let result = diff_projects_with_job(&store, payload(id_a, id_b, &ids, None), &job);
+    assert!(matches!(result, Err(AppError::Conflict(_))), "{result:?}");
+}
+
+#[test]
 fn diff_writes_unique_requested_columns_in_status_order() {
     let (root, store, id_a, id_b, ids) = setup();
     let destination = root.path().join("diff.csv");

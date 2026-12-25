@@ -81,6 +81,36 @@ pub(crate) fn leading_annotation_width<'a>(
         * width
 }
 
+// A generated value can combine data from multiple columns or logs.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum AnnotationHistory {
+    Possible,
+    Known,
+}
+
+impl AnnotationHistory {
+    pub fn selected(meta: &ProjectMeta, included: impl Fn(&String) -> bool) -> Option<Self> {
+        let annotations = annotation_sources(meta);
+        if annotations.known.iter().any(&included) {
+            Some(Self::Known)
+        } else if annotations.possible.iter().any(included) {
+            Some(Self::Possible)
+        } else {
+            None
+        }
+    }
+
+    pub fn record(self, report: &mut crate::import::options::ImportReport, id: String) {
+        match self {
+            Self::Known => report
+                .derived_annotation_columns
+                .get_or_insert_default()
+                .push(id),
+            Self::Possible => report.derived_possible_annotation_columns.push(id),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct AnnotationSources {
     pub known: Vec<String>,
@@ -97,10 +127,14 @@ pub(crate) fn annotation_sources(meta: &ProjectMeta) -> AnnotationSources {
         Some(mapped) => mapped.iter().map(String::as_str).collect(),
         None => original_annotation_ids(meta),
     };
+    let possible: HashSet<_> = report
+        .into_iter()
+        .flat_map(|r| &r.derived_possible_annotation_columns)
+        .collect();
     for column in &meta.columns {
         if known.contains(column.id.as_str()) {
             sources.known.push(column.id.clone());
-        } else if possible_annotation(&column.source).is_some() {
+        } else if possible.contains(&column.id) || possible_annotation(&column.source).is_some() {
             sources.possible.push(column.id.clone());
         }
     }

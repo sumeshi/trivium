@@ -525,6 +525,126 @@ fn timeline_keeps_distinct_source_labels_for_repeated_project_logs() {
 }
 
 #[test]
+fn timeline_discards_the_generated_project_if_an_earlier_input_was_deleted() {
+    use ops::projects::{delete_project, ProjectRequest};
+    use trivium_engine::jobs::{queue_job, JobKind, ProgressFn};
+
+    let (root, store, first, ids) = setup();
+    let second = common::import(&store, &root.path().join("panels.csv"));
+    let logs = [first, second]
+        .into_iter()
+        .map(|project_id| {
+            let query = || LogQuery {
+                project_id,
+                time: Some(ids["ts"].clone()),
+                literal: String::new(),
+                filters: QueryFilters::default(),
+            };
+            LogInput {
+                count: count_log(&store, query(), &JobContext::none()).unwrap(),
+                query: query(),
+                name: project_id.to_string(),
+                fields: vec![ids["id"].clone()],
+            }
+        })
+        .collect();
+    let other = store.clone();
+    let change: ProgressFn = std::sync::Arc::new(move |progress| {
+        if progress.message.as_deref() == Some("Copying source") {
+            delete_project(&other, ProjectRequest { project_id: first }).unwrap();
+        }
+    });
+    let guard = queue_job(JobKind::Analysis, Some(second)).unwrap();
+    let job = JobContext::with_job(guard, Some(change));
+    let payload = OpenLogsPayload {
+        project_id: second,
+        logs,
+    };
+    open_logs_csv(&store, payload, &job).unwrap_err();
+    let projects = store.try_all().unwrap();
+    assert_eq!(projects.len(), 1);
+    assert_eq!(projects[0].id, second);
+    assert_eq!(store.staging_root().read_dir().unwrap().count(), 0);
+}
+
+#[test]
+fn nested_timelines_keep_source_labels_but_drop_jumps_to_deleted_or_replaced_data() {
+    use ops::projects::{delete_project, ProjectRequest};
+    use trivium_engine::jobs::{queue_job, JobKind, ProgressFn};
+    use trivium_engine::models::RowTarget;
+
+    let (root, store, first, ids) = setup();
+    let second = common::import(&store, &root.path().join("panels.csv"));
+    let job = JobContext::none();
+    let log = |project_id, time: &str, name: &str| {
+        let query = || LogQuery {
+            project_id,
+            time: Some(time.into()),
+            literal: String::new(),
+            filters: QueryFilters::default(),
+        };
+        LogInput {
+            count: count_log(&store, query(), &job).unwrap(),
+            query: query(),
+            name: name.into(),
+            fields: vec![],
+        }
+    };
+    let logs = vec![log(first, &ids["ts"], "a"), log(second, &ids["ts"], "b")];
+    let timeline = open_logs_csv(
+        &store,
+        OpenLogsPayload {
+            project_id: first,
+            logs,
+        },
+        &job,
+    )
+    .unwrap();
+    let project_id = timeline.meta.id;
+    let time = &common::column_ids(&store, project_id)["Timestamp"];
+    let merge = |job: &JobContext| {
+        let logs = vec![log(project_id, time, "timeline")];
+        open_logs_csv(&store, OpenLogsPayload { project_id, logs }, job).unwrap()
+    };
+    let other = store.clone();
+    let change: ProgressFn = std::sync::Arc::new(move |progress| {
+        if progress.message.as_deref() == Some("Copying source") {
+            delete_project(&other, ProjectRequest { project_id: first }).unwrap();
+        }
+    });
+    let guard = queue_job(JobKind::Analysis, Some(project_id)).unwrap();
+    let nested = merge(&JobContext::with_job(guard, Some(change)));
+    for id in [project_id, nested.meta.id] {
+        let columns = common::column_ids(&store, id);
+        let rows = common::rows(&store, id);
+        assert_eq!(rows.len(), 12);
+        for (index, pair) in rows.as_chunks::<2>().0.iter().enumerate() {
+            assert_eq!(common::cell_text(&pair[0], &columns["Source"]), Some("a"));
+            assert_eq!(pair[0].origin, None);
+            assert_eq!(common::cell_text(&pair[1], &columns["Source"]), Some("b"));
+            assert_eq!(
+                pair[1].origin,
+                Some(RowTarget {
+                    project_id: second,
+                    row_index: index
+                })
+            );
+        }
+    }
+
+    // Even a replacement with identical contents is a different revision.
+    let data = store.project_dir(&second).join("data.parquet");
+    let replacement = root.path().join("replacement.parquet");
+    fs::copy(&data, &replacement).unwrap();
+    fs::rename(replacement, data).unwrap();
+    for id in [nested.meta.id, merge(&job).meta.id] {
+        let rows = common::rows(&store, id);
+        assert_eq!(rows.len(), 12);
+        assert!(rows.iter().all(|row| row.origin.is_none()));
+    }
+}
+
+#[test]
 fn timeline_includes_a_json_parent_containing_the_time_field() {
     let (root, store) = common::workspace();
     let path = root.path().join("nested-time.jsonl");
@@ -542,25 +662,23 @@ fn timeline_includes_a_json_parent_containing_the_time_field() {
         filters: QueryFilters::default(),
     };
     let job = JobContext::none();
-    let count = count_log(&store, query(), &job).unwrap();
-    let payload = timeline_input(
-        query(),
-        count,
-        vec![
-            ids["/event/time"].clone(),
-            ids["/event/msg"].clone(),
-            ids["/event"].clone(),
-        ],
-    );
-    let result = open_logs_csv(&store, payload, &job).unwrap();
-    let columns = common::column_ids(&store, result.meta.id);
-    let rows = common::rows(&store, result.meta.id);
-    let event = common::cell_text(&rows[0], &columns["Event"]).unwrap();
+    let render = |fields| {
+        let count = count_log(&store, query(), &job).unwrap();
+        let payload = timeline_input(query(), count, fields);
+        let result = open_logs_csv(&store, payload, &job).unwrap();
+        let columns = common::column_ids(&store, result.meta.id);
+        let rows = common::rows(&store, result.meta.id);
+        common::cell_text(&rows[0], &columns["Event"])
+            .unwrap()
+            .to_owned()
+    };
+    let event = render(vec![ids["/event/msg"].clone(), ids["/event"].clone()]);
     assert!(event.contains("event/msg=hello"), "{event}");
     assert!(
         event.contains("event={"),
         "complete parent object must render: {event}"
     );
+    assert_eq!(render(vec![ids["/event"].clone()]), "");
 }
 
 #[test]

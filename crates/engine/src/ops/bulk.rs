@@ -5,7 +5,7 @@ use uuid::Uuid;
 pub use crate::models::BulkApplied;
 use crate::{
     annotation::AnnotationPatch,
-    error::{AppError, BulkUndoRejection},
+    error::AppError,
     jobs::JobContext,
     storage::{apply_bulk_patch, undo_bulk_patch},
     store::ProjectsStore,
@@ -201,11 +201,6 @@ pub fn bulk_undo_with_job(
     job: &JobContext,
 ) -> Result<BulkApplied, AppError> {
     job.check_cancelled()?;
-    store.project_data(&payload.project_id)?;
-    undo_bulk_patch(&store.database_path(&payload.project_id), job).map_err(|error| {
-        match error.downcast::<BulkUndoRejection>() {
-            Ok(rejection) => AppError::from(rejection),
-            Err(error) => AppError::from(error),
-        }
-    })
+    let mut project = store.open_project_data(&payload.project_id)?;
+    undo_bulk_patch(&mut project.db, &project.revision, job).map_err(AppError::from)
 }

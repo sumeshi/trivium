@@ -1,22 +1,23 @@
 use super::*;
-use crate::source_identity::DataRevision;
 
 fn registered_case() -> (Fixture, DataRevision) {
     let fixture = Fixture::registered();
-    let path = fixture.path().join("data.parquet");
-    fs::write(&path, b"evidence").unwrap();
-    let evidence = DataRevision::read(&path, &fs::File::open(&path).unwrap()).unwrap();
+    let evidence = data_revision(&fixture.flags()).unwrap();
     (fixture, evidence)
 }
 
-fn undo_count(path: &Path) -> usize {
-    undo_bulk_patch(path, &JobContext::none()).unwrap().updated
+fn undo_count(path: &Path) -> Result<usize> {
+    let mut db = existing_annotation_connection(path)?;
+    Ok(undo_bulk_patch(&mut db, &data_revision(path)?, &JobContext::none())?.updated)
 }
 
 #[test]
 fn durable_undo_survives_reopen_and_preserves_unrelated_edits() {
     if let Some(path) = std::env::var_os("TRIVIUM_TEST_UNDO_CASE") {
-        assert_eq!(undo_count(&project_database_path(&PathBuf::from(path))), 2);
+        assert_eq!(
+            undo_count(&project_database_path(&PathBuf::from(path))).unwrap(),
+            2
+        );
         return;
     }
     let (fixture, evidence) = registered_case();
@@ -47,7 +48,7 @@ fn durable_undo_survives_reopen_and_preserves_unrelated_edits() {
         "safe"
     );
     assert_eq!(count_flagged(&fixture.flags()).unwrap(), 1);
-    assert!(undo_bulk_patch(&fixture.flags(), &JobContext::none()).is_err());
+    assert!(undo_count(&fixture.flags()).is_err());
 }
 
 #[test]
@@ -82,7 +83,7 @@ fn undo_conflicts_and_budget_errors_keep_the_previous_undo() {
     assert!(load_flag(&fixture.flags(), 2).unwrap().is_none());
     patch_flag_atomic(&fixture.flags(), 1, &patch("critical")).unwrap();
     let before_conflict = load_flag_snapshot(&fixture.flags()).unwrap();
-    assert!(undo_bulk_patch(&fixture.flags(), &JobContext::none())
+    assert!(undo_count(&fixture.flags())
         .unwrap_err()
         .to_string()
         .contains("changed"));
@@ -92,7 +93,7 @@ fn undo_conflicts_and_budget_errors_keep_the_previous_undo() {
     );
     assert_eq!(count_flagged(&fixture.flags()).unwrap(), 2);
     patch_flag_atomic(&fixture.flags(), 1, &patch("safe")).unwrap();
-    assert_eq!(undo_count(&fixture.flags()), 2);
+    assert_eq!(undo_count(&fixture.flags()).unwrap(), 2);
     assert_eq!(count_flagged(&fixture.flags()).unwrap(), 0);
 }
 
@@ -130,7 +131,7 @@ fn cancelling_after_a_batch_rolls_back_annotations_revision_and_undo() {
     assert_eq!(annotation_version(fixture.path()).unwrap(), version);
     assert_eq!(count_flagged(&fixture.flags()).unwrap(), 1);
     assert!(load_flag(&fixture.flags(), 0).unwrap().is_none());
-    assert_eq!(undo_count(&fixture.flags()), 1);
+    assert_eq!(undo_count(&fixture.flags()).unwrap(), 1);
 }
 
 #[test]
@@ -190,7 +191,7 @@ fn unchanged_bulk_patches_keep_the_previous_undo_and_revision_without_writes() {
         assert_eq!(load_flag_snapshot(&fixture.flags()).unwrap(), before);
     }
     db.execute_batch("DROP TRIGGER reject_noop_insert; DROP TRIGGER reject_noop_delete; DROP TRIGGER reject_noop_undo; DROP TRIGGER reject_noop_revision;").unwrap();
-    assert_eq!(undo_count(&fixture.flags()), 2);
+    assert_eq!(undo_count(&fixture.flags()).unwrap(), 2);
     assert!(load_flags(&fixture.flags()).unwrap().is_empty());
     assert_eq!(count_flagged(&fixture.flags()).unwrap(), 0);
 }
@@ -239,7 +240,7 @@ fn mixed_bulk_only_counts_and_retains_changed_rows_in_its_undo_budget() {
         },
     )
     .unwrap();
-    assert_eq!(undo_count(&fixture.flags()), 1);
+    assert_eq!(undo_count(&fixture.flags()).unwrap(), 1);
     assert!(load_flag(&fixture.flags(), 2).unwrap().is_none());
     assert_eq!(
         load_flag(&fixture.flags(), 1)
@@ -267,7 +268,7 @@ fn replacing_all_flags_clears_bulk_undo_even_when_values_match() {
     )
     .unwrap();
     save_flags(&fixture.flags(), &flags).unwrap();
-    let error = undo_bulk_patch(&fixture.flags(), &JobContext::none()).unwrap_err();
+    let error = undo_count(&fixture.flags()).unwrap_err();
     assert_eq!(
         error.to_string(),
         crate::error::BulkUndoRejection::NoOperation.to_string()
@@ -307,8 +308,67 @@ fn cancelling_an_unchanged_bulk_scan_preserves_the_old_undo() {
     )
     .is_err());
     assert_eq!(load_flag_snapshot(&fixture.flags()).unwrap(), before);
-    assert_eq!(undo_count(&fixture.flags()), rows.len());
+    assert_eq!(undo_count(&fixture.flags()).unwrap(), rows.len());
     assert!(load_flags(&fixture.flags()).unwrap().is_empty());
+}
+
+#[test]
+fn replacement_while_waiting_for_a_write_lock_rejects_single_edits_and_undo() {
+    use crate::error::AppError;
+
+    let fixture = Fixture::new();
+    let (store, id) = fixture.import_csv("event\nlogin\n");
+    let path = store.database_path(&id);
+    let job = JobContext::none();
+    apply_bulk_patch(
+        &path,
+        [0],
+        &patch("safe"),
+        load_flag_snapshot(&path).unwrap().1,
+        &job,
+        &data_revision(&path).unwrap(),
+    )
+    .unwrap();
+    let before = load_flag_snapshot(&path).unwrap();
+    let blocked_project = || {
+        let mut project = store.open_project_data(&id).unwrap();
+        let blocker = existing_annotation_connection(&path).unwrap();
+        blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let data = project.revision.path.clone();
+        let replacement = fixture.path().join("replacement.parquet");
+        fs::copy(&data, &replacement).unwrap();
+        project
+            .db
+            .busy_handler(Some(move |attempt| {
+                if attempt != 0 {
+                    return false;
+                }
+                fs::rename(&replacement, &data).unwrap();
+                blocker.execute_batch("COMMIT").unwrap();
+                true
+            }))
+            .unwrap();
+        project
+    };
+
+    let mut project = blocked_project();
+    let edit = patch_flag_if_current(
+        &mut project.db,
+        &project.revision,
+        0,
+        &patch("critical"),
+        None,
+    );
+    assert!(matches!(edit, Err(AppError::Conflict(_))));
+    assert_eq!(load_flag_snapshot(&path).unwrap(), before);
+
+    let mut project = blocked_project();
+    let undo = undo_bulk_patch(&mut project.db, &project.revision, &job).map_err(AppError::from);
+    assert!(matches!(undo, Err(AppError::Conflict(_))), "{undo:?}");
+    assert_eq!(load_flag_snapshot(&path).unwrap(), before);
+    assert_eq!(count_flagged(&path).unwrap(), 1);
+    assert_eq!(undo_count(&path).unwrap(), 1);
+    assert!(load_flags(&path).unwrap().is_empty());
 }
 
 #[test]
@@ -353,5 +413,5 @@ fn replacement_after_preview_or_during_writes_preserves_annotations_and_undo() {
     let result = bulk_update_with_job(&store, preview(), &job);
     assert!(matches!(result, Err(AppError::Conflict(_))), "{result:?}");
     assert_eq!(load_flag_snapshot(&db).unwrap(), before);
-    assert!(undo_bulk_patch(&db, &JobContext::none()).is_err());
+    assert!(undo_count(&db).is_err());
 }

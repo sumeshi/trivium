@@ -119,7 +119,7 @@ pub(super) fn open_source_rows(
     );
     let trace = GeneratedHeaders::source_row(source);
     // The first output field is the source row number.
-    let source_columns = std::iter::once(derived_csv::Field::Computed)
+    let source_columns = std::iter::once(derived_csv::Field::Computed(None))
         .chain(source.columns.iter().map(derived_csv::Field::Original))
         .collect::<Vec<_>>();
     let selected = SourceRows {
@@ -128,7 +128,7 @@ pub(super) fn open_source_rows(
         rows: &rows,
         job,
     };
-    let result = if json {
+    let mut result = if json {
         let columns = json_columns(source, &trace);
         let key =
             serde_json::to_string(&trace).context("failed to encode nearby source row label")?;
@@ -160,24 +160,15 @@ pub(super) fn open_source_rows(
             |output, builder| selected.write_csv(output, builder, &trace),
         )?
     };
-    let result = derived_csv::finish_result(
-        store,
-        source,
-        result,
-        source_columns,
-        |id| {
-            crate::storage::copy_annotations(&tx, &rows, &store.database_path(id), job)?;
-            snapshot.verify_revision()
-        },
-        job,
-    )?;
+    derived_csv::inherit_fields(&mut result, source, source_columns, job)?;
+    crate::storage::copy_annotations(&tx, &rows, &store.database_path(&result.meta.id), job)?;
     let origins = if let Some(parent) = input {
         parent.remap(origins)
     } else {
-        RowOrigins::selection(source, rows)
+        RowOrigins::selection(source, &snapshot.revision, rows)
     };
     store.attach_origins(&result.meta.id, origins)?;
-    Ok(result)
+    result.publish(job, [&snapshot.revision])
 }
 
 fn json_columns(source: &ProjectMeta, trace: &str) -> Vec<ColumnMeta> {

@@ -69,7 +69,11 @@ delimiter?: string, recover: boolean, restoreAnnotations: boolean, excludedColum
 /**
  * Original annotation IDs mapped into a generated CSV's columns.
  */
-derivedAnnotationColumns?: Array<string>, warnings?: Array<string>, sourceRecords: number, importedRecords: number, skippedRecords: number, repairedRecords: number, generatedColumns: number, unreadableTail: boolean, issueCount: number, issues: Array<ImportIssue>, };
+derivedAnnotationColumns?: Array<string>,
+/**
+ * Generated columns that contain possible annotation data under new headings.
+ */
+derivedPossibleAnnotationColumns?: Array<string>, warnings?: Array<string>, sourceRecords: number, importedRecords: number, skippedRecords: number, repairedRecords: number, generatedColumns: number, unreadableTail: boolean, issueCount: number, issues: Array<ImportIssue>, };
 export type ImportPreview = {
 /**
  * Identifies the ordered source names and CSV header width, including hidden fields.

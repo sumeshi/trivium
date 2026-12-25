@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     error::AppError,
-    models::{ProjectMeta, ProjectWarning, RowTarget},
+    models::{ProjectMeta, ProjectWarning},
     project_io::project_data_schema,
     source_identity::DataRevision,
     storage::{self, PROJECT_DATABASE},
@@ -37,8 +37,16 @@ pub(crate) struct ProjectData {
 
 /// Index by import order, independent of displayed columns, sorting and tab names.
 pub(crate) struct RowOrigins {
-    sources: Arc<[(Uuid, String)]>,
+    sources: Arc<[OriginSource]>,
     rows: OriginRows,
+}
+
+/// Preserve the original evidence revision across nested results.
+#[derive(Clone)]
+pub(crate) struct OriginSource {
+    pub project_id: Uuid,
+    pub name: String,
+    pub revision: DataRevision,
 }
 
 #[derive(Clone, Copy)]
@@ -53,15 +61,19 @@ enum OriginRows {
 }
 
 impl RowOrigins {
-    pub fn selection(source: &ProjectMeta, rows: Arc<Vec<usize>>) -> Self {
+    pub fn selection(source: &ProjectMeta, revision: &DataRevision, rows: Arc<Vec<usize>>) -> Self {
         let name = source.source_file_name.as_ref().unwrap_or(&source.name);
         Self {
-            sources: Arc::from([(source.id, name.clone())]),
+            sources: Arc::from([OriginSource {
+                project_id: source.id,
+                name: name.clone(),
+                revision: revision.clone(),
+            }]),
             rows: OriginRows::Selection(rows),
         }
     }
 
-    pub fn mapped(sources: Vec<(Uuid, String)>, rows: Vec<RowOrigin>) -> Self {
+    pub fn mapped(sources: Vec<OriginSource>, rows: Vec<RowOrigin>) -> Self {
         Self {
             sources: sources.into(),
             rows: OriginRows::Mapped(rows),
@@ -86,23 +98,13 @@ impl RowOrigins {
         .ok_or_else(|| anyhow!("Source row unavailable."))
     }
 
-    pub fn resolve(&self, index: usize) -> Result<(RowTarget, &str)> {
+    pub fn resolve(&self, index: usize) -> Result<(RowOrigin, &OriginSource)> {
         let row = self.row(index)?;
-        let (project_id, name) = self
+        let source = self
             .sources
             .get(row.source as usize)
             .ok_or_else(|| anyhow!("Source log unavailable."))?;
-        Ok((
-            RowTarget {
-                project_id: *project_id,
-                row_index: row.row_index,
-            },
-            name,
-        ))
-    }
-
-    pub fn get(&self, index: usize) -> Result<RowTarget> {
-        Ok(self.resolve(index)?.0)
+        Ok((row, source))
     }
 }
 

@@ -1,4 +1,5 @@
 use crate::{
+    annotation_columns::AnnotationHistory,
     error::AppError,
     export::headers::GeneratedHeaders,
     formats::{CompiledFormat, FormatInput, FormatRows, PrimitiveSink},
@@ -18,6 +19,8 @@ const MAX_METADATA_BYTES: usize = 512 * 1024;
 const MAX_COLUMNS: usize = 4096;
 
 pub(super) struct ExtractedTable {
+    pub history: Option<AnnotationHistory>,
+    pub revision: crate::source_identity::DataRevision,
     pub headers: [String; 3],
     pub values: Vec<ExtractValue>,
     pub filename: String,
@@ -62,6 +65,7 @@ pub(super) fn build(
             "Extraction requires a supported source format. Reimport this project.".into(),
         ));
     }
+    let history = AnnotationHistory::selected(&source.meta, |id| unique.contains(id));
     let input = FormatInput::prepare(&source.meta, &mut columns)?;
     let extra = FormatRows::column(&source.meta);
     let source_rows = source.rows.len();
@@ -96,6 +100,8 @@ pub(super) fn build(
     source.verify_revision()?;
     let values = accumulator.finish(job)?;
     Ok(ExtractedTable {
+        revision: source.revision,
+        history,
         headers,
         values,
         filename,
