@@ -122,6 +122,13 @@ for(const [column,op,value,hint] of [
  assert.match(state.inputHint,/Parser detail on hover/);
  assert.doesNotMatch(state.inputHint,/accepted\./);
 }
+const single={...node('text','in','alice,bob'),sourceValues:['alice,bob']};
+control.$set({node:single});await flush();await check();
+assert.deepEqual(calls.at(-1).request.values,['alice,bob']);
+assert.match(control.$capture_state().inputHint,/commas are part of it/);
+control.$set({node:node('text','in','alice,bob')});await flush();await check();
+assert.deepEqual(calls.at(-1).request.values,['alice','bob']);
+assert.match(control.$capture_state().inputHint,/Comma-separated/);
 control.$set({node:node('timestamp','ge','bad-date')});await flush();await check();
 calls.at(-1).resolve({valid:false,hint:'Use an ISO timestamp.',values:[{valid:false,error:'Invalid timestamp.',parsedNanos:null}]});
 await flush();

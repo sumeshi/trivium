@@ -44,7 +44,7 @@ assert.equal(Object.hasOwn(saved,'columnWidths'),false,'omitted layout widths ar
 assert.ok(!JSON.stringify(saved).includes('columnOrder'),'saved JSON omits unchanged column order');
 assert.ok(!JSON.stringify(saved).includes('columnWidths'),'saved JSON omits unchanged column widths');
 assert.deepEqual(saved.patterns,[login]);
-assert.deepEqual(saved.condition,{columns:['a'],format:login,negated:false,equals:'alice'});
+assert.deepEqual(saved.condition,{kind:'and',children:[{columns:['a'],format:login,negated:false,equals:'alice'}]});
 assert.equal(saved.destination,'/chosen/preset.json');
 assert.equal(saved.allowOverwrite,true);
 assert.equal(get(workspace.search),'later edit','saving never reapplies the captured state');

@@ -5,7 +5,7 @@
   import type { Backend } from "../../backend";
   import type { ColumnKind } from "../../types";
   import type { EditorCondition } from "../../stores/condition";
-  import { conditionValues, isIncompleteTextCondition } from "../../stores/condition";
+  import { conditionValues, hasLiteralValues, isIncompleteTextCondition } from "../../stores/condition";
   import { conditionValueHelp, createConditionValueChecker, isOrderedCondition } from "../../filters/conditionValueInput";
   import type { ConditionValueCheckState } from "../../filters/conditionValueInput";
   import { rawText } from "../../utils/textareaText";
@@ -27,8 +27,8 @@
   onDestroy(() => checker.dispose());
 
   $: kind = ($projectDetail?.column_kinds?.[node.column] ?? "string") as ColumnKind;
-  $: help = conditionValueHelp(kind, node.op, node.exact);
   $: savedValues = node.sourceValues !== undefined && node.sourceValues.length !== 1;
+  $: help = conditionValueHelp(kind, node.op, hasLiteralValues(node) && !savedValues);
   $: savedValuesHint = savedValues
     ? `Saved values: ${JSON.stringify(node.sourceValues)}. Editing replaces this list.` : undefined;
   $: ordered = isOrderedCondition(node.op);
@@ -52,7 +52,7 @@
   $: checkMessage = invalid ? errors.join(" ") || validationHint || "This value is not valid for the comparison." : "";
 
   type Literal = Pick<EditorCondition, "exact" | "sourceValues">;
-  $: literal = node.sourceValues || node.exact ? { sourceValues: node.sourceValues, exact: node.exact } : undefined;
+  $: literal = hasLiteralValues(node) ? { sourceValues: node.sourceValues, exact: node.exact } : undefined;
   const setValue = (value: string, saved?: Literal) => patchCondition(node.id, { value, exact: false, ...saved });
 </script>
 

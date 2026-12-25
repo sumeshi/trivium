@@ -10,6 +10,7 @@
 ## Data integrity
 
 - Preserve values and precision. Distinguish missing values from empty strings and literal text. Never silently drop data or present stale results as current.
+- Preserve editable structure in saved work and history. Simplify expressions only for execution and result comparison.
 - Put integrity checks in the shared operation so every caller gets them. Recheck inputs before publishing results or committing changes. Defer irreversible cleanup until the operation is final.
 - Distinguish temporary data from saved work. Show what users are about to delete or replace before they confirm. Block replacement if the original files cannot be verified. Identity checks must preserve active locks.
 - Keep previews small. Show the readable prefix and explain where parsing stopped. Leave recovery to an explicit import option. Check against the version the user reviewed. Background checks must never replace that version.

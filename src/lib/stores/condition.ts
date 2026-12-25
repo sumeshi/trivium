@@ -78,18 +78,23 @@ export function isIncompleteTextCondition(row: Pick<EditorCondition, "op" | "val
     && (row.op === "contains" || row.op === "startsWith" || row.op === "endsWith");
 }
 
+function isActive(row: EditorCondition): boolean {
+  const hasColumn = row.column.trim().length > 0 || (row.column === "" && row.searchScope === true);
+  return hasColumn && !isIncompleteTextCondition(row);
+}
+
+export function hasLiteralValues(row: EditorCondition): boolean {
+  return row.sourceValues !== undefined || row.exact === true;
+}
+
 export function conditionValues(row: EditorCondition): string[] {
-  if (row.sourceValues !== undefined) return [...row.sourceValues];
-  if (row.op === "in" && row.exact === true) {
-    return [row.value];
-  }
-  if (row.op === "in") {
+  if (row.op === "in" && !hasLiteralValues(row)) {
     return row.value
       .split(",")
       .map((part) => part.trim())
       .filter((part) => part.length > 0);
   }
-  return [row.value];
+  return row.sourceValues?.slice() ?? [row.value];
 }
 
 function mapNode(node: EditorNode, visit: (node: EditorNode) => EditorNode): EditorNode {
@@ -145,10 +150,7 @@ export function rootGroup(): EditorGroup {
 
 function toNode(node: EditorNode): ConditionNode | null {
   if (node.type === "condition") {
-    const usesSearchScope = node.column === "" && node.searchScope === true;
-    if ((!usesSearchScope && node.column.trim().length === 0) || isIncompleteTextCondition(node)) {
-      return null;
-    }
+    if (!isActive(node)) return null;
     return {
       column: node.column,
       op: node.op,
@@ -167,10 +169,14 @@ function toNode(node: EditorNode): ConditionNode | null {
   if (children.length === 0) {
     return node.literalEmpty ? { kind: node.kind, children } : null;
   }
-  if (children.length === 1) {
-    return children[0];
-  }
   return { kind: node.kind, children };
+}
+
+// Only execution can discard the operator that will combine the next rule.
+function queryNode(node: ConditionNode): ConditionNode {
+  if (!("children" in node)) return node;
+  if (node.children.length === 1) return queryNode(node.children[0]);
+  return { kind: node.kind, children: node.children.map(queryNode) };
 }
 
 /** Patterns follow Search in. Only an executable query binds them to columns. */
@@ -182,8 +188,9 @@ export function conditionSource(root: EditorGroup) {
 }
 
 export function buildCondition(
-  { condition, patterns }: ReturnType<typeof conditionSource>, targets: readonly string[],
+  { condition: rules, patterns }: ReturnType<typeof conditionSource>, targets: readonly string[],
 ): ConditionNode | null {
+  const condition = rules && queryNode(rules);
   if (!patterns.length) return condition;
   const children: ConditionNode[] = condition ? [condition] : [];
   for (const format of patterns) children.push({ columns: [...targets], format, negated: false });
@@ -213,7 +220,10 @@ export function createConditionState(scope: {
     const nodes = ids.map(id => root.children.find(node => node.id === id));
     return nodes.every(Boolean) ? JSON.stringify(nodes) : null;
   };
-  const keyOf = (node: EditorNode) => JSON.stringify(toNode(node));
+  const keyOf = (node: EditorNode) => {
+    const rule = toNode(node);
+    return JSON.stringify(rule && queryNode(rule));
+  };
   const missingConditions = (root: EditorGroup, children: EditorNode[]) => {
     const seen = new Set(root.kind === "and" ? root.children.map(keyOf) : []);
     return children.filter(node => {
@@ -565,9 +575,21 @@ export function createConditionState(scope: {
 
   const patternSnippets = derived(conditionTree, root => root.snippets ?? []);
   const editableCondition = derived(conditionTree, conditionSource);
-  // Equal queries may still differ in which controls can remove their rules.
-  const ruleHistoryKey = derived([editableCondition, groupRuleIdsState], ([rules, groupIds]) =>
-    JSON.stringify([rules, groupIds, ...PERIOD_OWNERS.map(owner => activePeriod(owner)?.id)]));
+  // Equal queries can differ in how the next edit interprets or removes a rule.
+  const ruleHistoryKey = derived([editableCondition, groupRuleIdsState, tree], ([rules, groupIds, root]) => {
+    const controls: unknown[] = [root.kind, groupIds];
+    function visit(group: EditorGroup) {
+      if (group.period) controls.push([group.period.owner, group.id]);
+      for (const node of group.children) {
+        if (node.type === "group") visit(node);
+        else if (node.type === "condition" && isActive(node)) {
+          controls.push([hasLiteralValues(node), !!node.searchScope]);
+        }
+      }
+    }
+    visit(root);
+    return JSON.stringify([rules, controls]);
+  });
   const conditionPayload = derived([editableCondition, patternColumns], ([source, targets]) => buildCondition(source, targets));
 
   return { conditionTree, restoreViewConditions: (root: EditorGroup) => setTree(root, true),
@@ -601,14 +623,12 @@ function conditionFromNode(value: unknown): EditorCondition | null {
   const values = Array.isArray(value.values)
     ? value.values.filter((item): item is string => typeof item === "string")
     : [];
-  const exact = op === "in" && values.length === 1;
   return {
     type: "condition",
     id: crypto.randomUUID(),
     column: typeof value.column === "string" ? value.column : "",
     op,
     value: values.length > 1 ? values.join(",") : values[0] ?? "",
-    exact,
     sourceValues: values,
     ...(value.column === "" ? { searchScope: true as const } : {}),
     negated: value.negated === true,

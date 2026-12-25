@@ -253,6 +253,49 @@ assert.equal(requests.length,reads);
 project.$destroy();
 `));
 
+test('Back and preset restore keep the group that will receive the next rule', () => runSvelteTest(projectFixture + String.raw`
+const {applyPresetView}=await import('./src/lib/presets/presetView.ts');
+const {submitSearch}=project.$capture_state();
+const submit=async()=>{await submitSearch();await settle();};
+const tree=()=>get(workspace.conditionTree);
+const add=(id,value)=>{
+  workspace.addCondition(id,'c1');
+  const group=id==='root'?tree():tree().children[0];
+  workspace.patchCondition(group.children.at(-1).id,{op:'eq',value});
+};
+add('root','alice,bob');await submit();
+workspace.toggleRowSelection(0);
+const reads=requests.length;
+workspace.setGroupKind('root','or');await submit();
+applyPresetView(workspace,{...get(workspace.editableCondition),hiddenColumns:[]});await submit();
+assert.equal(requests.length,reads);
+assert.equal(get(workspace.selectedCount),1);
+add('root','bob');await submit();
+workspace.goBack();await submit();
+assert.equal(tree().kind,'or');
+workspace.patchCondition(tree().children[0].id,{op:'in'});
+add('root','carol');await submit();
+assert.equal(requests.at(-1).condition.kind,'or');
+assert.deepEqual(requests.at(-1).condition.children[0].values,['alice,bob']);
+
+workspace.conditionTree.set({type:'group',id:'root',kind:'and',collapsed:false,children:[]});
+workspace.addGroup('root');
+const id=tree().children[0].id;
+workspace.setGroupKind(id,'or');
+add(id,'alice');add(id,'bob');await submit();
+const saved=structuredClone(get(workspace.editableCondition));
+const before=get(workspace.conditionPayload);
+assert.equal(before.kind,'or');
+add('root','carol');await submit();
+const expected=get(workspace.conditionPayload);
+applyPresetView(workspace,{...saved,hiddenColumns:[]});await submit();
+assert.deepEqual(get(workspace.conditionPayload),before);
+add('root','carol');await submit();
+assert.deepEqual(get(workspace.conditionPayload),expected);
+assert.equal(expected.kind,'and');
+project.$destroy();
+`));
+
 test('history keeps equivalent manual rules independent of Groups and time controls', () => runSvelteTest(projectFixture + String.raw`
 const {applyPresetView}=await import('./src/lib/presets/presetView.ts');
 const {submitSearch}=project.$capture_state();
