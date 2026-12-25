@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 
-test('table row flag helpers and sort header labels describe their current state', () => runSvelteTest(String.raw`
+test('table row flags and sort header labels describe their current state', () => runSvelteTest(String.raw`
 globalThis.document={dispatchEvent:()=>true,activeElement:null,documentElement:{style:{setProperty(){}}}};
 globalThis.HTMLElement=class {};
 const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
@@ -18,20 +18,18 @@ const row=await mountHeadless(Row,{
  focusColumn(){},openCellMenu(){},columnTab(){},
  row:{row_index:0,flag:'critical',memo:'',tags:[],bookmarked:false,cells:{},displayCache:{}},
 });
-let state=row.$capture_state();
-assert.equal(state.flagSelected('critical'),true);
-assert.equal(state.flagSelected('safe'),false);
+assert.equal(row.$capture_state().selectedFlag,'critical');
 row.$set({row:{row_index:0,flag:'safe',memo:'',tags:[],bookmarked:false,cells:{},displayCache:{}}});await tick();
-state=row.$capture_state();
-assert.equal(state.flagSelected('safe'),true);
-assert.equal(state.flagSelected('critical'),false);
+assert.equal(row.$capture_state().selectedFlag,'safe');
+row.$set({row:{row_index:1,flag:'',memo:'',tags:[],bookmarked:false,cells:{},displayCache:{}}});await tick();
+assert.equal(row.$capture_state().selectedFlag,'','a reused row loses the previous flag');
 row.$set({row:null});await tick();
-assert.equal(row.$capture_state().flagSelected('safe'),false);
+assert.equal(row.$capture_state().selectedFlag,'');
 row.$destroy();
 
 const Table=await compileHeadless('table/DataTable');
 const table=await mountHeadless(Table,{saveDateTimeFormat:async()=>{}});await tick();
-state=table.$capture_state();
+const state=table.$capture_state();
 assert.equal(state.columnSortLabel('Message',undefined,undefined),'Message');
 assert.equal(state.columnSortLabel('Message',undefined,'asc'),'Message, sorted ascending');
 assert.equal(state.columnSortLabel('Message',undefined,'desc'),'Message, sorted descending');

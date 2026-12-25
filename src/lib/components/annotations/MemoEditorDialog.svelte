@@ -317,11 +317,10 @@
           use:rawText={{ value: tagDraft, edit: text => tagDraft = text }}
           placeholder="Add tags (Enter to add)"
           aria-label="Add tags"
-          title="Press Enter to add tags. Separate multiple tags with commas."
+          title="Press Enter or Save to add tags. Separate multiple tags with commas."
           disabled={memoSaving}
           on:compositionstart={tagComposition.start}
           on:compositionend={tagComposition.end}
-          on:blur={addTags}
           on:keydown={(event) => {
             if (tagComposition.blocksShortcut(event)) return;
             if (event.key === 'Enter' || event.key === ',') {

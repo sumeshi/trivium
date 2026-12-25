@@ -10,10 +10,9 @@ def verify_annotation_rendering(web, data: dict, root: Path, report: dict) -> No
     source.write_text("event\nfirst\nsecond\nthird\n", encoding="utf-8")
     case = web.command("create_project", {"path": str(source)})["meta"]
     project_id = case["id"]
-    updates = [("safe", False), ("critical", False), ("suspicious", True)]
-    for row, (flag, bookmarked) in enumerate(updates):
+    for row, flag in enumerate(("safe", "critical", "suspicious")):
         web.command("update_flag", {"projectId": project_id, "row_index": row,
-                                   "flag": flag, "bookmarked": bookmarked, "tags": ["red"]})
+                                   "flag": flag, "tags": ["red"] if row != 2 else []})
 
     def start_edit() -> int:
         web.script("""
@@ -55,6 +54,15 @@ def verify_annotation_rendering(web, data: dict, root: Path, report: dict) -> No
     try:
         open_project(web, case["name"])
         web.results(3)
+        # The first tag must not move the bookmark checkbox mid-click.
+        start = start_edit()
+        web.tap(web.node('.data-row[data-row-index="2"] .memo-button'))
+        web.write('.memo-dialog .tag-input', "red")
+        web.tap(web.node('.memo-dialog .bookmark-toggle input'))
+        web.tap(web.node('.memo-dialog .primary'))
+        verify_in_place(start, 3)
+        web.node('.data-row[data-row-index="2"].bookmarked .row-tags-button')
+
         web.click(web.node(f"{row} [data-column-id]"))
         web.node('.row-detail-dialog')
         web.command("update_flag", {"projectId": project_id, "row_index": 1, "memo": "External note"})
@@ -81,7 +89,8 @@ def verify_annotation_rendering(web, data: dict, root: Path, report: dict) -> No
         start = start_edit()
         web.tap(web.node(f"{row} .flag-suspicious"))
         verify_in_place(start, 2)
-        assert web.script("return !!document.querySelector(arguments[0]);", f"{row} .flag-suspicious.selected")
+        web.node(f'{row} .flag-suspicious.selected[aria-pressed="true"]')
+        web.node(f'{row} .flag-safe:not(.selected)[aria-pressed="false"]')
 
         start = start_edit()
         edit_bookmark("Check surrounding rows")
@@ -114,7 +123,7 @@ def verify_annotation_rendering(web, data: dict, root: Path, report: dict) -> No
         web.node('.row-detail-dialog [aria-label="Bookmark row"][aria-pressed="false"]')
         web.named("Close", ".row-detail-dialog")
         web.results(0)
-        report["annotation_rendering"] = {"in_place_edits": 5, "bookmarked_rows_after_removal": 1,
+        report["annotation_rendering"] = {"in_place_edits": 6, "bookmarked_rows_after_removal": 1,
                                           "external_removal_refreshes_details": True}
     finally:
         web.script("delete window.__annotationRows;")
