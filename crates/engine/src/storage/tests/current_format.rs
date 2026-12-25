@@ -29,6 +29,7 @@ fn copied_read_only_case_rebuilds_its_profile_without_enabling_edits() {
         return;
     }
     let loaded = load_project(&store, ProjectRequest { project_id: id }).unwrap();
+    assert!(loaded.read_only);
     assert_eq!(loaded.column_kinds[&loaded.columns[0]], "int");
     assert_eq!(loaded.column_max_chars[&loaded.columns[1]], 8);
     assert_eq!(
@@ -39,7 +40,10 @@ fn copied_read_only_case_rebuilds_its_profile_without_enabling_edits() {
         load_setting(&dir, "column_profile").unwrap().unwrap(),
         saved
     );
-    assert!(save_setting_bytes(&dir, "view_state", b"{}").is_err());
+    let rejected = save_setting_bytes_checked(&dir, "view_state", b"{}", |_| Ok(true))
+        .map_err(crate::error::AppError::from)
+        .unwrap_err();
+    assert!(rejected.is_rejection() && rejected.to_string().contains("read-only"));
     assert!(patch_flag_atomic(&db, 0, &patch("safe")).is_err());
     assert_eq!(load_flag(&db, 0).unwrap(), Some(entry("critical")));
     // WAL files may still be read-only when the database becomes writable again.

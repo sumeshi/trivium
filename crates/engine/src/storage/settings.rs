@@ -29,18 +29,30 @@ pub(crate) fn load_setting_bytes_on(db: &Connection, key: &str) -> Result<Option
 
 pub fn save_setting_bytes(project_dir: &Path, key: &str, bytes: &[u8]) -> Result<()> {
     let mut db = connect_existing(project_dir)?;
-    let tx = prepare_setting_write(&mut db, key, bytes)?;
+    let tx = setting_write(&mut db)?;
+    write_setting(&tx, key, bytes)?;
     commit_project_write(tx)
 }
 
-fn prepare_setting_write<'db>(
-    db: &'db mut Connection,
-    key: &str,
-    bytes: &[u8],
-) -> rusqlite::Result<rusqlite::Transaction<'db>> {
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    write_setting(&tx, key, bytes)?;
-    Ok(tx)
+// SQLite can discover a read-only WAL only when it tries to start a write.
+fn try_setting_write(db: &mut Connection) -> Result<Option<rusqlite::Transaction<'_>>> {
+    if ProjectAccess::check(db)? == ProjectAccess::ReadOnly {
+        return Ok(None);
+    }
+    match db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate) {
+        Ok(tx) => Ok(Some(tx)),
+        Err(error) if error.sqlite_extended_error_code() == Some(SQLITE_READONLY) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn setting_write(db: &mut Connection) -> Result<rusqlite::Transaction<'_>> {
+    try_setting_write(db)?.ok_or_else(|| {
+        crate::error::AppError::Conflict(
+            "This project is read-only. Changes were not saved.".into(),
+        )
+        .into()
+    })
 }
 
 fn write_setting(tx: &rusqlite::Transaction<'_>, key: &str, bytes: &[u8]) -> rusqlite::Result<()> {
@@ -49,26 +61,39 @@ fn write_setting(tx: &rusqlite::Transaction<'_>, key: &str, bytes: &[u8]) -> rus
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProjectAccess {
+    ReadOnly,
+    Writable,
+}
+
+impl ProjectAccess {
+    pub(crate) fn check(db: &Connection) -> Result<Self> {
+        Ok(if db.is_readonly(rusqlite::MAIN_DB)? {
+            Self::ReadOnly
+        } else {
+            Self::Writable
+        })
+    }
+}
+
 /// Only derived data can be used without persisting it on a read-only case.
 pub(crate) fn cache_setting(
     db: &mut Connection,
     key: &str,
     value: &impl serde::Serialize,
     source: &DataRevision,
-) -> Result<()> {
-    if !db.is_readonly(rusqlite::MAIN_DB)? {
-        match prepare_setting_write(db, key, &serde_json::to_vec(value)?) {
-            Ok(tx) => {
-                source.verify()?;
-                return commit_project_write(tx);
-            }
-            // WAL files can remain read-only after the main file becomes writable.
-            Err(error) if error.sqlite_extended_error_code() == Some(SQLITE_READONLY) => {}
-            Err(error) => return Err(error.into()),
-        }
+) -> Result<ProjectAccess> {
+    let bytes = serde_json::to_vec(value)?;
+    if let Some(tx) = try_setting_write(db)? {
+        write_setting(&tx, key, &bytes)?;
+        source.verify()?;
+        commit_project_write(tx)?;
+        return Ok(ProjectAccess::Writable);
     }
     source.verify()?;
-    verify_project_database(db)
+    verify_project_database(db)?;
+    Ok(ProjectAccess::ReadOnly)
 }
 
 pub fn load_setting(project_dir: &Path, key: &str) -> Result<Option<Value>> {
@@ -85,7 +110,7 @@ pub fn save_setting(project_dir: &Path, key: &str, value: &Value) -> Result<()> 
 
 pub fn remove_setting(project_dir: &Path, key: &str) -> Result<()> {
     let mut db = connect_existing(project_dir)?;
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = setting_write(&mut db)?;
     tx.execute("DELETE FROM settings WHERE key=?1", [key])?;
     commit_project_write(tx)
 }
@@ -99,7 +124,7 @@ pub fn save_setting_bytes_checked(
     can_replace: impl FnOnce(Option<&[u8]>) -> Result<bool>,
 ) -> Result<bool> {
     let mut db = connect_existing(project_dir)?;
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = setting_write(&mut db)?;
     let previous = load_setting_bytes_on(&tx, key)?;
     if !can_replace(previous.as_deref())? {
         return Ok(false);

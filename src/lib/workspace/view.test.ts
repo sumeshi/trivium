@@ -167,6 +167,23 @@ test("session restores bypass disk while preserving read-only view protection", 
   workspace.dispose();
 });
 
+test("read-only projects restore saved views and close after searching without a write", async () => {
+  const { workspace, view, writes, notices } = setup({
+    loadViewState: async () => ({ state: saved(), status: "ok", revision: "loaded" }),
+  });
+  const project = { ...detail("view-test"), read_only: true };
+  assert.equal((await view.loadSavedView(project, null, () => true))?.search, "restored");
+  workspace.search.set("temporary search");
+  const session = view.snapshotSession()!;
+  assert.equal(session.writable, false);
+  assert.equal((await view.loadSavedView(project, session, () => true))?.search, "temporary search");
+  await view.flushPersist("view-test", false, true);
+  assert.deepEqual(writes, []);
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /read-only/);
+  workspace.dispose();
+});
+
 test("a transient view read can be retried without making the fallback writable", async () => {
   let loads = 0;
   const id = "retry-view-read";

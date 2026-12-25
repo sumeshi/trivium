@@ -27,7 +27,7 @@ pub fn load_column_kinds_with_job(
 ) -> Result<HashMap<String, String>, AppError> {
     job.check_cancelled()?;
     let mut data = store.open_project_data(&project_id)?;
-    let profile = load_profile(&mut data, job)?;
+    let (profile, _) = load_profile(&mut data, job)?;
     Ok(effective_kinds(&data.meta, profile.kinds))
 }
 
@@ -39,7 +39,7 @@ pub fn load_project_with_job(
     job.check_cancelled()?;
     let mut data = store.open_project_data(&request.project_id)?;
     crate::storage::annotation_state(&data.db)?;
-    let profile = load_profile(&mut data, job)?;
+    let (profile, access) = load_profile(&mut data, job)?;
     job.check_cancelled()?;
     let meta = data.meta;
     let (iocs, ioc_error) = read_ioc_rules(&store.project_dir(&meta.id))?;
@@ -55,6 +55,7 @@ pub fn load_project_with_job(
         })
         .collect();
     Ok(LoadProjectResponse {
+        read_only: access == crate::storage::ProjectAccess::ReadOnly,
         columns: meta.column_ids(),
         annotation_source_columns: annotations.known,
         possible_annotation_columns: annotations.possible,

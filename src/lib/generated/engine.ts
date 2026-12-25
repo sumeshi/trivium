@@ -237,7 +237,7 @@ export type IocEntry = { flag: string, tag: string, query: string, cell?: IocCel
 pendingApply?: boolean, };
 export type ExpectedIocs = Array<IocEntry> | string;
 export type IocLoadError = { message: string, revision: string, };
-export type LoadProjectResponse = { project: ProjectSummary,
+export type LoadProjectResponse = { project: ProjectSummary, read_only?: boolean,
 /**
  * Data column ids in source order.
  */

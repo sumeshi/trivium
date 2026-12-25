@@ -12,7 +12,7 @@ use crate::{
     project_io::{read_project_schema_and_row_count, ProjectBatchReader},
     storage::{
         cache_setting, compute_column_max_chars, load_setting_bytes, load_setting_bytes_on,
-        save_setting, COLUMN_WIDTH_SAMPLE_ROWS,
+        save_setting, ProjectAccess, COLUMN_WIDTH_SAMPLE_ROWS,
     },
     store::ProjectData,
     value_utils::json_kind,
@@ -151,7 +151,7 @@ pub(super) fn save_import_profile(
 pub(super) fn load_profile(
     data: &mut ProjectData,
     job: &JobContext,
-) -> Result<ColumnProfile, AppError> {
+) -> Result<(ColumnProfile, ProjectAccess), AppError> {
     job.check_cancelled()?;
     let ProjectData {
         meta,
@@ -171,7 +171,7 @@ pub(super) fn load_profile(
     {
         if profile.inference_version == INFERENCE_VERSION {
             revision.verify()?;
-            return Ok(profile);
+            return Ok((profile, ProjectAccess::check(db)?));
         }
         // The data did not change. Only inferred types are stale;
         // retain the import-time width sample exactly.
@@ -224,6 +224,6 @@ pub(super) fn load_profile(
         kinds: inferred.finish(&meta.columns),
         widths,
     };
-    cache_setting(db, PROFILE_KEY, &profile, revision)?;
-    Ok(profile)
+    let access = cache_setting(db, PROFILE_KEY, &profile, revision)?;
+    Ok((profile, access))
 }

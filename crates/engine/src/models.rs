@@ -321,6 +321,9 @@ pub struct IocLoadError {
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
 pub struct LoadProjectResponse {
     pub project: ProjectSummary,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub read_only: bool,
     /// Data column ids in source order.
     pub columns: Vec<String>,
     /// Source columns containing annotations from a previous CSV export.

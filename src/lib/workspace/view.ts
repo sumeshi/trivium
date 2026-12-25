@@ -177,7 +177,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
   ): Promise<SavedView | null | undefined> => {
     cancelScheduled();
     saves = {};
-    writable = persistent && (session?.writable ?? true);
+    writable = persistent && !detail.read_only && (session?.writable ?? true);
     retryViewLoad = persistent && (session?.retryViewLoad ?? false);
     const projectId = detail.project.meta.id;
     let state: ViewState | null = session?.view ?? null;
@@ -209,6 +209,9 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
         writable = false;
         notify("Saved view settings are invalid. This session will not overwrite them.");
       }
+    }
+    if (persistent && detail.read_only && (session?.writable ?? true)) {
+      notify("This project is read-only. View changes will only last for this session.");
     }
     return saved;
   };
