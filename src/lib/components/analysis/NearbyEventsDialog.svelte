@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { dismissOnBackdrop } from '../../utils/dialogBackdrop';
+  import { dismissOnBackdrop, syncModal } from '../../utils/dialogBackdrop';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { get } from 'svelte/store';
   import { NEARBY_DURATIONS } from '../../analysis/nearbyEvents';
@@ -11,6 +11,7 @@
   export let timeColumns: readonly string[];
   export let validTimeColumns: readonly string[];
   export let unloadedTimeColumns: readonly string[] = [];
+  export let closing = false;
 
   const { backend, projectDetail, columnLabels, createReadScope } = useWorkspace();
   const dispatch = createEventDispatcher<{ cancel: void; submit: NearbyIntent }>();
@@ -24,6 +25,7 @@
   let reads: ReturnType<typeof createReadScope> | undefined;
 
   $: choices = timeColumns.filter(column => availableColumns.has(column));
+  $: if (active && dialog) syncModal(dialog, closing);
 
   const resolveTimeColumn = async () => {
     const api = get(backend);
@@ -50,30 +52,26 @@
     }
   };
 
-  const stopLookup = () => {
+  const closeDialog = () => {
     active = false;
     reads?.dispose();
     reads = undefined;
+    if (dialog?.open) dialog.close();
   };
 
   onMount(() => {
-    dialog?.showModal();
     if (checking) void resolveTimeColumn();
   });
-  onDestroy(() => {
-    stopLookup();
-    if (dialog?.open) dialog.close();
-  });
+  onDestroy(closeDialog);
 
   const cancel = () => {
-    stopLookup();
-    dialog.close();
+    closeDialog();
     dispatch('cancel');
   };
 
   const submit = () => {
-    if (checking || !dialog.open || !availableColumns.has(columnId)) return;
-    dialog.close();
+    if (closing || checking || !dialog.open || !availableColumns.has(columnId)) return;
+    closeDialog();
     dispatch('submit', { projectId, rowIndex, columnId, minutes });
   };
 </script>

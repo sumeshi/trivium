@@ -95,6 +95,7 @@ test('fixed offsets preserve the exact instant across dates and display format c
 });
 
 test('display formats accept canonical UTC offsets and reject malformed settings', () => {
+  assert.ok(UTC_OFFSETS.includes('-02:30'));
   assert.ok(UTC_OFFSETS.includes('+05:45'));
   assert.ok(UTC_OFFSETS.every(isColumnDisplayFormat));
   assert.equal(new Set(UTC_OFFSETS).size, UTC_OFFSETS.length);

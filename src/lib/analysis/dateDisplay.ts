@@ -28,7 +28,7 @@ function offsetLabel(minutes: number): UtcOffset {
 
 export const UTC_OFFSETS = [
   ...Array.from({ length: 27 }, (_, index) => (index - 12) * 60),
-  -570, -210, 210, 270, 330, 345, 390, 525, 570, 630, 765, 825,
+  -570, -210, -150, 210, 270, 330, 345, 390, 525, 570, 630, 765, 825,
 ].sort((left, right) => left - right).map(offsetLabel);
 
 function fractionalDigits(source: string): number {

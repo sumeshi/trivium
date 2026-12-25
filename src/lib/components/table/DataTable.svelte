@@ -253,7 +253,7 @@
   $: if (cellMenu && cellMenu.projectId !== projectId) {
     cellMenu = null;
   }
-  $: if (nearbyDialog && (closing || nearbyDialog.projectId !== projectId)) nearbyDialog = null;
+  $: if (nearbyDialog && nearbyDialog.projectId !== projectId) nearbyDialog = null;
   $: if (columnMenu && columnMenu.projectId !== projectId) columnMenu = null;
   $: if (dateTimeDialog && dateTimeDialog.projectId !== projectId) dateTimeDialog = null;
 
@@ -262,6 +262,9 @@
     nearbyDialog = cellMenu;
     cellMenu = null;
   };
+
+  const columnElement = (root: HTMLElement | null, column: string | undefined, selector = '.column-heading') =>
+    [...(root?.querySelectorAll<HTMLElement>(selector) ?? [])].find(element => element.dataset.columnId === column);
 
   const restoreTableFocus = (trigger: HTMLElement) => {
     // Both cells and headers reveal their column on ordinary keyboard focus.
@@ -274,10 +277,15 @@
   };
 
   const restoreRowControlFocus = (owner: Pick<CellMenuState, 'projectId' | 'rowIndex' | 'trigger'> | null) => {
-    if (owner?.projectId === projectId && owner.trigger.isConnected
-      && owner.trigger.closest<HTMLElement>('[data-row-index]')?.dataset.rowIndex === String(owner.rowIndex)) {
-      restoreTableFocus(owner.trigger);
+    if (!owner || owner.projectId !== projectId) return;
+    const { trigger, rowIndex } = owner;
+    if (trigger.isConnected && trigger.closest<HTMLElement>('[data-row-index]')?.dataset.rowIndex === String(rowIndex)) {
+      restoreTableFocus(trigger);
+      return;
     }
+    // Keep open can reload the row while Nearby is open. Row-number buttons have no column id.
+    const selector = `.data-row[data-row-index="${rowIndex}"] > button.cell`;
+    if ($bodyScrollEl) restoreTableFocus(columnElement($bodyScrollEl, trigger.dataset.columnId, selector) ?? $bodyScrollEl);
   };
 
   const closeCellMenu = (restoreFocus: boolean) => {
@@ -425,8 +433,7 @@
   };
   const focusColumnResize = async (columnId: string) => {
     await focusHeaderColumn(columnId);
-    const handle = [...(get(headerScrollEl)?.querySelectorAll<HTMLElement>('.column-heading') ?? [])]
-      .find((element) => element.dataset.columnId === columnId)
+    const handle = columnElement(get(headerScrollEl), columnId)
       ?.querySelector<HTMLElement>('.column-resize-handle');
     if (!handle) return;
     revealResizeHandle(handle, columnId);
@@ -445,7 +452,7 @@
     const body = get(bodyScrollEl), header = get(headerScrollEl);
     if (!body?.isConnected || !header || !get(queryCountKnown)) return;
     const heading = columnId === null ? header.querySelector<HTMLElement>('.note-heading')
-      : [...header.querySelectorAll<HTMLElement>('.column-heading')].find(element => element.dataset.columnId === columnId);
+      : columnElement(header, columnId);
     if (!heading) return;
     const width = visibleColumnWidth(body, heading, columnId,
       columnId === null ? MIN_MEMO_WIDTH : MIN_DATA_WIDTH, columnId === null ? annotationLayout.maxNoteWidth : MAX_DATA_WIDTH);
@@ -684,8 +691,7 @@
     if (index < 0) return;
     focusColumn(index);
     await tick();
-    [...($headerScrollEl?.querySelectorAll<HTMLElement>('.column-heading') ?? [])]
-      .find((element) => element.dataset.columnId === column)
+    columnElement($headerScrollEl, column)
       ?.querySelector<HTMLButtonElement>('.column-sort')?.focus({ preventScroll: true });
   };
 
@@ -711,8 +717,7 @@
     void tick().then(() => {
       const root = destination === undefined ? $headerScrollEl : $bodyScrollEl;
       const selector = destination === undefined ? '.column-heading' : `.data-row[data-position="${destination}"] > [data-column-id]`;
-      const target = [...(root?.querySelectorAll<HTMLElement>(selector) ?? [])]
-        .find((element) => element.dataset.columnId === column);
+      const target = columnElement(root, column, selector);
       if (destination === undefined) {
         target?.querySelector<HTMLButtonElement>('.column-sort')?.focus({ preventScroll: true });
       } else if (root && target) {
@@ -972,6 +977,7 @@
         class="virtual-viewport"
         class:columns-fit={horizontalMaximum === 0}
         id="project-table-viewport"
+        tabindex="-1"
         bind:this={$bodyScrollEl}
         on:scroll={handleScroll}
         on:wheel={forwardWheel}
@@ -1038,7 +1044,7 @@
 {/if}
 
 {#if nearbyDialog}
-  <NearbyEventsDialog projectId={nearbyDialog.projectId} rowIndex={nearbyDialog.rowIndex}
+  <NearbyEventsDialog {closing} projectId={nearbyDialog.projectId} rowIndex={nearbyDialog.rowIndex}
     timeColumns={nearbyDialog.timeColumns} validTimeColumns={nearbyDialog.validTimeColumns}
     unloadedTimeColumns={nearbyDialog.unloadedTimeColumns} on:cancel={closeNearbyDialog}
     on:submit={(event) => submitNearbyDialog(event.detail)} />

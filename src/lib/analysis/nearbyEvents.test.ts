@@ -45,7 +45,7 @@ workspace.projectDetail.set({project: {meta: {id: 'case', total_records: 2}},
   column_kinds: {Created: 'datetime', Received: 'datetime'}, iocs: []});
 workspace.currentProjectId.set('case');
 const table = await mountHeadless(await compileHeadless('table/DataTable'));
-const trigger = {getBoundingClientRect: () => ({left: 0, bottom: 0})};
+const trigger = {dataset: {columnId: 'Created'}, getBoundingClientRect: () => ({left: 0, bottom: 0})};
 const row = {row_index: 0, cells: {
   Created: {kind: 'string', text: '', length: 0, truncated: false},
   Received: {kind: 'string', text: '2026-01-01T00:00:01Z', datetime_nanos: '1767225601000000000', length: 20, truncated: false},
@@ -74,6 +74,44 @@ table.$destroy();
 workspace.dispose();
 `));
 
+test("Nearby yields to the close prompt and keeps its selections only for the same project", () => runSvelteTest(String.raw`
+import { createWorkspaceController } from './src/lib/workspace/controller.ts';
+const workspace = createWorkspaceController();
+globalThis.__workspace = workspace;
+const columns = ['Created', 'Received'];
+const detail = id => ({project: {meta: {id, total_records: 1}}, columns,
+  column_max_chars: {}, column_kinds: {Created: 'datetime', Received: 'datetime'}, iocs: []});
+workspace.projectDetail.set(detail('case'));
+workspace.currentProjectId.set('case');
+const table = await mountHeadless(await compileHeadless('table/DataTable'));
+const owner = {projectId: 'case', rowIndex: 0, timeColumns: columns, validTimeColumns: columns};
+table.$inject_state({cellMenu: owner});
+table.$capture_state().openNearbyDialog();
+const element = {open: false, showModal(){this.open = true;}, close(){this.open = false;}};
+const dialog = await mountHeadless(await compileHeadless('analysis/NearbyEventsDialog'), owner, {inject: {dialog: element}});
+assert.equal(element.open, true);
+dialog.$inject_state({columnId: 'Received', minutes: 30});
+const setClosing = async closing => {
+  table.$set({closing});
+  dialog.$set({closing});
+  await tick();
+};
+await setClosing(true);
+assert.equal(table.$capture_state().nearbyDialog, owner);
+assert.equal(element.open, false);
+await setClosing(false);
+assert.equal(element.open, true);
+assert.equal(dialog.$capture_state().columnId, 'Received');
+assert.equal(dialog.$capture_state().minutes, 30);
+await setClosing(true);
+workspace.projectDetail.set(detail('other'));
+await tick();
+assert.equal(table.$capture_state().nearbyDialog, null);
+dialog.$destroy();
+table.$destroy();
+workspace.dispose();
+`));
+
 test("Nearby resolves only unloaded timestamp columns and retires the read on cancel", () => runSvelteTest(String.raw`
 import { createWorkspaceController } from './src/lib/workspace/controller.ts';
 globalThis.document.documentElement = {style: {setProperty(){}}};
@@ -94,7 +132,7 @@ workspace.hiddenColumns.set(new Set(['Sent', 'Received']));
 workspace.currentProjectId.set('case');
 const table = await mountHeadless(await compileHeadless('table/DataTable'));
 const Dialog = await compileHeadless('analysis/NearbyEventsDialog');
-const trigger = {getBoundingClientRect: () => ({left: 0, bottom: 0})};
+const trigger = {dataset: {columnId: 'Created'}, getBoundingClientRect: () => ({left: 0, bottom: 0})};
 const blank = {kind: 'string', text: '', length: 0, truncated: false};
 const valid = {kind: 'string', text: '2026-01-01T00:00:01Z', datetime_nanos: '1767225601000000000', length: 20, truncated: false};
 for (const [cancel, loadedValid] of [[false, false], [true, false], [false, true]]) {
@@ -261,14 +299,16 @@ const intent = { projectId: 'wide', rowIndex: 4, columnId: 'c0', minutes: 5 };
 let focused = 0;
 const trigger = {
   isConnected: true,
+  dataset: {columnId: 'c1'},
   closest: () => ({dataset: {rowIndex: '4'}}),
   focus(options) {
+    assert.equal(this.isConnected, true);
     assert.equal(options.preventScroll, true);
     focused += 1;
     table.$capture_state().focusColumn(1);
   },
 };
-for (const action of ['escape', 'cancel', 'submit']) {
+for (const action of ['escape', 'cancel', 'submit', 'keep-open']) {
   table.$inject_state({focusedColumnId: 'c1',
     cellMenu: {projectId: 'wide', rowIndex: 4, timeColumns: ['c0'], trigger}});
   if (action === 'escape') table.$capture_state().closeCellMenu(true);
@@ -277,13 +317,22 @@ for (const action of ['escape', 'cancel', 'submit']) {
     await tick();
     table.$capture_state().trackFocus({target: new Element()});
     assert.equal(table.$capture_state().focusedColumnId, 'c1', 'the modal keeps its source column in the virtual window');
+    if (action === 'keep-open') {
+      table.$set({closing: true});
+      await tick();
+      table.$set({closing: false});
+      await tick();
+      const replacement = {...trigger};
+      trigger.isConnected = false;
+      body.querySelectorAll = selector => selector.includes('[data-row-index="4"]') ? [{dataset: {}}, replacement] : [];
+    }
     if (action === 'submit') table.$capture_state().submitNearbyDialog(intent);
     else table.$capture_state().closeNearbyDialog();
   }
   assert.equal(body.scrollLeft, 40);
   assert.equal(get(workspace.scrollLeft), 40);
 }
-assert.equal(focused, 3);
+assert.equal(focused, 4);
 assert.deepEqual(intents, [{ ...intent, expectedDatetimeFormats: { c0: null } }]);
 table.$capture_state().focusColumn(1);
 assert.equal(body.scrollLeft, 0, 'ordinary column focus still reveals the full cell');
