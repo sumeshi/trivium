@@ -50,7 +50,8 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     if (!connected && lastViewport?.projectId === projectId && lastViewport.generation === generation
       && lastViewport.signature === signature && lastViewport.total === total
       && lastViewport.revision === viewportRevision) return lastViewport;
-    const viewport = connected && get(workspace.queryCountKnown) && !get(workspace.appliedResultLoading)
+    // Back and Forward can target a different row before the visible table moves.
+    const viewport = connected && get(workspace.resultStatus) === "ready"
       ? { top: body.scrollTop, height: body.clientHeight, rowHeight: get(workspace.rowHeight), totalRows: total }
       : undefined;
     const current = { projectId, generation, signature, total,
@@ -154,6 +155,8 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
   const watch = () => {
     if (watching || disposed) return;
     watching = true;
+    // History navigation can supersede a live capture without changing the result set.
+    subscriptions.push(workspace.pendingFilters.subscribe(() => { viewportRevision += 1; }));
     for (const store of [workspace.search, workspace.searchColumns, workspace.flagFilter,
       workspace.bookmarkedOnly, workspace.sortKey, workspace.sortDirection,
       workspace.hiddenColumns, workspace.frozenThrough, workspace.conditionTree, workspace.groupSelection,
@@ -161,8 +164,6 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       let initial = true;
       subscriptions.push(store.subscribe(() => {
         if (initial) { initial = false; return; }
-        // An asynchronous import may leave this view interactive after its
-        // last tab capture. Prefer newer published offsets at teardown.
         if (store === workspace.scrollTop || store === workspace.scrollLeft) viewportRevision += 1;
         schedulePersist();
       }));

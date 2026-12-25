@@ -359,6 +359,35 @@ test("strict close waits for identical saves and preserves a revert queued durin
   workspace.dispose();
 });
 
+test("a tab switch during Back keeps the history row instead of the outgoing viewport", () => {
+  const { workspace, view } = setup();
+  const height = get(workspace.rowHeight);
+  const body = { isConnected: true, scrollTop: 34 * height, clientHeight: 320 };
+  workspace.bodyScrollEl.set(body as HTMLDivElement);
+  workspace.totalFilteredRows.set(5199);
+  workspace.queryCountKnown.set(true);
+  view.watch();
+  const restore = { filters: get(workspace.filterInputs), resetScroll: false, restoredRow: 2999 };
+  workspace.pendingFilters.set(restore);
+  const pending = view.snapshotSession()!;
+  assert.equal(pending.view.logicalRow, 2999);
+  assert.equal(pending.scrollLeft, 200);
+  assert.equal(pending.viewport, undefined);
+
+  workspace.pendingFilters.set(null);
+  workspace.appliedResultLoading.set(true);
+  assert.equal(view.snapshotSession()?.viewport, undefined);
+  workspace.appliedResultLoading.set(false);
+  body.scrollTop = 2999 * height + 5;
+  assert.deepEqual(view.snapshotSession()?.viewport, {
+    top: body.scrollTop, height: body.clientHeight, rowHeight: height, totalRows: 5199,
+  });
+  workspace.pendingFilters.set(restore);
+  body.isConnected = false;
+  assert.equal(view.snapshotSession()?.viewport, undefined, "teardown cannot revive a capture before Back");
+  workspace.dispose();
+});
+
 test("tab teardown preserves the last live viewport ahead of its published stores", async () => {
   const workspace = createWorkspaceController(), writes: ViewState[] = [];
   workspace.currentProjectId.set("detach");
