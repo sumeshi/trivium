@@ -4,7 +4,7 @@ import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
 import { configureLog } from "./logs.ts";
 import { logLabels } from "../utils/logLabels.ts";
 import { incompleteParents } from "../columns/jsonParents.ts";
-import { difference, groupRows } from "./compare.ts";
+import { changeMarker, difference, groupRows } from "./compare.ts";
 import type { Cell, ViewState, LoadViewStateResult } from "../types";
 
 function cell(text: string): Cell {
@@ -172,6 +172,21 @@ test("comparison highlights disjoint edits without marking unchanged log fields"
     assert.deepEqual(difference(cell(""), cell(text)), [{ text: JSON.stringify(text), changed: true }]);
   }
   assert.deepEqual(difference(cell("x"), undefined), [{ text: "(missing)", changed: true }]);
+});
+
+test("comparison marks invisible edits without replacing source text or labeling visible emoji", () => {
+  for (const [before, after, title] of [
+    ["", "\u200b", "Invisible change (U+200B)"],
+    ["", "\u007f\u009b", "Invisible change (U+007F U+009B)"],
+    ["X", "\u200f\u{e0100}", "Invisible change (U+200F U+E0100)"],
+    ["\u200b", "", "Text removed"],
+    ["", "👩‍💻", undefined],
+  ] as const) {
+    const parts = difference(cell(`admin${before}login`), cell(`admin${after}login`));
+    assert.equal(parts.map(part => part.text).join(""), `admin${after}login`);
+    assert.deepEqual(parts.filter(part => part.changed).map(part => changeMarker(part.text)), [title]);
+  }
+  assert.match(changeMarker("\u200b".repeat(10_000))!, /…\)$/);
 });
 
 test("display escaping does not turn unchanged paths into edits", () => {

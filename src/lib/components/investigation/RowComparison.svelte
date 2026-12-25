@@ -6,7 +6,7 @@
   import { selectionTarget, type RowSnapshot } from '../../table/selection';
   import type { LoadProjectResponse } from '../../types';
   import type { RowTarget } from '../../analysis/logs';
-  import { groupRows, difference, differs, type ComparedRow } from '../../analysis/compare';
+  import { changeMarker, groupRows, difference, differs, type ComparedRow } from '../../analysis/compare';
   import { columnPickerLabels } from '../../columns/columnLabelFilter';
   import { createPanelRequest } from '../../panelRequest';
   import ColumnPicker from '../filters/ColumnPicker.svelte';
@@ -149,8 +149,10 @@
                 {@const mixed = visible.some(p => p.cells[id]?.text != null && p.cells[id].kind !== 'string')}
                 {#each visible as pattern}
                   {@const cell = pattern.cells[id]}
-                  <td class="value" title={cell?.kind}>{#each difference(base.cells[id], cell, mixed) as part}{#if part.changed}<mark
-                    class:removed={!part.text} title={part.text ? undefined : 'Text removed'}>{part.text}</mark>{:else}{part.text}{/if}{/each}</td>
+                  <td class="value" title={cell?.kind}>{#each difference(base.cells[id], cell, mixed) as part}{#if part.changed}
+                    {@const marker = changeMarker(part.text)}
+                    <mark class:marker={Boolean(marker)} title={marker}>{part.text}</mark>
+                  {:else}{part.text}{/if}{/each}</td>
                 {/each}
               {:else}
                 <td colspan={visible.length} class:long={visible.some(p => (p.cells[id]?.text?.length ?? 0) > 4096)}></td>
@@ -170,5 +172,6 @@
   .long { height: 70vh; }
   .value { min-width: 180px; max-width: 420px; }
   mark { background: var(--danger-soft); color: var(--danger); font-weight: 600; }
-  mark.removed { border-left: 2px solid currentColor; margin: 0 1px; }
+  mark.marker { border-left: 2px solid currentColor; margin: 0 1px; }
+  mark.marker:not(:empty) { border-left-style: dashed; }
 </style>

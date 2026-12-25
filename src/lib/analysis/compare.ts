@@ -29,6 +29,20 @@ function cellText(cell: Cell | undefined, mixed: boolean) {
 
 type Segment = { text: string; changed: boolean };
 
+export function changeMarker(text: string): string | undefined {
+  if (!text) return "Text removed";
+  if (/[^\p{Default_Ignorable_Code_Point}\p{Cc}]/u.test(text)) return undefined;
+  const codes: string[] = [];
+  for (const char of text) {
+    if (codes.length === 8) {
+      codes.push("…");
+      break;
+    }
+    codes.push("U+" + char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0"));
+  }
+  return `Invisible change (${codes.join(" ")})`;
+}
+
 export function difference(base?: Cell, cell?: Cell, mixed = false): Segment[] {
   const text = cellText(cell, mixed);
   if (!differs(base, cell)) return [{ text, changed: false }];
