@@ -464,7 +464,7 @@
     groupSettings = saved?.groupPanel;
     groupRestore = saved?.groupPanel ?? null;
     search.set(saved?.search ?? '');
-    searchColumns.restore(saved?.searchColumns ?? []);
+    searchColumns.restore(saved?.searchColumns ?? [], tabSession?.searchJoinOrder);
     flagFilter.set(saved?.flagFilter ?? 'all');
     bookmarkedOnly.set(saved?.bookmarkedOnly ?? false);
     hiddenColumns.set(new Set(saved?.hiddenColumns ?? []));

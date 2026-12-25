@@ -283,30 +283,39 @@ test("Search in checkbox order and display order do not change the applied query
   await finish();
 });
 
-test("ordered preset scope survives a reordered source and ordinary checkbox edits reset to source order", async () => {
-  const { workspace, queries, calls, finish } = setup(["b", "a"]);
+test("checkbox edits preserve a restored join order until the scope is replaced", async () => {
+  const { workspace, queries, calls, finish } = setup(["to", "other", "from"]);
   applyPresetView(workspace, {
-    condition: { column: "", op: "regex", values: ["\\Afoo bar\\z"], negated: false },
+    condition: { column: "", op: "regex", values: ["\\Aalice bob\\z"], negated: false },
     hiddenColumns: [], sortKey: null, sortDirection: null, unknown_columns: [],
-    filters: { search: "", searchColumns: ["a", "b"], flagFilter: "all", bookmarkedOnly: false },
+    filters: { search: "", searchColumns: ["from", "to"], flagFilter: "all", bookmarkedOnly: false },
   });
   const filters = {
     ...get(workspace.appliedFilters), searchColumns: get(workspace.searchColumns), condition: get(workspace.conditionPayload),
   };
   const first = queries.applyFilters(filters, true, false);
   await settle();
-  assert.deepEqual(calls[0].args.searchColumns, ["a", "b"]);
+  assert.deepEqual(calls[0].args.searchColumns, ["from", "to"]);
   calls[0].resolve();
   await first;
-  assert.deepEqual(get(workspace.appliedFilters).searchColumns, ["a", "b"]);
+  assert.deepEqual(get(workspace.appliedFilters).searchColumns, ["from", "to"]);
 
-  workspace.searchColumns.set(["b"]);
-  workspace.searchColumns.update(columns => [...columns, "a"]);
-  const edited = queries.applyFilters({ ...filters, searchColumns: get(workspace.searchColumns) }, true, false);
-  await settle();
-  assert.deepEqual(calls[1].args.searchColumns, ["b", "a"]);
-  calls[1].resolve();
-  await edited;
+  const scope = workspace.searchColumns;
+  scope.update(columns => [...columns, "other"]);
+  assert.deepEqual(get(scope), ["from", "to", "other"]);
+  scope.update(columns => columns.filter(column => column !== "other"));
+  scope.update(columns => columns.filter(column => column !== "from"));
+  scope.update(columns => [...columns, "from"]);
+  assert.deepEqual(get(scope), ["from", "to"]);
+  await queries.applyFilters({ ...filters, searchColumns: get(scope) }, true, false);
+  assert.equal(calls.length, 1);
+
+  scope.set([]);
+  scope.update(() => ["from", "to"]);
+  assert.deepEqual(get(scope), ["to", "from"]);
+  scope.restore(["to", "from"]);
+  scope.update(columns => [...columns, "other"]);
+  assert.deepEqual(get(scope), ["to", "other", "from"]);
   await finish();
 });
 

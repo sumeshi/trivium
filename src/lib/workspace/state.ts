@@ -74,28 +74,31 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   // Only the engine knows which terms inherit a column through OR.
   const qualifiedSearch = writable<string | undefined>();
   const storedSearchColumns = writable<string[]>([]);
-  // A preset or saved view can specify a different order for joined text.
+  // Checkbox edits change membership, not the order of text joined for a rule.
   let restoredSearchOrder: string[] | undefined;
   const searchColumnOrder = (columns: readonly string[]) =>
-    orderSearchColumns(columns, restoredSearchOrder ?? get(projectDetail)?.columns ?? []);
+    orderSearchColumns(columns, get(projectDetail)?.columns ?? [], restoredSearchOrder);
   const publishSearchColumns = (next: string[]) => {
     const previous = get(storedSearchColumns);
     if (next.length !== previous.length || next.some((column, index) => column !== previous[index])) {
       storedSearchColumns.set(next);
     }
   };
-  const setSearchColumns = (columns: readonly string[]) => {
-    restoredSearchOrder = undefined;
-    publishSearchColumns(searchColumnOrder(columns));
-  };
   const searchColumns = {
     subscribe: storedSearchColumns.subscribe,
-    set: setSearchColumns,
-    update: (update: (current: string[]) => string[]) => setSearchColumns(update(get(storedSearchColumns))),
-    restore(columns: readonly string[]) {
-      const restored = [...new Set(columns)];
-      restoredSearchOrder = restored.length ? restored : undefined;
-      publishSearchColumns(restored);
+    get joinOrder(): readonly string[] | undefined { return restoredSearchOrder; },
+    set(columns: readonly string[]) {
+      restoredSearchOrder = undefined;
+      publishSearchColumns(searchColumnOrder(columns));
+    },
+    update(change: (current: string[]) => string[]) {
+      publishSearchColumns(searchColumnOrder(change(get(storedSearchColumns))));
+    },
+    restore(columns: readonly string[], joinOrder?: readonly string[]) {
+      const restored = [...new Set(joinOrder ?? columns)];
+      const ordered = orderSearchColumns(restored, get(projectDetail)?.columns ?? []);
+      restoredSearchOrder = ordered.some((id, index) => id !== restored[index]) ? restored : undefined;
+      publishSearchColumns(searchColumnOrder(columns));
     },
   };
   const flagFilter = writable<FlagFilterValue>("all");

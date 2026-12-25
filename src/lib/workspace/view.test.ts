@@ -80,6 +80,21 @@ test("workspace snapshots capture owned controls/history/IDs and flush a stable 
   assert.equal(view.snapshotSession(), null);
 });
 
+test("switching tabs preserves temporarily unchecked search columns in the join order only", () => {
+  const { workspace, view } = setup();
+  workspace.projectDetail.set({ ...detail("view-test"), columns: ["to", "other", "from"] });
+  const scope = workspace.searchColumns;
+  scope.restore(["from", "to"]);
+  scope.update(() => ["to"]);
+  const session = copyWorkspaceSession(view.snapshotSession()!);
+  assert.deepEqual(session.view.searchColumns, ["to"]);
+  scope.set([]);
+  scope.restore(session.view.searchColumns!, session.searchJoinOrder);
+  scope.update(columns => [...columns, "from"]);
+  assert.deepEqual(get(scope), ["from", "to"]);
+  workspace.dispose();
+});
+
 test("removing the last group level keeps the time column and sort preferences", async () => {
   const panel = { open: false, columns: [], granularities: {}, filter: null,
     timeColumn: "c1", sortBy: "name", sortDirection: "asc" } satisfies GroupPanelState;

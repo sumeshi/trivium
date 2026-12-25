@@ -44,11 +44,13 @@ export function ruleUsesSearchScope(rule: ConditionNode | null | undefined): boo
 }
 
 /** Order a Search in selection by the source or by a restored join order. */
-export function orderSearchColumns(selected: readonly string[], columnOrder: readonly string[]): string[] {
+export function orderSearchColumns(
+  selected: readonly string[], source: readonly string[], preferred: readonly string[] = [],
+): string[] {
   const pending = new Set(selected);
-  const ordered = columnOrder.filter(column => pending.delete(column));
+  const take = (column: string) => pending.delete(column);
   // Preserve invalid IDs for normal validation rather than broadening the search.
-  return [...ordered, ...pending];
+  return [...preferred.filter(take), ...source.filter(take), ...pending];
 }
 
 /** The search box and unscoped Rules share the Search in selection. */
