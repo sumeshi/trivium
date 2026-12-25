@@ -70,7 +70,7 @@ impl LogQuery {
         &self,
         store: &ProjectsStore,
         job: &JobContext,
-        finish: impl FnOnce(AnalysisSource, &rusqlite::Transaction<'_>) -> Result<T, AppError>,
+        finish: impl FnOnce(AnalysisSource, rusqlite::Transaction<'_>) -> Result<T, AppError>,
     ) -> Result<T, AppError> {
         let spec = QuerySpec {
             filters: self.filters.clone(),
@@ -106,6 +106,7 @@ pub fn count_log(
 ) -> Result<LogCount, AppError> {
     let source = query.resolve(store, job, |source, _| Ok(source))?;
     let time = query.time_column(&source.meta)?;
+    source.verify_revision()?;
     Ok(LogCount {
         expected_count: source.rows.len(),
         expected_result_token: source.result_token,
@@ -130,7 +131,7 @@ pub fn open_logs_csv(
     for log in &logs {
         let (source, flags) = log.query.resolve(store, job, |source, tx| {
             let flags = if logs.len() == 1 && log.query.time.is_none() {
-                source.annotations(tx, crate::storage::AnnotationFields::Full, job)?
+                source.annotations(&tx, crate::storage::AnnotationFields::Full, job)?
             } else {
                 HashMap::new()
             };
@@ -160,14 +161,14 @@ pub fn open_logs_csv(
             return Err(AppError::Message("Choose a timestamp for each log.".into()));
         }
         if source.rows.len() == 0 {
+            source.verify_revision()?;
             continue;
         }
         let Some(time) = time else {
             let description = format!("{} matches in {}", source.rows.len(), log.name);
             return super::nearby::open_source_rows(
                 store,
-                &source.meta,
-                source.rows.into_ids(),
+                &source,
                 flags,
                 "matches",
                 description,
@@ -182,52 +183,54 @@ pub fn open_logs_csv(
         };
         let format = source.meta.datetime_format(&time.id)?;
         let fields = event::Fields::new(&source.meta, time, &log.fields)?;
-        let mut reader = source.selected_reader(&fields.projection)?;
-        let ids = source.rows.into_ids();
-        let mut pending = ids.as_slice();
         let start = event_count;
-        while let Some((batch, selected)) = reader.next_selected(&mut pending, job)? {
-            let times = batch
-                .frame
-                .column(&time.id)
-                .context("Cannot read timestamp column")?;
-            let cells = fields.bind(&batch.frame)?;
-            for (position, &original) in selected.iter().enumerate() {
-                if position.is_multiple_of(1024) {
-                    job.check_cancelled()?;
+        source.visit_batches(
+            &fields.projection,
+            source.rows.iter(),
+            job,
+            |frame, rows| {
+                let times = frame
+                    .column(&time.id)
+                    .context("Cannot read timestamp column")?;
+                let cells = fields.bind(frame)?;
+                for (position, (row, original)) in rows.enumerate() {
+                    if position.is_multiple_of(1024) {
+                        job.check_cancelled()?;
+                    }
+                    let value = times.get(row).context("Cannot read timestamp")?;
+                    let Some(nanos) = datetime_value_nanos(&value, format.as_ref()) else {
+                        continue;
+                    };
+                    let event = cells.render(row)?;
+                    let origin = if let Some(parent) = &parent {
+                        let (target, label) = parent.resolve(original)?;
+                        RowOrigin {
+                            source: sources.intern_parent(target.project_id, label)?,
+                            row_index: target.row_index,
+                        }
+                    } else {
+                        RowOrigin {
+                            source: top_slot.expect("top-level log source slot"),
+                            row_index: original,
+                        }
+                    };
+                    // Lower bound before sorting: fixed timestamp, delimiters and at least one row digit.
+                    let minimum = b"1970-01-01T00:00:00.000000000Z,,1,\n".len();
+                    let name = &sources.entries[origin.source as usize].1;
+                    remaining = remaining
+                        .checked_sub((minimum + name.len() + event.len()) as u64)
+                        .ok_or_else(derived_csv::result_too_large)?;
+                    events.push(
+                        nanos.cast_unsigned() ^ TIME_SIGN,
+                        &event::pack(event, origin),
+                        job,
+                    )?;
+                    event_count += 1;
                 }
-                let row = original - batch.offset;
-                let value = times.get(row).context("Cannot read timestamp")?;
-                let Some(nanos) = datetime_value_nanos(&value, format.as_ref()) else {
-                    continue;
-                };
-                let event = cells.render(row)?;
-                let origin = if let Some(parent) = &parent {
-                    let (target, label) = parent.resolve(original)?;
-                    RowOrigin {
-                        source: sources.intern_parent(target.project_id, label)?,
-                        row_index: target.row_index,
-                    }
-                } else {
-                    RowOrigin {
-                        source: top_slot.expect("top-level log source slot"),
-                        row_index: original,
-                    }
-                };
-                // Lower bound before sorting: fixed timestamp, delimiters and at least one row digit.
-                let minimum = b"1970-01-01T00:00:00.000000000Z,,1,\n".len();
-                let name = &sources.entries[origin.source as usize].1;
-                remaining = remaining
-                    .checked_sub((minimum + name.len() + event.len()) as u64)
-                    .ok_or_else(derived_csv::result_too_large)?;
-                events.push(
-                    nanos.cast_unsigned() ^ TIME_SIGN,
-                    &event::pack(event, origin),
-                    job,
-                )?;
-                event_count += 1;
-            }
-        }
+                Ok(true)
+            },
+        )?;
+        source.verify_revision()?;
         if event_count - start != log.count.expected_count {
             return Err(AppError::Message(format!(
                 "Results for {} changed. Check the counts and try again.",

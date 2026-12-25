@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use crate::{
     error::AppError,
     export::headers::GeneratedHeaders,
@@ -46,8 +44,6 @@ pub(super) fn build(
     }
     validate_metadata_size(&payload)?;
     let matcher = CompiledFormat::new(&payload.format)?;
-    let path = store.project_dir(&payload.project_id).join("data.parquet");
-    let before = source_revision(&path)?;
     // Verify in display order. The scan below uses only membership.
     let (spec, expected) = match payload.scope {
         ExtractScope::All => (QuerySpec::default(), None),
@@ -97,11 +93,7 @@ pub(super) fn build(
         &mut accumulator,
         job,
     )?;
-    if before != source_revision(&path)? {
-        return Err(AppError::Message(
-            "The source data changed. Run extraction again.".into(),
-        ));
-    }
+    source.verify_revision()?;
     let values = accumulator.finish(job)?;
     Ok(ExtractedTable {
         headers,
@@ -109,11 +101,6 @@ pub(super) fn build(
         filename,
         description,
     })
-}
-
-fn source_revision(path: &Path) -> Result<[u8; 32], AppError> {
-    crate::source_identity::revision(path)
-        .map_err(|error| AppError::Message(format!("Could not read extraction source: {error}")))
 }
 
 fn walk(
@@ -126,7 +113,7 @@ fn walk(
     let mut projection = columns.cells.to_vec();
     projection.extend(columns.extra.map(str::to_owned));
     let mut reader = source.selected_reader(&projection)?;
-    let selected = source.membership();
+    let selected = source.membership(job)?;
     let expected = source.rows.len();
     let mut read_rows = 0;
     job.report_progress(0, Some(expected as u64), Some("Extracting values".into()));

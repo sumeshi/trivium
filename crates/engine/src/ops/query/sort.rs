@@ -196,7 +196,10 @@ impl<'a> BatchSort<'a> {
     }
 }
 
-pub(super) fn source_order(indices: &[usize], job: &JobContext) -> Result<Vec<usize>, AppError> {
+pub(in crate::ops) fn source_order(
+    indices: &[usize],
+    job: &JobContext,
+) -> Result<Vec<usize>, AppError> {
     let order = cancellable_order(
         indices.len(),
         |a, b| indices[a].cmp(&indices[b]),

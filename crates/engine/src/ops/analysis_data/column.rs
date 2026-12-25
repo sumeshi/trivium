@@ -5,16 +5,13 @@ use crate::{
     error::AppError,
     jobs::JobContext,
     models::ColumnMeta,
-    project_io::{
-        read_page_rows_dataframe_with_job, read_project_columns_with_job, ProjectBatchReader,
-        PROJECT_BATCH_ROWS,
-    },
+    project_io::{read_project_columns_with_job, ProjectBatchReader, PROJECT_BATCH_ROWS},
     value_utils::{json_kind, CellColumns},
 };
 
 use super::{analysis_values, AnalysisSource};
 
-/// Replay the chosen column in result order without expanding dense selections.
+/// Replay the chosen column in source order without expanding dense selections.
 pub(crate) struct AnalysisColumn<'a> {
     data: ColumnData<'a>,
     pub datetime_format: Option<DateTimeFormat>,
@@ -143,19 +140,7 @@ impl<'a> AnalysisColumn<'a> {
                         batch(frame, rows)?;
                     }
                 } else {
-                    let mut reader = source.selected_reader(projection)?;
-                    let mut ids = rows.map(|(_, id)| id).peekable();
-                    while let Some(first) = ids.next() {
-                        let page = reader.batch_at_row(first, job)?;
-                        let range = page.offset..page.offset + page.frame.height();
-                        let rest = std::iter::from_fn(|| ids.next_if(|id| range.contains(id)));
-                        let mut rows = std::iter::once(first)
-                            .chain(rest)
-                            .map(|id| (id - page.offset, id));
-                        if !batch(&page.frame, &mut rows)? {
-                            break;
-                        }
-                    }
+                    source.visit_batches(projection, rows.map(|(_, id)| id), job, batch)?;
                 }
             }
         }
@@ -188,34 +173,29 @@ fn cache_selection(
 }
 
 impl AnalysisSource {
-    pub(in crate::ops) fn read_column(
-        &self,
+    pub(in crate::ops) fn analyze_column<T>(
+        mut self,
         column: &str,
+        as_datetime: bool,
         job: &JobContext,
-    ) -> Result<AnalysisColumn<'_>, AppError> {
+        analyze: impl FnOnce(&AnalysisColumn<'_>, ColumnKind) -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        self.rows = self.rows.in_source_order(self.meta.total_records, job)?;
+        let input = self.read_column(column, job)?;
+        let kind = self.column_kind(&input, as_datetime, job)?;
+        let result = analyze(&input, kind);
+        job.check_cancelled()?;
+        self.verify_revision()?;
+        result
+    }
+
+    fn read_column(&self, column: &str, job: &JobContext) -> Result<AnalysisColumn<'_>, AppError> {
         job.check_cancelled()?;
         let field = self.meta.require_column(column)?;
         let datetime_format = self.meta.datetime_format(column)?;
         let projection = CellColumns::projection(&self.meta, [field]);
         let cached = if let Some(ids) = self.rows.explicit() {
-            let reader = self.selected_reader(&projection)?;
-            if ids.is_empty() || (ids.len() < self.meta.total_records && ids.is_sorted()) {
-                cache_selection(reader, ids, job)?
-            } else if ids.len() <= PROJECT_BATCH_ROWS || !reader.can_stream_in_order(ids, job)? {
-                // Gather shuffled results once to avoid repeated random reads.
-                if ids.len() < self.meta.total_records {
-                    Some(read_page_rows_dataframe_with_job(
-                        &self.path,
-                        &projection,
-                        ids,
-                        job,
-                    )?)
-                } else {
-                    Some(read_project_columns_with_job(&self.path, &projection, job)?)
-                }
-            } else {
-                None
-            }
+            cache_selection(self.selected_reader(&projection)?, ids, job)?
         } else if self.meta.total_records <= PROJECT_BATCH_ROWS {
             Some(read_project_columns_with_job(&self.path, &projection, job)?)
         } else {
@@ -233,7 +213,7 @@ impl AnalysisSource {
         })
     }
 
-    pub(in crate::ops) fn column_kind(
+    fn column_kind(
         &self,
         column: &AnalysisColumn<'_>,
         as_datetime: bool,
@@ -280,4 +260,30 @@ impl AnalysisSource {
         }
         Ok(inferred.finish())
     }
+}
+
+#[test]
+fn a_replayed_column_cannot_publish_results_after_its_source_is_replaced() {
+    use super::QuerySpec;
+    use crate::{ops::projects::create_project, store::ProjectsStore};
+    use std::fs;
+
+    let root = tempfile::tempdir().unwrap();
+    let csv = root.path().join("events.csv");
+    let values = "2025-01-01T00:00:00Z\n".repeat(PROJECT_BATCH_ROWS + 1);
+    fs::write(&csv, format!("ts\n{values}")).unwrap();
+    let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+    let payload = serde_json::from_value(serde_json::json!({"path": csv})).unwrap();
+    let meta = create_project(&store, payload).unwrap().meta;
+    let job = JobContext::none();
+    let source = AnalysisSource::open(&store, meta.id, QuerySpec::default(), None, &job).unwrap();
+    let path = source.path.clone();
+    let result = source.analyze_column(&meta.columns[0].id, true, &job, |input, _| {
+        input.visit(&job, |_| Ok(()))?;
+        let replacement = root.path().join("replacement.parquet");
+        fs::copy(&path, &replacement).unwrap();
+        fs::rename(replacement, &path).unwrap();
+        input.visit_positions(&job, &[0], |&position| position, |_, _, _| Ok(()))
+    });
+    assert!(matches!(result, Err(AppError::Conflict(_))));
 }

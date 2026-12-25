@@ -130,7 +130,9 @@ fn projected_filters_and_full_page_share_one_annotation_snapshot() {
         let fields = AnnotationFields::Filter { tags, bookmarks };
         let scan = load_matching_flags_on(&tx, fields, |_| Ok(true)).unwrap();
         let indexed = load_page_flags_on(&tx, &[2, 0, 1], fields, |_| Ok(())).unwrap();
+        let ordered = load_page_flags_on(&tx, &[0, 1, 2], fields, |_| Ok(())).unwrap();
         assert_eq!(scan, indexed);
+        assert_eq!(scan, ordered);
         assert_eq!(scan.len(), if tags || bookmarks { 2 } else { 1 });
         assert_eq!(scan[&0].flag, original.flag);
         assert_eq!(scan.contains_key(&1), tags || bookmarks);
@@ -146,6 +148,29 @@ fn projected_filters_and_full_page_share_one_annotation_snapshot() {
     let page = load_page_flags_on(&tx, &[0, 1, 2], AnnotationFields::Full, |_| Ok(())).unwrap();
     assert_eq!(page, saved);
     assert_eq!(load_flag(&path, 0).unwrap().unwrap().flag, "safe");
+}
+
+#[test]
+fn annotation_pages_skip_unrequested_entries_and_stop_at_the_requested_prefix() {
+    let fixture = Fixture::registered();
+    let mut db = existing_annotation_connection(&fixture.flags()).unwrap();
+    let tx = db.transaction().unwrap();
+    let saved = entry("critical");
+    annotations::write_entry(&tx, 2, Some(&saved)).unwrap();
+    tx.execute(
+        "INSERT INTO annotations(row_id,entry,flagged) VALUES(1,'bad',0),(5,'bad',0)",
+        [],
+    )
+    .unwrap();
+    for ids in [&[0, 2, 3, 5], &[0, 2, 3, 900]] {
+        let mut seen = Vec::new();
+        visit_page_flags_on(&tx, ids, AnnotationFields::Full, |id, item| {
+            seen.push((id, item));
+            Ok(id != 3)
+        })
+        .unwrap();
+        assert_eq!(seen, [(0, None), (2, Some(saved.clone())), (3, None)]);
+    }
 }
 
 #[test]

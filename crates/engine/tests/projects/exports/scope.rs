@@ -152,6 +152,52 @@ fn selected_scope_uses_query_order_and_drops_duplicates() {
 }
 
 #[test]
+fn sorted_export_keeps_large_notes_aligned_across_annotation_batches() {
+    let (directory, store) = common::workspace();
+    let root = directory.path();
+    let id = create(&store, root);
+    for row_index in [0, 2] {
+        update_annotation(
+            &store,
+            UpdateAnnotationPayload {
+                project_id: id,
+                row_index,
+                patch: AnnotationPatch {
+                    memo: Some(Some(row_index.to_string().repeat(4 * 1024 * 1024))),
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+    }
+    let destination = root.join("notes.csv");
+    let ids = common::column_ids(&store, id);
+    export_rows(
+        &store,
+        ExportProjectPayload {
+            project_id: id,
+            destination: destination.to_string_lossy().into_owned(),
+            allow_overwrite: false,
+            scope: None,
+            spec: search_spec(common::id(&ids, "id")),
+            columns: None,
+            row_indices: None,
+            include_annotations: None,
+        },
+    );
+    let (headers, rows) = read_csv(&destination);
+    let id = column_index(&headers, "id");
+    let memo = column_index(&headers, "trivium-memo");
+    assert_eq!(rows.len(), 3);
+    for (row, expected) in rows.iter().zip(["4", "2", "0"]) {
+        assert_eq!(row[id], expected);
+        let len = if expected == "4" { 0 } else { 4 * 1024 * 1024 };
+        assert_eq!(row[memo].len(), len);
+        assert!(row[memo].bytes().all(|b| b == expected.as_bytes()[0]));
+    }
+}
+
+#[test]
 fn explicit_row_ids_cannot_widen_an_export() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().into()).unwrap();

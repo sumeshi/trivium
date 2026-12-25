@@ -1,11 +1,14 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
-use polars::prelude::{NamedFrom, Series};
+use polars::prelude::{Column, NamedFrom, Series};
 
 use crate::{
     annotation_columns::ANNOTATION_COLUMNS,
-    flags::normalize_flag_value,
-    models::{FlagEntry, ProjectMeta},
+    error::AppError,
+    flags::recognized_flag_value,
+    jobs::JobContext,
+    models::ProjectMeta,
+    storage::{visit_page_flags_on, AnnotationFields},
 };
 
 pub(crate) struct PlannedColumn {
@@ -45,79 +48,60 @@ pub(crate) fn plan_annotation_columns(
     planned
 }
 
-pub(crate) struct AnnotationSeries {
-    safe: Vec<i32>,
-    suspicious: Vec<i32>,
-    critical: Vec<i32>,
-    memo: Vec<String>,
-    tags: Vec<String>,
-    bookmarked: Vec<i32>,
-}
-
-/// Builds the independent annotation columns from user annotations only.
-/// Tags use an explicit JSON-array column and are never stored as memo text.
-pub(crate) fn build_annotations(
+/// Read a prefix of this source batch. Finish the current row even if its
+/// annotation alone exceeds the target size.
+pub(super) fn read_columns(
+    tx: Option<&rusqlite::Transaction<'_>>,
     rows: &[usize],
-    flags: &HashMap<usize, FlagEntry>,
-) -> serde_json::Result<AnnotationSeries> {
-    let mut safe = vec![0; rows.len()];
-    let mut suspicious = vec![0; rows.len()];
-    let mut critical = vec![0; rows.len()];
-    let mut memo = vec![String::new(); rows.len()];
-    let mut tags = vec!["[]".to_string(); rows.len()];
-    let mut bookmarked = vec![0; rows.len()];
-
-    for (i, row) in rows.iter().enumerate() {
-        let user_flag = flags
-            .get(row)
-            .map(|entry| normalize_flag_value(&entry.flag))
-            .unwrap_or_default();
-        let final_memo = flags
-            .get(row)
-            .and_then(|entry| entry.memo.clone())
-            .unwrap_or_default();
-
-        match user_flag.as_str() {
-            "safe" => safe[i] = 1,
-            "suspicious" => suspicious[i] = 1,
-            "critical" => critical[i] = 1,
-            _ => {}
-        }
-        memo[i] = final_memo;
-
-        if let Some(entry) = flags.get(row) {
-            tags[i] = serde_json::to_string(&entry.tags)?;
-            bookmarked[i] = if entry.bookmarked { 1 } else { 0 };
-        }
-    }
-
-    Ok(AnnotationSeries {
-        safe,
-        suspicious,
-        critical,
-        memo,
-        tags,
-        bookmarked,
-    })
-}
-
-/// Renames the derived series to the planned internal names so they cannot
-/// collide with a data column that uses the same internal name.
-pub(crate) fn annotation_series(
-    annotations: AnnotationSeries,
     planned: &[PlannedColumn],
-) -> Vec<polars::prelude::Column> {
-    let series = [
-        Series::new("safe".into(), annotations.safe),
-        Series::new("suspicious".into(), annotations.suspicious),
-        Series::new("critical".into(), annotations.critical),
-        Series::new("memo".into(), annotations.memo),
-        Series::new("tags".into(), annotations.tags),
-        Series::new("bookmarked".into(), annotations.bookmarked),
+    job: &JobContext,
+) -> Result<(usize, Vec<Column>), AppError> {
+    const BATCH_BYTES: usize = 8 * 1024 * 1024;
+    let Some(tx) = tx else {
+        return Ok((rows.len(), Vec::new()));
+    };
+    let mut safe = Vec::with_capacity(rows.len());
+    let mut suspicious = Vec::with_capacity(rows.len());
+    let mut critical = Vec::with_capacity(rows.len());
+    let mut memo = Vec::with_capacity(rows.len());
+    let mut tags = Vec::with_capacity(rows.len());
+    let mut bookmarked = Vec::with_capacity(rows.len());
+    let mut bytes = 0;
+    visit_page_flags_on(tx, rows, AnnotationFields::Full, |_, entry| {
+        if memo.len().is_multiple_of(1024) {
+            job.check_cancelled()?;
+        }
+        let (flag, note, labels, marked) = match entry {
+            Some(entry) => (
+                recognized_flag_value(&entry.flag).unwrap_or_default(),
+                entry.memo.unwrap_or_default(),
+                serde_json::to_string(&entry.tags)?,
+                entry.bookmarked,
+            ),
+            None => ("", String::new(), "[]".into(), false),
+        };
+        bytes += note.len() + labels.len();
+        safe.push(i32::from(flag == "safe"));
+        suspicious.push(i32::from(flag == "suspicious"));
+        critical.push(i32::from(flag == "critical"));
+        memo.push(note);
+        tags.push(labels);
+        bookmarked.push(i32::from(marked));
+        Ok(bytes < BATCH_BYTES)
+    })?;
+    let len = memo.len();
+    let columns = [
+        Series::new("safe".into(), safe),
+        Series::new("suspicious".into(), suspicious),
+        Series::new("critical".into(), critical),
+        Series::new("memo".into(), memo),
+        Series::new("tags".into(), tags),
+        Series::new("bookmarked".into(), bookmarked),
     ];
-    planned
+    let output = planned
         .iter()
-        .zip(series)
+        .zip(columns)
         .map(|(planned, series)| series.with_name(planned.internal.clone().into()).into())
-        .collect()
+        .collect();
+    Ok((len, output))
 }

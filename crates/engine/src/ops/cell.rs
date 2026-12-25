@@ -18,9 +18,7 @@ use crate::error::AppError;
 use crate::import::{parse_json_value, retain_fields, JsonField};
 use crate::jobs::JobContext;
 use crate::models::{Cell, CellKind, ColumnMeta, ProjectMeta};
-use crate::project_io::{
-    is_internal_column, read_page_rows_dataframe_with_job, ProjectBatchReader,
-};
+use crate::project_io::{is_internal_column, read_page_rows_dataframe_with_job};
 use crate::store::ProjectsStore;
 use crate::value_utils::CellColumns;
 
@@ -225,19 +223,18 @@ pub fn get_comparison_rows(
     };
     let expected = payload.expected_result_token.as_deref();
     let rows = scope_rows(&payload.scope, payload.row_indices, expected)?;
-    let (meta, order) = match payload.scope.as_str() {
+    let (snapshot, order) = match payload.scope.as_str() {
         "selected" => {
             check_count(rows.len())?;
-            let meta = AnalysisSource::open_selection(
+            let source = AnalysisSource::open_selection(
                 store,
                 payload.project_id,
                 payload.spec,
                 rows.clone(),
                 expected,
                 job,
-            )?
-            .meta;
-            (meta, Arc::new(rows))
+            )?;
+            (source, Arc::new(rows))
         }
         "filtered" | "filteredExcept" => {
             let mut source =
@@ -251,10 +248,12 @@ pub fn get_comparison_rows(
                 source.exclude_rows(rows, job)?;
             }
             check_count(source.rows.len())?;
-            (source.meta, source.rows.into_ids())
+            let order = source.rows.clone().into_ids();
+            (source, order)
         }
         _ => return Err(AppError::InvalidInput("Unknown comparison scope.".into())),
     };
+    let meta = &snapshot.meta;
     let mut ids = order.to_vec();
     ids.sort_unstable();
     if ids.windows(2).any(|pair| pair[0] == pair[1]) {
@@ -286,17 +285,14 @@ pub fn get_comparison_rows(
     let mut remaining = (16usize * 1024 * 1024)
         .checked_sub(ids.len() * fields.len() * 64)
         .ok_or_else(too_large)?;
-    let mask = ComparisonMask::new(&meta, &ignored);
-    let projection = CellColumns::projection(&meta, fields.iter().copied());
-    let path = store.project_dir(&meta.id).join("data.parquet");
-    let mut reader = ProjectBatchReader::for_rows(&path, &projection, &ids)?;
+    let mask = ComparisonMask::new(meta, &ignored);
+    let projection = CellColumns::projection(meta, fields.iter().copied());
     let mut result = HashMap::with_capacity(ids.len());
-    let mut pending = ids.as_slice();
-    while let Some((batch, selected)) = reader.next_selected(&mut pending, job)? {
-        let columns = CellColumns::for_project(&batch.frame, fields.iter().copied(), &meta)?;
-        for &id in selected {
+    snapshot.visit_batches(&projection, ids.into_iter(), job, |frame, rows| {
+        let columns = CellColumns::for_project(frame, fields.iter().copied(), meta)?;
+        for (index, id) in rows {
             job.check_cancelled()?;
-            let mut cells = columns.row_cells(id - batch.offset, None)?;
+            let mut cells = columns.row_cells(index, None)?;
             mask.apply(&mut cells)?;
             for text in cells.values().filter_map(|c| c.text.as_ref()) {
                 remaining = remaining
@@ -305,7 +301,9 @@ pub fn get_comparison_rows(
             }
             result.insert(id, ComparedRow { index: id, cells });
         }
-    }
+        Ok(true)
+    })?;
+    snapshot.verify_revision()?;
     order
         .iter()
         .map(|index| result.remove(index).ok_or_else(result_changed))

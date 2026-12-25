@@ -73,24 +73,17 @@ pub fn time_analysis_with_job(
         job,
     )?;
     let projection = source.columns(std::slice::from_ref(&payload.column), "time analysis")?;
-    let column = source.read_column(&projection[0], job)?;
-    let kind = source.column_kind(&column, payload.as_datetime, job)?;
-    analyze_series_with_job(
-        &projection[0],
-        &column,
-        payload.gap_seconds,
-        payload.session_minutes,
-        payload.burst_window_seconds,
-        payload.burst_min,
-        kind,
-        column.datetime_format.as_ref(),
-        job,
-    )
-    .map_err(|error| {
-        if job.is_cancelled() {
-            AppError::Cancelled
-        } else {
-            error
-        }
+    source.analyze_column(&projection[0], payload.as_datetime, job, |column, kind| {
+        analyze_series_with_job(
+            &projection[0],
+            column,
+            payload.gap_seconds,
+            payload.session_minutes,
+            payload.burst_window_seconds,
+            payload.burst_min,
+            kind,
+            column.datetime_format.as_ref(),
+            job,
+        )
     })
 }

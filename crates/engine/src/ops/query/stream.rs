@@ -7,13 +7,13 @@ use crate::{
     error::AppError,
     jobs::JobContext,
     models::FlagEntry,
-    ops::row_set::RowSet,
+    ops::row_set::{RowSet, SelectedRows},
     project_io::{ProjectBatchReader, INTERNAL_ROW_ID, PROJECT_BATCH_ROWS},
 };
 
 use super::{
     search::PreparedQuery,
-    sort::{source_order, BatchSort},
+    sort::BatchSort,
     target::{append_matching_rows, QuerySpec},
 };
 
@@ -35,20 +35,15 @@ pub(super) fn resolve_batches(
         return Ok((Vec::new(), 0));
     }
     // Partitioning a batch needs source order, even for a sorted refinement.
-    let excluded = match cached_order {
+    let source = cached_order
+        .map(|rows| rows.in_source_order(total_rows, job))
+        .transpose()?;
+    let excluded = match &source {
         Some(RowSet::Range { excluded, .. }) if !excluded.is_empty() => Some(excluded.as_slice()),
         _ => None,
     };
+    let candidates = source.as_ref().and_then(RowSet::explicit);
     let cached_order = cached_order.and_then(RowSet::explicit);
-    let source_ids;
-    let candidates = match cached_order {
-        Some(rows) if rows.len() == total_rows => None,
-        Some(rows) if !rows.is_sorted() => {
-            source_ids = source_order(rows, job)?;
-            Some(source_ids.as_slice())
-        }
-        rows => rows,
-    };
     let mut filtered = Vec::new();
     let mut annotated_filtered = 0;
     if columns.is_empty() {
@@ -133,19 +128,13 @@ pub(super) fn resolve_batches(
         cached_order.filter(|order| filtered.len() > 1 && !order.is_sorted())
     {
         // Refinement preserves the certified order, including source-order ties.
-        let mut matching = vec![false; total_rows];
-        for (position, &id) in filtered.iter().enumerate() {
-            if position.is_multiple_of(4096) {
-                job.check_cancelled()?;
-            }
-            matching[id] = true;
-        }
+        let matching = SelectedRows::from_ids(total_rows, &filtered, job)?;
         filtered.clear();
         for (position, &id) in order.iter().enumerate() {
             if position.is_multiple_of(4096) {
                 job.check_cancelled()?;
             }
-            if matching[id] {
+            if matching.contains(id) {
                 filtered.push(id);
             }
         }

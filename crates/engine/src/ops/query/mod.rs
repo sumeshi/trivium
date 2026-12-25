@@ -21,6 +21,7 @@ pub(super) use project_target::{hash_row_ids, ordered_rows, resolve_population, 
 pub use project_target::{resolve_project_target, ResolvedProjectTarget};
 pub(crate) use result_cache::{cache_after_edit, cache_remove_project};
 pub use result_cache::{clear_result_cache, result_cache_stats, ResultCacheStats};
+pub(super) use sort::source_order;
 pub(crate) use sort::{apply_order, cancellable_order};
 pub use target::{QueryFilters, QuerySpec};
 #[cfg(feature = "test-support")]
@@ -353,7 +354,7 @@ fn query_rows(
     let prepared = page.prepare(store, &meta, &row_ids, &tx, job)?;
     let annotated_filtered =
         result.filtered_flag_count(key.as_ref(), version, total_rows, annotated_total, || {
-            let selected = SelectedRows::new(total_rows, &result.ids);
+            let selected = SelectedRows::new(total_rows, &result.ids, job)?;
             count_matching_flags_on(&tx, |id| selected.contains(id), job)
         })?;
     tx.commit().map_err(anyhow::Error::from)?;

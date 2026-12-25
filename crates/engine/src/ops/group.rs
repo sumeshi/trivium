@@ -211,7 +211,7 @@ fn build_tree(
     projected.extend(time_column.iter().cloned());
     projected.extend(json_kind::column(&source.meta).map(str::to_owned));
     let total = source.rows.len();
-    let selected = source.membership();
+    let selected = source.membership(job)?;
     let mut reader = source.selected_reader(&projected)?;
     let mut tree = GroupTreeBuilder::default();
     let mut path = Vec::with_capacity(resolved.len());
@@ -301,6 +301,7 @@ fn build_tree(
         );
     }
     job.check_cancelled()?;
+    source.verify_revision()?;
     if scanned != total {
         return Err(AppError::Conflict(
             "Group source rows changed while scanning.".into(),

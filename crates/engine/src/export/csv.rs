@@ -1,6 +1,6 @@
 use super::{
     annotations,
-    atomic::{validate_destination, write_atomically},
+    atomic::{validate_destination, write_atomically, PublishMode},
     csv_fields::{CsvRecord, MissingFields},
     csv_record_limit::write_checked_csv,
     headers::data_headers,
@@ -23,9 +23,9 @@ use crate::{
     value_utils::{anyvalue_text, json_kind},
 };
 use anyhow::Context;
-use polars::prelude::{CsvWriter, DataFrame, IdxCa, IdxSize, SerWriter};
+use polars::prelude::{CsvWriter, DataFrame, IdxCa, IdxSize, NewChunkedArray, SerWriter};
 use serde::{Deserialize, Serialize};
-use std::{io::Write, path::PathBuf};
+use std::{io::Write, path::Path};
 use uuid::Uuid;
 
 /// Export selection.
@@ -112,7 +112,9 @@ pub fn export_project_with_job(
             )))
         }
     };
-    let (source, flags) = AnalysisSource::open_matching(
+    let destination = Path::new(&payload.destination);
+    let validate = || validate_destination(destination, store, payload.allow_overwrite);
+    AnalysisSource::open_matching(
         store,
         payload.project_id,
         spec,
@@ -123,19 +125,31 @@ pub fn export_project_with_job(
             if let Some(mode) = selection {
                 source.rows.select(rows, mode, job)?;
             }
-            let flags = include_annotations
-                .then(|| source.annotations(tx, crate::storage::AnnotationFields::Full, job))
-                .transpose()?;
-            Ok((source, flags))
+            write_source(
+                &source,
+                include_annotations.then_some(tx),
+                payload.columns.as_deref(),
+                destination,
+                validate,
+                job,
+            )
         },
-    )?;
-    let destination = PathBuf::from(&payload.destination);
-    let validate = || validate_destination(&destination, store, payload.allow_overwrite);
-    let (columns, data_headers): (Vec<_>, Vec<_>) =
-        data_headers(&source.meta, payload.columns.as_deref())?
-            .into_iter()
-            .map(|(column, header)| (column.id.clone(), header.to_owned()))
-            .unzip();
+    )
+}
+
+fn write_source(
+    source: &AnalysisSource,
+    tx: Option<rusqlite::Transaction<'_>>,
+    requested: Option<&[String]>,
+    destination: &Path,
+    validate: impl Fn() -> Result<PublishMode, AppError>,
+    job: &JobContext,
+) -> Result<ExportResult, AppError> {
+    let include_annotations = tx.is_some();
+    let (columns, data_headers): (Vec<_>, Vec<_>) = data_headers(&source.meta, requested)?
+        .into_iter()
+        .map(|(column, header)| (column.id.clone(), header.to_owned()))
+        .unzip();
     if columns.is_empty() && !include_annotations {
         return Err(AppError::InvalidInput(
             "Select at least one output column.".into(),
@@ -192,7 +206,6 @@ pub fn export_project_with_job(
     if typed {
         projection.push(crate::project_io::INTERNAL_JSON_TYPES.to_owned());
     }
-    let reader = source.selected_reader(&projection)?;
     let fields = columns
         .iter()
         .map(|id| source.meta.require_column(id))
@@ -200,10 +213,10 @@ pub fn export_project_with_job(
     let reordered = source.rows.explicit().filter(|ids| !ids.is_sorted());
     let preserve_missing = source.meta.source_format.as_deref() == Some("csv");
     let mut missing = MissingFields::default();
-    let rows = write_atomically(&destination, job, validate, |workspace, writer| {
+    let rows = write_atomically(destination, job, validate, |workspace, writer| {
+        let mut reader = source.selected_reader(&projection)?;
         write_headers(writer, &headers)?;
         job.report_progress(1, Some(3), Some("Writing CSV".into()));
-        let mut reader = reader;
         let mut pending = source.rows.iter().enumerate().peekable();
         let mut ranks = reordered
             .map(|ids| {
@@ -239,61 +252,58 @@ pub fn export_project_with_job(
                     batch_ranks.push(rank);
                 }
             }
-            if ids.is_empty() {
-                continue;
-            }
-            let selected = batch
-                .frame
-                .take(&IdxCa::from_vec("".into(), local))
-                .context("failed to select export batch")?;
-            let mut output = if let Some(flags) = &flags {
-                annotations::annotation_series(
-                    annotations::build_annotations(&ids, flags)
-                        .context("failed to encode annotation tags")?,
-                    &plan,
-                )
-            } else {
-                Vec::new()
-            };
-            for field in &fields {
-                output.push(super::csv_fields::export_column(
-                    &selected,
-                    field,
-                    typed.then_some(source.meta.columns.len()),
-                )?);
-            }
-            let mut frame =
-                DataFrame::new_infer_height(output).context("failed to build export batch")?;
-            let missing = preserve_missing.then_some(&mut missing);
-            if let Some(sorter) = &mut sorter {
-                RecordSink::new(sorter, &batch_ranks, job).encode(|sink| {
-                    write_batch(
-                        sink,
-                        &mut frame,
-                        missing,
-                        job,
-                        "failed to encode sorted CSV batch",
-                    )
-                })?;
-            } else {
-                write_checked_csv(&mut *writer, |writer| {
-                    write_batch(
-                        writer,
-                        &mut frame,
-                        missing,
-                        job,
-                        "failed to write CSV batch",
-                    )
-                })?;
+            let mut start = 0;
+            while start < ids.len() {
+                let (count, mut output) =
+                    annotations::read_columns(tx.as_ref(), &ids[start..], &plan, job)?;
+                let end = start + count;
+                let selected = batch
+                    .frame
+                    .take(&IdxCa::from_slice("".into(), &local[start..end]))
+                    .context("failed to select export batch")?;
+                for field in &fields {
+                    output.push(super::csv_fields::export_column(
+                        &selected,
+                        field,
+                        typed.then_some(source.meta.columns.len()),
+                    )?);
+                }
+                let mut frame =
+                    DataFrame::new_infer_height(output).context("failed to build export batch")?;
+                let missing = preserve_missing.then_some(&mut missing);
+                if let Some(sorter) = &mut sorter {
+                    RecordSink::new(sorter, &batch_ranks[start..end], job).encode(|sink| {
+                        write_batch(
+                            sink,
+                            &mut frame,
+                            missing,
+                            job,
+                            "failed to encode sorted CSV batch",
+                        )
+                    })?;
+                } else {
+                    write_checked_csv(&mut *writer, |writer| {
+                        write_batch(
+                            writer,
+                            &mut frame,
+                            missing,
+                            job,
+                            "failed to write CSV batch",
+                        )
+                    })?;
+                }
+                start = end;
+                job.check_cancelled()?;
             }
             written += ids.len();
-            job.check_cancelled()?;
         }
         if written != source.rows.len() {
             return Err(AppError::Conflict(
                 "Export rows changed while reading source data.".into(),
             ));
         }
+        drop(tx);
+        source.verify_revision()?;
         if let Some(sorter) = sorter {
             job.report_progress(2, Some(3), Some("Ordering CSV".into()));
             sorter.finish(job)?.write_in_order(writer, written, job)?;

@@ -72,7 +72,7 @@ fn column_stats_with_limits(
         .map_err(anyhow::Error::from)?
         .dtype();
     let mut stats = StatsAccumulator::with_limits(&field.id, dtype, limits);
-    let selected = source.membership();
+    let selected = source.membership(job)?;
     while let Some(batch) = reader.next_with_job(job) {
         let batch = batch.map_err(AppError::from)?;
         let series = analysis_values(&batch.frame, field)?;
@@ -96,6 +96,7 @@ fn column_stats_with_limits(
     } else if needs_source_kind {
         result.kind = source.source_column_kind(&field.id, job)?.as_str().into();
     }
+    source.verify_revision()?;
     Ok(result)
 }
 

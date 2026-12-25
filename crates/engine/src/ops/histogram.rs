@@ -75,33 +75,26 @@ pub fn histogram_with_job(
                 tags: payload.tag_breakdown,
                 bookmarks: false,
             };
-            let flags = source.annotations(tx, fields, job)?;
+            let flags = source.annotations(&tx, fields, job)?;
             Ok((source, projection, flags))
         },
     )?;
-    let column = source.read_column(&projection[0], job)?;
-    let kind = source.column_kind(&column, payload.as_datetime, job)?;
     let range = payload
         .range
         .as_ref()
         .map(|range| (range.min.as_str(), range.max.as_str()));
-    histogram_series_annotated_kind(
-        &projection[0],
-        &column,
-        payload.buckets as usize,
-        range,
-        |row| flags.get(&row),
-        payload.focus,
-        kind,
-        payload.tag_breakdown,
-        column.datetime_format.as_ref(),
-        job,
-    )
-    .map_err(|error| {
-        if job.is_cancelled() {
-            AppError::Cancelled
-        } else {
-            error
-        }
+    source.analyze_column(&projection[0], payload.as_datetime, job, |column, kind| {
+        histogram_series_annotated_kind(
+            &projection[0],
+            column,
+            payload.buckets as usize,
+            range,
+            |row| flags.get(&row),
+            payload.focus,
+            kind,
+            payload.tag_breakdown,
+            column.datetime_format.as_ref(),
+            job,
+        )
     })
 }

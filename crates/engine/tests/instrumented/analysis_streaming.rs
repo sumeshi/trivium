@@ -2,18 +2,18 @@
 use crate::common;
 use std::collections::HashMap;
 use trivium_engine::annotation::AnnotationPatch;
-use trivium_engine::ops::rows::QueryFilters;
 use trivium_engine::{
     jobs::JobContext,
     ops::{
         self,
         export::ExportProjectPayload,
         flags::{update_annotation, UpdateAnnotationPayload},
-        rows::{QueryRowsPayload, QuerySpec},
+        histogram::HistogramPayload,
+        rows::{QueryFilters, QueryRowsPayload, QuerySpec, ResultRequest},
         stats::ColumnStatsPayload,
     },
     project_io::{
-        project_full_reads, project_read_stats, reset_project_read_counters,
+        project_full_reads, project_page_reads, project_read_stats, reset_project_read_counters,
         reset_project_read_stats, PROJECT_BATCH_ROWS,
     },
     store::ProjectsStore,
@@ -38,7 +38,8 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
             },
             format!("{:05}", (row * 3571) % ROWS),
             format!(
-                "2024-01-01T00:{:02}:{:02}.{:09}",
+                "2024-01-{:02}T00:{:02}:{:02}.{:09}",
+                if row % 20 == 0 { 21 } else { 1 },
                 (row / 60) % 60,
                 row % 60,
                 row
@@ -86,6 +87,41 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
     )
     .unwrap();
     assert_eq!(query.total_filtered_rows, 6667);
+    let focused = |spec, expected_result_token| {
+        ops::histogram::histogram_with_job(
+            &store,
+            ResultRequest {
+                action: HistogramPayload {
+                    project_id: id,
+                    column: common::id(&ids, "ts"),
+                    as_datetime: true,
+                    buckets: 2,
+                    spec,
+                    range: None,
+                    focus: true,
+                    tag_breakdown: false,
+                },
+                expected_result_token,
+            },
+            &JobContext::none(),
+        )
+    };
+    let unsorted = QuerySpec {
+        filters: spec.filters.clone(),
+        ..Default::default()
+    };
+    let token = query.result_token.unwrap();
+    let sorted = focused(spec.clone(), Some(token.clone())).unwrap();
+    let natural = focused(unsorted.clone(), None).unwrap();
+    assert_eq!(
+        sorted, natural,
+        "the table sort must not change the focus sample"
+    );
+    assert!(matches!(
+        focused(unsorted, Some(token)),
+        Err(trivium_engine::error::AppError::StaleResult(_))
+    ));
+
     reset_project_read_stats();
     reset_project_read_counters();
     let stats = ops::stats::column_stats_with_job(
@@ -181,7 +217,7 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
 
 #[test]
 fn dense_time_and_histogram_scans_respect_exclusions_and_source_ids_across_batches() {
-    use trivium_engine::project_io::{last_column_read_projection, project_page_reads};
+    use trivium_engine::project_io::last_column_read_projection;
     let _guard = common::serial();
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("events.csv");
@@ -194,12 +230,12 @@ fn dense_time_and_histogram_scans_respect_exclusions_and_source_ids_across_batch
             csv.write_record(["drop", "N/A", first[0]]).unwrap();
         } else {
             let batch = usize::from(row > PROJECT_BATCH_ROWS);
-            let label = if row % 2 == 0 {
-                first[1 - batch]
+            let (scope, label) = if row % 2 == 0 {
+                ("keep-a", first[1 - batch])
             } else {
-                last[1 - batch]
+                ("keep-b", last[1 - batch])
             };
-            csv.write_record(["keep", label, ""]).unwrap();
+            csv.write_record([scope, label, ""]).unwrap();
         }
     }
     csv.flush().unwrap();
@@ -221,7 +257,8 @@ fn dense_time_and_histogram_scans_respect_exclusions_and_source_ids_across_batch
     .unwrap();
     let mut scope = serde_json::json!({
         "projectId":id,"column":common::id(&ids,"ts"),"buckets":2,"tagBreakdown":true,
-        "search":"keep","searchColumns":[common::id(&ids,"scope")]
+        "search":"keep","searchColumns":[common::id(&ids,"scope")],
+        "sortKey":common::id(&ids,"scope"),"sortDirection":"asc"
     });
     let check_reads = || {
         // The filter may read its own projection before the analysis starts.
@@ -328,7 +365,8 @@ fn sparse_histograms_reuse_compact_hits_and_stream_wide_values() {
     let histogram = |column| {
         let payload = serde_json::from_value(serde_json::json!({
             "projectId": id, "column": common::id(&ids, column), "buckets": 5,
-            "search": "keep", "searchColumns": [common::id(&ids, "scope")]
+            "search": "keep", "searchColumns": [common::id(&ids, "scope")],
+            "sortKey": common::id(&ids, "short"), "sortDirection": "desc"
         }))
         .unwrap();
         reset_project_read_counters();
@@ -342,6 +380,7 @@ fn sparse_histograms_reuse_compact_hits_and_stream_wide_values() {
     assert!(compact.decoded_rows <= 2 * rows as u64, "{compact:?}");
     let (wide_counts, wide) = histogram("wide");
     assert_eq!(counts, wide_counts);
+    assert_eq!(project_page_reads(), 0);
     assert!(wide.decoded_rows > rows as u64, "{wide:?}");
     assert!(wide.max_batch_rows <= PROJECT_BATCH_ROWS as u64);
 }

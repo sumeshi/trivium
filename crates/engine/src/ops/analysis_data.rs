@@ -42,6 +42,7 @@ pub(super) fn analysis_values<'a>(
 pub(crate) struct AnalysisSource {
     pub meta: ProjectMeta,
     pub path: PathBuf,
+    revision: [u8; 32],
     pub rows: RowSet,
     pub result_token: Option<String>,
     pub annotation_version: storage::AnnotationVersion,
@@ -105,10 +106,13 @@ impl AnalysisSource {
         scope: MatchScope<'_>,
         extra: Option<crate::condition::Node>,
         job: &JobContext,
-        finish: impl FnOnce(Self, &rusqlite::Transaction<'_>) -> Result<T, AppError>,
+        finish: impl FnOnce(Self, rusqlite::Transaction<'_>) -> Result<T, AppError>,
     ) -> Result<T, AppError> {
         job.check_cancelled()?;
+        let path = store.project_dir(&project_id).join("data.parquet");
+        let revision = crate::source_identity::revision(&path);
         let (meta, _, mut db) = store.open_project_data(&project_id)?;
+        let revision = revision.map_err(anyhow::Error::from)?;
         spec.resolve_search_labels(&meta.columns)?;
         // Keep internal predicates outside the user's condition budget.
         if extra.as_ref().is_some_and(|node| node.reads_tags()) {
@@ -126,7 +130,6 @@ impl AnalysisSource {
         } else {
             extra
         };
-        let path = store.project_dir(&project_id).join("data.parquet");
         let columns = std::cell::OnceCell::new();
         let filter = |stage: QuerySpec, within| {
             let ids: &Vec<String> = columns.get_or_init(|| meta.column_ids());
@@ -168,21 +171,59 @@ impl AnalysisSource {
         finish(
             Self {
                 path,
+                revision,
                 meta,
                 rows: ids,
                 result_token,
                 annotation_version: ordered.version,
             },
-            &tx,
+            tx,
         )
+    }
+
+    pub(crate) fn verify_revision(&self) -> Result<(), AppError> {
+        if crate::source_identity::revision(&self.path).map_err(anyhow::Error::from)?
+            != self.revision
+        {
+            return Err(AppError::Conflict(
+                "The source data changed. Try again.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn visit_batches(
+        &self,
+        projection: &[String],
+        ids: impl Iterator<Item = usize>,
+        job: &JobContext,
+        mut visit: impl FnMut(
+            &DataFrame,
+            &mut dyn Iterator<Item = (usize, usize)>,
+        ) -> Result<bool, AppError>,
+    ) -> Result<(), AppError> {
+        let mut reader = self.selected_reader(projection)?;
+        let mut ids = ids.peekable();
+        while let Some(first) = ids.next() {
+            let page = reader.batch_at_row(first, job)?;
+            let range = page.offset..page.offset + page.frame.height();
+            let rest = std::iter::from_fn(|| ids.next_if(|id| range.contains(id)));
+            let mut rows = std::iter::once(first)
+                .chain(rest)
+                .map(|id| (id - page.offset, id));
+            if !visit(&page.frame, &mut rows)? {
+                break;
+            }
+        }
+        job.check_cancelled()
     }
 
     pub fn exclude_rows(&mut self, rows: Vec<usize>, job: &JobContext) -> Result<(), AppError> {
         self.rows.select(rows, SelectionMode::Exclude, job)
     }
 
-    pub fn membership(&self) -> SelectedRows {
-        SelectedRows::new(self.meta.total_records, &self.rows)
+    pub fn membership(&self, job: &JobContext) -> Result<SelectedRows, AppError> {
+        SelectedRows::new(self.meta.total_records, &self.rows, job)
     }
 
     pub fn annotations(
@@ -282,13 +323,13 @@ pub(super) fn scoped_annotations(
 ) -> Result<HashMap<usize, FlagEntry>, AppError> {
     job.check_cancelled()?;
     // Probe only enough entries to decide whether indexed lookups beat scanning annotations.
-    const SCAN_RATIO: usize = 4;
+    use storage::SCAN_RATIO;
     if let Some(ids) = rows
         .and_then(RowSet::explicit)
         .filter(|ids| ids.len() <= total / SCAN_RATIO)
     {
         let limit = ids.len() * SCAN_RATIO;
-        let count = storage::annotation_count_up_to(tx, limit)?;
+        let count = storage::annotation_count_up_to(tx, 0..=total.saturating_sub(1), limit)?;
         if count == 0 {
             return Ok(HashMap::new());
         }
@@ -305,7 +346,9 @@ pub(super) fn scoped_annotations(
             Ok(range.source_position(id).is_some())
         })?);
     }
-    let selected = rows.map(|rows| SelectedRows::new(total, rows));
+    let selected = rows
+        .map(|rows| SelectedRows::new(total, rows, job))
+        .transpose()?;
     Ok(storage::load_matching_flags_on(tx, fields, |id| {
         job.check_cancelled()?;
         Ok(selected.as_ref().is_none_or(|rows| rows.contains(id)))

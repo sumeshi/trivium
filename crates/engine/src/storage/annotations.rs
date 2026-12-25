@@ -116,13 +116,23 @@ impl AnnotationFields {
     }
 }
 
+/// Prefer indexed lookups when a scan would examine this many entries per hit.
+pub(crate) const SCAN_RATIO: usize = 4;
+
 pub(crate) fn annotation_count_up_to(
     tx: &rusqlite::Transaction<'_>,
+    range: std::ops::RangeInclusive<usize>,
     limit: usize,
 ) -> Result<usize> {
-    let count: i64 = tx.query_row(
-        "SELECT count(*) FROM (SELECT 1 FROM annotations LIMIT ?1)",
-        [i64::try_from(limit)?],
+    let mut statement = tx.prepare_cached(
+        "SELECT count(*) FROM (SELECT 1 FROM annotations WHERE row_id BETWEEN ?1 AND ?2 LIMIT ?3)",
+    )?;
+    let count: i64 = statement.query_row(
+        [
+            i64::try_from(*range.start())?,
+            i64::try_from(*range.end())?,
+            i64::try_from(limit)?,
+        ],
         |row| row.get(0),
     )?;
     Ok(usize::try_from(count)?)
@@ -208,20 +218,43 @@ pub(crate) fn visit_page_flags_on(
     fields: AnnotationFields,
     mut visit: impl FnMut(usize, Option<FlagEntry>) -> Result<bool>,
 ) -> Result<()> {
-    let sql = if fields.flags_only() {
-        "SELECT entry FROM annotations WHERE row_id=?1 AND flagged=1"
-    } else {
-        "SELECT entry FROM annotations WHERE row_id=?1"
+    let Some((&first, &last)) = rows.first().zip(rows.last()) else {
+        return Ok(());
     };
-    let mut statement = tx.prepare(sql)?;
-    for &index in rows {
-        let mut found = statement.query([i64::try_from(index)?])?;
-        let entry = match found.next()? {
-            Some(row) => fields.read(row.get_ref(0)?.as_str()?)?,
-            None => None,
-        };
-        if !visit(index, entry)? {
-            break;
+    // A source-ordered page can merge against one indexed range scan. Sparse
+    // or reordered pages use singleton ranges to preserve caller order.
+    let limit = rows.len().saturating_mul(SCAN_RATIO);
+    let scan = rows.is_sorted_by(|a, b| a < b)
+        && (last - first < limit || annotation_count_up_to(tx, first..=last, limit)? < limit);
+    let sql = if fields.flags_only() {
+        "SELECT row_id,entry FROM annotations WHERE row_id BETWEEN ?1 AND ?2 AND flagged=1 ORDER BY row_id"
+    } else {
+        "SELECT row_id,entry FROM annotations WHERE row_id BETWEEN ?1 AND ?2 ORDER BY row_id"
+    };
+    let mut statement = tx.prepare_cached(sql)?;
+    for span in rows.chunks(if scan { rows.len() } else { 1 }) {
+        let mut pending = span.iter().copied().peekable();
+        let mut found = statement.query([
+            i64::try_from(span[0])?,
+            i64::try_from(span[span.len() - 1])?,
+        ])?;
+        while let Some(row) = found.next()? {
+            let id = usize::try_from(row.get::<_, i64>(0)?)?;
+            while let Some(missing) = pending.next_if(|&index| index < id) {
+                if !visit(missing, None)? {
+                    return Ok(());
+                }
+            }
+            if pending.next_if_eq(&id).is_some()
+                && !visit(id, fields.read(row.get_ref(1)?.as_str()?)?)?
+            {
+                return Ok(());
+            }
+        }
+        for missing in pending {
+            if !visit(missing, None)? {
+                return Ok(());
+            }
         }
     }
     Ok(())

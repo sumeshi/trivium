@@ -55,6 +55,36 @@ impl RowSet {
         })
     }
 
+    /// Keep the cached display order intact when an aggregate only needs membership.
+    pub fn in_source_order(&self, total: usize, job: &JobContext) -> Result<Self, AppError> {
+        let Self::Ids(ids) = self else {
+            return Ok(self.clone());
+        };
+        if ids.len() == total {
+            return Ok(Self::all(total));
+        }
+        if ids.is_sorted() {
+            return Ok(self.clone());
+        }
+        if ids.len() <= total / 2 {
+            return Ok(super::query::source_order(ids, job)?.into());
+        }
+        let selected = SelectedRows::new(total, self, job)?;
+        let mut excluded = Vec::with_capacity(total - ids.len());
+        for id in 0..total {
+            if id.is_multiple_of(4096) {
+                job.check_cancelled()?;
+            }
+            if !selected.contains(id) {
+                excluded.push(id);
+            }
+        }
+        Ok(Self::Range {
+            total,
+            excluded: Arc::new(excluded),
+        })
+    }
+
     pub fn heap_bytes(&self) -> usize {
         let buffer = match self {
             Self::Range { excluded, .. } => excluded,
@@ -249,21 +279,40 @@ pub(crate) struct SelectedRows {
 }
 
 impl SelectedRows {
-    pub fn new(total: usize, rows: &RowSet) -> Self {
-        let words = (rows.len() != total).then(|| {
-            let (initial, ids) = match rows {
-                RowSet::Range { excluded, .. } => (u64::MAX, excluded),
-                RowSet::Ids(ids) => (0, ids),
-            };
-            let mut words = vec![initial; total.div_ceil(64)];
-            for &id in ids.iter() {
+    pub fn new(total: usize, rows: &RowSet, job: &JobContext) -> Result<Self, AppError> {
+        match rows {
+            RowSet::Range { excluded, .. } => Self::build(total, excluded, true, job),
+            RowSet::Ids(ids) => Self::from_ids(total, ids, job),
+        }
+    }
+
+    pub fn from_ids(total: usize, ids: &[usize], job: &JobContext) -> Result<Self, AppError> {
+        Self::build(total, ids, false, job)
+    }
+
+    fn build(
+        total: usize,
+        ids: &[usize],
+        excluded: bool,
+        job: &JobContext,
+    ) -> Result<Self, AppError> {
+        if (excluded && ids.is_empty()) || (!excluded && ids.len() == total) {
+            return Ok(Self { words: None, total });
+        }
+        let initial = if excluded { u64::MAX } else { 0 };
+        let mut words = vec![initial; total.div_ceil(64)];
+        for chunk in ids.chunks(4096) {
+            job.check_cancelled()?;
+            for &id in chunk {
                 if id < total {
                     words[id / 64] ^= 1 << (id % 64);
                 }
             }
-            words
-        });
-        Self { words, total }
+        }
+        Ok(Self {
+            words: Some(words),
+            total,
+        })
     }
 
     pub fn contains(&self, id: usize) -> bool {

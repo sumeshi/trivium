@@ -24,8 +24,9 @@ use crate::{
 };
 
 use super::{
-    analysis_data::selected_annotations,
+    analysis_data::{selected_annotations, AnalysisSource},
     derived_csv,
+    query::QuerySpec,
     row_set::RowSet,
     surround::{surrounding_indices, SurroundMode},
 };
@@ -52,12 +53,14 @@ pub fn open_nearby_csv(
     if payload.minutes == 0 {
         return Err(AppError::Message("Choose a positive time window.".into()));
     }
-    let (source, _) = store.project_data(&payload.project_id)?;
-    derived_csv::check_datetime_formats(&source, &payload.expected_datetime_formats)?;
+    let mut snapshot =
+        AnalysisSource::open(store, payload.project_id, QuerySpec::default(), None, job)?;
+    let source = &snapshot.meta;
+    derived_csv::check_datetime_formats(source, &payload.expected_datetime_formats)?;
     let column = source.require_column(&payload.column_id)?;
     let rows = surrounding_indices(
         store,
-        &source,
+        source,
         column,
         payload.row_index,
         SurroundMode::Window,
@@ -73,12 +76,11 @@ pub fn open_nearby_csv(
         timestamp_label,
         payload.minutes,
     );
-    let rows = RowSet::Ids(Arc::new(rows));
-    let flags = selected_annotations(store, &source, &rows, job)?;
+    snapshot.rows = RowSet::Ids(Arc::new(rows));
+    let flags = selected_annotations(store, source, &snapshot.rows, job)?;
     open_source_rows(
         store,
-        &source,
-        rows.into_ids(),
+        &snapshot,
         flags,
         &format!("nearby-{}m-{}", payload.minutes, source_row),
         description,
@@ -88,14 +90,15 @@ pub fn open_nearby_csv(
 
 pub(super) fn open_source_rows(
     store: &ProjectsStore,
-    source: &ProjectMeta,
-    rows: Arc<Vec<usize>>,
+    snapshot: &AnalysisSource,
     mut flags: HashMap<usize, FlagEntry>,
     prefix: &str,
     description: String,
     job: &JobContext,
 ) -> Result<ProjectSummary, AppError> {
+    let source = &snapshot.meta;
     crate::import::check_generated_columns(source.columns.len() + 1)?;
+    let rows = snapshot.rows.clone().into_ids();
     let mut remapped = HashMap::new();
     let input = store.row_origins(&source.id);
     let mut origins = Vec::new();
@@ -124,7 +127,7 @@ pub(super) fn open_source_rows(
         .collect::<Vec<_>>();
     let selected = SourceRows {
         store,
-        source,
+        snapshot,
         rows: &rows,
         job,
     };
@@ -223,7 +226,7 @@ fn write_json_record(
 
 struct SourceRows<'a> {
     store: &'a ProjectsStore,
-    source: &'a ProjectMeta,
+    snapshot: &'a AnalysisSource,
     rows: &'a [usize],
     job: &'a JobContext,
 }
@@ -235,7 +238,7 @@ impl SourceRows<'_> {
         builder: &csv::WriterBuilder,
         trace: &str,
     ) -> Result<derived_csv::RowTypes, AppError> {
-        let source = self.source;
+        let source = &self.snapshot.meta;
         let mut header = builder.from_writer(&mut *output);
         header
             .write_record(
@@ -289,8 +292,7 @@ impl SourceRows<'_> {
     ) -> Result<(), AppError> {
         let rows = self.rows;
         let job = self.job;
-        let path = self.store.project_dir(&self.source.id).join("data.parquet");
-        let mut reader = ProjectBatchReader::for_rows(&path, columns, rows)?;
+        let mut reader = ProjectBatchReader::for_rows(&self.snapshot.path, columns, rows)?;
         let progress = |written: usize| {
             job.report_progress(
                 written as u64,
@@ -312,7 +314,7 @@ impl SourceRows<'_> {
                 encode(output, &batch, &positions)?;
                 progress(written);
             }
-            return Ok(());
+            return self.snapshot.verify_revision();
         }
         // Interleaved timestamps would repeatedly decode the same batches.
         // Encode in source order, then merge the records by their output positions.
@@ -337,7 +339,7 @@ impl SourceRows<'_> {
                 continue;
             }
             let mut sink = RecordSink::new(&mut sorter, &positions, job);
-            if self.source.is_json() {
+            if self.snapshot.meta.is_json() {
                 sink = sink.json_lines();
             }
             let bytes = sink.encode(|writer| encode(writer, &batch, &positions))?;
@@ -349,6 +351,7 @@ impl SourceRows<'_> {
         }
         drop(ranks);
         drop(reader);
+        self.snapshot.verify_revision()?;
         sorter.finish(job)?.write_in_order(output, rows.len(), job)
     }
 }
