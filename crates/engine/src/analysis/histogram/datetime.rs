@@ -3,122 +3,25 @@ use std::collections::HashMap;
 use polars::prelude::Series;
 
 use crate::analysis::{
-    datetime::{parse_datetime_nanos, DateTimeFormat},
-    infer::{series_kind_for_rows_with_job, ColumnKind},
+    datetime::parse_datetime_nanos,
     temporal::{datetime_value_nanos, datetime_value_present},
 };
-use crate::models::FlagEntry;
+use crate::{jobs::JobContext, models::FlagEntry};
 
-use super::integer::IntegerBins;
-use super::tags::TagCounts;
-use super::values::format_nanos;
 use super::{
-    AnalysisColumn, AppError, Histogram, HistogramBucket, HistogramFlags, HistogramRangeInfo,
+    integer::IntegerBins, tags::TagCounts, AnalysisColumn, AppError, Histogram, HistogramRangeInfo,
+    HistogramSpec,
 };
 
-/// Shared histogram with manual flag counts. Initial timeline focus uses a
-/// bounded deterministic sample and preserves nanosecond precision.
-pub fn histogram_series_annotated(
-    column: &str,
-    series: &Series,
-    rows: &[usize],
-    buckets: usize,
-    range: Option<(&str, &str)>,
-    flags: &HashMap<usize, FlagEntry>,
-    focus: bool,
-) -> Result<Histogram, String> {
-    super::validate_bucket_count(buckets)?;
-    let job = crate::jobs::JobContext::none();
-    let kind = series_kind_for_rows_with_job(series, rows, &job).map_err(|e| e.to_string())?;
-    histogram_series_annotated_kind(
-        column,
-        &AnalysisColumn::series(series, rows),
-        buckets,
-        range,
-        |row| flags.get(&row),
-        focus,
-        kind,
-        false,
-        None,
-        &job,
-    )
-    .map_err(String::from)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn histogram_series_annotated_kind<'a>(
-    column: &str,
-    input: &AnalysisColumn<'_>,
-    buckets: usize,
-    range: Option<(&str, &str)>,
-    flags: impl Fn(usize) -> Option<&'a FlagEntry>,
-    focus: bool,
-    kind: ColumnKind,
-    tag_breakdown: bool,
-    format: Option<&DateTimeFormat>,
-    job: &crate::jobs::JobContext,
-) -> Result<Histogram, AppError> {
-    if kind == ColumnKind::Datetime {
-        return datetime_histogram(
-            column,
-            input,
-            buckets.max(1),
-            range,
-            flags,
-            focus,
-            tag_breakdown,
-            format,
-            job,
-        );
-    }
-    if tag_breakdown {
-        return Err(AppError::InvalidInput(
-            "Tag breakdown requires a datetime column.".into(),
-        ));
-    }
-    if super::uses_decimal_bins(kind, range) {
-        return super::float::histogram(column, input, buckets.max(1), range, flags, kind, job);
-    }
-    if kind != ColumnKind::Int {
-        return Err(AppError::InvalidInput(
-            "Column is not numeric or datetime.".into(),
-        ));
-    }
-    let bounds = range
-        .map(|(min, max)| {
-            Ok::<_, String>((super::parse_int_bound(min)?, super::parse_int_bound(max)?))
-        })
-        .transpose()
-        .map_err(AppError::InvalidInput)?;
-    super::integer_histogram(column, input, buckets, bounds, flags, job)
-}
-
-pub(super) fn add_flag(counts: &mut HistogramFlags, entry: Option<&FlagEntry>) {
-    let value = entry
-        .map(|entry| crate::flags::normalize_flag_value(&entry.flag))
-        .unwrap_or_default();
-    match value.as_str() {
-        "safe" => counts.safe += 1,
-        "suspicious" => counts.suspicious += 1,
-        "critical" => counts.critical += 1,
-        _ => counts.unflagged += 1,
-    }
-}
-
-fn output_buckets(buckets: usize, bins: Option<&IntegerBins>) -> Vec<HistogramBucket> {
-    (0..buckets)
-        .map(|index| HistogramBucket {
-            start: bins
-                .map(|bins| format_nanos(bins.edge(index)))
-                .unwrap_or_default(),
-            end: bins
-                .map(|bins| format_nanos(bins.edge(index + 1)))
-                .unwrap_or_default(),
-            count: 0,
-            flags: HistogramFlags::default(),
-            end_inclusive: bins.is_none_or(|bins| bins.end_inclusive(index)),
-        })
-        .collect()
+fn format_nanos(value: i128) -> String {
+    let Ok(nanos) = i64::try_from(value) else {
+        return value.to_string();
+    };
+    let seconds = nanos.div_euclid(1_000_000_000);
+    let subsecond = nanos.rem_euclid(1_000_000_000) as u32;
+    chrono::DateTime::from_timestamp(seconds, subsecond)
+        .map(|dt| dt.format("%Y-%m-%dT%H:%M:%S%.f").to_string())
+        .unwrap_or_else(|| value.to_string())
 }
 
 #[derive(Clone, Copy)]
@@ -132,19 +35,14 @@ enum Timestamp {
 // retaining an unbounded point vector for large selections.
 const CACHED_TIMESTAMPS: usize = 8 * 1024 * 1024 / size_of::<(usize, Timestamp)>();
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn datetime_histogram<'a>(
-    column: &str,
+pub(super) fn histogram(
+    spec: HistogramSpec<'_>,
     input: &AnalysisColumn<'_>,
-    buckets: usize,
-    range: Option<(&str, &str)>,
-    flags: impl Fn(usize) -> Option<&'a FlagEntry>,
-    focus: bool,
-    tag_breakdown: bool,
-    format: Option<&DateTimeFormat>,
-    job: &crate::jobs::JobContext,
+    flags: &HashMap<usize, FlagEntry>,
+    job: &JobContext,
 ) -> Result<Histogram, AppError> {
-    let explicit = range
+    let explicit = spec
+        .range
         .map(|(min, max)| {
             let parse = |text: &str| {
                 parse_datetime_nanos(text.trim())
@@ -164,7 +62,7 @@ pub(super) fn datetime_histogram<'a>(
         let cell = series.get(row).ok();
         match cell
             .as_ref()
-            .and_then(|value| datetime_value_nanos(value, format))
+            .and_then(|value| datetime_value_nanos(value, input.datetime_format.as_ref()))
         {
             Some(nanos) => Timestamp::Value(nanos),
             None if cell.as_ref().is_some_and(datetime_value_present) => Timestamp::Invalid,
@@ -196,7 +94,7 @@ pub(super) fn datetime_histogram<'a>(
             full_min = full_min.min(value);
             full_max = full_max.max(value);
             valid += 1;
-            if !focus {
+            if !spec.focus {
                 return Ok(());
             }
             if sample.len() < 4096 {
@@ -232,9 +130,12 @@ pub(super) fn datetime_histogram<'a>(
                 job.check_cancelled()
             }
         };
-    let bins = bounds.map(|(min, max)| IntegerBins::new(min, max, buckets));
-    let mut output = output_buckets(buckets, bins.as_ref());
-    let mut tags = tag_breakdown.then(|| TagCounts::new(buckets));
+    let bins = bounds.map(|(min, max)| IntegerBins::new(min, max, spec.buckets));
+    let mut output = bins.as_ref().map_or_else(
+        || super::empty_buckets(spec.buckets),
+        |bins| bins.buckets(format_nanos),
+    );
+    let mut tags = spec.tag_breakdown.then(|| TagCounts::new(spec.buckets));
     let (mut missing, mut invalid, mut outside) = (0, 0, 0);
     let mut position = 0;
     points(&mut |row, point| {
@@ -258,9 +159,8 @@ pub(super) fn datetime_histogram<'a>(
             outside += 1;
             return Ok(());
         };
-        let entry = flags(row);
-        output[index].count += 1;
-        add_flag(&mut output[index].flags, entry);
+        let entry = flags.get(&row);
+        output[index].record(entry);
         if let Some(tags) = &mut tags {
             tags.record(
                 index,
@@ -279,7 +179,7 @@ pub(super) fn datetime_histogram<'a>(
             tags.finish(
                 |record| {
                     points(&mut |row, point| {
-                        if let (Timestamp::Value(nanos), Some(entry)) = (point, flags(row)) {
+                        if let (Timestamp::Value(nanos), Some(entry)) = (point, flags.get(&row)) {
                             if let Some(index) =
                                 bins.as_ref().and_then(|bins| bins.index(i128::from(nanos)))
                             {
@@ -294,8 +194,8 @@ pub(super) fn datetime_histogram<'a>(
         })
         .transpose()?;
     Ok(Histogram {
-        column: column.into(),
-        kind: "datetime".into(),
+        column: spec.column.into(),
+        kind: spec.kind.as_str().into(),
         buckets: output,
         missing,
         invalid,
@@ -350,20 +250,23 @@ mod tests {
             tags: vec!["excluded".into()],
             ..entry.clone()
         };
-        let result = datetime_histogram(
-            "ts",
+        let flags = HashMap::from([
+            (0, entry.clone()),
+            (CACHED_TIMESTAMPS, entry),
+            (CACHED_TIMESTAMPS + 1, excluded),
+        ]);
+        let result = HistogramSpec {
+            column: "ts",
+            kind: crate::analysis::ColumnKind::Datetime,
+            buckets: 2,
+            range: None,
+            focus: true,
+            tag_breakdown: true,
+        }
+        .build(
             &AnalysisColumn::series(&series, &rows),
-            2,
-            None,
-            |row| match row {
-                0 | CACHED_TIMESTAMPS => Some(&entry),
-                _ if row > CACHED_TIMESTAMPS => Some(&excluded),
-                _ => None,
-            },
-            true,
-            true,
-            None,
-            &crate::jobs::JobContext::none(),
+            &flags,
+            &JobContext::none(),
         )
         .unwrap();
         assert!(result.auto_focused);

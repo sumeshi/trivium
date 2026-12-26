@@ -1,3 +1,15 @@
+use super::{
+    empty_buckets, AnalysisColumn, AppError, ColumnKind, FlagEntry, Histogram, HistogramBucket,
+    JobContext,
+};
+use crate::{
+    models::CellKind,
+    number::parse_canonical_i128,
+    value_utils::{anyvalue_to_search_string, json_kind},
+};
+use polars::prelude::{AnyValue, Series};
+use std::collections::HashMap;
+
 /// Equal-width integer bins. Unsigned distances cover the entire i128 domain;
 /// labels and membership use the same rounded-up boundaries.
 pub(super) struct IntegerBins {
@@ -26,14 +38,26 @@ impl IntegerBins {
         self.span / buckets * index + (self.span % buckets * index).div_ceil(buckets)
     }
 
-    pub(super) fn edge(&self, index: usize) -> i128 {
+    pub(super) fn buckets(&self, label: impl Fn(i128) -> String) -> Vec<HistogramBucket> {
+        (0..self.buckets)
+            .map(|index| {
+                HistogramBucket::new(
+                    label(self.edge(index)),
+                    label(self.edge(index + 1)),
+                    self.end_inclusive(index),
+                )
+            })
+            .collect()
+    }
+
+    fn edge(&self, index: usize) -> i128 {
         debug_assert!(index <= self.buckets);
         self.min
             .checked_add_unsigned(self.offset(index))
             .expect("integer bin edge lies between min and max")
     }
 
-    pub(super) fn end_inclusive(&self, index: usize) -> bool {
+    fn end_inclusive(&self, index: usize) -> bool {
         if self.span == 0 {
             index == 0
         } else {
@@ -70,10 +94,121 @@ impl IntegerBins {
     }
 }
 
+fn int_point(series: &Series, idx: usize, tag: u8) -> Option<i128> {
+    let value = series.get(idx).ok()?;
+    if value.is_null() {
+        return None;
+    }
+    if tag != json_kind::CSV && json_kind::cell_kind(tag, &value).ok()? != CellKind::Int {
+        return None;
+    }
+    match value {
+        AnyValue::Null => None,
+        AnyValue::Int8(value) => Some(i128::from(value)),
+        AnyValue::Int16(value) => Some(i128::from(value)),
+        AnyValue::Int32(value) => Some(i128::from(value)),
+        AnyValue::Int64(value) => Some(i128::from(value)),
+        AnyValue::UInt8(value) => Some(i128::from(value)),
+        AnyValue::UInt16(value) => Some(i128::from(value)),
+        AnyValue::UInt32(value) => Some(i128::from(value)),
+        AnyValue::UInt64(value) => Some(i128::from(value)),
+        _ => canonical_i128(&value),
+    }
+}
+
+fn canonical_i128(value: &AnyValue) -> Option<i128> {
+    let text = anyvalue_to_search_string(value)?;
+    parse_canonical_i128(text.trim())
+}
+
+pub(super) fn histogram(
+    column: &str,
+    input: &AnalysisColumn<'_>,
+    buckets: usize,
+    mut range: Option<(i128, i128)>,
+    flags: &HashMap<usize, FlagEntry>,
+    job: &JobContext,
+) -> Result<Histogram, AppError> {
+    if range.is_some_and(|(min, max)| min > max) {
+        return Err(AppError::InvalidInput(
+            "Invalid range: min is greater than max.".into(),
+        ));
+    }
+    if range.is_none() {
+        input.visit(job, |cell| {
+            if let Some(value) = int_point(cell.series, cell.row, cell.tag) {
+                range = Some(match range {
+                    Some((min, max)) => (min.min(value), max.max(value)),
+                    None => (value, value),
+                });
+            }
+            Ok(())
+        })?;
+    }
+    let mut missing = 0;
+    let mut outside = 0;
+    let buckets = if let Some((min, max)) = range {
+        let bins = IntegerBins::new(min, max, buckets);
+        let mut output = bins.buckets(|value| value.to_string());
+        input.visit(job, |cell| {
+            match int_point(cell.series, cell.row, cell.tag) {
+                None => missing += 1,
+                Some(value) => match bins.index(value) {
+                    Some(index) => output[index].record(flags.get(&cell.source)),
+                    None => outside += 1,
+                },
+            }
+            Ok(())
+        })?;
+        output
+    } else {
+        missing = input.len() as u64;
+        empty_buckets(buckets)
+    };
+    job.check_cancelled()?;
+    Ok(Histogram {
+        column: column.to_string(),
+        kind: ColumnKind::Int.as_str().to_string(),
+        buckets,
+        missing,
+        invalid: 0,
+        outside,
+        full_range: None,
+        auto_focused: false,
+        tags: None,
+        annotation_snapshot: None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::IntegerBins;
+    use super::*;
+    use crate::jobs::{queue_job, request_cancel, JobKind};
+    use polars::prelude::NamedFrom;
 
+    #[test]
+    fn integer_histogram_loops_observe_cancellation() {
+        let guard = queue_job(JobKind::Analysis, None).unwrap();
+        request_cancel(guard.id());
+        let job = JobContext::with_job(guard, None);
+        let series = Series::new("n".into(), (0..2048).collect::<Vec<i64>>());
+        let rows: Vec<usize> = (0..series.len()).collect();
+        for range in [None, Some((1, 2))] {
+            assert_eq!(
+                histogram(
+                    "n",
+                    &AnalysisColumn::series(&series, &rows),
+                    2,
+                    range,
+                    &HashMap::new(),
+                    &job
+                )
+                .unwrap_err()
+                .to_string(),
+                "Cancelled."
+            );
+        }
+    }
     #[test]
     fn every_integer_lands_in_its_advertised_bounds() {
         for min in -8..=8 {

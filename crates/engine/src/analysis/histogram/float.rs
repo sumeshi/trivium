@@ -1,19 +1,16 @@
 //! Decimal axis spacing and exact membership in the displayed boundaries.
-use std::mem::size_of;
+use std::{collections::HashMap, mem::size_of};
 
 use polars::prelude::Series;
 
 use crate::{
-    analysis::infer::ColumnKind,
     jobs::JobContext,
     models::{CellKind, FlagEntry},
     number::ExactNumber,
     value_utils::{bounded_text::present_text, json_kind},
 };
 
-use super::{
-    annotated::add_flag, AnalysisColumn, AppError, Histogram, HistogramBucket, HistogramFlags,
-};
+use super::{AnalysisColumn, AppError, Histogram, HistogramBucket, HistogramSpec};
 
 mod decimal;
 use decimal::DecimalAxis;
@@ -186,32 +183,28 @@ impl ExactBins {
 
     fn empty_buckets(&self) -> Vec<HistogramBucket> {
         (0..self.edges.len() - 1)
-            .map(|index| HistogramBucket {
-                start: self.edges[index].label.clone(),
-                end: self.edges[index + 1].label.clone(),
-                count: 0,
-                flags: HistogramFlags::default(),
-                end_inclusive: if self.constant {
-                    index == 0
-                } else {
-                    index + 2 == self.edges.len()
-                },
+            .map(|index| {
+                HistogramBucket::new(
+                    self.edges[index].label.clone(),
+                    self.edges[index + 1].label.clone(),
+                    if self.constant {
+                        index == 0
+                    } else {
+                        index + 2 == self.edges.len()
+                    },
+                )
             })
             .collect()
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn histogram<'a>(
-    column: &str,
+pub(super) fn histogram(
+    spec: HistogramSpec<'_>,
     input: &AnalysisColumn<'_>,
-    buckets: usize,
-    range: Option<(&str, &str)>,
-    flags: impl Fn(usize) -> Option<&'a FlagEntry>,
-    kind: ColumnKind,
+    flags: &HashMap<usize, FlagEntry>,
     job: &JobContext,
 ) -> Result<Histogram, AppError> {
-    let bounds = match range {
+    let bounds = match spec.range {
         Some((min, max)) => {
             let min = Point::parse(min, MAX_BOUNDARY_BYTES)
                 .map_err(AppError::InvalidInput)?
@@ -224,8 +217,8 @@ pub(super) fn histogram<'a>(
         None => extents(input, job)?,
     };
     let mut result = Histogram {
-        column: column.into(),
-        kind: kind.as_str().to_string(),
+        column: spec.column.into(),
+        kind: spec.kind.as_str().to_string(),
         buckets: Vec::new(),
         missing: 0,
         invalid: 0,
@@ -236,12 +229,13 @@ pub(super) fn histogram<'a>(
         annotation_snapshot: None,
     };
     let bins = bounds
-        .map(|(min, max)| ExactBins::new(min, max, buckets, job))
+        .map(|(min, max)| ExactBins::new(min, max, spec.buckets, job))
         .transpose()
         .map_err(AppError::InvalidInput)?;
-    result.buckets = bins
-        .as_ref()
-        .map_or_else(|| super::empty_buckets(buckets), ExactBins::empty_buckets);
+    result.buckets = bins.as_ref().map_or_else(
+        || super::empty_buckets(spec.buckets),
+        ExactBins::empty_buckets,
+    );
     let available =
         MAX_BOUNDARY_BYTES.saturating_sub(bins.as_ref().map_or(0, |bins| bins.retained));
     // Auto range needs a first pass for two exact extrema. Count in this pass,
@@ -259,9 +253,7 @@ pub(super) fn histogram<'a>(
             Sample::Value(point) => point,
         };
         if let Some(index) = bins.as_ref().and_then(|bins| bins.index(&point)) {
-            let bucket = &mut result.buckets[index];
-            bucket.count += 1;
-            add_flag(&mut bucket.flags, flags(cell.source));
+            result.buckets[index].record(flags.get(&cell.source));
         } else {
             result.outside += 1;
         }

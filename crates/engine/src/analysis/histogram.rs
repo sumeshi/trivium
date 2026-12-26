@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use polars::prelude::Series;
 
 use crate::{
@@ -7,16 +9,10 @@ use crate::{
     models::FlagEntry,
     ops::analysis_data::AnalysisColumn,
 };
-mod annotated;
+mod datetime;
 mod float;
 mod integer;
 mod tags;
-mod values;
-
-pub use annotated::histogram_series_annotated;
-pub(crate) use annotated::histogram_series_annotated_kind;
-use integer::IntegerBins;
-use values::int_point;
 
 pub const DEFAULT_BUCKETS: usize = 50;
 /// Caller-controlled histogram output stays bounded, including empty buckets.
@@ -45,6 +41,28 @@ pub struct HistogramBucket {
     pub count: u64,
     pub flags: HistogramFlags,
     pub end_inclusive: bool,
+}
+
+impl HistogramBucket {
+    fn new(start: String, end: String, end_inclusive: bool) -> Self {
+        Self {
+            start,
+            end,
+            count: 0,
+            flags: HistogramFlags::default(),
+            end_inclusive,
+        }
+    }
+
+    fn record(&mut self, entry: Option<&FlagEntry>) {
+        self.count += 1;
+        match entry.and_then(|e| crate::flags::recognized_flag_value(&e.flag)) {
+            Some("safe") => self.flags.safe += 1,
+            Some("suspicious") => self.flags.suspicious += 1,
+            Some("critical") => self.flags.critical += 1,
+            _ => self.flags.unflagged += 1,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, PartialEq, Eq, ts_rs::TS)]
@@ -130,153 +148,87 @@ pub fn histogram_series_ranged(
     buckets: usize,
     range: Option<(&str, &str)>,
 ) -> Result<Histogram, String> {
-    validate_bucket_count(buckets)?;
-    let job = crate::jobs::JobContext::none();
-    let mut result = histogram_series_annotated_kind(
+    let mut result = histogram_series_annotated(
         column,
-        &AnalysisColumn::series(series, row_indices),
+        series,
+        row_indices,
         buckets,
         range,
-        |_| None,
+        &HashMap::new(),
         false,
-        series_kind_for_rows_with_job(series, row_indices, &job).map_err(|e| e.to_string())?,
-        false,
-        None,
-        &job,
     )?;
     // Only the timeline response includes full-range navigation metadata.
     result.full_range = None;
     Ok(result)
 }
 
-fn uses_decimal_bins(kind: ColumnKind, range: Option<(&str, &str)>) -> bool {
-    match kind {
-        ColumnKind::Float => true,
-        // A range saved from a broader float scope stays usable after the
-        // selected values narrow to integers. Keep existing i128 bins for
-        // automatic and explicitly integer ranges.
-        ColumnKind::Int => range.is_some_and(|(min, max)| {
-            min.trim().parse::<i128>().is_err() || max.trim().parse::<i128>().is_err()
-        }),
-        _ => false,
-    }
-}
-
-fn parse_int_bound(text: &str) -> Result<i128, String> {
-    text.trim()
-        .parse::<i128>()
-        .map_err(|_| format!("Invalid range bound: {text}"))
-}
-
-fn integer_histogram<'a>(
+/// Include per-bucket flag counts and optional initial focus for datetime series.
+pub fn histogram_series_annotated(
     column: &str,
-    input: &AnalysisColumn<'_>,
+    series: &Series,
+    rows: &[usize],
     buckets: usize,
-    mut range: Option<(i128, i128)>,
-    flags: impl Fn(usize) -> Option<&'a FlagEntry>,
-    job: &JobContext,
-) -> Result<Histogram, AppError> {
-    if range.is_some_and(|(min, max)| min > max) {
-        return Err(AppError::InvalidInput(
-            "Invalid range: min is greater than max.".into(),
-        ));
-    }
-    if range.is_none() {
-        input.visit(job, |cell| {
-            if let Some(value) = int_point(cell.series, cell.row, cell.tag) {
-                range = Some(match range {
-                    Some((min, max)) => (min.min(value), max.max(value)),
-                    None => (value, value),
-                });
-            }
-            Ok(())
-        })?;
-    }
-    let mut missing = 0;
-    let mut outside = 0;
-    let buckets = if let Some((min, max)) = range {
-        let bins = IntegerBins::new(min, max, buckets);
-        let mut output: Vec<_> = (0..buckets)
-            .map(|index| HistogramBucket {
-                start: bins.edge(index).to_string(),
-                end: bins.edge(index + 1).to_string(),
-                count: 0,
-                flags: HistogramFlags::default(),
-                end_inclusive: bins.end_inclusive(index),
-            })
-            .collect();
-        input.visit(job, |cell| {
-            match int_point(cell.series, cell.row, cell.tag) {
-                None => missing += 1,
-                Some(value) => match bins.index(value) {
-                    Some(index) => {
-                        output[index].count += 1;
-                        annotated::add_flag(&mut output[index].flags, flags(cell.source));
-                    }
-                    None => outside += 1,
-                },
-            }
-            Ok(())
-        })?;
-        output
-    } else {
-        missing = input.len() as u64;
-        empty_buckets(buckets)
-    };
-    job.check_cancelled()?;
-    Ok(Histogram {
-        column: column.to_string(),
-        kind: ColumnKind::Int.as_str().to_string(),
+    range: Option<(&str, &str)>,
+    flags: &HashMap<usize, FlagEntry>,
+    focus: bool,
+) -> Result<Histogram, String> {
+    validate_bucket_count(buckets)?;
+    let job = JobContext::none();
+    let kind = series_kind_for_rows_with_job(series, rows, &job).map_err(|e| e.to_string())?;
+    HistogramSpec {
+        column,
+        kind,
         buckets,
-        missing,
-        invalid: 0,
-        outside,
-        full_range: None,
-        auto_focused: false,
-        tags: None,
-        annotation_snapshot: None,
-    })
+        range,
+        focus,
+        tag_breakdown: false,
+    }
+    .build(&AnalysisColumn::series(series, rows), flags, &job)
+    .map_err(String::from)
+}
+
+pub(crate) struct HistogramSpec<'a> {
+    pub column: &'a str,
+    pub kind: ColumnKind,
+    pub buckets: usize,
+    pub range: Option<(&'a str, &'a str)>,
+    pub focus: bool,
+    pub tag_breakdown: bool,
+}
+
+impl HistogramSpec<'_> {
+    pub fn build(
+        self,
+        input: &AnalysisColumn<'_>,
+        flags: &HashMap<usize, FlagEntry>,
+        job: &JobContext,
+    ) -> Result<Histogram, AppError> {
+        if self.kind == ColumnKind::Datetime {
+            return datetime::histogram(self, input, flags, job);
+        }
+        if self.tag_breakdown {
+            return Err(AppError::InvalidInput(
+                "Tag breakdown requires a datetime column.".into(),
+            ));
+        }
+        if self.kind == ColumnKind::Int {
+            // Decimal bounds remain valid when a filter narrows a float column to integers.
+            let bounds = self
+                .range
+                .and_then(|(min, max)| Some((min.trim().parse().ok()?, max.trim().parse().ok()?)));
+            if self.range.is_none() || bounds.is_some() {
+                return integer::histogram(self.column, input, self.buckets, bounds, flags, job);
+            }
+        }
+        match self.kind {
+            ColumnKind::Int | ColumnKind::Float => float::histogram(self, input, flags, job),
+            _ => Err(AppError::InvalidInput(
+                "Column is not numeric or datetime.".into(),
+            )),
+        }
+    }
 }
 
 fn empty_buckets(buckets: usize) -> Vec<HistogramBucket> {
-    (0..buckets)
-        .map(|_| HistogramBucket {
-            start: String::new(),
-            end: String::new(),
-            count: 0,
-            flags: HistogramFlags::default(),
-            end_inclusive: true,
-        })
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::jobs::{queue_job, request_cancel, JobKind};
-    use polars::prelude::NamedFrom;
-
-    #[test]
-    fn integer_histogram_loops_observe_cancellation() {
-        let guard = queue_job(JobKind::Analysis, None).unwrap();
-        request_cancel(guard.id());
-        let job = JobContext::with_job(guard, None);
-        let series = Series::new("n".into(), (0..2048).collect::<Vec<i64>>());
-        let rows: Vec<usize> = (0..series.len()).collect();
-        for range in [None, Some((1, 2))] {
-            assert_eq!(
-                integer_histogram(
-                    "n",
-                    &AnalysisColumn::series(&series, &rows),
-                    2,
-                    range,
-                    |_| None,
-                    &job
-                )
-                .unwrap_err()
-                .to_string(),
-                "Cancelled."
-            );
-        }
-    }
+    vec![HistogramBucket::new(String::new(), String::new(), true); buckets]
 }

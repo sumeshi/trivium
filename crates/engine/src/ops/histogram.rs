@@ -2,7 +2,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::analysis::histogram::{
-    histogram_series_annotated_kind, validate_bucket_count, Histogram, DEFAULT_BUCKETS,
+    validate_bucket_count, Histogram, HistogramSpec, DEFAULT_BUCKETS,
 };
 use crate::error::AppError;
 use crate::jobs::JobContext;
@@ -85,18 +85,15 @@ pub fn histogram_with_job(
         .map(|range| (range.min.as_str(), range.max.as_str()));
     let snapshot = source.annotation_version;
     source.analyze_column(&projection[0], payload.as_datetime, job, |column, kind| {
-        let mut result = histogram_series_annotated_kind(
-            &projection[0],
-            column,
-            payload.buckets as usize,
-            range,
-            |row| flags.get(&row),
-            payload.focus,
+        let mut result = HistogramSpec {
+            column: &projection[0],
             kind,
-            payload.tag_breakdown,
-            column.datetime_format.as_ref(),
-            job,
-        )?;
+            buckets: payload.buckets as usize,
+            range,
+            focus: payload.focus,
+            tag_breakdown: payload.tag_breakdown,
+        }
+        .build(column, &flags, job)?;
         result.annotation_snapshot = Some(snapshot);
         Ok(result)
     })
