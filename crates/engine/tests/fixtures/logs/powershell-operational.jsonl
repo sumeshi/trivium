@@ -1,0 +1,2 @@
+{"Event":{"System":{"EventID":4104,"Channel":"Microsoft-Windows-PowerShell/Operational","Computer":"rdp01.example.test","TimeCreated":{"SystemTime":"2026-01-01T00:00:03.1234567Z"}},"EventData":{"ScriptBlockText":"Get-Date","MessageNumber":1,"MessageTotal":1}}}
+{"Event":{"System":{"EventID":4104,"Channel":"Microsoft-Windows-PowerShell/Operational","Computer":"rdp01.example.test","TimeCreated":{"SystemTime":"2026-01-01T00:00:03.1234568Z"}},"EventData":{"ScriptBlockText":"Get-Culture","MessageNumber":1,"MessageTotal":1}}}

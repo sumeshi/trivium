@@ -1,0 +1,3 @@
+date-time,client-ip,server-hostname,source,event-id,message-id,recipient-address,message-subject,sender-address
+2025-12-31T23:59:55.528Z,203.0.113.42,mail01.example.test,SMTP,RECEIVE,<report-42@example.test>,team@example.test,"Report, draft",alex@example.test
+2026-01-01T00:00:01.004Z,192.0.2.25,mail02.example.test,STOREDRIVER,DELIVER,<report-42@example.test>,team@example.test,"Report, draft",alex@example.test

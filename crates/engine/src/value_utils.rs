@@ -271,6 +271,9 @@ fn build_value_cell(
             } else {
                 text.into_owned()
             };
+            let publish_precision = truncated
+                || format.is_some()
+                || (datetime.is_some() && text.trim_start().starts_with("audit("));
             Cell {
                 text: Some(text),
                 kind,
@@ -279,7 +282,7 @@ fn build_value_cell(
                 truncated,
                 length: Some(length),
                 datetime_nanos: datetime.map(|(nanos, _)| nanos.to_string()),
-                datetime_fraction_digits: if truncated || format.is_some() {
+                datetime_fraction_digits: if publish_precision {
                     datetime.map(|(_, digits)| digits)
                 } else {
                     None

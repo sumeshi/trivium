@@ -134,6 +134,10 @@ calls.at(-1).resolve({valid:false,hint:'Use an ISO timestamp.',values:[{valid:fa
 await flush();
 assert.equal(control.$capture_state().checkMessage,'Invalid timestamp.');
 assert.equal(control.$capture_state().invalid,true);
+projectDetail.update(detail=>({...detail,project:{meta:{id:'case',datetime_formats:{timestamp:'unix_ms'}}}}));
+control.$set({node:node('timestamp','ge','1767225598012')});await flush();await check();
+assert.equal(calls.at(-1).request.kind,'string');
+assert.match(control.$capture_state().inputHint,/exact numbers or timestamps/);
 control.$set({node:node('text','contains','')});await flush();
 assert.equal(control.$capture_state().checkMessage,'');
 assert.match(control.$capture_state().inputHint,/Enter text to apply this rule/);

@@ -329,7 +329,7 @@ fn create_project_impl(
         has_json_types: imported.has_json_types,
         columns: imported.columns,
         json_parents: None,
-        datetime_formats: None,
+        datetime_formats: imported.datetime_formats,
     };
     metadata.resolve_json_parents();
 

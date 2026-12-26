@@ -1,0 +1,2 @@
+{"timestamp":"2025-12-31 15:59:58.003400-0800","messageType":"Default","processImagePath":"/usr/libexec/airportd","subsystem":"com.apple.wifi","eventMessage":"Joined network Office"}
+{"timestamp":"2025-12-31 16:00:01.000007-0800","messageType":"Info","processImagePath":"/usr/libexec/configd","subsystem":"com.apple.SystemConfiguration","eventMessage":"Network configuration changed"}

@@ -1,0 +1,3 @@
+timestamp,c-ip,sc-status,cs-method,cs-host,cs-uri-stem,x-edge-result-type,x-edge-location
+1767225598.015,203.0.113.42,200,GET,portal.example.test,/login,Miss,NRT12-C1
+1767225603.120,203.0.113.42,200,GET,portal.example.test,/files/report%20draft.pdf,Hit,NRT12-C1

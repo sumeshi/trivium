@@ -1,0 +1,2 @@
+{"time":"2025-12-31T23:59:55.090510Z","thread":0,"label":"System","subsystem":"Server","err_code":10116,"err_symbol":"ER_SERVER_STARTING","msg":"/usr/sbin/mysqld (mysqld 8.0.40) starting as process 1051"}
+{"time":"2025-12-31T23:59:56.156008Z","thread":0,"label":"System","subsystem":"Server","err_code":10931,"err_symbol":"ER_SERVER_READY_FOR_CONNECTIONS","msg":"/usr/sbin/mysqld: ready for connections. Version: '8.0.40'  socket: '/run/mysqld/mysqld.sock'  port: 3306"}

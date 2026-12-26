@@ -1,0 +1,4 @@
+[
+  {"time_usec":1767225598123456,"page_transition":"TYPED","title":"Sign in","url":"https://portal.example.test/login"},
+  {"time_usec":1767225603000001,"page_transition":"LINK","title":"Report, draft","url":"https://portal.example.test/files/report%20draft.pdf"}
+]

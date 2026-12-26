@@ -1,10 +1,13 @@
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+};
 
 use polars::prelude::DataFrame;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    analysis::{infer::KindFlags, ColumnKind},
+    analysis::{datetime::DateTimeColumn, infer::KindFlags, ColumnKind},
     error::AppError,
     jobs::JobContext,
     models::{ColumnMeta, ProjectMeta},
@@ -21,7 +24,7 @@ use crate::{
 const PROFILE_KEY: &str = "column_profile";
 // Type hints are derived from parser semantics as well as Parquet contents.
 // Increment when a parser change can alter column classification.
-const INFERENCE_VERSION: u32 = 8;
+const INFERENCE_VERSION: u32 = 9;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Signature {
@@ -49,9 +52,35 @@ pub(super) struct ColumnProfile {
 }
 
 #[derive(Default)]
-pub(super) struct KindAccumulator(HashMap<String, KindFlags>);
+pub(super) struct KindAccumulator {
+    kinds: HashMap<String, KindFlags>,
+    candidates: HashMap<String, DateTimeColumn>,
+}
 
 impl KindAccumulator {
+    // Only original imports infer formats. Derived views inherit column settings
+    // and rebuilding a cached profile must never undo a user's reset.
+    pub fn for_import(columns: &[ColumnMeta], generated: bool) -> Self {
+        let mut profile = Self::default();
+        if !generated {
+            for column in columns {
+                if let Some(candidate) = DateTimeColumn::new(&column.source) {
+                    profile.candidates.insert(column.id.clone(), candidate);
+                }
+            }
+        }
+        profile
+    }
+
+    pub fn datetime_formats(&self) -> Option<BTreeMap<String, String>> {
+        let formats: BTreeMap<_, _> = self
+            .candidates
+            .iter()
+            .filter_map(|(name, candidate)| Some((name.clone(), candidate.pattern()?.to_owned())))
+            .collect();
+        (!formats.is_empty()).then_some(formats)
+    }
+
     pub fn observe(
         &mut self,
         frame: &DataFrame,
@@ -60,16 +89,32 @@ impl KindAccumulator {
     ) -> Result<(), AppError> {
         for column in columns {
             let name = &column.id;
-            if self
-                .0
+            let complete = self
+                .kinds
                 .get(name)
-                .is_some_and(|flags| flags.nonblank_kind() == ColumnKind::String)
-            {
+                .is_some_and(|flags| flags.nonblank_kind() == ColumnKind::String);
+            let candidate = self.candidates.get_mut(name);
+            if complete && candidate.is_none() {
                 continue;
             }
             let values = analysis_values(frame, column)?;
+            if let Some(candidate) = candidate {
+                let strings = values.str().map_err(anyhow::Error::from)?;
+                for (row, text) in strings.iter().enumerate() {
+                    if row % 1024 == 0 {
+                        job.check_cancelled()?;
+                    }
+                    if text.is_some_and(|text| !candidate.accepts(text)) {
+                        self.candidates.remove(name);
+                        break;
+                    }
+                }
+                if complete {
+                    continue;
+                }
+            }
             let tags = json_kind::stored_tag_column(frame, columns.len(), column.order)?;
-            let flags = self.0.entry(name.clone()).or_default();
+            let flags = self.kinds.entry(name.clone()).or_default();
             if let Some(tags) = tags {
                 flags.observe_rows_tagged(values, &tags, 0..values.len(), job)?;
             } else {
@@ -82,9 +127,9 @@ impl KindAccumulator {
     pub fn finish(mut self, columns: &[ColumnMeta]) -> HashMap<String, String> {
         for column in columns {
             let name = &column.id;
-            self.0.entry(name.clone()).or_default();
+            self.kinds.entry(name.clone()).or_default();
         }
-        self.0
+        self.kinds
             .into_iter()
             .map(|(name, flags)| (name, flags.finish().as_str().to_string()))
             .collect()

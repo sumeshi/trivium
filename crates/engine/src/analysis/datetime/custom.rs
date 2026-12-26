@@ -1,12 +1,28 @@
-use std::{collections::HashSet, fmt::Write};
+use std::{collections::HashSet, fmt::Write, sync::LazyLock};
 
 use regex::Regex;
 
-use super::{captured_datetime, MAX_TIMESTAMP_BYTES};
+use super::{captured_datetime, captured_datetime_in_window, UnixUnit, CLOCK, MAX_TIMESTAMP_BYTES};
 use crate::error::AppError;
 
 #[derive(Debug, Clone)]
-pub(crate) struct DateTimeFormat(Regex);
+pub(crate) enum DateTimeFormat {
+    Pattern(Regex),
+    Unix(UnixUnit),
+    Syslog { year: i32, month: u32 },
+}
+
+static SYSLOG: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        &[
+            r"\A(?P<month>[A-Za-z]{3}) +(?P<day>[0-9]{1,2}) +",
+            CLOCK,
+            r"\z",
+        ]
+        .concat(),
+    )
+    .unwrap()
+});
 
 enum Matcher {
     Fixed,
@@ -21,6 +37,22 @@ impl DateTimeFormat {
         let invalid = || AppError::InvalidInput("Enter a valid date/time format.".into());
         if pattern.is_empty() || pattern.len() > MAX_TIMESTAMP_BYTES || pattern.trim() != pattern {
             return Err(invalid());
+        }
+        if let Some(unit) = UnixUnit::from_pattern(pattern) {
+            return Ok(Self::Unix(unit));
+        }
+        if let Some(start) = pattern.strip_prefix("syslog:") {
+            let invalid_month = || AppError::InvalidInput("Enter a start month as YYYY-MM.".into());
+            let (year, month) = start.split_once('-').ok_or_else(invalid_month)?;
+            if year.len() != 4 || month.len() != 2 || !month.bytes().all(|c| c.is_ascii_digit()) {
+                return Err(invalid_month());
+            }
+            let year = year.parse().map_err(|_| invalid_month())?;
+            let month = month.parse().map_err(|_| invalid_month())?;
+            if !((1677, 1)..=(2262, 4)).contains(&(year, month)) || !(1..=12).contains(&month) {
+                return Err(invalid_month());
+            }
+            return Ok(Self::Syslog { year, month });
         }
         let mut regex = String::from(r"\A");
         let mut fields = HashSet::new();
@@ -132,14 +164,21 @@ impl DateTimeFormat {
             ));
         }
         regex.push_str(r"\z");
-        Regex::new(&regex).map(Self).map_err(|_| invalid())
+        Regex::new(&regex).map(Self::Pattern).map_err(|_| invalid())
     }
 
     pub(crate) fn parse(&self, source: &str) -> Option<(i64, u8)> {
         if source.len() > MAX_TIMESTAMP_BYTES {
             return None;
         }
-        captured_datetime(&self.0.captures(source.trim())?)
+        let text = source.trim();
+        match self {
+            Self::Pattern(regex) => captured_datetime(&regex.captures(text)?),
+            Self::Unix(unit) => unit.parse(text),
+            Self::Syslog { year, month } => {
+                captured_datetime_in_window(&SYSLOG.captures(text)?, Some((*year, *month)))
+            }
+        }
     }
 }
 
@@ -147,6 +186,54 @@ impl DateTimeFormat {
 mod tests {
     use super::super::{format_datetime_with_precision, parse_datetime_with_precision};
     use super::*;
+
+    #[test]
+    fn unix_units_preserve_signed_nanoseconds_and_reject_lossy_values() {
+        for (pattern, text, expected) in [
+            ("unix", "-0.000000001", Some((-1, 9))),
+            ("unix", "-9223372036.854775808", Some((i64::MIN, 9))),
+            ("unix", "9223372036.854775808", None),
+            ("unix", "1.0000000001", None),
+            ("unix", "1e9", None),
+            ("unix_ms", "-123", Some((-123_000_000, 3))),
+            ("unix_ms", "123.4", None),
+            ("unix_us", "123", Some((123_000, 6))),
+            ("unix_ns", "9223372036854775807", Some((i64::MAX, 9))),
+            ("unix_ns", "-9223372036854775809", None),
+        ] {
+            assert_eq!(
+                DateTimeFormat::compile(pattern).unwrap().parse(text),
+                expected,
+                "{pattern}: {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn yearless_syslog_uses_the_supplied_window_for_leap_days() {
+        let leap = "Feb 29 00:00:00";
+        assert_eq!(parse_datetime_with_precision(leap), None);
+        assert_eq!(
+            DateTimeFormat::compile("syslog:2023-12")
+                .unwrap()
+                .parse(leap),
+            parse_datetime_with_precision("2024-02-29")
+        );
+        assert_eq!(
+            DateTimeFormat::compile("syslog:2024-03")
+                .unwrap()
+                .parse(leap),
+            None
+        );
+        for pattern in [
+            "syslog:",
+            "syslog:2026-1",
+            "syslog:2026-13",
+            "syslog:2262-05",
+        ] {
+            assert!(DateTimeFormat::compile(pattern).is_err(), "{pattern}");
+        }
+    }
 
     #[test]
     fn custom_digits_period_and_weekday_use_the_source_calendar() {

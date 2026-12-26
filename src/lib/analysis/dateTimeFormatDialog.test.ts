@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 
-test('date/time preview uses the latest draft and a failed Apply retains it', () => runSvelteTest(String.raw`
+const setup = String.raw`
 const timers=new Map();
 globalThis.setTimeout=callback=>{
  const id=Symbol();timers.set(id,callback);return id;
@@ -20,6 +20,9 @@ globalThis.__workspace={createReadScope:createOwnedRequests,backend:writable({pr
  cancelRequest:async id=>{cancelled.push(id);return 1;}})};
 const Dialog=await compileHeadless('table/DateTimeFormatDialog');
 const props={projectId,columnId,label:'Timestamp',saveDateTimeFormat:(...args)=>hold(saves,args)};
+`;
+
+test('date/time preview uses the latest draft and a failed Apply retains it', () => runSvelteTest(setup + String.raw`
 const dialog=await mountHeadless(Dialog,{...props,initialPattern:null});
 let closed=0;
 dialog.$on('close',()=>closed++);
@@ -115,4 +118,39 @@ globalThis.__workspace.backend.set(null);
 pending.$destroy();
 assert.deepEqual(cancelled,[last.args[3]],'dispose cancels the outstanding preview on its original backend');
 last.reject(Error('Cancelled.'));
+`));
+
+test('Unix and yearless syslog modes restore and apply only the reviewed interpretation', () => runSvelteTest(setup + String.raw`
+for (const unit of ['unix','unix_ms','unix_us','unix_ns']) {
+ const saved=await mountHeadless(Dialog,{...props,initialPattern:unit});
+ assert.equal(saved.$capture_state().mode,unit);
+ assert.equal(saved.hasUnsavedChanges(),false);
+ previews.at(-1).resolve({samples:[]});await settlePreview();runPreview();
+ assert.equal(previews.at(-1).args[2],unit);
+ previews.at(-1).resolve({samples:[]});await settlePreview();
+ saved.$destroy();
+}
+
+const dialog=await mountHeadless(Dialog,{...props,initialPattern:'unix'});
+const raw=[{text:'Jan  1 00:00:05',iso:null}];
+previews.at(-1).resolve({samples:raw});await settlePreview();
+dialog.$inject_state({mode:'syslog'});await tick();
+assert.equal(dialog.$capture_state().startMonth,'');
+assert.equal(timers.size,0);
+await dialog.$capture_state().submit();
+assert.equal(saves.length,0,'yearless logs require an explicit start month');
+dialog.$inject_state({startMonth:'2025-12'});await tick();runPreview();
+const pattern='syslog:2025-12';
+assert.deepEqual(previews.at(-1).args,[projectId,columnId,pattern,undefined,[raw[0].text]]);
+previews.at(-1).resolve({samples:[{...raw[0],iso:'2026-01-01T00:00:05Z'}]});await settlePreview();
+const applying=dialog.$capture_state().submit();
+assert.deepEqual(saves[0].args,[{projectId,columnId,pattern,expected:'unix'}]);
+saves[0].resolve();await applying;
+dialog.$destroy();
+
+const restored=await mountHeadless(Dialog,{...props,initialPattern:pattern});
+assert.equal(restored.$capture_state().mode,'syslog');
+assert.equal(restored.$capture_state().startMonth,'2025-12');
+assert.equal(restored.hasUnsavedChanges(),false);
+restored.$destroy();
 `));

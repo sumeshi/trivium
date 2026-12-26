@@ -7,7 +7,7 @@
     ]
   },
   "apache-error.csv": {
-    "time": "time", "field": "code", "pattern": "[EEE MMM dd HH:mm:ss.SSSSSS yyyy]",
+    "time": "time", "field": "code",
     "events": [
       {"raw": "[Wed Dec 31 23:59:56.004210 2025]", "utc": "2025-12-31T23:59:56.004210Z", "value": "AH01630"},
       {"raw": "[Thu Jan 01 00:00:00.000001 2026]", "utc": "2026-01-01T00:00:00.000001Z", "value": "AH00128"}
@@ -20,11 +20,53 @@
       {"raw": "2026-01-01T00:00:03.000015Z", "utc": "2026-01-01T00:00:03.000015Z", "value": "GET https://portal.example.test:443/files/report%20draft.pdf HTTP/1.1"}
     ]
   },
+  "aws-vpc-flow.csv": {
+    "time": "start", "field": "action", "pattern": "unix",
+    "events": [
+      {"raw": "1767225597", "utc": "2025-12-31T23:59:57Z", "value": "ACCEPT"},
+      {"raw": "1767225601", "utc": "2026-01-01T00:00:01Z", "value": "REJECT"}
+    ]
+  },
+  "aws-waf.jsonl": {
+    "time": "/timestamp", "field": "/httpRequest/uri",
+    "events": [
+      {"raw": "1767225598012", "utc": "2025-12-31T23:59:58.012Z", "value": "/login"},
+      {"raw": "1767225603000", "utc": "2026-01-01T00:00:03.000Z", "value": "/files/report%20draft.pdf"}
+    ]
+  },
+  "azure-activity.json": {
+    "time": "/eventTimestamp", "field": "/status/value",
+    "events": [
+      {"raw": "2025-12-31T23:59:57.0123456Z", "utc": "2025-12-31T23:59:57.0123456Z", "value": "Started"},
+      {"raw": "2026-01-01T00:00:05.0900000Z", "utc": "2026-01-01T00:00:05.0900000Z", "value": "Succeeded"}
+    ]
+  },
   "bind-queries.csv": {
-    "time": "time", "field": "qtype", "pattern": "dd-MMM-yyyy HH:mm:ss.SSS",
+    "time": "time", "field": "qtype",
     "events": [
       {"raw": "31-Dec-2025 23:59:55.037", "utc": "2025-12-31T23:59:55.037Z", "value": "A"},
       {"raw": "31-Dec-2025 23:59:55.038", "utc": "2025-12-31T23:59:55.038Z", "value": "AAAA"}
+    ]
+  },
+  "caddy-access.jsonl": {
+    "time": "/ts", "field": "/request/uri",
+    "events": [
+      {"raw": "1767225598.1234567", "utc": "2025-12-31T23:59:58.1234567Z", "value": "/login"},
+      {"raw": "1767225603.0021873", "utc": "2026-01-01T00:00:03.0021873Z", "value": "/files/report%20draft.pdf"}
+    ]
+  },
+  "chrome-history.json": {
+    "time": "/time_usec", "field": "/url",
+    "events": [
+      {"raw": "1767225598123456", "utc": "2025-12-31T23:59:58.123456Z", "value": "https://portal.example.test/login"},
+      {"raw": "1767225603000001", "utc": "2026-01-01T00:00:03.000001Z", "value": "https://portal.example.test/files/report%20draft.pdf"}
+    ]
+  },
+  "cloudfront-realtime.csv": {
+    "time": "timestamp", "field": "x-edge-result-type",
+    "events": [
+      {"raw": "1767225598.015", "utc": "2025-12-31T23:59:58.015Z", "value": "Miss"},
+      {"raw": "1767225603.120", "utc": "2026-01-01T00:00:03.120Z", "value": "Hit"}
     ]
   },
   "cloudtrail-records.json": {
@@ -34,11 +76,25 @@
       {"raw": "2026-01-01T00:00:05Z", "utc": "2026-01-01T00:00:05Z", "value": "GetBucketLocation"}
     ]
   },
+  "defender-device-process-events.csv": {
+    "time": "Timestamp", "field": "FileName",
+    "events": [
+      {"raw": "2025-12-31T23:59:56.315Z", "utc": "2025-12-31T23:59:56.315Z", "value": "msedge.exe"},
+      {"raw": "2026-01-01T00:00:05.040Z", "utc": "2026-01-01T00:00:05.040Z", "value": "AcroRd32.exe"}
+    ]
+  },
   "docker.ndjson": {
     "time": "/time", "field": "/log",
     "events": [
       {"raw": "2025-12-31T23:59:58.123456789Z", "utc": "2025-12-31T23:59:58.123456789Z", "value": "GET /login 200\n"},
       {"raw": "2026-01-01T00:00:03.000000001Z", "utc": "2026-01-01T00:00:03.000000001Z", "value": "GET /files/report%20draft.pdf 200\n"}
+    ]
+  },
+  "elasticsearch-ecs.jsonl": {
+    "time": "/@timestamp", "field": "/log.logger",
+    "events": [
+      {"raw": "2025-12-31T23:59:55.510Z", "utc": "2025-12-31T23:59:55.510Z", "value": "org.elasticsearch.node.Node"},
+      {"raw": "2025-12-31T23:59:57.034Z", "utc": "2025-12-31T23:59:57.034Z", "value": "org.elasticsearch.gateway.GatewayService"}
     ]
   },
   "entra-signins.json": {
@@ -48,6 +104,27 @@
       {"raw": "2026-01-01T00:00:04Z", "utc": "2026-01-01T00:00:04Z", "value": "0"}
     ]
   },
+  "envoy-access.jsonl": {
+    "time": "/start_time", "field": "/response_flags",
+    "events": [
+      {"raw": "2025-12-31T23:59:59.923Z", "utc": "2025-12-31T23:59:59.923Z", "value": "-"},
+      {"raw": "2026-01-01T00:00:04.814Z", "utc": "2026-01-01T00:00:04.814Z", "value": "UH"}
+    ]
+  },
+  "exchange-message-tracking.csv": {
+    "time": "date-time", "field": "event-id",
+    "events": [
+      {"raw": "2025-12-31T23:59:55.528Z", "utc": "2025-12-31T23:59:55.528Z", "value": "RECEIVE"},
+      {"raw": "2026-01-01T00:00:01.004Z", "utc": "2026-01-01T00:00:01.004Z", "value": "DELIVER"}
+    ]
+  },
+  "fortigate-traffic.csv": {
+    "time": "eventtime", "field": "action",
+    "events": [
+      {"raw": "1767225599000000001", "utc": "2025-12-31T23:59:59.000000001Z", "value": "accept"},
+      {"raw": "1767225601123400500", "utc": "2026-01-01T00:00:01.123400500Z", "value": "deny"}
+    ]
+  },
   "gcp-audit.json": {
     "time": "/timestamp", "field": "/protoPayload/methodName",
     "events": [
@@ -55,8 +132,15 @@
       {"raw": "2026-01-01T00:00:05.000001Z", "utc": "2026-01-01T00:00:05.000001Z", "value": "storage.objects.get"}
     ]
   },
+  "globalprotect.csv": {
+    "time": "High Resolution Timestamp", "field": "Event ID",
+    "events": [
+      {"raw": "2025-12-31T15:59:56.720-08:00", "utc": "2025-12-31T23:59:56.720Z", "value": "portal-auth"},
+      {"raw": "2025-12-31T16:00:01.002-08:00", "utc": "2026-01-01T00:00:01.002Z", "value": "gateway-connected"}
+    ]
+  },
   "haproxy.csv": {
-    "time": "accept_date", "field": "backend", "pattern": "[dd/MMM/yyyy:HH:mm:ss.SSS]",
+    "time": "accept_date", "field": "backend",
     "events": [
       {"raw": "[31/Dec/2025:23:59:58.008]", "utc": "2025-12-31T23:59:58.008Z", "value": "portal"},
       {"raw": "[01/Jan/2026:00:00:03.120]", "utc": "2026-01-01T00:00:03.120Z", "value": "files"}
@@ -69,6 +153,13 @@
       {"raw": "2026-01-01 00:00:03", "utc": "2026-01-01T00:00:03Z", "value": "/files/report%20draft.pdf"}
     ]
   },
+  "kafka-server.csv": {
+    "time": "time", "field": "message",
+    "events": [
+      {"raw": "[2025-12-31 23:59:58,007]", "utc": "2025-12-31T23:59:58.007Z", "value": "[GroupCoordinator 1]: Preparing to rebalance group reports in state PreparingRebalance with old generation 3"},
+      {"raw": "[2026-01-01 00:00:01,010]", "utc": "2026-01-01T00:00:01.010Z", "value": "[GroupCoordinator 1]: Stabilized group reports generation 4 with 1 members"}
+    ]
+  },
   "kubernetes-audit.jsonl": {
     "time": "/requestReceivedTimestamp", "field": "/verb",
     "events": [
@@ -77,7 +168,7 @@
     ]
   },
   "linux-audit-interpreted.csv": {
-    "time": "time", "field": "serial", "pattern": "MM/dd/yy HH:mm:ss.SSS",
+    "time": "time", "field": "serial",
     "events": [
       {"raw": "12/31/25 23:59:57.123", "utc": "2025-12-31T23:59:57.123Z", "value": "481"},
       {"raw": "01/01/26 00:00:01.120", "utc": "2026-01-01T00:00:01.120Z", "value": "482"}
@@ -86,8 +177,8 @@
   "linux-auditd.csv": {
     "time": "msg", "field": "type",
     "events": [
-      {"raw": "audit(1767225597.123:481)", "utc": null, "value": "USER_AUTH"},
-      {"raw": "audit(1767225601.120:482)", "utc": null, "value": "USER_LOGIN"}
+      {"raw": "audit(1767225597.123:481)", "utc": "2025-12-31T23:59:57.123Z", "value": "USER_AUTH"},
+      {"raw": "audit(1767225601.120:482)", "utc": "2026-01-01T00:00:01.120Z", "value": "USER_LOGIN"}
     ]
   },
   "log4j.csv": {
@@ -97,11 +188,46 @@
       {"raw": "2026-01-01 00:00:04,001", "utc": "2026-01-01T00:00:04.001Z", "value": "ERROR"}
     ]
   },
+  "m365-unified-audit.csv": {
+    "time": "CreationDate", "field": "Operations",
+    "events": [
+      {"raw": "2025-12-31T23:59:59", "utc": "2025-12-31T23:59:59Z", "value": "FileAccessed"},
+      {"raw": "2026-01-01T00:00:03", "utc": "2026-01-01T00:00:03Z", "value": "FileDownloaded"}
+    ]
+  },
+  "macos-unified.ndjson": {
+    "time": "/timestamp", "field": "/eventMessage",
+    "events": [
+      {"raw": "2025-12-31 15:59:58.003400-0800", "utc": "2025-12-31T23:59:58.003400Z", "value": "Joined network Office"},
+      {"raw": "2025-12-31 16:00:01.000007-0800", "utc": "2026-01-01T00:00:01.000007Z", "value": "Network configuration changed"}
+    ]
+  },
   "mail-headers.csv": {
     "time": "Date", "field": "Subject",
     "events": [
       {"raw": "Wed, 31 Dec 2025 18:59:55 -0500", "utc": "2025-12-31T23:59:55Z", "value": "Report, draft"},
       {"raw": "Wed, 31 Dec 2025 19:00:06 -0500", "utc": "2026-01-01T00:00:06Z", "value": "Re: Report, draft"}
+    ]
+  },
+  "mftecmd.csv": {
+    "time": "Created0x10", "field": "FileName",
+    "events": [
+      {"raw": "2026-01-01 00:00:03.1000000", "utc": "2026-01-01T00:00:03.1000000Z", "value": "report draft.pdf"},
+      {"raw": "2026-01-01 00:00:05.0000001", "utc": "2026-01-01T00:00:05.0000001Z", "value": "report draft.pdf.lnk"}
+    ]
+  },
+  "mongodb.jsonl": {
+    "time": "/t/$date", "field": "/msg",
+    "events": [
+      {"raw": "2026-01-01T08:59:56.099+09:00", "utc": "2025-12-31T23:59:56.099Z", "value": "Connection accepted"},
+      {"raw": "2026-01-01T09:00:05.150+09:00", "utc": "2026-01-01T00:00:05.150Z", "value": "Connection ended"}
+    ]
+  },
+  "mysql-error.jsonl": {
+    "time": "/time", "field": "/err_code",
+    "events": [
+      {"raw": "2025-12-31T23:59:55.090510Z", "utc": "2025-12-31T23:59:55.090510Z", "value": "10116"},
+      {"raw": "2025-12-31T23:59:56.156008Z", "utc": "2025-12-31T23:59:56.156008Z", "value": "10931"}
     ]
   },
   "nginx-access.jsonl": {
@@ -118,8 +244,15 @@
       {"raw": "2026/01/01 00:00:05", "utc": "2026-01-01T00:00:05Z", "value": "connect() failed (111: Connection refused) while connecting to upstream"}
     ]
   },
+  "okta-system.json": {
+    "time": "/published", "field": "/outcome/result",
+    "events": [
+      {"raw": "2025-12-31T23:59:56.472Z", "utc": "2025-12-31T23:59:56.472Z", "value": "FAILURE"},
+      {"raw": "2026-01-01T00:00:02.000Z", "utc": "2026-01-01T00:00:02.000Z", "value": "SUCCESS"}
+    ]
+  },
   "openvpn.csv": {
-    "time": "time", "field": "peer", "pattern": "EEE MMM  d HH:mm:ss yyyy",
+    "time": "time", "field": "peer",
     "events": [
       {"raw": "Thu Jan  1 00:00:01 2026", "utc": "2026-01-01T00:00:01Z", "value": "203.0.113.42:53022"},
       {"raw": "Thu Jan  1 00:00:02 2026", "utc": "2026-01-01T00:00:02Z", "value": "alex/203.0.113.42:53022"}
@@ -133,10 +266,10 @@
     ]
   },
   "postfix-syslog.csv": {
-    "time": "time", "field": "program",
+    "time": "time", "field": "program", "pattern": "syslog:2025-12",
     "events": [
-      {"raw": "Dec 31 23:59:55", "utc": null, "value": "postfix/qmgr"},
-      {"raw": "Jan  1 00:00:01", "utc": null, "value": "postfix/smtp"}
+      {"raw": "Dec 31 23:59:55", "utc": "2025-12-31T23:59:55Z", "value": "postfix/qmgr"},
+      {"raw": "Jan  1 00:00:01", "utc": "2026-01-01T00:00:01Z", "value": "postfix/smtp"}
     ]
   },
   "postgresql.csv": {
@@ -146,18 +279,53 @@
       {"raw": "2026-01-01 00:00:04.001 UTC", "utc": "2026-01-01T00:00:04.001Z", "value": "relation \"report_files\" does not exist"}
     ]
   },
+  "powershell-operational.jsonl": {
+    "time": "/Event/System/TimeCreated/SystemTime", "field": "/Event/EventData/ScriptBlockText",
+    "events": [
+      {"raw": "2026-01-01T00:00:03.1234567Z", "utc": "2026-01-01T00:00:03.1234567Z", "value": "Get-Date"},
+      {"raw": "2026-01-01T00:00:03.1234568Z", "utc": "2026-01-01T00:00:03.1234568Z", "value": "Get-Culture"}
+    ]
+  },
+  "rabbitmq.csv": {
+    "time": "time", "field": "message",
+    "events": [
+      {"raw": "2025-12-31 18:59:57.800021-05:00", "utc": "2025-12-31T23:59:57.800021Z", "value": "accepting AMQP connection <0.889.0> (192.0.2.10:52812 -> 192.0.2.40:5672)"},
+      {"raw": "2025-12-31 18:59:57.800229-05:00", "utc": "2025-12-31T23:59:57.800229Z", "value": "connection <0.889.0> (192.0.2.10:52812 -> 192.0.2.40:5672): user 'alex' authenticated and granted access to vhost '/reports'"}
+    ]
+  },
+  "redis.csv": {
+    "time": "time", "field": "message",
+    "events": [
+      {"raw": "31 Dec 2025 23:59:59.013", "utc": "2025-12-31T23:59:59.013Z", "value": "Background saving started by pid 1201"},
+      {"raw": "01 Jan 2026 00:00:00.108", "utc": "2026-01-01T00:00:00.108Z", "value": "Background saving terminated with success"}
+    ]
+  },
+  "route53-resolver.jsonl": {
+    "time": "/query_timestamp", "field": "/query_name",
+    "events": [
+      {"raw": "2025-12-31T23:59:55Z", "utc": "2025-12-31T23:59:55Z", "value": "portal.example.test."},
+      {"raw": "2026-01-01T00:00:02Z", "utc": "2026-01-01T00:00:02Z", "value": "files.example.test."}
+    ]
+  },
   "rsyslog-ssh.jsonl": {
-    "time": "/timereported", "field": "/syslogtag", "pattern": "yyyy-MM-ddTHH:mm:ss.SSSSSSZ",
+    "time": "/timereported", "field": "/syslogtag",
     "events": [
       {"raw": "2026-01-01T08:59:57.123456+09:00", "utc": "2025-12-31T23:59:57.123456Z", "value": "sshd[4101]:"},
       {"raw": "2026-01-01T09:00:01.120000+09:00", "utc": "2026-01-01T00:00:01.120000Z", "value": "sshd[4102]:"}
     ]
   },
+  "s3-server-access.csv": {
+    "time": "time", "field": "operation",
+    "events": [
+      {"raw": "[31/Dec/2025:23:59:59 +0000]", "utc": "2025-12-31T23:59:59Z", "value": "REST.GET.BUCKET"},
+      {"raw": "[01/Jan/2026:00:00:02 +0000]", "utc": "2026-01-01T00:00:02Z", "value": "REST.GET.OBJECT"}
+    ]
+  },
   "squid-access.csv": {
     "time": "timestamp", "field": "result",
     "events": [
-      {"raw": "1767225598.120", "utc": null, "value": "TCP_MISS/200"},
-      {"raw": "1767225603.007", "utc": null, "value": "TCP_HIT/200"}
+      {"raw": "1767225598.120", "utc": "2025-12-31T23:59:58.120Z", "value": "TCP_MISS/200"},
+      {"raw": "1767225603.007", "utc": "2026-01-01T00:00:03.007Z", "value": "TCP_HIT/200"}
     ]
   },
   "squid-cache.csv": {
@@ -188,6 +356,13 @@
       {"raw": "2026-01-01 00:00:03.020", "utc": "2026-01-01T00:00:03.020Z", "value": "5"}
     ]
   },
+  "systemd-journal.jsonl": {
+    "time": "/__REALTIME_TIMESTAMP", "field": "/MESSAGE",
+    "events": [
+      {"raw": "1767225595120000", "utc": "2025-12-31T23:59:55.120000Z", "value": "New session 58 of user alex."},
+      {"raw": "1767225606000000", "utc": "2026-01-01T00:00:06.000000Z", "value": "Removed session 58."}
+    ]
+  },
   "tomcat-access.csv": {
     "time": "time", "field": "status",
     "events": [
@@ -196,17 +371,38 @@
     ]
   },
   "tomcat-catalina.csv": {
-    "time": "time", "field": "level", "pattern": "dd-MMM-yyyy HH:mm:ss.SSS",
+    "time": "time", "field": "level",
     "events": [
       {"raw": "31-Dec-2025 23:59:55.010", "utc": "2025-12-31T23:59:55.010Z", "value": "INFO"},
       {"raw": "01-Jan-2026 00:00:04.002", "utc": "2026-01-01T00:00:04.002Z", "value": "SEVERE"}
     ]
   },
+  "traefik-access.jsonl": {
+    "time": "/StartUTC", "field": "/RouterName",
+    "events": [
+      {"raw": "2025-12-31T23:59:58.122001782Z", "utc": "2025-12-31T23:59:58.122001782Z", "value": "portal@docker"},
+      {"raw": "2026-01-01T00:00:03.003451287Z", "utc": "2026-01-01T00:00:03.003451287Z", "value": "files@docker"}
+    ]
+  },
+  "ufw-kernel.jsonl": {
+    "time": "/timereported", "field": "/msg",
+    "events": [
+      {"raw": "2026-01-01T05:29:56.900210+05:30", "utc": "2025-12-31T23:59:56.900210Z", "value": "[UFW BLOCK] IN=eth0 OUT= SRC=203.0.113.42 DST=192.0.2.10 LEN=60 PROTO=TCP SPT=51111 DPT=80 SYN"},
+      {"raw": "2026-01-01T05:29:57.600001+05:30", "utc": "2025-12-31T23:59:57.600001Z", "value": "[UFW ALLOW] IN=eth0 OUT= SRC=203.0.113.42 DST=192.0.2.10 LEN=60 PROTO=TCP SPT=51112 DPT=443 SYN"}
+    ]
+  },
   "windows-event-viewer.csv": {
-    "time": "Date and Time", "field": "Event ID", "pattern": "M/d/yyyy h:mm:ss a",
+    "time": "Date and Time", "field": "Event ID",
     "events": [
       {"raw": "12/31/2025 11:59:59 PM", "utc": "2025-12-31T23:59:59Z", "value": "4625"},
       {"raw": "1/1/2026 12:00:02 AM", "utc": "2026-01-01T00:00:02Z", "value": "4624"}
+    ]
+  },
+  "windows-firewall.csv": {
+    "time": "date time", "field": "action",
+    "events": [
+      {"raw": "2025-12-31 23:59:56", "utc": "2025-12-31T23:59:56Z", "value": "DROP"},
+      {"raw": "2025-12-31 23:59:57", "utc": "2025-12-31T23:59:57Z", "value": "ALLOW"}
     ]
   },
   "windows-security.csv": {
@@ -219,8 +415,8 @@
   "zeek-conn.jsonl": {
     "time": "/ts", "field": "/service",
     "events": [
-      {"raw": "1767225598.123456", "utc": null, "value": "http"},
-      {"raw": "1767225601.000001", "utc": null, "value": "ssh"}
+      {"raw": "1767225598.123456", "utc": "2025-12-31T23:59:58.123456Z", "value": "http"},
+      {"raw": "1767225601.000001", "utc": "2026-01-01T00:00:01.000001Z", "value": "ssh"}
     ]
   }
 }

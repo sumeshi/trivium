@@ -1,0 +1,3 @@
+Timestamp,DeviceName,ActionType,FileName,AccountName,InitiatingProcessFileName,ReportId
+2025-12-31T23:59:56.315Z,desktop01.example.test,ProcessCreated,msedge.exe,alex,explorer.exe,5027
+2026-01-01T00:00:05.040Z,desktop01.example.test,ProcessCreated,AcroRd32.exe,alex,msedge.exe,5028

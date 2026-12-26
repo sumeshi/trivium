@@ -3,6 +3,7 @@
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { get } from 'svelte/store';
   import type { DateTimeFormatPreview, SaveDateTimeFormat } from '../../backend';
+  import { isUnixFormat, unixModes } from '../../columns/dateTimeFormats';
   import { errorMessage } from '../../errors';
   import { useWorkspace } from '../../workspace/context';
 
@@ -13,6 +14,7 @@
   export let closing = false;
   export let saveDateTimeFormat: SaveDateTimeFormat;
 
+  const syslogPrefix = 'syslog:';
   const tokenGroups = [
     { name: 'Date', sets: [
       [['yyyy', 'Four-digit year', '2026'], ['yy', 'Two-digit year (1970–2069)', '26']],
@@ -45,8 +47,10 @@
   let modeSelect: HTMLSelectElement | null = null;
   let patternInput: HTMLInputElement | null = null;
   const original = initialPattern;
-  let mode = original === null ? 'auto' : 'custom';
-  let pattern = original ?? '';
+  let startMonth = original?.startsWith(syslogPrefix) ? original.slice(syslogPrefix.length) : '';
+  let mode = original === null ? 'auto' : startMonth ? 'syslog'
+    : isUnixFormat(original) ? original : 'custom';
+  let pattern = mode === 'custom' ? original ?? '' : '';
   let active = false;
   let previewing = false;
   let previewTimer: ReturnType<typeof setTimeout> | undefined;
@@ -57,7 +61,14 @@
   let saveError = '';
   let saving = false;
 
-  $: selectedPattern = mode === 'auto' ? null : pattern;
+  function formatPattern(mode: string, custom: string, month: string) {
+    if (mode === 'auto') return null;
+    if (mode === 'custom') return custom;
+    if (mode === 'syslog') return month ? syslogPrefix + month : '';
+    return mode;
+  }
+
+  $: selectedPattern = formatPattern(mode, pattern, startMonth);
   $: if (active) queuePreview(selectedPattern);
   $: canApply = selectedPattern !== '' && !previewing && !previewError;
 
@@ -66,7 +77,7 @@
   }
 
   export function focusDraft(): void {
-    (mode === 'custom' ? patternInput ?? modeSelect : modeSelect)?.focus({ preventScroll: true });
+    (patternInput ?? modeSelect)?.focus({ preventScroll: true });
   }
 
   function insertToken(token: string) {
@@ -147,7 +158,7 @@
     if (!saving) dismiss();
   };
   const submit = async () => {
-    const nextPattern = mode === 'auto' ? null : pattern;
+    const nextPattern = formatPattern(mode, pattern, startMonth);
     if (!active || saving || !canApply || nextPattern !== selectedPattern) return;
     saving = true;
     saveError = '';
@@ -176,9 +187,19 @@
       <select bind:value={mode} bind:this={modeSelect} disabled={saving}>
         <option value="auto">Auto</option>
         <option value="custom">Custom format</option>
+        {#each unixModes as [id, name]}
+          <option value={id}>{name}</option>
+        {/each}
+        <option value="syslog">Yearless syslog</option>
       </select>
     </label>
-    {#if mode === 'custom'}
+    {#if mode === 'syslog'}
+      <label class="syslog-start">
+        Start of 12-month period
+        <input type="month" bind:value={startMonth} bind:this={patternInput} readonly={saving}
+          required autocomplete="off" placeholder="YYYY-MM" />
+      </label>
+    {:else if mode === 'custom'}
       <div class="builder">
         <div class="format-heading">
           <label for="datetime-format-input">Date/time format</label>
@@ -261,6 +282,7 @@
 </dialog>
 
 <style>
+  .syslog-start { grid-template-columns: auto 1fr; align-items: center; }
   .builder { display: grid; gap: 6px; }
   .format-heading, .draft, .tokens > div { display: flex; gap: 6px; }
   .format-heading { justify-content: space-between; align-items: baseline; font-size: 12px; }

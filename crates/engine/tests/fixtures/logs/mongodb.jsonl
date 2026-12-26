@@ -1,0 +1,2 @@
+{"t":{"$date":"2026-01-01T08:59:56.099+09:00"},"s":"I","c":"NETWORK","id":22943,"ctx":"listener","msg":"Connection accepted","attr":{"remote":"192.0.2.10:48731","connectionId":55,"connectionCount":2}}
+{"t":{"$date":"2026-01-01T09:00:05.150+09:00"},"s":"I","c":"NETWORK","id":22944,"ctx":"conn55","msg":"Connection ended","attr":{"remote":"192.0.2.10:48731","connectionId":55,"connectionCount":1}}

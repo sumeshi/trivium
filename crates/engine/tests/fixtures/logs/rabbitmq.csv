@@ -1,0 +1,3 @@
+time,level,pid,message
+2025-12-31 18:59:57.800021-05:00,info,<0.889.0>,accepting AMQP connection <0.889.0> (192.0.2.10:52812 -> 192.0.2.40:5672)
+2025-12-31 18:59:57.800229-05:00,info,<0.889.0>,connection <0.889.0> (192.0.2.10:52812 -> 192.0.2.40:5672): user 'alex' authenticated and granted access to vhost '/reports'

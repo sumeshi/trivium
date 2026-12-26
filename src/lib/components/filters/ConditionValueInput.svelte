@@ -3,6 +3,7 @@
   import { get } from "svelte/store";
   import { onDestroy } from "svelte";
   import type { Backend } from "../../backend";
+  import { isUnixFormat } from "../../columns/dateTimeFormats";
   import type { ColumnKind } from "../../types";
   import type { EditorCondition } from "../../stores/condition";
   import { conditionValues, hasLiteralValues, isIncompleteTextCondition } from "../../stores/condition";
@@ -26,7 +27,9 @@
   });
   onDestroy(() => checker.dispose());
 
-  $: kind = ($projectDetail?.column_kinds?.[node.column] ?? "string") as ColumnKind;
+  // Unix columns accept both numeric source values and timestamp bounds.
+  $: kind = isUnixFormat($projectDetail?.project.meta.datetime_formats?.[node.column])
+    ? "string" : ($projectDetail?.column_kinds?.[node.column] ?? "string") as ColumnKind;
   $: savedValues = node.sourceValues !== undefined && node.sourceValues.length !== 1;
   $: help = conditionValueHelp(kind, node.op, hasLiteralValues(node) && !savedValues);
   $: savedValuesHint = savedValues

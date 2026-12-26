@@ -1,0 +1,2 @@
+{"timereported":"2026-01-01T05:29:56.900210+05:30","hostname":"web01","syslogtag":"kernel:","msg":"[UFW BLOCK] IN=eth0 OUT= SRC=203.0.113.42 DST=192.0.2.10 LEN=60 PROTO=TCP SPT=51111 DPT=80 SYN"}
+{"timereported":"2026-01-01T05:29:57.600001+05:30","hostname":"web01","syslogtag":"kernel:","msg":"[UFW ALLOW] IN=eth0 OUT= SRC=203.0.113.42 DST=192.0.2.10 LEN=60 PROTO=TCP SPT=51112 DPT=443 SYN"}

@@ -1,4 +1,7 @@
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+};
 
 use polars::prelude::{NamedFrom, Series};
 
@@ -23,6 +26,7 @@ pub(super) struct ImportedSource {
     pub total_records: usize,
     pub flagged_records: usize,
     pub column_max_chars: HashMap<String, usize>,
+    pub datetime_formats: Option<BTreeMap<String, String>>,
     pub column_kinds: HashMap<String, String>,
     pub report: ImportReport,
 }
@@ -51,6 +55,7 @@ pub(super) fn import_batches(
     } else {
         jsonl::RecordFormat::JsonLines
     };
+    let generated = config.columns.is_some();
     let json_columns = match config.columns {
         Some(GeneratedColumns::Json(columns)) => Some(columns),
         _ => None,
@@ -67,7 +72,7 @@ pub(super) fn import_batches(
     let mut writer =
         BatchDataWriter::create(parquet_path, importer.columns(), config.project_id, true)
             .map_err(AppError::from)?;
-    let mut kinds = KindAccumulator::default();
+    let mut kinds = KindAccumulator::for_import(importer.columns(), generated);
     let summary = importer.write_batches(job, |batch, columns| {
         kinds.observe(batch, columns, job)?;
         writer.write_batch(batch).map_err(AppError::from)
@@ -75,6 +80,7 @@ pub(super) fn import_batches(
     writer.finish().map_err(AppError::from)?;
     Ok(ImportedSource {
         has_json_types: true,
+        datetime_formats: kinds.datetime_formats(),
         column_kinds: kinds.finish(&summary.columns),
         columns: summary.columns,
         total_records: summary.rows,
@@ -133,7 +139,7 @@ fn import_csv(
         has_json_types,
     )
     .map_err(AppError::from)?;
-    let mut kinds = KindAccumulator::default();
+    let mut kinds = KindAccumulator::for_import(importer.columns(), generated);
     let mut flagged_records = 0;
     let mut offset = 0;
     while let Some(mut batch) = importer.next_batch(job)? {
@@ -171,6 +177,7 @@ fn import_csv(
     }
     Ok(ImportedSource {
         has_json_types,
+        datetime_formats: kinds.datetime_formats(),
         column_kinds: kinds.finish(&summary.columns),
         columns: summary.columns,
         total_records: summary.rows,

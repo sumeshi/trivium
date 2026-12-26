@@ -1,0 +1,2 @@
+{"level":"info","ts":1767225598.1234567,"logger":"http.log.access.log0","msg":"handled request","request":{"remote_ip":"203.0.113.42","method":"GET","host":"portal.example.test","uri":"/login"},"status":200,"size":1320}
+{"level":"info","ts":1767225603.0021873,"logger":"http.log.access.log0","msg":"handled request","request":{"remote_ip":"203.0.113.42","method":"GET","host":"portal.example.test","uri":"/files/report%20draft.pdf"},"status":200,"size":32768}

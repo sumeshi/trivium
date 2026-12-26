@@ -1,0 +1,2 @@
+{"timestamp":1767225598012,"formatVersion":1,"action":"ALLOW","terminatingRuleId":"Default_Action","httpRequest":{"clientIp":"203.0.113.42","uri":"/login","httpMethod":"GET"}}
+{"timestamp":1767225603000,"formatVersion":1,"action":"ALLOW","terminatingRuleId":"Default_Action","httpRequest":{"clientIp":"203.0.113.42","uri":"/files/report%20draft.pdf","httpMethod":"GET"}}

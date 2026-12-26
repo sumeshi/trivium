@@ -35,7 +35,7 @@ pub struct ConditionValuesValidation {
     pub values: Vec<ConditionValueValidation>,
 }
 
-const DATETIME_HINT: &str = "Use a year-first date (-, /, or .) or an English month with a four-digit year. Both support date-only values. Use up to 9 fractional digits after a dot or comma. Zones include Z, UTC, GMT and ±HH:mm or ±HHmm. The default is UTC. Apache timestamps require a numeric offset.";
+const DATETIME_HINT: &str = "Use a year-first date (-, /, or .) or an English month with a four-digit year. Both support date-only values. Use up to 9 fractional digits after a dot or comma. Zones include Z, UTC, GMT and ±HH:mm or ±HHmm. The default is UTC.";
 
 /// Checks what a condition value means without evaluating or reading rows.
 /// The result is advisory: it does not change existing query semantics.

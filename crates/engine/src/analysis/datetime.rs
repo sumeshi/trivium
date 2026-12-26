@@ -25,7 +25,7 @@ fn named_month_date(prefix: &str) -> Regex {
         &[
             r"\A",
             prefix,
-            r"\s+(?P<year>[0-9]{4})(?:\s+",
+            r"(?P<year>[0-9]{4})(?:\s+",
             CLOCK,
             r"(?:\s+(?P<zone>[Zz]|(?i:UTC|GMT)|[+-][0-9]{2}:?[0-9]{2}))?)?\z",
         ]
@@ -37,27 +37,49 @@ fn named_month_date(prefix: &str) -> Regex {
 static DAY_FIRST: LazyLock<Regex> = LazyLock::new(|| {
     named_month_date(concat!(
         r"(?:(?P<weekday>(?i:Mon|Tue|Wed|Thu|Fri|Sat|Sun)),\s+)?",
-        r"(?P<day>[0-9]{1,2})\s+(?P<month>[A-Za-z]{3,9})"
+        r"(?P<day>[0-9]{1,2})\s+(?P<month>[A-Za-z]{3,9})\s+"
     ))
 });
 
-static MONTH_FIRST: LazyLock<Regex> =
-    LazyLock::new(|| named_month_date(r"(?P<month>[A-Za-z]{3,9})\s+(?P<day>[0-9]{1,2}),?"));
+static DASHED_DAY_FIRST: LazyLock<Regex> =
+    LazyLock::new(|| named_month_date(r"(?P<day>[0-9]{1,2})-(?P<month>[A-Za-z]{3,9})-"));
 
-static APACHE: LazyLock<Regex> = LazyLock::new(|| {
+static MONTH_FIRST: LazyLock<Regex> =
+    LazyLock::new(|| named_month_date(r"(?P<month>[A-Za-z]{3,9})\s+(?P<day>[0-9]{1,2}),?\s+"));
+
+static ASCTIME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         &[
-            r"\A(?P<day>[0-9]{1,2})/(?P<month>[A-Za-z]{3})/(?P<year>[0-9]{4}):",
+            r"\A(?P<weekday>[A-Za-z]{3})\s+(?P<month>[A-Za-z]{3})\s+(?P<day>[0-9]{1,2})\s+",
             CLOCK,
-            r"\s+(?P<zone>[+-][0-9]{2}:?[0-9]{2})\z",
+            r"\s+(?P<year>[0-9]{4})\z",
         ]
         .concat(),
     )
     .unwrap()
 });
 
+static ACCESS_LOG: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        &[
+            r"\A(?P<day>[0-9]{1,2})/(?P<month>[A-Za-z]{3})/(?P<year>[0-9]{4}):",
+            CLOCK,
+            r"(?:\s+(?P<zone>[+-][0-9]{2}:?[0-9]{2}))?\z",
+        ]
+        .concat(),
+    )
+    .unwrap()
+});
+
+static AUDIT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\Aaudit\(([0-9]+\.[0-9]{3}):[0-9]+\):?\z").unwrap());
+
 mod custom;
+mod detection;
+mod unix;
 pub(crate) use custom::DateTimeFormat;
+pub(crate) use detection::DateTimeColumn;
+use unix::UnixUnit;
 
 pub(crate) fn parse_datetime_nanos(text: &str) -> Option<i64> {
     parse_datetime_with_precision(text).map(|(nanos, _)| nanos)
@@ -82,6 +104,10 @@ pub(crate) fn parse_datetime_with_precision(text: &str) -> Option<(i64, u8)> {
         return None;
     }
     let text = text.trim();
+    let (text, bracketed) = match text.strip_prefix('[') {
+        Some(inner) => (inner.strip_suffix(']')?, true),
+        None => (text, false),
+    };
     let bytes = text.as_bytes();
     let year_first = bytes.len() >= 8
         && bytes[..4].iter().all(u8::is_ascii_digit)
@@ -98,7 +124,9 @@ pub(crate) fn parse_datetime_with_precision(text: &str) -> Option<(i64, u8)> {
             }
         }
         let captures = YEAR_FIRST.captures(text)?;
-        if captures.name("sep1")?.as_str() != captures.name("sep2")?.as_str() {
+        if (bracketed && captures.name("hour").is_none())
+            || captures.name("sep1")?.as_str() != captures.name("sep2")?.as_str()
+        {
             return None;
         }
         return captured_datetime(&captures);
@@ -107,9 +135,8 @@ pub(crate) fn parse_datetime_with_precision(text: &str) -> Option<(i64, u8)> {
     if text.len() < 10 {
         return None;
     }
-    // Only Apache timestamps allow brackets, and they must be paired.
-    if let Some(inner) = text.strip_prefix('[') {
-        return captured_datetime(&APACHE.captures(inner.strip_suffix(']')?)?);
+    if !bracketed && text.starts_with("audit(") {
+        return UnixUnit::Seconds.parse(AUDIT.captures(text)?.get(1)?.as_str());
     }
     // Avoid probing date formats for arbitrary log cells.
     let day_digits = bytes
@@ -119,11 +146,23 @@ pub(crate) fn parse_datetime_with_precision(text: &str) -> Option<(i64, u8)> {
         .count();
     let pattern = if day_digits > 0 {
         match text[day_digits..].chars().next()? {
-            '/' => &APACHE,
-            c if c.is_whitespace() => &DAY_FIRST,
+            '/' => {
+                let captures = ACCESS_LOG.captures(text)?;
+                // HAProxy omits the offset inside its bracketed accept date.
+                if !bracketed && captures.name("zone").is_none() {
+                    return None;
+                }
+                return captured_datetime(&captures);
+            }
+            '-' if !bracketed => &DASHED_DAY_FIRST,
+            c if !bracketed && c.is_whitespace() => &DAY_FIRST,
             _ => return None,
         }
-    } else if bytes.get(3) == Some(&b',') {
+    } else if bytes[3].is_ascii_whitespace() && text.get(..3)?.parse::<Weekday>().is_ok() {
+        &ASCTIME
+    } else if bracketed {
+        return None;
+    } else if bytes[3] == b',' {
         &DAY_FIRST
     } else {
         text.get(..3)?.parse::<Month>().ok()?;
@@ -148,17 +187,29 @@ fn number(captures: &Captures<'_>, name: &str) -> Option<u32> {
 }
 
 fn captured_datetime(captures: &Captures<'_>) -> Option<(i64, u8)> {
+    captured_datetime_in_window(captures, None)
+}
+
+fn captured_datetime_in_window(
+    captures: &Captures<'_>,
+    start: Option<(i32, u32)>,
+) -> Option<(i64, u8)> {
     let month = captures.name("month")?.as_str();
     let month = match month.parse::<u32>() {
         Ok(number) => number,
         Err(_) => month.parse::<Month>().ok()?.number_from_month(),
     };
-    let raw_year = captures.name("year")?.as_str();
-    let mut year = raw_year.parse::<i32>().ok()?;
-    if raw_year.len() == 2 {
-        // Match Chrono's fixed %y window, independent of when the project is opened.
-        year += if year < 70 { 2000 } else { 1900 };
-    }
+    let year = if let Some((year, start_month)) = start {
+        year + i32::from(month < start_month)
+    } else {
+        let raw = captures.name("year")?.as_str();
+        let mut year = raw.parse::<i32>().ok()?;
+        if raw.len() == 2 {
+            // Match Chrono's fixed %y window, independent of when the project is opened.
+            year += if year < 70 { 2000 } else { 1900 };
+        }
+        year
+    };
     let date = NaiveDate::from_ymd_opt(year, month, number(captures, "day")?)?;
     if let Some(day) = captures.name("weekday") {
         if day.as_str().parse::<Weekday>().ok()? != date.weekday() {

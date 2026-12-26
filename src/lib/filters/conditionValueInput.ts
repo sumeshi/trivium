@@ -24,7 +24,7 @@ export function conditionValueHelp(kind: ColumnKind, op: CompareOp, exact = fals
   };
   if (isOrderedCondition(op) && kind === "datetime") return {
     placeholder: "2026-11-12T09:30:00.123456789Z",
-    hint: "Use a year-first date (-, /, or .) or an English month with a four-digit year. Both support date-only values. Use up to 9 fractional digits after a dot or comma. Zones include Z, UTC, GMT and ±HH:mm or ±HHmm. The default is UTC. Apache timestamps require a numeric offset.",
+    hint: "Use a year-first date (-, /, or .) or an English month with a four-digit year. Both support date-only values. Use up to 9 fractional digits after a dot or comma. Zones include Z, UTC, GMT and ±HH:mm or ±HHmm. The default is UTC.",
   };
   if (isOrderedCondition(op) && (kind === "int" || kind === "float")) return {
     placeholder: kind === "int" ? "e.g. 18446744073709551615" : "e.g. 1.5 or 1e3",

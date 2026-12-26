@@ -1,0 +1,2 @@
+{"__REALTIME_TIMESTAMP":"1767225595120000","_HOSTNAME":"bastion","_SYSTEMD_UNIT":"systemd-logind.service","SYSLOG_IDENTIFIER":"systemd-logind","PRIORITY":"6","MESSAGE":"New session 58 of user alex."}
+{"__REALTIME_TIMESTAMP":"1767225606000000","_HOSTNAME":"bastion","_SYSTEMD_UNIT":"systemd-logind.service","SYSLOG_IDENTIFIER":"systemd-logind","PRIORITY":"6","MESSAGE":"Removed session 58."}

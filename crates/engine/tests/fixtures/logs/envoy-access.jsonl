@@ -1,0 +1,2 @@
+{"start_time":"2025-12-31T23:59:59.923Z","method":"POST","path":"/session","protocol":"HTTP/2","response_code":201,"response_flags":"-","duration":30,"x_forwarded_for":"203.0.113.42","upstream_host":"192.0.2.12:8080"}
+{"start_time":"2026-01-01T00:00:04.814Z","method":"GET","path":"/reports","protocol":"HTTP/2","response_code":503,"response_flags":"UH","duration":0,"x_forwarded_for":"203.0.113.42","upstream_host":null}

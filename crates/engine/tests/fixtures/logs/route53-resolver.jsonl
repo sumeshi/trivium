@@ -1,0 +1,2 @@
+{"version":"1.100000","query_timestamp":"2025-12-31T23:59:55Z","query_name":"portal.example.test.","query_type":"A","query_class":"IN","rcode":"NOERROR","answers":[{"Rdata":"192.0.2.10","Type":"A","Class":"IN"}],"srcaddr":"10.0.1.20","srcport":"51110","transport":"UDP"}
+{"version":"1.100000","query_timestamp":"2026-01-01T00:00:02Z","query_name":"files.example.test.","query_type":"A","query_class":"IN","rcode":"NOERROR","answers":[{"Rdata":"192.0.2.11","Type":"A","Class":"IN"}],"srcaddr":"10.0.1.20","srcport":"51111","transport":"UDP"}

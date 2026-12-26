@@ -1,0 +1,4 @@
+[
+  {"eventTimestamp":"2025-12-31T23:59:57.0123456Z","caller":"alex@example.test","operationName":{"value":"Microsoft.Compute/virtualMachines/start/action"},"status":{"value":"Started"},"httpRequest":{"clientIpAddress":"203.0.113.42"}},
+  {"eventTimestamp":"2026-01-01T00:00:05.0900000Z","caller":"alex@example.test","operationName":{"value":"Microsoft.Compute/virtualMachines/start/action"},"status":{"value":"Succeeded"},"httpRequest":{"clientIpAddress":"203.0.113.42"}}
+]

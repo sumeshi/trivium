@@ -1,0 +1,3 @@
+CreationDate,UserIds,Operations,AuditData
+2025-12-31T23:59:59,alex@example.test,FileAccessed,"{""Workload"":""SharePoint"",""ClientIP"":""203.0.113.42"",""SourceFileName"":""report draft.pdf""}"
+2026-01-01T00:00:03,alex@example.test,FileDownloaded,"{""Workload"":""SharePoint"",""ClientIP"":""203.0.113.42"",""SourceFileName"":""report draft.pdf""}"
