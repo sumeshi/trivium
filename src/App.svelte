@@ -95,6 +95,7 @@ The project stays in Recent either way.`,
   let stopFileDropListener: UnlistenFn | undefined;
   let startingCloseListener = false;
   let tabCloseBusy = false;
+  let tabSaveCheck: { targets: Set<string>; warnings: string[] } | null = null;
   let appDestroyed = false;
   let initializedApp = false;
   const close = createAppClose({
@@ -278,8 +279,12 @@ The project stays in Recent either way.`,
     const warning = kind === 'conflict'
       ? `View settings for ${tabName(projectId)} changed elsewhere. Closing will discard local view changes. Reload the project to resume saving.`
       : undefined;
+    if (warning && tabSaveCheck?.targets.has(projectId)) {
+      tabSaveCheck.warnings.push(warning);
+      return;
+    }
     if (warning && close.requireConfirmation(warning)) return;
-    queueSaveError(viewSaveMessage(message, projectId), warning);
+    queueSaveError(viewSaveMessage(message, projectId), warning ? { projectId, message: warning } : undefined);
   };
 
   const captureActive = () => {
@@ -571,12 +576,7 @@ The project stays in Recent either way.`,
     }
   };
 
-  function beginTabClose(ids: readonly string[]) {
-    tabCloseBusy = true;
-    cancelAnalysisTab(ids);
-  }
-
-  const closeTab = async (projectId: string, selectAdjacent = true) => {
+  const closeTab = async (projectId: string, selectAdjacent: boolean) => {
     if (projectsById.get(projectId)?.temporary) {
       await projectController.deleteProject(projectId, tick, { selectAdjacent });
     } else {
@@ -608,50 +608,37 @@ The project stays in Recent either way.`,
     if (hadFocus && current?.()) await restoreWorkspaceFocus(retryProjectButton);
   };
 
-  const handleCloseTab = async (projectId: string, restoreFocus = false) => {
-    if (editsBlocked() || !canRetireTabs([projectId])) return;
-    beginTabClose([projectId]);
+  const closeTargets = async (targets: string[], restoreFocus: boolean, keepProjectId?: string | null) => {
+    if (editsBlocked() || !targets.length || !canRetireTabs(targets)) return;
+    const batch = keepProjectId !== undefined;
+    if (batch && $projectState.creating) {
+      showToast('Wait for the import to finish before closing multiple tabs.', 'error');
+      return;
+    }
+    const ids = new Set(targets);
+    const warnings = takePendingCloseWarnings(ids);
+    let failure = '';
+    tabCloseBusy = true;
     try {
       await acceptSave(async () => {
+        if (warnings.length) return;
+        cancelAnalysisTab(targets);
+        if (batch && (!keepProjectId || ids.has($extractState.pending?.request.projectId ?? ''))) extractions.cancel();
         captureActive();
-        await saveTabView(projectId);
-        await closeTab(projectId);
-      });
-    } catch (error) {
-      showToast(errorMessage(error, 'Failed to load the next project.'), 'error');
-    } finally { tabCloseBusy = false; }
-    if (restoreFocus) await restoreWorkspaceFocus();
-  };
-
-  const handleCloseTabs = async (keepProjectId: string | null, rightOnly = false, restoreFocus = false) => {
-    if (editsBlocked() || keepProjectId && !$projectState.openProjectIds.includes(keepProjectId)) return;
-    const targets = rightOnly
-      ? keepProjectId ? $projectState.openProjectIds.slice($projectState.openProjectIds.indexOf(keepProjectId) + 1) : []
-      : $projectState.openProjectIds.filter(id => id !== keepProjectId);
-    if (!targets.length || !canRetireTabs(targets)) return;
-    if ($projectState.creating) { showToast('Wait for the import to finish before closing multiple tabs.', 'error'); return; }
-    beginTabClose(targets);
-    if (!keepProjectId || targets.includes($extractState.pending?.request.projectId ?? '')) extractions.cancel();
-    try {
-      await acceptSave(async () => {
-        captureActive();
-        const outgoing = $projectState.selectedProjectId;
-        const switching = keepProjectId && outgoing && targets.includes(outgoing);
-        if (switching) {
-          await saveTabView(outgoing);
-          if (!await readProject(() => projectController.selectProject(keepProjectId), 'Failed to open the kept tab.')) return;
-        }
-        // Retire the active view first; never load a neighbor that is also closing.
+        // Finish every targeted save before switching or removing any tab.
         const active = $projectState.selectedProjectId;
         targets.sort((a, b) => Number(b === active) - Number(a === active));
+        tabSaveCheck = { targets: ids, warnings };
+        for (const id of targets) await saveTabView(id);
+        if (warnings.length) return;
+        if (keepProjectId && active && ids.has(active)) {
+          if (!await readProject(() => projectController.selectProject(keepProjectId), 'Failed to open the kept tab.')) return;
+        }
         for (const projectId of targets) {
           if (!$projectState.openProjectIds.includes(projectId)) continue;
           try {
-            if (!switching || projectId !== outgoing) await saveTabView(projectId);
-            await closeTab(projectId, false);
-          }
-          catch (error) {
-            // Keep a failed save or temporary deletion reachable.
+            await closeTab(projectId, !batch);
+          } catch (error) {
             if (!$projectState.selectedProjectId && $projectState.openProjectIds.includes(projectId)) {
               await readProject(() => projectController.selectProject(projectId), 'Could not reopen the tab.');
             }
@@ -659,9 +646,28 @@ The project stays in Recent either way.`,
           }
         }
       });
-    } catch (error) { showToast(errorMessage(error, 'Could not close the tabs.'), 'error'); }
-    finally { tabCloseBusy = false; }
+    } catch (error) {
+      failure = errorMessage(error, 'Could not close the tabs.');
+    } finally {
+      tabSaveCheck = null;
+      tabCloseBusy = false;
+    }
+    const warning = warnings.join(' ');
+    if (warning && !close.requireConfirmation(warning)) failure = [failure, warning].filter(Boolean).join(' ');
+    if (failure) showToast(failure, 'error');
     if (restoreFocus) await restoreWorkspaceFocus();
+  };
+
+  const handleCloseTab = (projectId: string, restoreFocus = false) =>
+    closeTargets([projectId], restoreFocus);
+
+  const handleCloseTabs = async (keepProjectId: string | null, rightOnly = false, restoreFocus = false) => {
+    const open = $projectState.openProjectIds;
+    if (keepProjectId && !open.includes(keepProjectId)) return;
+    const targets = rightOnly
+      ? keepProjectId ? open.slice(open.indexOf(keepProjectId) + 1) : []
+      : open.filter(id => id !== keepProjectId);
+    await closeTargets(targets, restoreFocus, keepProjectId);
   };
 
   const handleSummaryUpdate = (event: CustomEvent<{ projectId: string; flagged: number }>) => {
@@ -805,7 +811,7 @@ The project stays in Recent either way.`,
                 };
               })}
               {backend}
-              closing={closing || !closeReady}
+              closing={closing || !closeReady || tabSaveCheck?.targets.has($projectState.selectedProjectId) === true}
               temporary={activeTemporary}
               projectDetail={$projectState.projectDetail}
               bulkEditor={bulkEditorFor($projectState.selectedProjectId)}

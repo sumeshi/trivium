@@ -13,6 +13,7 @@
   import HistoryButtons from './filters/HistoryButtons.svelte';
   import FilterStatus from './filters/FilterStatus.svelte';
   import { isWorkspaceHistoryShortcut } from '../utils/keyboard';
+  import { takePendingCloseWarnings } from '../utils/toast';
   import { clearFilterInputs } from '../filters/appliedFilterSummary';
   import { filterIdentity, usesSearchScope } from '../filters/searchScope';
   import type { LoadProjectResponse, QueryFilters, ViewState } from '../types';
@@ -522,6 +523,7 @@
     await tick();
     if (destroyed || generation !== get(viewGeneration)) return;
     view.markRestored(tabSession);
+    if (!tabSession && view.canFlush(projectId)) takePendingCloseWarnings(new Set([projectId]));
     schedulePersist();
     applyingProjectId = null;
     if (!closing && canLoadRows) queries.requestViewportPage().catch((error) => {

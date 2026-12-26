@@ -748,6 +748,75 @@ stop();app.$destroy();clearMocks();
 `));
 }
 
+test('a conflict during tab close protects the active view even when window close joins the save', () => runSvelteTest(viewSaveFixture + String.raw`
+const project=await openView('login');
+app.$inject_state({activeView:project});
+const tab=state.handleCloseTab('a');
+await settle();
+const quit=state.close.request();
+first.resolve(null);
+await Promise.all([tab,quit]);
+assert.deepEqual(get(state.projectState).openProjectIds,['a']);
+assert.equal(get(state.closeState).phase,'failed');
+assert.match(get(state.closeState).message,/a\.csv.*changed elsewhere.*discard/);
+assert.equal(messages.length,0);
+await state.close.keepOpen();
+assert.equal(get(project.$capture_state().workspace.search),'login');
+await state.handleCloseTab('a');
+assert.deepEqual(get(state.projectState).openProjectIds,[]);
+assert.deepEqual(writes,[['a','login']]);
+project.$destroy();stop();app.$destroy();clearMocks();
+`));
+
+test('Close all checks inactive saves before removing any tab and does not count a conflict as a failed write', () => runSvelteTest(viewSaveFixture + String.raw`
+await switchAway('login',true);
+const closing=state.handleCloseTabs(null);
+await settle();
+first.resolve(null);
+await closing;
+assert.deepEqual(get(state.projectState).openProjectIds,['a','b']);
+assert.equal(get(state.projectState).selectedProjectId,'b');
+assert.equal(state.sessions.get('a').view.search,'login');
+assert.match(get(toast).message,/a\.csv.*changed elsewhere.*discard/);
+await state.handleCloseTabs(null);
+assert.deepEqual(get(state.projectState).openProjectIds,[]);
+await state.close.request();
+assert.equal(finished,1);
+assert.deepEqual(writes,[['a','login']]);
+stop();app.$destroy();clearMocks();
+`));
+
+test('an unseen conflict only interrupts closing its own tab, once', () => runSvelteTest(viewSaveFixture + String.raw`
+await switchAway('login',true);
+const {showToast}=await import('./src/lib/utils/toast.ts');
+showToast('Export complete');
+first.resolve(null);await settle();
+await state.handleCloseTab('b');
+assert.deepEqual(get(state.projectState).openProjectIds,['a']);
+assert.equal(get(toast).message,'Export complete');
+await state.handleCloseTab('a');
+assert.deepEqual(get(state.projectState).openProjectIds,['a']);
+assert.match(get(toast).message,/a\.csv.*changed elsewhere/);
+await state.handleCloseTab('a');
+assert.deepEqual(get(state.projectState).openProjectIds,[]);
+assert.deepEqual(writes,[['a','login']]);
+stop();app.$destroy();clearMocks();
+`));
+
+test('a write failure in another tab cannot hide a concurrent conflict during Close all', () => runSvelteTest(viewSaveFixture + String.raw`
+await switchAway('login',true);
+const other=Promise.withResolvers();
+state.retainUnmountedSession(tabSession('b',{search:'logout'}));
+backend.saveViewState=()=>other.promise;
+const closing=state.handleCloseTabs(null);
+first.resolve(null);await settle();
+other.reject(Error('Storage offline'));await closing;
+assert.deepEqual(get(state.projectState).openProjectIds,['a','b']);
+assert.match(get(toast).message,/Storage offline/);
+assert.match(get(toast).message,/a\.csv.*changed elsewhere/);
+stop();app.$destroy();clearMocks();
+`));
+
 test('inactive tab close reuses a successful teardown and retries a failed one from the retained snapshot', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');await state.handleSelectProject('b');
 const snapshot=tabSession('a',{search:'held edits'});
