@@ -7,43 +7,17 @@ pub(crate) enum UnixUnit {
 }
 
 impl UnixUnit {
-    const UNITS: [Self; 4] = [
-        Self::Seconds,
-        Self::Milliseconds,
-        Self::Microseconds,
-        Self::Nanoseconds,
-    ];
-
-    pub(crate) fn from_pattern(pattern: &str) -> Option<Self> {
-        Self::UNITS
-            .into_iter()
-            .find(|unit| unit.pattern() == pattern)
-    }
-
-    pub(crate) fn pattern(self) -> &'static str {
-        match self {
-            Self::Seconds => "unix",
-            Self::Milliseconds => "unix_ms",
-            Self::Microseconds => "unix_us",
-            Self::Nanoseconds => "unix_ns",
+    pub(super) fn from_pattern(pattern: &str) -> Option<Self> {
+        match pattern {
+            "unix" => Some(Self::Seconds),
+            "unix_ms" => Some(Self::Milliseconds),
+            "unix_us" => Some(Self::Microseconds),
+            "unix_ns" => Some(Self::Nanoseconds),
+            _ => None,
         }
     }
 
-    pub(super) fn detect(text: &str) -> Option<Self> {
-        if !matches!(text.as_bytes().first(), Some(b'1'..=b'9')) || text.len() > 20 {
-            return None;
-        }
-        let unit = match text.split('.').next()?.len() {
-            10 => Self::Seconds,
-            13 => Self::Milliseconds,
-            16 => Self::Microseconds,
-            19 => Self::Nanoseconds,
-            _ => return None,
-        };
-        unit.parse(text).map(|_| unit)
-    }
-
-    pub(crate) fn parse(self, text: &str) -> Option<(i64, u8)> {
+    pub(super) fn parse(self, text: &str) -> Option<(i64, u8)> {
         let unsigned = text.strip_prefix(['-', '+']).unwrap_or(text);
         let (whole, fraction) = match unsigned.split_once('.') {
             Some((whole, digits)) if self == Self::Seconds && (1..=9).contains(&digits.len()) => {

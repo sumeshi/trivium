@@ -103,7 +103,7 @@ Use built-in or custom regular expressions to extract IP addresses, URLs, or has
 
 View event counts over time by flag or tag. Click a bar to inspect a spike or **drag across the chart** to filter rows by time range. Use **Time analysis** to find gaps and bursts, or open **Nearby events** to see what happened before and after a specific event.
 
-Common log timestamps, including Apache, Tomcat and Linux audit formats, are recognized automatically. Import also detects Unix time units and unambiguous day/month order in timestamp columns. Use **Parse date/time** in the column menu to preview a format, change the unit or set a 12-month window for syslog entries without a year.
+Common log timestamps, including Apache, Tomcat and Linux audit formats, are recognized automatically. For numeric Unix timestamps, choose the unit under **Parse date/time** in the column menu. You can also preview a custom format or set a 12-month window for syslog entries without a year.
 
 ### Unified timeline
 
