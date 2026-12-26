@@ -704,12 +704,20 @@ assert.equal(workspace.snapshotHistory().index,0);
 tools.$destroy();project.$destroy();
 `));
 
-test('Escape consumes closing bookmarks and analysis drawers before global handlers', () => runSvelteTest(projectFixture + String.raw`
+test('bookmarks keep internal clicks and consume Escape like analysis drawers', () => runSvelteTest(projectFixture + String.raw`
 document.getElementById=()=>null;document.removeEventListener=()=>{};
 const tools=await mountHeadless(await compileHeadless('filters/FilterControls'));
 const state=()=>tools.$capture_state();
 const press=()=>{const event={key:'Escape',defaultPrevented:false,prevented:false,stopped:false,
  preventDefault(){this.prevented=true;},stopPropagation(){this.stopped=true;}};state().handleEscape(event);return event;};
+const picker=new Element(), retry=new Element();
+picker.contains=()=>false;
+picker.querySelector=()=>null;
+tools.$inject_state({bookmarkPickerEl:picker,bookmarkMenuOpen:true});
+state().handleClickOutside({target:retry,composedPath:()=>[retry,picker,document]});
+assert.equal(state().bookmarkMenuOpen,true,'Retry disappeared while its click was bubbling');
+state().handleClickOutside({target:retry,composedPath:()=>[retry,document]});
+assert.equal(state().bookmarkMenuOpen,false,'outside clicks still dismiss bookmarks');
 tools.$inject_state({bookmarkMenuOpen:true});
 let event=press();
 assert.equal(state().bookmarkMenuOpen,false);

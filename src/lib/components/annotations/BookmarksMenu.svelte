@@ -6,6 +6,7 @@
   import { awaitAnnotationWritesChecked } from '../../annotations/annotationWrites';
   import type { Backend, QueryProjectRowsArgs } from '../../backend';
   import { errorMessage } from '../../errors';
+  import { keepNavigationFocus } from '../../utils/keyboard';
   import { useWorkspace } from '../../workspace/context';
 
   export let jumpReady = true;
@@ -21,6 +22,9 @@
   let error = '';
   let bookmarks: { rowIndex: number; note: string }[] = [];
   let total = 0;
+  let filter: HTMLInputElement;
+  let retryButton: HTMLButtonElement;
+  let pageControls: HTMLDivElement;
 
   $: spec = $currentProjectId ? {
     projectId: $currentProjectId,
@@ -43,6 +47,7 @@
     reads.cancel('bookmarks');
     pending = true;
     error = '';
+    void keepNavigationFocus(retryButton, filter);
     try {
       await awaitAnnotationWritesChecked([query.projectId], 'Bookmarks', undefined, isCurrent);
       if (!isCurrent()) return;
@@ -60,6 +65,7 @@
       }
       bookmarks = page.rows.map(row => ({ rowIndex: row.row_index, note: row.memo?.slice(0, 160).replace(/\s+/g, ' ').trim() ?? '' }));
       total = page.total_filtered_rows;
+      if (total <= pageSize) void keepNavigationFocus(pageControls, filter);
     } catch (err) {
       if (isCurrent()) error = errorMessage(err, 'Could not read bookmarks.');
     } finally {
@@ -82,7 +88,7 @@
 
 <div class="popover bookmark-menu" id="bookmark-menu" role="group" aria-label="Bookmark options">
   <label class="bookmark-filter">
-    <input type="checkbox" checked={$bookmarkedOnly} on:change={toggleFilter} />
+    <input type="checkbox" bind:this={filter} checked={$bookmarkedOnly} on:change={toggleFilter} />
     Show bookmarked rows only
   </label>
 
@@ -92,7 +98,7 @@
     {:else if error}
       <p role="alert">{error}</p>
       {#if $backend && spec}
-        <button type="button" on:click={() => $backend && spec && loadPage($backend, spec, pageStart, version)}>Retry</button>
+        <button type="button" bind:this={retryButton} on:click={() => $backend && spec && loadPage($backend, spec, pageStart, version)}>Retry</button>
       {/if}
     {:else if bookmarks.length === 0}
       <p>No bookmarks in the current result.</p>
@@ -110,7 +116,7 @@
   </div>
 
   {#if total > pageSize}
-    <div class="bookmark-pages" role="group" aria-label="Bookmark pages">
+    <div class="bookmark-pages" role="group" aria-label="Bookmark pages" bind:this={pageControls}>
       <button type="button" aria-disabled={pending || pageStart === 0} aria-label="Previous bookmark page" title="Previous bookmark page"
         on:click={() => movePage(-1)}><Icon name="previous" size={14} /></button>
       <button type="button" aria-disabled={pending || pageStart + pageSize >= total} aria-label="Next bookmark page" title="Next bookmark page"

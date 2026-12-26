@@ -40,9 +40,18 @@ assert.equal(view().pageStart, 50);
 assert.equal(view().bookmarks.length, 49);
 view().movePage(-1);
 await settle();
+const filter = Object.assign(new HTMLElement(), {
+  isConnected: true, focus() { document.activeElement = this; }, scrollIntoView() {},
+});
+const next = new HTMLElement();
+const pageControls = { ownerDocument: document, contains: node => node === next,
+  get isConnected() { return view().total > 50; } };
+menu.$inject_state({ filter, pageControls });
+document.activeElement = next;
 total = 50;
 view().movePage(1);
 await settle();
+assert.equal(document.activeElement, filter, 'the filter takes focus when paging controls disappear');
 assert.equal(view().pageStart, 0);
 assert.equal(view().total, 50);
 assert.equal(view().bookmarks.length, 50);

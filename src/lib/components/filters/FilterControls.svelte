@@ -325,14 +325,11 @@
     const target = event.target;
     if (!(target instanceof Element)) return;
 
-    if (bookmarkMenuOpen && !bookmarkPickerEl?.contains(target)) closeBookmarks(false);
-    
-    // Outside click for flag picker
-    if (flagMenuOpen && flagPickerEl && !flagPickerEl.contains(target)) {
-      flagMenuOpen = false;
-    }
-    
-    if (!activeTool || event.button !== 0 || event.defaultPrevented || event.detail === 0 || drawerEl?.contains(target)) return;
+    const inside = (panel: Element | null) => panel && event.composedPath().includes(panel);
+    if (bookmarkMenuOpen && !inside(bookmarkPickerEl)) closeBookmarks(false);
+    if (flagMenuOpen && !inside(flagPickerEl)) flagMenuOpen = false;
+
+    if (!activeTool || event.button !== 0 || event.defaultPrevented || event.detail === 0 || inside(drawerEl)) return;
     // Blank clicks dismiss the tool; controls, selection and drag gestures
     // retain their own actions and focus.
     if (target.closest(interactiveTargets)) return;
