@@ -13,7 +13,7 @@
   import type { GroupGranularity, GroupSortDirection, GroupSortKey } from "../../analysis/grouping";
   import type { AnalysisQuery, Backend, GroupTreeArgs, OpenGroupCsvArgs } from "../../backend";
   import type { GroupTreeNode, GroupTreeResponse } from "../../types";
-  import type { RowJump } from "../../workspace/navigation";
+  import { createObservationLinks, type RowJump } from "../../analysis/observationLinks";
   import { useWorkspace } from "../../workspace/context";
 
   const { backend, columnFormats, columnLabels, projectDetail, analysisQuery, requestAnnotationRefresh, resultAnnotationVersion, filterByGroupPath, clearGroupFilter, groupSelection, createReadScope, captureRows } = useWorkspace();
@@ -45,8 +45,8 @@
   let previousColumns: string[] = [];
   let previousGranularities: GroupGranularity[] = [];
 
-  let occurrenceJump: AbortController | undefined;
-  onDestroy(() => { occurrenceJump?.abort(); reads.dispose(); requests.dispose(); });
+  const links = createObservationLinks();
+  onDestroy(() => { links.invalidate(); reads.dispose(); requests.dispose(); });
 
   $: columns = $projectDetail?.columns ?? [];
   $: timeChoices = datetimeAnalysisColumns(columns, $projectDetail?.column_kinds);
@@ -87,10 +87,7 @@
   $: presentation = groupRowsPage(visible, page);
   $: treeReady = resultReady && !!tree && !loading && lastKey === requestKey;
 
-  $: if (!treeReady && occurrenceJump) {
-    occurrenceJump.abort();
-    occurrenceJump = undefined;
-  }
+  $: if (!treeReady) links.invalidate();
 
   function setLevels(levels: string[]) {
     groupColumns = levels;
@@ -232,9 +229,7 @@
   }
 
   function jumpOccurrence(rowIndex: number) {
-    if (!treeReady) return;
-    occurrenceJump ??= new AbortController();
-    dispatch("jumpOccurrence", { rowIndex, signal: occurrenceJump.signal });
+    if (treeReady) dispatch("jumpOccurrence", links.to(rowIndex));
   }
 
   function compactTime(timestamp: string): { date: string; clock: string } {

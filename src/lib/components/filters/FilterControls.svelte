@@ -27,7 +27,7 @@
   import type { ExtractPanelState, ExtractPending } from '../../patterns/extractTypes';
   import { initialAnalysisInputs } from '../../analysis/analysisInputs';
   import type { AnalysisInputs } from '../../analysis/analysisInputs';
-  import type { RowJump } from "../../workspace/navigation";
+  import type { RowJump } from "../../analysis/observationLinks";
   import { useWorkspace } from "../../workspace/context";
   const workspace = useWorkspace();
   const {

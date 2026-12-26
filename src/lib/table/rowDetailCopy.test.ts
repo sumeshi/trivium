@@ -183,7 +183,7 @@ for(const during of ['locate','read']){
   try {
     const {toggleHiddenColumns,navigation}=dialog.$capture_state();
     toggleHiddenColumns();
-    const jumping=navigation.move({rowIndex:90,columnId:'hidden'});
+    const jumping=navigation.move({rowIndex:90,columnId:'hidden',signal:new AbortController().signal});
     await started.promise;
     toggleHiddenColumns();
     delayed.resolve();

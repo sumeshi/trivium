@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createObservationLinks } from '../analysis/observationLinks.ts';
 import { createRowDetailsNavigation } from './rowDetailsNavigation.ts';
 import type { DetailNavigationState, DetailResultScope } from './rowDetailsNavigation';
 import type { LocateProjectRowResponse, QueryProjectRowsResponse } from '../backend';
@@ -72,8 +73,8 @@ test('previous and next follow fresh filtered descending result positions and st
   navigation.dispose();
 });
 
-for (const fails of [false, true]) {
-  test('First/Last Seen replaces a pending lookup and keeps a usable position on ' + (fails ? 'failure' : 'success'), async () => {
+for (const outcome of ['success', 'failure', 'cancellation']) {
+  test('First/Last Seen replaces a pending lookup and keeps a usable position on ' + outcome, async () => {
     const old = deferred<LocateProjectRowResponse>();
     let anchorReads = 0;
     let current = currentRow();
@@ -85,24 +86,50 @@ for (const fails of [false, true]) {
         return ++anchorReads === 1 ? old.promise : location(1);
       },
       read: async (_, position) => {
-        if (fails) throw new Error('read failed');
+        if (outcome === 'failure') throw new Error('read failed');
         return result(position, [98]);
       },
       cancel() {}, changed(next) { state = next; },
       prepareDetailRead: prepare(next => { current = currentRow(next.row_index); }),
     });
     const pending = navigation.load({ projectId: scope.projectId, rowIndex: 41, columnId: 'message' }, scope);
-    await navigation.move({ rowIndex: 98, columnId: 'message' });
+    const links = createObservationLinks();
+    const jump = navigation.move({ ...links.to(98), columnId: 'message' });
+    if (outcome === 'cancellation') links.invalidate();
+    await jump;
     old.resolve(location(2));
     await pending;
-    assert.equal(anchorReads, fails ? 2 : 1);
-    assert.equal(current.rowIndex, fails ? 41 : 98);
-    assert.equal(state?.position, fails ? 1 : 0);
-    assert.equal(state?.error, fails ? 'read failed' : '');
+    assert.equal(anchorReads, outcome === 'success' ? 1 : 2);
+    assert.equal(current.rowIndex, outcome === 'success' ? 98 : 41);
+    assert.equal(state?.position, outcome === 'success' ? 0 : 1);
+    assert.equal(state?.error, outcome === 'failure' ? 'read failed' : '');
     assert.equal(state?.busy, false);
     navigation.dispose();
   });
 }
+
+test('cancelling an observation restores an interrupted annotation refresh on the original row', async () => {
+  const current = currentRow();
+  const links = createObservationLinks();
+  const page = deferred<QueryProjectRowsResponse>();
+  const started = deferred<void>();
+  const refreshed: number[] = [];
+  const navigation = createRowDetailsNavigation({
+    current: () => current,
+    locate: async () => ({ ...location(1), annotation_revision: 1 }),
+    read: () => { started.resolve(); return page.promise; },
+    cancel() {}, changed() {},
+    prepareDetailRead: prepare(() => assert.fail('cancelled navigation'), version => refreshed.push(version)),
+  });
+  const opening = navigation.load({ projectId: scope.projectId, rowIndex: 41, columnId: 'message' }, scope);
+  await started.promise;
+  const moving = navigation.move({ ...links.to(98), columnId: 'message' });
+  links.invalidate();
+  page.resolve({ ...result(41, [41]), annotation_revision: 1 });
+  await Promise.all([opening, moving]);
+  assert.deepEqual(refreshed, [1]);
+  navigation.dispose();
+});
 
 test('a stale annotation snapshot retries just the adjacent position without losing the anchor', async () => {
   let current = currentRow();
@@ -382,6 +409,8 @@ for (const scenario of [
 test('a first or last sighting can open a fresh match from outside the filtered result', async () => {
   let current = currentRow();
   const reads: number[] = [];
+  let state: DetailNavigationState | undefined;
+  const links = createObservationLinks();
   const navigation = createRowDetailsNavigation({
     current: () => current,
     locate: async (_, id) => id === 41 ? location(null, 0) : location(2),
@@ -390,13 +419,19 @@ test('a first or last sighting can open a fresh match from outside the filtered 
       reads.push(offset);
       return result(offset, [offset === 2 ? 83 : 42]);
     },
-    cancel() {}, changed() {},
+    cancel() {}, changed(next) { state = next; },
     prepareDetailRead: prepare((next) => { current = { ...current, rowIndex: next.row_index }; }),
   });
   await navigation.load({ projectId: 'case-a', rowIndex: 41, columnId: 'message' }, scope);
   await navigation.move(1);
   assert.deepEqual(reads, []);
-  await navigation.move({ rowIndex: 83, columnId: 'actor' });
+  const jump = () => navigation.move({ ...links.to(83), columnId: 'actor' });
+  const cancelled = jump();
+  links.invalidate();
+  await cancelled;
+  assert.equal(state?.error, 'This row is not in the current results.');
+  await jump();
+  assert.equal(state?.error, '');
   assert.deepEqual(reads, [2]);
   assert.equal(current.rowIndex, 83);
   await navigation.move(-1);

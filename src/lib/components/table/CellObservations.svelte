@@ -1,6 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy } from 'svelte';
   import { get } from 'svelte/store';
+  import { createObservationLinks, type RowJump } from '../../analysis/observationLinks';
   import { formatDateTimeInColumn } from '../../analysis/dateDisplay';
   import { createPanelRequest } from '../../panelRequest';
   import { exactMatch } from '../../filters/conditionFilters';
@@ -17,7 +18,8 @@
 
   const { backend, analysisQuery, requestAnnotationRefresh, columnFormats, createReadScope } = useWorkspace();
   const reads = createReadScope();
-  const dispatch = createEventDispatcher<{ select: number }>();
+  const links = createObservationLinks();
+  const dispatch = createEventDispatcher<{ select: RowJump }>();
   let timeColumn: string | null = null;
   let result: GroupTreeNode | undefined;
   let loading = false;
@@ -26,9 +28,10 @@
     loading = busy;
     error = message;
   }, requestAnnotationRefresh);
-  onDestroy(() => { requests.dispose(); reads.dispose(); });
+  onDestroy(() => { links.invalidate(); requests.dispose(); reads.dispose(); });
 
   function lookup(query: AnalysisQuery, time: string | null, projectId: string, column: string, match: ConditionNode) {
+    links.invalidate();
     requests.invalidate();
     reads.cancelAll();
     result = undefined;
@@ -63,7 +66,7 @@
           <span class="occurrence">
             <time datetime={event.timestamp}>{formatDateTimeInColumn(event.timestamp, $columnFormats[timeColumn])}</time>
             <a class="row-link" href="#row-detail-title" title="Open row details"
-              on:click|preventDefault={() => dispatch('select', event.rowIndex)}>#{event.rowIndex + 1}</a>
+              on:click|preventDefault={() => dispatch('select', links.to(event.rowIndex))}>#{event.rowIndex + 1}</a>
           </span>
         </div>
       {/each}

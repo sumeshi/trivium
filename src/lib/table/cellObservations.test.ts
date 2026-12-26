@@ -21,7 +21,9 @@ try{
  pending[1].resolve({nodes:[{count:2}]});await flush();
  pending[0].resolve({nodes:[{count:9}]});await flush();
  assert.equal(panel.$capture_state().result.count,2);
+ const link=panel.$capture_state().links.to(42);
  panel.$set({value:'1',kind:'string'});await flush();
+ assert.equal(link.signal.aborted,true);
  assert.deepEqual(pending[2].args.exactMatch,{kind:'and',children:[
   {column:'ip',op:'eq',values:['1'],negated:false},{column:'ip',op:'kind',values:['string'],negated:false}]});
  panel.$set({kind:'int'});await flush();

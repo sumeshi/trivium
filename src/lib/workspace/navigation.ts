@@ -7,8 +7,8 @@ import { clampRow, logicalRowAt, scrollTopForRow } from "../table/virtualScroll.
 import { errorMessage } from "../errors.ts";
 import { emptyFilters } from "../filters/searchScope.ts";
 import { awaitAnnotationWritesChecked } from "../annotations/annotationWrites.ts";
+import type { RowJump } from "../analysis/observationLinks";
 
-export type RowJump = { rowIndex: number; signal: AbortSignal };
 export type RowLocation = { rowIndex: number; bookmark: boolean };
 type ShowContext = (top: number, context: ContextPage) => Promise<void>;
 

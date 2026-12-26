@@ -469,7 +469,7 @@
                   <dd class="observations">
                     <CellObservations projectId={$expandedCell.projectId} {column} value={text} kind={exactKind(value)}
                       resultKey={navigationScope.key}
-                      on:select={event => { scrollEl?.focus({ preventScroll: true }); void navigation.move({ rowIndex: event.detail, columnId: column }); }} />
+                      on:select={event => { scrollEl?.focus({ preventScroll: true }); void navigation.move({ ...event.detail, columnId: column }); }} />
                   </dd>
                 {/if}
               {/if}

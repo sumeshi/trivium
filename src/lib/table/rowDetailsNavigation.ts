@@ -1,6 +1,7 @@
 import type { LocateProjectRowResponse, QueryProjectRowsResponse } from "../backend";
 import { readSnapshot, sameSnapshot, type AnnotationSnapshot } from "../annotations/annotationVersions.ts";
 import type { ProjectRow, QuerySpec } from "../types";
+import type { RowJump } from "../analysis/observationLinks";
 import type { DetailTarget } from "./rowDetails";
 import { errorMessage } from "../errors.ts";
 import { emptyFilters } from "../filters/searchScope.ts";
@@ -41,7 +42,11 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
   let target: DetailTarget | null = null;
   let location: (AnnotationSnapshot & { result_token?: string }) | undefined;
   let state: DetailNavigationState = { busy: false, position: null, total: 0, error: "" };
-  const publish = () => options.changed({ ...state });
+  const outsideResult = "This row is not in the current results.";
+  const publish = () => options.changed({
+    ...state,
+    error: state.error || (!state.busy && location && state.position === null ? outsideResult : ""),
+  });
   const isCurrent = (ticket?: number) => {
     const current = options.current();
     return !disposed && (ticket === undefined || requests.isCurrent(ticket)) && scope && target && current
@@ -61,7 +66,6 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
     location = { result_token: result.result_token, ...readSnapshot(result) };
     state.position = position;
     state.total = result.total_filtered_rows;
-    if (position === null) state.error = "This row is not in the current results.";
   };
 
   // Publishing a newer annotation revision can invalidate the table's result.
@@ -121,8 +125,9 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
       await resolveAnchor(ticket, result, next);
       if (isCurrent(ticket)) { state.busy = false; publish(); }
     },
-    async move(direction: -1 | 1 | Pick<DetailTarget, "rowIndex" | "columnId">) {
-      if (!scope || !target || !isCurrent()) return;
+    async move(direction: -1 | 1 | (RowJump & { columnId: string })) {
+      const signal = typeof direction === "number" ? undefined : direction.signal;
+      if (signal?.aborted || !scope || !target || !isCurrent()) return;
       // Only relative moves need the previous lookup's position.
       if (typeof direction === "number" && (state.busy || state.position === null)) return;
       const anchor = target;
@@ -130,6 +135,17 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
       const columnId = typeof direction === "number" ? target.columnId : direction.columnId;
       const ticket = requests.next();
       const activeScope = scope;
+      const finish = async (id: number) => {
+        if (!isCurrent(id)) return;
+        // An absolute move can interrupt the initial lookup before we know the anchor.
+        if (!location) await resolveAnchor(id, activeScope, anchor);
+        else if (target === anchor) await refreshAnchor(id, activeScope, anchor, staleSnapshot ?? location);
+        if (isCurrent(id)) { state.busy = false; publish(); }
+      };
+      const cancel = () => {
+        if (isCurrent(ticket)) void finish(requests.next());
+      };
+      signal?.addEventListener("abort", cancel);
       state.busy = true;
       state.error = "";
       publish();
@@ -140,7 +156,7 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
           const position = typeof direction === "number" && state.position !== null
             ? state.position + direction : destination?.position;
           if (position == null) {
-            state.error = "This row is not in the current results.";
+            state.error = outsideResult;
             staleSnapshot = destination ? readSnapshot(destination) : undefined;
             return;
           }
@@ -174,12 +190,8 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
         if (!isCurrent(ticket)) return;
         state.error = errorMessage(error, "Failed to load the requested row.");
       } finally {
-        if (isCurrent(ticket)) {
-          // A failed absolute move may have cancelled the initial position lookup.
-          if (!location) await resolveAnchor(ticket, activeScope, anchor);
-          else if (staleSnapshot !== undefined) await refreshAnchor(ticket, activeScope, anchor, staleSnapshot);
-        }
-        if (isCurrent(ticket)) { state.busy = false; publish(); }
+        signal?.removeEventListener("abort", cancel);
+        await finish(ticket);
       }
     },
     clear,
