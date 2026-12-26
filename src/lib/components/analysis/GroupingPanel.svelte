@@ -3,7 +3,7 @@
   import { keepNavigationFocus } from "../../utils/keyboard";
   import Icon from "../Icon.svelte";
   import TimeColumnOptions from "./TimeColumnOptions.svelte";
-  import { createPanelRequest } from "../../panelRequest";
+  import { analysisKey, createAnalysisRead } from "../../analysis/analysisRead";
   import { createEventDispatcher, onDestroy, tick } from "svelte";
   import { get } from "svelte/store";
   import { datetimeAnalysisColumns } from "../../analysis/analysisColumns";
@@ -11,16 +11,16 @@
   import { showToast } from "../../utils/toast";
   import { GROUP_GRANULARITIES, GROUP_PAGE_SIZE, groupDisplayValue, groupRowsPage, isMissingGroup, MAX_GROUP_LEVELS, pruneGroupGranularities, selectedGroupGranularities, visibleGroups } from "../../analysis/grouping";
   import type { GroupGranularity, GroupSortDirection, GroupSortKey } from "../../analysis/grouping";
-  import type { AnalysisQuery, Backend, GroupTreeArgs, OpenGroupCsvArgs } from "../../backend";
+  import type { GroupTreeArgs, OpenGroupCsvArgs } from "../../backend";
   import type { GroupTreeNode, GroupTreeResponse } from "../../types";
   import { createObservationLinks, type RowJump } from "../../analysis/observationLinks";
   import { useWorkspace } from "../../workspace/context";
 
-  const { backend, columnFormats, columnLabels, projectDetail, analysisQuery, requestAnnotationRefresh, resultAnnotationVersion, filterByGroupPath, clearGroupFilter, groupSelection, createReadScope, captureRows } = useWorkspace();
-  const reads = createReadScope();
-  const requests = createPanelRequest((busy, message) => {
+  const workspace = useWorkspace();
+  const { backend, columnFormats, columnLabels, projectDetail, analysisQuery, resultAnnotationVersion, filterByGroupPath, clearGroupFilter, groupSelection, captureRows } = workspace;
+  const treeRead = createAnalysisRead(workspace, (busy, message) => {
     loading = busy; error = message;
-  }, requestAnnotationRefresh);
+  }, clearTree);
   const dispatch = createEventDispatcher<{ openResults: OpenGroupCsvArgs; jumpOccurrence: RowJump; submit: void }>();
   export let groupColumns: string[] = [];
   export let granularities: Record<string, GroupGranularity> = {};
@@ -38,7 +38,6 @@
   let page = 0;
   let error = "";
   let loading = false;
-  let lastKey = "";
   let refreshRevision = 0;
   let previousGrouping = "";
   let changingPath = false;
@@ -46,7 +45,7 @@
   let previousGranularities: GroupGranularity[] = [];
 
   const links = createObservationLinks();
-  onDestroy(() => { links.invalidate(); reads.dispose(); requests.dispose(); });
+  onDestroy(() => { links.invalidate(); treeRead.dispose(); });
 
   $: columns = $projectDetail?.columns ?? [];
   $: timeChoices = datetimeAnalysisColumns(columns, $projectDetail?.column_kinds);
@@ -68,24 +67,22 @@
     previousColumns = [...groupColumns];
     previousGranularities = [...selectedGranularities];
   }
-  $: requestKey = JSON.stringify([
-    projectId, groupColumns, selectedGranularities, effectiveTimeColumn, $resultAnnotationVersion, $analysisQuery, refreshRevision,
-    $projectDetail?.project.meta.datetime_formats ?? {},
-  ]);
-  $: if (!$backend || !projectId || groupColumns.length === 0 || (!resultReady && loading)) {
-    reads.cancelAll();
-    requests.invalidate();
-    lastKey = "";
-    clearTree();
-    loading = false;
-    error = "";
-  } else if (resultReady && !changingPath && requestKey !== lastKey) {
-    lastKey = requestKey;
-    void loadTree($backend, projectId, groupColumns, selectedGranularities, effectiveTimeColumn, $analysisQuery);
-  }
+  $: requestKey = analysisKey($projectDetail, $analysisQuery, $resultAnnotationVersion,
+    [groupColumns, selectedGranularities, effectiveTimeColumn, refreshRevision]);
+  $: treeRead.update(projectId && groupColumns.length ? $backend : null, resultReady && !changingPath, requestKey, (api, run) => {
+    const scope: GroupTreeArgs = structuredClone({
+      projectId, groupColumns, groupGranularities: selectedGranularities,
+      ...(effectiveTimeColumn ? { timeColumn: effectiveTimeColumn } : {}),
+      ...$analysisQuery,
+    });
+    return run(
+      requestId => api.groupTree({ ...scope, requestId }),
+      next => { tree = next; treeScope = scope; },
+    );
+  });
   $: visible = visibleGroups(tree?.nodes ?? [], expanded, sortBy, sortDirection);
   $: presentation = groupRowsPage(visible, page);
-  $: treeReady = resultReady && !!tree && !loading && lastKey === requestKey;
+  $: treeReady = resultReady && !!tree && !loading && treeRead.matches(requestKey);
 
   $: if (!treeReady) links.invalidate();
 
@@ -196,22 +193,6 @@
     treeScope = null;
     page = 0;
     expanded = new Set();
-  }
-
-  async function loadTree(
-    api: Backend, activeProjectId: string, selected: string[], groupGranularities: GroupGranularity[], time: string, spec: AnalysisQuery,
-  ) {
-    reads.cancel("groups");
-    clearTree();
-    const scope: GroupTreeArgs = structuredClone({
-      projectId: activeProjectId, groupColumns: selected, groupGranularities,
-      ...(time ? { timeColumn: time } : {}),
-      ...spec,
-    });
-    await requests.run(
-      () => reads.run("groups", api, (requestId) => api.groupTree({ ...scope, requestId })),
-      next => { tree = next; treeScope = scope; },
-    );
   }
 
   function openResults() {

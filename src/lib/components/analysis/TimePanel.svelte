@@ -1,16 +1,15 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import type { AnalysisQuery, Backend } from "../../backend";
   import type { TimeAnalysis } from "../../types";
   import { DEFAULT_TIME_ANALYSIS_INPUTS } from "../../analysis/analysisInputs";
   import type { TimeAnalysisInputs } from "../../analysis/analysisInputs";
-  import { createPanelRequest } from "../../panelRequest";
+  import { analysisKey, createAnalysisRead } from "../../analysis/analysisRead";
   import PanelError from "./PanelError.svelte";
   import TimeColumnSelect from "./TimeColumnSelect.svelte";
   import TimeSpanList from "./TimeSpanList.svelte";
   import { useWorkspace } from "../../workspace/context";
-  const { analysisQuery, requestAnnotationRefresh, resultAnnotationVersion, backend, columnLabels, projectDetail, createReadScope } = useWorkspace();
-  const reads = createReadScope();
+  const workspace = useWorkspace();
+  const { analysisQuery, resultAnnotationVersion, backend, projectDetail } = workspace;
 
   export let resultReady: boolean;
   export let inputs: TimeAnalysisInputs = { ...DEFAULT_TIME_ANALYSIS_INPUTS };
@@ -21,21 +20,15 @@
   let gapsOpen = true;
   let sessionsOpen = false;
   let burstsOpen = false;
-  let lastAnalysisKey = "";
-  const retryAnalysis = () => { lastAnalysisKey = ""; };
-  const requests = createPanelRequest((busy, message) => {
+  const analysisRead = createAnalysisRead(workspace, (busy, message) => {
     loading = busy; error = message;
-  }, requestAnnotationRefresh);
+  }, () => { loadedAnalysis = null; });
 
-  onDestroy(() => {
-    reads.dispose();
-    requests.dispose();
-  });
+  onDestroy(analysisRead.dispose);
 
   $: timeColumns = $projectDetail?.columns ?? [];
-  $: column = inputs.column;
+  $: column = inputs.column ?? "";
   $: projectId = $projectDetail?.project.meta.id ?? "";
-  $: scope = { projectId, annotationRevision: $resultAnnotationVersion, datetimeFormats: $projectDetail?.project.meta.datetime_formats ?? {} };
 
   const ready = (value: number | null): value is number =>
     typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -44,49 +37,15 @@
     ready(gapSeconds) && ready(sessionMinutes) && ready(burstWindowSeconds) && ready(burstMin)
       ? { gapSeconds, sessionMinutes, burstWindowSeconds, burstMin } : null;
 
-  const loadAnalysis = async (
-    api: Backend,
-    activeProjectId: string,
-    activeInputs: TimeAnalysisInputs,
-    spec: AnalysisQuery
-  ) => {
-    const { column } = activeInputs;
-    if (column === null) return;
-    reads.cancelAll();
-    loadedAnalysis = null;
-    const settings = validSettings(activeInputs);
-    if (!settings) {
-      requests.invalidate();
-      loading = false;
-      error = "Time analysis settings must be non-negative whole numbers.";
-      return;
-    }
-    await requests.run(
-      () => reads.run("analysis", api, (requestId) => api.timeAnalysis({
-        requestId,
-        projectId: activeProjectId,
-        column,
-        asDatetime: true,
-        ...settings,
-        ...spec,
-      })),
+  $: requestKey = analysisKey($projectDetail, $analysisQuery, $resultAnnotationVersion, inputs);
+  $: analysisRead.update(projectId && column ? $backend : null, resultReady, requestKey, (api, run) => {
+    const settings = validSettings(inputs);
+    if (!settings) return "Time analysis settings must be non-negative whole numbers.";
+    return run(
+      requestId => api.timeAnalysis({ requestId, projectId, column, asDatetime: true, ...settings, ...$analysisQuery }),
       next => { loadedAnalysis = next; },
     );
-  };
-
-  $: analysisKey = JSON.stringify([scope, inputs, $analysisQuery]);
-  $: if (!$backend || !projectId || !column || (!resultReady && loading)) {
-    reads.cancelAll();
-    // Ignore any response that was already in flight.
-    requests.invalidate();
-    loadedAnalysis = null;
-    error = "";
-    loading = false;
-    lastAnalysisKey = "";
-  } else if (resultReady && analysisKey !== lastAnalysisKey) {
-    lastAnalysisKey = analysisKey;
-    void loadAnalysis($backend, projectId, inputs, $analysisQuery);
-  }
+  });
 </script>
 
 <div class="stats-panel time-panel">
@@ -111,7 +70,7 @@
       </label>
     </div>
     {#if resultReady && error}
-      <PanelError message={error} retry={validSettings(inputs) ? retryAnalysis : undefined} />
+      <PanelError message={error} retry={validSettings(inputs) ? analysisRead.retry : undefined} />
     {:else if loading}
       <p class="condition-count" role="status">Analyzing time…</p>
     {:else if analysis}

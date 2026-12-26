@@ -1,17 +1,16 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import type { AnalysisQuery, Backend } from "../../backend";
   import { MAX_HISTOGRAM_BUCKETS, MIN_HISTOGRAM_BUCKETS, MIN_RARE_MAX } from "../../generated/engine";
   import type { ColumnStats, Histogram } from "../../types";
   import { DEFAULT_COLUMN_STATS_INPUTS } from "../../analysis/analysisInputs";
   import type { ColumnStatsInputs } from "../../analysis/analysisInputs";
-  import { createPanelRequest } from "../../panelRequest";
+  import { analysisKey, createAnalysisRead } from "../../analysis/analysisRead";
   import PanelError from "./PanelError.svelte";
   import { shortTimelineLabel } from "../../analysis/timelineRange";
   import ValueCountList from "./ValueCountList.svelte";
   import { useWorkspace } from "../../workspace/context";
-  const { analysisQuery, beginPanelRead, requestAnnotationRefresh, resultAnnotationVersion, backend, columnLabels, projectDetail, createReadScope } = useWorkspace();
-  const reads = createReadScope();
+  const workspace = useWorkspace();
+  const { analysisQuery, resultAnnotationVersion, backend, columnLabels, projectDetail } = workspace;
 
   export let resultReady: boolean;
 
@@ -28,27 +27,19 @@
   let histogramError = "";
   let statsLoading = false;
   let histogramLoading = false;
-  let lastStatsKey = "";
-  let lastHistogramKey = "";
-  const retryStats = () => { lastStatsKey = ""; };
-  const retryHistogram = () => { lastHistogramKey = ""; };
-  const statsRequests = createPanelRequest((busy, message) => {
+  const statsRead = createAnalysisRead(workspace, (busy, message) => {
     statsLoading = busy; error = message;
-  }, requestAnnotationRefresh);
-  const histogramRequests = createPanelRequest((busy, message) => {
+  }, () => { loadedStats = null; });
+  const histogramRead = createAnalysisRead(workspace, (busy, message) => {
     histogramLoading = busy; histogramError = message;
-  }, requestAnnotationRefresh);
+  }, () => { loadedHistogram = null; });
 
-  onDestroy(() => {
-    reads.dispose();
-    statsRequests.dispose();
-    histogramRequests.dispose();
-  });
+  onDestroy(statsRead.dispose);
+  onDestroy(histogramRead.dispose);
 
   $: columns = $projectDetail?.columns ?? [];
   $: projectId = $projectDetail?.project.meta.id ?? "";
-  $: scope = { projectId, annotationRevision: $resultAnnotationVersion, datetimeFormats: $projectDetail?.project.meta.datetime_formats ?? {} };
-  $: kind = statsKey === lastStatsKey && loadedStats?.column === column && loadedStats.kind !== "null"
+  $: kind = statsRead.matches(statsKey) && loadedStats?.column === column && loadedStats.kind !== "null"
     ? loadedStats.kind
     : $projectDetail?.column_kinds?.[column] ?? "";
   $: numeric = histogramMode === "datetime" || kind === "int" || kind === "float" || kind === "datetime";
@@ -65,92 +56,32 @@
   const validBuckets = (value: number | null): value is number =>
     value !== null && Number.isInteger(value) && value >= MIN_HISTOGRAM_BUCKETS && value <= MAX_HISTOGRAM_BUCKETS;
 
-  const loadStats = async (
-    api: Backend,
-    activeProjectId: string,
-    activeColumn: string,
-    activeRareMax: number | null,
-    spec: AnalysisQuery
-  ) => {
-    reads.cancel("stats");
-    loadedStats = null;
-    if (!validRareMax(activeRareMax)) {
-      statsRequests.invalidate();
-      statsLoading = false;
-      error = "Rare frequency must be a non-negative whole number.";
-      return;
-    }
-    await statsRequests.run(
-      () => reads.run("stats", api, (requestId) => api.columnStats({
-        requestId,
-        projectId: activeProjectId,
-        column: activeColumn,
-        rareMax: activeRareMax,
-        ...spec,
-      })),
+  $: api = projectId && column ? $backend : null;
+  $: statsKey = analysisKey($projectDetail, $analysisQuery, $resultAnnotationVersion, [column, rareMax]);
+  $: histogramKey = analysisKey($projectDetail, $analysisQuery, $resultAnnotationVersion, [column, bucketCount, histogramMode]);
+
+  $: statsRead.update(api, resultReady, statsKey, (api, run) => {
+    const max = rareMax;
+    if (!validRareMax(max)) return "Rare frequency must be a non-negative whole number.";
+    return run(
+      requestId => api.columnStats({ requestId, projectId, column, rareMax: max, ...$analysisQuery }),
       next => { loadedStats = next; },
     );
-  };
+  });
 
-  const loadHistogram = async (
-    api: Backend,
-    activeProjectId: string,
-    activeColumn: string,
-    activeBuckets: number | null,
-    activeMode: "auto" | "datetime",
-    spec: AnalysisQuery
-  ) => {
-    reads.cancel("histogram");
-    loadedHistogram = null;
-    if (!validBuckets(activeBuckets)) {
-      histogramRequests.invalidate();
-      histogramLoading = false;
-      histogramError = `Choose between ${MIN_HISTOGRAM_BUCKETS} and ${MAX_HISTOGRAM_BUCKETS} histogram buckets.`;
-      return;
-    }
-    const observe = beginPanelRead(activeProjectId, spec.expectedResultToken);
-    await histogramRequests.run(
-      () => reads.run("histogram", api, (requestId) => api.histogram({
-        requestId,
-        projectId: activeProjectId,
-        column: activeColumn,
-        buckets: activeBuckets,
-        asDatetime: activeMode === "datetime",
-        ...spec,
-      })),
+  $: histogramRead.update(resultReady && !numeric ? null : api, resultReady, histogramKey, (api, run) => {
+    const buckets = bucketCount;
+    if (!validBuckets(buckets)) return `Choose between ${MIN_HISTOGRAM_BUCKETS} and ${MAX_HISTOGRAM_BUCKETS} histogram buckets.`;
+    const observe = workspace.beginPanelRead(projectId, $analysisQuery.expectedResultToken);
+    return run(
+      requestId => api.histogram({ requestId, projectId, column, buckets, asDatetime: histogramMode === "datetime", ...$analysisQuery }),
       next => {
         observe(next.annotation_snapshot);
         loadedHistogram = next;
       },
     );
-  };
+  });
 
-  $: api = projectId && column ? $backend : null;
-  $: statsKey = JSON.stringify([scope, column, rareMax, $analysisQuery]);
-  $: histogramKey = JSON.stringify([scope, column, bucketCount, histogramMode, $analysisQuery]);
-  $: if (!api || (!resultReady && statsLoading)) {
-    reads.cancel("stats");
-    statsRequests.invalidate();
-    loadedStats = null;
-    error = "";
-    statsLoading = false;
-    lastStatsKey = "";
-  } else if (resultReady && statsKey !== lastStatsKey) {
-    lastStatsKey = statsKey;
-    void loadStats(api, projectId, column, rareMax, $analysisQuery);
-  }
-
-  $: if (!api || (!resultReady && histogramLoading) || (resultReady && !numeric)) {
-    reads.cancel("histogram");
-    histogramRequests.invalidate();
-    loadedHistogram = null;
-    histogramError = "";
-    histogramLoading = false;
-    lastHistogramKey = "";
-  } else if (resultReady && histogramKey !== lastHistogramKey) {
-    lastHistogramKey = histogramKey;
-    void loadHistogram(api, projectId, column, bucketCount, histogramMode, $analysisQuery);
-  }
   $: histogramMaximum = Math.max(1, ...(histogram?.buckets ?? []).map(bucket => bucket.count));
   $: histogramTotal = (histogram?.buckets ?? []).reduce((sum, bucket) => sum + bucket.count, 0);
   $: missingNote = stats && histogram && histogram.missing > stats.missing
@@ -173,7 +104,7 @@
     </select>
   </div>
   {#if resultReady && error}
-    <PanelError message={error} retry={validRareMax(rareMax) ? retryStats : undefined} />
+    <PanelError message={error} retry={validRareMax(rareMax) ? statsRead.retry : undefined} />
   {:else if statsLoading}
     <p class="condition-count" role="status">Loading column stats…</p>
   {:else if stats}
@@ -197,7 +128,7 @@
         <label>Buckets <input type="number" min={MIN_HISTOGRAM_BUCKETS} max={MAX_HISTOGRAM_BUCKETS} step="1" bind:value={bucketCount} aria-label="Histogram buckets" /></label>
       </div>
       {#if resultReady && histogramError}
-        <PanelError message={histogramError} retry={validBuckets(bucketCount) ? retryHistogram : undefined} />
+        <PanelError message={histogramError} retry={validBuckets(bucketCount) ? histogramRead.retry : undefined} />
       {:else if histogramLoading}
         <p class="condition-count" role="status">Loading histogram…</p>
       {:else if histogram && histogram.buckets.length > 0}

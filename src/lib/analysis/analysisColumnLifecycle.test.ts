@@ -275,7 +275,7 @@ for(const settled of [true,false]){
  const pending=[];const frequencies=[];let cancelled=0;
  const api={
   columnStats:async({column,rareMax})=>{frequencies.push(rareMax);return {column,kind:column==='amount'?'int':'string',top:[],rare:[]};},
-  histogram:({column,buckets})=>new Promise(resolve=>pending.push({column,buckets,resolve})),
+  histogram:({column,buckets})=>new Promise((resolve,reject)=>pending.push({column,buckets,resolve,reject})),
  };
  globalThis.__annotations=writable({});
  globalThis.__workspace={backend:writable(api),
@@ -308,7 +308,13 @@ for(const settled of [true,false]){
   assert.equal(state().histogram,null,'A retired response must not populate the reselected column.');
   assert.equal(state().histogramLoading,true,'The replacement histogram remains pending.');
  }
- pending[1].resolve(result(2));await flush();
+ pending[1].reject(Error('Temporary failure'));await flush();
+ assert.equal(state().histogramError,'Temporary failure');
+ const statsCalls=frequencies.length;
+ state().histogramRead.retry();await flush();
+ assert.equal(frequencies.length,statsCalls,'Retrying a histogram must not repeat column stats.');
+ assert.equal(pending.length,3);
+ pending[2].resolve(result(2));await flush();
  assert.deepEqual(state().histogram,result(2));
  assert.equal(state().histogramLoading,false);
  panel.$destroy();
