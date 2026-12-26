@@ -3,7 +3,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { awaitAnnotationWritesChecked, forgetAnnotationWrites, queueAfterAnnotationWrites, queueAnnotationRead, queueAnnotationWrite, drainAnnotationsForDeletion } from "./annotations/annotationWrites.ts";
 import type { AnnotationReadLabel } from "./annotations/annotationWrites";
 import type { FormatDefinition, FormatCatalog, FormatCatalogEntry } from "./patterns/formats";
-import type { ExtractBackend, ExtractPayload } from "./patterns/extractTypes";
 import type { ComparedRow } from "./analysis/compare";
 import type { NearbyIntent } from "./analysis/nearbyEvents";
 import {
@@ -18,6 +17,7 @@ import {
 } from "./errors.ts";
 import { IocRuleSourceError, isIocRuleSourceError, persistAndApplyIocRule, type ApplyIocRuleArgs, type IocApplyProgress, type IocApplyResult } from "./annotations/iocRules.ts";
 import type {
+  FlagSymbol,
   IocEntry,
   BulkApplied,
   BulkCount,
@@ -85,17 +85,13 @@ export interface PreviewSkippedRecordsArgs extends RequestOwned {
   cursor?: number;
 }
 
-export interface ExportImportReportArgs extends RequestOwned {
-  projectId: string;
-  destination: string;
-  allowOverwrite?: boolean;
-}
+export type ExportImportReportArgs = Wire.ExportImportReportPayload & RequestOwned;
 
 export type ExportImportReportResult = Wire.ExportImportReportResult;
 
 /** Partial updates preserve omitted fields; explicit memo null clears it. */
 export type AnnotationPatch = Partial<Omit<Wire.AnnotationPatch, "flag" | "tags" | "bookmarked">> & {
-  flag?: "" | "safe" | "suspicious" | "critical";
+  flag?: "" | FlagSymbol;
   tags?: string[];
   bookmarked?: boolean;
 };
@@ -107,9 +103,7 @@ export interface UpdateFlagArgs extends AnnotationPatch, ProjectRowId {
 
 export type UpdateFlagResult = Omit<Wire.UpdateFlagResponse, "change" | "tagMatchChanged"> & { changed: boolean };
 
-export interface LoadViewStateArgs {
-  projectId: string;
-}
+export type LoadViewStateArgs = Wire.ViewStateRequest;
 
 export interface SaveViewStateArgs {
   projectId: string;
@@ -193,13 +187,11 @@ export type LocateProjectRowArgs = ProjectRowId & QuerySpec & RequestOwned;
 export type LocateProjectRowResponse = Wire.LocateRowResponse;
 export type QueryProjectRowsResponse = Omit<Wire.QueryRowsResponse, "rows"> & { rows: ProjectRow[] };
 
-export interface GetCellArgs extends ProjectRowId, RequestOwned {
-  columnId: string;
-}
+export type GetCellArgs = Wire.GetCellPayload & RequestOwned;
 
 /** Full cell value from `getCell`; `text` is never a list preview. */
 export type GetCellResult = Wire.Cell;
-export type GetRowCellsArgs = Omit<GetCellArgs, "columnId"> & { columnIds?: readonly string[] };
+export type GetRowCellsArgs = ProjectRowId & RequestOwned & { columnIds?: readonly string[] };
 type ComparisonRows = RequestOwned & QuerySpec & {
   projectId: string;
   ignoredColumns?: string[];
@@ -215,8 +207,8 @@ export type GroupTreeArgs = GroupRequest & { exactMatch?: Wire.Node };
 
 export interface OpenGroupCsvArgs extends GroupRequest {
   expectedDatetimeFormats?: Wire.GroupTreeResponse["datetimeFormats"];
-  groupSortBy: "name" | "count";
-  groupSortDirection: "asc" | "desc";
+  groupSortBy: Wire.GroupSortKey;
+  groupSortDirection: Wire.GroupSortDirection;
 }
 
 export interface BulkAnnotateArgs extends AnnotationPatch, Partial<QuerySpec>, RequestOwned {
@@ -228,86 +220,20 @@ export interface BulkAnnotateArgs extends AnnotationPatch, Partial<QuerySpec>, R
 
 export type BulkUpdateArgs = BulkAnnotateArgs & Pick<Wire.BulkApplyRequest, "previewToken">;
 
-export interface BulkUndoArgs extends RequestOwned {
-  projectId: string;
-}
+export type BulkUndoArgs = Wire.BulkUndoPayload & RequestOwned;
 
-export interface Backend extends ExtractBackend {
-  listFormats(): Promise<FormatCatalog>;
-  saveFormat(definition: FormatDefinition, expected: FormatDefinition | null): Promise<FormatCatalogEntry>;
-  deleteFormat(expected: FormatDefinition): Promise<void>;
-  listProjects(): Promise<Wire.ProjectListing>;
-  createProject(args: CreateProjectArgs): Promise<ProjectSummary>;
-  previewImport(args: PreviewImportArgs): Promise<ImportPreview>;
-  previewSkippedRecords(args: PreviewSkippedRecordsArgs): Promise<Wire.SkippedRecordsPage>;
-  exportImportReport(args: ExportImportReportArgs): Promise<ExportImportReportResult>;
-  deleteProject(projectId: string): Promise<void>;
-  loadProject(projectId: string, requestId?: string): Promise<LoadProjectResponse>;
-  loadColumnKinds(projectId: string, requestId?: string): Promise<LoadProjectResponse["column_kinds"]>;
-  saveProjectDescription(projectId: string, expected: string | null, description: string | null): Promise<void>;
-  previewDateTimeFormat(projectId: string, columnId: string, pattern: string | null, requestId?: string, samples?: string[]): Promise<DateTimeFormatPreview>;
-  saveDateTimeFormat(edit: DateTimeFormatEdit): Promise<DateTimeFormatSetting>;
-  validateConditionValues(args: ValidateConditionValuesArgs): Promise<ConditionValuesValidation>;
-  columnStats(args: ColumnStatsArgs): Promise<ColumnStats>;
-  listProjectTags(args: ListProjectTagsArgs): Promise<Wire.TagInventory>;
-  histogram(args: HistogramArgs): Promise<Histogram>;
-  timeAnalysis(args: TimeAnalysisArgs): Promise<TimeAnalysis>;
-  queryProjectRows(
-    args: QueryProjectRowsArgs
-  ): Promise<QueryProjectRowsResponse>;
-  locateProjectRow(args: LocateProjectRowArgs): Promise<LocateProjectRowResponse>;
-  getCell(args: GetCellArgs): Promise<GetCellResult>;
-  getRowCells(args: GetRowCellsArgs): Promise<GetRowCellsResult>;
-  getComparisonRows(args: ComparisonRows): Promise<ComparedRow[]>;
-  groupTree(args: GroupTreeArgs): Promise<GroupTreeResponse>;
-  openGroupCsv(args: OpenGroupCsvArgs): Promise<ProjectSummary>;
-  countLog(args: Wire.LogQuery & RequestOwned): Promise<Wire.LogCount>;
-  openLogsCsv(args: Wire.OpenLogsPayload & RequestOwned): Promise<ProjectSummary>;
-  openNearbyCsv(args: NearbyIntent & RequestOwned): Promise<ProjectSummary>;
-  bulkApply(args: BulkAnnotateArgs, isCurrent: () => boolean): Promise<BulkApplied | null>;
-  bulkUndo(args: BulkUndoArgs): Promise<BulkApplied>;
-  saveIocs(args: SaveIocsArgs): Promise<void>;
-  applyIocRule(args: ApplyIocRuleArgs, progress: IocApplyProgress): Promise<IocApplyResult>;
-  importIocs(args: ImportIocsArgs): Promise<IocEntry[]>;
-  exportIocs(args: ExportIocsArgs): Promise<void>;
-  savePreset(args: SavePresetArgs): Promise<void>;
-  loadPreset(args: LoadPresetArgs): Promise<PresetData>;
-  updateFlag(args: UpdateFlagArgs): Promise<UpdateFlagResult>;
-  /** Rebuildable per-project view state; null when the project has none yet. */
-  loadViewState(args: LoadViewStateArgs): Promise<LoadViewStateResult>;
-  saveViewState(args: SaveViewStateArgs): Promise<string | null>;
-  exportProject(args: ExportProjectArgs): Promise<ExportResult>;
-  cancelRequest(requestId: string): Promise<number>;
-  /** Explicitly cancels an import or export request. */
-  cancelOperation(requestId: string): Promise<number>;
-}
+/** Expose public operations without requiring test doubles to own native queues. */
+export type Backend = Pick<NativeBackend, keyof NativeBackend>;
 
-/**
- * Keeps AnnotationPatch's omission semantics across IPC: only fields the
- * caller supplied are sent, so an absent key means "keep the stored value".
- */
-function annotationFields(
-  args: AnnotationPatch
-): Record<string, string | string[] | boolean | null> {
-  const fields: Record<string, string | string[] | boolean | null> = {};
-  if (args.flag !== undefined) {
-    fields.flag = args.flag;
-  }
-  if (args.memo !== undefined) {
-    fields.memo = args.memo;
-  }
-  if (args.tags !== undefined) {
-    fields.tags = args.tags;
-  }
-  if (args.add_tags !== undefined) {
-    fields.add_tags = args.add_tags;
-  }
-  if (args.remove_tags !== undefined) {
-    fields.remove_tags = args.remove_tags;
-  }
-  if (args.bookmarked !== undefined) {
-    fields.bookmarked = args.bookmarked;
-  }
+/** Omission keeps a field, while an explicit null memo clears it. */
+function annotationFields(args: AnnotationPatch): AnnotationPatch {
+  const fields: AnnotationPatch = {};
+  if (args.flag !== undefined) fields.flag = args.flag;
+  if (args.memo !== undefined) fields.memo = args.memo;
+  if (args.tags !== undefined) fields.tags = args.tags;
+  if (args.add_tags !== undefined) fields.add_tags = args.add_tags;
+  if (args.remove_tags !== undefined) fields.remove_tags = args.remove_tags;
+  if (args.bookmarked !== undefined) fields.bookmarked = args.bookmarked;
   return fields;
 }
 
@@ -394,7 +320,7 @@ class PendingRequests {
   }
 }
 
-class NativeBackend implements Backend {
+class NativeBackend {
   private readonly pendingAnalysisReads = new PendingRequests();
   private readonly pendingExports = new PendingRequests();
 
@@ -410,13 +336,13 @@ class NativeBackend implements Backend {
     );
   }
 
-  extractValues(args: ExtractPayload & RequestOwned): Promise<ProjectSummary> {
+  extractValues(args: Wire.ExtractPayload & RequestOwned): Promise<ProjectSummary> {
     return this.openAnalysisCsv("extract_values", args, "Extraction");
   }
 
   private openAnalysisCsv(
     command: "extract_values" | "open_group_csv" | "open_nearby_csv" | "open_logs_csv",
-    args: (ExtractPayload | OpenGroupCsvArgs | NearbyIntent | Wire.OpenLogsPayload) & RequestOwned,
+    args: (Wire.ExtractPayload | OpenGroupCsvArgs | NearbyIntent | Wire.OpenLogsPayload) & RequestOwned,
     label: AnnotationReadLabel,
   ): Promise<ProjectSummary> {
     const { requestId, ...payload } = structuredClone(args);
@@ -733,6 +659,7 @@ class NativeBackend implements Backend {
     });
   }
 
+  /** Rebuildable per-project view state; null when the project has none yet. */
   loadViewState(args: LoadViewStateArgs): Promise<LoadViewStateResult> {
     return invoke("load_view_state", {
       request: { projectId: args.projectId },
@@ -774,6 +701,7 @@ class NativeBackend implements Backend {
     return invoke("cancel_request_jobs", { requestId });
   }
 
+  /** Explicitly cancels an import or export request. */
   cancelOperation(requestId: string): Promise<number> {
     this.pendingExports.cancel(requestId);
     return invoke("cancel_operation_request", { requestId });

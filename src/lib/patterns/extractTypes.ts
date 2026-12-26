@@ -1,4 +1,4 @@
-import type { ProjectSummary } from '../types';
+import type { Backend } from '../backend';
 import type * as Wire from '../generated/engine';
 
 export type ExtractPayload = Wire.ExtractPayload;
@@ -16,9 +16,4 @@ export interface ExtractPending extends ExtractIntent {
   message: string;
 }
 
-/** A scan produces a CSV project for the ordinary viewer. */
-export interface ExtractBackend {
-  extractValues(args: ExtractPayload & { requestId?: string }): Promise<ProjectSummary>;
-  deleteProject(projectId: string): Promise<void>;
-  cancelRequest(requestId: string): Promise<number>;
-}
+export type ExtractBackend = Pick<Backend, 'extractValues' | 'deleteProject' | 'cancelRequest'>;
