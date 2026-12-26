@@ -15,16 +15,20 @@
 
   const tokenGroups = [
     { name: 'Date', tokens: [
-      ['yyyy', 'Year (2026)'], ['yy', 'Year (70–99 → 1970–1999, 00–69 → 2000–2069)'],
-      ['M', 'Month (1–12)'], ['MM', 'Month (01–12)'], ['MMM', 'Month (Jan)'], ['MMMM', 'Month (January)'],
-      ['d', 'Day (1–31)'], ['dd', 'Day (01–31)'], ['EEE', 'Weekday (Fri)'], ['EEEE', 'Weekday (Friday)'],
+      ['yyyy', '2026', 'Four-digit year'], ['yy', '26', 'Two-digit year (1970–2069)'],
+      ['M', '1', 'Month (1–12)'], ['MM', '01', 'Month (01–12)'],
+      ['MMM', 'Jan', 'Abbreviated month name'], ['MMMM', 'January', 'Full month name'],
+      ['d', '2', 'Day (1–31)'], ['dd', '02', 'Day (01–31)'],
+      ['EEE', 'Fri', 'Abbreviated weekday'], ['EEEE', 'Friday', 'Full weekday'],
     ] },
     { name: 'Time', tokens: [
-      ['H', 'Hour (0–23)'], ['HH', 'Hour (00–23)'], ['h', 'Hour (1–12)'], ['hh', 'Hour (01–12)'],
-      ['a', 'AM or PM'], ['m', 'Minute (0–59)'], ['mm', 'Minute (00–59)'], ['s', 'Second (0–59)'],
-      ['ss', 'Second (00–59)'], ['S', 'Fractional digit'], ['SSS', 'Milliseconds'], ['Z', 'UTC or offset'],
+      ['H', '9', 'Hour (0–23)'], ['HH', '09', 'Hour (00–23)'],
+      ['h', '9', 'Hour (1–12)'], ['hh', '09', 'Hour (01–12)'], ['a', 'AM', 'AM or PM'],
+      ['m', '4', 'Minute (0–59)'], ['mm', '04', 'Minute (00–59)'],
+      ['s', '5', 'Second (0–59)'], ['ss', '05', 'Second (00–59)'],
+      ['S', '1', 'Fractional digit'], ['SSS', '123', 'Milliseconds'], ['Z', '+0900', 'UTC or offset'],
     ] },
-    { name: 'Literal', tokens: [' ', '-', '/', ':', '.', ',', 'T', '[', ']', "'"].map(c => [c, c === ' ' ? 'Space' : c]) },
+    { name: 'Literal', tokens: [' ', '-', '/', ':', '.', ',', 'T', '[', ']', "'"].map(c => [c]) },
   ];
 
   const { backend, createReadScope } = useWorkspace();
@@ -180,9 +184,13 @@
           <div class="tokens" role="group" aria-label={group.name}>
             <span>{group.name}</span>
             <div>
-              {#each group.tokens as [token, hint]}
-                <button type="button" class="ghost compact-action" title={hint} disabled={saving}
-                  on:mousedown|preventDefault on:click={() => insertToken(token)}>{token === ' ' ? 'Space' : token}</button>
+              {#each group.tokens as [token, example, hint]}
+                <button type="button" class="ghost compact-action" class:example={!!example} title={hint}
+                  aria-label={example ? token + ' (' + example + ')' : undefined} disabled={saving}
+                  on:mousedown|preventDefault on:click={() => insertToken(token)}>
+                  {token === ' ' ? 'Space' : token}
+                  {#if example}<small>{example}</small>{/if}
+                </button>
               {/each}
             </div>
           </div>
@@ -238,9 +246,11 @@
   .builder { display: grid; gap: 6px; }
   .draft, .tokens > div { display: flex; gap: 4px; }
   .draft button { height: auto; }
-  .tokens { display: grid; grid-template-columns: 46px 1fr; align-items: baseline; font-size: 12px; color: var(--muted); }
+  .tokens { display: grid; grid-template-columns: 46px 1fr; align-items: center; font-size: 12px; color: var(--muted); }
   .tokens > div { flex-wrap: wrap; }
   .tokens button { height: 25px; min-width: 26px; padding: 0 6px; font: 12px var(--font-mono); }
+  .tokens button.example { flex-direction: column; gap: 2px; height: 40px; min-width: 30px; padding: 0 5px; }
+  .tokens small { color: var(--muted); font-size: 11px; }
   input { padding: 5px 7px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); color: var(--fg); font-family: var(--font-mono); }
   input:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
   summary { cursor: pointer; width: fit-content; }

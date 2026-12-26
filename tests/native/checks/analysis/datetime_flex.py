@@ -55,7 +55,7 @@ def _verify_custom_datetime_format(web, root: Path) -> None:
                  bool, "invalid year token shows an error")
         assert preview(1) == raw, "An invalid draft keeps all source values visible"
         web.script("arguments[0].setSelectionRange(4, 7);", web.node(f"{popup} input"))
-        web.named("yy", popup)
+        web.named("yy (26)", popup)
         wait_for(preview, lambda values: values == [first, second, "No match"], "custom format previews UTC results and unmatched source text")
         web.named("Apply", popup)
         wait_for(header_focus, bool, "applied format returns focus to the column header")
