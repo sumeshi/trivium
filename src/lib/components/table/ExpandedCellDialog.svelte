@@ -38,10 +38,6 @@
   let closeButton: HTMLButtonElement | undefined;
   let dialogEl: HTMLDivElement | null = null;
   let scrollEl: HTMLDivElement | null = null;
-  let previousFocus: HTMLElement | null = null;
-  let focusProject = '';
-  let focusRow: string | undefined;
-  let focusColumn: string | undefined;
   let fieldObserver: IntersectionObserver | null = null;
   let anchor: { field: HTMLElement; top: number } | null = null;
   let navigationState: DetailNavigationState = { busy: false, position: null, total: 0, error: '' };
@@ -97,17 +93,6 @@
     details.dispose(); reads.dispose(); navigation.dispose(); navigationReads.dispose();
   });
 
-  const restoreFocus = () => {
-    if (previousFocus?.isConnected && focusProject === $projectDetail?.project.meta.id
-      && previousFocus.closest<HTMLElement>('.data-row')?.dataset.rowIndex === focusRow
-      && previousFocus.closest<HTMLElement>('[data-column-id]')?.dataset.columnId === focusColumn) {
-      previousFocus.focus({ preventScroll: true });
-    }
-    previousFocus = null;
-    focusProject = '';
-    focusRow = undefined;
-    focusColumn = undefined;
-  };
   function jumpToRow() {
     const target = $expandedCell;
     if (!target) return;
@@ -118,7 +103,6 @@
 
   const closeCell = () => {
     expandedCell.set(null);
-    restoreFocus();
   };
   async function toggleBookmark() {
     const target = $expandedCell;
@@ -277,12 +261,6 @@
   else navigation.clear();
   $: if (sourceKey && $backend && $expandedCell && sourceKey !== loadedKey) {
     const focusClose = !loadedKey;
-    if (!loadedKey && typeof document !== 'undefined') {
-      previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      focusProject = $expandedCell.projectId;
-      focusRow = previousFocus?.closest<HTMLElement>('.data-row')?.dataset.rowIndex;
-      focusColumn = previousFocus?.closest<HTMLElement>('[data-column-id]')?.dataset.columnId;
-    }
     observationColumn = null;
     loadedKey = sourceKey;
     details.load($expandedCell, $expandedCell.row.cells);
@@ -294,7 +272,6 @@
     fieldObserver = null;
     loadedKey = '';
     details.clear();
-    restoreFocus();
   }
 
   const loadedValue = (column: string) => {

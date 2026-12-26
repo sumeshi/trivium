@@ -49,7 +49,7 @@
     sortKey, sortDirection, bodyScrollEl, headerScrollEl, viewportHeight, scrollTop, scrollLeft, rowHeight,
     tableWidth, projectDetail, columnLabels, toggleSort,
     positionToRowIndex, largePages, overflowPages, pageSize, rowSelection, selectedCount, selectionReady, captureRows,
-    selectAllRows, pendingJump, interruptJump, searchColumns, hiddenColumns, frozenThrough,
+    selectAllRows, pendingJump, interruptJump, searchColumns, hiddenColumns, frozenThrough, expandedCell,
     appliedResultLoading, appliedFilters, viewGeneration, queryCountKnown, queryError,
   } = useWorkspace();
 
@@ -272,20 +272,58 @@
     }
   };
 
+  const renderedRow = (index: number) => $bodyScrollEl?.querySelector<HTMLElement>(`.data-row[data-row-index="${index}"]`);
+
+  function visibleRowControl(rowIndex: number, columnId?: string, fallbackPosition?: number) {
+    const { visibleStart, visibleEnd } = windowGeometry;
+    let row = renderedRow(rowIndex);
+    const position = Number(row?.dataset.position);
+    if (!row || position < visibleStart || position >= visibleEnd) {
+      if (fallbackPosition === undefined || visibleStart >= visibleEnd) return;
+      const nearest = Math.max(visibleStart, Math.min(fallbackPosition, visibleEnd - 1));
+      row = $bodyScrollEl?.querySelector<HTMLElement>(`.data-row[data-position="${nearest}"][data-row-index]`);
+      if (!row) return;
+    }
+    const visible = visibleTableColumns(columnLayout, $scrollLeft, $tableWidth, frozenViewport, [], 0);
+    const column = visible.find(item => item.id === columnId) ?? visible[0];
+    return columnElement(row, column?.id, 'button.cell[data-column-id]') ?? row.querySelector('input');
+  }
+
   export function focusSourceRow(rowIndex: number, opener: Element | null) {
     const active = document.activeElement;
     // Recycling blurs the old cell even when its DOM node stays connected.
     if (active !== opener && active !== document.body) return;
-    const row = $bodyScrollEl?.querySelector<HTMLElement>(`.data-row[data-row-index="${rowIndex}"]`);
-    if (!row) return;
-    const position = Number(row.dataset.position);
-    if (position < windowGeometry.visibleStart || position >= windowGeometry.visibleEnd) return;
-    const visible = visibleTableColumns(columnLayout, $scrollLeft, $tableWidth, frozenViewport, [], 0);
-    const previous = opener?.closest<HTMLElement>('[data-column-id]')?.dataset.columnId;
-    const column = visible.find(item => item.id === previous) ?? visible[0];
-    const control = columnElement(row, column?.id, 'button.cell[data-column-id]') ?? row.querySelector('input');
+    const control = visibleRowControl(rowIndex, opener?.closest<HTMLElement>('[data-column-id]')?.dataset.columnId);
     if (control) restoreTableFocus(control);
   }
+
+  // A delayed annotation refresh can remove the focused cell after the dialog closes.
+  $: if (!$queryCountKnown && !$pendingJump && $bodyScrollEl && document.activeElement instanceof HTMLElement
+    && $bodyScrollEl.contains(document.activeElement)) restoreTableFocus($bodyScrollEl);
+
+  onMount(() => {
+    let origin: { projectId: string; rowIndex: number; columnId: string; position?: number; opener: Element | null } | null = null;
+    // Restore synchronously so a source jump can take over from this cell.
+    return expandedCell.subscribe(detail => {
+      if (detail && !origin) {
+        const { projectId, rowIndex, columnId } = detail;
+        const row = renderedRow(rowIndex);
+        // A source link outside the filtered result opens details directly from the project tab.
+        origin = { projectId, rowIndex, columnId, position: row ? Number(row.dataset.position) : undefined,
+          opener: row ? null : document.activeElement };
+      }
+      if (detail || !origin) return;
+      const from = origin;
+      origin = null;
+      if (from.projectId !== $projectDetail?.project.meta.id || !$bodyScrollEl) return;
+      const active = document.activeElement;
+      if (active && active !== document.body && !active.closest('.row-detail-dialog')) return;
+      const { opener } = from;
+      const control = opener instanceof HTMLElement && opener.isConnected && opener !== document.body && !$bodyScrollEl.contains(opener)
+        ? opener : visibleRowControl(from.rowIndex, from.columnId, from.position);
+      restoreTableFocus(control ?? $bodyScrollEl);
+    });
+  });
 
   const restoreRowControlFocus = (owner: Pick<CellMenuState, 'projectId' | 'rowIndex' | 'trigger'> | null) => {
     if (!owner || owner.projectId !== projectId) return;

@@ -90,6 +90,45 @@ assert.equal(document.activeElement, target, 'a blurred and recycled opener stil
 document.activeElement = rowNote;
 table.focusSourceRow(42, recycled);
 assert.equal(document.activeElement, rowNote, 'a later focus change wins');
+
+workspace.queryCountKnown.set(true);
+await tick();
+const replacement = Object.assign(new HTMLElement(), target);
+body.focus = () => { document.activeElement = body; };
+body.contains = element => element === replacement;
+const openDetail = () => {
+  workspace.openCell('narrow', 'c2', {row_index:42});
+  document.activeElement = document.body;
+};
+openDetail();
+workspace.openCell('narrow', 'c1', {row_index:43});
+workspace.totalFilteredRows.set(2);
+await tick();
+body.querySelector = selector => selector.includes('data-position="1"')
+  ? {dataset: {position: '1'}, querySelectorAll: () => [replacement]} : null;
+workspace.expandedCell.set(null);
+assert.equal(document.activeElement, replacement, 'a removed opener returns to the same column of the closest remaining row');
+body.querySelector = selector => selector.includes('data-row-index="42"') ? row
+  : {dataset:{position:'1'}, querySelectorAll:()=>[replacement]};
+openDetail();
+workspace.expandedCell.set(null);
+assert.equal(document.activeElement, replacement, 'an opener in the offscreen buffer uses the same fallback');
+workspace.queryCountKnown.set(false);
+await tick();
+assert.equal(document.activeElement, body, 'a late refresh moves focus off disappearing cells');
+body.querySelector = () => null;
+openDetail();
+workspace.expandedCell.set(null);
+assert.equal(document.activeElement, body, 'empty results leave focus on the table');
+const tab = Object.assign(new HTMLElement(), {isConnected: true, focus: target.focus});
+document.activeElement = tab;
+openDetail();
+workspace.expandedCell.set(null);
+assert.equal(document.activeElement, tab, 'a source outside the result restores the tab that opened it');
+openDetail();
+document.activeElement = rowNote;
+workspace.expandedCell.set(null);
+assert.equal(document.activeElement, rowNote, 'closing details does not reclaim focus from another control');
 table.$destroy();
 workspace.dispose();
 `));
