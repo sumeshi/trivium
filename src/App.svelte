@@ -451,6 +451,8 @@ The project stays in Recent either way.`,
     }
   };
 
+  const openProjectsFolder = () => readProject(() => invoke<void>('open_projects_folder'), 'Could not open the projects folder.');
+
   let listedAnnotationVersions = $annotationVersions;
   const refreshRecent = () => projectController.loadProjects(true).catch((error) => {
     console.error(error);
@@ -754,6 +756,7 @@ The project stays in Recent either way.`,
       on:createProject={createProject}
       on:cancelImport={cancelImport}
       on:loadProjects={refreshRecent}
+      on:openProjectsFolder={openProjectsFolder}
       on:close={() => closeSidebar()}
     />
   {/if}

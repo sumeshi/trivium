@@ -26,6 +26,7 @@
 ## Interface
 
 - Fit features into existing workflows. Make each action's scope clear.
+- Keep selection controls next to the items they affect. Place warnings outside that group and keep recovery actions available even when a list is empty.
 - Reuse shared components so buttons, icons, menus, and dialogs look and behave consistently.
 - Assign colors by purpose across themes. Use consistent spacing and typography. Keep controls in place as selections change.
 - Use concise English. Describe empty states plainly and put optional help in tooltips.
@@ -36,6 +37,7 @@
 - Test concurrent writes with separate processes when correctness depends on file locks.
 - When bugs recur, revisit the design. Fix the root cause, check other affected workflows, and add a regression test.
 - Support review findings with evidence and explain the impact.
+- Keep disposable build caches separate from review evidence. Preview the exact deletion set before cleanup and stop if it exceeds the intended scope.
 - Revisit these principles during quality reviews and before each release. Update them when decisions change.
 
 ## Documentation

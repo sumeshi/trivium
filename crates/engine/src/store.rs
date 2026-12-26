@@ -237,7 +237,7 @@ impl ProjectsStore {
         (directories, files)
     }
 
-    pub(crate) fn checked_projects_root(&self) -> Result<PathBuf> {
+    pub fn checked_projects_root(&self) -> Result<PathBuf> {
         let path = self.root_dir.join("projects");
         if !ordinary_directory_exists(&path)? {
             bail!("Project directory is missing: {path:?}");

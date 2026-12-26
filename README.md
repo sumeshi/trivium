@@ -125,6 +125,8 @@ See the [CLI reference](CLI.md) and [Python example](examples/automate.py).
 Trivium is under active development. Breaking changes may occur between major or minor releases.  
 Projects, presets, and CLI clients require matching major and minor versions. Patch releases are generally compatible.
 
+To stop repeated warnings about an incompatible project, choose **Projects → Open projects folder**. Back up and delete only the subfolder named in the warning.
+
 ## License
 
 Trivium is released under the [MIT License](LICENSE).  

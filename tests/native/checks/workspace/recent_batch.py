@@ -78,7 +78,7 @@ def verify_recent_batch(web, root: Path, evidence: Path) -> None:
     select(projects[:1])
     all_projects = web.node('input[aria-label="Select all recent projects"]')
     assert web.script("return arguments[0].indeterminate", all_projects)
-    web.click(all_projects)
+    web.click(web.script("return arguments[0].labels[0]", all_projects))
     assert web.script("return !document.querySelector('.project-row input:not(:checked)')")
     web.click(all_projects)
     assert web.script("return !document.querySelector('.project-row input:checked')")

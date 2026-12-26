@@ -3,7 +3,7 @@ use std::{fs, io::ErrorKind};
 use serde::Serialize;
 use tauri::State;
 
-use crate::commands::job::run_job_with_request;
+use crate::commands::job::{run_blocking, run_job_with_request};
 use crate::commands::source_access::ImportFailure;
 use crate::commands::storage_worker::{
     run_storage, run_storage_read, run_storage_write, StorageWriteFailure,
@@ -26,6 +26,38 @@ pub async fn list_projects(state: State<'_, AppState>) -> Result<ProjectListing,
         ops::projects::list_projects(&store)
     })
     .await
+}
+
+#[tauri::command]
+pub async fn open_projects_folder(state: State<'_, AppState>) -> Result<(), String> {
+    let store = state.projects.clone();
+    run_blocking(move || {
+        let path = store.checked_projects_root()?;
+        open_directory(&path)
+            .map_err(|e| AppError::Message(format!("Could not open the projects folder. {e}")))
+    })
+    .await
+}
+
+fn open_directory(path: &std::path::Path) -> anyhow::Result<()> {
+    #[cfg(target_os = "windows")]
+    std::process::Command::new("explorer.exe")
+        .arg(path)
+        .spawn()?;
+    #[cfg(target_os = "macos")]
+    {
+        let status = std::process::Command::new("/usr/bin/open")
+            .arg(path)
+            .status()?;
+        anyhow::ensure!(status.success(), "Finder returned {status}.");
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use webkit2gtk::gio::{self, prelude::FileExt};
+        let uri = gio::File::for_path(path).uri();
+        gio::AppInfo::launch_default_for_uri(&uri, gio::AppLaunchContext::NONE)?;
+    }
+    Ok(())
 }
 
 /// Creates a new project from a CSV/JSON file on the blocking pool.

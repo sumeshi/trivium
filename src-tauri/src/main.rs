@@ -62,6 +62,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             text_menu::show_text_menu,
             list_projects,
+            open_projects_folder,
             import_wallpaper,
             load_wallpaper,
             clear_wallpaper,

@@ -227,6 +227,9 @@
       <RecentProjects {projects} {recentLabels} {selectedProjectId} {deletingProjectIds} {deleteErrors} {isLoadingProjects} {projectsError}
         on:recentInteraction on:openProjects on:deleteProjects on:loadProjects />
     </div>
+    <button type="button" class="projects-folder" on:click={() => dispatch('openProjectsFolder')}>
+      Open projects folder
+    </button>
   </div>
 </div>
 
@@ -279,6 +282,18 @@
     padding: 0 var(--drawer-inset) var(--drawer-inset);
     overflow-y: auto;
   }
+
+  .projects-folder {
+    flex: none;
+    align-self: flex-start;
+    margin: 0 var(--drawer-inset) 10px;
+    padding: 6px 0;
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  .projects-folder:hover { color: var(--fg); text-decoration: underline; }
+  .projects-folder:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 
   .eyebrow {
     margin: 0 0 2px;

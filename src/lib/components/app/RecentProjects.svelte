@@ -45,17 +45,8 @@
 <section class="project-section" aria-label="Recent projects" aria-busy={isLoadingProjects}
   on:pointerdown={interact} on:focusin={interact} on:input={interact}>
   <div class="section-head">
-    {#if projects.length}
-      <input type="checkbox" bind:this={selectAll} aria-label="Select all recent projects" title="Select all recent projects"
-        disabled={!available.length} checked={available.length > 0 && checked.length === available.length}
-        on:change={event => selected = new Set(event.currentTarget.checked ? available : [])} />
-    {/if}
     <h3>Recent</h3>
-    {#if checked.length}
-      <span class="project-count" role="status">{checked.length} selected</span>
-      <PanelAction icon="open" label="Open selected projects" on:click={() => dispatch('openProjects', checked)} />
-      <PanelAction icon="delete" label="Delete selected projects" on:click={() => dispatch('deleteProjects', checked)} />
-    {:else if isLoadingProjects && projects.length > 0}
+    {#if isLoadingProjects && projects.length > 0}
       <span class="project-count" role="status">Refreshing…</span>
     {/if}
     <PanelAction icon="reload" label="Refresh projects" disabled={isLoadingProjects}
@@ -72,6 +63,19 @@
       <p>No projects yet.</p>
     </div>
   {:else if projects.length > 0}
+    <div class="project-selection">
+      <label>
+        <input type="checkbox" bind:this={selectAll} aria-label="Select all recent projects"
+          disabled={!available.length} checked={available.length > 0 && checked.length === available.length}
+          on:change={event => selected = new Set(event.currentTarget.checked ? available : [])} />
+        Select all
+      </label>
+      {#if checked.length}
+        <span class="project-count" role="status">{checked.length} selected</span>
+        <PanelAction icon="open" label="Open selected projects" on:click={() => dispatch('openProjects', checked)} />
+        <PanelAction icon="delete" label="Delete selected projects" on:click={() => dispatch('deleteProjects', checked)} />
+      {/if}
+    </div>
     <ul class="project-list">
       {#each projects as project (project.meta.id)}
         {@const label = recentLabels.get(project.meta.id) ?? project.meta.name}
@@ -130,20 +134,32 @@
   .project-section {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 6px;
   }
 
-  .section-head {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    background: var(--surface);
+  .section-head, .project-selection {
     display: flex;
     align-items: center;
     gap: 4px;
   }
 
-  .section-head input { margin-right: 4px; }
+  .project-selection {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--surface);
+    min-height: 27px;
+  }
+
+  .project-selection label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-right: auto;
+    color: var(--muted);
+    font-size: 11px;
+    cursor: pointer;
+  }
 
   .section-head h3 {
     margin: 0 auto 0 0;

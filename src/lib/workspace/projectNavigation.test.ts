@@ -57,6 +57,22 @@ const tabSession=(id,view,writable=true)=>({projectId:id,view,rowSelection:{ids:
  history:{entries:[],index:0},scrollLeft:0,writable});
 `;
 
+test('the projects folder is available with no readable projects and reports launch failures', () => runSvelteTest(appFixture + String.raw`
+const {toast,clearToasts}=await import('./src/lib/utils/toast.ts');
+const calls=[];
+mockIPC((command,args)=>{
+  if(command==='list_projects') return {projects:[],warnings:[{project_id:'old',message:'Incompatible project.'}]};
+  calls.push([command,args]);
+  throw new Error('File manager unavailable.');
+});
+await state.projectController.loadProjects(true);
+await state.openProjectsFolder();
+assert.deepEqual(calls,[['open_projects_folder',{}]]);
+assert.equal(get(toast).message,'File manager unavailable.');
+clearToasts();
+app.$destroy();clearMocks();
+`));
+
 test('the most recent file selection owns the draft regardless of response order', () => runSvelteTest(appFixture + String.raw`
 const {toast}=await import('./src/lib/utils/toast.ts');
 const choices=[],decisions=[],forgotten=[];

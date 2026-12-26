@@ -41,8 +41,8 @@ def _verify_projects_drawer_keyboard(web) -> None:
     web.press("\ue004", modifier="shift")
     assert web.script("""
       const drawer=document.querySelector('.workspace-drawer');
-      return drawer.contains(document.activeElement)&&document.activeElement.getAttribute('aria-label')!=='Close workspace menu';
-    """), "Shift+Tab wraps within Projects"
+      return drawer.contains(document.activeElement)&&document.activeElement.textContent.trim()==='Open projects folder';
+    """), "Shift+Tab wraps to the projects folder action"
     web.press("\ue004")
     assert web.script("""
       const drawer=document.querySelector('.workspace-drawer');
