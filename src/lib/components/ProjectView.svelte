@@ -872,7 +872,8 @@
   <ExpandedCellDialog bind:this={expandedCellDialog} on:jump={event => jumpToSource(event.detail)} on:notify={(e) => dispatch('notify', e.detail)}
     on:iocRule={event => void addCellIoc(event)} />
 
-  <MemoEditorDialog bind:this={memoDialog} on:notify={(e) => dispatch('notify', e.detail)} />
+  <MemoEditorDialog bind:this={memoDialog} on:close={event => dataTable?.focusNote(event.detail)}
+    on:notify={(e) => dispatch('notify', e.detail)} />
 
   {#if exportSnapshot}
     <ExportDialog

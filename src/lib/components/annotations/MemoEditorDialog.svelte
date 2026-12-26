@@ -3,7 +3,8 @@
   import PanelHeader from '../PanelHeader.svelte';
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
-  import { createCompositionGuard, isTabKey } from '../../utils/keyboard';
+  import { createCompositionGuard, focusIfLost, isTabKey } from '../../utils/keyboard';
+  import { cycleDialogFocus } from '../../utils/dialogBackdrop';
   import { buildMemoPatch } from '../../annotations/memoAnnotation';
   import { errorMessage, isMemoConflict } from '../../errors';
   import type { CachedRow } from '../../table/state';
@@ -14,7 +15,10 @@
     memoEditor, backend, saveAnnotation, currentProjectId,
   } = useWorkspace();
 
-  const dispatch = createEventDispatcher();
+  const dispatch = createEventDispatcher<{
+    close: number;
+    notify: { message: string; tone: 'success' | 'error' };
+  }>();
 
   let memoDraft = '';
   let memoSaving = false;
@@ -71,13 +75,10 @@
     bookmarkDraft = false;
     memoComposition.reset();
     tagComposition.reset();
-    if (!editor?.trigger) return;
+    if (!editor) return;
     void tick().then(() => {
-      const { projectId, rowIndex, trigger } = editor;
-      if (!get(memoEditor) && get(currentProjectId) === projectId && trigger.isConnected && !trigger.disabled
-        && document.activeElement === document.body
-        && trigger.closest<HTMLElement>('[data-row-index]')?.dataset.rowIndex === String(rowIndex)) {
-        trigger.focus({ preventScroll: true });
+      if (alive && !get(memoEditor) && get(currentProjectId) === editor.projectId) {
+        dispatch('close', editor.rowIndex);
       }
     });
   };
@@ -108,9 +109,7 @@
     tagList = tagList.filter((existing) => existing !== tag);
     if (!hadFocus) return;
     await tick();
-    if (get(memoEditor) === editor && document.activeElement === document.body) {
-      tagInputEl?.focus({ preventScroll: true });
-    }
+    if (get(memoEditor) === editor) focusIfLost(tagInputEl);
   };
 
   const saveMemo = async () => {
@@ -199,13 +198,8 @@
     if (isTabKey(event) && !event.altKey && !event.ctrlKey && !event.metaKey) {
       event.preventDefault();
       event.stopPropagation();
-      const controls = [...(backdropEl?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled)') ?? [])]
-        .filter(control => control.tabIndex >= 0 && control.getClientRects().length);
-      if (!controls.length) { backdropEl?.focus(); return; }
-      const index = controls.indexOf(document.activeElement as HTMLElement);
-      const next = event.shiftKey ? (index <= 0 ? controls.length - 1 : index - 1)
-        : (index + 1) % controls.length;
-      (controls[next] ?? backdropEl)?.focus();
+      if (!backdropEl) return;
+      cycleDialogFocus(backdropEl, event.shiftKey);
       return;
     }
     if (event.key === 'Escape') dismissWithEscape(event);

@@ -49,27 +49,37 @@ assert.equal(get(memoEditor),null,'a clean editor can still be dismissed by the 
 dialog.$destroy();
 `));
 
-test('closing a note restores only the original row control in its current case', () => runSvelteTest(String.raw`
-const Dialog=await compileHeadless('annotations/MemoEditorDialog');
-const body={};
-globalThis.document={body,activeElement:body};
-const row={row_index:4,flag:'',memo:'',tags:[],bookmarked:false};
-const memoEditor=writable(null),currentProjectId=writable('case');
-globalThis.__workspace={memoEditor,backend:writable({}),currentProjectId};
-const dialog=await mountHeadless(Dialog);
-let focused=0;
-const trigger={isConnected:true,disabled:false,focus:()=>{focused++;}};
-const target={projectId:'case',rowIndex:row.row_index,row,trigger};
-for(const [index,owner,expected] of [['4','case',1],['5','case',1],['4','other-case',1]]){
- trigger.closest=()=>({dataset:{rowIndex:index}});
- currentProjectId.set(owner);
- memoEditor.set(target);
+test('closing a note after a refresh focuses its current row or the table, never a recycled button', () => runSvelteTest(String.raw`
+import { createWorkspaceController } from './src/lib/workspace/controller.ts';
+const workspace=globalThis.__workspace=createWorkspaceController();
+workspace.currentProjectId.set('case');
+workspace.projectDetail.set({project:{meta:{id:'case',total_records:30}},columns:['c1'],column_max_chars:{},column_kinds:{},iocs:[]});
+workspace.totalFilteredRows.set(30);
+const control=()=>({isConnected:true,matches:()=>false,focus(){document.activeElement=this;}});
+const viewport={...control(),clientWidth:640,clientHeight:320}, note=control(), other=control();
+workspace.bodyScrollEl.set(viewport);
+const table=await mountHeadless(await compileHeadless('table/DataTable'));
+const dialog=await mountHeadless(await compileHeadless('annotations/MemoEditorDialog'));
+dialog.$on('close',event=>table.focusNote(event.detail));
+const close=async (position, expected, active=document.body) => {
+ workspace.editMemo({row_index:4,flag:'',memo:'',tags:[],bookmarked:false},'case');
  await tick();
+ viewport.querySelector=selector=>position!==null && selector.includes('data-row-index="4"')
+   ? {dataset:{position},querySelector:()=>note} : null;
  dialog.$capture_state().closeMemoEditor();
+ document.activeElement=active;
  await tick();
- assert.equal(focused,expected);
-}
+ assert.equal(document.activeElement,expected);
+};
+await close('1',note);
+await close(null,viewport);
+await close('25',viewport);
+await close('1',other,other);
+workspace.currentProjectId.set('other-case');
+await close('1',document.body);
 dialog.$destroy();
+table.$destroy();
+workspace.dispose();
 `));
 
 test('pending note saves block automatic navigation while normal close can drain them', () => runSvelteTest(String.raw`
@@ -116,7 +126,7 @@ const opened={row_index:4,memo:'original',tags:[],bookmarked:false,flag:'',cells
 workspace.currentProjectId.set(projectId);
 workspace.projectDetail.set({project:{meta:{id:projectId}}});
 workspace.backend.set(createBackend());
-workspace.editMemo(opened,projectId,null);
+workspace.editMemo(opened,projectId);
 const writes=[];
 let current='updated by bulk';
 mockIPC((command,args)=>{
@@ -153,7 +163,7 @@ try{
  assert.deepEqual(writes.at(-1).add_tags,['review']);
  assert.equal(get(workspace.memoEditor),null);
  current='saved\r\nverbatim';
- workspace.editMemo(opened,projectId,null);
+ workspace.editMemo(opened,projectId);
  await tick();
  dialog.$inject_state({memoDraft:'',tagDraft:'keep'});
  await dialog.$capture_state().saveMemo();
@@ -182,7 +192,7 @@ function setupMemo(){
  workspace.observeAnnotations({ revision: 0 });
  workspace.registerLoadedPage(0,0,[normalizeRow({...opened})]);
  globalThis.__workspace=workspace;
- workspace.editMemo(opened,projectId,null);
+ workspace.editMemo(opened,projectId);
  return {workspace,errors,calls};
 }
 for(const outcome of ['close','tab']){
@@ -204,7 +214,7 @@ for(const outcome of ['close','tab']){
  if(outcome==='close'){
   assert.equal(get(workspace.memoEditor),null);
   assert.equal(get(workspace.rowsCache).get(0)?.memo,'','a failed save rolls back the optimistic draft');
-  workspace.editMemo(opened,projectId,null);
+  workspace.editMemo(opened,projectId);
   await tick();
   dialog.$inject_state({memoDraft:'draft note'});
   const retry=dialog.$capture_state().saveMemo();
@@ -225,7 +235,7 @@ for(const outcome of ['close','tab']){
   fresh.observeAnnotations({ revision: 0 });
   fresh.registerLoadedPage(0,0,[normalizeRow({...opened})]);
   globalThis.__workspace=fresh;
-  fresh.editMemo(opened,projectId,null);
+  fresh.editMemo(opened,projectId);
   const retryDialog=await mountHeadless(Dialog);
   await tick();
   retryDialog.$inject_state({memoDraft:'draft note'});

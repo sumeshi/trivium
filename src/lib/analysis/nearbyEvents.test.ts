@@ -287,6 +287,7 @@ workspace.totalRows.set(8);
 workspace.totalFilteredRows.set(8);
 workspace.queryCountKnown.set(true);
 workspace.tableWidth.set(640);
+workspace.viewportHeight.set(320);
 workspace.scrollLeft.set(40);
 const body = {isConnected: true, clientWidth: 640, clientHeight: 320, scrollTop: 0, scrollLeft: 40};
 workspace.bodyScrollEl.set(body);
@@ -297,10 +298,9 @@ const intents = [];
 table.$on('nearby', event => intents.push(event.detail));
 const intent = { projectId: 'wide', rowIndex: 4, columnId: 'c0', minutes: 5 };
 let focused = 0;
-const trigger = {
+let trigger = {
   isConnected: true,
   dataset: {columnId: 'c1'},
-  closest: () => ({dataset: {rowIndex: '4'}}),
   focus(options) {
     assert.equal(this.isConnected, true);
     assert.equal(options.preventScroll, true);
@@ -308,9 +308,11 @@ const trigger = {
     table.$capture_state().focusColumn(1);
   },
 };
+body.querySelector = selector => selector.includes('[data-row-index="4"]')
+  ? {dataset: {position: '4'}, querySelectorAll: () => [{dataset: {}}, trigger]} : null;
 for (const action of ['escape', 'cancel', 'submit', 'keep-open']) {
   table.$inject_state({focusedColumnId: 'c1',
-    cellMenu: {projectId: 'wide', rowIndex: 4, timeColumns: ['c0'], trigger}});
+    cellMenu: {projectId: 'wide', rowIndex: 4, timeColumns: ['c0'], columnId: 'c1'}});
   if (action === 'escape') table.$capture_state().closeCellMenu(true);
   else {
     table.$capture_state().openNearbyDialog();
@@ -322,9 +324,8 @@ for (const action of ['escape', 'cancel', 'submit', 'keep-open']) {
       await tick();
       table.$set({closing: false});
       await tick();
-      const replacement = {...trigger};
       trigger.isConnected = false;
-      body.querySelectorAll = selector => selector.includes('[data-row-index="4"]') ? [{dataset: {}}, replacement] : [];
+      trigger = {...trigger, isConnected: true};
     }
     if (action === 'submit') table.$capture_state().submitNearbyDialog(intent);
     else table.$capture_state().closeNearbyDialog();

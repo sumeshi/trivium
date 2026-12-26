@@ -564,9 +564,9 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     }
   };
 
-  const editMemo = (row: CachedRow, projectId: string, trigger: HTMLButtonElement) => {
+  const editMemo = (row: CachedRow, projectId: string) => {
     interruptJump();
-    memoEditor.set({ projectId, rowIndex: row.row_index, row, trigger });
+    memoEditor.set({ projectId, rowIndex: row.row_index, row });
   };
 
   const showCell = (projectId: string, columnId: string, row: CachedRow) => {

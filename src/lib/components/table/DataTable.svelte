@@ -8,7 +8,7 @@
   import { recycleSlots } from '../../table/renderSlots';
   import type { RenderSlot } from '../../table/renderSlots';
   import { trackColumnDrag, type ColumnDrop } from '../../columns/columnDrag';
-  import { isHistoryShortcut, isTabKey } from '../../utils/keyboard';
+  import { focusIfLost, isHistoryShortcut, isTabKey } from '../../utils/keyboard';
   import type { CellLiteral } from '../../ipcValues';
   import { protectRecycledActivation } from '../../table/recycledActivation';
   import { moveDisplayColumn } from '../../columns/columnLayoutActions';
@@ -83,14 +83,13 @@
     timeColumns: string[];
     validTimeColumns: string[];
     unloadedTimeColumns: string[];
-    trigger: HTMLElement;
     x: number;
     y: number;
   };
   type ColumnOwner = { projectId: string; columnId: string; trigger: HTMLElement };
 
   let cellMenu: CellMenuState | null = null;
-  let nearbyDialog: Pick<CellMenuState, 'projectId' | 'rowIndex' | 'timeColumns' | 'validTimeColumns' | 'unloadedTimeColumns' | 'trigger'> | null = null;
+  let nearbyDialog: CellMenuState | null = null;
   let restoringTableFocus = false;
   let tabFocusPending = false;
   let columnMenu: (ColumnOwner & { x: number; y: number }) | null = null;
@@ -274,16 +273,23 @@
 
   const renderedRow = (index: number) => $bodyScrollEl?.querySelector<HTMLElement>(`.data-row[data-row-index="${index}"]`);
 
-  function visibleRowControl(rowIndex: number, columnId?: string, fallbackPosition?: number) {
+  function visibleRow(rowIndex: number, fallbackPosition?: number) {
     const { visibleStart, visibleEnd } = windowGeometry;
-    let row = renderedRow(rowIndex);
+    const row = renderedRow(rowIndex);
     const position = Number(row?.dataset.position);
-    if (!row || position < visibleStart || position >= visibleEnd) {
-      if (fallbackPosition === undefined || visibleStart >= visibleEnd) return;
-      const nearest = Math.max(visibleStart, Math.min(fallbackPosition, visibleEnd - 1));
-      row = $bodyScrollEl?.querySelector<HTMLElement>(`.data-row[data-position="${nearest}"][data-row-index]`);
-      if (!row) return;
-    }
+    if (row && position >= visibleStart && position < visibleEnd) return row;
+    if (fallbackPosition === undefined || visibleStart >= visibleEnd) return null;
+    const nearest = Math.max(visibleStart, Math.min(fallbackPosition, visibleEnd - 1));
+    return $bodyScrollEl?.querySelector<HTMLElement>(`.data-row[data-position="${nearest}"][data-row-index]`) ?? null;
+  }
+
+  export function focusNote(rowIndex: number) {
+    focusIfLost(visibleRow(rowIndex)?.querySelector<HTMLElement>('.memo-button'), $bodyScrollEl);
+  }
+
+  function visibleRowControl(rowIndex: number, columnId?: string, fallbackPosition?: number) {
+    const row = visibleRow(rowIndex, fallbackPosition);
+    if (!row) return;
     const visible = visibleTableColumns(columnLayout, $scrollLeft, $tableWidth, frozenViewport, [], 0);
     const column = visible.find(item => item.id === columnId) ?? visible[0];
     return columnElement(row, column?.id, 'button.cell[data-column-id]') ?? row.querySelector('input');
@@ -325,16 +331,11 @@
     });
   });
 
-  const restoreRowControlFocus = (owner: Pick<CellMenuState, 'projectId' | 'rowIndex' | 'trigger'> | null) => {
-    if (!owner || owner.projectId !== projectId) return;
-    const { trigger, rowIndex } = owner;
-    if (trigger.isConnected && trigger.closest<HTMLElement>('[data-row-index]')?.dataset.rowIndex === String(rowIndex)) {
-      restoreTableFocus(trigger);
-      return;
-    }
-    // Keep open can reload the row while Nearby is open. Row-number buttons have no column id.
-    const selector = `.data-row[data-row-index="${rowIndex}"] > button.cell`;
-    if ($bodyScrollEl) restoreTableFocus(columnElement($bodyScrollEl, trigger.dataset.columnId, selector) ?? $bodyScrollEl);
+  const restoreRowControlFocus = (owner: CellMenuState | null) => {
+    if (!owner || owner.projectId !== projectId || !$bodyScrollEl) return;
+    // Row-number buttons have no column id.
+    const control = columnElement(visibleRow(owner.rowIndex), owner.columnId || undefined, 'button.cell');
+    restoreTableFocus(control ?? $bodyScrollEl);
   };
 
   const closeCellMenu = (restoreFocus: boolean) => {
@@ -376,12 +377,11 @@
     cellMenu = {
       projectId,
       rowIndex: row.row_index,
-      columnId: cell?.kind === 'missing' ? '' : column,
+      columnId: column,
       preview: cell,
       timeColumns,
       validTimeColumns: timeColumns.filter(candidate => row.cells[candidate]?.datetime_nanos != null),
       unloadedTimeColumns: timeColumns.filter(candidate => !Object.hasOwn(row.cells, candidate)),
-      trigger,
       x: event instanceof MouseEvent && event.clientX ? event.clientX : rect.left,
       y: event instanceof MouseEvent && event.clientY ? event.clientY : rect.bottom,
     };
@@ -1077,7 +1077,8 @@
 {#if cellMenu}
   {#key cellMenu}
     <CellContextMenu {analysisBusy} {canSearchLogs} on:investigate
-      projectId={cellMenu.projectId} rowIndex={cellMenu.rowIndex} columnId={cellMenu.columnId}
+      projectId={cellMenu.projectId} rowIndex={cellMenu.rowIndex}
+      columnId={cellMenu.preview?.kind === 'missing' ? '' : cellMenu.columnId}
       preview={cellMenu.preview} timeColumns={cellMenu.timeColumns} x={cellMenu.x} y={cellMenu.y}
       on:close={(event) => closeCellMenu(event.detail.restoreFocus)}
       on:notify={(event) => dispatch('notify', event.detail)}

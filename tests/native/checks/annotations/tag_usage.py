@@ -281,9 +281,12 @@ def verify_tag_usage(web, data, root: Path, evidence: Path, report: dict) -> Non
         web.applied(search="")
         web.results(100)
         web.tap(_badge(web, 0))
+        wait_for(lambda: web.script("return !!document.querySelector('.row-tags-menu')?.contains(document.activeElement);"),
+                 bool, "the tag menu owns focus before its row is recycled")
         web.script("document.querySelector('.virtual-viewport').scrollTop=1600;")
         _settle(web)
         assert not web.script("return !!document.querySelector('.row-tags-menu');"), "Scrolling/recycling must close the old row's tags"
+        assert web.script("return document.activeElement.matches('.virtual-viewport');"), "Recycling returns focus to the table"
         assert web.query()["search"] == ""
         web.command("update_flag", {"projectId": owner, "row_index": 3,
                                     "tags": [f"keyboard tag {index:03}" for index in range(205)]})

@@ -2,7 +2,7 @@
   import Icon from '../Icon.svelte';
   import PanelAction from '../PanelAction.svelte';
   import { createEventDispatcher, onMount, tick } from 'svelte';
-  import { isTabKey, menuItemIndex } from '../../utils/keyboard';
+  import { focusIfLost, isTabKey, menuItemIndex } from '../../utils/keyboard';
   import { protectRecycledActivation } from '../../table/recycledActivation';
   import { tagLabel, tagSearch } from '../../filters/tagSearch';
 
@@ -42,8 +42,13 @@
     event.preventDefault(); buttons[next]?.focus();
   };
   const portal = (node: HTMLElement) => {
+    const viewport = trigger.closest<HTMLElement>('.virtual-viewport');
     document.body.appendChild(node);
-    return { destroy: () => node.remove() };
+    return { destroy() {
+      const hadFocus = node.contains(document.activeElement);
+      node.remove();
+      if (hadFocus) void tick().then(() => focusIfLost(viewport));
+    } };
   };
   onMount(async () => {
     await tick();
