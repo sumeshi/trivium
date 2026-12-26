@@ -135,7 +135,7 @@
     const anchor = logicalRowAt(body.scrollTop, total, body.clientHeight, previous);
     const top = get(scrollTop), filters = get(appliedFilters), generation = get(viewGeneration);
     const sorting = [get(sortKey), get(sortDirection)].join(':');
-    syncHeader(body.scrollLeft);
+    syncHorizontal(body);
     if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
     scrollFrame = null;
     pendingScrollEl = null;
@@ -441,7 +441,7 @@
 
   const columnHeaderKey = (event: KeyboardEvent, columnId: string) => {
     if (event.key === 'F2' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-      event.preventDefault(); event.stopPropagation(); void focusColumnResize(columnId); return;
+      event.preventDefault(); event.stopPropagation(); void focusColumnControl(columnId, 'resize'); return;
     }
     if (event.key === 'ContextMenu' || event.key === 'ArrowDown' || (event.shiftKey && event.key === 'F10')) {
       openColumnMenu(event, columnId);
@@ -454,57 +454,41 @@
     document.querySelector<HTMLTextAreaElement>('[aria-label="Search rows"]')?.focus();
   };
 
-  const hideColumn = async (columnId: string) => {
-    const detail = get(projectDetail);
-    if (!detail?.columns.includes(columnId)) return;
-    const previousIndex = get(visibleColumns).indexOf(columnId);
-    const nextHidden = new Set(get(hiddenColumns));
-    nextHidden.add(columnId);
-    hiddenColumns.set(nextHidden);
+  const finishColumnChange = async (columnId: string, hiddenIndex?: number) => {
+    const owner = projectId, generation = $viewGeneration;
     columnMenu = null;
     await tick();
-    if (get(projectDetail)?.project.meta.id === detail.project.meta.id) {
-      const remaining = get(visibleColumns);
-      const next = remaining[Math.min(previousIndex, remaining.length - 1)];
-      if (next) await focusHeaderColumn(next);
-      else document.querySelector<HTMLButtonElement>('[aria-label="Choose visible columns"]')?.focus();
-    }
-  };
-  const freezeColumn = async (columnId: string) => {
-    if (!$projectDetail?.columns.includes(columnId)) return;
-    frozenThrough.set(columnId);
-    columnMenu = null;
-    await tick();
-    await focusHeaderColumn(columnId);
-  };
-  const unfreezeColumns = async () => {
-    const columnId = columnMenu?.columnId;
-    frozenThrough.set(''); columnMenu = null;
-    await tick();
-    if (columnId) await focusHeaderColumn(columnId);
+    if (owner !== projectId || generation !== $viewGeneration) return;
+    const next = hiddenIndex === undefined ? columnId : $visibleColumns[Math.min(hiddenIndex, $visibleColumns.length - 1)];
+    if (next) await focusColumnControl(next);
+    else document.querySelector<HTMLButtonElement>('[aria-label="Choose visible columns"]')?.focus();
   };
 
-  const moveColumn = async (columnId: string, target: string, after = false) => {
+  const hideColumn = (columnId: string) => {
+    const column = columnLayout.byId.get(columnId);
+    if (!column) return;
+    hiddenColumns.set(new Set($hiddenColumns).add(columnId));
+    return finishColumnChange(columnId, column.index);
+  };
+
+  const setFrozenThrough = (columnId: string) => {
+    const target = columnId || columnMenu?.columnId;
+    if (!target || !columnLayout.byId.has(target)) return;
+    frozenThrough.set(columnId);
+    return finishColumnChange(target);
+  };
+
+  const moveColumn = (columnId: string, target: string, after = false) => {
     const order = get(orderedColumns);
     const next = moveDisplayColumn(order, columnId, target, after);
-    columnMenu = null;
-    if (next === order) return;
+    if (next === order) return closeColumnMenu(false);
     columnOrder.set([...next]);
-    await tick();
-    await focusHeaderColumn(columnId);
-  };
-  const focusColumnResize = async (columnId: string) => {
-    await focusHeaderColumn(columnId);
-    const handle = columnElement(get(headerScrollEl), columnId)
-      ?.querySelector<HTMLElement>('.column-resize-handle');
-    if (!handle) return;
-    revealResizeHandle(handle, columnId);
-    handle.focus({ preventScroll: true });
+    return finishColumnChange(columnId);
   };
   const resizeKeydown = (event: KeyboardEvent, columnId: string, index: number) => {
     if (event.defaultPrevented) { void revealAfterResize(event, columnId); return; }
     if (event.key === 'Escape') {
-      event.preventDefault(); event.stopPropagation(); void focusHeaderColumn(columnId);
+      event.preventDefault(); event.stopPropagation(); void focusColumnControl(columnId);
     } else columnTab(event, index);
   };
   const trackColumnResize = (columnId: string, active: boolean) => {
@@ -655,7 +639,9 @@
     if (footer && footer.scrollLeft !== left) footer.scrollLeft = left;
   };
 
-  const syncHeader = (left: number) => {
+  const syncHorizontal = (body: HTMLDivElement, requested?: number) => {
+    if (requested !== undefined) body.scrollLeft = requested;
+    const left = body.scrollLeft;
     mirrorHorizontal(left);
     if ($scrollLeft !== left) scrollLeft.set(left);
   };
@@ -667,7 +653,7 @@
     if (!target?.isConnected || target !== get(bodyScrollEl)) return;
     const top = target.scrollTop;
     if ($scrollTop !== top) scrollTop.set(top);
-    syncHeader(target.scrollLeft);
+    syncHorizontal(target);
   };
 
   const queueScroll = (target: HTMLDivElement) => {
@@ -708,17 +694,15 @@
       : event.key === 'Home' ? 0 : event.key === 'End' ? horizontalMaximum : null;
     if (next === null) return;
     event.preventDefault();
-    $bodyScrollEl.scrollLeft = next;
-    syncHeader($bodyScrollEl.scrollLeft);
+    syncHorizontal($bodyScrollEl, next);
   };
 
   const focusColumn = (index: number) => {
     if (!$bodyScrollEl) return;
     focusedColumnId = $visibleColumns[index] ?? null;
     if (restoringTableFocus) return;
-    $bodyScrollEl.scrollLeft = horizontalScrollForColumn(index, columnLayout,
-      stickyWidth, $bodyScrollEl.scrollLeft, $bodyScrollEl.clientWidth);
-    syncHeader($bodyScrollEl.scrollLeft);
+    syncHorizontal($bodyScrollEl, horizontalScrollForColumn(index, columnLayout,
+      stickyWidth, $bodyScrollEl.scrollLeft, $bodyScrollEl.clientWidth));
   };
 
   const revealResizeHandle = (handle: HTMLElement, columnId: string | null) => {
@@ -733,8 +717,7 @@
     const delta = rect.left < left ? Math.floor(rect.left - left)
       : rect.right > right ? Math.ceil(rect.right - right) : 0;
     // The browser can scroll the header independently when focusing its handle.
-    body.scrollLeft = (frozen && delta ? frozenViewport.pan : header.scrollLeft) + delta;
-    syncHeader(body.scrollLeft);
+    syncHorizontal(body, (frozen && delta ? frozenViewport.pan : header.scrollLeft) + delta);
   };
 
   const revealAfterResize = async (event: KeyboardEvent, columnId: string | null) => {
@@ -761,8 +744,7 @@
     const delta = rect.left < left ? Math.floor(rect.left - left)
       : rect.left + visibleWidth > right ? Math.ceil(rect.left + visibleWidth - right) : 0;
     if (delta === 0) return;
-    body.scrollLeft += delta;
-    syncHeader(body.scrollLeft);
+    syncHorizontal(body, body.scrollLeft + delta);
   };
 
   const clearTabFocus = () => { tabFocusPending = false; };
@@ -789,13 +771,30 @@
     }
   };
 
-  const focusHeaderColumn = async (column: string) => {
-    const index = get(visibleColumns).indexOf(column);
-    if (index < 0) return;
-    focusColumn(index);
+  const focusColumnControl = async (id: string, destination: 'header' | 'resize' | number = 'header') => {
+    const column = columnLayout.byId.get(id);
+    if (!column) return;
+    const owner = projectId, generation = $viewGeneration;
+    focusColumn(column.index);
     await tick();
-    columnElement($headerScrollEl, column)
-      ?.querySelector<HTMLButtonElement>('.column-sort')?.focus({ preventScroll: true });
+    if (owner !== projectId || generation !== $viewGeneration) return;
+    if (typeof destination === 'number') {
+      const body = $bodyScrollEl;
+      const cell = columnElement(body, id, `.data-row[data-position="${destination}"] > [data-column-id]`);
+      if (!body || !cell) return;
+      const top = scrollTopToRevealRow(destination, body.scrollTop, effectiveTotalRows, body.clientHeight, $rowHeight);
+      if (top !== body.scrollTop) {
+        body.scrollTop = top;
+        queueScroll(body);
+      }
+      restoreTableFocus(cell);
+      return;
+    }
+    const selector = destination === 'resize' ? '.column-resize-handle' : '.column-sort';
+    const control = columnElement($headerScrollEl, id)?.querySelector<HTMLElement>(selector);
+    if (!control) return;
+    if (destination === 'resize') revealResizeHandle(control, id);
+    restoreTableFocus(control);
   };
 
   const columnTab = (event: KeyboardEvent, index: number, position?: number) => {
@@ -816,22 +815,7 @@
         }
       }
     }
-    focusColumn(next);
-    void tick().then(() => {
-      const root = destination === undefined ? $headerScrollEl : $bodyScrollEl;
-      const selector = destination === undefined ? '.column-heading' : `.data-row[data-position="${destination}"] > [data-column-id]`;
-      const target = columnElement(root, column, selector);
-      if (destination === undefined) {
-        target?.querySelector<HTMLButtonElement>('.column-sort')?.focus({ preventScroll: true });
-      } else if (root && target) {
-        const top = scrollTopToRevealRow(destination, root.scrollTop, effectiveTotalRows, root.clientHeight, $rowHeight);
-        if (top !== root.scrollTop) {
-          root.scrollTop = top;
-          queueScroll(root);
-        }
-        target.focus({ preventScroll: true });
-      }
-    });
+    void focusColumnControl(column, destination);
   };
 
   const forwardWheel = (event: WheelEvent) => {
@@ -882,8 +866,7 @@
         || get(scrollLeft) !== left || body.scrollLeft !== initialLeft) return;
       // The replacement grid must exist before the browser can clamp a saved
       // horizontal position to its current columns and viewport width.
-      body.scrollLeft = left;
-      syncHeader(body.scrollLeft);
+      syncHorizontal(body, left);
     });
   };
   $: observeBody($bodyScrollEl, resizeObserver);
@@ -1176,8 +1159,8 @@
       x={columnMenu.x} y={columnMenu.y}
       on:search={(event) => searchColumn(event.detail.columnId)}
       on:hide={(event) => void hideColumn(event.detail.columnId)}
-      on:freeze={(event) => freezeColumn(event.detail.columnId)}
-      on:unfreeze={unfreezeColumns}
+      on:freeze={(event) => setFrozenThrough(event.detail.columnId)}
+      on:unfreeze={() => setFrozenThrough('')}
       on:editFormat={event => openColumnDialog(event.detail)}
       on:format={(event) => {
         closeColumnMenu(true);

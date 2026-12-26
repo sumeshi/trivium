@@ -194,6 +194,18 @@ const fixture=async()=>{
  assert.equal(frames.size,0,'an old viewport cannot publish a delayed scroll frame');
  table.$destroy();workspace.dispose();
 }
+{
+ const {workspace,table}=await fixture();
+ const focused=[];
+ const header=get(workspace.headerScrollEl);
+ header.querySelectorAll=()=>[{dataset:{columnId:'c1'},querySelector:selector=>({focus:()=>focused.push(selector)})}];
+ const tab=()=>table.$capture_state().columnTab({key:'Tab',preventDefault(){}},0);
+ tab();await settle();
+ assert.deepEqual(focused,['.column-sort']);
+ tab();workspace.invalidateViewRequests();await settle();
+ assert.equal(focused.length,1,'a delayed Tab cannot focus the same column in a replacement view');
+ table.$destroy();workspace.dispose();
+}
 for(const action of ['wheel','newer-restore','replacement']){
  const {workspace,table,old,observed}=await fixture();
  old.isConnected=false;flushSync(()=>workspace.bodyScrollEl.set(null));
