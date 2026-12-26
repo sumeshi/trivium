@@ -1,0 +1,2 @@
+{"ts":1767225598.123456,"uid":"CJy3Yx2FzMBjlR2na2","id.orig_h":"203.0.113.42","id.orig_p":51236,"id.resp_h":"192.0.2.10","id.resp_p":80,"proto":"tcp","service":"http","duration":0.021,"conn_state":"SF"}
+{"ts":1767225601.000001,"uid":"CB0ab54pPKrF8TkK3","id.orig_h":"203.0.113.42","id.orig_p":51235,"id.resp_h":"192.0.2.22","id.resp_p":22,"proto":"tcp","service":"ssh","duration":2.813,"conn_state":"SF"}

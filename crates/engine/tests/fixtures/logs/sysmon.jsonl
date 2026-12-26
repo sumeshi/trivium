@@ -1,0 +1,2 @@
+{"Event":{"System":{"EventID":1,"Channel":"Microsoft-Windows-Sysmon/Operational","Computer":"rdp01.example.test"},"EventData":{"UtcTime":"2026-01-01 00:00:03.010","ProcessId":4340,"Image":"C:\\Windows\\System32\\whoami.exe","User":"EXAMPLE\\alex"}}}
+{"Event":{"System":{"EventID":5,"Channel":"Microsoft-Windows-Sysmon/Operational","Computer":"rdp01.example.test"},"EventData":{"UtcTime":"2026-01-01 00:00:03.020","ProcessId":4340,"Image":"C:\\Windows\\System32\\whoami.exe","User":"EXAMPLE\\alex"}}}

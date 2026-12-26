@@ -1,125 +1,61 @@
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
+use serde::Deserialize;
 use trivium_engine::ops::projects::datetime_format::{
     preview_datetime_format, DateTimeFormatRequest,
 };
 
 use crate::common;
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Log {
+    time: String,
+    pattern: Option<String>,
+    field: String,
+    events: Vec<Event>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Event {
+    raw: String,
+    utc: Option<String>,
+    value: String,
+}
+
 #[test]
-fn representative_logs_import_with_expected_events_and_utc_timestamps() {
+fn representative_logs_preserve_events_and_parse_expected_timestamps() {
     let (_root, store) = common::workspace();
     let logs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/logs");
+    let cases: BTreeMap<String, Log> =
+        serde_json::from_str(include_str!("../../fixtures/log_samples.json")).unwrap();
 
-    for (file, timestamp, pattern, field, events) in [
-        (
-            "windows-security.csv",
-            "TimeCreated",
-            None,
-            "EventId",
-            [
-                ("2025-12-31T23:59:59.1234567Z", "4625"),
-                ("2026-01-01T00:00:02.1200000Z", "4624"),
-            ],
-        ),
-        (
-            "windows-event-viewer.csv",
-            "Date and Time",
-            Some("M/d/yyyy h:mm:ss a"),
-            "Event ID",
-            [
-                ("2025-12-31T23:59:59Z", "4625"),
-                ("2026-01-01T00:00:02Z", "4624"),
-            ],
-        ),
-        (
-            "apache-access.csv",
-            "time",
-            None,
-            "request",
-            [
-                ("2025-12-31T23:59:58Z", "GET /login HTTP/1.1"),
-                (
-                    "2026-01-01T00:00:03Z",
-                    "GET /files/report%20draft.pdf HTTP/1.1",
-                ),
-            ],
-        ),
-        (
-            "rsyslog-ssh.jsonl",
-            "/timereported",
-            Some("yyyy-MM-ddTHH:mm:ss.SSSSSSZ"),
-            "/syslogtag",
-            [
-                ("2025-12-31T23:59:57.123456Z", "sshd[4101]:"),
-                ("2026-01-01T00:00:01.120000Z", "sshd[4102]:"),
-            ],
-        ),
-        (
-            "suricata-eve.jsonl",
-            "/timestamp",
-            None,
-            "/http/url",
-            [
-                ("2025-12-31T23:59:58.145600Z", "/login"),
-                ("2026-01-01T00:00:03.000001Z", "/files/report%20draft.pdf"),
-            ],
-        ),
-        (
-            "cloudtrail-records.json",
-            "/eventTime",
-            None,
-            "/eventName",
-            [
-                ("2026-01-01T00:00:04Z", "ListBuckets"),
-                ("2026-01-01T00:00:05Z", "GetBucketLocation"),
-            ],
-        ),
-        (
-            "docker.ndjson",
-            "/time",
-            None,
-            "/log",
-            [
-                ("2025-12-31T23:59:58.123456789Z", "GET /login 200\n"),
-                (
-                    "2026-01-01T00:00:03.000000001Z",
-                    "GET /files/report%20draft.pdf 200\n",
-                ),
-            ],
-        ),
-        (
-            "mail-headers.csv",
-            "Date",
-            None,
-            "Subject",
-            [
-                ("2025-12-31T23:59:55Z", "Report, draft"),
-                ("2026-01-01T00:00:06Z", "Re: Report, draft"),
-            ],
-        ),
-    ] {
-        let project_id = common::import(&store, &logs.join(file));
+    for (file, log) in cases {
+        let project_id = common::import(&store, &logs.join(&file));
         let columns = common::column_ids(&store, project_id);
         let rows = common::rows(&store, project_id);
-        assert_eq!(rows.len(), events.len(), "{file}");
+        let field = common::id(&columns, &log.field);
         let preview = preview_datetime_format(
             &store,
             DateTimeFormatRequest {
                 project_id,
-                column_id: common::id(&columns, timestamp),
-                pattern: pattern.map(str::to_owned),
+                column_id: common::id(&columns, &log.time),
+                pattern: log.pattern,
             },
         )
         .unwrap();
         assert_eq!(preview.error, None, "{file}");
-        assert_eq!(preview.samples.len(), events.len(), "{file}");
-        for ((row, sample), (utc, value)) in rows.iter().zip(preview.samples).zip(events) {
-            assert_eq!(sample.iso.as_deref(), Some(utc), "{file}: {}", sample.text);
+        assert_eq!(rows.len(), log.events.len(), "{file}");
+        assert_eq!(preview.samples.len(), rows.len(), "{file}");
+        for ((row, sample), expected) in rows.iter().zip(preview.samples).zip(log.events) {
+            assert_eq!(sample.text, expected.raw, "{file}");
+            assert_eq!(sample.iso, expected.utc, "{file}: {}", sample.text);
             assert_eq!(
-                common::cell_text(row, &columns[field]),
-                Some(value),
-                "{file}: {field}"
+                common::cell_text(row, &field),
+                Some(expected.value.as_str()),
+                "{file}: {}",
+                log.field
             );
         }
     }

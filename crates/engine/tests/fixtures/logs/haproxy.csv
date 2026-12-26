@@ -1,0 +1,3 @@
+client_ip,client_port,accept_date,frontend,backend,server,status,request
+203.0.113.42,50123,[31/Dec/2025:23:59:58.008],https,portal,web01,200,GET /login HTTP/1.1
+203.0.113.42,50124,[01/Jan/2026:00:00:03.120],https,files,web02,200,GET /files/report%20draft.pdf HTTP/1.1

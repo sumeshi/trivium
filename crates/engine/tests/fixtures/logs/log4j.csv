@@ -1,0 +1,3 @@
+time,thread,level,logger,message
+"2025-12-31 23:59:58,002",http-nio-8080-exec-3,INFO,example.portal.Login,Session started for alex
+"2026-01-01 00:00:04,001",http-nio-8080-exec-7,ERROR,example.portal.Reports,Could not load report files

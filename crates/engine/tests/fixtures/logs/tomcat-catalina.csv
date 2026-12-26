@@ -1,0 +1,3 @@
+time,level,thread,logger,message
+31-Dec-2025 23:59:55.010,INFO,main,org.apache.catalina.startup.Catalina.start,Server startup in [812] milliseconds
+01-Jan-2026 00:00:04.002,SEVERE,http-nio-8080-exec-7,org.apache.catalina.core.StandardWrapperValve.invoke,Servlet.service() for servlet [reports] in context with path [/portal] threw exception

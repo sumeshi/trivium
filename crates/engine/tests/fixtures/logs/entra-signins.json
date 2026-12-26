@@ -1,0 +1,4 @@
+[
+  {"createdDateTime":"2025-12-31T23:59:56Z","userPrincipalName":"alex@example.test","ipAddress":"203.0.113.42","appDisplayName":"Microsoft Azure Portal","status":{"errorCode":50074,"failureReason":"Strong authentication is required."}},
+  {"createdDateTime":"2026-01-01T00:00:04Z","userPrincipalName":"alex@example.test","ipAddress":"203.0.113.42","appDisplayName":"Microsoft Azure Portal","status":{"errorCode":0}}
+]

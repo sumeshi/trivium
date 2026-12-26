@@ -1,0 +1,3 @@
+time,category,severity,client,port,qname,class,qtype,flags
+31-Dec-2025 23:59:55.037,queries,info,203.0.113.42,52110,portal.example.test,IN,A,+E(0)K
+31-Dec-2025 23:59:55.038,queries,info,203.0.113.42,52111,portal.example.test,IN,AAAA,+E(0)K

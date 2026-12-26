@@ -1,0 +1,3 @@
+timestamp,elapsed,client,result,bytes,method,url,user,hierarchy,mime
+1767225598.120,46,203.0.113.42,TCP_MISS/200,1584,GET,http://portal.example.test/login,alex,HIER_DIRECT/192.0.2.10,text/html
+1767225603.007,12,203.0.113.42,TCP_HIT/200,33012,GET,http://portal.example.test/files/report%20draft.pdf,alex,HIER_NONE/-,application/pdf

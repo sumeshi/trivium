@@ -1,0 +1,3 @@
+Receive Time,Type,Threat/Content Type,Source address,Destination address,Application,Source Port,Destination Port,Protocol,Action
+2025/12/31 23:59:57,TRAFFIC,end,203.0.113.42,192.0.2.10,ssl,51112,443,tcp,allow
+2026/01/01 00:00:01,TRAFFIC,deny,203.0.113.42,192.0.2.11,not-applicable,51114,22,tcp,deny

@@ -1,0 +1,4 @@
+[
+  {"timestamp":"2025-12-31T23:59:59.123456700Z","protoPayload":{"@type":"type.googleapis.com/google.cloud.audit.AuditLog","authenticationInfo":{"principalEmail":"alex@example.test"},"requestMetadata":{"callerIp":"203.0.113.42"},"serviceName":"storage.googleapis.com","methodName":"storage.objects.list"}},
+  {"timestamp":"2026-01-01T00:00:05.000001Z","protoPayload":{"@type":"type.googleapis.com/google.cloud.audit.AuditLog","authenticationInfo":{"principalEmail":"alex@example.test"},"requestMetadata":{"callerIp":"203.0.113.42"},"serviceName":"storage.googleapis.com","methodName":"storage.objects.get"}}
+]

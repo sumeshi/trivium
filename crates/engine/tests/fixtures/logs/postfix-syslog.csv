@@ -1,0 +1,3 @@
+time,host,program,pid,queue_id,message
+Dec 31 23:59:55,mail01,postfix/qmgr,2101,4FC3800A,"from=<alex@example.test>, size=1450, nrcpt=1 (queue active)"
+Jan  1 00:00:01,mail01,postfix/smtp,2102,4FC3800A,"to=<team@example.test>, relay=mx.example.test[192.0.2.25]:25, delay=6, status=sent (250 OK)"
