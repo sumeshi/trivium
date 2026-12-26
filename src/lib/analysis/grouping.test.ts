@@ -295,9 +295,11 @@ try{
  assert.equal(exports.length,1);
  pending=false;
  panel.$capture_state().jumpOccurrence(42);
- assert.deepEqual(jumps,[42]);
+ assert.equal(jumps[0].rowIndex,42);
+ assert.equal(jumps[0].signal.aborted,false);
  panel.$set({resultReady:false});
  await flush();
+ assert.equal(jumps[0].signal.aborted,true);
  panel.$capture_state().openResults();
  panel.$capture_state().jumpOccurrence(42);
  assert.equal(exports.length,1,'pending or unavailable rows cannot publish an older grouping');
@@ -310,8 +312,11 @@ try{
  await flush();
  assert.equal(calls.length,2,'a condition-only scope change must rescan groups');
  assert.deepEqual(calls[1].searchColumns,['host']);
+ panel.$capture_state().jumpOccurrence(42);
+ assert.equal(jumps[1].signal.aborted,false);
  panel.$set({timeColumn:''});
  await flush();
+ assert.equal(jumps[1].signal.aborted,true);
  assert.equal(calls.length,3);
  assert.equal('timeColumn' in calls[2],false);
 } finally { panel.$destroy(); }

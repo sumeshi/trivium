@@ -8,6 +8,7 @@ import { errorMessage } from "../errors.ts";
 import { emptyFilters } from "../filters/searchScope.ts";
 import { awaitAnnotationWritesChecked } from "../annotations/annotationWrites.ts";
 
+export type RowJump = { rowIndex: number; signal: AbortSignal };
 export type RowLocation = { rowIndex: number; bookmark: boolean };
 type ShowContext = (top: number, context: ContextPage) => Promise<void>;
 
@@ -63,8 +64,8 @@ export function createWorkspaceNavigation(
   const { inputScope } = workspace;
 
   const jumpToOriginalRow = async (number: number | undefined,
-    { showContext, source }: { showContext?: ShowContext; source?: () => boolean } = {}) => {
-    if (disposed || !options.isReady() || options.isFilterPending() || (source && !source())) return;
+    { showContext, source, signal }: { showContext?: ShowContext; source?: () => boolean; signal?: AbortSignal } = {}) => {
+    if (disposed || signal?.aborted || !options.isReady() || options.isFilterPending() || (source && !source())) return;
     const status = get(workspace.resultStatus);
     if (status === "pending" || (status === "unavailable" && !source)) return;
     const total = get(workspace.totalRows);
@@ -82,6 +83,7 @@ export function createWorkspaceNavigation(
     const missingBookmark = () => options.notify(`Row ${number.toLocaleString()} is no longer bookmarked.`);
     const contextQuery = showContext ? { ...query, bookmarkedOnly: false } : query;
     const contextSignature = showContext ? workspace.querySignature(contextQuery) : "";
+    const linkedRow = !!source || !!signal;
     const readsAnnotations = !!showContext || workspace.resultDependsOnAnnotations();
     let liveScope = "";
     const unsubscribe = inputScope.subscribe(value => { liveScope = value; });
@@ -91,6 +93,8 @@ export function createWorkspaceNavigation(
     interruptJump();
     const ticket = { cancel: queries.cancelLookup };
     pendingJump.set(ticket);
+    const cancel = () => { if (get(pendingJump) === ticket) interruptJump(); };
+    signal?.addEventListener("abort", cancel);
     const isCurrent = () => get(pendingJump) === ticket && options.isReady() && (!source || source()) &&
       generation === get(workspace.viewGeneration) && revision === queries.revision &&
       !options.isFilterPending() && get(workspace.resultStatus) === status &&
@@ -131,9 +135,9 @@ export function createWorkspaceNavigation(
             page, position, projectId, querySignature: contextSignature, resultToken: result.result_token,
           });
         } else if (!openContext && result && result.result_token !== get(workspace.resultToken)) {
-          // A source link can lose ownership during reload. Defer its scroll until the row is verified.
+          // A link can lose ownership during reload. Defer its scroll until the row is verified.
           const top = position === null ? rowOffset() : centeredTop(position);
-          reload = queries.applyFilters(get(workspace.appliedFilters), false, true, source ? undefined : top);
+          reload = queries.applyFilters(get(workspace.appliedFilters), false, true, linkedRow ? undefined : top);
         }
         if (reload && result) {
           revision = queries.revision;
@@ -157,13 +161,14 @@ export function createWorkspaceNavigation(
           if (!detail.open(page.rows[0], readSnapshot(page))) continue;
           return true;
         }
-        const checkPosition = (readsAnnotations || !!result.result_token)
-          && (get(workspace.totalFilteredRows) !== result.total_filtered_rows
-            || get(workspace.positionToRowIndex).get(position) !== rowIndex);
         const snapshot = readSnapshot(result);
-        const needsPageCheck = checkPosition || !sameSnapshot(snapshot, workspace.annotationSnapshot());
+        const currentSnapshot = sameSnapshot(snapshot, workspace.annotationSnapshot());
+        const verifyPage = linkedRow || readsAnnotations || !!result.result_token || !currentSnapshot;
+        const pageReady = currentSnapshot && get(workspace.loadedPages).has(workspace.pageAt(position))
+          && get(workspace.positionToRowIndex).get(position) === rowIndex
+          && get(workspace.totalFilteredRows) === result.total_filtered_rows;
         let bookmarked = get(workspace.rowsCache).get(rowIndex)?.bookmarked;
-        if (needsPageCheck) {
+        if (verifyPage && !pageReady) {
           // An in-flight page must meet the same revision as the lookup it serves.
           if (fresh(snapshot)) workspace.observeAnnotations(snapshot);
           const delivered = await queries.readRowAtPosition(position);
@@ -175,18 +180,15 @@ export function createWorkspaceNavigation(
           missingBookmark();
           return;
         }
-        const loading = scrollToRow(position, true, needsPageCheck);
-        if (source && loading) {
-          await loading;
-          if (!isCurrent()) return;
-        }
-        if (showContext || source) location.set({ rowIndex, bookmark: !!showContext });
+        scrollToRow(position, true, verifyPage);
+        if (showContext || linkedRow) location.set({ rowIndex, bookmark: !!showContext });
         return true;
       }
       options.notify("The filtered result changed during the jump. Try again.");
     } catch (error) {
       if (isCurrent()) options.notify(errorMessage(error));
     } finally {
+      signal?.removeEventListener("abort", cancel);
       unsubscribe();
       if (get(pendingJump) === ticket) pendingJump.set(null);
     }
@@ -214,6 +216,7 @@ export function createWorkspaceNavigation(
   return {
     location, rowOffset, applyScrollOffset, queueJump, runQueuedJump, cancelNavigation,
     jumpToEnteredRow: (number: number | undefined) => jumpToOriginalRow(number),
+    jumpToResultRow: ({ rowIndex, signal }: RowJump) => jumpToOriginalRow(rowIndex + 1, { signal }),
     jumpToSourceRow: (rowIndex: number, current = () => true) => jumpToOriginalRow(rowIndex + 1, { source: current }),
     jumpToBookmark: (rowIndex: number, showContext: ShowContext) => jumpToOriginalRow(rowIndex + 1, { showContext }),
     jumpToFirstRow: () => jumpToBoundary(false),

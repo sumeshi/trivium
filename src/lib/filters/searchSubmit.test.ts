@@ -13,6 +13,7 @@ globalThis.clearTimeout=id=>timers.delete(id);
 const pendingSearch=()=>[...timers.values()].filter(timer=>timer.delay===160);
 const expireSearch=()=>{for(const [id,timer] of [...timers])if(timer.delay===160){timers.delete(id);timer.callback();}};
 const requests=[],saves=[];
+const rowAt=index=>({row_index:index,cells:{},flag:'',memo:'',tags:[],bookmarked:false});
 const backend={loadViewState:async()=>({status:'missing'}),saveViewState:async args=>{saves.push(args);},cancelRequest:async()=>0,
  queryProjectRows:async args=>{requests.push(args);return {offset:args.offset,rows:[],total_rows:100,total_filtered_rows:100,
   annotated_total:0,annotated_filtered:0,annotation_revision:0};}};
@@ -45,7 +46,8 @@ project.$destroy();
 `));
 
 test('source links and Go share the latest jump while filters settle, and stop on a later edit', () => runSvelteTest(projectFixture + String.raw`
-const lookups=[];
+const lookups=[],read=backend.queryProjectRows;
+backend.queryProjectRows=async args=>({...await read(args),rows:[rowAt(args.search==='third'?7:42)]});
 backend.locateProjectRow=async ({rowIndex,search})=>{
  lookups.push([rowIndex,search]);
  return {position:0,total_rows:100,total_filtered_rows:100,annotation_revision:0};
@@ -81,7 +83,7 @@ session.cancelledSearchPage=0;
 requests.length=0;
 backend.queryProjectRows=async args=>{
  const page=await read(args);
- if(args.limit===1)page.rows=[{row_index:args.offset,cells:{},flag:'',memo:'',tags:[],bookmarked:false}];
+ if(args.limit===1)page.rows=[rowAt(args.offset)];
  return page;
 };
 const restored=await mountHeadless(Project,{projectDetail:detail,backend,session});

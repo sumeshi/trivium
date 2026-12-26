@@ -373,7 +373,6 @@
     navigation.runQueuedJump();
   }
   const jumpToEnteredRow = (number: number | undefined) => queueJump(() => navigation.jumpToEnteredRow(number));
-  const jumpToGroupOccurrence = (rowIndex: number) => navigation.jumpToEnteredRow(rowIndex + 1);
   const jumpToBookmark = (event: CustomEvent<number>) => navigation.jumpToBookmark(event.detail, (top, context) => {
     previousFilters.bookmarkedOnly = false;
     bookmarkedOnly.set(false);
@@ -819,7 +818,7 @@
     resultReady={initialized && $resultStatus === 'ready' && annotationRefreshTimer === null}
     on:extract={(event) => dispatch('extract', event.detail)}
     on:openResults={(event) => dispatch('openGroupResults', event.detail)}
-    {jumpToGroupOccurrence}
+    jumpToGroupOccurrence={navigation.jumpToResultRow}
     on:jump={jumpToBookmark}
     on:columnWidths={event => applyPresetColumnWidths(event.detail)}
     on:grouping={event => { groupSettings = event.detail; schedulePersist(); }}

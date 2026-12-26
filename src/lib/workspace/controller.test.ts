@@ -218,16 +218,59 @@ test("real navigation controller resolves original IDs after sorting and never r
   }
 });
 
-test("a source jump supersedes a pending Go even if its cancelled lookup completes", async () => {
+async function setupPendingJump() {
   const old = deferred<LocateProjectRowResponse>();
   const located = (position: number) => ({ position, annotation_revision: 0, total_rows: 5199, total_filtered_rows: 5199 });
   const { workspace, queries, backend, cancelled } = setup({
+    queryProjectRows: async ({ offset = 0 }) => response(offset, [row(offset), row(offset + 1)]),
     locateProjectRow: async ({ rowIndex }) => rowIndex === 120 ? old.promise : located(rowIndex),
   });
   const navigation = createWorkspaceNavigation(workspace, queries, {
     backend, isReady: () => true, isFilterPending: () => false, notify: assert.fail,
   });
   await queries.requestPage(0);
+  return { workspace, navigation, backend, queries, cancelled, old, located };
+}
+
+test("retiring group results cancels only their own row lookup and ignores its late response", async () => {
+  const { workspace, navigation, cancelled, old, located } = await setupPendingJump();
+  const group = new AbortController();
+  const pending = navigation.jumpToResultRow({ rowIndex: 120, signal: group.signal });
+  await settle();
+  group.abort();
+  assert.equal(get(workspace.pendingJump), null);
+  assert.equal(cancelled.length, 1);
+  assert.equal(await navigation.jumpToResultRow({ rowIndex: 1, signal: new AbortController().signal }), true);
+  old.resolve(located(120));
+  await pending;
+  assert.deepEqual(get(navigation.location), { rowIndex: 1, bookmark: false });
+  assert.equal(navigation.rowOffset(), 0);
+  workspace.dispose();
+});
+
+test("unfiltered row links wait for the destination page before scrolling or marking it", async () => {
+  const { workspace, navigation, backend, queries } = await setupPendingJump();
+  await queries.requestPage(1);
+  workspace.resetPageCache(true);
+  assert.equal(get(workspace.positionToRowIndex).get(PAGE_SIZE), PAGE_SIZE);
+  const page = deferred<QueryProjectRowsResponse>();
+  backend.queryProjectRows = () => page.promise;
+  const pending = navigation.jumpToResultRow({ rowIndex: PAGE_SIZE, signal: new AbortController().signal });
+  await settle();
+  assert.equal(navigation.rowOffset(), 0);
+  assert.equal(get(navigation.location), null);
+  page.reject(new Error("Could not read destination"));
+  await pending;
+  assert.equal(navigation.rowOffset(), 0);
+  assert.equal(get(navigation.location), null);
+  backend.queryProjectRows = async () => response(PAGE_SIZE, [row(PAGE_SIZE)]);
+  assert.equal(await navigation.jumpToSourceRow(PAGE_SIZE), true);
+  assert.equal(get(navigation.location)?.rowIndex, PAGE_SIZE);
+  workspace.dispose();
+});
+
+test("a source jump supersedes a pending Go even if its cancelled lookup completes", async () => {
+  const { workspace, navigation, cancelled, old, located } = await setupPendingJump();
   const pending = navigation.jumpToEnteredRow(121);
   await settle();
   assert.equal(await navigation.jumpToSourceRow(1), true);

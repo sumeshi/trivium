@@ -13,6 +13,7 @@
   import type { GroupGranularity, GroupSortDirection, GroupSortKey } from "../../analysis/grouping";
   import type { AnalysisQuery, Backend, GroupTreeArgs, OpenGroupCsvArgs } from "../../backend";
   import type { GroupTreeNode, GroupTreeResponse } from "../../types";
+  import type { RowJump } from "../../workspace/navigation";
   import { useWorkspace } from "../../workspace/context";
 
   const { backend, columnFormats, columnLabels, projectDetail, analysisQuery, requestAnnotationRefresh, resultAnnotationVersion, filterByGroupPath, clearGroupFilter, groupSelection, createReadScope, captureRows } = useWorkspace();
@@ -20,7 +21,7 @@
   const requests = createPanelRequest((busy, message) => {
     loading = busy; error = message;
   }, requestAnnotationRefresh);
-  const dispatch = createEventDispatcher<{ openResults: OpenGroupCsvArgs; jumpOccurrence: number; submit: void }>();
+  const dispatch = createEventDispatcher<{ openResults: OpenGroupCsvArgs; jumpOccurrence: RowJump; submit: void }>();
   export let groupColumns: string[] = [];
   export let granularities: Record<string, GroupGranularity> = {};
   export let sortBy: GroupSortKey = "count";
@@ -44,7 +45,8 @@
   let previousColumns: string[] = [];
   let previousGranularities: GroupGranularity[] = [];
 
-  onDestroy(() => { reads.dispose(); requests.dispose(); });
+  let occurrenceJump: AbortController | undefined;
+  onDestroy(() => { occurrenceJump?.abort(); reads.dispose(); requests.dispose(); });
 
   $: columns = $projectDetail?.columns ?? [];
   $: timeChoices = datetimeAnalysisColumns(columns, $projectDetail?.column_kinds);
@@ -84,6 +86,11 @@
   $: visible = visibleGroups(tree?.nodes ?? [], expanded, sortBy, sortDirection);
   $: presentation = groupRowsPage(visible, page);
   $: treeReady = resultReady && !!tree && !loading && lastKey === requestKey;
+
+  $: if (!treeReady && occurrenceJump) {
+    occurrenceJump.abort();
+    occurrenceJump = undefined;
+  }
 
   function setLevels(levels: string[]) {
     groupColumns = levels;
@@ -225,7 +232,9 @@
   }
 
   function jumpOccurrence(rowIndex: number) {
-    if (treeReady) dispatch("jumpOccurrence", rowIndex);
+    if (!treeReady) return;
+    occurrenceJump ??= new AbortController();
+    dispatch("jumpOccurrence", { rowIndex, signal: occurrenceJump.signal });
   }
 
   function compactTime(timestamp: string): { date: string; clock: string } {

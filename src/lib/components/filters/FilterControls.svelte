@@ -27,6 +27,7 @@
   import type { ExtractPanelState, ExtractPending } from '../../patterns/extractTypes';
   import { initialAnalysisInputs } from '../../analysis/analysisInputs';
   import type { AnalysisInputs } from '../../analysis/analysisInputs';
+  import type { RowJump } from "../../workspace/navigation";
   import { useWorkspace } from "../../workspace/context";
   const workspace = useWorkspace();
   const {
@@ -44,7 +45,7 @@
   export let groupReady = true;
   export let analysisBusy = false;
   export let resultReady = true;
-  export let jumpToGroupOccurrence: (rowIndex: number) => Promise<boolean | undefined> = async () => undefined;
+  export let jumpToGroupOccurrence: (jump: RowJump) => Promise<boolean | undefined> = async () => undefined;
 
   let toolbarHeight = 0;
   let toolbarEl: HTMLElement;
@@ -148,10 +149,8 @@
     if (restoreFocus && drawerTrigger?.isConnected) drawerTrigger.focus({ preventScroll: true });
     return true;
   };
-  const handleGroupJump = async (event: CustomEvent<number>) => {
-    const owner = groupingPanel;
-    if (!owner || !await jumpToGroupOccurrence(event.detail)) return;
-    if (activeTool === 'groups' && groupingPanel === owner) closeTool();
+  const handleGroupJump = async ({ detail }: CustomEvent<RowJump>) => {
+    if (await jumpToGroupOccurrence(detail) && !detail.signal.aborted && activeTool === 'groups') closeTool();
   };
   const searchByTag = (query: string) => {
     search.set(query);
