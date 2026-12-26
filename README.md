@@ -2,13 +2,13 @@
 
 **"For the trivial bits of log analysis."**
 
-Trivium is a lightweight desktop app for investigating CSV, JSON, JSONL, and NDJSON logs. Designed for incident response, it combines search, filtering, flags, annotations, timeline analysis, and IOC management.
+Trivium is a lightweight desktop log viewer for incident response. It combines search, filtering, flags, annotations, timeline analysis, and IOC rules.
 
-![Trivium showing a spike in flagged events alongside the Windows logon records](assets/screenshots/overview.png)
+![A spike in flagged events alongside Windows logon records](assets/screenshots/overview.png)
 
 ## Installation
 
-**[Download Trivium from GitHub Releases](https://github.com/sumeshi/trivium/releases)**
+**[Download from GitHub Releases](https://github.com/sumeshi/trivium/releases)**
 
 | Platform | Desktop app |
 | --- | --- |
@@ -19,6 +19,16 @@ Trivium is a lightweight desktop app for investigating CSV, JSON, JSONL, and NDJ
 The macOS builds are ad-hoc signed and haven’t been notarized by Apple. If macOS blocks the first launch, see [Apple’s guidance](https://support.apple.com/en-us/102445).
 
 ## Features
+
+Import CSV, JSON, JSONL, or NDJSON logs and triage events by marking them **Safe**, **Suspicious**, or **Critical**. Add notes and tags, and bookmark rows to revisit later.
+
+Preview files before import and choose the encoding, CSV delimiter, and columns to keep. Each log opens in its own tab, where you can reorder, resize, hide, or freeze columns. Reopen a project from **Recent** to restore your layout, search, filters, and sort order.
+
+Search, filter, and group events to review related rows together. Flag them as you go, then look for patterns on the timeline. Export the results to CSV for a report or further analysis in another tool.
+
+The **?** button in the search bar shows query syntax and examples.
+
+The tools below help you compare individual events and trace activity across logs.
 
 <table>
   <tr>
@@ -63,32 +73,9 @@ The macOS builds are ad-hoc signed and haven’t been notarized by Apple. If mac
   </tr>
 </table>
 
-### Log viewer
-
-Preview files before import. Choose the encoding, CSV delimiter, headers, and columns to keep. Reuse your selection across files with matching column names and order. You can also recover readable rows from malformed files.
-
-Open logs in separate tabs. Pin, hide, resize, or reorder columns and inspect full records, including nested JSON. If Trivium doesn’t recognize a timestamp, **Parse date/time** lets you preview a custom format in UTC.
-
-Flag events as **Safe**, **Suspicious**, or **Critical**. Add notes and tags, or bookmark individual rows to revisit them later.
-
-### Search syntax
-
-Search all columns or just the ones you choose. Text searches are case-insensitive.
-
-| Query | Matches |
-| --- | --- |
-| `morgan.lee 4625` | Both terms, even in different columns |
-| `4624\|4625` | Either term |
-| `morgan.lee -4625` | Rows containing `morgan.lee` but excluding `4625` |
-| `"Logon failed"` | A phrase within one cell |
-| `EventID:4625` | `4625` in the EventID column |
-| `"Source IP":203.0.113.42` | An IP address in a column whose name contains a space |
-| `@tag:review` | Rows tagged `review` |
-| `@tag:*` | Rows with any tag |
-
 ### Filter rules
 
-Combine text, number, and date conditions with AND, OR, and NOT. For example, find failed logons where `EventID` equals `4625` and `Computer` contains `RDS-`. Save searches, rules, column layouts, and sort order as presets for similar logs.
+Combine conditions on text, numbers, dates, and times with AND, OR, and NOT. For example, find failed logons where `EventID` equals `4625` and `Computer` contains `RDS-`. Save searches, rules, column layouts, and sort order as presets for similar logs.
 
 ### Groups
 
@@ -96,41 +83,49 @@ Group results by one or more columns. For example, count how often each account 
 
 ### Bulk annotate
 
-Apply flags, notes, and tags to selected rows, the current results, or every row in a log. You can undo the last bulk change.
+Annotate selected rows, the current results, or every row in a log at once. You can undo the last bulk change.
+
+- **Flags** record your assessment of each event.
+- **Notes** capture details such as why a particular logon was expected.
+- **Tags** let you find related events in a single search. For example, use a CVE ID to tag events linked to the same vulnerability.
 
 ### IOC rules
 
-Turn a cell value into an indicator of compromise (IOC) rule to flag or tag matching rows. Import and export IOC rules as CSV to reuse them across investigations.
+Indicator of compromise (IOC) rules flag matching rows across the entire log and can also add tags. Use a search query to find a domain name anywhere in a message, or match an exact value in a specific column. Import and export rules as CSV to reuse them across investigations.
 
 ### Extract
 
-Use built-in or custom [regex patterns](assets/screenshots/search-pattern.png) to find IP addresses, URLs, or hashes. [Extract matching values](assets/screenshots/filter-extract.png) from selected columns in the full log or the current results. A new tab lists each distinct value, its total occurrences, and the number of rows containing it.
+Use built-in or custom regular expressions to extract IP addresses, URLs, or hashes from selected columns in the full log or the current results. A new tab lists each distinct value, how often it occurs, and how many rows contain it.
 
 ### Timeline
 
-View event counts over time by flag or tag. Select a spike to inspect the underlying rows, use **Time analysis** to find gaps and bursts, or open **Nearby events** to see what happened before and after a specific event.
+View event counts over time by flag or tag. Click a bar to inspect a spike or **drag across the chart** to filter rows by time range. Use **Time analysis** to find gaps and bursts, or open **Nearby events** to see what happened before and after a specific event.
 
 ### Unified timeline
 
-Combine events from logs with different formats in chronological order. Trivium uses each tab’s filters and visible columns by default. [Choose a time column and event fields](assets/screenshots/merge-setup.png) for each log. Only events with valid timestamps appear, and each links back to its source row.
+Combine VPN, web application, and operating system logs in chronological order, even when their formats and columns differ. Use the shared **Timestamp** and **Source** columns to see what happened in the seconds before and after a sign-in. Each event links back to its source row.
 
 ### Search across logs
 
-Search all open log files for a selected cell value. For example, check which VPN and proxy logs contain the IP address `203.0.113.42`. Each log’s match count includes rows hidden by filters. Open one log’s matches in a new tab or combine just the matching events in a [unified timeline](#unified-timeline).
+Search across open log tabs for a selected cell value. For example, check which VPN and proxy logs contain the IP address `203.0.113.42`. Each log’s match count includes rows hidden by filters. Open one log’s matches in a new tab or combine just the matching events in a [unified timeline](#unified-timeline).
 
 ### First / Last Seen
 
-In row details, choose a time column to jump to the earliest or latest event with the same field value in the current results.
+Jump from row details to the earliest or latest event with the same field value in the current results. This can help pinpoint when an unusual user agent first appeared in a series of requests.
 
 ### Compare rows
 
-Compare selected rows side by side against a baseline. Highlight only the differences and ignore fields such as timestamps or record IDs to group otherwise identical rows.
+Compare selected events side by side. Differences are highlighted within each field so you can spot small changes, such as a single character in a username or a changed parameter in a long URL.
 
 ### Save & export
 
-Trivium saves imported logs, filters, and annotations in local projects. Select several projects in **Recent** to open or delete them together. Closing a temporary tab discards its results and annotations.
+Imported logs, filters, and annotations are saved in local projects. Open or delete multiple projects at once in **Recent**.
 
-Export all rows, filtered results, or a selection to CSV. Include annotations to restore flags, notes, tags, and bookmarks on reimport. Exported CSVs can still contain sensitive source data.
+Export all rows, filtered results, or a selection to CSV. Include annotations to restore them on reimport.
+
+**Unified timeline** and **Extract** open temporary tabs. Closing one discards its results and annotations. Export them to CSV first if you need them for further analysis.
+
+Projects are stored in your operating system’s application data folder, separate from the source files. Projects and CSV exports can contain sensitive data. When the investigation ends, delete any projects you no longer need. This leaves the source files intact.
 
 ## Appearance
 
@@ -155,33 +150,30 @@ Use a local PNG, JPEG, or WebP image as your wallpaper.
 
 ![Log entries over a photograph of my dog](assets/screenshots/themes-wallpaper.png)
 
-*And yes, that's my adorable dog in the screenshot.*
+*That’s my dog!*
 
 ## Automation
 
-Use the standalone CLI to automate searches and CSV exports. See the [CLI reference](CLI.md) and [Python example](examples/automate.py).
+The standalone CLI lets AI agents and scripts automate log searches and CSV exports. See the [CLI reference](CLI.md) and [Python example](examples/automate.py).
 
-## Version compatibility
+## Notes
 
-Major and minor releases may introduce breaking changes. Use the same major and minor versions for the desktop app, CLI, projects, and presets. Patch releases are generally compatible.
-
-Local projects are intended for active investigations. For long-term access, export the relevant rows and annotations to CSV and keep them with your report.
-
-To stop repeated warnings about an incompatible project, choose **Projects → Open projects folder**. Back up and delete only the subfolder named in the warning.
+- Major and minor releases may introduce breaking changes. Use matching major and minor versions for the desktop app, CLI, projects, and presets. Patch releases are generally compatible.
+- Local projects are intended for short-term analysis. For long-term storage, export the relevant rows and annotations to CSV and keep them with your report. To reopen a saved project later, keep a compatible version of the app with it.
+- If older projects fail to load after an upgrade, choose **Projects → Open projects folder**. Back up the affected folders first. Removing just those folders can resolve errors caused by incompatible data.
 
 ## Contributing
 
-Trivium is under active development. We review bug reports and feature requests on [GitHub Issues](https://github.com/sumeshi/trivium/issues).
+Development is ongoing. We review bug reports and feature requests on [GitHub Issues](https://github.com/sumeshi/trivium/issues).
 
-We welcome new color themes and small adjustments to existing ones. We may add your theme to the built-in collection.
+New color themes and small palette changes make good first contributions and may appear in future releases.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, testing, and pull requests. [DESIGN.md](DESIGN.md) covers the design principles contributors and coding agents should follow.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for technical details. [DESIGN.md](DESIGN.md) offers design guidance for contributors and coding agents.
 
 ## License
 
-Trivium is released under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_LICENSES.txt).
+Licensed under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_LICENSES.txt).
 
 ## Acknowledgments
 
-Trivium was inspired by Eric Zimmerman's [Timeline Explorer](https://ericzimmerman.github.io/).  
-Many thanks to him for his excellent work.
+Special thanks to Eric Zimmerman for developing [Timeline Explorer](https://ericzimmerman.github.io/), the inspiration for this project.
