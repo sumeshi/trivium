@@ -101,11 +101,11 @@
         <div class="export-options">
           <label class="export-option">
             <input type="radio" value="all" bind:group={scope} />
-            <span>All rows ({snapshot.totalRows})</span>
+            <span>All rows ({snapshot.totalRows.toLocaleString()})</span>
           </label>
           <label class="export-option">
             <input type="radio" value="filtered" bind:group={scope} />
-            <span>Current results ({snapshot.totalFilteredRows})</span>
+            <span>Current results ({snapshot.totalFilteredRows.toLocaleString()})</span>
           </label>
           <label class="export-option" class:disabled={snapshot.selectedCount === 0}>
             <input
@@ -114,7 +114,7 @@
               bind:group={scope}
               disabled={snapshot.selectedCount === 0}
             />
-            <span>Selected rows ({snapshot.selectedCount})</span>
+            <span>Selected rows ({snapshot.selectedCount.toLocaleString()})</span>
           </label>
         </div>
       </fieldset>

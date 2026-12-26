@@ -891,7 +891,7 @@
         <span class="frozen-overflow-hint" title="Scroll horizontally or focus a column to reveal it.">Frozen columns clipped</span>
       {/if}
       {#if $selectedCount > 0}
-        <span>(<strong>{$selectedCount}</strong> selected)</span>
+        <span>(<strong>{$selectedCount.toLocaleString()}</strong> selected)</span>
       {/if}
       {#if $selectedCount >= 2 && $selectionReady}
         <a class="row-link" href="#investigation-title" aria-haspopup="dialog" aria-disabled={overComparisonLimit}

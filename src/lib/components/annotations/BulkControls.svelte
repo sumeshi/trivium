@@ -114,9 +114,9 @@
   <label class="bulk-field">Rows
     <select value={target} aria-label="Bulk target" disabled={busy}
       on:change={event => edit({ target: event.currentTarget.value as BulkTarget })}>
-      <option value="selection" disabled={$selectedCount === 0}>Selected ({$selectedCount})</option>
-      <option value="filtered">Current results ({$resultStatus === 'ready' ? $totalFilteredRows : $resultStatus === 'pending' ? '…' : 'unavailable'})</option>
-      <option value="all">All rows ({allRowCount})</option>
+      <option value="selection" disabled={$selectedCount === 0}>Selected ({$selectedCount.toLocaleString()})</option>
+      <option value="filtered">Current results ({$resultStatus === 'ready' ? $totalFilteredRows.toLocaleString() : $resultStatus === 'pending' ? '…' : 'unavailable'})</option>
+      <option value="all">All rows ({allRowCount.toLocaleString()})</option>
     </select>
   </label>
   <div class="bulk-field">
