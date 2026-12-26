@@ -1,5 +1,6 @@
 <script lang="ts">
   import PanelAction from '../PanelAction.svelte';
+  import { focusIfLost } from '../../utils/keyboard';
   import { chooseSaveDestination, forgetSaveDestination } from '../../saveDestination';
   import { onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
@@ -49,6 +50,17 @@
     ? exactValueLabel(cell.value, 'Empty string', undefined, { quoted: cell.kind === 'string' })
     : query || 'New query rule';
   const summary = (text: string) => (text.length > 180 ? text.slice(0, 180) + '…' : text).replace(/\r\n?|\n/g, ' ');
+  const ruleRow = (id: string) => [...(panel?.querySelectorAll<HTMLElement>('[data-rule-id]') ?? [])]
+    .find(element => element.dataset.ruleId === id);
+  const selectForApply = async (id: string, selected: boolean) => {
+    iocEditor.selectForApply(id, selected);
+    await tick();
+    if (!alive) return;
+    const row = ruleRow(id);
+    focusIfLost(row?.querySelector<HTMLInputElement>('.ioc-apply input'),
+      activeEntry?.id === id ? panel?.querySelector<HTMLButtonElement>('.ioc-editor-status button') : null,
+      row?.querySelector<HTMLButtonElement>('.ioc-select'));
+  };
   export async function focusRule(id: string): Promise<void> {
     const index = get(editorState).entries.findIndex(entry => entry.id === id);
     if (!alive || index < 0) return;
@@ -57,8 +69,7 @@
     const ticket = ++focusTicket;
     await tick();
     if (!alive || ticket !== focusTicket) return;
-    const row = [...(panel?.querySelectorAll<HTMLElement>('[data-rule-id]') ?? [])]
-      .find(element => element.dataset.ruleId === id);
+    const row = ruleRow(id);
     row?.scrollIntoView({ block: 'nearest' });
     panel?.querySelector<HTMLTextAreaElement>('.ioc-editor .ioc-query textarea, .ioc-editor .ioc-cell-value')?.focus({ preventScroll: true });
   }
@@ -66,8 +77,7 @@
   const focusRuleRow = async (id: string) => {
     await tick();
     if (!alive) return;
-    const row = [...(panel?.querySelectorAll<HTMLElement>('[data-rule-id]') ?? [])]
-      .find(element => element.dataset.ruleId === id);
+    const row = ruleRow(id);
     if (!row) return;
     row.scrollIntoView?.({ block: 'nearest' });
     row.querySelector<HTMLElement>('.ioc-select, button:not(:disabled)')?.focus({ preventScroll: true });
@@ -101,6 +111,17 @@
     if (neighbor) void focusRuleRow(neighbor);
     else void focusAdd();
   };
+  const run = async (event: MouseEvent, action: () => void | Promise<unknown>) => {
+    const owner = get(currentProjectId);
+    const button = event.currentTarget as HTMLButtonElement;
+    try {
+      await action();
+    } finally {
+      await tick();
+      if (alive && get(currentProjectId) === owner) focusIfLost(button, addButton);
+    }
+  };
+
   const pick = async (operation: 'import' | 'export') => {
     if (busy) return;
     const owner = get(currentProjectId);
@@ -157,9 +178,9 @@
     {/if}
     <span class="ioc-spacer"></span>
     <PanelAction icon="load" label="Import IOC rules" title="Replace saved rules from CSV. Apply them when ready."
-      on:click={() => void pick('import')} disabled={busy} />
+      on:click={event => run(event, () => pick('import'))} disabled={busy} />
     <PanelAction icon="save" label="Export IOC rules" title="Export these rules to CSV"
-      on:click={() => void pick('export')} disabled={busy} />
+      on:click={event => run(event, () => pick('export'))} disabled={busy} />
   </div>
   {#if $projectDetail?.ioc_error}
     <p class="ioc-load-error" role="alert">{$projectDetail.ioc_error.message}</p>
@@ -209,7 +230,7 @@
           {#if activeProblem}<small id="ioc-editor-error" class="ioc-query-error" title={activeProblem}>{activeProblem}</small>
           {:else if !entry.pendingApply && id !== $editorState.draftId && id !== $editorState.applyId}
             <button type="button" class="ghost compact-action" disabled={busy}
-              title="Select this saved rule to run once when saving" on:click={() => iocEditor.selectForApply(id, true)}>Run on save</button>
+              title="Select this saved rule to run once when saving" on:click={() => selectForApply(id, true)}>Run on save</button>
           {/if}
         </div>
       </div>
@@ -242,7 +263,7 @@
             <label class="ioc-apply" title={problem ?? 'Run this rule once when saving.'}>
               <input type="checkbox" role="switch" {checked} aria-label={`Apply rule ${index + 1} on save`}
                 disabled={busy || (!checked && Boolean(problem))}
-                on:change={event => iocEditor.selectForApply(id, event.currentTarget.checked)} />
+                on:change={event => selectForApply(id, event.currentTarget.checked)} />
               <span aria-hidden="true">{checked ? 'On' : 'Off'}</span>
             </label>
           {/if}
@@ -256,12 +277,12 @@
   {#if $editorState.error}<p class="memo-error" role="alert">{$editorState.error}</p>
   {:else if $editorState.notice || busy}<p class="condition-count" role="status">{busy ? 'Working…' : $editorState.notice}</p>{/if}
   <div class="ioc-footer">
-    <button type="button" class="ghost compact-action" on:click={() => void iocEditor.undo()} disabled={busy}
+    <button type="button" class="ghost compact-action" on:click={event => run(event, iocEditor.undo)} disabled={busy}
       title="Restore the last bulk operation in this case">Undo</button>
     <span class="ioc-spacer"></span>
-    <button type="button" class="ghost compact-action" on:click={() => iocEditor.discard()} disabled={busy || !dirty}>Discard</button>
+    <button type="button" class="ghost compact-action" on:click={event => run(event, iocEditor.discard)} disabled={busy || !dirty}>Discard</button>
     <button type="button" class="primary compact-action" title={pendingProblem ?? (applying ? 'Save changes and annotate matching rows.' : undefined)}
-      on:click={() => void iocEditor.save()} disabled={busy || !dirty || Boolean(pendingProblem)}>
+      on:click={event => run(event, iocEditor.save)} disabled={busy || !dirty || Boolean(pendingProblem)}>
       {applying ? 'Save & apply' : 'Save rules'}
     </button>
   </div>

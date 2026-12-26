@@ -40,13 +40,17 @@ for(const [action,chooser,command,path] of [
   return new Promise(resolve=>{finishWork=()=>resolve(action==='import'?rules:undefined);enterWork();});
  });
  assert.equal(controls.blocksToolNavigation(),false);
- const choosing=panel.$capture_state().pick(action);
+ const button={isConnected:true,matches(){return false;},focus(){document.activeElement=this;}};
+ document.activeElement=document.body;
+ const {run,pick}=panel.$capture_state();
+ const choosing=run({currentTarget:button},()=>pick(action));
  await pickerStarted;
  assert.equal(workspace.iocEditor.isBusy(),false,'the picker precedes the case write');
  assert.equal(controls.blocksToolNavigation(),true,'navigation ownership includes the clean picker');
  resolvePicker(path);await workStarted;
  assert.equal(controls.blocksToolNavigation(),true);
  finishWork();await choosing;
+ assert.equal(document.activeElement,button);
  assert.equal(controls.blocksToolNavigation(),false);
  assert.deepEqual(commands,action==='import'?[chooser,'plugin:dialog|message',command]:[chooser,command]);
 }

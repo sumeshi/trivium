@@ -88,8 +88,7 @@
   <button type="button" class="tool-button" class:compact bind:this={trigger}
     aria-expanded={open} aria-controls={id} aria-label={triggerLabel} title={triggerLabel} {disabled}
     on:click={() => {
-      open = !open;
-      if (open) dispatch('open');
+      open = !open && dispatch('open', undefined, { cancelable: true });
     }}>
     <Icon name="columns" size={14} />
     {#if label}<span class="tool-label">{label}</span>{/if}

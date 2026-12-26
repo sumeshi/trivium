@@ -14,9 +14,7 @@
   const searchComposition = createCompositionGuard();
   const popoverGap = 5;
   let searchToolsEl: HTMLDivElement | null = null;
-  let scopeOpen = false;
-  let helpOpen = false;
-  let patternsOpen = false;
+  export let popover: 'scope' | 'help' | 'patterns' | null = null;
   let patternDirty = false;
   let patternPicker: PatternPicker | undefined;
   let scopeTrigger: HTMLButtonElement | null = null;
@@ -31,10 +29,10 @@
     ? selectedNames : `${$searchColumns.length} columns`;
   $: scopeTriggerLabel = `Choose search columns: ${scopeLabel}`;
   $: scopeTitle = `Search columns: ${selectedNames}. Applies to text and patterns.`;
-  $: if (scopeOpen || helpOpen || patternsOpen) fitPopovers();
+  $: if (popover) fitPopovers();
 
   const fitPopovers = () => {
-    if (!searchToolsEl || (!scopeOpen && !helpOpen && !patternsOpen)) return;
+    if (!searchToolsEl || !popover) return;
     const anchor = searchToolsEl.getBoundingClientRect();
     const project = searchToolsEl.closest('.project-view')?.getBoundingClientRect();
     const right = Math.min(anchor.right, project?.right ?? window.innerWidth, window.innerWidth);
@@ -47,48 +45,41 @@
   };
 
   const keepPatternOpen = () => patternDirty || blocksPatternNavigation();
-  export function close(): void {
-    if (!keepPatternOpen()) scopeOpen = helpOpen = patternsOpen = false;
+  export function close(): boolean {
+    if (keepPatternOpen()) return false;
+    popover = null;
+    return true;
   }
   export function dismissPopover(): boolean {
-    if (!scopeOpen && !helpOpen && !patternsOpen) return false;
-    if (keepPatternOpen()) return true;
-    const trigger = scopeOpen ? scopeTrigger : patternsOpen ? patternsTrigger : helpTrigger;
-    close();
-    trigger?.focus({ preventScroll: true });
+    if (!popover) return false;
+    const trigger = popover === 'scope' ? scopeTrigger : popover === 'patterns' ? patternsTrigger : helpTrigger;
+    if (close()) trigger?.focus({ preventScroll: true });
     return true;
   }
   export function focusInput(): void { searchInput?.focus({ preventScroll: true }); }
   // Let close drain the accepted save before checking whether its draft remains.
   export function hasUnsavedPattern(): boolean { return patternDirty && !blocksPatternNavigation(); }
   export function blocksPatternNavigation(): boolean { return patternPicker?.blocksProjectNavigation() === true; }
-  export async function focusUnsavedPattern(): Promise<void> {
-    // Let the navigation click reach the outside-click handler before reopening.
-    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-    if (!patternDirty || !searchToolsEl?.isConnected) return;
-    scopeOpen = helpOpen = false;
-    patternsOpen = true;
-    dispatch('open');
-    await tick();
-    searchToolsEl?.querySelector<HTMLElement>('.pattern-form input, .pattern-form textarea')?.focus();
+  export function focusUnsavedPattern(): void {
+    if (patternDirty) searchToolsEl?.querySelector<HTMLElement>('.pattern-form input, .pattern-form textarea')?.focus();
   }
   const toggleSearchColumn = (column: string) => {
     searchColumns.update((current) => current.includes(column)
       ? current.filter((item) => item !== column) : [...current, column]);
   };
   const openSearchPopover = (kind: 'scope' | 'help' | 'patterns') => {
-    if (keepPatternOpen()) return;
-    const next = kind === 'scope' ? !scopeOpen : kind === 'help' ? !helpOpen : !patternsOpen;
-    scopeOpen = kind === 'scope' && next;
-    helpOpen = kind === 'help' && next;
-    patternsOpen = kind === 'patterns' && next;
-    if (next) dispatch('open');
+    if (keepPatternOpen()) {
+      focusUnsavedPattern();
+      return;
+    }
+    if (popover === kind) close();
+    else if (dispatch('open', undefined, { cancelable: true })) popover = kind;
   };
   const outside = (event: MouseEvent) => {
     // A picker action can replace its own button with an editor before this
     // document listener runs. The dispatch path still identifies that click
     // as internal even after its target has been detached by Svelte.
-    if ((scopeOpen || helpOpen || patternsOpen) && searchToolsEl && !event.composedPath().includes(searchToolsEl)) close();
+    if (popover && searchToolsEl && !event.composedPath().includes(searchToolsEl)) close();
   };
   const handleFocusout = (event: FocusEvent) => {
     if (event.relatedTarget instanceof Node && !searchToolsEl?.contains(event.relatedTarget)) close();
@@ -148,19 +139,19 @@
       </div>
     {/if}
     <button type="button" class="patterns-trigger" bind:this={patternsTrigger} aria-label="Choose search patterns" title="Choose regular expression patterns"
-      aria-controls="search-pattern-menu" aria-expanded={patternsOpen} class:active={patternsOpen}
+      aria-controls="search-pattern-menu" aria-expanded={popover === 'patterns'} class:active={popover === 'patterns'}
       on:click={() => openSearchPopover('patterns')}>Patterns <span aria-hidden="true">▾</span></button>
     <button type="button" class="scope-chip scope-trigger" bind:this={scopeTrigger} aria-label={scopeTriggerLabel}
-      aria-controls="search-column-menu" aria-expanded={scopeOpen} class:active={scopeOpen}
+      aria-controls="search-column-menu" aria-expanded={popover === 'scope'} class:active={popover === 'scope'}
       title={scopeTitle}
       on:click={() => openSearchPopover('scope')}>
       <span class="scope-current">{scopeLabel}</span>
       <span aria-hidden="true">▾</span>
     </button>
     <button type="button" class="search-help-trigger" bind:this={helpTrigger} aria-label="Search syntax help" title="Search syntax and examples"
-      aria-controls="search-syntax-help" aria-expanded={helpOpen} on:click={() => openSearchPopover('help')}>?</button>
+      aria-controls="search-syntax-help" aria-expanded={popover === 'help'} on:click={() => openSearchPopover('help')}>?</button>
   </div>
-  {#if scopeOpen}
+  {#if popover === 'scope'}
     <div class="popover search-popover scope-panel" id="search-column-menu" role="group" aria-label="Search columns">
       <PanelHeader compact title="Search columns" closeLabel="Close search columns" closeTitle="Close" on:click={dismissPopover} />
       <button type="button" class="all-search-columns" class:active={$searchColumns.length === 0}
@@ -168,7 +159,7 @@
       <ColumnList {columns} labels={$columnLabels} selection={new Set($searchColumns)} prefix="search-column"
         searchLabel="Find a search column" toggle={toggleSearchColumn} />
     </div>
-  {:else if helpOpen}
+  {:else if popover === 'help'}
     <div class="popover search-popover search-help" id="search-syntax-help" role="note" aria-label="Search syntax">
       <PanelHeader compact title="Search syntax" closeLabel="Close search syntax" closeTitle="Close" on:click={dismissPopover} />
       <p>Case-insensitive text search.</p>
@@ -180,10 +171,10 @@
       <p>Use <strong>Filter → Rules</strong> for {RULES_FEATURES}.</p>
     </div>
   {/if}
-  {#if patternsOpen || patternDirty}
-    <div class="popover search-popover" id="search-pattern-menu" role="group" aria-label="Search patterns" hidden={!patternsOpen}>
+  {#if popover === 'patterns'}
+    <div class="popover search-popover" id="search-pattern-menu" role="group" aria-label="Search patterns">
       <PanelHeader compact title="Patterns" closeLabel="Close search patterns" closeTitle="Close" on:click={dismissPopover} />
-      <PatternPicker bind:this={patternPicker} bind:dirty={patternDirty} on:choose={(event) => { addPatternSnippet(event.detail); patternsOpen = false; searchInput?.focus(); }} />
+      <PatternPicker bind:this={patternPicker} bind:dirty={patternDirty} on:choose={(event) => { addPatternSnippet(event.detail); popover = null; searchInput?.focus(); }} />
     </div>
   {/if}
 </div>

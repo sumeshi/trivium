@@ -299,10 +299,11 @@
   export function unsavedDraftMessage(): string | null {
     if (memoDialog?.hasUnsavedChanges()) return 'Save or cancel your note before closing.';
     if (dataTable?.hasUnsavedDateTimeFormat()) return 'Apply or cancel your date/time format before closing.';
+    if (filterControls?.hasUnsavedPattern()) return 'Save or cancel your pattern before leaving this project.';
     if (workspace.iocEditor.hasUnsavedChanges() && !workspace.iocEditor.isBusy()) {
       return 'Save or discard your IOC rules before leaving this project.';
     }
-    return filterControls?.hasUnsavedPattern() ? 'Save or cancel your pattern before leaving this project.' : null;
+    return null;
   }
 
   export function canAutoNavigate(protectOpenTools = false): boolean {
@@ -318,8 +319,7 @@
   export function focusUnsavedDraft(): void {
     if (memoDialog?.hasUncommittedChanges()) memoDialog.focusDraft();
     else if (dataTable?.hasUnsavedDateTimeFormat()) dataTable.focusDateTimeFormat();
-    else if (filterControls?.hasUnsavedPattern() &&
-      !(workspace.iocEditor.hasUnsavedChanges() && !workspace.iocEditor.isBusy())) filterControls.focusUnsavedPattern();
+    else if (filterControls?.hasUnsavedPattern()) filterControls.focusUnsavedPattern();
     else if (workspace.iocEditor.hasUnsavedChanges() || workspace.iocEditor.isBusy()) void filterControls?.openIocEditor();
     else if (get(workspace.bulkEditor).draft) void filterControls?.openBulkEditor();
   }
@@ -674,7 +674,7 @@
   };
 
   const addCellIoc = async (event: CustomEvent<import('../ipcValues').CellLiteral>) => {
-    const { projectId, columnId, value } = event.detail;
+    const { projectId, columnId } = event.detail;
     if (destroyed || closing || projectId !== $currentProjectId || !projectDetail.columns.includes(columnId)) return;
     if (workspace.iocEditor.isBusy()) {
       dispatch('notify', { message: 'Wait for the IOC operation to finish.', tone: 'error' });
@@ -682,9 +682,7 @@
     }
     try {
       const existingDraft = get(workspace.iocEditor.state).draftId;
-      const id = workspace.iocEditor.addCell(columnId, value, event.detail.kind);
-      if (id) await filterControls?.openIocEditor(id);
-      if (existingDraft) {
+      if (await filterControls?.openIocEditor(event.detail) && existingDraft) {
         dispatch('notify', { message: 'Save or discard the open IOC rule before adding another.', tone: 'error' });
       }
     } catch (error) {

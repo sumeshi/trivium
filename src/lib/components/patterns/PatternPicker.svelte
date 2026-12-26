@@ -105,13 +105,12 @@
       }
     }
   }
-  async function remove(entry: FormatCatalogEntry) {
+  async function remove(entry: FormatCatalogEntry, event: MouseEvent) {
     const service = get(backend);
     if (!service || busy || entry.builtin) return;
     const index = visible.findIndex(item => item.definition.id === entry.definition.id);
     const neighbor = visible[index + 1]?.definition.id ?? null;
-    const trigger = typeof document !== 'undefined'
-      ? document.activeElement as HTMLElement | null : null;
+    const source = focusedButton(event);
     busy = true; error = '';
     let deleted = false;
     try {
@@ -126,13 +125,7 @@
     } finally {
       if (!destroyed) {
         busy = false;
-        await tick();
-        if (deleted) {
-          const target = listFocusTarget(neighbor);
-          if (!destroyed && target?.isConnected) target.focus({ preventScroll: true });
-        } else if (trigger && trigger.isConnected !== false && typeof trigger.focus === 'function') {
-          trigger.focus({ preventScroll: true });
-        }
+        await focusPatternControl(source, () => deleted ? listFocusTarget(neighbor) : source);
       }
     }
   }
@@ -174,8 +167,9 @@
       }
     }
   }
-  async function exportPattern(definition: FormatDefinition) {
+  async function exportPattern(definition: FormatDefinition, event: MouseEvent) {
     if (busy) return;
+    const source = focusedButton(event);
     const snapshot = structuredClone(definition);
     busy = true; error = '';
     try {
@@ -194,7 +188,12 @@
         }
       });
     } catch (reason) { if (!destroyed) error = errorMessage(reason, 'Could not export pattern.'); }
-    finally { if (!destroyed) busy = false; }
+    finally {
+      if (!destroyed) {
+        busy = false;
+        await focusPatternControl(source, () => source);
+      }
+    }
   }
 </script>
 
@@ -224,9 +223,9 @@
             <PatternLabel {entry} descriptionId={`search-pattern-${entry.definition.id}`} /><span class="pattern-expression">{entry.definition.pattern}</span>
           </button>
           <PanelAction icon={entry.builtin ? 'copy' : 'edit'} data-edit-pattern={entry.definition.id} label={`${entry.builtin ? 'Copy' : 'Edit'} ${entry.definition.name}`} title={entry.builtin ? 'Copy definition' : 'Edit definition'} on:click={(event) => edit(entry, event)} disabled={busy} />
-          <PanelAction icon="save" label={`Export ${entry.definition.name}`} title="Export definition" on:click={() => exportPattern(entry.definition)} disabled={busy} />
+          <PanelAction icon="save" label={`Export ${entry.definition.name}`} title="Export definition" on:click={event => exportPattern(entry.definition, event)} disabled={busy} />
           {#if !entry.builtin}
-            <PanelAction icon="delete" label={`Delete ${entry.definition.name}`} title="Delete definition" on:click={() => remove(entry)} disabled={busy} />
+            <PanelAction icon="delete" label={`Delete ${entry.definition.name}`} title="Delete definition" on:click={event => remove(entry, event)} disabled={busy} />
           {/if}
         </div>
       {/each}

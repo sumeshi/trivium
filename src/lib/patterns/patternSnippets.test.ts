@@ -47,27 +47,27 @@ for (const [operation,chooser,transfer] of [
   if(operation==='exportPattern')assert.deepEqual(JSON.parse(args.contents),definition);
   return new Promise(resolve=>{finishTransfer=resolve;enteredTransfer();});
  });
- search.$inject_state({patternsOpen:true});
+ search.$inject_state({popover:'patterns'});
  assert.equal(filters.blocksToolNavigation(),false);
  const actions=pattern.$capture_state();
- const running=operation==='exportPattern'?actions.exportPattern(definition):actions.importPattern({currentTarget:null});
+ const running=operation==='exportPattern'?actions.exportPattern(definition, {currentTarget:null}):actions.importPattern({currentTarget:null});
  await pickerStarted;
  assert.equal(pattern.$capture_state().dirty,false,'a clean picker still owns this tab');
  assert.equal(filters.blocksToolNavigation(),true);
+ assert.equal(filters.$capture_state().selectTool('groups'),false);
  choose('/selected/pattern.json');await transferStarted;
  assert.equal(filters.blocksToolNavigation(),true);
  search.$capture_state().outside({composedPath:()=>[]});
- assert.equal(search.$capture_state().patternsOpen,true,'an outside click cannot unmount the accepted file operation');
+ assert.equal(search.$capture_state().popover,'patterns','an outside click cannot unmount the accepted file operation');
  assert.equal(search.dismissPopover(),true,'Escape is consumed by the Patterns popover');
  search.$capture_state().openSearchPopover('scope');
- assert.equal(search.$capture_state().patternsOpen,true);
- assert.equal(search.$capture_state().scopeOpen,false);
+ assert.equal(search.$capture_state().popover,'patterns');
  finishTransfer(operation==='importPattern'?JSON.stringify(definition):undefined);
  await running;
  assert.equal(filters.blocksToolNavigation(),false);
  if(operation==='importPattern')assert.deepEqual(JSON.parse(pattern.$capture_state().json),definition);
  search.close();
- assert.equal(search.$capture_state().patternsOpen,false,'the completed popover can close again');
+ assert.equal(search.$capture_state().popover,null,'the completed popover can close again');
 }
 pattern.$destroy();search.$destroy();filters.$destroy();workspace.dispose();clearMocks();
 `));
@@ -157,7 +157,7 @@ const picker=await mountHeadless(Picker);
 await picker.$capture_state().reload();await tick();
 const focused=[];
 let restored=0;
-const source={focus(){restored++;}};
+const source={isConnected:true,focus(){restored++;}};
 const nextEdit={isConnected:true,focus(){focused.push('next');}};
 const newButton={isConnected:true,focus(){focused.push('new');}};
 picker.$inject_state({
@@ -170,19 +170,24 @@ picker.$inject_state({
 function formatsEntry(id){return get(formats).find(entry=>entry.definition.id===id);}
 document.activeElement=source;
 confirmReply='Cancel';
-await picker.$capture_state().remove(formatsEntry('alpha'));
+await picker.$capture_state().remove(formatsEntry('alpha'),{currentTarget:source});
 assert.deepEqual(deleted,[],'cancel must not delete the pattern');
 assert.deepEqual(focused,[]);
 assert.equal(restored,1,'cancelling deletion restores the delete trigger');
+const cancelling=picker.$capture_state().remove(formatsEntry('alpha'),{currentTarget:source});
+document.activeElement={};
+await cancelling;
+assert.equal(restored,1,'a newer focus owner keeps focus');
+document.activeElement=source;
 assert.equal(get(formats).length,2);
 assert.match(JSON.stringify(messages[0]),/Alpha rule/);
 confirmReply='Delete pattern';
-await picker.$capture_state().remove(formatsEntry('alpha'));
+await picker.$capture_state().remove(formatsEntry('alpha'),{currentTarget:source});
 assert.deepEqual(deleted,['alpha']);
 assert.deepEqual(get(formats).map(entry=>entry.definition.id),['beta']);
 assert.deepEqual(focused,['next']);
 await tick();
-await picker.$capture_state().remove(formatsEntry('beta'));
+await picker.$capture_state().remove(formatsEntry('beta'),{currentTarget:source});
 assert.deepEqual(deleted,['alpha','beta']);
 assert.deepEqual(focused,['next','new']);
 picker.$destroy();clearMocks();
@@ -428,8 +433,9 @@ const search = await mountHeadless(Search);
 let focused = 0;
 const patternsTrigger = { focus() { focused++; } };
 search.$inject_state({
-  patternsOpen: true, patternDirty: true, patternsTrigger,
+  popover: 'patterns', patternDirty: true, patternsTrigger,
   searchToolsEl: {
+    querySelector: () => null,
     contains: () => false,
     getBoundingClientRect: () => ({ right: 200, bottom: 50, top: 20, height: 30 }),
     closest: () => null,
@@ -438,20 +444,19 @@ search.$inject_state({
 await tick();
 const state = () => search.$capture_state();
 state().close();
-assert.equal(state().patternsOpen, true, 'closing the surrounding controls cannot hide a dirty pattern editor');
+assert.equal(state().popover, 'patterns', 'closing the surrounding controls cannot hide a dirty pattern editor');
 state().outside({ composedPath: () => [] });
-assert.equal(state().patternsOpen, true, 'an outside click keeps the dirty draft visible');
+assert.equal(state().popover, 'patterns', 'an outside click keeps the dirty draft visible');
 state().handleFocusout({ relatedTarget: new globalThis.Node() });
-assert.equal(state().patternsOpen, true, 'focus leaving the popover keeps the dirty draft visible');
+assert.equal(state().popover, 'patterns', 'focus leaving the popover keeps the dirty draft visible');
 assert.equal(state().dismissPopover(), true, 'Escape is consumed by the dirty pattern editor');
-assert.equal(state().patternsOpen, true);
+assert.equal(state().popover, 'patterns');
 assert.equal(focused, 0, 'Escape does not dismiss the dirty pattern editor');
 state().openSearchPopover('scope');
-assert.equal(state().patternsOpen, true, 'a sibling popover cannot replace the dirty pattern editor');
-assert.equal(state().scopeOpen, false);
+assert.equal(state().popover, 'patterns', 'a sibling popover cannot replace the dirty pattern editor');
 search.$inject_state({ patternDirty: false });
 assert.equal(state().dismissPopover(), true);
-assert.equal(state().patternsOpen, false, 'a clean picker closes normally');
+assert.equal(state().popover, null, 'a clean picker closes normally');
 assert.equal(focused, 1);
 search.$destroy();
 `));

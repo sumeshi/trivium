@@ -206,7 +206,8 @@ assert.equal(get(workspace.search),'original search');
 panel.$destroy();workspace.dispose();clearMocks();
 `));
 
-test('applying or canceling a preset preview returns focus to Save or Load', () => runSvelteTest(String.raw`
+test('preset pickers and previews restore focus unless the user moved elsewhere', () => runSvelteTest(String.raw`
+const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
 const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
 const workspace=createWorkspaceController();globalThis.__workspace=workspace;
 workspace.currentProjectId.set('case');
@@ -214,11 +215,27 @@ workspace.projectDetail.set({project:{meta:{id:'case',name:'case'}},columns:['a'
 const Presets=await compileHeadless('filters/PresetControls');
 const panel=await mountHeadless(Presets);
 const focused=[];
-const loadButton={isConnected:true,focus(){focused.push('load');}};
-const saveButton={isConnected:true,focus(){focused.push('save');}};
+const loadButton={isConnected:true,matches:()=>false,focus(){focused.push('load');}};
+const saveButton={isConnected:true,matches:()=>false,focus(){focused.push('save');}};
 const preview={projectId:'case',name:'P',data:{version:'0.8.0',condition:null,hiddenColumns:[],
  columnWidths:{},sortKey:null,sortDirection:'asc'}};
-panel.$inject_state({loadButton,saveButton,preview:structuredClone(preview)});
+workspace.backend.set({});
+panel.$inject_state({loadButton,saveButton});
+mockIPC(command=>{
+ assert.ok(['choose_import_files','choose_save_destination'].includes(command));
+ return null;
+});
+await panel.$capture_state().loadPreset();
+await panel.$capture_state().savePreset();
+assert.deepEqual(focused,['load','save']);
+focused.length=0;
+const pending=panel.$capture_state().loadPreset();
+document.activeElement={isConnected:true,matches:()=>false};
+await pending;
+assert.deepEqual(focused,[]);
+document.activeElement=document.body;
+clearMocks();
+panel.$inject_state({preview:structuredClone(preview)});
 const settle=async()=>{for(let i=0;i<3;i++){await tick();await Promise.resolve();}};
 panel.$capture_state().applyPreset();await settle();
 assert.equal(panel.$capture_state().preview,null);
@@ -286,6 +303,9 @@ const loadingPreset=panel.$capture_state().loadPreset();
 await pickerStarted;
 assert.equal(project.canAutoNavigate(),false,'an automatic result must not displace the pending Open dialog');
 assert.equal(controls.$capture_state().closeTool(false),false,'the owning tool stays mounted while its picker is active');
+const request=new Event('open',{cancelable:true});
+controls.$capture_state().requestPopover(request);
+assert.equal(request.defaultPrevented,true);
 choosePreset('/chosen/preset.json');await readStarted;
 assert.equal(project.canAutoNavigate(),false,'the original view owns the pending preset read');
 const outside=new Element();

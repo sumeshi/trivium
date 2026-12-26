@@ -8,6 +8,7 @@
   import { applyPresetView, changedPresetLayout, presetPreview } from '../../presets/presetView';
   import { presetFileName } from '../../presets/presetFileName';
   import { normalizeSearchText } from '../../filters/searchScope';
+  import { focusIfLost } from '../../utils/keyboard';
   import { chooseImportFile, forgetImportFile } from '../../utils/filePicker';
   import { acceptSavePreparation } from '../../workspace/saveDrain';
   import { useWorkspace } from "../../workspace/context";
@@ -42,6 +43,13 @@
     preview = null;
   };
 
+  const current = (projectId: string) => ready && !destroyed && get(workspace.currentProjectId) === projectId;
+
+  async function restoreFocus(projectId: string, button?: HTMLButtonElement) {
+    await tick();
+    if (!phase && current(projectId)) focusIfLost(button);
+  }
+
   const savePreset = async () => {
     if (!ready || !$backend || !$projectDetail || phase) {
       return;
@@ -58,7 +66,7 @@
       filters: { search: normalizeSearchText(get(search)), searchColumns: [...get(searchColumns)],
         flagFilter: get(flagFilter), bookmarkedOnly: get(bookmarkedOnly) },
     });
-    const isCurrent = () => ready && !destroyed && get(workspace.currentProjectId) === projectId;
+    const isCurrent = () => current(projectId);
     clearMessages();
     phase = 'choosing-destination';
     try {
@@ -78,6 +86,7 @@
       if (isCurrent()) error = errorMessage(err, 'Failed to save preset.');
     } finally {
       phase = null;
+      await restoreFocus(projectId, saveButton);
     }
   };
 
@@ -86,14 +95,13 @@
       return;
     }
     const service = $backend, projectId = $projectDetail.project.meta.id;
-    const isCurrent = () => ready && !destroyed && get(workspace.currentProjectId) === projectId;
     clearMessages();
     phase = 'reading-preset';
     try {
       await acceptSavePreparation(async () => {
         const source = await chooseImportFile('preset');
         if (!source) return;
-        if (!isCurrent()) {
+        if (!current(projectId)) {
           await forgetImportFile('preset', source);
           return;
         }
@@ -107,7 +115,7 @@
           await forgetImportFile('preset', source);
           throw error;
         }
-        if (!isCurrent()) return;
+        if (!current(projectId)) return;
         if (preset.unknown_columns.length > 0) {
           error = `Unknown columns: ${preset.unknown_columns.join(', ')}`;
           return;
@@ -116,32 +124,29 @@
       });
     } catch (err) {
       console.error(err);
-      if (isCurrent()) error = errorMessage(err, 'Failed to load preset.');
+      if (current(projectId)) error = errorMessage(err, 'Failed to load preset.');
     } finally {
       phase = null;
+      await restoreFocus(projectId, loadButton);
     }
   };
 
-  async function focusAfterPreview(button: HTMLButtonElement | undefined) {
-    await tick();
-    if (!destroyed && button && button.isConnected !== false) button.focus({ preventScroll: true });
-  }
-
   function applyPreset() {
-    if (!preview || phase || !ready || destroyed || get(workspace.currentProjectId) !== preview.projectId) return;
-    const { data } = preview;
+    if (!preview || phase || !current(preview.projectId)) return;
+    const { data, projectId } = preview;
     preview = null;
     applyPresetView(workspace, data);
     if (data.columnWidths !== undefined) dispatch('columnWidths', { ...data.columnWidths });
     dispatch('submit');
     notice = 'Preset applied.';
-    void focusAfterPreview(saveButton);
+    void restoreFocus(projectId, saveButton);
   }
 
   function cancelPreview() {
     if (!preview) return;
+    const { projectId } = preview;
     preview = null;
-    void focusAfterPreview(loadButton);
+    void restoreFocus(projectId, loadButton);
   }
 </script>
 

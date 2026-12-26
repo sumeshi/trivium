@@ -51,7 +51,8 @@
   let toolbarEl: HTMLElement;
   let toolbarObserver: ResizeObserver | null = null;
   let columnsOpen = false;
-  let bookmarkMenuOpen = false;
+  let menu: 'bookmarks' | 'flags' | null = null;
+  let searchPopover: SearchControls['popover'] = null;
   let bookmarkPickerEl: HTMLDivElement;
 
   const groups = [
@@ -77,7 +78,6 @@
   let rememberedTools: Partial<Record<ToolGroup, Tool>> = {};
   let drawerEl: HTMLDivElement | null = null;
   let drawerContentEl: HTMLDivElement | undefined;
-  let drawerTrigger: HTMLButtonElement | null = null;
   let searchControls: SearchControls | undefined;
   let groupingPanel: GroupingPanel | undefined;
   let iocPanel: IocRulesPanel | undefined;
@@ -97,7 +97,7 @@
   let extractScope: 'all' | 'filtered' = 'filtered';
   $: if (($projectDetail?.project.meta.id ?? "") !== analysisProjectId) {
     analysisProjectId = $projectDetail?.project.meta.id ?? "";
-    bookmarkMenuOpen = false;
+    menu = null;
     analysisInputs = analysisSession ? structuredClone(analysisSession) : initialAnalysisInputs();
     extractColumns = extractSession?.selectedColumns ? [...extractSession.selectedColumns] : null;
     extractScope = extractSession?.scope ?? 'filtered';
@@ -132,7 +132,7 @@
     return structuredClone(analysisInputs);
   }
   export function blocksToolNavigation(protectOpenTools = false): boolean {
-    return (protectOpenTools && activeTool === 'bulk') || presetControls?.blocksDrawerNavigation() === true || iocPanel?.blocksProjectNavigation() === true
+    return (protectOpenTools && activeTool === 'bulk') || drawerBusy()
       || searchControls?.blocksPatternNavigation() === true;
   }
   export function snapshotGrouping(): GroupPanelState {
@@ -142,11 +142,24 @@
   $: categoryTools = tools.filter((tool) => tool.group === activeGroup);
   $: categoryLabel = groups.find((group) => group.id === activeGroup)?.label ?? 'Tools';
 
-  const presetOwnsDrawer = () => activeTool === 'presets' && presetControls?.blocksDrawerNavigation() === true;
+  const drawerBusy = () => presetControls?.blocksDrawerNavigation() === true || iocPanel?.blocksProjectNavigation() === true;
+  const prepareSwitch = () => {
+    if (drawerBusy()) return false;
+    if (searchControls?.close() === false) {
+      searchControls.focusUnsavedPattern();
+      return false;
+    }
+    menu = null;
+    columnsOpen = false;
+    return true;
+  };
+  const requestPopover = (event: CustomEvent) => {
+    if (!prepareSwitch()) event.preventDefault();
+  };
   const closeTool = (restoreFocus = true) => {
-    if (presetOwnsDrawer()) return false;
+    if (!prepareSwitch()) return false;
+    if (restoreFocus) document.getElementById(`tool-group-${activeGroup}`)?.focus({ preventScroll: true });
     activeTool = null;
-    if (restoreFocus && drawerTrigger?.isConnected) drawerTrigger.focus({ preventScroll: true });
     return true;
   };
   const handleGroupJump = async ({ detail }: CustomEvent<RowJump>) => {
@@ -167,24 +180,23 @@
     groupGranularities = {};
     drawerEl?.focus({ preventScroll: true });
   };
-  const selectTool = async (tool: Tool, focusPanel = false) => {
-    if (tool !== activeTool && presetOwnsDrawer()) return false;
+  const selectTool = (tool: Tool) => {
+    if (!prepareSwitch()) return false;
     activeTool = tool;
     const group = tools.find((entry) => entry.id === tool)!.group;
     rememberedTools[group] = tool;
-    flagMenuOpen = columnsOpen = bookmarkMenuOpen = false;
-    searchControls?.close();
-    if (focusPanel) {
-      await tick();
-      drawerEl?.querySelector<HTMLButtonElement>('[aria-label="Close analysis panel"]')?.focus();
-    }
     return true;
   };
-  const openGroup = (group: typeof groups[number], event: MouseEvent) => {
-    if (activeGroup === group.id) { closeTool(); return; }
-    if (presetOwnsDrawer()) return;
-    drawerTrigger = event.currentTarget as HTMLButtonElement;
-    void selectTool(rememberedTools[group.id] ?? group.first, true);
+  const openTool = async (tool: Tool) => {
+    if (!selectTool(tool)) return;
+    await tick();
+    if (activeTool !== tool) return;
+    if (drawerContentEl) drawerContentEl.scrollTop = 0;
+    drawerEl?.querySelector<HTMLButtonElement>('[aria-label="Close analysis panel"]')?.focus();
+  };
+  const openGroup = (group: typeof groups[number]) => {
+    if (activeGroup === group.id) closeTool();
+    else void openTool(rememberedTools[group.id] ?? group.first);
   };
   const moveToolTab = async (event: KeyboardEvent, current: Tool) => {
     if (isHistoryShortcut(event)) return;
@@ -195,33 +207,29 @@
     const target = event.key === 'Home' ? 0 : event.key === 'End' ? categoryTools.length - 1
       : (index + delta + categoryTools.length) % categoryTools.length;
     const tool = categoryTools[target];
-    if (!await selectTool(tool.id)) return;
+    if (!selectTool(tool.id)) return;
     await tick();
     document.getElementById(`tool-tab-${tool.id}`)?.focus();
   };
 
   export async function openRuleForColumn(columnId: string): Promise<void> {
-    if (presetOwnsDrawer() || !$projectDetail?.columns.includes(columnId)) return;
+    if (!$projectDetail?.columns.includes(columnId) || !selectTool('conditions')) return;
     let ruleId = "";
     conditionTree.update((root) => {
       const result = appendEmptyColumnRule(root, columnId);
       ruleId = result.ruleId;
       return result.tree;
     });
-    drawerTrigger = document.getElementById('tool-group-filters') as HTMLButtonElement | null;
-    await selectTool('conditions');
     await tick();
     drawerEl?.querySelector<HTMLTextAreaElement>(`[data-condition-id="${ruleId}"]`)?.focus();
   }
   export async function openGroupingForColumn(columnId: string, keyboard = false): Promise<void> {
-    if (presetOwnsDrawer() || !$projectDetail?.columns.includes(columnId)) return;
+    if (!$projectDetail?.columns.includes(columnId) || !selectTool('groups')) return;
     // Set the requested levels before mounting, so reopening the panel does
     // not start an aggregation for its old levels followed by a second one.
     if (!groupColumns.includes(columnId) && groupColumns.length < MAX_GROUP_LEVELS) {
       groupColumns = [...groupColumns, columnId];
     }
-    drawerTrigger = document.getElementById('tool-group-analysis') as HTMLButtonElement | null;
-    await selectTool('groups');
     await tick();
     await groupingPanel?.groupByColumn(columnId);
     if (keyboard && activeTool === 'groups') {
@@ -229,26 +237,19 @@
       drawerEl?.querySelector<HTMLSelectElement>(`#group-level-${index}`)?.focus();
     }
   }
-  const openRelatedTool = async (tool: 'conditions' | 'groups') => {
-    const category = tool === 'groups' ? 'analysis' : 'filters';
-    drawerTrigger = document.getElementById(`tool-group-${category}`) as HTMLButtonElement | null;
-    if (!await selectTool(tool, true)) return;
-    if (drawerContentEl) drawerContentEl.scrollTop = 0;
-  };
   export function openBulkEditor() {
-    return selectTool('bulk', true);
+    return openTool('bulk');
   }
-  export async function openIocEditor(ruleId?: string): Promise<void> {
-    if (presetOwnsDrawer()) return;
-    drawerTrigger = document.getElementById('tool-group-annotations') as HTMLButtonElement | null;
-    await selectTool('iocs');
+  export async function openIocEditor(cell?: import('../../ipcValues').CellLiteral): Promise<boolean> {
+    if (!selectTool('iocs')) return false;
+    const ruleId = cell && workspace.iocEditor.addCell(cell.columnId, cell.value, cell.kind);
     await tick();
     if (ruleId) await iocPanel?.focusRule(ruleId);
     else drawerEl?.querySelector<HTMLElement>('.ioc-editor textarea, .ioc-panel button.primary')?.focus();
+    return true;
   }
   export function hasUnsavedPattern(): boolean { return searchControls?.hasUnsavedPattern() ?? false; }
   export function focusUnsavedPattern(): void { void searchControls?.focusUnsavedPattern(); }
-  let flagMenuOpen = false;
   let flagPickerEl: HTMLDivElement | null = null;
 
   const dispatch = createEventDispatcher();
@@ -258,16 +259,21 @@
   $: flagLabel = !filteringFlags ? 'All rows' : FLAG_FILTER_OPTIONS
     .filter((option) => selectedFlags.includes(option.value)).map((option) => option.label).join(', ') || 'No rows';
 
-  const toggleFlagMenu = () => {
-    flagMenuOpen = !flagMenuOpen;
-    if (flagMenuOpen) {
-      columnsOpen = bookmarkMenuOpen = false;
-      searchControls?.close();
+  const toggleMenu = async (next: 'flags' | 'bookmarks') => {
+    if (menu === next) {
+      menu = null;
+      return;
+    }
+    if (!prepareSwitch()) return;
+    menu = next;
+    if (next === 'bookmarks') {
+      await tick();
+      if (menu === next) bookmarkPickerEl?.querySelector('input')?.focus({ preventScroll: true });
     }
   };
 
   const closeBookmarks = (restoreFocus = true) => {
-    bookmarkMenuOpen = false;
+    menu = null;
     if (restoreFocus) bookmarkPickerEl?.querySelector('button')?.focus({ preventScroll: true });
   };
 
@@ -276,19 +282,7 @@
     const next = event.relatedTarget;
     if (!(picker instanceof Element) || !(next instanceof Node) || picker.contains(next)) return;
     if (picker === bookmarkPickerEl) closeBookmarks(false);
-    else if (picker === flagPickerEl) flagMenuOpen = false;
-  };
-
-  const toggleBookmarks = async () => {
-    if (bookmarkMenuOpen) {
-      closeBookmarks();
-      return;
-    }
-    bookmarkMenuOpen = true;
-    flagMenuOpen = columnsOpen = false;
-    searchControls?.close();
-    await tick();
-    bookmarkPickerEl?.querySelector('input')?.focus({ preventScroll: true });
+    else if (picker === flagPickerEl) menu = null;
   };
 
   const toggleFlag = (value: FlagFilterSelection) => {
@@ -297,10 +291,10 @@
 
   const handleEscape = (event: KeyboardEvent) => {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
-    if (bookmarkMenuOpen) {
+    if (menu === 'bookmarks') {
       closeBookmarks();
-    } else if (flagMenuOpen) {
-      flagMenuOpen = false;
+    } else if (menu === 'flags') {
+      menu = null;
       flagPickerEl?.querySelector('button')?.focus({ preventScroll: true });
     } else if (!searchControls?.dismissPopover()) {
       if (!activeTool) return;
@@ -326,8 +320,8 @@
     if (!(target instanceof Element)) return;
 
     const inside = (panel: Element | null) => panel && event.composedPath().includes(panel);
-    if (bookmarkMenuOpen && !inside(bookmarkPickerEl)) closeBookmarks(false);
-    if (flagMenuOpen && !inside(flagPickerEl)) flagMenuOpen = false;
+    if (menu === 'bookmarks' && !inside(bookmarkPickerEl)) closeBookmarks(false);
+    if (menu === 'flags' && !inside(flagPickerEl)) menu = null;
 
     if (!activeTool || event.button !== 0 || event.defaultPrevented || event.detail === 0 || inside(drawerEl)) return;
     // Blank clicks dismiss the tool; controls, selection and drag gestures
@@ -365,12 +359,12 @@
     <div class="filter-primary">
       <slot name="history" />
     <div class="bookmark-picker" bind:this={bookmarkPickerEl} on:focusout={handlePickerFocusout}>
-      <button type="button" class="tool-button bookmark-toggle" class:active={$bookmarkedOnly || bookmarkMenuOpen}
-        aria-label="Bookmarks" title="Bookmarks" aria-expanded={bookmarkMenuOpen} aria-controls="bookmark-menu"
-        on:click={toggleBookmarks}>
+      <button type="button" class="tool-button bookmark-toggle" class:active={$bookmarkedOnly || menu === 'bookmarks'}
+        aria-label="Bookmarks" title="Bookmarks" aria-expanded={menu === 'bookmarks'} aria-controls="bookmark-menu"
+        on:click={() => toggleMenu('bookmarks')}>
         <BookmarkIcon />
       </button>
-      {#if bookmarkMenuOpen}
+      {#if menu === 'bookmarks'}
         <BookmarksMenu jumpReady={resultReady} on:close={() => closeBookmarks()}
           on:jump={(event) => { closeBookmarks(); dispatch('jump', event.detail); }} />
       {/if}
@@ -380,19 +374,19 @@
       <button
         type="button"
         class="flag-trigger"
-        class:open={flagMenuOpen}
+        class:open={menu === 'flags'}
         class:filtered={filteringFlags}
-        on:click={toggleFlagMenu}
+        on:click={() => toggleMenu('flags')}
         aria-label={`Filter by flag: ${flagLabel}`}
         aria-pressed={filteringFlags}
         title={`Filter by flag: ${flagLabel}`}
         aria-controls="flag-filter-menu"
-        aria-expanded={flagMenuOpen}
+        aria-expanded={menu === 'flags'}
       >
         <Icon name="flag" size={16} />
         {#if filteringFlags}<span class="flag-filter-indicator" aria-hidden="true"></span>{/if}
       </button>
-      {#if flagMenuOpen}
+      {#if menu === 'flags'}
         <div class="popover flag-menu" id="flag-filter-menu" role="group" aria-label="Flag filters">
           {#each FLAG_FILTER_OPTIONS as option}
             <label class="flag-checkbox-option" class:active={selectedFlags.includes(option.value)}>
@@ -414,19 +408,19 @@
         <button type="button" class="aux-trigger" class:active={activeGroup === group.id}
           id={`tool-group-${group.id}`} aria-label={`Open ${group.label}`} title={`Open ${group.label}`}
           aria-controls="analysis-drawer" aria-expanded={activeGroup === group.id}
-          on:click={(event) => openGroup(group, event)}>{group.label}</button>
+          on:click={() => openGroup(group)}>{group.label}</button>
       {/each}
     </div>
 
     </div>
     <div class="filter-secondary">
-    <SearchControls bind:this={searchControls} on:open={() => { flagMenuOpen = columnsOpen = bookmarkMenuOpen = false; }} on:submit />
+    <SearchControls bind:this={searchControls} bind:popover={searchPopover} on:open={requestPopover} on:submit />
 
     <ColumnPicker columns={$projectDetail?.columns ?? []} labels={$columnLabels} selection={$hiddenColumns} inverted
-      bind:open={columnsOpen} on:open={() => { flagMenuOpen = bookmarkMenuOpen = false; searchControls?.close(); }}
+      bind:open={columnsOpen} on:open={requestPopover}
       on:change={event => hiddenColumns.set(event.detail)} />
 
-    <button type="button" class="tool-button export-button" on:click={() => dispatch('export')} disabled={$isExporting}
+    <button type="button" class="tool-button export-button" on:click={() => !$isExporting && dispatch('export')} aria-disabled={$isExporting}
       aria-label={$isExporting ? 'Exporting rows' : 'Export rows'} title={$isExporting ? 'Exporting rows…' : 'Export rows to CSV'} aria-busy={$isExporting}>
       <Icon name="save" />
     </button>
@@ -434,60 +428,62 @@
   </div>
 
   {#if activeTool}
-    <div class="analysis-drawer" id="analysis-drawer" role="dialog" aria-labelledby="analysis-tool-label"
-      bind:this={drawerEl} tabindex="-1" style={`top: ${toolbarHeight + 4}px;`}>
-      <div class="analysis-head">
-        <h3 id="analysis-tool-label">{categoryLabel}</h3>
-        <PanelAction icon="close" label="Close analysis panel" title="Close panel" on:click={() => closeTool()} />
-      </div>
-      <div class="analysis-tabs" role="tablist" aria-label={`${categoryLabel} tools`}>
-        {#each categoryTools as tool}
-          <button type="button" role="tab" id={`tool-tab-${tool.id}`} title={tool.help} aria-selected={activeTool === tool.id}
-            tabindex={activeTool === tool.id ? 0 : -1} aria-controls="analysis-tool-content"
-            on:click={() => void selectTool(tool.id)} on:keydown={(event) => void moveToolTab(event, tool.id)}>{tool.label}</button>
-        {/each}
-      </div>
-      <div class="analysis-body" id="analysis-tool-content" bind:this={drawerContentEl}
-        role="tabpanel" aria-labelledby={`tool-tab-${activeTool}`}>
-        {#if activeTool === 'conditions'}
-          <ConditionEditor on:convertGroups={convertGroupsToRules} />
-        {:else if activeTool === 'extract'}
-          <ExtractPanel pending={extractPending} error={extractError}
-            bind:selectedColumns={extractColumns} bind:scope={extractScope}
-            on:extract={(event) => dispatch('extract', event.detail)} />
-        {:else if activeTool === 'stats'}
-          <StatsPanel {resultReady} on:submit
-            bind:column={analysisInputs.stats.column} bind:histogramMode={analysisInputs.stats.histogramMode}
-            bind:rareMax={analysisInputs.stats.rareMax} bind:bucketCount={analysisInputs.stats.bucketCount} />
-        {:else if activeTool === 'groups'}
-          <GroupingPanel bind:this={groupingPanel} bind:groupColumns bind:granularities={groupGranularities}
-            bind:sortBy={groupSortBy} bind:sortDirection={groupSortDirection} bind:timeColumn={groupTimeColumn}
-            {analysisBusy} {resultReady} on:submit on:openResults on:jumpOccurrence={handleGroupJump} />
-        {:else if activeTool === 'time'}
-          <TimePanel {resultReady} bind:inputs={analysisInputs.time} on:submit />
-        {:else if activeTool === 'timeline'}
-          <TimelinePanel {resultReady} bind:column={analysisInputs.timeline.column} bind:view={analysisInputs.timeline.view}
-            bind:viewport={analysisInputs.timeline.viewport} on:submit />
-        {:else if activeTool === 'presets'}
-          <PresetControls bind:this={presetControls} ready={groupReady} {columnWidths} {defaultColumnWidths}
-            on:submit on:columnWidths={(event) => dispatch('columnWidths', event.detail)} />
-        {:else if activeTool === 'bulk'}
-          <BulkControls />
-        {:else if activeTool === 'tags'}
-          <TagsPanel on:search={(event) => searchByTag(event.detail.query)}
-            on:filter={(event) => filterByTag(event.detail.tag)} />
-        {:else}
-          <IocRulesPanel bind:this={iocPanel} />
+    <div class="analysis-drawer" id="analysis-drawer" bind:this={drawerEl} tabindex="-1" style={`top: ${toolbarHeight + 4}px;`}>
+      <div class="analysis-content" role="dialog" aria-labelledby="analysis-tool-label"
+        inert={!!menu || !!searchPopover || columnsOpen}>
+        <div class="analysis-head">
+          <h3 id="analysis-tool-label">{categoryLabel}</h3>
+          <PanelAction icon="close" label="Close analysis panel" title="Close panel" on:click={() => closeTool()} />
+        </div>
+        <div class="analysis-tabs" role="tablist" aria-label={`${categoryLabel} tools`}>
+          {#each categoryTools as tool}
+            <button type="button" role="tab" id={`tool-tab-${tool.id}`} title={tool.help} aria-selected={activeTool === tool.id}
+              tabindex={activeTool === tool.id ? 0 : -1} aria-controls="analysis-tool-content"
+              on:click={() => void selectTool(tool.id)} on:keydown={(event) => void moveToolTab(event, tool.id)}>{tool.label}</button>
+          {/each}
+        </div>
+        <div class="analysis-body" id="analysis-tool-content" bind:this={drawerContentEl}
+          role="tabpanel" aria-labelledby={`tool-tab-${activeTool}`}>
+          {#if activeTool === 'conditions'}
+            <ConditionEditor on:convertGroups={convertGroupsToRules} />
+          {:else if activeTool === 'extract'}
+            <ExtractPanel pending={extractPending} error={extractError}
+              bind:selectedColumns={extractColumns} bind:scope={extractScope}
+              on:extract={(event) => dispatch('extract', event.detail)} />
+          {:else if activeTool === 'stats'}
+            <StatsPanel {resultReady} on:submit
+              bind:column={analysisInputs.stats.column} bind:histogramMode={analysisInputs.stats.histogramMode}
+              bind:rareMax={analysisInputs.stats.rareMax} bind:bucketCount={analysisInputs.stats.bucketCount} />
+          {:else if activeTool === 'groups'}
+            <GroupingPanel bind:this={groupingPanel} bind:groupColumns bind:granularities={groupGranularities}
+              bind:sortBy={groupSortBy} bind:sortDirection={groupSortDirection} bind:timeColumn={groupTimeColumn}
+              {analysisBusy} {resultReady} on:submit on:openResults on:jumpOccurrence={handleGroupJump} />
+          {:else if activeTool === 'time'}
+            <TimePanel {resultReady} bind:inputs={analysisInputs.time} on:submit />
+          {:else if activeTool === 'timeline'}
+            <TimelinePanel {resultReady} bind:column={analysisInputs.timeline.column} bind:view={analysisInputs.timeline.view}
+              bind:viewport={analysisInputs.timeline.viewport} on:submit />
+          {:else if activeTool === 'presets'}
+            <PresetControls bind:this={presetControls} ready={groupReady} {columnWidths} {defaultColumnWidths}
+              on:submit on:columnWidths={(event) => dispatch('columnWidths', event.detail)} />
+          {:else if activeTool === 'bulk'}
+            <BulkControls />
+          {:else if activeTool === 'tags'}
+            <TagsPanel on:search={(event) => searchByTag(event.detail.query)}
+              on:filter={(event) => filterByTag(event.detail.tag)} />
+          {:else}
+            <IocRulesPanel bind:this={iocPanel} />
+          {/if}
+        </div>
+        {#if activeTool === 'conditions' || activeTool === 'groups'}
+          <div class="analysis-drawer-footer">
+            <button type="button" class="ghost compact-action" on:click={() => void openTool(activeTool === 'conditions' ? 'groups' : 'conditions')}>
+              {activeTool === 'conditions' ? 'Go to Groups' : 'Go to Rules'}
+              <Icon name="right" size={13} />
+            </button>
+          </div>
         {/if}
       </div>
-      {#if activeTool === 'conditions' || activeTool === 'groups'}
-        <div class="analysis-drawer-footer">
-          <button type="button" class="ghost compact-action" on:click={() => void openRelatedTool(activeTool === 'conditions' ? 'groups' : 'conditions')}>
-            {activeTool === 'conditions' ? 'Go to Groups' : 'Go to Rules'}
-            <Icon name="right" size={13} />
-          </button>
-        </div>
-      {/if}
     </div>
   {/if}
 </section>
@@ -523,14 +519,13 @@
     right: 0;
     bottom: calc(var(--filter-status-height, 26px) + 4px);
     z-index: 25;
-    display: flex;
-    flex-direction: column;
     width: min(560px, calc(100% - 16px));
     min-height: 0;
     border: 1px solid var(--border);
     background: var(--surface);
     box-shadow: var(--shadow-strong);
   }
+  .analysis-content { display: flex; flex-direction: column; height: 100%; }
   .analysis-head {
     display: flex;
     align-items: center;

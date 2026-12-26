@@ -134,11 +134,17 @@ def _verify_toolbar_popup_escape(web) -> None:
         web.script("arguments[0].focus({preventScroll:true});", trigger)
         web.press("\ue007")
         wait_for(lambda: web.script("return !!document.querySelector(arguments[0]);", popup), bool, f"{popup} opens")
+        assert web.script("""
+          const button = document.querySelector('#tool-tab-groups');
+          button.focus();
+          return document.activeElement !== button;
+        """), f"The panel under {popup} cannot take keyboard focus"
         if popup != "#flag-filter-menu":
             menus[popup] = panel_style(web, popup)
         if popup == "#search-pattern-menu":
             web.named("New pattern", popup)
             web.write('[aria-label="Pattern name"]', "Keep this draft")
+            web.named("Open Filter")
             web.press("\ue00c")
             _settle(web)
             assert web.script("""

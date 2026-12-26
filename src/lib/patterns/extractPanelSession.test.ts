@@ -120,11 +120,10 @@ for(const selected of [false,true]){
  try{
   for(const [tool,category] of [['groups','analysis'],['conditions','filters'],['groups','analysis']]){
    const start=focused.length;
-   await controls.$capture_state().openRelatedTool(tool);await tick();
+   await controls.$capture_state().openTool(tool);await tick();
    const state=controls.$capture_state();
    assert.equal(state.activeTool,tool);assert.equal(state.activeGroup,category);
    assert.equal(state.rememberedTools[category],tool);
-   assert.equal(state.drawerTrigger,triggers['tool-group-'+category]);
    assert.deepEqual(controls.snapshotGrouping(),{...groupSession,open:tool==='groups'});
    assert.deepEqual(controls.snapshotExtraction(),extractSession);
    assert.deepEqual(get(workspace.conditionPayload),originalQuery,'navigation must not change Rules or the exact selected range');

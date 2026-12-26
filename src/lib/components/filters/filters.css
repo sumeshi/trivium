@@ -197,7 +197,8 @@
   color: var(--accent);
 }
 
-.tool-button:disabled {
+.tool-button:disabled,
+.tool-button[aria-disabled='true'] {
   opacity: 0.45;
   cursor: not-allowed;
 }
@@ -239,7 +240,7 @@
   font-weight: 600;
 }
 
-.export-button:hover {
+.export-button:hover:not([aria-disabled='true']) {
   background: var(--accent-fill);
   border-color: var(--accent-fill-border);
   filter: brightness(1.06);
