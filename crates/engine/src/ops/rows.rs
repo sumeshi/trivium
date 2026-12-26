@@ -65,7 +65,12 @@ pub(super) fn check_all_size(total: usize, columns: usize) -> Result<(), AppErro
     Ok(())
 }
 
-impl AnalysisPage {
+pub(super) enum AnalysisScope {
+    Page(AnalysisPage),
+    All,
+}
+
+impl AnalysisScope {
     pub(super) fn read<I: Iterator<Item = usize>>(
         self,
         store: &ProjectsStore,
@@ -76,17 +81,37 @@ impl AnalysisPage {
         resolve: impl FnOnce() -> Result<(usize, I), AppError>,
     ) -> Result<AnalysisRowsResponse, AppError> {
         job.check_cancelled()?;
+        let request = match &self {
+            Self::Page(request) => request,
+            Self::All => &AnalysisPage::default(),
+        };
         let page = RowPage::new(
             meta,
-            self.page_columns.as_deref(),
-            self.offset,
-            self.limit,
+            request.page_columns.as_deref(),
+            request.offset,
+            request.limit,
             PageMode::Bounded,
         )?;
-        let (total, ids) =
-            super::query::analysis_page_ids(revision, meta, selection, &page, job, resolve)?;
-        job.check_cancelled()?;
-        let rows = read_page_rows(store, meta, &page, &ids, job)?;
+        let read = |ids: &[usize]| self.read_rows(store, meta, &page, ids, job);
+        let (total, rows) = match self {
+            Self::Page(_) => {
+                let (total, ids) = super::query::analysis_page_ids(
+                    revision, meta, selection, &page, job, resolve,
+                )?;
+                (total, read(&ids)?)
+            }
+            Self::All => {
+                let ids = super::query::analysis_all_ids(
+                    revision,
+                    meta,
+                    selection,
+                    page.visible.len(),
+                    job,
+                    resolve,
+                )?;
+                (ids.len(), read(&ids)?)
+            }
+        };
         revision.verify()?;
         Ok(AnalysisRowsResponse {
             rows,
@@ -95,96 +120,52 @@ impl AnalysisPage {
         })
     }
 
-    pub(super) fn read_all<I: Iterator<Item = usize>>(
-        self,
+    fn read_rows(
+        &self,
         store: &ProjectsStore,
         meta: &ProjectMeta,
-        revision: &DataRevision,
-        selection: &impl Serialize,
+        page: &RowPage,
+        mut ids: &[usize],
         job: &JobContext,
-        resolve: impl FnOnce() -> Result<(usize, I), AppError>,
-    ) -> Result<AnalysisRowsResponse, AppError> {
+    ) -> Result<Vec<ProjectRow>, AppError> {
         job.check_cancelled()?;
-        let mut page = RowPage::new(
-            meta,
-            self.page_columns.as_deref(),
-            Some(0),
-            None,
-            PageMode::Bounded,
-        )?;
-        let ids = super::query::analysis_all_ids(
-            revision,
-            meta,
-            selection,
-            page.visible.len(),
-            job,
-            resolve,
-        )?;
-        let total = ids.len();
-        let mut rows = Vec::new();
-        let mut offset = 0;
-        let mut bytes = 0usize;
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut db = existing_annotation_connection(&store.database_path(&meta.id))?;
         let tx = db.transaction().map_err(anyhow::Error::from)?;
-        while offset < total {
-            job.check_cancelled()?;
-            page.offset = offset;
-            let range = page.range(total)?;
-            if range.is_empty() {
-                return Err(AppError::InvalidInput(PAGE_TOO_LARGE.into()));
-            }
-            let page_rows = read_page_rows_with(store, meta, &page, &ids[range.clone()], &tx, job)?;
-            for row in &page_rows {
-                bytes = bytes.saturating_add(text_bytes(row));
-                if bytes > MAX_ALL_BYTES {
-                    return Err(AppError::InvalidInput(ALL_TOO_LARGE.into()));
+        let read = |ids: &[usize]| {
+            let prepared = page.prepare(store, meta, ids, &tx, job)?;
+            page.read_response(store, meta, ids, prepared, job)
+        };
+        let rows = match self {
+            Self::Page(_) => read(ids)?,
+            Self::All => {
+                let mut rows = Vec::new();
+                let mut bytes = 0usize;
+                while !ids.is_empty() {
+                    job.check_cancelled()?;
+                    let batch = read(&ids[page.range(ids.len())?])?;
+                    if batch.is_empty() {
+                        return Err(AppError::InvalidInput(PAGE_TOO_LARGE.into()));
+                    }
+                    for row in &batch {
+                        bytes = bytes.saturating_add(text_bytes(row));
+                        if bytes > MAX_ALL_BYTES {
+                            return Err(AppError::InvalidInput(ALL_TOO_LARGE.into()));
+                        }
+                    }
+                    // An automatic page can shrink to fit the text budget.
+                    ids = &ids[batch.len()..];
+                    rows.extend(batch);
                 }
+                rows
             }
-            offset = range.start + page_rows.len();
-            rows.extend(page_rows);
-        }
+        };
         drop(tx);
         db.finish_read()?;
-        revision.verify()?;
-        Ok(AnalysisRowsResponse {
-            rows,
-            offset: 0,
-            total,
-        })
+        Ok(rows)
     }
-}
-
-fn read_page_rows(
-    store: &ProjectsStore,
-    meta: &ProjectMeta,
-    page: &RowPage,
-    ids: &[usize],
-    job: &JobContext,
-) -> Result<Vec<ProjectRow>, AppError> {
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut db = existing_annotation_connection(&store.database_path(&meta.id))?;
-    let tx = db.transaction().map_err(anyhow::Error::from)?;
-    let rows = read_page_rows_with(store, meta, page, ids, &tx, job)?;
-    drop(tx);
-    db.finish_read()?;
-    Ok(rows)
-}
-
-fn read_page_rows_with(
-    store: &ProjectsStore,
-    meta: &ProjectMeta,
-    page: &RowPage,
-    ids: &[usize],
-    annotations: &rusqlite::Transaction<'_>,
-    job: &JobContext,
-) -> Result<Vec<ProjectRow>, AppError> {
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let prepared = page.prepare(store, meta, ids, annotations, job)?;
-    page.read_response(store, meta, ids, prepared, job)
 }
 
 #[derive(Clone, Copy)]

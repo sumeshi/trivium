@@ -9,7 +9,7 @@ use crate::store::{ProjectData, ProjectsStore};
 use crate::value_utils::{json_kind, CellColumns};
 
 pub use super::rows::AnalysisRowsResponse as DupesResponse;
-use super::rows::{AnalysisPage, AnalysisRequest};
+use super::rows::{AnalysisPage, AnalysisRequest, AnalysisScope};
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, ts_rs::TS)]
 #[serde(rename_all = "lowercase")]
@@ -58,7 +58,7 @@ pub fn duplicate_rows_with_job(
     payload: DupesPayload,
     job: &JobContext,
 ) -> Result<DupesResponse, AppError> {
-    duplicate_rows_read(store, payload, AnalysisPage::default(), true, job)
+    duplicate_rows_read(store, payload, AnalysisScope::All, job)
 }
 
 pub fn duplicate_rows_page(
@@ -66,18 +66,18 @@ pub fn duplicate_rows_page(
     request: AnalysisRequest<DupesPayload>,
     job: &JobContext,
 ) -> Result<DupesResponse, AppError> {
-    let AnalysisRequest {
-        selection: payload,
-        page,
-    } = request;
-    duplicate_rows_read(store, payload, page, false, job)
+    duplicate_rows_read(
+        store,
+        request.selection,
+        AnalysisScope::Page(request.page),
+        job,
+    )
 }
 
 fn duplicate_rows_read(
     store: &ProjectsStore,
     payload: DupesPayload,
-    page: AnalysisPage,
-    all: bool,
+    scope: AnalysisScope,
     job: &JobContext,
 ) -> Result<DupesResponse, AppError> {
     job.check_cancelled()?;
@@ -116,9 +116,5 @@ fn duplicate_rows_read(
         Ok((total, selected.take(total)))
     };
     let key = ("dupes", payload.mode, &projection);
-    if all {
-        page.read_all(store, &meta, &revision, &key, job, resolve)
-    } else {
-        page.read(store, &meta, &revision, &key, job, resolve)
-    }
+    scope.read(store, &meta, &revision, &key, job, resolve)
 }

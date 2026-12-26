@@ -15,7 +15,7 @@ pub use super::rows::AnalysisRowsResponse as SurroundingRowsResponse;
 use super::{
     analysis_data::analysis_values,
     query::cancellable_order,
-    rows::{AnalysisPage, AnalysisRequest},
+    rows::{AnalysisPage, AnalysisRequest, AnalysisScope},
 };
 
 /// `neighbors` takes `count` parsed rows before and after the anchor in time order.
@@ -71,7 +71,7 @@ pub fn surrounding_rows_with_job(
     payload: SurroundingRowsPayload,
     job: &JobContext,
 ) -> Result<SurroundingRowsResponse, AppError> {
-    surrounding_rows_read(store, payload, AnalysisPage::default(), true, job)
+    surrounding_rows_read(store, payload, AnalysisScope::All, job)
 }
 
 pub fn surrounding_rows_page(
@@ -79,18 +79,18 @@ pub fn surrounding_rows_page(
     request: AnalysisRequest<SurroundingRowsPayload>,
     job: &JobContext,
 ) -> Result<SurroundingRowsResponse, AppError> {
-    let AnalysisRequest {
-        selection: payload,
-        page,
-    } = request;
-    surrounding_rows_read(store, payload, page, false, job)
+    surrounding_rows_read(
+        store,
+        request.selection,
+        AnalysisScope::Page(request.page),
+        job,
+    )
 }
 
 fn surrounding_rows_read(
     store: &ProjectsStore,
     payload: SurroundingRowsPayload,
-    page: AnalysisPage,
-    all: bool,
+    scope: AnalysisScope,
     job: &JobContext,
 ) -> Result<SurroundingRowsResponse, AppError> {
     job.check_cancelled()?;
@@ -115,11 +115,7 @@ fn surrounding_rows_read(
         )?;
         Ok((rows.len(), rows.into_iter()))
     };
-    if all {
-        page.read_all(store, &meta, &revision, &key, job, resolve)
-    } else {
-        page.read(store, &meta, &revision, &key, job, resolve)
-    }
+    scope.read(store, &meta, &revision, &key, job, resolve)
 }
 
 pub(super) fn surrounding_indices(
