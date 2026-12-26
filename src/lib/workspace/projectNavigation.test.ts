@@ -464,12 +464,12 @@ clearMocks();
 
 test('explicit reload retries a failed view read and keeps the fallback if project metadata reload fails', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
-const fallback={...tabSession('a',{search:'session-only'},false),retryViewLoad:true};
+const fallback=tabSession('a',{search:'session-only'},false);
 app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,snapshotSession:()=>fallback}});
 let fail=true;
 mockIPC((command,args)=>{
  if(command==='load_project') {
-  assert.equal(get(state.projectState).retrySavedView,true,'the explicit reload uses the saved view');
+  assert.equal(get(state.projectState).reloadView,true,'the explicit reload uses the saved view');
   state.retainUnmountedSession(fallback);
   assert.deepEqual(state.sessions.get('a'),fallback,'the retiring view keeps its fallback during reload');
   if(fail) throw Error('Project metadata offline');
@@ -484,7 +484,7 @@ assert.deepEqual(state.sessions.get('a'),fallback);
 assert.match(get(state.projectState).detailError,/metadata offline/);
 fail=false;
 await state.handleSelectProject('a');
-assert.equal(get(state.projectState).retrySavedView,true);
+assert.equal(get(state.projectState).reloadView,true);
 assert.deepEqual(state.sessions.get('a'),fallback,'the cached view remains available until the replacement initializes');
 assert.equal(get(state.projectState).projectDetail.project.meta.id,'a');
 app.$destroy();clearMocks();
@@ -493,7 +493,7 @@ app.$destroy();clearMocks();
 test('switching back before a superseded reload uses the retained view', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('b');
 await state.handleSelectProject('a');
-const fallback={...tabSession('a',{search:'session-only'},false),retryViewLoad:true};
+const fallback=tabSession('a',{search:'session-only'},false);
 app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,snapshotSession:()=>fallback}});
 let reloadStarted,finishReload;
 const started=new Promise(resolve=>{reloadStarted=resolve;});
@@ -501,7 +501,7 @@ const pending=new Promise(resolve=>{finishReload=resolve;});
 mockIPC((command,args)=>{
  if(command==='load_project'){
   const id=args.request.projectId;
-  if(id==='a'&&get(state.projectState).retrySavedView){
+  if(id==='a'&&get(state.projectState).reloadView){
    state.retainUnmountedSession(fallback);
    reloadStarted();
    return pending;
@@ -519,14 +519,14 @@ try{
  assert.deepEqual(state.sessions.get('a'),fallback);
  await state.handleSelectProject('b');
  await state.handleSelectProject('a');
- assert.equal(get(state.projectState).retrySavedView,false);
+ assert.equal(get(state.projectState).reloadView,false);
  assert.deepEqual(state.sessions.get('a'),fallback);
 }finally{
  finishReload({...detail('a'),loadedBy:'superseded reload'});
  await reloading;
 }
 assert.equal(get(state.projectState).projectDetail.loadedBy,'tab selection');
-assert.equal(get(state.projectState).retrySavedView,false);
+assert.equal(get(state.projectState).reloadView,false);
 assert.deepEqual(state.sessions.get('a'),fallback);
 app.$destroy();clearMocks();
 `));
@@ -692,7 +692,7 @@ const {mock}=await import('node:test');
 mock.timers.enable({apis:['setTimeout']});
 first.resolve(null);await settle();
 assert.equal(messages.length,1);
-assert.match(messages[0].message,/a\.csv.*changed elsewhere.*Refresh/);
+assert.match(messages[0].message,/a\.csv.*changed elsewhere.*reopen/);
 assert.doesNotMatch(messages[0].message,/This tab|b\.csv/);
 const {showToast,queueSaveError}=await import('./src/lib/utils/toast.ts');
 queueSaveError(messages[0].message);
@@ -721,7 +721,7 @@ assert.match(get(state.closeState).message,/a\.csv.*changed elsewhere.*discard/)
 assert.equal(messages.length,0);
 await state.close.keepOpen();
 assert.equal(get(project.$capture_state().workspace.search),'login');
-assert.equal(project.snapshotSession().retryViewLoad,true);
+assert.equal(project.snapshotSession().canReload,false);
 await state.close.request();
 assert.equal(finished,1);
 assert.equal(writes.length,1);

@@ -16,6 +16,8 @@ export interface WorkspaceViewport {
 
 export interface ViewWriter {
   revision: string | null;
+  baseline?: string;
+  rejected?: string;
 }
 
 export type ViewSaveNotice = (message: string, projectId: string, kind: "conflict" | "error") => void;
@@ -38,7 +40,7 @@ export interface WorkspaceSession {
   viewport?: WorkspaceViewport;
   writable: boolean;
   writer?: ViewWriter;
-  retryViewLoad?: boolean;
+  canReload?: boolean;
   extractPanel?: ExtractPanelState;
   analysisInputs?: AnalysisInputs;
 }
@@ -58,7 +60,7 @@ export function copyWorkspaceSession(session: WorkspaceSession): WorkspaceSessio
     writable: session.writable,
     // A teardown write may finish after this tab snapshot is copied.
     ...(session.writer ? { writer: session.writer } : {}),
-    ...(session.retryViewLoad ? { retryViewLoad: true } : {}),
+    ...(session.canReload ? { canReload: true } : {}),
     ...(session.viewport ? { viewport: { ...session.viewport } } : {}),
     ...(session.extractPanel ? { extractPanel: structuredClone(session.extractPanel) } : {}),
     ...(session.analysisInputs ? { analysisInputs: structuredClone(session.analysisInputs) } : {}),
@@ -75,6 +77,7 @@ export function saveWorkspaceView(
   state: ViewState,
   writer: ViewWriter = { revision: "missing" },
   feedback?: ViewSaveFeedback,
+  signature = JSON.stringify(state),
 ): Promise<void> {
   return acceptSave(() => {
     const snapshot = structuredClone(state);
@@ -83,7 +86,10 @@ export function saveWorkspaceView(
       if (writer.revision === null) return;
       writer.revision = await backend.saveViewState({ projectId, state: snapshot, expectedRevision: writer.revision });
       if (writer.revision === null) {
-        feedback?.notify("View settings changed elsewhere. Refresh to load the saved settings and resume saving. Annotations still save normally.", projectId, "conflict");
+        feedback?.notify("View settings changed elsewhere. Close and reopen the tab to use the saved settings. Annotations still save normally.", projectId, "conflict");
+      } else {
+        writer.baseline = signature;
+        writer.rejected = undefined;
       }
     });
     pendingSaves.set(projectId, next);
@@ -96,6 +102,7 @@ export function saveWorkspaceView(
     const rejected = !isJobLimitError(error) && isStorageRejected(error);
     if (feedback && (rejected || feedback.notifyOnError)) feedback.notify(errorMessage(error, "View settings were not saved."), projectId, "error");
     if (!feedback || !rejected) throw error;
+    writer.rejected = signature;
   });
 }
 

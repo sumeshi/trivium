@@ -4,7 +4,7 @@ import type { LoadProjectResponse, LoadViewStateResult, ViewState } from "../typ
 import type { WorkspaceController } from "./controller";
 import type { ViewSaveFeedback, ViewSaveNotice, ViewWriter, WorkspaceSession, WorkspaceViewport } from "./session";
 import { cloneTree, type SavedView } from "./viewState.ts";
-import { saveWorkspaceView, tabViewSaves, waitForWorkspaceSave } from "./session.ts";
+import { saveWorkspaceView, waitForWorkspaceSave } from "./session.ts";
 import { restoreView } from "./viewStateMapping.ts";
 import { pruneGroupGranularities, type GroupPanelState } from "../analysis/grouping.ts";
 
@@ -28,7 +28,6 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
   const persistent = options.persist ?? true;
   let writable = persistent;
   let writer: ViewWriter = { revision: "missing" };
-  let retryViewLoad = false;
   let disposed = false;
   let watching = false;
   let suspended = false;
@@ -92,40 +91,31 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     if (disposed || !options.isReady() || !projectId) return null;
     const viewport = viewportSnapshot();
     const queryError = get(workspace.queryError);
+    const view = buildViewState(viewport.logicalRow);
     workspace.rememberOffset(viewport.logicalRow);
     return {
-      projectId, view: buildViewState(viewport.logicalRow), rowSelection: structuredClone(get(workspace.rowSelection)),
+      projectId, view, rowSelection: structuredClone(get(workspace.rowSelection)),
       selectionSignature: viewport.signature, history: workspace.snapshotHistory(),
       qualifiedSearch: get(workspace.qualifiedSearch),
       searchJoinOrder: workspace.searchColumns.joinOrder,
       ...(queryError?.cancelled ? { cancelledSearchPage: queryError.page } : {}),
       scrollLeft: viewport.scrollLeft, writable: canSave(), writer,
-      ...(persistent && (retryViewLoad || writer.revision === null) ? { retryViewLoad: true } : {}),
+      canReload: persistent && !latest && writer.revision !== null && writer.baseline === JSON.stringify(view),
       ...(viewport.viewport ? { viewport: viewport.viewport } : {}),
     };
   };
-  type ViewSave = { signature: string; saving: Promise<void>; feedback?: ViewSaveFeedback };
-  let saves: { latest?: ViewSave; confirmed?: ViewSave } = {};
-  const rememberSave = (next: ViewSave) => {
-    const owner = saves;
-    owner.latest = next;
-    // Writes settle in order. A failed edit leaves the last successful view intact.
-    void next.saving.then(
-      () => { owner.confirmed = next; },
-      () => { if (owner.latest === next) owner.latest = owner.confirmed; },
-    );
-  };
+  let latest: { signature: string; saving: Promise<void>; feedback: ViewSaveFeedback } | undefined;
   const markRestored = (session: WorkspaceSession | null) => {
-    if (!writable) return;
-    const saving = session ? tabViewSaves.get(session) : Promise.resolve();
-    if (saving) rememberSave({ signature: JSON.stringify(buildViewState()), saving });
+    if (!session || writer.baseline === JSON.stringify(session.view)) {
+      writer.baseline = JSON.stringify(buildViewState());
+    }
   };
   const markRestoredRow = (requested: number, actual: number) => {
-    if (requested === actual || !saves.latest) return;
+    if (requested === actual || latest) return;
     // Only absorb automatic clamping, never edits made while the page loaded.
     const state = buildViewState(requested);
-    if (saves.latest.signature === JSON.stringify(state)) {
-      saves.latest.signature = JSON.stringify({ ...state, logicalRow: actual });
+    if (writer.baseline === JSON.stringify(state)) {
+      writer.baseline = JSON.stringify({ ...state, logicalRow: actual });
     }
   };
   const flushPersist = async (projectId: string | null, notifyOnError = true, strict = false) => {
@@ -133,13 +123,14 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     const state = buildViewState();
     const signature = JSON.stringify(state);
     // The write owns its notification even when autosave and teardown await it together.
-    let latest = saves.latest;
+    if (!latest && (writer.baseline === signature || writer.rejected === signature)) return;
     if (latest?.signature !== signature) {
       const feedback = { notify: options.notifySave ?? options.notify, notifyOnError };
-      const saving = saveWorkspaceView(options.backend, projectId, state, writer, feedback);
+      const saving = saveWorkspaceView(options.backend, projectId, state, writer, feedback, signature);
       latest = { signature, saving, feedback };
-      rememberSave(latest);
-    } else if (latest.feedback && !notifyOnError) {
+      const clear = () => { if (latest?.saving === saving) latest = undefined; };
+      void saving.then(clear, clear);
+    } else if (!notifyOnError) {
       // An explicit close joining an autosave owns the retry warning.
       latest.feedback.notifyOnError = false;
     }
@@ -176,47 +167,44 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     detail: LoadProjectResponse,
     session: WorkspaceSession | null,
     isCurrent: () => boolean,
-  ): Promise<SavedView | null | undefined> => {
+    reload = false,
+  ): Promise<{ saved: SavedView | null; session: WorkspaceSession | null } | undefined> => {
     cancelScheduled();
-    saves = {};
-    writable = persistent && !detail.read_only && (session?.writable ?? true);
-    retryViewLoad = persistent && (session?.retryViewLoad ?? false);
+    latest = undefined;
     const projectId = detail.project.meta.id;
-    let state: ViewState | null = session?.view ?? null;
-    let status: LoadViewStateResult["status"] = session ? "ok" : "missing";
-    let loadFailed = false;
     await waitForWorkspaceSave(projectId);
     if (disposed || !isCurrent()) return undefined;
     writer = session?.writer ? { ...session.writer } : { revision: "missing" };
-    if (!session && persistent) {
+    const readDisk = persistent && (!session || (reload && session.canReload && writer.revision !== null));
+    writable = persistent && !detail.read_only && (readDisk || !!session?.writable);
+    if (persistent && detail.read_only && (session?.writable ?? true)) {
+      notify("This project is read-only. View changes will only last for this session.");
+    }
+    if (readDisk) {
+      let loaded: LoadViewStateResult | undefined;
       try {
-        const loaded = await options.backend.loadViewState({ projectId });
-        if (disposed || !isCurrent()) return undefined;
-        writer.revision = loaded.revision;
-        state = loaded.state;
-        status = loaded.status;
-      } catch (error) { console.error("[view] failed to load view state:", error); loadFailed = true; }
-    }
-    if (disposed || !isCurrent()) return undefined;
-    let saved: SavedView | null = null;
-    if (loadFailed || status === "unreadable") {
-      writable = false;
-      retryViewLoad = loadFailed;
-      notify("Saved view settings could not be read. This session will not overwrite them.");
-      return null;
-    }
-    if (state) {
-      saved = restoreView(state, detail.columns);
-      if (!saved) {
+        loaded = await options.backend.loadViewState({ projectId });
+      } catch (error) { console.error("[view] failed to load view state:", error); }
+      if (disposed || !isCurrent()) return undefined;
+      if (!loaded || loaded.status === "unreadable") {
+        writable = false;
+        notify("Saved view settings could not be read. This session will not overwrite them.");
+      } else if (!session || loaded.revision !== writer.revision) {
+        const saved = loaded.state ? restoreView(loaded.state, detail.columns) : null;
+        if (!loaded.state || saved) {
+          writer = { revision: loaded.revision };
+          return { saved, session: null };
+        }
         writable = false;
         notify("Saved view settings are invalid. This session will not overwrite them.");
       }
     }
-    if (persistent && detail.read_only && (session?.writable ?? true)) {
-      if (!state || saved) retryViewLoad = true;
-      notify("This project is read-only. View changes will only last for this session.");
+    const saved = session && restoreView(session.view, detail.columns);
+    if (session && !saved) {
+      writable = false;
+      notify("Tab view settings are invalid. This session will not overwrite them.");
     }
-    return saved;
+    return { saved, session };
   };
   workspace.onDispose(() => {
     disposed = true;

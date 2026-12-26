@@ -323,7 +323,7 @@ const snapshot=project.snapshotSession();
 assert.ok(snapshot);
 assert.equal(snapshot.writable,false);
 assert.equal(snapshot.view.search,'kept in memory');
-assert.equal(snapshot.retryViewLoad,undefined);
+assert.equal(snapshot.canReload,false);
 project.$destroy();
 await settle();
 assert.deepEqual(writes,[],'teardown must not write temporary view_state');

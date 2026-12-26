@@ -46,8 +46,8 @@ export interface ProjectsState {
   projectWarnings: ProjectListing["warnings"];
   isLoadingDetail: boolean;
   detailError: string;
-  /** The current load should retry reading settings instead of using its cached tab view. */
-  retrySavedView: boolean;
+  /** An explicit reload checks the saved view when the tab has no pending edits. */
+  reloadView: boolean;
   creating: boolean;
   cancellingImport: boolean;
   projectsLoaded: boolean;
@@ -112,7 +112,7 @@ export function createProjectController(
   const state = writable<ProjectsState>({
     projects: [], openProjectIds: [], selectedProjectId: null, projectDetail: null,
     isLoadingProjects: false, deletingProjectIds: [], projectWarnings: [], isLoadingDetail: false, creating: false, cancellingImport: false,
-    projectsLoaded: false, detailError: "", retrySavedView: false, pendingDescription: "", pendingFilePaths: [],
+    projectsLoaded: false, detailError: "", reloadView: false, pendingDescription: "", pendingFilePaths: [],
     pendingDelimiters: new Map(), pendingColumns: new Map(), pendingRestoreAnnotations: false,
     pendingImportOptions: defaultImportOptions(),
     importFailures: [],
@@ -304,12 +304,12 @@ export function createProjectController(
       projectDetail: selectedExists ? value.projectDetail : null,
       isLoadingDetail: selectedExists ? value.isLoadingDetail : !!nextId,
       detailError: selectedExists ? value.detailError : "",
-      retrySavedView: selectedExists && value.retrySavedView,
+      reloadView: selectedExists && value.reloadView,
     }));
     if (!selectedExists && nextId) await loadProjectDetail(nextId);
   }
 
-  function loadProjectDetail(projectId: string, retrySavedView = false): Promise<boolean> {
+  function loadProjectDetail(projectId: string, reloadView = false): Promise<boolean> {
     if (disposed) return Promise.resolve(false);
     claimNavigation();
     const isCurrent = (): boolean => !disposed && detailRead === read && get(state).selectedProjectId === projectId;
@@ -326,7 +326,7 @@ export function createProjectController(
       });
     detailRead = read;
     state.update((value) => ({
-      ...value, selectedProjectId: projectId, projectDetail: null, isLoadingDetail: true, detailError: "", retrySavedView,
+      ...value, selectedProjectId: projectId, projectDetail: null, isLoadingDetail: true, detailError: "", reloadView,
       openProjectIds: value.openProjectIds.includes(projectId)
         ? value.openProjectIds : [...value.openProjectIds, projectId],
     }));
@@ -366,7 +366,7 @@ export function createProjectController(
       // The original caller reports any failure. Reselection shares the same read.
       return current.projectDetail !== null || detailRead.catch(() => false);
     }
-    return loadProjectDetail(projectId, current.selectedProjectId === projectId && current.retrySavedView);
+    return loadProjectDetail(projectId, current.selectedProjectId === projectId && current.reloadView);
   }
 
   /** Only the first accepted tab needs a detail read. */
@@ -442,14 +442,14 @@ export function createProjectController(
     const nextId = selectAdjacent ? openProjectIds[Math.min(index, openProjectIds.length - 1)] ?? null : null;
     state.update((value) => ({
       ...value, openProjectIds, selectedProjectId: nextId,
-      projectDetail: null, isLoadingDetail: !!nextId, detailError: "", retrySavedView: false,
+      projectDetail: null, isLoadingDetail: !!nextId, detailError: "", reloadView: false,
     }));
     if (nextId) await loadProjectDetail(nextId);
   }
 
-  async function refreshSelected(retrySavedView = false) {
+  async function refreshSelected() {
     const projectId = get(state).selectedProjectId;
-    if (projectId && !await loadProjectDetail(projectId, retrySavedView)) return;
+    if (projectId && !await loadProjectDetail(projectId, true)) return;
     await loadProjects(true);
   }
 
@@ -723,7 +723,7 @@ export function createProjectController(
     importProgress.set(null);
     state.update((value) => ({
       ...value, projects: [], projectWarnings: [], openProjectIds: [], selectedProjectId: null,
-      projectDetail: null, isLoadingProjects: false, deletingProjectIds: [], isLoadingDetail: false, detailError: "", retrySavedView: false,
+      projectDetail: null, isLoadingProjects: false, deletingProjectIds: [], isLoadingDetail: false, detailError: "", reloadView: false,
       pendingFilePaths: [], pendingDelimiters: new Map(), pendingColumns: new Map(), pendingRestoreAnnotations: false,
       pendingImportOptions: defaultImportOptions(),
       creating: false, cancellingImport: false, importFailures: [],

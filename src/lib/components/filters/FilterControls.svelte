@@ -113,7 +113,7 @@
     groupTimeColumn = groupSession?.timeColumn ?? '';
     groupSortBy = groupSession?.sortBy ?? 'count';
     groupSortDirection = groupSession?.sortDirection ?? 'desc';
-    if (groupSession?.open && !extractSession?.open) {
+    if (groupSession?.open) {
       activeTool = 'groups';
       rememberedTools.analysis = 'groups';
     }

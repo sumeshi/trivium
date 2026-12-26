@@ -133,9 +133,9 @@ test("per-case pin state survives save/reload and tab copies without changing fi
   const replacement = createWorkspaceController(); replacement.currentProjectId.set("pin-case");
   replacement.projectDetail.set(detail);
   const reopened = await createView(replacement).loadSavedView(detail, null, () => true);
-  assert.equal(reopened?.frozenThrough, "");
+  assert.equal(reopened?.saved?.frozenThrough, "");
   const restoredTab = await view.loadSavedView(detail, snapshot, () => true);
-  assert.equal(restoredTab?.frozenThrough, "TimeCreated");
+  assert.equal(restoredTab?.saved?.frozenThrough, "TimeCreated");
   workspace.frozenThrough.set("TimeCreated");
   applyPresetView(workspace, { condition: null, hiddenColumns: [], sortKey: null, sortDirection: null, unknown_columns: [] });
   assert.equal(get(workspace.frozenThrough), "TimeCreated", "partial presets preserve this case preference");

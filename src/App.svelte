@@ -277,7 +277,7 @@ The project stays in Recent either way.`,
   const notifyViewSave: ViewSaveNotice = (message, projectId, kind) => {
     if (appDestroyed) return;
     const warning = kind === 'conflict'
-      ? `View settings for ${tabName(projectId)} changed elsewhere. Closing will discard local view changes. Reload the project to resume saving.`
+      ? `View settings for ${tabName(projectId)} changed elsewhere. Closing will discard local view changes. Reopen the tab to resume saving.`
       : undefined;
     if (warning && tabSaveCheck?.targets.has(projectId)) {
       tabSaveCheck.warnings.push(warning);
@@ -470,11 +470,7 @@ The project stays in Recent either way.`,
     try {
       await acceptSave(async () => {
         captureActive();
-        const projectId = $projectState.selectedProjectId;
-        // Retry from disk in this load only. Keep the tab snapshot available
-        // if the user switches away before the replacement view initializes.
-        const retrySavedView = Boolean(projectId && sessions.get(projectId)?.retryViewLoad);
-        await readProject(() => projectController.refreshSelected(retrySavedView), 'Failed to refresh project data.');
+        await readProject(projectController.refreshSelected, 'Failed to refresh project data.');
         await tick();
       });
     } catch (error) {
@@ -815,7 +811,8 @@ The project stays in Recent either way.`,
               temporary={activeTemporary}
               projectDetail={$projectState.projectDetail}
               bulkEditor={bulkEditorFor($projectState.selectedProjectId)}
-              session={$projectState.retrySavedView ? null : sessions.get($projectState.selectedProjectId) ?? null}
+              session={sessions.get($projectState.selectedProjectId) ?? null}
+              reloadView={$projectState.reloadView}
               extractPending={$extractState.pending}
               {analysisBusy}
               exportPending={$pendingExports.some(task => task.projectId === $projectState.selectedProjectId)}

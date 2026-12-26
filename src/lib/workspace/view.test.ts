@@ -122,7 +122,7 @@ test("closed-tab group settings and exact ownership round-trip with the saved vi
   assert.deepEqual(session.view.groupPanel, wire.groupPanel);
 
   const reopened = setup({ loadViewState: async () => ({ status: "ok", revision: "loaded", state: wire }) }, "group-view");
-  const restored = await reopened.view.loadSavedView(detail("group-view"), null, () => true);
+  const restored = (await reopened.view.loadSavedView(detail("group-view"), null, () => true))?.saved;
   assert.ok(restored?.groupPanel);
   reopened.workspace.restoreViewConditions(restored.condition);
   reopened.workspace.restoreGroupFilter(restored.groupPanel.filter);
@@ -150,7 +150,7 @@ test("tab and disk restores retain only the live range alongside a period restor
       assert.deepEqual(session.view, wire);
       for (const tab of [session, null]) {
         const reopened = setup({ loadViewState: async () => ({ status: "ok", revision: "loaded", state: wire }) });
-        const state = await reopened.view.loadSavedView(detail("view-test"), tab, () => true);
+        const state = (await reopened.view.loadSavedView(detail("view-test"), tab, () => true))?.saved;
         assert.ok(state);
         reopened.workspace.restoreViewConditions(state.condition);
         assert.deepEqual(get(reopened.workspace.conditionPayload), get(workspace.conditionPayload));
@@ -172,7 +172,7 @@ test("session restores bypass disk while preserving read-only view protection", 
   const snapshot = view.snapshotSession()!;
   snapshot.view = saved("tab state");
   snapshot.writable = false;
-  const result = await view.loadSavedView(detail("view-test"), snapshot, () => true);
+  const result = (await view.loadSavedView(detail("view-test"), snapshot, () => true))?.saved;
   assert.equal(result?.search, "tab state");
   assert.equal(result?.logicalRow, 2999);
   assert.equal(loads, 0);
@@ -182,25 +182,64 @@ test("session restores bypass disk while preserving read-only view protection", 
   workspace.dispose();
 });
 
-test("read-only sessions stay local until a reload restores a writable view", async () => {
+test("Reload only replaces a clean tab when a different saved revision can be read", async () => {
+  const id = "reload";
+  let disk: LoadViewStateResult = { status: "ok", revision: "one", state: saved() };
+  const gate = deferred<string>();
+  const { workspace, view } = setup({ loadViewState: async () => disk, saveViewState: () => gate.promise }, id);
+  await view.loadSavedView(detail(id), null, () => true);
+  workspace.search.set("restored");
+  view.markRestored(null);
+  workspace.rowSelection.set({ ids: new Set([42]) });
+  const reload = () => view.loadSavedView(detail(id), copyWorkspaceSession(view.snapshotSession()!), () => true, true);
+  assert.deepEqual((await reload())?.session?.rowSelection.ids, new Set([42]));
+  disk = { status: "ok", revision: "external", state: saved("external") };
+  workspace.search.set("local");
+  assert.equal((await reload())?.saved?.search, "local", "a pending debounce protects edits");
+  const saving = view.flushPersist(id);
+  const pending = reload();
+  gate.resolve("two");
+  await saving;
+  assert.equal((await pending)?.saved?.search, "local", "a save in flight also protects edits");
+  const replacement = await reload();
+  assert.equal(replacement?.session, null);
+  assert.equal(replacement?.saved?.search, "external");
+  workspace.search.set("external");
+  view.markRestored(null);
+  disk = { status: "unreadable", revision: "bad", state: null };
+  assert.equal((await reload())?.saved?.search, "external");
+  assert.equal(view.snapshotSession()?.writable, false);
+  disk = { status: "ok", revision: "external", state: saved("external") };
+  assert.deepEqual((await reload())?.session?.rowSelection.ids, new Set([42]));
+  assert.equal(view.snapshotSession()?.writable, true);
+  disk = { status: "missing", revision: "missing", state: null };
+  assert.deepEqual(await reload(), { saved: null, session: null });
+  assert.equal(view.snapshotSession()?.writable, true);
+  workspace.dispose();
+});
+
+test("read-only sessions preserve local edits on Reload", async () => {
   const { workspace, view, writes, notices } = setup({
     loadViewState: async () => ({ state: saved(), status: "ok", revision: "loaded" }),
   });
   const project = { ...detail("view-test"), read_only: true };
-  assert.equal((await view.loadSavedView(project, null, () => true))?.search, "restored");
+  assert.equal((await view.loadSavedView(project, null, () => true))?.saved?.search, "restored");
+  view.markRestored(null);
+  assert.equal(view.snapshotSession()?.canReload, true);
   workspace.search.set("temporary search");
   const session = view.snapshotSession()!;
   assert.equal(session.writable, false);
-  assert.equal(session.retryViewLoad, true);
-  assert.equal((await view.loadSavedView(detail("view-test"), session, () => true))?.search, "temporary search");
+  assert.equal(session.canReload, false);
+  assert.equal((await view.loadSavedView(detail("view-test"), session, () => true, true))?.saved?.search, "temporary search");
   await view.flushPersist("view-test", false, true);
   assert.deepEqual(writes, []);
   assert.equal(notices.length, 1);
   assert.match(notices[0], /read-only/);
-  assert.equal(view.snapshotSession()?.retryViewLoad, true);
+  assert.equal(view.snapshotSession()?.canReload, false);
 
-  assert.equal((await view.loadSavedView(detail("view-test"), null, () => true))?.search, "restored");
-  assert.equal(view.snapshotSession()?.retryViewLoad, undefined);
+  assert.equal((await view.loadSavedView(detail("view-test"), null, () => true))?.saved?.search, "restored");
+  view.markRestored(null);
+  assert.equal(view.snapshotSession()?.canReload, true);
   workspace.search.set("persistent search");
   await view.flushPersist("view-test", false, true);
   assert.equal(writes.length, 1);
@@ -215,23 +254,23 @@ test("a transient view read can be retried without making the fallback writable"
     return { status: "ok", revision: "loaded", state: saved() };
   };
   const original = setup({ loadViewState }, id);
-  assert.equal(await original.view.loadSavedView(detail(id), null, () => true), null);
+  assert.equal((await original.view.loadSavedView(detail(id), null, () => true))?.saved, null);
+  original.view.markRestored(null);
   const fallback = original.view.snapshotSession()!;
   assert.equal(fallback.writable, false);
-  assert.equal(fallback.retryViewLoad, true);
+  assert.equal(fallback.canReload, true);
   original.workspace.dispose();
 
   const reopened = setup({ loadViewState }, id);
   await reopened.view.loadSavedView(detail(id), fallback, () => true);
   assert.equal(loads, 1, "switching tabs retains the existing fallback");
-  assert.equal(reopened.view.snapshotSession()?.retryViewLoad, true);
+  assert.equal(reopened.view.snapshotSession()?.canReload, true);
   await reopened.view.flushPersist(id);
   assert.deepEqual(reopened.writes, []);
 
-  const restored = await reopened.view.loadSavedView(detail(id), null, () => true);
+  const restored = (await reopened.view.loadSavedView(detail(id), fallback, () => true, true))?.saved;
   assert.equal(restored?.search, "restored");
   assert.equal(loads, 2);
-  assert.equal(reopened.view.snapshotSession()?.retryViewLoad, undefined);
   assert.equal(reopened.view.snapshotSession()?.writable, true);
   reopened.workspace.dispose();
 });
@@ -246,7 +285,6 @@ test("unreadable or invalid saved views are never replaced by default settings",
     await view.flushPersist("view-test");
     assert.deepEqual(writes, []);
     assert.equal(view.snapshotSession()?.writable, false);
-    assert.equal(view.snapshotSession()?.retryViewLoad, undefined);
     assert.match(notices.join(" "), /will not overwrite/);
     workspace.dispose();
   }
@@ -272,7 +310,7 @@ test("unsupported saved settings survive idle saves, close flushes and tab resto
     const original = JSON.stringify(stored);
     const state = setup({ loadViewState: async () => ({ state: stored, status: "ok", revision: "loaded" }) }, id);
     state.view.watch();
-    const restored = await state.view.loadSavedView(detail(id), null, () => true);
+    const restored = (await state.view.loadSavedView(detail(id), null, () => true))?.saved;
     assert.equal(restored, null);
     state.workspace.search.set("a temporary session query");
     state.view.schedulePersist();
@@ -492,14 +530,20 @@ test("an incomplete query keeps the saved revision without blocking close or lat
     assert.equal(expectedRevision, "missing");
     return "saved";
   } }, id);
+  view.markRestored(null);
   workspace.search.set("login |");
   await view.flushPersist(id);
   await view.flushPersist(id, false, true);
   await flushAllSaves();
   assert.deepEqual(notices, ["Invalid search query"]);
+  assert.equal(view.snapshotSession()?.canReload, false);
+  workspace.search.set("");
+  await view.flushPersist(id);
+  assert.equal(view.snapshotSession()?.canReload, true, "undoing a rejected edit restores the saved baseline");
   workspace.search.set("login | logout");
   await view.flushPersist(id, false, true);
   assert.deepEqual(attempts, ["login |", "login | logout"]);
+  assert.equal(view.snapshotSession()?.canReload, true);
   workspace.dispose();
 });
 
@@ -554,6 +598,7 @@ test("a strict close retries failed changes but accepts a revert to the last con
   workspace.search.set("unsaved");
   await assert.rejects(view.flushPersist("strict-close-view", false, true), /view storage failed/);
   await flushAllSaves().catch(() => {});
+  assert.equal(view.snapshotSession()?.canReload, false);
   assert.deepEqual(notices, [], "the close coordinator owns the persistent failure dialog");
   workspace.search.set("");
   await view.flushPersist("strict-close-view", false, true);
@@ -567,7 +612,7 @@ test("a strict close retries failed changes but accepts a revert to the last con
   workspace.dispose();
 });
 
-test("queued view saves advance the same writer and stop on external changes until refresh", async () => {
+test("queued view saves advance the same writer and keep conflicting edits local until the tab is reopened", async () => {
   const attempts: string[] = [];
   const gate = deferred<string>();
   let revision = "first";
@@ -596,7 +641,9 @@ test("queued view saves advance the same writer and stop on external changes unt
   assert.match(notices[0], /changed elsewhere/);
   const session = view.snapshotSession()!;
   assert.equal(session.writable, false);
-  assert.equal(session.retryViewLoad, true);
+  assert.equal(session.canReload, false);
+  const conflict = await view.loadSavedView(detail(id), session, () => true, true);
+  assert.equal(conflict?.saved?.search, "later");
   await view.loadSavedView(detail(id), null, () => true);
   await view.flushPersist(id);
   assert.deepEqual(attempts, ["first", "second", "external"]);
@@ -622,6 +669,9 @@ test("a copied tab inherits the final teardown revision but never advances a sta
   const restoring = resumed.view.loadSavedView(detail(id), tab, () => true);
   gate.resolve("final");
   await Promise.all([saving, restoring]);
+  await resumed.view.flushPersist(id);
+  assert.deepEqual(attempts, [], "the teardown already saved this state");
+  resumed.workspace.search.set("next edit");
   await resumed.view.flushPersist(id);
   assert.deepEqual(attempts, ["final"]);
   assert.equal(tab.writer?.revision, "final");

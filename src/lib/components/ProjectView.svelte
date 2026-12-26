@@ -77,6 +77,7 @@
 
   export let projectDetail: LoadProjectResponse;
   export let backend: Backend;
+  export let reloadView = false;
   export let session: WorkspaceSession | null = null;
   export let bulkEditor: ReturnType<typeof createBulkEditor> | undefined = undefined;
   export let onSessionSnapshot: (session: WorkspaceSession, saving?: Promise<void>) => void = () => {};
@@ -421,7 +422,7 @@
     applyingProjectId = projectId;
     groupSettings = undefined;
     groupRestore = null;
-    const tabSession = session?.projectId === projectId ? session : null;
+    const cached = session?.projectId === projectId ? session : null;
     currentProjectId.set(projectId);
     workspace.iocEditor.initialize(projectId, detail.iocs);
     setHistoryProject(projectId);
@@ -435,7 +436,7 @@
       children: []
     };
     search.set('');
-    workspace.qualifiedSearch.set(tabSession?.qualifiedSearch);
+    workspace.qualifiedSearch.set(undefined);
     searchColumns.set([]);
     flagFilter.set('all');
     bookmarkedOnly.set(false);
@@ -449,13 +450,15 @@
     columnFormatPreferences.set({});
     initializeColumnWidths();
 
-    const saved = await view.loadSavedView(detail, tabSession, () =>
-      !destroyed && generation === get(viewGeneration) && get(currentProjectId) === projectId);
-    if (saved === undefined) {
+    const restored = await view.loadSavedView(detail, cached, () =>
+      !destroyed && generation === get(viewGeneration) && get(currentProjectId) === projectId, reloadView);
+    if (!restored) {
       if (applyingProjectId === projectId) applyingProjectId = null;
       return;
     }
 
+    const { saved, session: tabSession } = restored;
+    workspace.qualifiedSearch.set(tabSession?.qualifiedSearch);
     const savedRow = saved?.logicalRow ?? 0;
     workspace.restoreViewConditions(saved ? cloneTree(saved.condition) : emptyTree);
     workspace.restoreGroupFilter(saved?.groupPanel?.filter);
