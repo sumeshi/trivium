@@ -241,6 +241,43 @@ fn configured_input_interpretation_is_shared_by_temporal_operations() {
 }
 
 #[test]
+fn saved_named_month_format_matches_preview_and_reset_restores_auto() {
+    const PATTERN: &str = "d-MMM-yyyy HH:mm:ss";
+    let directory = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(directory.path().join("workspace")).unwrap();
+    let path = directory.path().join("named.csv");
+    let source = "time\n4-Dec-2026 09:30:00\n[04/Dec/2026:19:00:00 +0900]\n";
+    fs::write(&path, source).unwrap();
+    let project_id = common::import(&store, &path);
+    let column_id = common::column_ids(&store, project_id)["time"].clone();
+    let request = |pattern: Option<&str>| DateTimeFormatRequest {
+        project_id,
+        column_id: column_id.clone(),
+        pattern: pattern.map(str::to_owned),
+    };
+    for (pattern, expected, matched, iso) in [
+        (Some(PATTERN), None, 0, "2026-12-04T09:30:00Z"),
+        (None, Some(PATTERN), 1, "2026-12-04T10:00:00Z"),
+    ] {
+        let preview = preview_datetime_format(&store, request(pattern)).unwrap();
+        assert_eq!(preview.samples[matched].iso.as_deref(), Some(iso));
+        assert_eq!(preview.samples[1 - matched].iso, None);
+        save_datetime_format(&store, request(pattern), expected).unwrap();
+        let analysis = time_analysis(
+            &store,
+            serde_json::from_value(json!({
+                "projectId": project_id, "column": column_id, "asDatetime": true,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(analysis.invalid, 1);
+        assert_eq!(analysis.sessions[0].start_utc, iso);
+    }
+    assert_eq!(fs::read_to_string(path).unwrap(), source);
+}
+
+#[test]
 fn preview_samples_sparse_dates_without_repeating_rows_or_skipping_invalid_values() {
     let directory = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(directory.path().join("workspace")).unwrap();

@@ -1,7 +1,7 @@
 //! Unambiguous source spellings share one exact, nanosecond comparison key.
 use std::{collections::HashSet, fmt::Write, sync::LazyLock};
 
-use chrono::{Datelike, FixedOffset, NaiveDate};
+use chrono::{Datelike, FixedOffset, Month, NaiveDate};
 use regex::{Captures, Regex};
 
 use crate::error::AppError;
@@ -17,13 +17,45 @@ static YEAR_FIRST: LazyLock<Regex> = LazyLock::new(|| {
 )).unwrap()
 });
 
-static NAMED_MONTH: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(concat!(
-    r"\A(?:(?P<weekday>(?i:Mon|Tue|Wed|Thu|Fri|Sat|Sun)),\s+)?",
-    r"(?P<day>[0-9]{1,2})\s+(?P<month_name>(?i:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec))\s+",
-    r"(?P<year>[0-9]{4})\s+(?P<hour>[0-9]{1,2}):(?P<minute>[0-9]{1,2}):(?P<second>[0-9]{1,2})",
-    r"(?:[.,](?P<fraction>[0-9]{1,9}))?\s+(?P<zone>[Zz]|(?i:UTC|GMT)|[+-][0-9]{2}:?[0-9]{2})\z"
-)).unwrap()
+const CLOCK: &str = concat!(
+    r"(?P<hour>[0-9]{1,2}):(?P<minute>[0-9]{1,2}):(?P<second>[0-9]{1,2})",
+    r"(?:[.,](?P<fraction>[0-9]{1,9}))?"
+);
+
+fn named_month_date(prefix: &str) -> Regex {
+    Regex::new(
+        &[
+            r"\A",
+            prefix,
+            r"\s+(?P<year>[0-9]{4})(?:\s+",
+            CLOCK,
+            r"(?:\s+(?P<zone>[Zz]|(?i:UTC|GMT)|[+-][0-9]{2}:?[0-9]{2}))?)?\z",
+        ]
+        .concat(),
+    )
+    .unwrap()
+}
+
+static DAY_FIRST: LazyLock<Regex> = LazyLock::new(|| {
+    named_month_date(concat!(
+        r"(?:(?P<weekday>(?i:Mon|Tue|Wed|Thu|Fri|Sat|Sun)),\s+)?",
+        r"(?P<day>[0-9]{1,2})\s+(?P<month>[A-Za-z]{3,9})"
+    ))
+});
+
+static MONTH_FIRST: LazyLock<Regex> =
+    LazyLock::new(|| named_month_date(r"(?P<month>[A-Za-z]{3,9})\s+(?P<day>[0-9]{1,2}),?"));
+
+static APACHE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        &[
+            r"\A(?P<day>[0-9]{1,2})/(?P<month>[A-Za-z]{3})/(?P<year>[0-9]{4}):",
+            CLOCK,
+            r"\s+(?P<zone>[+-][0-9]{2}:?[0-9]{2})\z",
+        ]
+        .concat(),
+    )
+    .unwrap()
 });
 
 #[derive(Debug, Clone)]
@@ -57,15 +89,19 @@ impl DateTimeFormat {
                 continue;
             }
             let width = rest.bytes().take_while(|byte| *byte == ch as u8).count();
-            let (field, digits) = match (ch, width) {
-                ('y', 4) => ("year", true),
-                ('M', 2) => ("month", true),
-                ('d', 2) => ("day", true),
-                ('H', 2) => ("hour", true),
-                ('m', 2) => ("minute", true),
-                ('s', 2) => ("second", true),
-                ('S', 1..=9) => ("fraction", true),
-                ('Z', 1) => ("zone", false),
+            let (field, matcher) = match (ch, width) {
+                ('y', 4) => ("year", None),
+                ('M', 2) => ("month", None),
+                ('M', 3) => ("month", Some(r"[A-Za-z]{3}")),
+                // May is the only three-letter full English month name.
+                ('M', 4) => ("month", Some(r"[A-Za-z]{4,9}|(?i:May)")),
+                ('d', 1) => ("day", Some(r"[0-9]{1,2}")),
+                ('d', 2) => ("day", None),
+                ('H', 2) => ("hour", None),
+                ('m', 2) => ("minute", None),
+                ('s', 2) => ("second", None),
+                ('S', 1..=9) => ("fraction", None),
+                ('Z', 1) => ("zone", Some(r"Z|[+-][0-9]{2}:?[0-9]{2}")),
                 _ => {
                     return Err(AppError::InvalidInput(format!(
                         "Unknown format token: {}.",
@@ -78,10 +114,10 @@ impl DateTimeFormat {
                     "The format repeats the {field} field."
                 )));
             }
-            if digits {
-                write!(regex, "(?P<{field}>[0-9]{{{width}}})").unwrap();
+            if let Some(matcher) = matcher {
+                write!(regex, "(?P<{field}>{matcher})").unwrap();
             } else {
-                regex.push_str(r"(?P<zone>Z|[+-][0-9]{2}:?[0-9]{2})");
+                write!(regex, "(?P<{field}>[0-9]{{{width}}})").unwrap();
             }
             rest = &rest[width..];
         }
@@ -95,7 +131,7 @@ impl DateTimeFormat {
             .all(|field| fields.contains(field))
         {
             return Err(AppError::InvalidInput(
-                "Include yyyy, MM, and dd in the format.".into(),
+                "Include yyyy, a month (MM, MMM, or MMMM), and a day (d or dd).".into(),
             ));
         }
         if fields.contains("hour") != fields.contains("minute")
@@ -115,8 +151,7 @@ impl DateTimeFormat {
         if source.len() > MAX_TIMESTAMP_BYTES {
             return None;
         }
-        let captures = self.0.captures(source.trim())?;
-        captured_datetime(&captures, number(&captures, "month")?)
+        captured_datetime(&self.0.captures(source.trim())?)
     }
 }
 
@@ -162,33 +197,35 @@ pub(crate) fn parse_datetime_with_precision(text: &str) -> Option<(i64, u8)> {
         if captures.name("sep1")?.as_str() != captures.name("sep2")?.as_str() {
             return None;
         }
-        return captured_datetime(&captures, number(&captures, "month")?);
+        return captured_datetime(&captures);
     }
-    // Most text cells are not a named-month date. Avoid even the regex scan
-    // unless the prefix could be a day number or an RFC-style weekday.
-    let day_digits = bytes
-        .iter()
-        .take(3)
-        .take_while(|byte| byte.is_ascii_digit())
-        .count();
-    let plausible = ((1..=2).contains(&day_digits)
-        && text[day_digits..]
-            .chars()
-            .next()
-            .is_some_and(char::is_whitespace))
-        || bytes.get(3) == Some(&b',');
-    if !plausible {
+    // The shortest remaining form is "1 May 2000".
+    if text.len() < 10 {
         return None;
     }
-    let captures = NAMED_MONTH.captures(text)?;
-    let name = captures.name("month_name")?.as_str().to_ascii_lowercase();
-    let month = [
-        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
-    ]
-    .iter()
-    .position(|candidate| *candidate == name)? as u32
-        + 1;
-    captured_datetime(&captures, month)
+    // Only Apache timestamps allow brackets, and they must be paired.
+    if let Some(inner) = text.strip_prefix('[') {
+        return captured_datetime(&APACHE.captures(inner.strip_suffix(']')?)?);
+    }
+    // Avoid probing date formats for arbitrary log cells.
+    let day_digits = bytes
+        .iter()
+        .take(2)
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    let pattern = if day_digits > 0 {
+        match text[day_digits..].chars().next()? {
+            '/' => &APACHE,
+            c if c.is_whitespace() => &DAY_FIRST,
+            _ => return None,
+        }
+    } else if bytes.get(3) == Some(&b',') {
+        &DAY_FIRST
+    } else {
+        text.get(..3)?.parse::<Month>().ok()?;
+        &MONTH_FIRST
+    };
+    captured_datetime(&pattern.captures(text)?)
 }
 
 fn rfc3339_precision(text: &str) -> Option<u8> {
@@ -206,7 +243,12 @@ fn number(captures: &Captures<'_>, name: &str) -> Option<u32> {
     captures.name(name)?.as_str().parse().ok()
 }
 
-fn captured_datetime(captures: &Captures<'_>, month: u32) -> Option<(i64, u8)> {
+fn captured_datetime(captures: &Captures<'_>) -> Option<(i64, u8)> {
+    let month = captures.name("month")?.as_str();
+    let month = match month.parse::<u32>() {
+        Ok(number) => number,
+        Err(_) => month.parse::<Month>().ok()?.number_from_month(),
+    };
     let date = NaiveDate::from_ymd_opt(
         number(captures, "year")? as i32,
         month,
@@ -317,6 +359,51 @@ mod tests {
     }
 
     #[test]
+    fn custom_english_months_and_days_respect_token_widths() {
+        let short = DateTimeFormat::compile("[dd/MMM/yyyy:HH:mm:ss Z]").unwrap();
+        assert_eq!(
+            short.parse("[04/dEc/2026:19:03:28 +0900]"),
+            parse_datetime_with_precision("2026-12-04T10:03:28Z")
+        );
+        for source in [
+            "[4/Dec/2026:19:03:28 +0900]",
+            "[04/December/2026:19:03:28 +0900]",
+            "[04/XYZ/2026:19:03:28 +0900]",
+            "[04/12/2026:19:03:28 +0900]",
+        ] {
+            assert_eq!(short.parse(source), None, "{source}");
+        }
+        let full = DateTimeFormat::compile("MMMM d, yyyy").unwrap();
+        for (input, iso) in [
+            ("dECEMBER 4, 2026", "2026-12-04"),
+            ("May 14, 2026", "2026-05-14"),
+            ("June 04, 2026", "2026-06-04"),
+        ] {
+            assert_eq!(
+                full.parse(input),
+                parse_datetime_with_precision(iso),
+                "{input}"
+            );
+        }
+        for input in [
+            "Dec 4, 2026",
+            "Sept 4, 2026",
+            "June 004, 2026",
+            "June 31, 2026",
+        ] {
+            assert_eq!(full.parse(input), None, "{input}");
+        }
+        for pattern in [
+            "yyyy-MM-MMM-d",
+            "yyyy-MMMM-MMM-d",
+            "yyyy-MMM-d-dd",
+            "yyyy-MMMMM-dd",
+        ] {
+            assert!(DateTimeFormat::compile(pattern).is_err(), "{pattern}");
+        }
+    }
+
+    #[test]
     fn source_fraction_precision_survives_zero_and_trailing_zero_seconds() {
         let whole = parse_datetime_nanos("2026-11-14T03:04:05Z").unwrap();
         for precision in 1..=9 {
@@ -325,6 +412,8 @@ mod tests {
                 format!("2026-11-14T12:04:05.{zero}+09:00"),
                 format!("2026/11/14 03:04:05,{zero} UTC"),
                 format!("Sat, 14 Nov 2026 03:04:05.{zero} GMT"),
+                format!("November 14, 2026 03:04:05.{zero}"),
+                format!("[14/Nov/2026:12:04:05.{zero} +0900]"),
             ] {
                 assert_eq!(
                     parse_datetime_with_precision(&source),

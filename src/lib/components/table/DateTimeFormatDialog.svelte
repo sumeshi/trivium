@@ -129,13 +129,16 @@
         <summary>Format reference</summary>
         <dl>
           <dt><code>yyyy</code></dt><dd>Four-digit year</dd>
-          <dt><code>MM dd</code></dt><dd>Two-digit month and day</dd>
+          <dt><code>MM</code></dt><dd>Two-digit month</dd>
+          <dt><code>MMM MMMM</code></dt><dd>Short or full English month name, such as <code>Dec</code> or <code>December</code>. Case is ignored.</dd>
+          <dt><code>d dd</code></dt><dd>One or two digits for <code>d</code>, exactly two for <code>dd</code></dd>
           <dt><code>HH mm ss</code></dt><dd>Hour (00–23), minute (00–59), and second (00–59)</dd>
           <dt><code>S</code> to <code>SSSSSSSSS</code></dt><dd>Fractional seconds with exactly that many digits</dd>
           <dt><code>Z</code></dt><dd><code>Z</code>, <code>±HH:mm</code>, or <code>±HHmm</code>. Without a zone token, UTC is assumed.</dd>
           <dt><code>'text'</code></dt><dd>Literal text. Use <code>''</code> for a single quote.</dd>
         </dl>
         <p><code>dd/MM/yyyy HH:mm:ss</code> matches <code>04/12/2026 10:03:28</code>.</p>
+        <p><code>[dd/MMM/yyyy:HH:mm:ss Z]</code> matches <code>[04/Dec/2026:10:03:28 +0900]</code>.</p>
       </details>
     {/if}
     <section aria-labelledby="datetime-preview-title">
