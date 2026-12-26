@@ -103,7 +103,7 @@ Use built-in or custom regular expressions to extract IP addresses, URLs, or has
 
 View event counts over time by flag or tag. Click a bar to inspect a spike or **drag across the chart** to filter rows by time range. Use **Time analysis** to find gaps and bursts, or open **Nearby events** to see what happened before and after a specific event.
 
-The column menu’s **Parse date/time** option supports custom formats, English month names, and Apache timestamps.
+English month names and Apache timestamps are recognized automatically. For other formats, use **Parse date/time** in the column menu to build or type a pattern and preview it against sample values.
 
 ### Unified timeline
 

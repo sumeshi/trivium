@@ -11,8 +11,8 @@ use trivium_engine::{
         projects::{
             create_project,
             datetime_format::{
-                preview_datetime_format, preview_datetime_format_with_job, save_datetime_format,
-                DateTimeFormatRequest,
+                preview_datetime_format, preview_datetime_format_with_job,
+                preview_datetime_samples, save_datetime_format, DateTimeFormatRequest,
             },
         },
         surround::{surrounding_rows, SurroundMode, SurroundingRowsPayload},
@@ -242,11 +242,11 @@ fn configured_input_interpretation_is_shared_by_temporal_operations() {
 
 #[test]
 fn saved_named_month_format_matches_preview_and_reset_restores_auto() {
-    const PATTERN: &str = "d-MMM-yyyy HH:mm:ss";
+    const PATTERN: &str = "d-MMM-yy h:mm:ss a";
     let directory = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(directory.path().join("workspace")).unwrap();
     let path = directory.path().join("named.csv");
-    let source = "time\n4-Dec-2026 09:30:00\n[04/Dec/2026:19:00:00 +0900]\n";
+    let source = "time\n4-Dec-26 9:30:00 AM\n[04/Dec/2026:19:00:00 +0900]\n";
     fs::write(&path, source).unwrap();
     let project_id = common::import(&store, &path);
     let column_id = common::column_ids(&store, project_id)["time"].clone();
@@ -255,11 +255,26 @@ fn saved_named_month_format_matches_preview_and_reset_restores_auto() {
         column_id: column_id.clone(),
         pattern: pattern.map(str::to_owned),
     };
+    let values: Vec<_> = preview_datetime_format(&store, request(None))
+        .unwrap()
+        .samples
+        .into_iter()
+        .map(|sample| sample.text)
+        .collect();
+    let draft = preview_datetime_samples("d-MMM-", &values).unwrap();
+    assert!(draft.error.is_some());
+    assert_eq!(draft.samples[0].text, values[0]);
+    assert!(draft.samples.iter().all(|s| s.iso.is_none()));
     for (pattern, expected, matched, iso) in [
         (Some(PATTERN), None, 0, "2026-12-04T09:30:00Z"),
         (None, Some(PATTERN), 1, "2026-12-04T10:00:00Z"),
     ] {
         let preview = preview_datetime_format(&store, request(pattern)).unwrap();
+        assert!(preview.error.is_none());
+        if let Some(pattern) = pattern {
+            let cached = preview_datetime_samples(pattern, &values).unwrap();
+            assert_eq!(cached.samples[matched].iso, preview.samples[matched].iso);
+        }
         assert_eq!(preview.samples[matched].iso.as_deref(), Some(iso));
         assert_eq!(preview.samples[1 - matched].iso, None);
         save_datetime_format(&store, request(pattern), expected).unwrap();

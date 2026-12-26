@@ -268,7 +268,7 @@ inferred_column_kinds?: { [key in string]?: string }, iocs: Array<IocEntry>,
 ioc_error?: IocLoadError, };
 export type DateTimeFormatRequest = { projectId: string, columnId: string, pattern: string | null, };
 export type DateTimeFormatSample = { text: string, iso: string | null, };
-export type DateTimeFormatPreview = { samples: Array<DateTimeFormatSample>, };
+export type DateTimeFormatPreview = { samples: Array<DateTimeFormatSample>, error: string | null, };
 export type DateTimeFormatSetting = { datetimeFormats: { [key in string]?: string } | null, };
 export type FlagEntry = { flag: string, memo: string | null,
 /**

@@ -187,7 +187,12 @@ pub async fn preview_datetime_format(
     state: State<'_, AppState>,
     request: DateTimeFormatRequest,
     request_id: Option<String>,
+    samples: Option<Vec<String>>,
 ) -> Result<DateTimeFormatPreview, String> {
+    if let (Some(pattern), Some(samples)) = (&request.pattern, samples) {
+        return datetime_format::preview_datetime_samples(pattern, &samples)
+            .map_err(|e| e.to_string());
+    }
     let store = state.projects.clone();
     let project_id = Some(request.project_id);
     run_job_with_request(app, JobKind::Analysis, project_id, request_id, move |job| {

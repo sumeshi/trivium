@@ -245,7 +245,7 @@ export interface Backend extends ExtractBackend {
   loadProject(projectId: string, requestId?: string): Promise<LoadProjectResponse>;
   loadColumnKinds(projectId: string, requestId?: string): Promise<LoadProjectResponse["column_kinds"]>;
   saveProjectDescription(projectId: string, expected: string | null, description: string | null): Promise<void>;
-  previewDateTimeFormat(projectId: string, columnId: string, pattern: string | null, requestId?: string): Promise<DateTimeFormatPreview>;
+  previewDateTimeFormat(projectId: string, columnId: string, pattern: string | null, requestId?: string, samples?: string[]): Promise<DateTimeFormatPreview>;
   saveDateTimeFormat(edit: DateTimeFormatEdit): Promise<DateTimeFormatSetting>;
   validateConditionValues(args: ValidateConditionValuesArgs): Promise<ConditionValuesValidation>;
   columnStats(args: ColumnStatsArgs): Promise<ColumnStats>;
@@ -523,9 +523,9 @@ class NativeBackend implements Backend {
   }
 
   previewDateTimeFormat(
-    projectId: string, columnId: string, pattern: string | null, requestId?: string,
+    projectId: string, columnId: string, pattern: string | null, requestId?: string, samples?: string[],
   ): Promise<DateTimeFormatPreview> {
-    return invokeOwned("preview_datetime_format", { request: { projectId, columnId, pattern } }, { requestId });
+    return invokeOwned("preview_datetime_format", { request: { projectId, columnId, pattern }, samples }, { requestId });
   }
 
   saveDateTimeFormat({ expected, ...request }: DateTimeFormatEdit): Promise<DateTimeFormatSetting> {

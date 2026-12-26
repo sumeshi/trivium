@@ -14,16 +14,19 @@ from row_navigation import open_project, wait_for
 
 def _verify_custom_datetime_format(web, root: Path) -> None:
     source = root / f"datetime-custom-{uuid.uuid4().hex[:8]}.csv"
-    original = "Time,Message\n04/12/2026 10:03:28,second\n03/12/2026 09:00:10,first\nunknown,unparsed\n"
+    raw = ["4/5/26 1:03:28 PM", "4/4/26 12:00:10 AM", "unknown"]
+    original = f"Time,Message\n{raw[0]},second\n{raw[1]},first\n{raw[2]},unparsed\n"
     source.write_bytes(original.encode("utf-8"))
     meta = web.command("create_project", {"path": str(source)})["meta"]
     project_id, column = meta["id"], meta["columns"][0]["id"]
     popup = ".datetime-format-dialog"
-    pattern = "dd/MM/yyyy HH:mm:ss"
-    first, second = "2026-12-04T10:03:28Z", "2026-12-03T09:00:10Z"
+    pattern = "M/d/yy h:mm:ss a"
+    first, second = "2026-04-05T13:03:28Z", "2026-04-04T00:00:10Z"
 
-    def preview():
-        return web.script("return [...document.querySelectorAll('.datetime-format-dialog tbody td:nth-child(2)')].map(cell=>cell.textContent.trim());")
+    def preview(cell=2):
+        return web.script("""
+          return [...document.querySelectorAll(arguments[0])].map(cell=>cell.textContent.trim());
+        """, f"{popup} tbody td:nth-child({cell})")
 
     def header_focus():
         return web.script("""
@@ -47,7 +50,12 @@ def _verify_custom_datetime_format(web, root: Path) -> None:
 
         _action(web, column, "Parse date/time…")
         web.choose(f"{popup} select", "custom")
-        web.fill(f"{popup} input", pattern)
+        web.fill(f"{popup} input", "M/d/yyy h:mm:ss a")
+        wait_for(lambda: web.script("return document.querySelector('.datetime-format-dialog .error')?.textContent.trim();"),
+                 bool, "invalid year token shows an error")
+        assert preview(1) == raw, "An invalid draft keeps all source values visible"
+        web.script("arguments[0].setSelectionRange(4, 7);", web.node(f"{popup} input"))
+        web.named("yy", popup)
         wait_for(preview, lambda values: values == [first, second, "No match"], "custom format previews UTC results and unmatched source text")
         web.named("Apply", popup)
         wait_for(header_focus, bool, "applied format returns focus to the column header")
@@ -55,10 +63,11 @@ def _verify_custom_datetime_format(web, root: Path) -> None:
         assert detail["project"]["meta"]["datetime_formats"] == {column: pattern}, detail
         assert detail["column_kinds"][column] == "datetime", detail
         web.results(3)
-        assert _value(web, column) == "04/12/2026 10:03:28"
+        assert _value(web, column) == raw[0]
         _action(web, column, "Show ISO datetime")
         wait_for(lambda: _value(web, column), lambda text: text == first, "ISO display uses the applied parser")
-        assert _value(web, column, 2) == "unknown"
+        assert _value(web, column, 1) == second
+        assert _value(web, column, 2) == raw[2]
 
         _action(web, column, "Parse date/time…")
         assert web.script("return document.querySelector('.datetime-format-dialog input').value;") == pattern
@@ -70,7 +79,7 @@ def _verify_custom_datetime_format(web, root: Path) -> None:
         assert not detail["project"]["meta"].get("datetime_formats"), detail
         assert detail["column_kinds"][column] == "string", detail
         web.results(3)
-        wait_for(lambda: _value(web, column), lambda text: text == "04/12/2026 10:03:28", "reset restores source display")
+        wait_for(lambda: _value(web, column), lambda text: text == raw[0], "reset restores source display")
         assert source.read_bytes() == original.encode("utf-8")
     finally:
         if web.script("return !!document.querySelector('.datetime-format-dialog[open]');"):
@@ -218,4 +227,5 @@ def verify_datetime_flex(web, data: dict, root: Path, evidence: Path, report: di
         source.unlink(missing_ok=True)
     _verify_custom_datetime_format(web, root)
     report["custom_datetime"] = {"source_preview": True, "unmatched_value": True, "apply_and_reset": True,
+                                 "invalid_draft_preserves_samples": True, "token_replaces_selection": True,
                                  "persistence": True, "header_focus_restored": True, "source_bytes_preserved": True}

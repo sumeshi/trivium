@@ -13,6 +13,20 @@
   export let closing = false;
   export let saveDateTimeFormat: SaveDateTimeFormat;
 
+  const tokenGroups = [
+    { name: 'Date', tokens: [
+      ['yyyy', 'Year (2026)'], ['yy', 'Year (70–99 → 1970–1999, 00–69 → 2000–2069)'],
+      ['M', 'Month (1–12)'], ['MM', 'Month (01–12)'], ['MMM', 'Month (Jan)'], ['MMMM', 'Month (January)'],
+      ['d', 'Day (1–31)'], ['dd', 'Day (01–31)'], ['EEE', 'Weekday (Fri)'], ['EEEE', 'Weekday (Friday)'],
+    ] },
+    { name: 'Time', tokens: [
+      ['H', 'Hour (0–23)'], ['HH', 'Hour (00–23)'], ['h', 'Hour (1–12)'], ['hh', 'Hour (01–12)'],
+      ['a', 'AM or PM'], ['m', 'Minute (0–59)'], ['mm', 'Minute (00–59)'], ['s', 'Second (0–59)'],
+      ['ss', 'Second (00–59)'], ['S', 'Fractional digit'], ['SSS', 'Milliseconds'], ['Z', 'UTC or offset'],
+    ] },
+    { name: 'Literal', tokens: [' ', '-', '/', ':', '.', ',', 'T', '[', ']', "'"].map(c => [c, c === ' ' ? 'Space' : c]) },
+  ];
+
   const { backend, createReadScope } = useWorkspace();
   const reads = createReadScope();
   const dispatch = createEventDispatcher<{ close: void }>();
@@ -26,14 +40,15 @@
   let previewing = false;
   let previewTimer: ReturnType<typeof setTimeout> | undefined;
   let previewRevision = 0;
-  let samples: DateTimeFormatPreview['samples'] = [];
+  let autoSamples: DateTimeFormatPreview['samples'] | undefined;
+  let samples: DateTimeFormatPreview['samples'] | undefined;
   let previewError = '';
   let saveError = '';
   let saving = false;
 
   $: selectedPattern = mode === 'auto' ? null : pattern;
-  $: canApply = selectedPattern !== '' && !previewing && !previewError;
   $: if (active) queuePreview(selectedPattern);
+  $: canApply = selectedPattern !== '' && !previewing && !previewError;
 
   export function hasUnsavedChanges(): boolean {
     return !saving && selectedPattern !== original;
@@ -43,24 +58,57 @@
     (mode === 'custom' ? patternInput ?? modeSelect : modeSelect)?.focus({ preventScroll: true });
   }
 
-  function queuePreview(value: string | null) {
-    const revision = ++previewRevision;
-    clearTimeout(previewTimer);
-    reads.cancel('preview');
-    samples = [];
-    previewError = saveError = '';
-    previewing = value !== '';
-    if (previewing) previewTimer = setTimeout(() => void preview(value, revision), 180);
+  function insertToken(token: string) {
+    if (!patternInput || saving) return;
+    patternInput.focus({ preventScroll: true });
+    const { selectionStart, selectionEnd } = patternInput;
+    if (selectionStart === null || selectionEnd === null) return;
+    patternInput.setRangeText(token, selectionStart, selectionEnd, 'end');
+    pattern = patternInput.value;
   }
 
-  const preview = async (value: string | null, revision: number) => {
+  function queuePreview(value: string | null) {
+    if (!autoSamples) {
+      if (!previewing) void loadSamples();
+      return;
+    }
+    const revision = ++previewRevision;
+    clearTimeout(previewTimer);
+    previewError = saveError = '';
+    samples = autoSamples;
+    previewing = !!value;
+    if (value) previewTimer = setTimeout(() => void preview(value, revision), 180);
+  }
+
+  async function loadSamples() {
+    previewing = true;
+    previewError = '';
+    try {
+      const api = get(backend);
+      if (!api) throw new Error('Could not preview timestamps.');
+      const result = await reads.run('samples', api, requestId =>
+        api.previewDateTimeFormat(projectId, columnId, null, requestId));
+      if (!active) return;
+      autoSamples = result.samples;
+      queuePreview(selectedPattern);
+    } catch (reason) {
+      if (!active) return;
+      previewError = errorMessage(reason, 'Could not preview timestamps.');
+      previewing = false;
+    }
+  }
+
+  const preview = async (value: string, revision: number) => {
     const isCurrent = () => active && revision === previewRevision;
     try {
       const api = get(backend);
       if (!api) throw new Error('Could not preview timestamps.');
-      const result = await reads.run('preview', api, requestId =>
-        api.previewDateTimeFormat(projectId, columnId, value, requestId));
-      if (isCurrent()) samples = result.samples;
+      const values = autoSamples?.map(sample => sample.text);
+      const result = await api.previewDateTimeFormat(projectId, columnId, value, undefined, values);
+      if (isCurrent()) {
+        samples = result.samples;
+        previewError = result.error ?? '';
+      }
     } catch (reason) {
       if (isCurrent()) previewError = errorMessage(reason, 'Could not preview timestamps.');
     } finally {
@@ -89,7 +137,7 @@
   };
   const submit = async () => {
     const nextPattern = mode === 'auto' ? null : pattern;
-    if (!active || saving || nextPattern === '' || previewing || previewError) return;
+    if (!active || saving || !canApply || nextPattern !== selectedPattern) return;
     saving = true;
     saveError = '';
     try {
@@ -120,49 +168,62 @@
       </select>
     </label>
     {#if mode === 'custom'}
-      <label>
-        Date/time format
-        <input type="text" bind:value={pattern} bind:this={patternInput} readonly={saving} required autocomplete="off"
-          spellcheck="false" placeholder="dd/MM/yyyy HH:mm:ss" />
-      </label>
+      <div class="builder">
+        <label for="datetime-format-input">Date/time format</label>
+        <div class="draft">
+          <input id="datetime-format-input" type="text" bind:value={pattern} bind:this={patternInput} readonly={saving}
+            required autocomplete="off" spellcheck="false" placeholder="dd/MM/yyyy HH:mm:ss" />
+          <button type="button" class="ghost compact-action" disabled={saving || !pattern}
+            on:click={() => { pattern = ''; focusDraft(); }}>Clear</button>
+        </div>
+        {#each tokenGroups as group}
+          <div class="tokens" role="group" aria-label={group.name}>
+            <span>{group.name}</span>
+            <div>
+              {#each group.tokens as [token, hint]}
+                <button type="button" class="ghost compact-action" title={hint} disabled={saving}
+                  on:mousedown|preventDefault on:click={() => insertToken(token)}>{token === ' ' ? 'Space' : token}</button>
+              {/each}
+            </div>
+          </div>
+        {/each}
+      </div>
       <details>
         <summary>Format reference</summary>
         <dl>
-          <dt><code>yyyy</code></dt><dd>Four-digit year</dd>
-          <dt><code>MM</code></dt><dd>Two-digit month</dd>
-          <dt><code>MMM MMMM</code></dt><dd>Short or full English month name, such as <code>Dec</code> or <code>December</code>. Case is ignored.</dd>
-          <dt><code>d dd</code></dt><dd>One or two digits for <code>d</code>, exactly two for <code>dd</code></dd>
-          <dt><code>HH mm ss</code></dt><dd>Hour (00–23), minute (00–59), and second (00–59)</dd>
-          <dt><code>S</code> to <code>SSSSSSSSS</code></dt><dd>Fractional seconds with exactly that many digits</dd>
-          <dt><code>Z</code></dt><dd><code>Z</code>, <code>±HH:mm</code>, or <code>±HHmm</code>. Without a zone token, UTC is assumed.</dd>
+          <dt><code>yyyy</code> / <code>yy</code></dt><dd>Four-digit year or two digits (70–99 for 1970–1999, 00–69 for 2000–2069).</dd>
+          <dt><code>M d H m s</code></dt><dd>Month, day, hour (0–23), minute and second. Double a letter for exactly two digits.</dd>
+          <dt><code>MMM MMMM</code></dt><dd>English month name (Dec or December).</dd>
+          <dt><code>EEE EEEE</code></dt><dd>English weekday (Fri or Friday). Must match the date.</dd>
+          <dt><code>h hh a</code></dt><dd>12-hour time with AM or PM. Names and AM/PM ignore case.</dd>
+          <dt><code>S</code> to <code>SSSSSSSSS</code></dt><dd>Fractional seconds with exactly that many digits.</dd>
+          <dt><code>Z</code></dt><dd>Z, UTC, GMT, ±HH:mm or ±HHmm. Defaults to UTC.</dd>
           <dt><code>'text'</code></dt><dd>Literal text. Use <code>''</code> for a single quote.</dd>
         </dl>
-        <p><code>dd/MM/yyyy HH:mm:ss</code> matches <code>04/12/2026 10:03:28</code>.</p>
+        <p><code>M/d/yy h:mm a</code> matches <code>12/4/26 1:03 PM</code>.</p>
         <p><code>[dd/MMM/yyyy:HH:mm:ss Z]</code> matches <code>[04/Dec/2026:10:03:28 +0900]</code>.</p>
       </details>
     {/if}
     <section aria-labelledby="datetime-preview-title">
       <h3 id="datetime-preview-title">Preview</h3>
-      {#if previewing}
-        <p role="status">Checking sample values…</p>
-      {:else if previewError}
-        <p class="error" role="status">{previewError}</p>
-      {:else if samples.length}
+      {#if samples?.length}
         <table>
           <thead><tr><th scope="col">Source value</th><th scope="col">Parsed as UTC</th></tr></thead>
           <tbody>
             {#each samples as { text, iso }}
-              <tr><td><code>{text}</code></td><td>{#if iso}<code>{iso}</code>{:else}<span>No match</span>{/if}</td></tr>
+              <tr><td><code>{text}</code></td><td>
+                {#if !canApply}<span>—</span>{:else if iso}<code>{iso}</code>{:else}<span>No match</span>{/if}
+              </td></tr>
             {/each}
           </tbody>
         </table>
-      {:else if selectedPattern === ''}
-        <p>No format specified.</p>
-      {:else}
+      {:else if samples}
         <p>No non-empty values were found in the sampled rows.</p>
       {/if}
+      <p role="status" class:error={!!previewError}>
+        {previewError || (previewing ? 'Checking sample values…' : 'Source values stay unchanged.')}
+      </p>
     </section>
-    <p>Source values stay unchanged.</p>
     {#if saveError}<p class="error" role="alert">{saveError}</p>{/if}
     <div class="dialog-actions">
       <button type="button" class="ghost" aria-disabled={saving} on:click={cancel}>Cancel</button>
@@ -174,10 +235,16 @@
 </dialog>
 
 <style>
+  .builder { display: grid; gap: 6px; }
+  .draft, .tokens > div { display: flex; gap: 4px; }
+  .draft button { height: auto; }
+  .tokens { display: grid; grid-template-columns: 46px 1fr; align-items: baseline; font-size: 12px; color: var(--muted); }
+  .tokens > div { flex-wrap: wrap; }
+  .tokens button { height: 25px; min-width: 26px; padding: 0 6px; font: 12px var(--font-mono); }
   input { padding: 5px 7px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); color: var(--fg); font-family: var(--font-mono); }
   input:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
   summary { cursor: pointer; width: fit-content; }
   dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; margin: 6px 0; }
   dd { margin: 0; }
-  .error { color: var(--danger); }
+  p.error { color: var(--danger); }
 </style>
