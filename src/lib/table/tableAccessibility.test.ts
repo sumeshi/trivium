@@ -33,6 +33,7 @@ const state=table.$capture_state();
 assert.equal(state.columnSortLabel('Message',undefined,undefined),'Message');
 assert.equal(state.columnSortLabel('Message',undefined,'asc'),'Message, sorted ascending');
 assert.equal(state.columnSortLabel('Message',undefined,'desc'),'Message, sorted descending');
+assert.equal(state.columnSortLabel('Message','base64-parts','asc'),'Message (Base64 in text), sorted ascending');
 assert.equal(state.columnSortLabel('Time','+09:00','desc'),'Time (UTC+09:00), sorted descending');
 table.$destroy();workspace.dispose();
 `));

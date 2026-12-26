@@ -40,13 +40,15 @@ def _menu_items(web) -> list[str]:
                      bool, "column menu items mount")
     assert items[:4] == ["Search this column", "Add rule for this column…", "Group by this column", "Hide this column"], items
     assert items[4] in ["Freeze columns through this column", "Unfreeze data columns"], items
-    assert items[5] == "Parse date/time…", items
+    assert items[5:8] == ["Auto-fit all visible columns", "Parse date/time…", "Decode values…"], items
     kind = web.script("return document.querySelector('.column-context-menu').dataset.columnKind;")
-    assert len(items) == (8 if kind == "datetime" else 6), (kind, items)
     if kind == "datetime":
-        assert items[6] == "UTC offset…", items
-        assert items[7] in ["Show ISO datetime", "Show original values"], items
-    assert not web.script("return !!document.querySelector('.column-context-menu button:disabled');"), items
+        assert items[8] == "UTC offset…", items
+        assert items[9] in ["Show ISO datetime", "Show original values"], items
+    else:
+        assert items[8:] in ([], ["Show original values"]), items
+    disabled = web.script("return [...document.querySelectorAll('.column-context-menu button:disabled')].map(e=>e.textContent.trim());")
+    assert disabled == ([] if web.state()["total"] else ["Auto-fit all visible columns"]), disabled
     return items
 
 

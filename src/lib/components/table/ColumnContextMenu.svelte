@@ -3,13 +3,15 @@
   import { createEventDispatcher, onMount, tick } from 'svelte';
   import type { ColumnKind } from '../../types';
   import { columnKindLabel } from '../../columns/columnTypes';
-  import { UTC_OFFSETS, type ColumnDisplayFormat, type UtcOffset } from '../../analysis/dateDisplay';
+  import { isDecodeFormat } from '../../columns/decode';
+  import { UTC_OFFSETS, type ColumnDisplayFormat, type UtcOffset } from '../../columns/columnDisplay';
 
   export let columnId: string;
   export let label: string;
   export let x: number;
   export let y: number;
   export let frozen = false;
+  export let canFitColumns = true;
   export let displayFormat: 'original' | ColumnDisplayFormat = 'original';
   export let columnKind: ColumnKind | undefined = undefined;
 
@@ -21,8 +23,9 @@
     hide: { columnId: string };
     freeze: { columnId: string };
     unfreeze: void;
+    fitColumns: void;
     format: { columnId: string; format: 'original' | ColumnDisplayFormat };
-    dateTimeFormat: void;
+    editFormat: 'datetime' | 'decode';
   }>();
   let menu: HTMLDivElement;
   let left = x;
@@ -30,7 +33,8 @@
   let showingOffsets = false;
   let closed = false;
   const offsetGridColumns = 4;
-  $: displayedOffset = displayFormat === 'original' || displayFormat === 'iso' ? null : displayFormat;
+  $: displayedOffset = displayFormat === 'original' || displayFormat === 'iso' || isDecodeFormat(displayFormat)
+    ? null : displayFormat;
   $: offsets = displayedOffset && !UTC_OFFSETS.includes(displayedOffset)
     ? [...UTC_OFFSETS, displayedOffset] : UTC_OFFSETS;
   const close = (restoreFocus = false) => {
@@ -39,7 +43,7 @@
     dispatch('close', { restoreFocus });
   };
   const toggleDisplayFormat = () => {
-    if (columnKind !== 'datetime') return;
+    if (columnKind !== 'datetime' && !isDecodeFormat(displayFormat)) return;
     dispatch('format', { columnId, format: displayFormat === 'original' ? 'iso' : 'original' });
   };
   const chooseOffset = (format: UtcOffset) => {
@@ -137,9 +141,16 @@
       on:click={() => frozen ? dispatch('unfreeze') : dispatch('freeze', { columnId })}>
       {frozen ? 'Unfreeze data columns' : 'Freeze columns through this column'}
     </button>
+    <button type="button" role="menuitem" disabled={!canFitColumns}
+      title="Fit headers and rows currently on screen" on:click={() => dispatch('fitColumns')}>
+      Auto-fit all visible columns
+    </button>
     <div class="context-menu-separator" role="separator"></div>
-    <button type="button" role="menuitem" aria-haspopup="dialog" on:click={() => dispatch('dateTimeFormat')}>
+    <button type="button" role="menuitem" aria-haspopup="dialog" on:click={() => dispatch('editFormat', 'datetime')}>
       Parse date/time…
+    </button>
+    <button type="button" role="menuitem" aria-haspopup="dialog" on:click={() => dispatch('editFormat', 'decode')}>
+      Decode values…
     </button>
     {#if columnKind === 'datetime'}
       <button type="button" role="menuitem" class="show-utc-offsets" aria-haspopup="menu"
@@ -147,6 +158,8 @@
         on:click={() => showOffsets(true)}>
         UTC offset…
       </button>
+    {/if}
+    {#if columnKind === 'datetime' || isDecodeFormat(displayFormat)}
       <button type="button" role="menuitem"
         title="Changes display only; source values stay unchanged"
         on:click={toggleDisplayFormat}>

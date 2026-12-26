@@ -1,0 +1,169 @@
+import { test } from 'node:test';
+import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
+
+const fixture = String.raw`
+import { get } from 'svelte/store';
+import { MAX_DATA_WIDTH, normalizeRow } from './src/lib/table/state.ts';
+const Table = await compileHeadless('table/DataTable');
+const settle = async () => { for (let i = 0; i < 24; i++) await tick(); };
+globalThis.getComputedStyle = element => element.style;
+document.createRange = () => ({
+  selectNodeContents(element) { this.width = element.width; },
+  getBoundingClientRect() { return { width: this.width }; },
+});
+document.createElement = () => ({ getContext: () => ({ measureText: value => ({ width: value.length * 8 }) }) });
+const element = (children = {}, style = {}) => ({
+  ownerDocument: document, style, querySelector: selector => children[selector] ?? null,
+});
+const heading = (columnId, width, sorted) => {
+  const label = { ...element(), width };
+  const sort = element({
+    '.column-heading-title': element({ '.header-label': label }), '.header-label': label,
+    '.sort-indicator': sorted ? { width: 8 } : null,
+  }, { paddingLeft: '8px', columnGap: '5px' });
+  const actions = { ...element({}, { marginRight: '7px' }), getBoundingClientRect: () => ({ width: 16 }) };
+  return { ...element({ '.column-sort': sort, '.column-actions-trigger': actions }), dataset: { columnId } };
+};
+const headers = [heading('a', 10, false), heading('b', 122, true)];
+const header = { querySelectorAll: () => headers, scrollLeft: 0 };
+const cell = (columnId, width) => ({
+  ...element({ '.cell-text': { ...element(), width } }, { paddingLeft: '12px', paddingRight: '12px' }),
+  dataset: { columnId }, getAttribute: () => null,
+});
+const rows = [3, 4, 1, 0, 2].map(position => {
+  const cells = [cell('a', [900, 148.2, 12, 50, 850][position]), cell('b', [900, 12, 24, 10, 850][position])];
+  const top = position * 32;
+  return {
+    ...element({ '[data-column-id]': cells[0] }), querySelectorAll: () => cells,
+    dataset: { position, rowIndex: [7, 9, 2, 8, 1][position] },
+    getBoundingClientRect: () => ({ top, bottom: top + 32 }),
+  };
+});
+// The first and last loaded rows are overscan. Rows 1 and 3 are partially visible.
+const body = {
+  isConnected: true, scrollTop: 0, scrollLeft: 0, clientHeight: 58, clientTop: 4, clientWidth: 620,
+  getBoundingClientRect: () => ({ top: 36 }), querySelectorAll: () => rows,
+};
+const open = async workspace => {
+  globalThis.__workspace = workspace;
+  workspace.bodyScrollEl.set(body);
+  workspace.headerScrollEl.set(header);
+  const table = await mountHeadless(Table);
+  const events = [], errors = [];
+  table.$on('columnWidths', event => events.push(event.detail));
+  table.$on('notify', event => errors.push(event.detail.message));
+  const trigger = { isConnected: true, closest: () => headers[0], focus: () => { document.activeElement = trigger; } };
+  const fit = async () => {
+    table.$inject_state({ columnMenu: { projectId: 'case', columnId: 'a', trigger } });
+    await tick();
+    await table.$capture_state().fitColumns();
+  };
+  return { table, events, errors, fit, trigger };
+};
+const text = value => ({ kind: 'string', text: value });
+const data = index => ({ row_index: index, cells: {
+  a: text('a'), b: text('b'), time: { ...text('raw'), datetime_nanos: '0' },
+  wide: text(index === 8 ? 'w'.repeat(240) : 'short'), tiny: text('x'), label: text(''),
+}, tags: [], memo: '', flag: '', bookmarked: false });
+`;
+
+test('auto-fit persists one layout using visible rows, headers and formatted virtual cells without extra reads', () =>
+  runSvelteTest(fixture + String.raw`
+const columns = ['a', 'hidden', 'b', 'time', 'wide', 'tiny', 'label'];
+const saved = { search: '', searchColumns: [], flagFilter: 'all', bookmarkedOnly: false,
+  sortKey: 'b', sortDirection: 'asc', hiddenColumns: ['hidden'], columnWidths: { hidden: 470 }, logicalRow: 0,
+  noteColumnWidth: 199, columnFormats: { time: 'iso' },
+  condition: { type: 'group', id: 'root', kind: 'and', collapsed: false, children: [] } };
+const metadata = columns.map((id, order) => ({ id, order, source: id, label: id === 'label' ? 'long header' : id }));
+const detail = { project: { meta: { id: 'case', total_records: 10, columns: metadata } },
+  columns, column_kinds: { time: 'datetime' }, column_max_chars: {}, iocs: [] };
+const writes = [], reads = [];
+const backend = {
+  loadViewState: async () => ({ status: 'ok', state: saved }), cancelRequest: async () => 0,
+  saveViewState: async ({ state }) => writes.push(state),
+  queryProjectRows: async args => {
+    reads.push(args);
+    return { rows: [7, 9, 2, 8, 1].map(data), offset: 0, total_rows: 10, total_filtered_rows: 5,
+      annotated_total: 0, annotated_filtered: 0, annotation_revision: 0 };
+  },
+};
+const project = await mountHeadless(await compileHeadless('ProjectView'), { projectDetail: detail, backend });
+await settle();
+const { workspace, changeColumnWidths } = project.$capture_state();
+const { table, events, errors, fit, trigger } = await open(workspace);
+table.$on('columnWidths', event => changeColumnWidths(event.detail));
+const single = [];
+table.$on('columnWidth', event => single.push(event.detail));
+table.$capture_state().fitColumn('a');
+assert.deepEqual(single, [{ columnId: 'a', width: 175 }]);
+await fit();
+assert.deepEqual(errors, []);
+assert.equal(document.activeElement, trigger);
+assert.equal(table.$capture_state().columnMenu, null);
+assert.equal(events.length, 1);
+const measured = { a: 175, b: 168, time: 186, wide: MAX_DATA_WIDTH, tiny: 80, label: 121 };
+assert.deepEqual(Object.fromEntries(events[0]), measured);
+assert.equal(reads.length, 1, 'the original page already included every preview');
+await project.saveBeforeTabClose();
+assert.deepEqual(writes.at(-1).columnWidths, { ...measured, hidden: 470 });
+assert.equal(writes.at(-1).noteColumnWidth, 199);
+assert.equal(writes.at(-1).sortKey, 'b');
+table.$destroy();
+project.$destroy();
+`));
+
+test('a deferred projection reads only the visible result positions and rejects changed rows and late writes', () =>
+  runSvelteTest(fixture + String.raw`
+import { createWorkspaceController } from './src/lib/workspace/controller.ts';
+const workspace = createWorkspaceController();
+const columns = ['a', 'b', 'tiny', ...Array.from({ length: 200 }, (_, i) => 'field' + i)];
+workspace.projectDetail.set({ project: { meta: { id: 'case', total_records: 10 } }, columns, column_kinds: {} });
+workspace.currentProjectId.set('case');
+workspace.sortKey.set('b');
+workspace.appliedFilters.update(filters => ({ ...filters, search: 'needle' }));
+workspace.totalFilteredRows.set(5);
+workspace.queryCountKnown.set(true);
+workspace.resultToken.set('snapshot');
+// A horizontal scroll can expose a heading before its preview arrives.
+rows[0].querySelectorAll()[0].getAttribute = () => 'true';
+workspace.registerLoadedPage(0, 0, [7, 9, 2, 8, 1].map(id => {
+  const row = data(id);
+  if (id === 8) delete row.cells.a;
+  return normalizeRow(row);
+}));
+const calls = [];
+let delay, changed = false;
+workspace.backend.set({ cancelRequest: async () => 0, queryProjectRows: async args => {
+  calls.push(args);
+  if (delay) await delay.promise;
+  return { offset: args.offset, result_token: 'snapshot', rows: [9, 2, changed ? 1 : 8].map(row_index => ({
+    row_index, cells: Object.fromEntries(args.pageColumns.map(id => [id, text(row_index === 8 ? 'twelve chars' : 'x')]))
+  })) };
+} });
+const { table, events, errors, fit } = await open(workspace);
+await fit();
+assert.equal(calls.length, 1);
+const { offset, limit, sortKey, search, pageColumns } = calls[0];
+assert.deepEqual([offset, limit, sortKey, search], [1, 3, 'b', 'needle']);
+assert.deepEqual(pageColumns, ['a', ...columns.slice(3)]);
+assert.equal(events[0].get('field199'), 122);
+changed = true;
+await fit();
+assert.match(errors[0], /visible rows changed/);
+delay = Promise.withResolvers();
+const pending = fit();
+await tick();
+assert.equal(calls.length, 3);
+workspace.hiddenColumns.set(new Set(['field199']));
+await tick();
+delay.resolve();
+await pending;
+assert.equal(events.length, 1, 'a changed layout cannot receive stale widths');
+assert.equal(errors.length, 1);
+workspace.totalFilteredRows.set(0);
+await fit();
+assert.equal(table.$capture_state().canFitColumns, false);
+assert.equal(calls.length, 3, 'an empty result leaves the widths untouched');
+table.$destroy();
+workspace.dispose();
+`));

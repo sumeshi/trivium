@@ -2,7 +2,7 @@
   import { createEventDispatcher, onDestroy } from 'svelte';
   import { get } from 'svelte/store';
   import { createObservationLinks, type RowJump } from '../../analysis/observationLinks';
-  import { formatDateTimeInColumn } from '../../analysis/dateDisplay';
+  import { formatDateTimeInColumn } from '../../columns/columnDisplay';
   import { createPanelRequest } from '../../panelRequest';
   import { exactMatch } from '../../filters/conditionFilters';
   import type { AnalysisQuery } from '../../backend';

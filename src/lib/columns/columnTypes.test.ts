@@ -26,7 +26,7 @@ const {default:RenderedMenu}=await import('data:text/javascript;base64,'+Buffer.
 const Menu=await compileHeadless('table/ColumnContextMenu');
 const props={columnId:'c1',label:'Evidence',x:0,y:0};
 for(const kind of ['string','int','float','null',undefined,'datetime']){
- for(const displayFormat of ['original','iso','+05:30']){
+ for(const displayFormat of ['original','iso','+05:30','base64']){
   const html=render(RenderedMenu,{props:{...props,columnKind:kind,displayFormat}}).body;
   const labels={string:'Text',int:'Int',float:'Float',datetime:'Datetime',null:'Null',unknown:'Unknown'};
   const kindLabel=labels[kind??'unknown'];
@@ -34,7 +34,7 @@ for(const kind of ['string','int','float','null',undefined,'datetime']){
   const typeMarkup=html.match(/class="column-menu-type[^\"]*"[^>]*data-column-kind="([^\"]+)"[^>]*>([^<]*)</);
   assert.deepEqual(typeMarkup?.slice(1),[kind??'unknown','['+kindLabel+']']);
   assert.equal(html.includes('Show ISO datetime'),kind==='datetime'&&displayFormat==='original',kind);
-  assert.equal(html.includes('Show original values'),kind==='datetime'&&displayFormat!=='original',kind);
+  assert.equal(html.includes('Show original values'),(kind==='datetime'&&displayFormat!=='original')||displayFormat==='base64',kind);
   assert.equal(html.includes('UTC offset…'),kind==='datetime',kind);
   assert.match(html,/aria-haspopup="dialog"[^>]*>Parse date\/time…<\/button>/,kind);
   const menu=await mountHeadless(Menu,{...props,columnKind:kind,displayFormat});
@@ -45,7 +45,7 @@ for(const kind of ['string','int','float','null',undefined,'datetime']){
   assert.deepEqual(events,kind==='datetime' ? [
     {columnId:'c1',format:displayFormat==='original'?'iso':'original'},
     {columnId:'c1',format:'-03:30'},
-  ] : [],kind);
+  ] : displayFormat==='base64' ? [{columnId:'c1',format:'original'}] : [],kind);
   menu.$destroy();
  }
 }
@@ -98,5 +98,11 @@ workspace.columnFormatPreferences.set({});
 assert.equal(text(render(Row,{props}).body),raw,'original display remains original');
 workspace.columnFormatPreferences.set({c1:'-03:30'});
 assert.equal(text(render(Row,{props}).body),'2026-11-18T20:30:00.123456789-03:30');
+workspace.projectDetail.set({column_kinds:{c1:'string'}});
+workspace.columnFormatPreferences.set({c1:'percent'});
+const encoded=normalizeRow({...row,cells:{c1:{kind:'string',text:'a%20b',truncated:false}}});
+assert.equal(text(render(Row,{props:{...props,row:encoded}}).body),'a b');
+assert.equal(encoded.displayCache.c1,'a%20b');
+assert.equal(encoded.cells.c1.text,'a%20b');
 workspace.dispose();
 `));

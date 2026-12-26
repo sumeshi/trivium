@@ -364,7 +364,7 @@ def verify_column_presentation(web, data, root: Path, evidence: Path, report: di
     with source.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(["record", "created", "message", "not_time"])
-        writer.writerows(zip(["r1", "r2", "r3"], timestamps, ["alpha", "beta", "gamma"], [timestamps[0], "42", "wrong"]))
+        writer.writerows(zip(["id=cjE=", "r2", "r3"], timestamps, ["alpha", "beta", "gamma"], [timestamps[0], "42", "wrong"]))
         writer.writerows((f"r{index + 1}", timestamps[-1], "ordinary" if index < 82 else "offscreen-long-" * 100, "wrong")
                          for index in range(3, 83))
     original = source.read_bytes()
@@ -393,6 +393,22 @@ def verify_column_presentation(web, data, root: Path, evidence: Path, report: di
             types.append(item)
             web.press("\ue00c")
         auto_fit = _fit_visible(web, columns["message"])
+        _action(web, columns["record"], "Auto-fit all visible columns")
+        assert _width(web, columns["message"])["header"] == auto_fit["width"]["header"]
+        web.script("document.querySelector('.virtual-viewport').scrollTop=0;")
+        _settle(web)
+        _action(web, columns["record"], "Decode values…")
+        web.choose(".decode-dialog select", "base64-parts")
+        preview = web.script("return [...document.querySelectorAll('.decode-dialog tbody tr:first-child td')].map(e=>e.textContent.trim());")
+        assert preview == ["id=cjE=", "id=r1"], preview
+        web.named("Apply", ".decode-dialog")
+        wait_for(lambda: _value(web, columns["record"]), lambda value: value == "id=r1", "decoded display")
+        assert _value(web, columns["record"], 1) == "r2"
+        web.click(web.node(f'.data-row[data-row-index="0"] [data-column-id="{columns["record"]}"]'))
+        web.named("Original value", ".row-detail-field.is-focus")
+        assert web.script("return document.querySelector('.row-detail-field.is-focus details[open] pre').textContent;") == "id=cjE="
+        web.press("\ue00c")
+        wait_for(lambda: web.script("return !document.querySelector('.cell-dialog');"), bool, "row details close")
         # This scenario tests layout against an applied query. One input event
         # avoids debounce requests for unfinished operators on slower runners.
         web.script("""
@@ -453,6 +469,7 @@ def verify_column_presentation(web, data, root: Path, evidence: Path, report: di
         with exported.open(encoding="utf-8", newline="") as handle:
             rows = list(csv.DictReader(handle))
         assert result["rows"] == 2 and [row["created"] for row in rows] == timestamps[:2], rows
+        assert rows[0]["record"] == "id=cjE=", rows[0]
         assert list(rows[0]) == ["created", "record", "message", "not_time"], rows[0]
         _action(web, columns["created"], "Show original values")
         wait_for(lambda: _value(web, columns["created"]), lambda value: value == timestamps[0], "original display can be restored")
@@ -483,6 +500,9 @@ def verify_column_presentation(web, data, root: Path, evidence: Path, report: di
         assert _order(web) == desired and web.query() == query, (_order(web), web.query())
         assert all(abs(width - final_width) <= 1 for width in _width(web, columns["created"]).values())
         assert _value(web, columns["created"]) == "2024-04-01T00:02:03.123456789Z"
+        assert _value(web, columns["record"]) == "id=r1"
+        _action(web, columns["record"], "Show original values")
+        assert _value(web, columns["record"]) == "id=cjE="
         assert _value(web, columns["not_time"]) == timestamps[0], "A saved ISO setting cannot convert a globally Text column"
         assert not web.script("return !!document.querySelector('.data-row [data-column-id=\"'+arguments[0]+'\"].datetime-error');", columns["not_time"])
         assert not any(item in ["Show ISO datetime", "Show original values"] for item in _menu(web, columns["not_time"]))

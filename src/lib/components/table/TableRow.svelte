@@ -8,7 +8,7 @@
   import type { TableColumn } from '../../columns/columnWindow';
   import { isTabKey } from '../../utils/keyboard';
   import { protectRecycledActivation } from '../../table/recycledActivation';
-  import { formatIsoCell } from '../../analysis/dateDisplay';
+  import { formatColumnCell } from '../../columns/columnDisplay';
   import { isVisibleNearbyTimestamp } from '../../analysis/nearbyEvents';
   import RowTagsMenu from '../annotations/RowTagsMenu.svelte';
   import { useWorkspace } from '../../workspace/context';
@@ -226,7 +226,7 @@
           ? row.displayCache[column.id]
           : null}
       {@const displayFormat = $columnFormats[column.id]}
-      {@const formatted = row && displayFormat ? formatIsoCell(row.cells[column.id], displayFormat) : null}
+      {@const formatted = row && displayFormat ? formatColumnCell(row.cells[column.id], displayFormat) : null}
       <button
         type="button"
         class="cell"

@@ -118,7 +118,7 @@ test("malformed saved literal arrays are rejected without silently changing the 
 });
 
 test('display order and ISO settings restore without changing query scope', () => {
-  const state = stored({ columnOrder: ['c000003', 'c000001', 'c000002'], columnFormats: { c000002: 'iso', c000003: '+09:30' } });
+  const state = stored({ columnOrder: ['c000003', 'c000001', 'c000002'], columnFormats: { c000001: 'percent', c000002: 'iso', c000003: '+09:30' } });
   assert.deepEqual(restoreView(state, columns), state);
   assert.deepEqual(state.searchColumns, ['c000002']);
   assert.equal(state.sortKey, 'c000001');

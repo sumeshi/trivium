@@ -288,9 +288,8 @@ const dialog=await open();
 try {
   const {handleDialogKey,keepDialogFocus,retryField}=dialog.$capture_state();
   const retry={isConnected:true,focus(){document.activeElement=this;}};
-  const first={isConnected:true,focus(){document.activeElement=this;}};
-  const middle={isConnected:true,focus(){document.activeElement=this;}};
-  const last={isConnected:true,focus(){document.activeElement=this;}};
+  const control=()=>({isConnected:true,tabIndex:0,matches:()=>false,checkVisibility:()=>true,focus(){document.activeElement=this;}});
+  const first=control(),middle=control(),last=control();
   const items=[first,middle,last];
   const field={querySelector(){return retry;}};
   const scrollEl={isConnected:true,focus(){document.activeElement=this;}};

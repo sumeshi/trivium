@@ -7,7 +7,7 @@
   import { createEventDispatcher, onDestroy, tick } from "svelte";
   import { get } from "svelte/store";
   import { datetimeAnalysisColumns } from "../../analysis/analysisColumns";
-  import { formatDateTimeInColumn } from "../../analysis/dateDisplay";
+  import { formatDateTimeInColumn } from "../../columns/columnDisplay";
   import { showToast } from "../../utils/toast";
   import { GROUP_GRANULARITIES, GROUP_PAGE_SIZE, groupDisplayValue, groupRowsPage, isMissingGroup, MAX_GROUP_LEVELS, pruneGroupGranularities, selectedGroupGranularities, visibleGroups } from "../../analysis/grouping";
   import type { GroupGranularity, GroupSortDirection, GroupSortKey } from "../../analysis/grouping";

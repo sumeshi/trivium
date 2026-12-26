@@ -106,7 +106,10 @@ fn sample_state() -> ViewState {
             "c000001".to_string(),
             "c000003".to_string(),
         ]),
-        column_formats: Some(BTreeMap::from([("c000003".to_string(), "iso".to_string())])),
+        column_formats: Some(BTreeMap::from([
+            ("c000001".to_string(), "base64-parts".to_string()),
+            ("c000003".to_string(), "iso".to_string()),
+        ])),
         frozen_through: None,
         group_panel: Some(serde_json::from_value(json!({
             "open":true,"columns":["c000003"],"granularities":{"c000003":"exact"},

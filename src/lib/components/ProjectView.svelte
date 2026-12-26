@@ -43,7 +43,7 @@
   import { createWorkspaceNavigation } from "../workspace/navigation";
   import { createWorkspaceView } from "../workspace/view";
   import { createWorkspaceAnnotationObserver } from "../workspace/annotations";
-  import type { ColumnDisplayFormat } from "../analysis/dateDisplay";
+  import type { ColumnDisplayFormat } from "../columns/columnDisplay";
   import type { NearbyIntent } from '../analysis/nearbyEvents';
   import type { createBulkEditor } from '../annotations/bulkAnnotation';
 
@@ -231,14 +231,22 @@
     schedulePersist();
   };
 
-  const changeColumnWidth = (event: CustomEvent<{ columnId: string; width: number }>) => {
-    const { columnId, width } = event.detail;
-    if (!projectDetail.columns.includes(columnId) || !Number.isFinite(width)) return;
-    const bounded = clampDataWidth(width);
-    if (columnWidths.get(columnId) === bounded) return;
-    columnWidths = new Map(columnWidths).set(columnId, bounded);
+  const changeColumnWidths = (changes: Iterable<readonly [string, number]>) => {
+    let next: Map<string, number> | undefined;
+    for (const [id, width] of changes) {
+      if (!columnWidths.has(id) || !Number.isFinite(width)) continue;
+      const bounded = clampDataWidth(width);
+      if (columnWidths.get(id) === bounded) continue;
+      next ??= new Map(columnWidths);
+      next.set(id, bounded);
+    }
+    if (!next) return;
+    columnWidths = next;
     schedulePersist();
   };
+
+  const changeColumnWidth = ({ detail }: CustomEvent<{ columnId: string; width: number }>) =>
+    changeColumnWidths([[detail.columnId, detail.width]]);
 
   const changeNoteWidth = (event: CustomEvent<{ width: number }>) => {
     if (!Number.isFinite(event.detail.width)) return;
@@ -898,7 +906,8 @@
     on:noteWidth={changeNoteWidth}
     on:retry={submitSearch}
     on:cancelSearch={queries.cancelResult}
-    on:columnWidth={changeColumnWidth} on:columnFormat={changeColumnFormat}
+    on:columnWidth={changeColumnWidth} on:columnWidths={event => changeColumnWidths(event.detail)}
+    on:columnFormat={changeColumnFormat}
     on:columnRule={(event) => void filterControls?.openRuleForColumn(event.detail.columnId)}
     on:columnGroup={(event) => void filterControls?.openGroupingForColumn(event.detail.columnId, event.detail.keyboard)} />
   <FilterStatus bind:height={filterStatusHeight} {temporary} on:clear={clearAllFilters} />

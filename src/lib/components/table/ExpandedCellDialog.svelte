@@ -5,9 +5,11 @@
   import { derived, get } from 'svelte/store';
   import { errorMessage } from '../../errors';
   import { isHistoryShortcut, isTabKey } from '../../utils/keyboard';
+  import { formatColumnCell } from '../../columns/columnDisplay';
+  import { isDecodeFormat } from '../../columns/decode';
   import { cellLiteral, displayText, exactKind, type CellLiteral } from '../../ipcValues';
   import { writeClipboard } from '../../utils/clipboard';
-  import { dismissOnBackdrop } from '../../utils/dialogBackdrop';
+  import { dialogControls, dismissOnBackdrop } from '../../utils/dialogBackdrop';
   import { createRowDetails, detailCopyRow, detailCopyValue, detailFilterValue } from '../../table/rowDetails';
   import { createRowDetailsNavigation } from '../../table/rowDetailsNavigation';
   import type { DetailNavigationState, DetailResultScope } from '../../table/rowDetailsNavigation';
@@ -18,7 +20,7 @@
   import CellObservations from './CellObservations.svelte';
 
   const {
-    backend, columnLabels, expandedCell, hiddenColumns, orderedColumns, visibleColumns, projectDetail,
+    backend, columnFormats, columnLabels, expandedCell, hiddenColumns, orderedColumns, visibleColumns, projectDetail,
     addFilterCondition, createReadScope, appliedFilters, resultStatus, sortKey, sortDirection,
     viewGeneration, externalAnnotationRevision, resultAnnotationVersion, saveAnnotation, prepareDetailRead,
   } = useWorkspace();
@@ -147,9 +149,7 @@
         : scrollEl.scrollTop + (event.key === 'PageDown' ? page : -page);
       scrollEl.focus({ preventScroll: true });
     } else if (isTabKey(event) && dialogEl) {
-      const items = [...dialogEl.querySelectorAll<HTMLElement>(
-        'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]',
-      )];
+      const items = dialogControls(dialogEl);
       if (!items.length) {
         event.preventDefault();
         dialogEl.focus({ preventScroll: true });
@@ -283,12 +283,12 @@
     if (!value) return 'Wait for the full field value.';
     if (value.kind === 'null') return 'Null cannot be used as an exact text filter.';
     if (value.kind === 'missing') return 'This field is missing; it has no filter value.';
-    return 'Add this exact value to the current filters.';
+    return 'Filter by the original value.';
   };
   const copyTip = (value: GetCellResult | undefined) => {
     if (!value) return 'Wait for the full field value.';
     if (value.kind === 'missing') return 'This field is missing; there is no value to copy.';
-    return value.kind === 'null' ? 'Copy null as the text null.' : 'Copy the full field value.';
+    return value.kind === 'null' ? 'Copy null as the text null.' : 'Copy the original value.';
   };
 
   const isCurrentTarget = (target: DetailTarget) => alive && get(expandedCell) === target
@@ -436,7 +436,16 @@
                   {:else if value.text === ''}
                     <span class="row-field-value row-field-empty" data-value-kind="empty">Empty string</span>
                   {:else}
-                    <pre class="row-field-value">{displayText(value, "detail").replace(/\r\n?/g, '\n')}</pre>
+                    {@const format = $columnFormats[column]}
+                    {@const decoded = isDecodeFormat(format) ? formatColumnCell(value, format).decoded : undefined}
+                    {@const original = displayText(value, "detail").replace(/\r\n?/g, '\n')}
+                    <pre class="row-field-value">{decoded ?? original}</pre>
+                    {#if decoded !== undefined}
+                      <details>
+                        <summary>Original value</summary>
+                        <pre class="row-field-value">{original}</pre>
+                      </details>
+                    {/if}
                   {/if}
                 {:else}
                   <span class="row-field-empty">Loading full value…</span>
@@ -502,6 +511,7 @@
   dd { margin: 0; min-width: 0; }
   .observations { grid-column: 1 / -1; padding-bottom: 5px; }
   .row-field-body { padding: 5px 8px; }
+  .row-field-body summary { color: var(--muted); cursor: pointer; width: fit-content; }
   .row-field-actions { display: flex; align-items: flex-start; justify-content: flex-end; gap: 2px; padding: 3px 3px 3px 0; }
   .row-field-actions button { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 22px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--muted); opacity: .85; }
   .row-detail-field:hover .row-field-actions button:not(:disabled),

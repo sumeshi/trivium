@@ -12,9 +12,10 @@
   import type { CellLiteral } from '../../ipcValues';
   import { protectRecycledActivation } from '../../table/recycledActivation';
   import { moveDisplayColumn } from '../../columns/columnLayoutActions';
-  import { visibleColumnWidth } from '../../columns/columnAutoFit';
+  import { visibleColumnWidth, visibleColumnWidths } from '../../columns/columnAutoFit';
+  import { errorMessage } from '../../errors';
   import { MAX_COMPARE_ROWS } from '../../generated/engine';
-  import type { ColumnDisplayFormat } from '../../analysis/dateDisplay';
+  import { columnBadge, type ColumnDisplayFormat } from '../../columns/columnDisplay';
   import TableRow from './TableRow.svelte';
   import ColumnResizeHandle from './ColumnResizeHandle.svelte';
   import { annotationColumnLayout, frozenColumnViewport, horizontalScrollForColumn } from '../../columns/frozenColumns';
@@ -31,6 +32,7 @@
   import { deferredTimeColumns, nearbyTimeColumns } from '../../analysis/nearbyEvents';
   import type { NearbyIntent } from '../../analysis/nearbyEvents';
   import ColumnContextMenu from './ColumnContextMenu.svelte';
+  import DecodeDialog from './DecodeDialog.svelte';
   import DateTimeFormatDialog from './DateTimeFormatDialog.svelte';
   import WallpaperLayer from '../app/WallpaperLayer.svelte';
 
@@ -51,6 +53,7 @@
     positionToRowIndex, largePages, overflowPages, pageSize, rowSelection, selectedCount, selectionReady, captureRows,
     selectAllRows, pendingJump, interruptJump, searchColumns, hiddenColumns, frozenThrough, expandedCell,
     appliedResultLoading, appliedFilters, viewGeneration, queryCountKnown, queryError,
+    backend, createReadScope, analysisQuery, resultStatus,
   } = useWorkspace();
 
   export let canSearchLogs = true;
@@ -67,6 +70,7 @@
     columnRule: { columnId: string };
     columnGroup: { columnId: string; keyboard: boolean };
     columnWidth: { columnId: string; width: number };
+    columnWidths: Map<string, number>;
     noteWidth: { width: number };
     columnFormat: { columnId: string; format: 'original' | ColumnDisplayFormat };
     retry: void;
@@ -93,9 +97,8 @@
   let restoringTableFocus = false;
   let tabFocusPending = false;
   let columnMenu: (ColumnOwner & { x: number; y: number }) | null = null;
-  let dateTimeDialog: ColumnOwner | null = null;
+  let columnDialog: (ColumnOwner & { kind: 'datetime' | 'decode' }) | null = null;
   let dateTimeEditor: DateTimeFormatDialog | undefined;
-  export function hasDateTimeFormatDialog(): boolean { return dateTimeDialog !== null; }
   export function hasUnsavedDateTimeFormat(): boolean { return dateTimeEditor?.hasUnsavedChanges() ?? false; }
   export function focusDateTimeFormat(): void { dateTimeEditor?.focusDraft(); }
   let virtualRows: VirtualRow[] = [];
@@ -250,7 +253,7 @@
   }
   $: if (nearbyDialog && nearbyDialog.projectId !== projectId) nearbyDialog = null;
   $: if (columnMenu && columnMenu.projectId !== projectId) columnMenu = null;
-  $: if (dateTimeDialog && dateTimeDialog.projectId !== projectId) dateTimeDialog = null;
+  $: if (columnDialog && columnDialog.projectId !== projectId) columnDialog = null;
 
   const openNearbyDialog = () => {
     if (closing || !cellMenu?.timeColumns.length || cellMenu.projectId !== projectId) return;
@@ -414,15 +417,25 @@
     if (restoreFocus) restoreColumnFocus(owner);
   };
 
-  const openDateTimeFormat = () => {
+  function decodeSamples(id: string, rows: VirtualRow[], start: number, end: number) {
+    const samples = new Map<string, Cell>();
+    for (const { position, row } of rows) {
+      if (position < start || position >= end) continue;
+      const cell = row?.cells[id];
+      if (cell?.text) samples.set(cell.text, cell);
+    }
+    return [...samples.values()];
+  }
+
+  const openColumnDialog = (kind: 'datetime' | 'decode') => {
     if (closing || columnMenu?.projectId !== projectId) return;
-    dateTimeDialog = columnMenu;
+    columnDialog = { ...columnMenu, kind };
     columnMenu = null;
   };
 
-  const closeDateTimeFormat = () => {
-    const owner = dateTimeDialog;
-    dateTimeDialog = null;
+  const closeColumnDialog = () => {
+    const owner = columnDialog;
+    columnDialog = null;
     restoreColumnFocus(owner);
   };
 
@@ -508,6 +521,45 @@
     if (columnId === null) dispatch('noteWidth', { width });
     else dispatch('columnWidth', { columnId, width });
   };
+  const fitReads = createReadScope();
+  let fittingColumns = false;
+  $: canFitColumns = !!columnMenu && !closing && !fittingColumns && $resultStatus === 'ready'
+    && windowGeometry.visibleStart < windowGeometry.visibleEnd && virtualRows.length > 0
+    && virtualRows.every(({ position, row }) => row || position < windowGeometry.visibleStart || position >= windowGeometry.visibleEnd);
+  const fitColumns = async () => {
+    const body = $bodyScrollEl, header = $headerScrollEl, api = $backend;
+    if (!canFitColumns || !body?.isConnected || !header || columnMenu?.projectId !== projectId) return;
+    closeColumnMenu(true);
+    const owner = projectId, generation = $viewGeneration, query = $analysisQuery;
+    const layout = columnLayout, formats = $columnFormats, labels = $columnLabels;
+    const top = body.scrollTop, height = body.clientHeight, scale = $tableTextSize;
+    const current = () => !closing && body.isConnected && body === $bodyScrollEl && generation === $viewGeneration
+      && owner === projectId && query === $analysisQuery && $resultStatus === 'ready'
+      && layout === columnLayout && formats === $columnFormats && labels === $columnLabels
+      && scale === $tableTextSize && top === body.scrollTop && height === body.clientHeight;
+    fittingColumns = true;
+    try {
+      const widths = await visibleColumnWidths({
+        viewport: body, header, columns: $visibleColumns, labels, formats, sortKey: $sortKey, cache: $rowsCache,
+        read: async (offset, limit, pageColumns) => {
+          if (!api || !current()) return;
+          const page = await fitReads.runUntilCancelled('fit', api, requestId => api.queryProjectRows({
+            ...query, projectId: owner, offset, limit, pageColumns, requestId,
+          }));
+          if (!page || !current()) return;
+          if (page.offset !== offset || page.result_token !== query.expectedResultToken) {
+            throw new Error('The visible rows changed. Try auto-fit again.');
+          }
+          return page.rows;
+        },
+      });
+      if (widths?.size && current()) dispatch('columnWidths', widths);
+    } catch (error) {
+      if (current()) dispatch('notify', { message: errorMessage(error, 'Could not fit columns.'), tone: 'error' });
+    } finally {
+      fittingColumns = false;
+    }
+  };
   const beginColumnDrag = (event: PointerEvent, columnId: string) => {
     if (!event.isPrimary || event.button !== 0 || !projectId || event.altKey || event.ctrlKey || event.metaKey
       || !(event.target instanceof Element) || !event.target.closest('.column-sort')) return;
@@ -541,8 +593,10 @@
     }
     toggleSort(columnId);
   };
-  const columnSortLabel = (label: string, utcOffset: string | undefined, direction: 'asc' | 'desc' | undefined) =>
-    `${label}${utcOffset ? ` (UTC${utcOffset})` : ''}${direction ? `, sorted ${direction === 'asc' ? 'ascending' : 'descending'}` : ''}`;
+  const columnSortLabel = (label: string, format: ColumnDisplayFormat | undefined, direction: 'asc' | 'desc' | undefined) => {
+    const formatTitle = columnBadge(format)?.title;
+    return `${label}${formatTitle ? ` (${formatTitle})` : ''}${direction ? `, sorted ${direction === 'asc' ? 'ascending' : 'descending'}` : ''}`;
+  };
 
   const buildVirtualRows = (
     start: number,
@@ -730,7 +784,7 @@
     const cell = target.closest<HTMLElement>('[data-column-id]');
     if (cell && ($headerScrollEl?.contains(cell) || $bodyScrollEl?.contains(cell))) {
       focusedColumnId = cell.dataset.columnId ?? null;
-    } else if (!cellMenu && !nearbyDialog && !columnMenu && !dateTimeDialog && !target.closest('.cell-dialog')) {
+    } else if (!cellMenu && !nearbyDialog && !columnMenu && !columnDialog && !target.closest('.cell-dialog')) {
       focusedColumnId = null;
     }
   };
@@ -856,6 +910,7 @@
 
     return () => {
       columnDrag?.cancel();
+      fitReads.dispose();
       rowResizeRevision += 1;
       unsubscribeScroll();
       if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
@@ -898,6 +953,7 @@
           title={`Compare up to ${MAX_COMPARE_ROWS} rows`}
           on:click|preventDefault={event => { event.currentTarget.focus({ preventScroll: true }); compareRows(); }}>Compare rows…</a>
       {/if}
+      {#if fittingColumns}<span role="status">Fitting columns…</span>{/if}
     </div>
     <span class="table-meta-right">Flagged {$queryCountKnown ? $filteredFlaggedCount.toLocaleString() : '—'}</span>
   </div>
@@ -943,7 +999,7 @@
         </div>
         {#each renderedColumns as column (column.id)}
           {@const direction = $sortKey === column.id ? $sortDirection : undefined}
-          {@const utcOffset = $columnFormats[column.id] !== 'iso' ? $columnFormats[column.id] : undefined}
+          {@const badge = columnBadge($columnFormats[column.id])}
           <div
             class="header-cell column-heading"
             class:sticky={column.frozen}
@@ -965,13 +1021,13 @@
               on:contextmenu={(event) => openColumnMenu(event, column.id)}
               on:keydown={(event) => { columnTab(event, column.index); if (!event.defaultPrevented) columnHeaderKey(event, column.id); }}
               aria-pressed={!!direction}
-              aria-label={columnSortLabel($columnLabels.get(column.id) ?? column.id, utcOffset, direction)}
+              aria-label={columnSortLabel($columnLabels.get(column.id) ?? column.id, $columnFormats[column.id], direction)}
               aria-keyshortcuts="F2"
               title={`Sort ${$columnLabels.get(column.id) ?? column.id}; drag to move; F2 to resize; right-click for actions`}>
               <span class="column-heading-title">
                 <span class="header-label">{$columnLabels.get(column.id) ?? column.id}</span>
-                {#if utcOffset}
-                  <span class="column-utc-offset" title={`UTC${utcOffset}`} aria-hidden="true">{utcOffset}</span>
+                {#if badge}
+                  <span class="column-format-badge" title={badge.title} aria-hidden="true">{badge.text}</span>
                 {/if}
               </span>
               {#if direction}
@@ -1095,16 +1151,24 @@
     on:submit={(event) => submitNearbyDialog(event.detail)} />
 {/if}
 
-{#if dateTimeDialog}
-  <DateTimeFormatDialog bind:this={dateTimeEditor} {closing} projectId={dateTimeDialog.projectId} columnId={dateTimeDialog.columnId}
-    label={$columnLabels.get(dateTimeDialog.columnId) ?? dateTimeDialog.columnId}
-    initialPattern={$projectDetail?.project.meta.datetime_formats?.[dateTimeDialog.columnId] ?? null}
-    {saveDateTimeFormat} on:close={closeDateTimeFormat} />
+{#if columnDialog?.kind === 'decode'}
+  <DecodeDialog {closing} columnId={columnDialog.columnId}
+    label={$columnLabels.get(columnDialog.columnId) ?? columnDialog.columnId}
+    initialFormat={$columnFormats[columnDialog.columnId]}
+    samples={decodeSamples(columnDialog.columnId, virtualRows, windowGeometry.visibleStart, windowGeometry.visibleEnd)}
+    on:close={closeColumnDialog}
+    on:format={event => { closeColumnDialog(); dispatch('columnFormat', event.detail); }} />
+{:else if columnDialog}
+  <DateTimeFormatDialog bind:this={dateTimeEditor} {closing} projectId={columnDialog.projectId} columnId={columnDialog.columnId}
+    label={$columnLabels.get(columnDialog.columnId) ?? columnDialog.columnId}
+    initialPattern={$projectDetail?.project.meta.datetime_formats?.[columnDialog.columnId] ?? null}
+    {saveDateTimeFormat} on:close={closeColumnDialog} />
 {/if}
 
 {#if columnMenu}
   {#key columnMenu}
     <ColumnContextMenu columnId={columnMenu.columnId}
+      {canFitColumns} on:fitColumns={fitColumns}
       label={$columnLabels.get(columnMenu.columnId) ?? columnMenu.columnId}
       frozen={columnLayout.byId.get(columnMenu.columnId)?.frozen ?? false}
       displayFormat={$columnFormats[columnMenu.columnId] ?? 'original'}
@@ -1114,7 +1178,7 @@
       on:hide={(event) => void hideColumn(event.detail.columnId)}
       on:freeze={(event) => freezeColumn(event.detail.columnId)}
       on:unfreeze={unfreezeColumns}
-      on:dateTimeFormat={openDateTimeFormat}
+      on:editFormat={event => openColumnDialog(event.detail)}
       on:format={(event) => {
         closeColumnMenu(true);
         dispatch('columnFormat', event.detail);
@@ -1129,7 +1193,7 @@
   .column-heading { gap: 0; }
   .column-sort { user-select: none; -webkit-user-select: none; touch-action: none; padding-left: 8px; padding-right: 0; }
   .column-heading-title { display: inline-flex; min-width: 0; align-items: baseline; gap: 5px; }
-  .column-utc-offset { flex-shrink: 0; color: var(--muted); font-size: 0.85em; white-space: nowrap; }
+  .column-format-badge { flex-shrink: 0; color: var(--muted); font-size: 0.85em; white-space: nowrap; }
   .column-actions-trigger { flex-basis: 16px; width: 16px; }
   .column-heading.dragging .column-sort { cursor: grabbing; }
   .table-query-state { position: absolute; inset: 38px 0 0; z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 18px; background: var(--surface); text-align: center; }

@@ -320,3 +320,22 @@ button.row-action {
 }
 
 button.row-action:hover:not(:disabled) { background: var(--surface-weak); color: var(--fg); }
+
+.column-format-dialog {
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+}
+.column-format-dialog :is(form, label, section) { display: grid; gap: 6px; }
+.column-format-dialog form { gap: 12px; }
+.column-format-dialog :is(h2, h3, p) { margin: 0; }
+.column-format-dialog h2 { font-size: 1rem; }
+.column-format-dialog :is(h3, p, label, details) { font-size: 12px; }
+.column-format-dialog :is(p, td span) { color: var(--muted); }
+.column-format-dialog :is(.column-name, td, .error) { overflow-wrap: anywhere; }
+.column-format-dialog :is(input, select) { width: 100%; min-width: 0; }
+.column-format-dialog table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 11px; }
+.column-format-dialog :is(th, td) { padding: 4px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+.column-format-dialog th { font-weight: 600; }
+.column-format-dialog td code { white-space: pre-wrap; }
+.column-format-dialog .dialog-actions { display: flex; justify-content: flex-end; gap: 6px; }

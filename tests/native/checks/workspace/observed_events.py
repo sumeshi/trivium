@@ -308,7 +308,7 @@ def _timezone(web, project, source, column, query, root):
     offset = web.node('.column-context-menu [role="menuitemradio"][aria-label="UTC+05:30"]')
     web.tap(offset)
     badge = lambda: web.script("return document.querySelector(arguments[0])?.textContent.trim()??null;",
-                               f"{heading} .column-utc-offset")
+                               f"{heading} .column-format-badge")
     wait_for(badge, lambda value: value == "+05:30", "column header indicates the display offset")
     wait_for(lambda: _timestamp_cell(web, column, ANCHOR_ID), lambda text: text == SHIFTED_ANCHOR,
              "offset display keeps all nine fractional digits")

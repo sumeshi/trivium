@@ -1,6 +1,6 @@
 import type { EditorGroup, EditorNode } from "../stores/condition";
 import type { ViewState } from "../types";
-import type { ColumnDisplayFormat } from "../analysis/dateDisplay";
+import type { ColumnDisplayFormat } from "../columns/columnDisplay";
 import type { GroupFilterSnapshot } from "../analysis/grouping";
 import { formatDefinitionKey } from "../patterns/formats.ts";
 

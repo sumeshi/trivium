@@ -4,7 +4,7 @@ import { isCompareOp, rootGroup, type EditorGroup, type EditorNode } from "../st
 import type { SavedView } from "./viewState";
 import { isFlagFilterValue } from "../filters/flagFilters.ts";
 import { orderSearchColumns, sameColumnOrder } from "../filters/searchScope.ts";
-import { isColumnDisplayFormat } from "../analysis/dateDisplay.ts";
+import { isColumnDisplayFormat } from "../columns/columnDisplay.ts";
 import { isFormatDefinition } from "../patterns/formats.ts";
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -1427,7 +1427,7 @@ const table=await mountHeadless(Table);
 project.$inject_state({dataTable:table});
 const owner={projectId:'a',columnId:'c1'};
 table.$inject_state({columnMenu:owner});
-table.$capture_state().openDateTimeFormat();
+table.$capture_state().openColumnDialog('datetime');
 const format=await mountHeadless(Format,{...owner,label:'Timestamp',initialPattern:null,
  saveDateTimeFormat:state.projectController.saveDateTimeFormat});
 table.$inject_state({dateTimeEditor:format});
@@ -1464,7 +1464,7 @@ const syncClosing=async()=>{
 await syncClosing();
 assert.equal(get(state.closeState).phase,'waiting');
 assert.equal(dialog.open,false);
-assert.equal(table.hasDateTimeFormatDialog(),true);
+assert.equal(table.$capture_state().columnDialog.kind,'datetime');
 fail(Error('Disk full'));await applying;await closing;
 assert.equal(get(state.closeState).phase,'failed');
 await state.close.keepOpen();await syncClosing();

@@ -110,7 +110,7 @@ pub fn load_view_state(
 }
 
 fn valid_display_format(value: &str) -> bool {
-    if value == "iso" {
+    if matches!(value, "iso" | "base64" | "base64-parts" | "percent") {
         return true;
     }
     let Some((sign, offset)) = value.split_at_checked(1) else {
@@ -327,7 +327,7 @@ fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), Ap
         .is_some_and(|formats| formats.values().any(|value| !valid_display_format(value)))
     {
         return Err(AppError::InvalidInput(
-            "Invalid column format. Use iso or a UTC offset from -12:00 to +14:00.".into(),
+            "Invalid column display format.".into(),
         ));
     }
     let known: HashSet<_> = columns.iter().map(|column| column.id.as_str()).collect();

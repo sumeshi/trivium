@@ -104,7 +104,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<dialog class="datetime-format-dialog" bind:this={dialog} aria-labelledby="datetime-format-title"
+<dialog class="column-format-dialog datetime-format-dialog" bind:this={dialog} aria-labelledby="datetime-format-title"
   use:dismissOnBackdrop={cancel}
   on:cancel|preventDefault={cancel} on:keydown|stopPropagation>
   <form aria-busy={saving} on:submit|preventDefault={submit}>
@@ -174,28 +174,10 @@
 </dialog>
 
 <style>
-  dialog {
-    width: min(520px, calc(100vw - 32px));
-    max-height: calc(100vh - 32px);
-    overflow-y: auto;
-  }
-  form, label, section { display: grid; gap: 6px; }
-  form { gap: 12px; }
-  h2, h3, p { margin: 0; }
-  h2 { font-size: 1rem; }
-  h3, p, label, details { font-size: 12px; }
-  p, td span { color: var(--muted); }
-  .column-name, td, .error { overflow-wrap: anywhere; }
-  input, select { width: 100%; min-width: 0; }
   input { padding: 5px 7px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); color: var(--fg); font-family: var(--font-mono); }
   input:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
   summary { cursor: pointer; width: fit-content; }
   dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; margin: 6px 0; }
   dd { margin: 0; }
-  table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 11px; }
-  th, td { padding: 4px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
-  th { font-weight: 600; }
-  td code { white-space: pre-wrap; }
   .error { color: var(--danger); }
-  .dialog-actions { display: flex; justify-content: flex-end; gap: 6px; }
 </style>

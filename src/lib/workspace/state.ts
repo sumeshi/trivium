@@ -8,7 +8,8 @@ import { pageColumnWindow } from "../columns/columnWindow.ts";
 import type { TableColumn } from "../columns/columnWindow";
 import { displayColumnOrder } from "../columns/columnLayoutActions.ts";
 import { columnPickerLabels } from "../columns/columnLabelFilter.ts";
-import type { ColumnDisplayFormat } from "../analysis/dateDisplay";
+import { isDecodeFormat } from "../columns/decode.ts";
+import type { ColumnDisplayFormat } from "../columns/columnDisplay";
 import { virtualWindow } from "../table/virtualScroll.ts";
 import { tableRowHeight } from "../appearance/tableTextSize.ts";
 import { queueSaveError } from "../utils/toast.ts";
@@ -60,7 +61,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   // Auto can turn a manually parsed timestamp back into a mixed text column.
   const columnFormatPreferences = writable<Record<string, ColumnDisplayFormat>>({});
   const columnFormats = derived([columnKinds, columnFormatPreferences], ([kinds, formats]) =>
-    Object.fromEntries(Object.entries(formats).filter(([id]) => kinds[id] === "datetime")));
+    Object.fromEntries(Object.entries(formats).filter(([id, format]) => isDecodeFormat(format) || kinds[id] === "datetime")));
   let orderColumns: LoadProjectResponse["columns"] | undefined;
   let previousOrder: string[] | undefined;
   const orderedColumns = derived([projectDetail, columnOrder], ([detail, order], set) => {

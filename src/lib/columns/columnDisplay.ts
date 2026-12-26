@@ -1,10 +1,26 @@
+import { isDecodeFormat, decodeText, type DecodeFormat } from './decode.ts';
 import type { Cell } from '../types';
 import { displayText } from '../ipcValues.ts';
-import { formatTimelineNanos, parseTimelineNanos } from './timelineRange.ts';
+import { formatTimelineNanos, parseTimelineNanos } from '../analysis/timelineRange.ts';
 
 export type UtcOffset = `${'+' | '-'}${string}`;
-export type ColumnDisplayFormat = 'iso' | UtcOffset;
-export interface FormattedCell { text: string; error?: string }
+type DateDisplayFormat = 'iso' | UtcOffset;
+export type ColumnDisplayFormat = DateDisplayFormat | DecodeFormat;
+
+export const decodeLabels: Record<DecodeFormat, string> = {
+  base64: 'Base64',
+  'base64-parts': 'Base64 in text',
+  percent: 'Percent encoding',
+};
+
+export function columnBadge(format?: ColumnDisplayFormat) {
+  if (!format || format === 'iso') return;
+  return isDecodeFormat(format)
+    ? { text: format === 'percent' ? '%' : 'Base64', title: decodeLabels[format] }
+    : { text: format, title: `UTC${format}` };
+}
+
+export interface FormattedCell { text: string; decoded?: string; error?: string }
 const cache = new WeakMap<Cell, { format: ColumnDisplayFormat; result: FormattedCell }>();
 
 function offsetMinutes(value: string): number {
@@ -13,7 +29,7 @@ function offsetMinutes(value: string): number {
 }
 
 export function isColumnDisplayFormat(value: unknown): value is ColumnDisplayFormat {
-  if (value === 'iso') return true;
+  if (value === 'iso' || isDecodeFormat(value)) return true;
   if (typeof value !== 'string' || value.length !== 6 || !/^[+-]\d{2}:[0-5]\d$/.test(value) || value === '-00:00') return false;
   const minutes = offsetMinutes(value);
   return minutes >= -12 * 60 && minutes <= 14 * 60;
@@ -35,7 +51,7 @@ function fractionalDigits(source: string): number {
   return /\d{1,2}:\d{1,2}:\d{1,2}[.,](\d{1,9})(?!\d)/.exec(source)?.[1].length ?? 0;
 }
 
-function formatInZone(nanos: bigint, format: ColumnDisplayFormat, precision = 0): string {
+function formatInZone(nanos: bigint, format: DateDisplayFormat, precision = 0): string {
   const shifted = format === 'iso' ? nanos : nanos + BigInt(offsetMinutes(format)) * 60_000_000_000n;
   let text = formatTimelineNanos(shifted);
   if (precision > 0) {
@@ -47,13 +63,13 @@ function formatInZone(nanos: bigint, format: ColumnDisplayFormat, precision = 0)
 
 /** Display a canonical analysis timestamp using the column's presentation. */
 export function formatDateTimeInColumn(value: string, format?: ColumnDisplayFormat): string {
-  if (!format) return value;
+  if (!format || isDecodeFormat(format)) return value;
   const nanos = parseTimelineNanos(value);
   return nanos === null ? value : formatInZone(nanos, format, fractionalDigits(value));
 }
 
 /** Presentation only. Source text remains the copy, filter and export value. */
-export function formatIsoCell(cell: Cell | null | undefined, format: ColumnDisplayFormat = 'iso'): FormattedCell {
+export function formatColumnCell(cell: Cell | null | undefined, format: ColumnDisplayFormat = 'iso'): FormattedCell {
   if (!cell) return { text: '' };
   const previous = cache.get(cell);
   if (previous?.format === format) return previous.result;
@@ -61,6 +77,10 @@ export function formatIsoCell(cell: Cell | null | undefined, format: ColumnDispl
   let result: FormattedCell;
   if (cell.kind === 'null' || cell.kind === 'missing') {
     result = { text: original };
+  } else if (isDecodeFormat(format)) {
+    const decoded = cell.kind === 'string' ? decodeText(cell.text ?? '', format, cell.truncated) : null;
+    const text = decoded === null ? original : displayText({ ...cell, text: decoded });
+    result = { text: cell.truncated ? text + '…' : text, decoded: decoded ?? undefined };
   } else if (cell.datetime_nanos != null) {
     try {
       const precision = cell.datetime_fraction_digits ?? fractionalDigits(original);
