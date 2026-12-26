@@ -30,10 +30,18 @@
   let pendingIgnored = ignored;
   let choosingFields = false;
   let onlyChanges = true, loading = false, error = '';
+  let expired = false;
   let baselineRow = 0, offset = 0;
   let controls: HTMLDivElement;
-  const request = createPanelRequest((busy, message) => { loading = busy; error = message; });
+  const request = createPanelRequest((busy, message) => {
+    loading = busy;
+    error = message;
+  }, () => {
+    expired = true;
+    if (controls?.contains(document.activeElement)) focusControls();
+  });
   function applyIgnored(next: Set<string>) {
+    if (expired) return;
     if (next !== ignored && !error && next.size === ignored.size && [...next].every(id => ignored.has(id))) return;
     const needsMask = children.some(id => ignored.has(id) !== next.has(id));
     ignored = next;
@@ -118,7 +126,9 @@
 
 <div class="controls" bind:this={controls} tabindex="-1" aria-busy={loading}>
   {#if loading}<span role="status">Reading {formatCount(total, 'row')}…</span>{/if}
-  {#if error}
+  {#if expired}
+    <PanelError message="Results changed. Close this dialog and select the rows again." />
+  {:else if error}
     <PanelError message={error} {retry} />
   {:else if base}
     {#if !loading}<strong>{formatCount(rows.length, 'row')}, {formatCount(patterns.length, 'pattern')}</strong>{/if}
@@ -132,8 +142,10 @@
     </label>
     <label><input type="checkbox" bind:checked={onlyChanges} disabled={loading}/>Differences only</label>
   {/if}
-  <ColumnPicker compact label="Ignore fields" heading="Fields to ignore" id="ignored-fields"
-    {columns} {labels} bind:open={choosingFields} selection={pendingIgnored} on:change={event => pendingIgnored = event.detail} />
+  {#if !expired}
+    <ColumnPicker compact label="Ignore fields" heading="Fields to ignore" id="ignored-fields"
+      {columns} {labels} bind:open={choosingFields} selection={pendingIgnored} on:change={event => pendingIgnored = event.detail} />
+  {/if}
   {#if !error && others.length > pageSize}
     <button disabled={loading || !offset} on:click={() => movePage(-1)}>Previous</button>
     <button disabled={loading || offset + pageSize >= others.length} on:click={() => movePage(1)}>Next</button>

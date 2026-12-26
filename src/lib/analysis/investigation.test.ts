@@ -375,7 +375,8 @@ try {
 } finally {view.$destroy();workspace.dispose();}
 `));
 
-test('row comparison keeps rendered rows during reload and retries the same selection and fields', () => runSvelteTest(String.raw`
+test('row comparison keeps rows during reload and retries the same selection only until it expires', () => runSvelteTest(String.raw`
+const {ERROR_MESSAGES}=await import('./src/lib/errors.ts');
 let read;
 const requests=[];
 const backend={getComparisonRows(args){requests.push(args);read=Promise.withResolvers();return read.promise;}};
@@ -416,7 +417,7 @@ assert.equal(view.$capture_state().rows,oldRows,'previous comparison rows stay r
 read.reject(new Error('Temporary read error'));
 await settle();
 assert.match(view.$capture_state().error,/Temporary read error/);
-view.$inject_state({controls:{focus(){}}});
+view.$inject_state({controls:{focus(){},contains:()=>false}});
 view.$capture_state().retry();
 assert.deepEqual(requests[2].ignoredColumns,['a']);
 assert.deepEqual(requests[2].rowIndices,[0,1]);
@@ -427,6 +428,16 @@ assert.equal(view.$capture_state().loading,false);
 assert.equal(view.$capture_state().error,'');
 assert.equal(view.$capture_state().rows.length,2);
 assert.ok('b' in view.$capture_state().rows[0].cells);
+view.$set({pendingIgnored:new Set()});
+await tick();
+assert.equal(requests.length,4);
+view.$set({choosingFields:true,pendingIgnored:new Set(['b'])});
+read.reject(new Error(ERROR_MESSAGES.selectionChanged));
+await settle();
+view.$set({choosingFields:false});
+await tick();
+view.$capture_state().retry();
+assert.equal(requests.length,4,'neither the field picker nor Retry can reuse an expired selection');
 view.$destroy();workspace.dispose();
 `));
 
