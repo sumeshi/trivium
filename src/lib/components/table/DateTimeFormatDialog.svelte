@@ -14,22 +14,29 @@
   export let saveDateTimeFormat: SaveDateTimeFormat;
 
   const tokenGroups = [
-    { name: 'Date', tokens: [
-      ['yyyy', '2026', 'Four-digit year'], ['yy', '26', 'Two-digit year (1970–2069)'],
-      ['M', '1', 'Month (1–12)'], ['MM', '01', 'Month (01–12)'],
-      ['MMM', 'Jan', 'Abbreviated month name'], ['MMMM', 'January', 'Full month name'],
-      ['d', '2', 'Day (1–31)'], ['dd', '02', 'Day (01–31)'],
-      ['EEE', 'Fri', 'Abbreviated weekday'], ['EEEE', 'Friday', 'Full weekday'],
+    { name: 'Date', sets: [
+      [['yyyy', 'Four-digit year', '2026'], ['yy', 'Two-digit year (1970–2069)', '26']],
+      [['M', 'Month (1–12)', '1'], ['MM', 'Month (01–12)', '01'],
+        ['MMM', 'Short month name', 'Jan'], ['MMMM', 'Full month name', 'January']],
+      [['d', 'Day (1–31)', '2'], ['dd', 'Day (01–31)', '02']],
+      [['EEE', 'Short weekday', 'Fri'], ['EEEE', 'Full weekday', 'Friday']],
     ] },
-    { name: 'Time', tokens: [
-      ['H', '9', 'Hour (0–23)'], ['HH', '09', 'Hour (00–23)'],
-      ['h', '9', 'Hour (1–12)'], ['hh', '09', 'Hour (01–12)'], ['a', 'AM', 'AM or PM'],
-      ['m', '4', 'Minute (0–59)'], ['mm', '04', 'Minute (00–59)'],
-      ['s', '5', 'Second (0–59)'], ['ss', '05', 'Second (00–59)'],
-      ['S', '1', 'Fractional digit'], ['SSS', '123', 'Milliseconds'], ['Z', '+0900', 'UTC or offset'],
+    { name: 'Time', sets: [
+      [['H', '24-hour clock (0–23)', '15'], ['HH', '24-hour clock (00–23)', '15']],
+      [['h', '12-hour clock (1–12)', '3'], ['hh', '12-hour clock (01–12)', '03'], ['a', 'AM or PM', 'PM']],
+      [['m', 'Minute (0–59)', '4'], ['mm', 'Minute (00–59)', '04']],
+      [['s', 'Second (0–59)', '5'], ['ss', 'Second (00–59)', '05']],
+      [['S', 'Fractional digit', '1'], ['SSS', 'Milliseconds', '123']],
+      [['Z', 'UTC or offset', '+0900']],
     ] },
-    { name: 'Literal', tokens: [' ', '-', '/', ':', '.', ',', 'T', '[', ']', "'"].map(c => [c]) },
+    { name: 'Literal', sets: [
+      [[' ']], [['-'], ['/'], [':'], ['.'], [',']], [['T'], ['['], [']'], ["'"]],
+    ] },
   ];
+  type TokenHint = { meaning: string; example: string };
+  let hovered: TokenHint | undefined;
+  let focused: TokenHint | undefined;
+  $: hint = hovered ?? focused;
 
   const { backend, createReadScope } = useWorkspace();
   const reads = createReadScope();
@@ -173,7 +180,12 @@
     </label>
     {#if mode === 'custom'}
       <div class="builder">
-        <label for="datetime-format-input">Date/time format</label>
+        <div class="format-heading">
+          <label for="datetime-format-input">Date/time format</label>
+          {#if hint}
+            <span aria-hidden="true">{hint.meaning} <code>{hint.example}</code></span>
+          {/if}
+        </div>
         <div class="draft">
           <input id="datetime-format-input" type="text" bind:value={pattern} bind:this={patternInput} readonly={saving}
             required autocomplete="off" spellcheck="false" placeholder="dd/MM/yyyy HH:mm:ss" />
@@ -184,13 +196,19 @@
           <div class="tokens" role="group" aria-label={group.name}>
             <span>{group.name}</span>
             <div>
-              {#each group.tokens as [token, example, hint]}
-                <button type="button" class="ghost compact-action" class:example={!!example} title={hint}
-                  aria-label={example ? token + ' (' + example + ')' : undefined} disabled={saving}
-                  on:mousedown|preventDefault on:click={() => insertToken(token)}>
-                  {token === ' ' ? 'Space' : token}
-                  {#if example}<small>{example}</small>{/if}
-                </button>
+              {#each group.sets as set}
+                <div class="token-set">
+                  {#each set as [token, meaning, example]}
+                    {@const tip = meaning ? { meaning, example } : undefined}
+                    <button type="button" class="ghost compact-action" disabled={saving}
+                      aria-label={meaning ? token + ', ' + meaning + ', for example ' + example : undefined}
+                      on:mouseenter={() => hovered = tip} on:mouseleave={() => hovered = undefined}
+                      on:focus={() => focused = tip} on:blur={() => focused = undefined}
+                      on:mousedown|preventDefault on:click={() => insertToken(token)}>
+                      {token === ' ' ? 'Space' : token}
+                    </button>
+                  {/each}
+                </div>
               {/each}
             </div>
           </div>
@@ -203,7 +221,7 @@
           <dt><code>M d H m s</code></dt><dd>Month, day, hour (0–23), minute and second. Double a letter for exactly two digits.</dd>
           <dt><code>MMM MMMM</code></dt><dd>English month name (Dec or December).</dd>
           <dt><code>EEE EEEE</code></dt><dd>English weekday (Fri or Friday). Must match the date.</dd>
-          <dt><code>h hh a</code></dt><dd>12-hour time with AM or PM. Names and AM/PM ignore case.</dd>
+          <dt><code>h hh a</code></dt><dd>12-hour time with AM or PM. For 15:04, use <code>h:mm a</code> for <code>3:04 PM</code> or <code>hh:mm a</code> for <code>03:04 PM</code>.</dd>
           <dt><code>S</code> to <code>SSSSSSSSS</code></dt><dd>Fractional seconds with exactly that many digits.</dd>
           <dt><code>Z</code></dt><dd>Z, UTC, GMT, ±HH:mm or ±HHmm. Defaults to UTC.</dd>
           <dt><code>'text'</code></dt><dd>Literal text. Use <code>''</code> for a single quote.</dd>
@@ -244,13 +262,18 @@
 
 <style>
   .builder { display: grid; gap: 6px; }
-  .draft, .tokens > div { display: flex; gap: 4px; }
+  .format-heading, .draft, .tokens > div { display: flex; gap: 6px; }
+  .format-heading { justify-content: space-between; align-items: baseline; font-size: 12px; }
+  .format-heading span { color: var(--muted); }
+  .format-heading code { margin-left: 6px; color: var(--fg); }
   .draft button { height: auto; }
   .tokens { display: grid; grid-template-columns: 46px 1fr; align-items: center; font-size: 12px; color: var(--muted); }
   .tokens > div { flex-wrap: wrap; }
-  .tokens button { height: 25px; min-width: 26px; padding: 0 6px; font: 12px var(--font-mono); }
-  .tokens button.example { flex-direction: column; gap: 2px; height: 40px; min-width: 30px; padding: 0 5px; }
-  .tokens small { color: var(--muted); font-size: 11px; }
+  .token-set { display: inline-flex; }
+  .token-set button { height: 26px; min-width: 27px; padding: 0 7px; font: 12px var(--font-mono); }
+  .token-set button:not(:first-child) { margin-left: -1px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+  .token-set button:not(:last-child) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+  .token-set button:is(:hover, :focus-visible) { z-index: 1; color: var(--accent); }
   input { padding: 5px 7px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); color: var(--fg); font-family: var(--font-mono); }
   input:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
   summary { cursor: pointer; width: fit-content; }
