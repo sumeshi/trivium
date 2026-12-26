@@ -22,11 +22,13 @@ The macOS builds are ad-hoc signed and haven’t been notarized by Apple. If mac
 
 Import CSV, JSON, JSONL, or NDJSON logs and triage events by marking them **Safe**, **Suspicious**, or **Critical**. Add notes and tags, and bookmark rows to revisit later.
 
-Preview files before import and choose the encoding, CSV delimiter, and columns to keep. Each log opens in its own tab, where you can reorder, resize, hide, or freeze columns. Reopen a project from **Recent** to restore your layout, search, filters, and sort order.
+Preview files before import and choose the encoding, CSV delimiter, and columns to keep. Each log opens in its own tab, where you can reorder, hide, or freeze columns. Resize columns individually or fit them all to the rows on screen. Reopen a project from **Recent** to restore your layout, search, filters, and sort order.
 
 Search, filter, and group events to review related rows together. Flag them as you go, then look for patterns on the timeline. Export the results to CSV for a report or further analysis in another tool.
 
 The **?** button in the search bar shows query syntax and examples.
+
+Preview and display decoded text from Base64 or percent-encoded values, including fragments in log messages. Search, filters, copying, and CSV export use the original values.
 
 The tools below help you compare individual events and trace activity across logs.
 
@@ -100,6 +102,8 @@ Use built-in or custom regular expressions to extract IP addresses, URLs, or has
 ### Timeline
 
 View event counts over time by flag or tag. Click a bar to inspect a spike or **drag across the chart** to filter rows by time range. Use **Time analysis** to find gaps and bursts, or open **Nearby events** to see what happened before and after a specific event.
+
+The column menu’s **Parse date/time** option supports custom formats, English month names, and Apache timestamps.
 
 ### Unified timeline
 
