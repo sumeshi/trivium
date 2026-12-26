@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatTimelineNanos, panTimelineRange, parseTimelineNanos, shortTimelineLabel, zoomTimelineRange } from "./timelineRange.ts";
+import { formatTimelineNanos, panTimelineRange, parseTimelineNanos, shortTimelineLabel, timelineRangeOutside, zoomTimelineRange } from "./timelineRange.ts";
 
 test("timestamp fractions preserve nanoseconds, offset equivalence and dates before the epoch", () => {
   const a = parseTimelineNanos("2024-01-01T00:00:00.123456789")!;
@@ -24,6 +24,8 @@ test("zoom and pan use exact nanosecond windows without a coarse overview grid",
   const expanded = zoomTimelineRange(moved, full, 10)!;
   assert.deepEqual(expanded, full);
   const single = { min: full.min, max: "2024-01-01T00:00:00.000000002" };
+  assert.equal(timelineRangeOutside(moved, single), true);
+  assert.equal(timelineRangeOutside(single, { min: single.max, max: full.max }), false);
   assert.equal(parseTimelineNanos(zoomTimelineRange(single, full, .8)!.max)! - parseTimelineNanos(zoomTimelineRange(single, full, .8)!.min)!, 1n);
 });
 

@@ -1,4 +1,5 @@
 import { analysisDefaults } from "../generated/engine.ts";
+import type { TimelineRange } from "./timelineRange.ts";
 
 export interface TimeAnalysisInputs {
   // Null is uninitialized. An empty string is an explicit choice.
@@ -30,7 +31,8 @@ export const DEFAULT_COLUMN_STATS_INPUTS: Readonly<ColumnStatsInputs> = {
 export interface TimelineInputs {
   column: string | null;
   view: "flags" | "tags";
-  fullPeriodScope: string | null;
+  // A null viewport requests auto-focus. A null range requests the full period.
+  viewport: { scope: string; range: TimelineRange | null } | null;
 }
 
 export interface AnalysisInputs {
@@ -43,6 +45,6 @@ export function initialAnalysisInputs(): AnalysisInputs {
   return {
     time: { ...DEFAULT_TIME_ANALYSIS_INPUTS },
     stats: { ...DEFAULT_COLUMN_STATS_INPUTS },
-    timeline: { column: null, view: "flags", fullPeriodScope: null },
+    timeline: { column: null, view: "flags", viewport: null },
   };
 }

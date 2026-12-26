@@ -471,7 +471,7 @@
           <TimePanel {resultReady} bind:inputs={analysisInputs.time} on:submit />
         {:else if activeTool === 'timeline'}
           <TimelinePanel {resultReady} bind:column={analysisInputs.timeline.column} bind:view={analysisInputs.timeline.view}
-            bind:fullPeriodScope={analysisInputs.timeline.fullPeriodScope} on:submit />
+            bind:viewport={analysisInputs.timeline.viewport} on:submit />
         {:else if activeTool === 'presets'}
           <PresetControls bind:this={presetControls} ready={groupReady} {columnWidths} {defaultColumnWidths}
             on:submit on:columnWidths={(event) => dispatch('columnWidths', event.detail)} />

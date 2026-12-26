@@ -3,9 +3,11 @@
   import { isHistoryShortcut } from '../../utils/keyboard';
   import { onDestroy, onMount, tick } from "svelte";
   import type { AnalysisQuery, Backend } from "../../backend";
+  import type { TimelineInputs } from "../../analysis/analysisInputs";
+  import { filterIdentity } from "../../filters/searchScope";
   import type { Histogram, HistogramBucket } from "../../types";
   import {
-    formatTimelineNanos, panTimelineRange, parseTimelineNanos, zoomTimelineRange,
+    formatTimelineNanos, panTimelineRange, parseTimelineNanos, timelineRangeOutside, zoomTimelineRange,
   } from "../../analysis/timelineRange";
   import type { TimelineRange } from "../../analysis/timelineRange";
   import { requestTimelineHistogram } from "../../analysis/timelineRequests";
@@ -20,7 +22,7 @@
   import { annotationVersions } from '../../annotations/annotationVersions';
   import { useWorkspace } from "../../workspace/context";
   const {
-    appliedFilters, analysisQuery, beginPanelRead, requestAnnotationRefresh, resultAnnotationVersion, backend, columnLabels, projectDetail, filterByRange, clearTimelineRange, createReadScope,
+    analysisQuery, beginPanelRead, requestAnnotationRefresh, resultAnnotationVersion, backend, columnLabels, projectDetail, filterByRange, clearTimelineRange, createReadScope,
   } = useWorkspace();
 
   const reads = createReadScope();
@@ -41,11 +43,9 @@
     : `color-mix(in srgb, ${TAG_COLORS[index]} 76%, var(--fg))`;
 
   export let column: string | null = null;
-  export let fullPeriodScope: string | null = null;
-  let zoomRange: { min: string; max: string } | null = null;
+  export let viewport: TimelineInputs["viewport"] = null;
   let loadedHistogram: Histogram | null = null;
   $: histogram = resultReady ? loadedHistogram : null;
-  let autoFocus = true;
   let loading = false;
   let lastRequestKey = "";
   let lastAnnotationVersion = 0;
@@ -83,23 +83,19 @@
     return first?.start && last?.end ? { min: first.start, max: last.end } : null;
   };
 
+  const setRange = (range: TimelineRange | null) => {
+    if (range) viewport = { scope: resetKey, range };
+  };
+
   const zoom = (factor: number) => {
-    fullPeriodScope = null;
-    const current = zoomRange ?? visibleRange(histogram);
-    const full = histogram?.full_range;
-    if (current && full) zoomRange = zoomTimelineRange(current, full, factor);
-    autoFocus = false;
+    if (currentRange && fullRange) setRange(zoomTimelineRange(currentRange, fullRange, factor));
   };
 
   const pan = async (direction: -1 | 1) => {
     const trigger = direction < 0 ? panLeftButton : panRightButton;
     const opposite = direction < 0 ? panRightButton : panLeftButton;
     const hadFocus = trigger && trigger === document.activeElement;
-    fullPeriodScope = null;
-    const current = zoomRange ?? visibleRange(histogram);
-    const full = histogram?.full_range;
-    if (current && full) zoomRange = panTimelineRange(current, full, direction);
-    autoFocus = false;
+    if (currentRange && fullRange) setRange(panTimelineRange(currentRange, fullRange, direction));
     if (!hadFocus) return;
     await tick();
     const active = document.activeElement;
@@ -110,10 +106,8 @@
   };
 
   const showAll = () => {
-    fullPeriodScope = periodScope;
+    viewport = { scope: periodScope, range: null };
     clearTimelineRange();
-    zoomRange = null;
-    autoFocus = false;
   };
 
   const selectBuckets = (low: number, high: number) => {
@@ -124,7 +118,7 @@
     if (min === null || rawEnd === null) return;
     const max = rawEnd - (selected.end_inclusive ? 0n : 1n);
     if (max >= min) {
-      fullPeriodScope = null;
+      viewport = null;
       filterByRange(column, selected.start, formatTimelineNanos(max));
     }
   };
@@ -233,7 +227,7 @@
     api: Backend,
     activeProjectId: string,
     activeColumn: string,
-    activeRange: { min: string; max: string } | null,
+    activeRange: TimelineRange | null,
     spec: AnalysisQuery,
     focus: boolean,
     mode: typeof view
@@ -258,6 +252,10 @@
         if (observe(next.annotation_snapshot)) {
           // This histogram already includes the snapshot it just published.
           lastAnnotationVersion = $annotationVersions[activeProjectId]?.[mode] ?? 0;
+        }
+        if (activeRange && next.full_range && timelineRangeOutside(activeRange, next.full_range)) {
+          viewport = null;
+          return;
         }
         const nextBuckets = timelinePlotBuckets(next.buckets);
         const inspected = inspectedIndex === null ? null : buckets[inspectedIndex];
@@ -309,14 +307,12 @@
   $: timeColumns = $projectDetail?.columns ?? [];
   $: projectId = $projectDetail?.project.meta.id ?? "";
   $: periodScope = JSON.stringify([projectId, column]);
-  $: if (fullPeriodScope !== null && fullPeriodScope !== periodScope) fullPeriodScope = null;
-  $: resetKey = JSON.stringify([periodScope, $appliedFilters, $projectDetail?.project.meta.datetime_formats ?? {}]);
+  $: resetKey = JSON.stringify([periodScope, filterIdentity($analysisQuery), $projectDetail?.project.meta.datetime_formats ?? {}]);
+  $: if (resultReady && viewport && viewport.scope !== (viewport.range ? resetKey : periodScope)) viewport = null;
+  $: zoomRange = viewport?.range ?? null;
+  $: autoFocus = viewport === null;
   $: if (resultReady && (resetKey !== lastResetKey || $analysisQuery.expectedResultToken !== lastResultToken)) {
-    if (resetKey !== lastResetKey) {
-      lastResetKey = resetKey;
-      zoomRange = null;
-      autoFocus = fullPeriodScope !== periodScope;
-    }
+    lastResetKey = resetKey;
     lastResultToken = $analysisQuery.expectedResultToken;
     loadedHistogram = null;
     inspectedIndex = null;
@@ -348,7 +344,8 @@
   $: buckets = timelinePlotBuckets(histogram?.buckets ?? []);
   $: maxCount = buckets.reduce((max, bucket) => Math.max(max, bucket.count), 0);
   $: bucketTotal = buckets.reduce((sum, bucket) => sum + bucket.count, 0);
-  $: currentRange = zoomRange ?? visibleRange(histogram);
+  $: shownRange = visibleRange(histogram);
+  $: currentRange = zoomRange ?? shownRange;
   $: fullRange = histogram?.full_range;
   $: fullMin = fullRange ? parseTimelineNanos(fullRange.min) : null;
   $: fullMax = fullRange ? parseTimelineNanos(fullRange.max) : null;
@@ -376,7 +373,6 @@
   $: inspectedTags = tagBreakdown && inspectedIndex !== null
     ? timelineTagCounts(tagBreakdown, selection?.start ?? inspectedIndex, selection?.end ?? inspectedIndex)
     : null;
-  $: shownRange = visibleRange(histogram);
   $: plottedSpan = timelineDomain(shownRange)?.span;
 
 </script>

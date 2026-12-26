@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 
-test('Show all clears the timeline range and survives delayed applied filters before selecting again', () => runSvelteTest(String.raw`
+test('Timeline keeps Show all through a filter reset and restores manual bounds only for the same results', () => runSvelteTest(String.raw`
 const {get}=await import('svelte/store');
 const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
 const {presetCondition}=await import('./src/lib/stores/condition.ts');
@@ -23,7 +23,7 @@ const manual={kind:'or',children:[
  {column:'EventID',op:'eq',values:['4624'],negated:false}]};
 const scope={search:'review',searchColumns:['Host'],flagFilter:'suspicious',bookmarkedOnly:true,condition:manual};
 const requests=[];
-let emptyNext=false,onHold;
+let emptyNext=false,onHold,remainingRange;
 const holdRequest=()=>new Promise(started=>{onHold=started;});
 const hasRange=node=>!!node&&('column'in node?node.column==='Timestamp'&&node.op==='ge':node.children.some(hasRange));
 const resultFor=args=>({column:args.column,kind:'datetime',missing:0,invalid:0,
@@ -34,6 +34,8 @@ workspace.backend.set({histogram:args=>{
  requests.push(structuredClone(args));
  if(onHold){const started=onHold;onHold=undefined;return new Promise(resolve=>started(()=>resolve(resultFor(args))));}
  if(emptyNext){emptyNext=false;return Promise.resolve({...resultFor(args),buckets:[],full_range:null,outside:0,auto_focused:false});}
+ if(remainingRange)return Promise.resolve({...resultFor(args),full_range:remainingRange,
+  buckets:args.range?[]:[bucket(remainingRange.min,remainingRange.max,1)],outside:args.range?1:0});
  return Promise.resolve(resultFor(args));
 }});
 workspace.projectDetail.set({project:{meta:{id:'case-a'}},columns:['Timestamp','OtherTime','Host','EventID'],
@@ -56,6 +58,12 @@ const settle=async()=>{
  assert.fail('timeline request did not settle');
 };
 const publish=()=>workspace.appliedFilters.update(current=>({...current,condition:structuredClone(get(workspace.conditionPayload))}));
+const reopen=async()=>{
+ const {column,view,viewport}=state();
+ panel.$destroy();
+ panel=await mountHeadless(Panel,{resultReady:true,column,view,viewport});
+ await settle();
+};
 try{
  await settle();
  assert.equal(requests.length,1);
@@ -80,10 +88,7 @@ try{
  assert.equal(state().histogram.buckets[0].start,oldStart);
  assert.equal(state().autoFocus,false);
 
- const {column,view,fullPeriodScope}=state();
- panel.$destroy();
- panel=await mountHeadless(Panel,{resultReady:true,column,view,fullPeriodScope});
- await settle();
+ await reopen();
  assert.equal(requests.at(-1).focus,false,'revisiting Timeline keeps Show all for the same project and datetime column');
  assert.equal(state().histogram.outside,0);
 
@@ -106,6 +111,24 @@ try{
  workspace.sortKey.set('Host');workspace.resultToken.set('sorted');await settle();
  assert.equal(requests.at(-1).expectedResultToken,'sorted');
  assert.deepEqual(requests.at(-1).range,zoomed,'sorting the table preserves the timeline zoom');
+ await state().pan(1);await settle();
+ const panned=requests.at(-1).range;
+ assert.notDeepEqual(panned,zoomed);
+ await reopen();
+ assert.deepEqual(requests.at(-1).range,panned,'the same results restore the zoomed and panned period');
+ assert.equal(requests.at(-1).focus,false);
+ workspace.appliedFilters.update(filters=>({...filters,search:'changed'}));
+ await reopen();
+ assert.equal(requests.at(-1).range,null,'a different filter scope cannot inherit a manual period');
+ assert.equal(requests.at(-1).focus,true);
+ state().zoom(.8);await settle();
+ remainingRange={min:oldStart,max:oldEnd};
+ const count=requests.length;
+ await reopen();
+ assert.equal(requests.length,count+2,'bookmarks moved outside the saved range, so refocus once');
+ assert.equal(requests.at(-1).focus,true);
+ assert.deepEqual(state().currentRange,remainingRange);
+ remainingRange=null;
  // Changing columns retires a pending older request and resets its view intent.
  const heldZoom=holdRequest();state().zoom(.8);
  await flush();await runTimers();

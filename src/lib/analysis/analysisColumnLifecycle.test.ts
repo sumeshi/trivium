@@ -93,9 +93,9 @@ createWorkspaceAnnotationObserver(workspace,()=>{}).initialize();
 
 const names=['TimePanel','StatsPanel','TimelinePanel','GroupingPanel'];
 const timeInputs={...DEFAULT_TIME_ANALYSIS_INPUTS,column:'timestamp',gapSeconds:3};
-const fullPeriodScope=JSON.stringify(['case','timestamp']);
+const viewport={scope:JSON.stringify(['case','timestamp']),range:null};
 const props=[{inputs:timeInputs},{column:'timestamp',rareMax:2,bucketCount:3},
- {column:'timestamp',view:'tags',fullPeriodScope},
+ {column:'timestamp',view:'tags',viewport},
  {groupColumns:['timestamp'],granularities:{timestamp:'day'},timeColumn:'timestamp'}];
 const panels=[];
 const result=(kind,missing)=>{
@@ -220,7 +220,7 @@ const detail=id=>({project:{meta:{id,name:id,total_records:2}},columns:['recorde
 const edited={
  time:{column:'received',gapSeconds:5,sessionMinutes:0,burstWindowSeconds:10,burstMin:2},
  stats:{column:'recorded',histogramMode:'datetime',rareMax:2,bucketCount:3},
- timeline:{column:'',view:'tags',fullPeriodScope:null},
+ timeline:{column:'',view:'tags',viewport:null},
 };
 workspace.projectDetail.set(detail('source'));
 globalThis.__workspace=workspace;

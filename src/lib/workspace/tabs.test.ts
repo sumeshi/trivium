@@ -349,7 +349,7 @@ test("tab snapshots isolate controls, history and original-ID selections without
       ...initialAnalysisInputs(),
       time: { column: 'c1', gapSeconds: 5, sessionMinutes: 0, burstWindowSeconds: 10, burstMin: 2 },
       stats: { column: 'c1', histogramMode: 'auto', rareMax: 2, bucketCount: 3 },
-      timeline: { column: 'c1', view: 'tags', fullPeriodScope: '["a","c1"]' },
+      timeline: { column: 'c1', view: 'tags', viewport: { scope: 'query-a', range: { min: '2025-01-01', max: '2025-01-02' } } },
     },
   };
   const copied = copyWorkspaceSession({ ...snapshot, rowsCache: new Map([[5, { huge: "unused" }]]) } as WorkspaceSession);
@@ -362,7 +362,7 @@ test("tab snapshots isolate controls, history and original-ID selections without
   snapshot.analysisInputs!.time.gapSeconds = 60;
   snapshot.analysisInputs!.stats.bucketCount = 50;
   snapshot.analysisInputs!.timeline.column = 'c2';
-  snapshot.analysisInputs!.timeline.fullPeriodScope = null;
+  snapshot.analysisInputs!.timeline.viewport!.range!.min = '2025-01-02';
   assert.equal(copied.view.search, "keep");
   assert.deepEqual(copied.view.columnWidths, { c1: 200 });
   assert.deepEqual(copied.rowSelection, { ids: new Set([5, 89]), all: { total: 100, token: "saved" } });
@@ -373,7 +373,7 @@ test("tab snapshots isolate controls, history and original-ID selections without
   assert.deepEqual(copied.analysisInputs, {
     time: { column: 'c1', gapSeconds: 5, sessionMinutes: 0, burstWindowSeconds: 10, burstMin: 2 },
     stats: { column: 'c1', histogramMode: 'auto', rareMax: 2, bucketCount: 3 },
-    timeline: { column: 'c1', view: 'tags', fullPeriodScope: '["a","c1"]' },
+    timeline: { column: 'c1', view: 'tags', viewport: { scope: 'query-a', range: { min: '2025-01-01', max: '2025-01-02' } } },
   });
   assert.ok(!("rowsCache" in copied));
 });

@@ -35,6 +35,11 @@ function numericRange(range: TimelineRange): [bigint, bigint] | null {
   return min !== null && max !== null && max >= min ? [min, max] : null;
 }
 
+export function timelineRangeOutside(current: TimelineRange, full: TimelineRange): boolean {
+  const window = numericRange(current), limits = numericRange(full);
+  return !!(window && limits && (window[1] < limits[0] || window[0] > limits[1]));
+}
+
 function boundedRange(start: bigint, width: bigint, full: [bigint, bigint]): TimelineRange {
   const [min, max] = full;
   width = width > max - min ? max - min : width;
