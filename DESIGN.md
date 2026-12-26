@@ -1,46 +1,50 @@
 # Design principles
 
-## Code and performance
+These principles guide implementation and review. Revisit them before each release. When a shared decision changes, update the guidance and explain why.
 
-- Give each piece of state one owner. Derive values where possible and define shared rules, validation, and limits once.
-- Use abstractions only when they clarify responsibilities. Keep distinct behaviors separate. Remove obsolete code, dependencies, and compatibility workarounds.
-- Write code and comments in English. Use clear names and reserve comments for non-obvious decisions.
-- Avoid repeated work. Measure performance under realistic workloads before optimizing or imposing limits. Budget caches by memory use when item sizes vary. Keep reads independent of permission to save derived caches.
+## Ownership and shared behavior
+
+- Give each piece of state one owner. Derive totals and summaries from the underlying data.
+- Put validation and limits in the operation shared by all callers. A new entry point should inherit the same checks.
+- Share code when the same rule must change everywhere. Keep independent rules separate. Remove unused code and dependencies.
+- Write code and comments in English. Name operations after their effects. Use comments to explain constraints and decisions the code cannot express.
 
 ## Data integrity
 
-- Preserve values and precision. Distinguish missing values from empty strings and literal text. Never silently drop data or present stale results as current.
-- Preserve editable structure in saved work and history. Simplify expressions only for execution and result comparison.
-- Put integrity checks in the shared operation so every caller gets them. Recheck inputs before publishing results or committing changes. Defer irreversible cleanup until the operation is final.
-- Distinguish temporary data from saved work. Show what users are about to delete or replace before they confirm. Block replacement if the original files cannot be verified. Identity checks must preserve active locks.
-- Keep previews small. Show the readable prefix and explain where parsing stopped. Leave recovery to an explicit import option. Check against the version the user reviewed. Background checks must never replace that version.
-- Distinguish a rejected request from a failed write. Explain rejections at the point of action. Keep actual write failures visible through retry and close.
+- Preserve precision and distinguish missing values, nulls, empty strings, and literal text. Report any skipped or incomplete data.
+- Preserve the user’s input in saved work and undo history. Normalize a copy for execution or comparison.
+- Tie results and confirmations to the inputs the user reviewed. Discard late results after inputs change. Recheck the target before replacing or deleting data.
+- Keep the original recoverable until a change succeeds. Verify the target and scope before writing or deleting data. Preserve active locks during these checks.
+- Distinguish a rejected request from a failed write. Explain a rejection immediately. Keep unsaved work visible and available for retry.
+
+## Performance
+
+- Measure time and peak memory on the same representative workload before and after an optimization.
+- Limit preview reads and memory use. Show the readable portion and explain where parsing stopped. Leave recovery to an explicit import option.
+- Compute results incrementally where possible. Avoid scanning an entire dataset for a sample.
+- Budget caches by bytes when item sizes vary. If a cache cannot be written, reading the original data should still work.
 
 ## Compatibility
 
-- Version only data and interfaces that depend on a release. Use the application version and one shared check at the boundary. Match major and minor versions across patch releases.
-- Validate simple settings, themes, and pattern files by their contents. Keep them free of version numbers.
-- Reject incompatible data before use. Report the reason and preserve the original. Ignore invalid settings as a unit and use defaults. One bad file must not disable unrelated items.
-- Remove obsolete readers, migrations, fixtures, and tests when support ends. Keep tests for rejection, data integrity, and current behavior.
+- Validate self-contained settings by their contents. For release-dependent formats and interfaces, use the application version and a single shared compatibility check.
+- Reject incompatible data before use, explain why, and preserve the original. Isolate invalid settings so unrelated data remains available.
+- When support ends, remove obsolete readers, migrations, and fixtures. Keep tests that verify rejection without data loss.
 
 ## Interface
 
-- Fit features into existing workflows. Make each action's scope clear.
-- Keep selection controls next to the items they affect. Place warnings outside that group and keep recovery actions available even when a list is empty.
-- Reuse shared components so buttons, icons, menus, and dialogs look and behave consistently.
-- Assign colors by purpose across themes. Use consistent spacing and typography. Keep controls in place as selections change.
-- Use concise English. Describe empty states plainly and put optional help in tooltips.
+- Reuse components and interaction patterns for equivalent actions. Buttons, menus, and dialogs should share icons, keyboard behavior, and focus handling.
+- Give each color a consistent purpose across themes. Use shared spacing and typography. Avoid moving existing controls when the selection changes.
+- Place selection controls next to the items they affect. Show whether an action applies to selected items, filtered results, or the full collection.
+- Distinguish temporary results from saved work. Make the consequences of closing, deleting, or replacing data clear before the action.
+- Use concise English. Describe the current state in empty views and keep recovery actions accessible.
 
-## Tests and review
+## Verification
 
-- Test observable behavior and important edge cases. Share cases for common rules. Avoid duplicate tests and assertions tied to implementation details.
-- Test concurrent writes with separate processes when correctness depends on file locks.
-- When bugs recur, revisit the design. Fix the root cause, check other affected workflows, and add a regression test.
-- Support review findings with evidence and explain the impact.
-- Keep disposable build caches separate from review evidence. Preview the exact deletion set before cleanup and stop if it exceeds the intended scope.
-- Revisit these principles during quality reviews and before each release. Update them when decisions change.
+- Test observable outcomes, including empty inputs, boundary values, and failures. Share test cases for common rules.
+- Test concurrent changes when operations share data. Use separate processes when correctness depends on file locks.
+- When a bug recurs, identify the shared rule and check every caller. Add a regression test where the rule is enforced.
+- Support review findings with a reproducible example or a code path and explain the impact.
 
 ## Documentation
 
-- Keep general user guidance in a single README. Describe what users can do in plain English, with screenshots where helpful.
-- Leave implementation details, development history, and obvious steps out of the README. Keep contributor guidance in CONTRIBUTING.md.
+Keep general user guidance in one README. Describe what users can do and when it helps. Use screenshots where they clarify a workflow. Keep development setup, technical details, and checks in CONTRIBUTING.md.
