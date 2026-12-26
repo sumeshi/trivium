@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { createEventDispatcher, onDestroy } from 'svelte';
+  import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import type { ImportOptions } from '../../types';
   import { columnLayout, delimiterLabel, importColumnCount, importFileName, isCsvSource, recheckedSelection, withImportColumns, type ImportColumns } from '../../imports/importOptions';
   import type { ColumnMatch, createImportPreview } from '../../imports/importPreview';
   import { formatCount } from '../../utils/formatCount';
+  import { focusIfLost } from '../../utils/keyboard';
   import { displayString } from '../../ipcValues';
   import ColumnPicker from '../filters/ColumnPicker.svelte';
 
@@ -22,12 +23,19 @@
   let expanded = false;
   let choosing = false;
   let pickerOwner = '';
+  let summary: HTMLElement;
+  let sample: HTMLElement;
   $: sourceKey = selectionRevision + ':' + path;
   $: if (!expanded || disabled || pickerOwner !== sourceKey) choosing = false;
   $: if (!choosing && !matching) {
     preview.configure(expanded && !disabled && path
       ? { path, delimiter, importOptions: withImportColumns(options, selection), restoreAnnotations }
       : null, selectionRevision);
+  }
+  $: if ($state.loading && sample?.contains(document.activeElement)) {
+    void tick().then(() => {
+      if (expanded && !disabled && summary?.isConnected) focusIfLost(summary);
+    });
   }
   $: layout = $state.result ? columnLayout($state.result) : { columnSchema: '', sources: [] };
   $: sources = layout.sources;
@@ -83,10 +91,10 @@
 </script>
 
 <details class="import-preview" bind:open={expanded}>
-  <summary aria-label={previewLabel} aria-disabled={disabled || !path}
+  <summary bind:this={summary} aria-label={previewLabel} aria-disabled={disabled || !path}
     on:click={(event) => { if (disabled || !path) event.preventDefault(); }}>Preview{#if !expanded && columnCountLabel}{` (${columnCountLabel})`}{/if}</summary>
   {#if expanded && path}
-    <section aria-label="Import preview" aria-busy={$state.loading || matching}>
+    <section bind:this={sample} aria-label="Import preview" aria-busy={$state.loading || matching}>
       <div class="preview-heading">
         <span title={path}>{fileName}</span>
         {#if sources.length && !mismatch}
@@ -134,7 +142,8 @@
           {#if $state.result.truncated}<span>Limited sample</span>{/if}
         </div>
         {#if hasColumnChoices && excluded.size < sources.length && !choosing}
-          <button type="button" class="apply-columns" disabled={disabled || matching} on:click={() => dispatch('applyColumns')}>
+          <button type="button" class="apply-columns" {disabled} aria-disabled={matching || undefined}
+            on:click={() => { if (!matching) dispatch('applyColumns'); }}>
             {matching ? 'Checking files…' : 'Apply to matching files'}
           </button>
         {/if}
@@ -168,5 +177,5 @@
   .delimiter-suggestion, .apply-columns { border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--fg); padding: 4px 7px; font-size: 10px; }
   .delimiter-suggestion { margin-bottom: 5px; }
   .apply-columns { width: 100%; margin-top: 6px; font-size: 11px; }
-  button:hover:not(:disabled) { border-color: var(--accent-border); }
+  button:hover:not(:disabled, [aria-disabled="true"]) { border-color: var(--accent-border); }
 </style>

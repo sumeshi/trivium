@@ -1,5 +1,15 @@
 import { tick } from "svelte";
 
+export function focusIfLost(...targets: (HTMLElement | null | undefined)[]): void {
+  const active = document.activeElement;
+  if (active && active !== document.body && active.isConnected && !active.matches(":disabled")) return;
+  for (const target of targets) {
+    if (!target?.isConnected || target.matches(":disabled")) continue;
+    target.focus({ preventScroll: true });
+    if (document.activeElement === target) return;
+  }
+}
+
 /** Keep the active control visible, or stop on its group at the end of navigation. */
 export async function keepNavigationFocus(group?: HTMLElement | null, fallback?: HTMLElement | null): Promise<void> {
   const trigger = group?.ownerDocument.activeElement;

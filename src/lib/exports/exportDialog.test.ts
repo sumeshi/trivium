@@ -6,6 +6,7 @@ const focused=[];
 globalThis.HTMLElement=class {
  constructor(name){this.name=name;this.isConnected=true;this.disabled=false;this.hidden=false;this.tabIndex=0;}
  focus(options){document.activeElement=this;focused.push({name:this.name,options});}
+ matches(selector){return selector===":disabled" && this.disabled;}
  getClientRects(){return this.hidden?[]:[{}];}
 };
 const trigger=new HTMLElement('trigger');
@@ -16,7 +17,7 @@ const controls=[close,all,current,selected,cancel,submit];
 selected.disabled=true;
 const element=new HTMLElement('dialog');
 element.contains=target=>controls.includes(target);
-element.querySelectorAll=selector=>selector.includes(':not(:disabled)')?controls.filter(item=>!item.disabled):controls;
+element.querySelectorAll=()=>controls;
 const snapshot={query:{search:'evidence',searchColumns:['c1'],condition:null,flagFilter:'all',bookmarkedOnly:false,
  sortKey:null,sortDirection:'asc'},selection:{ids:new Set([4,9])},totalRows:100,totalFilteredRows:10,selectedCount:2,
  allColumns:['c1','c2','c3'],visibleColumns:['c1'],annotationSourceLabels:new Map([['c2','trivium-memo_2']])};

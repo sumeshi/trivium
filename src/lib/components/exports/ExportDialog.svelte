@@ -2,7 +2,7 @@
   import { incompleteParents } from '../../columns/jsonParents';
   import PanelHeader from '../PanelHeader.svelte';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
-  import { dismissOnBackdrop } from '../../utils/dialogBackdrop';
+  import { dialogControls, dismissOnBackdrop } from '../../utils/dialogBackdrop';
   import { isTabKey } from '../../utils/keyboard';
   import type { ExportOptions, ExportSnapshot } from '../../table/state';
 
@@ -53,9 +53,7 @@
       return;
     }
     if ((!isTabKey(event) && event.keyCode !== 9) || event.altKey || event.ctrlKey || event.metaKey) return;
-    const controls = [...dialogEl.querySelectorAll<HTMLElement>(
-      'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
-    )].filter(control => control.tabIndex >= 0 && control.getClientRects().length);
+    const controls = dialogControls(dialogEl);
     const first = controls[0], last = controls.at(-1);
     if (!first || !last) {
       event.preventDefault();

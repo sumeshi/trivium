@@ -49,10 +49,16 @@ export function dismissOnBackdrop(dialog: HTMLElement, dismiss: () => void) {
   } };
 }
 
-export function dialogControls(dialog: HTMLDialogElement) {
+export function dialogControls(dialog: HTMLElement) {
   return [...dialog.querySelectorAll<HTMLElement>(
-    "button, input, select, textarea, a[href], [tabindex='0']",
-  )].filter(control => !control.matches(":disabled, [tabindex='-1']") && control.getClientRects().length);
+    "button, input, select, textarea, summary, a[href], [tabindex='0']",
+  )].filter(control => control.tabIndex >= 0 && !control.matches(":disabled")
+    && (control.checkVisibility?.({ visibilityProperty: true }) ?? control.getClientRects().length > 0));
+}
+
+export function cycleDialogFocus(dialog: HTMLElement, backwards: boolean) {
+  const controls = dialogControls(dialog);
+  cycleFocus(controls.length ? controls : [dialog], backwards);
 }
 
 type ModalOptions = { closing: boolean; dismiss: () => void; initialFocus?: HTMLElement };
@@ -67,8 +73,7 @@ export function modal(dialog: HTMLDialogElement, options: ModalOptions) {
     event.stopPropagation();
     if (!isTabKey(event) || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
     event.preventDefault();
-    const controls = dialogControls(dialog);
-    cycleFocus(controls.length ? controls : [dialog], event.shiftKey);
+    cycleDialogFocus(dialog, event.shiftKey);
   };
   const update = (next: ModalOptions) => {
     options = next;

@@ -2,14 +2,15 @@
   import RecentProjects from './RecentProjects.svelte';
   import Icon from '../Icon.svelte';
   import PanelAction from '../PanelAction.svelte';
-  import { createEventDispatcher, tick } from 'svelte';
+  import { beforeUpdate, createEventDispatcher, tick } from 'svelte';
   import { fade, fly } from 'svelte/transition';
   import type { ImportOptions as ImportOptionsData, ProjectSummary } from '../../types';
   import type { createImportPreview } from '../../imports/importPreview';
   import ImportOptions from './ImportOptions.svelte';
   import ImportPreview from './ImportPreview.svelte';
   import { defaultImportOptions, importColumnCount, importFileName, isCsvSource, type ImportColumns } from '../../imports/importOptions';
-  import { createCompositionGuard, isTabKey } from '../../utils/keyboard';
+  import { cycleDialogFocus } from '../../utils/dialogBackdrop';
+  import { createCompositionGuard, focusIfLost, isTabKey } from '../../utils/keyboard';
   import type { ProjectImportFailure } from '../../stores/projects';
 
   const dispatch = createEventDispatcher();
@@ -38,6 +39,9 @@
 
   let panel: HTMLElement;
   let closeButton: HTMLButtonElement;
+  let chooseButton: HTMLButtonElement;
+  let importButton: HTMLButtonElement;
+  let cancelButton: HTMLButtonElement;
   const composition = createCompositionGuard();
   const { match } = preview;
   let selectedFile = $match?.path ?? '';
@@ -61,23 +65,27 @@
   };
   $: if (active && panel) void focusDrawer(panel);
 
+  beforeUpdate(async () => {
+    if (!active || !panel || (document.activeElement !== importButton && document.activeElement !== cancelButton)) return;
+    await tick();
+    if (active && panel?.isConnected) focusIfLost(importButton, chooseButton);
+  });
+
   export function handleKeyboard(event: KeyboardEvent): boolean {
     if (!panel || (!isTabKey(event) && event.key !== 'Escape')) return false;
     if (event.key === 'Escape' && panel.querySelector('.column-panel')) return false;
     event.stopImmediatePropagation();
-    if (composition.blocksShortcut(event)) return true;
+    if (composition.blocksShortcut(event)) {
+      if (isTabKey(event)) event.preventDefault();
+      return true;
+    }
     event.preventDefault();
     if (event.key === 'Escape') {
       dispatch('close');
       return true;
     }
 
-    const controls = [...panel.querySelectorAll<HTMLElement>('button,input,select,textarea,summary,[tabindex]')]
-      .filter(control => control.tabIndex >= 0 && !control.matches(':disabled') && control.getClientRects().length > 0);
-    const index = controls.findIndex(control => control === document.activeElement);
-    const next = index < 0 ? (event.shiftKey ? controls.length - 1 : 0)
-      : (index + (event.shiftKey ? controls.length - 1 : 1)) % controls.length;
-    (controls[next] ?? panel).focus();
+    cycleDialogFocus(panel, event.shiftKey);
     return true;
   }
 </script>
@@ -116,7 +124,7 @@
 
     <div class="drawer-content">
       <section class="import-panel">
-        <button class="button choose-file full" disabled={creating}
+        <button class="button choose-file full" bind:this={chooseButton} disabled={creating}
           on:click={() => dispatch('pickCsv')}>
           <Icon name="folder" />
           Choose files
@@ -193,15 +201,17 @@
 
         <button
           class="button primary full"
-          disabled={!canCreateProject}
-          on:click={() => dispatch('createProject')}
+          bind:this={importButton}
+          disabled={!creating && !canCreateProject}
+          aria-disabled={creating || undefined}
+          on:click={() => { if (!creating && canCreateProject) dispatch('createProject'); }}
         >
           {creating ? (cancellingImport ? 'Cancelling…' : importProgress ? `Importing ${importProgress.index} / ${importProgress.total}…` : 'Importing…') : 'Import and open'}
         </button>
         {#if creating && importProgress}
           <div class="import-progress">
             <p class="import-help" role="status" title={importProgress.fileName}>{importProgress.fileName}</p>
-            <button type="button" class="button cancel-import" aria-label="Cancel import" disabled={cancellingImport}
+            <button type="button" class="button cancel-import" bind:this={cancelButton} aria-label="Cancel import" disabled={cancellingImport}
               on:click={() => dispatch('cancelImport')}>Cancel</button>
           </div>
         {/if}
@@ -326,7 +336,7 @@
     border-color: var(--accent-fill-border);
   }
 
-  .button.primary:hover {
+  .button.primary:hover:not(:disabled, [aria-disabled="true"]) {
     filter: brightness(1.06);
   }
 
@@ -334,7 +344,7 @@
   .button.choose-file:hover:not(:disabled) { border-color: var(--accent-border); background: var(--accent-soft); }
   .button.cancel-import { height: 26px; padding: 0 8px; border-color: var(--border); color: var(--fg); background: var(--surface); font-size: 11px; }
 
-  .button:disabled {
+  .button:disabled, .button[aria-disabled="true"] {
     opacity: 0.45;
     cursor: not-allowed;
   }

@@ -32,10 +32,13 @@ def verify_recent_batch(web, root: Path, evidence: Path) -> None:
     web.named("Choose columns to import", ".workspace-drawer")
     web.tap(web.node('#import-columns label[title="Raw"]'))
     web.press("\ue00c")
-    web.named("Apply to matching files", ".import-preview")
+    wait_for(lambda: web.script("return document.activeElement.matches('.import-preview summary');"),
+             bool, "refreshing the preview keeps focus on its summary")
+    web.named("Apply to matching files", ".import-preview", keyboard=True)
     wait_for(lambda: web.script("return [...document.querySelectorAll('.pending-files button')].map(e=>e.querySelector('.column-count')?.textContent??null)"),
              lambda counts: counts == ["3/4 columns", "3/4 columns", None],
              "only complete matching headers share the selection")
+    assert web.script("return document.activeElement.matches('.apply-columns');")
     _settle(web)
     web.screenshot(evidence / "import-matching-columns.png")
     web.click(web.node(".import-options summary"))

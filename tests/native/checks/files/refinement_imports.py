@@ -30,15 +30,23 @@ def _cancel_import_and_retry(web, source: Path, report: dict) -> dict:
     wait_for(lambda: web.script("return document.querySelector('.pending-file')?.textContent.trim();"),
              lambda name: name == source.name, "cancel fixture is selected")
     web.choose('select[aria-label="CSV delimiter"]', ";")
+    web.script("document.querySelector('.import-options summary').focus();")
+    web.press("\ue004")
+    assert web.script("return document.activeElement.matches('.import-panel .primary');")
+    web.press("\ue004", modifier="shift")
+    assert web.script("return document.activeElement.matches('.import-options summary');")
+    web.press("\ue004")
     start = web.checkpoint()
     web.script("window.__workspaceBeforeCommit={name:'create_project',ready:false};")
     try:
-        web.named("Import and open", ".workspace-drawer")
+        web.press("\ue007")
         wait_for(lambda: web.script("return !!window.__workspaceBeforeCommit?.ready;"),
                  bool, "import is held before admission to the real native engine")
         pending = next(entry for entry in web.trace(after=start) if entry["name"] == "create_project")
         assert pending["requestId"] and not pending["dispatched"], pending
-        web.named("Cancel import", ".workspace-drawer")
+        web.press("\ue004")
+        assert web.script("return document.activeElement.matches('.cancel-import');")
+        web.press("\ue007")
         cancelled = wait_for(lambda: next((entry for entry in web.trace(after=start)
                              if entry["name"] == "cancel_operation_request" and "result" in entry), None),
                              bool, "Cancel import reaches the native operation registry")
@@ -59,6 +67,7 @@ def _cancel_import_and_retry(web, source: Path, report: dict) -> dict:
         failures:document.querySelectorAll('.import-failures li').length};
     """), bool, "cancelled import is ready to retry")
     assert preserved == {"file": source.name, "delimiter": ";", "failures": 0}, preserved
+    assert web.script("return document.activeElement.matches('.import-panel .primary');")
     assert not any(item["meta"].get("source_file_name") == source.name for item in web.saved_projects())
 
     web.named("Import and open", ".workspace-drawer")
