@@ -33,6 +33,10 @@ def _retry_column(web: WorkspaceView, label: str, column: str, command: str) -> 
                  lambda text: bool(text and command in text), f"{command} failure")
     finally:
         web.script("window.__restoreAnalysisFetch();")
+    if label == "Stats column" and command == "histogram":
+        # The independent value list moves Retry as soon as column stats arrive.
+        wait_for(lambda: web.script("return !!document.querySelector('.stats-panel [aria-label=\"Most frequent values\"] .value-count-row');"),
+                 bool, "statistics above the histogram retry")
     before = web.checkpoint()
     web.named("Retry", ".panel-error")
     return before
