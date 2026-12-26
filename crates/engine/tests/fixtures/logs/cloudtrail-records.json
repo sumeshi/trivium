@@ -1,0 +1,4 @@
+[
+  {"eventTime":"2026-01-01T00:00:04Z","eventSource":"s3.amazonaws.com","eventName":"ListBuckets","userIdentity":{"type":"IAMUser","userName":"alex"},"sourceIPAddress":"203.0.113.42"},
+  {"eventTime":"2026-01-01T00:00:05Z","eventSource":"s3.amazonaws.com","eventName":"GetBucketLocation","userIdentity":{"type":"IAMUser","userName":"alex"},"sourceIPAddress":"203.0.113.42","requestParameters":{"bucketName":"example-reports"}}
+]

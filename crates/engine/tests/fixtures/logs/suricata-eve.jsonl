@@ -1,0 +1,2 @@
+{"timestamp":"2025-12-31T18:59:58.145600-0500","event_type":"http","src_ip":"203.0.113.42","dest_ip":"192.0.2.10","dest_port":80,"proto":"TCP","http":{"hostname":"portal.example.test","url":"/login","http_method":"GET","status":200}}
+{"timestamp":"2025-12-31T19:00:03.000001-0500","event_type":"http","src_ip":"203.0.113.42","dest_ip":"192.0.2.10","dest_port":80,"proto":"TCP","http":{"hostname":"portal.example.test","url":"/files/report%20draft.pdf","http_method":"GET","status":200}}

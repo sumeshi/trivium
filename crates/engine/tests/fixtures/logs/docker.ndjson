@@ -1,0 +1,2 @@
+{"log":"GET /login 200\n","stream":"stdout","time":"2025-12-31T23:59:58.123456789Z"}
+{"log":"GET /files/report%20draft.pdf 200\n","stream":"stdout","time":"2026-01-01T00:00:03.000000001Z"}

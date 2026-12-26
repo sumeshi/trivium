@@ -1,0 +1,3 @@
+Level,Date and Time,Source,Event ID,Task Category
+Information,12/31/2025 11:59:59 PM,Microsoft-Windows-Security-Auditing,4625,Logon
+Information,1/1/2026 12:00:02 AM,Microsoft-Windows-Security-Auditing,4624,Logon
