@@ -47,9 +47,14 @@ function embeddedCandidate(token: string, before = '', after = ''): boolean {
   return /[\d+/=]/.test(token) || (token.length >= 6 && /[A-Z]/.test(token) && /[a-z]/.test(token));
 }
 
-function percent(run: string): string | null {
+function percent(run: string, partial: boolean): string | null {
   try {
-    return readable(decodeURIComponent(run));
+    if (!partial) return readable(decodeURIComponent(run));
+    // A preview can end inside either a %HH escape or a multi-byte character.
+    const bytes = new Uint8Array(Math.floor(run.length / 3));
+    for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(run.slice(3 * i + 1, 3 * i + 3), 16);
+    const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+    return readable(decoder.decode(bytes, { stream: true }));
   } catch {
     return null;
   }
@@ -72,12 +77,14 @@ function decode(value: string, format: DecodeFormat, truncated: boolean): string
     return decoded === null ? null : value.replace(token, () => decoded);
   }
 
-  const pattern = format === 'percent' ? /(?:%[\da-fA-F]{2})+/g : /[A-Za-z0-9+/]+={0,2}/g;
+  const escapes = truncated ? /(?:%[\da-f]{2})+(?:%[\da-f]?$)?/gi : /(?:%[\da-f]{2})+/gi;
+  const pattern = format === 'percent' ? escapes : /[A-Za-z0-9+/]+={0,2}/g;
   const result = value.replace(pattern, (token, start: number) => {
-    if (format === 'percent') return percent(token) ?? token;
     const end = start + token.length;
+    const partial = truncated && end === value.length;
+    if (format === 'percent') return percent(token, partial) ?? token;
     if (!embeddedCandidate(token, value[start - 1], value[end])) return token;
-    return base64(token, truncated && end === value.length) ?? token;
+    return base64(token, partial) ?? token;
   });
   return result === value ? null : result;
 }

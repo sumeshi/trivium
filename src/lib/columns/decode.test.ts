@@ -64,6 +64,19 @@ test('previews decode complete characters at a cut without relaxing validation o
   assert.equal(decodeText('a%20b%E3%81%', 'percent', true), 'a b%E3%81%');
 });
 
+test('URL previews keep every complete character when the last escape or UTF-8 sequence is cut', () => {
+  const url = 'https://example.test/?q=';
+  const unit = encodeURIComponent('雪');
+  const source = url + unit.repeat(40);
+  for (let end = 250; end <= 260; end++) {
+    const complete = Math.floor((end - url.length) / unit.length);
+    assert.equal(decodeText(source.slice(0, end), 'percent', true), url + '雪'.repeat(complete));
+  }
+  assert.equal(decodeText(source.slice(0, 256), 'percent'), null);
+  assert.equal(decodeText(url + '%41%FF', 'percent', true), null);
+  assert.equal(decodeText(url + '%2520%2B%', 'percent', true), url + '%20+');
+});
+
 test('long row details show a bounded decoded preview and mark the cutoff', () => {
   const limit = 64 * 1024;
   const token = 'YWJj'.repeat(limit / 4);
