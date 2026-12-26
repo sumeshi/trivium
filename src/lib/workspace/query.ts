@@ -1,6 +1,6 @@
 import { get } from "svelte/store";
 import type { Backend, QueryProjectRowsResponse } from "../backend";
-import { readSnapshot, type AnnotationSnapshot } from "../annotations/annotationVersions.ts";
+import { confirmAnnotationPage, readSnapshot, type AnnotationSnapshot } from "../annotations/annotationVersions.ts";
 import type { QueryFilters, QuerySpec } from "../types";
 import { filterSignature } from "../filters/searchScope.ts";
 import { fittedPageSize, projectedPageSize } from "../table/pageCache.ts";
@@ -341,6 +341,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                   }
                 }
                 workspace.applyAnnotationCounts(response.annotated_total, response.annotated_filtered);
+                confirmAnnotationPage(projectId, snapshot);
                 request.observers?.forEach(observe => observe(response));
                 timing?.mark("published");
                 options.summary(response.annotated_total);

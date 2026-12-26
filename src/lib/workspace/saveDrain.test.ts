@@ -92,7 +92,7 @@ test("the whole accepted bulk flow survives a close while its preview is pending
   const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
   Object.defineProperty(globalThis, "window", { value: {}, configurable: true });
   mockIPC(async command => {
-    if (command === "bulk_preview") { calls.push("preview"); await preview.promise; return { count: 1, previewToken: "checked" }; }
+    if (command === "bulk_preview") { calls.push("preview"); await preview.promise; return { count: 1, annotation_snapshot: { revision: 0 }, previewToken: "checked" }; }
     assert.equal(command, "bulk_update");
     calls.push("update"); await update.promise; return { updated: 1 };
   });

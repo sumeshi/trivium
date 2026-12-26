@@ -90,6 +90,7 @@ fn expected_rejections_do_not_poison_the_save_failure_ledger() {
         AppError::MemoConflict,
         AppError::InvalidIocRules("Invalid IOC rule.".into()),
         AppError::BulkUndoRejected(BulkUndoRejection::NoOperation),
+        AppError::BulkUndoRejected(BulkUndoRejection::ReviewChanged),
         AppError::BulkUndoRejected(BulkUndoRejection::AnnotationChanged),
     ] {
         let expected = match &rejection {

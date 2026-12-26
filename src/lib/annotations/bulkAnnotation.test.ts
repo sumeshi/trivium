@@ -167,12 +167,12 @@ import { get } from 'svelte/store';
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
 import { createBackend } from './src/lib/backend.ts';
 import { createWorkspaceController } from './src/lib/workspace/controller.ts';
-import { annotationChanges, annotationVersions } from './src/lib/annotations/annotationVersions.ts';
+import { annotationChanges, annotationVersions, confirmAnnotationPage } from './src/lib/annotations/annotationVersions.ts';
 import { createWorkspaceAnnotationObserver } from './src/lib/workspace/annotations.ts';
 globalThis.window = {};
 let reply;
 mockIPC(command => {
-  if (command === 'bulk_preview') return { count: 1, previewToken: 'checked' };
+  if (command === 'bulk_preview') return { count: 1, previewToken: 'checked', annotation_snapshot: workspace.annotationSnapshot() };
   assert.ok(command === 'bulk_update' || command === 'bulk_undo');
   if (reply.rejection) throw reply;
   // Let a page observe Undo before the write response reaches the UI.
@@ -202,6 +202,7 @@ async function run(operation, result, changed) {
   if (result.rejection) assert.equal(panel.$capture_state().operationError, result.rejection);
   else {
     workspace.observeAnnotations(result);
+    confirmAnnotationPage("case", result);
     assert.equal(panel.$capture_state().count, result.updated);
     assert.equal(get(workspace.bulkEditor).draft, null);
   }
@@ -303,7 +304,7 @@ for(const [target,changeProject,selectionOnly] of [
  ['filtered',false,true],['selection',false,true],
 ]){
  const workspace=createWorkspaceController();globalThis.__workspace=workspace;
- const owner='origin-'+target;
+ const owner='origin-'+target+changeProject+selectionOnly;
  workspace.currentProjectId.set(owner);
  workspace.projectDetail.set({project:{meta:{id:owner,total_records:2}},columns:['c1']});
  workspace.queryCountKnown.set(true);workspace.totalFilteredRows.set(2);
@@ -334,7 +335,7 @@ for(const [target,changeProject,selectionOnly] of [
   workspace.sortKey.set('c1');workspace.sortDirection.set('desc');
   workspace.rowSelection.set({ ids: new Set([1]) });workspace.totalFilteredRows.set(1);
  }
- release({count:2,previewToken:'token-for-captured-scope'});await running;await tick();
+ release({count:2,annotation_snapshot: {revision:0},previewToken:'token-for-captured-scope'});await running;await tick();
  if(target==='all'){
   for(const field of ['search','searchColumns','rowIndices','flagFilter','bookmarkedOnly','sortKey','sortDirection','condition'])
    assert.equal(requests[0][field],null,field+' does not enter the All rows token');
@@ -439,7 +440,7 @@ let rejectWrite;const pending=new Promise((resolve,reject)=>{rejectWrite=reject;
 const calls=[];
 mockIPC(async command=>{
  calls.push(command);
- if(command==='bulk_preview')return {count:1,previewToken:'checked-target'};
+ if(command==='bulk_preview')return {count:1,annotation_snapshot:{revision:0},previewToken:'checked-target'};
  assert.equal(command,'bulk_update');return pending;
 });
 const workspace=createWorkspaceController();globalThis.__workspace=workspace;

@@ -1,6 +1,6 @@
 import { derived, get, writable } from "svelte/store";
-import type { AnnotationPatch, Backend, BulkAnnotateArgs } from "../backend";
-import type { BulkApplied } from "../types";
+import type { AnnotationPatch, BulkAnnotateArgs, BulkUpdateArgs } from "../backend";
+import type { BulkApplied, BulkCount } from "../types";
 import { selectionTarget, type RowSnapshot } from "../table/selection.ts";
 import { BulkPreviewStaleError, isBulkPreviewStale } from "../errors.ts";
 
@@ -106,7 +106,10 @@ export function buildBulkAnnotateArgs(input: Pick<RowSnapshot, "selection" | "qu
 
 /** One checked transaction; the backend reserves its per-case queue before calling. */
 export async function applyBulkAnnotation(
-  api: Pick<Backend, "bulkPreview" | "bulkUpdate">,
+  api: {
+    bulkPreview(args: BulkAnnotateArgs): Promise<BulkCount>;
+    bulkUpdate(args: BulkUpdateArgs): Promise<BulkApplied>;
+  },
   args: BulkAnnotateArgs,
   options: {
     isCurrent: () => boolean;

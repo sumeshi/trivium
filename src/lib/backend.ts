@@ -6,11 +6,16 @@ import type { FormatDefinition, FormatCatalog, FormatCatalogEntry } from "./patt
 import type { ExtractBackend, ExtractPayload } from "./patterns/extractTypes";
 import type { ComparedRow } from "./analysis/compare";
 import type { NearbyIntent } from "./analysis/nearbyEvents";
-import { conditionTags, markAnnotationsChanged, markBulkAnnotationsChanged, forgetAnnotationVersion } from "./annotations/annotationVersions.ts";
+import {
+  captureAnnotationReview, conditionTags, forgetAnnotationVersion, markAnnotationsChanged, markBulkAnnotationsChanged, sameSnapshot,
+} from "./annotations/annotationVersions.ts";
 import { acceptSave, trackAcceptedSave } from "./workspace/saveDrain.ts";
 import { waitForWorkspaceSave } from "./workspace/session.ts";
 import { applyBulkAnnotation } from "./annotations/bulkAnnotation.ts";
-import { importSourceErrorMessage, isJobCancelled, isMemoConflict, isResultChanged, requestsAnnotationRefresh, rethrowStorageRejection } from "./errors.ts";
+import {
+  importSourceErrorMessage, isJobCancelled, isMemoConflict, isResultChanged, requestsAnnotationRefresh,
+  rethrowStorageRejection, StorageRejectedError,
+} from "./errors.ts";
 import { IocRuleSourceError, isIocRuleSourceError, persistAndApplyIocRule, type ApplyIocRuleArgs, type IocApplyProgress, type IocApplyResult } from "./annotations/iocRules.ts";
 import type {
   IocEntry,
@@ -259,9 +264,7 @@ export interface Backend extends ExtractBackend {
   countLog(args: Wire.LogQuery & RequestOwned): Promise<Wire.LogCount>;
   openLogsCsv(args: Wire.OpenLogsPayload & RequestOwned): Promise<ProjectSummary>;
   openNearbyCsv(args: NearbyIntent & RequestOwned): Promise<ProjectSummary>;
-  bulkPreview(args: BulkAnnotateArgs): Promise<BulkCount>;
   bulkApply(args: BulkAnnotateArgs, isCurrent: () => boolean): Promise<BulkApplied | null>;
-  bulkUpdate(args: BulkUpdateArgs): Promise<BulkApplied>;
   bulkUndo(args: BulkUndoArgs): Promise<BulkApplied>;
   saveIocs(args: SaveIocsArgs): Promise<void>;
   applyIocRule(args: ApplyIocRuleArgs, progress: IocApplyProgress): Promise<IocApplyResult>;
@@ -344,6 +347,18 @@ function invokeResult<T>(
 ): Promise<T> {
   if (args.expectedResultToken) payload.expectedResultToken = args.expectedResultToken;
   return invokeOwned<T>(command, { payload }, args).catch(error => rethrowConflict([args.projectId], error));
+}
+
+function queueBulkWrite<T>(projectId: string, write: (expected: Wire.AnnotationVersion) => Promise<T>): Promise<T> {
+  const review = captureAnnotationReview(projectId);
+  return queueAnnotationWrite(projectId, async () => {
+    const expected = review();
+    if (!expected) {
+      markBulkAnnotationsChanged(projectId);
+      throw new StorageRejectedError("Annotations changed. Wait for the rows to refresh and review them before retrying.");
+    }
+    return write(expected);
+  }, { expectedFailure: error => isResultChanged(error) || isIocRuleSourceError(error) });
 }
 
 function bulkFields(args: BulkAnnotateArgs) {
@@ -592,11 +607,15 @@ class NativeBackend implements Backend {
     return this.openAnalysisCsv("open_nearby_csv", args, "Nearby events");
   }
 
-  async bulkPreview(args: BulkAnnotateArgs): Promise<BulkCount> {
+  private async bulkPreview(args: BulkAnnotateArgs, expected: Wire.AnnotationVersion): Promise<BulkCount> {
     const { projectId } = args;
     const preview = await invokeResult<Wire.BulkCount>("bulk_preview", bulkFields(args), args);
     // Empty targets skip the write, so this is the only snapshot we will receive.
     if (preview.count === 0) markBulkAnnotationsChanged(projectId, { updated: 0, ...preview.annotation_snapshot });
+    else if (!sameSnapshot(preview.annotation_snapshot, expected)) {
+      markBulkAnnotationsChanged(projectId);
+      throw new StorageRejectedError("Annotations changed. Review the current rows before applying again.");
+    }
     return preview;
   }
 
@@ -605,21 +624,14 @@ class NativeBackend implements Backend {
     const snapshot = structuredClone(args);
     // Reserve the whole Apply before its internal preview: an export or later
     // edit must not overtake the user's accepted operation while it counts rows.
-    return queueAnnotationWrite(snapshot.projectId, () => this.performBulkApply(snapshot, isCurrent),
-      { expectedFailure: isResultChanged });
+    return queueBulkWrite(snapshot.projectId, expected => this.performBulkApply(snapshot, isCurrent, expected));
   }
 
-  private performBulkApply(args: BulkAnnotateArgs, isCurrent: () => boolean): Promise<BulkApplied | null> {
+  private performBulkApply(args: BulkAnnotateArgs, isCurrent: () => boolean, expected: Wire.AnnotationVersion): Promise<BulkApplied | null> {
     return applyBulkAnnotation({
-      bulkPreview: payload => this.bulkPreview(payload),
+      bulkPreview: payload => this.bulkPreview(payload, expected),
       bulkUpdate: payload => this.performBulkUpdate(payload),
     }, args, { isCurrent });
-  }
-
-  bulkUpdate(args: BulkUpdateArgs): Promise<BulkApplied> {
-    const snapshot = structuredClone(args);
-    return queueAnnotationWrite(snapshot.projectId, () => this.performBulkUpdate(snapshot),
-      { expectedFailure: isResultChanged });
   }
 
   private async performBulkUpdate(args: BulkUpdateArgs): Promise<BulkApplied> {
@@ -630,8 +642,10 @@ class NativeBackend implements Backend {
 
   async bulkUndo(args: BulkUndoArgs): Promise<BulkApplied> {
     const snapshot = structuredClone(args);
-    return queueAnnotationWrite(snapshot.projectId, async () => {
-      const result = await invokeResult<Wire.BulkApplied>("bulk_undo", { projectId: snapshot.projectId }, snapshot);
+    return queueBulkWrite(snapshot.projectId, async expectedAnnotations => {
+      const result = await invokeOwned<Wire.BulkApplied>("bulk_undo", {
+        payload: { projectId: snapshot.projectId }, expectedAnnotations,
+      }, snapshot).catch(error => rethrowConflict([snapshot.projectId], error));
       markBulkAnnotationsChanged(snapshot.projectId, result);
       return result;
     });
@@ -644,11 +658,10 @@ class NativeBackend implements Backend {
   applyIocRule(args: ApplyIocRuleArgs, progress: IocApplyProgress): Promise<IocApplyResult> {
     const snapshot = structuredClone(args);
     // Reserve before saving definitions so later edits and exports cannot overtake Apply.
-    return queueAnnotationWrite(snapshot.projectId, () => persistAndApplyIocRule({
+    return queueBulkWrite(snapshot.projectId, expected => persistAndApplyIocRule({
       saveIocs: payload => this.performSaveIocs(payload),
-      bulkApply: (payload, isCurrent) => this.performBulkApply(payload, isCurrent),
-    }, snapshot, progress), { expectedFailure: error =>
-      isIocRuleSourceError(error) || isResultChanged(error) });
+      bulkApply: (payload, isCurrent) => this.performBulkApply(payload, isCurrent, expected),
+    }, snapshot, progress));
   }
 
   private performSaveIocs(args: SaveIocsArgs): Promise<void> {

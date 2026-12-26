@@ -4,8 +4,8 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { createBackend } from "../backend.ts";
 import { flushAllSaves } from "../workspace/saveDrain.ts";
 import { get } from "svelte/store";
-import { annotationVersions, forgetAnnotationVersion } from "./annotationVersions.ts";
-import type { BulkAnnotateArgs, BulkUpdateArgs, BulkUndoArgs, UpdateFlagArgs } from "../backend.ts";
+import { annotationVersions, confirmAnnotationPage, forgetAnnotationVersion, invalidateAnnotationAnalyses } from "./annotationVersions.ts";
+import type { BulkAnnotateArgs, BulkUndoArgs, UpdateFlagArgs } from "../backend.ts";
 
 function deferred() {
   let resolve!: () => void;
@@ -53,7 +53,7 @@ test("a stale bulk preview refreshes the results without blocking a retry, expor
     const projectId = reason;
     let attempts = 0;
     await withBackend(async command => {
-      if (command === "bulk_preview") return { count: 1, previewToken: "token" };
+      if (command === "bulk_preview") return { count: 1, annotation_snapshot: { revision: 0 }, previewToken: "token" };
       if (command === "bulk_update") {
         if (++attempts === 1) throw { rejection: reason };
         return { updated: 1 };
@@ -72,6 +72,66 @@ test("a stale bulk preview refreshes the results without blocking a retry, expor
   }
 });
 
+test("a stale screen cannot replace notes or apply an IOC until the rows have refreshed", async () => {
+  for (const operation of ["replace", "clear", "ioc"]) {
+    const projectId = `external-edit-${operation}`;
+    const previous = { revision: 2, generation: "original" };
+    const edited = { revision: operation === "clear" ? 2 : 3, generation: "external" };
+    invalidateAnnotationAnalyses(projectId, previous);
+    confirmAnnotationPage(projectId, previous);
+    let updates = 0;
+    await withBackend(command => {
+      if (command === "save_iocs") return;
+      if (command === "bulk_preview") return { count: 1, annotation_snapshot: edited, previewToken: "checked" };
+      if (command === "export_project") return { rows: 1 };
+      assert.equal(command, "bulk_update");
+      updates++;
+      return { updated: 1, revision: edited.revision + 1 };
+    }, async api => {
+      const rule = { query: "alert", tag: "", flag: "critical" };
+      const apply = () => operation === "ioc"
+        ? api.applyIocRule({ projectId, entries: [rule], expected: [rule], index: 0, saveDefinitions: false }, () => {})
+        : api.bulkApply({ projectId, target: "selection", rowIndices: [1], memo: operation === "clear" ? null : "replace" }, () => true);
+      await assert.rejects(apply(), /Annotations changed/);
+      assert.equal(updates, 0);
+      assert.equal(get(annotationVersions)[projectId].generation, previous.generation);
+      await api.exportProject({ projectId, destination: "/synthetic/rows.csv" });
+      await flushAllSaves();
+      invalidateAnnotationAnalyses(projectId, edited);
+      confirmAnnotationPage(projectId, edited);
+      await apply();
+      assert.equal(updates, 1);
+    });
+    forgetAnnotationVersion(projectId);
+  }
+});
+
+test("a background read cannot authorize an already queued Apply or Undo", async () => {
+  const projectId = "queued-review";
+  const reviewed = { revision: 1, generation: "seen" };
+  const changed = { revision: 2, generation: "external" };
+  invalidateAnnotationAnalyses(projectId, reviewed);
+  confirmAnnotationPage(projectId, reviewed);
+  const held = deferred();
+  await withBackend(async (command, args) => {
+    if (command === "export_project") { await held.promise; return { rows: 1 }; }
+    if (command === "bulk_preview") return { count: 1, annotation_snapshot: changed, previewToken: "new" };
+    assert.equal(command, "bulk_undo");
+    assert.deepEqual((args as Record<string, unknown>).expectedAnnotations, reviewed);
+    throw { rejection: "Annotations changed.", refreshAnnotations: true };
+  }, async api => {
+    const previous = api.exportProject({ projectId, destination: "/synthetic/rows.csv" });
+    const apply = api.bulkApply({ projectId, target: "all", memo: "reviewed" }, () => true);
+    const undo = api.bulkUndo({ projectId });
+    invalidateAnnotationAnalyses(projectId, changed);
+    confirmAnnotationPage(projectId, changed);
+    held.resolve();
+    await Promise.all([previous, assert.rejects(apply, /Annotations changed/), assert.rejects(undo, /Annotations changed/)]);
+    await flushAllSaves();
+  });
+  forgetAnnotationVersion(projectId);
+});
+
 test("the whole Apply follows earlier edits and precedes export and later edits, even while its preview waits", async () => {
   const first = deferred(), preview = deferred(), output = deferred();
   const order: string[] = [];
@@ -83,11 +143,11 @@ test("the whole Apply follows earlier edits and precedes export and later edits,
     if (command === "update_flag") {
       if (p.flag === "safe") await first.promise;
       flag = String(p.flag); order.push(flag);
-      return { entry: { flag }, revision: ++revision, flaggedRecords: 1 };
+      return { entry: { flag }, revision: ++revision, generation: "local", flaggedRecords: 1, change: { previousFlag: "", flag } };
     }
     if (command === "bulk_preview") {
       assert.equal(flag, "safe"); order.push("preview"); await preview.promise;
-      return { count: 1, previewToken: "after-first-save" };
+      return { count: 1, annotation_snapshot: { revision, generation: "local" }, previewToken: "after-first-save" };
     }
     if (command === "bulk_update") {
       assert.equal(p.previewToken, "after-first-save");
@@ -123,7 +183,7 @@ test("an Apply freezes case, selection and patch before it waits for another sav
     const p = (args as { payload: Record<string, unknown> }).payload;
     if (command === "update_flag") { await held.promise; return { entry: { flag: "safe" }, revision: 1, flaggedRecords: 1 }; }
     payloads.push(p);
-    return command === "bulk_preview" ? { count: 1, previewToken: "captured" } : { updated: 1 };
+    return command === "bulk_preview" ? { count: 1, annotation_snapshot: { revision: 0 }, previewToken: "captured" } : { updated: 1 };
   }, async api => {
     const first = api.updateFlag({ projectId: "apply-captured", rowIndex: 0, flag: "safe" });
     const args: BulkAnnotateArgs = { projectId: "apply-captured", target: "selection", rowIndices: [2], add_tags: ["original"],
@@ -175,8 +235,10 @@ test("empty bulk and IOC previews reconcile external changes without writing or 
     const result = await api.applyIocRule({ projectId, entries, expected: entries, index: 0, saveDefinitions: false }, () => {});
     assert.equal(result.updated, 0);
     assert.equal(get(annotationVersions)[projectId].generation, snapshot.generation);
+    await assert.rejects(api.bulkUndo({ projectId }), /Annotations changed/);
+    confirmAnnotationPage(projectId, snapshot);
     assert.deepEqual(await api.bulkApply({ projectId, target: "filtered", flag: "critical" }, () => true), { updated: 0 });
-    assert.equal(get(annotationVersions)[projectId].all, 1);
+    assert.equal(get(annotationVersions)[projectId].all, 2);
     await api.exportProject({ projectId, destination: "/synthetic/empty.csv" });
     assert.deepEqual(calls, ["save_iocs", "bulk_preview", "bulk_preview", "export_project"]);
   });
@@ -190,7 +252,7 @@ test("rejections in either bulk stage leave export and close available", async (
   ]) {
     await withBackend(command => {
       if (command === stage) throw { rejection };
-      if (command === "bulk_preview") return { count: 1, previewToken: "checked" };
+      if (command === "bulk_preview") return { count: 1, annotation_snapshot: { revision: 0 }, previewToken: "checked" };
       assert.equal(command, "export_project");
       return { rows: 1 };
     }, async api => {
@@ -219,26 +281,35 @@ test("a failed accepted Apply stops the already queued export before it can writ
   });
 });
 
-test("queued low-level annotation commands cannot be retargeted by later argument mutations", async () => {
+test("queued Undo keeps its project and follows earlier local saves", async () => {
+  const projectId = "local-edits";
   const held = deferred();
-  const seen: Array<[string, Record<string, unknown>]> = [];
+  const order: string[] = [];
   await withBackend(async (command, args) => {
-    const p = (args as { payload: Record<string, unknown> }).payload;
-    if (command === "update_flag" && p.row_index === 0) { await held.promise; return { entry: { flag: "safe" }, revision: 1, flaggedRecords: 1 }; }
-    seen.push([command, p]);
-    return command === "update_flag" ? { entry: { memo: p.memo, tags: p.tags }, revision: 2, flaggedRecords: 1 } : { updated: 1 };
+    const { payload, expectedAnnotations } = args as { payload: Record<string, unknown>; expectedAnnotations: unknown };
+    assert.equal(payload.projectId, projectId);
+    order.push(command);
+    if (command === "update_flag") {
+      await held.promise;
+      assert.equal(payload.row_index, 2);
+      assert.equal(payload.memo, "original");
+      assert.deepEqual(payload.tags, ["review"]);
+      return { entry: { memo: payload.memo }, change: { tagsChanged: true }, revision: 1, generation: "mine" };
+    }
+    if (command === "bulk_preview") return { count: 1, previewToken: "ok", annotation_snapshot: { revision: 1, generation: "mine" } };
+    if (command === "bulk_update") return { updated: 1, revision: 2, generation: "bulk" };
+    assert.equal(command, "bulk_undo");
+    assert.deepEqual(expectedAnnotations, { revision: 2, generation: "bulk" });
+    return { updated: 1, revision: 3 };
   }, async api => {
-    const first = api.updateFlag({ projectId: "raw-captured", rowIndex: 0, flag: "safe" });
-    const note: UpdateFlagArgs = { projectId: "raw-captured", rowIndex: 2, memo: "original", tags: ["review"] };
-    const bulk: BulkUpdateArgs = { projectId: "raw-captured", target: "selection", rowIndices: [2], add_tags: ["bulk"], previewToken: "checked" };
-    const undo: BulkUndoArgs = { projectId: "raw-captured" };
-    const pending = [first, api.updateFlag(note), api.bulkUpdate(bulk), api.bulkUndo(undo)];
-    note.projectId = bulk.projectId = undo.projectId = "other";
-    note.rowIndex = 99; note.memo = "changed"; note.tags!.push("changed"); bulk.rowIndices!.push(99); bulk.add_tags!.push("changed");
-    held.resolve(); await Promise.all(pending);
-    assert.deepEqual(seen.map(([command]) => command), ["update_flag", "bulk_update", "bulk_undo"]);
-    assert.ok(seen.every(([, p]) => p.projectId === "raw-captured"));
-    assert.equal(seen[0][1].row_index, 2); assert.equal(seen[0][1].memo, "original"); assert.deepEqual(seen[0][1].tags, ["review"]);
-    assert.deepEqual(seen[1][1].rowIndices, [2]); assert.deepEqual(seen[1][1].add_tags, ["bulk"]);
+    const note: UpdateFlagArgs = { projectId, rowIndex: 2, memo: "original", tags: ["review"] };
+    const undo: BulkUndoArgs = { projectId };
+    const pending = [api.updateFlag(note), api.bulkApply({ projectId, target: "all", add_tags: ["bulk"] }, () => true), api.bulkUndo(undo)];
+    note.projectId = undo.projectId = "other";
+    note.rowIndex = 99; note.memo = "changed"; note.tags!.push("changed");
+    held.resolve();
+    await Promise.all(pending);
+    assert.deepEqual(order, ["update_flag", "bulk_preview", "bulk_update", "bulk_undo"]);
   });
+  forgetAnnotationVersion(projectId);
 });

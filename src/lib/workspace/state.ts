@@ -343,11 +343,11 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     snapshot: AnnotationSnapshot,
     { ownEdit, verifiedToken }: { ownEdit?: boolean; verifiedToken?: string } = {},
   ): boolean {
+    const projectId = get(currentProjectId);
+    if (projectId) invalidateAnnotationAnalyses(projectId, snapshot);
     if (sameSnapshot(lastSnapshot, snapshot)) return false;
     const unseenChange = lastSnapshot.revision >= 0 && !ownEdit;
     lastSnapshot = snapshot;
-    const projectId = get(currentProjectId);
-    if (projectId) invalidateAnnotationAnalyses(projectId, snapshot);
     if (unseenChange) {
       externalAnnotationRevision.update(value => value + 1);
       // A successful histogram with the current token already verified row membership and order.

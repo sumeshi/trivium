@@ -40,7 +40,7 @@ test("a note-only save from a stale open editor preserves earlier queued tags an
   const order: string[] = [];
   mockIPC(async (command, args) => {
     const p = (args as { payload: Record<string, unknown> }).payload;
-    if (command === "bulk_preview") { await held; return { count: 1, previewToken: "checked" }; }
+    if (command === "bulk_preview") { await held; return { count: 1, annotation_snapshot: { revision: 0 }, previewToken: "checked" }; }
     if (command === "bulk_update") {
       order.push("bulk"); stored = { ...stored, flag: "critical", tags: ["review"] }; return { updated: 1 };
     }

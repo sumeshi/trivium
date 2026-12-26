@@ -140,10 +140,14 @@ pub(super) fn apply_bulk_patch_with_limit(
 pub(crate) fn undo_bulk_patch(
     db: &mut Connection,
     source: &DataRevision,
+    expected: Option<AnnotationVersion>,
     job: &JobContext,
 ) -> Result<BulkApplied> {
     job.check_cancelled().map_err(anyhow::Error::new)?;
-    let (tx, _) = annotation_write(db)?;
+    let (tx, state) = annotation_write(db)?;
+    if expected.is_some_and(|version| version != state.version) {
+        return Err(AppError::BulkUndoRejected(BulkUndoRejection::ReviewChanged).into());
+    }
     let exists = tx
         .query_row(
             "SELECT revision FROM bulk_undo_state WHERE singleton=1",

@@ -8,7 +8,7 @@ fn registered_case() -> (Fixture, DataRevision) {
 
 fn undo_count(path: &Path) -> Result<usize> {
     let mut db = existing_annotation_connection(path)?;
-    Ok(undo_bulk_patch(&mut db, &data_revision(path)?, &JobContext::none())?.updated)
+    Ok(undo_bulk_patch(&mut db, &data_revision(path)?, None, &JobContext::none())?.updated)
 }
 
 #[test]
@@ -49,6 +49,51 @@ fn durable_undo_survives_reopen_and_preserves_unrelated_edits() {
     );
     assert_eq!(count_flagged(&fixture.flags()).unwrap(), 1);
     assert!(undo_count(&fixture.flags()).is_err());
+}
+
+#[test]
+fn reviewed_undo_rejects_a_replaced_operation_without_consuming_it() {
+    use crate::error::{AppError, BulkUndoRejection};
+    let (fixture, evidence) = registered_case();
+    let path = fixture.flags();
+    let version = || annotation_version(fixture.path()).unwrap();
+    let apply = |row| {
+        apply_bulk_patch(
+            &path,
+            [row],
+            &patch("safe"),
+            version(),
+            &JobContext::none(),
+            &evidence,
+        )
+        .unwrap()
+    };
+    apply(1);
+    let reviewed = version();
+    apply(3);
+    let current = version();
+    let mut db = existing_annotation_connection(&path).unwrap();
+    let mut undo = |expected| {
+        undo_bulk_patch(&mut db, &evidence, Some(expected), &JobContext::none())
+            .map_err(AppError::from)
+    };
+    for stale in [
+        reviewed,
+        AnnotationVersion {
+            revision: current.revision,
+            ..reviewed
+        },
+    ] {
+        assert!(matches!(
+            undo(stale),
+            Err(AppError::BulkUndoRejected(BulkUndoRejection::ReviewChanged))
+        ));
+        assert_eq!(version(), current);
+        assert!(load_flag(&path, 3).unwrap().is_some());
+    }
+    assert_eq!(undo(current).unwrap().updated, 1);
+    assert!(load_flag(&path, 1).unwrap().is_some());
+    assert!(load_flag(&path, 3).unwrap().is_none());
 }
 
 #[test]
@@ -363,7 +408,8 @@ fn replacement_while_waiting_for_a_write_lock_rejects_single_edits_and_undo() {
     assert_eq!(load_flag_snapshot(&path).unwrap(), before);
 
     let mut project = blocked_project();
-    let undo = undo_bulk_patch(&mut project.db, &project.revision, &job).map_err(AppError::from);
+    let undo =
+        undo_bulk_patch(&mut project.db, &project.revision, None, &job).map_err(AppError::from);
     assert!(matches!(undo, Err(AppError::Conflict(_))), "{undo:?}");
     assert_eq!(load_flag_snapshot(&path).unwrap(), before);
     assert_eq!(count_flagged(&path).unwrap(), 1);

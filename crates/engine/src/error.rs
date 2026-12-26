@@ -5,6 +5,8 @@ use thiserror::Error;
 pub enum BulkUndoRejection {
     #[error("No bulk operation to undo.")]
     NoOperation,
+    #[error("Annotations changed. Review the current rows before undoing the latest bulk edit.")]
+    ReviewChanged,
     #[error("Annotation changed since the bulk operation; undo would overwrite it.")]
     AnnotationChanged,
 }
@@ -87,7 +89,7 @@ impl AppError {
             Self::StalePreview(_) => ErrorCode::StalePreview,
             Self::Conflict(_) => ErrorCode::Conflict,
             Self::BulkUndoRejected(BulkUndoRejection::NoOperation) => ErrorCode::InvalidInput,
-            Self::BulkUndoRejected(BulkUndoRejection::AnnotationChanged) => ErrorCode::Conflict,
+            Self::BulkUndoRejected(_) => ErrorCode::Conflict,
             Self::MemoConflict => ErrorCode::MemoConflict,
             Self::OverwriteRequired(_) => ErrorCode::OverwriteRequired,
             Self::JobLimit(_) => ErrorCode::JobLimit,

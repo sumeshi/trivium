@@ -47,12 +47,13 @@ pub async fn bulk_undo(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     payload: BulkUndoPayload,
+    expected_annotations: trivium_engine::storage::AnnotationVersion,
     request_id: Option<String>,
 ) -> Result<BulkApplied, StorageWriteFailure> {
     let store = state.projects.clone();
     let project_id = Some(payload.project_id);
     run_job_with_request_failure(app, JobKind::Mutation, project_id, request_id, move |job| {
-        ops::bulk::bulk_undo_with_job(&store, payload, &job)
+        ops::bulk::bulk_undo_with_job(&store, payload, Some(expected_annotations), &job)
     })
     .await
 }

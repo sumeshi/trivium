@@ -257,11 +257,22 @@ fn configure(mut db: Connection, allow_initialization: bool) -> Result<Connectio
     Ok(db)
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, ts_rs::TS)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    ts_rs::TS,
+)]
 pub struct AnnotationVersion {
     #[ts(type = "number")]
     pub revision: u64,
-    #[serde(skip_serializing_if = "Uuid::is_nil")]
+    #[serde(default, skip_serializing_if = "Uuid::is_nil")]
     #[ts(as = "Option<Uuid>", optional)]
     pub(crate) generation: Uuid,
 }

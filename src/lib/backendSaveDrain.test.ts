@@ -267,8 +267,8 @@ test("an invalid IOC query can be corrected without poisoning export or close", 
       if (payload.entries[0].query === "hostname:alpha") throw { sourceError: message };
       return;
     }
-    if (command === "bulk_preview") return { count: 1, previewToken: "checked" };
-    if (command === "bulk_update") return { updated: 1 };
+    if (command === "bulk_preview") return { count: 1, annotation_snapshot: { revision: 0 }, previewToken: "checked" };
+    if (command === "bulk_update") return { updated: 1, revision: 1 };
     assert.equal(command, "export_project");
     return { rows: 1 };
   }, async backend => {
@@ -347,14 +347,17 @@ for (const rejection of [
 
 test("queue limits reject bulk edits and IOC undo without blocking export or close", async () => {
   const projectId = "queue-admission";
+  let previewed = false;
   await withBackend(command => {
     if (command === "export_project") return { rows: 2 };
+    if (command === "bulk_preview" && previewed) return { count: 1, annotation_snapshot: { revision: 0 }, previewToken: "checked" };
+    previewed = true;
     assert.ok(["bulk_preview", "bulk_update", "bulk_undo"].includes(command));
     throw ERROR_MESSAGES.operationQueueFull;
   }, async backend => {
     const args = { projectId, target: "all", flag: "safe" } as const;
     await assert.rejects(backend.bulkApply(args, () => true), /operation queue is full/);
-    await assert.rejects(backend.bulkUpdate({ ...args, previewToken: "checked" }), /operation queue is full/);
+    await assert.rejects(backend.bulkApply(args, () => true), /operation queue is full/);
     const project = { project: { meta: { id: projectId } } } as LoadProjectResponse;
     const editor = createIocEditor({ backend: () => backend, project: () => project, saved() {} });
     editor.initialize(projectId, []);
@@ -398,10 +401,10 @@ test("Save & apply reserves the case before the first IOC write and drains befor
     if (command === "save_iocs") {
       await (payload.entries?.[0].pendingApply ? firstSave.promise : statusSave.promise);
     } else if (command === "bulk_preview") {
-      return { count: 1, previewToken: "checked" };
+      return { count: 1, annotation_snapshot: { revision: 0 }, previewToken: "checked" };
     } else if (command === "bulk_update") {
       flag = payload.flag!;
-      return { updated: 1 };
+      return { updated: 1, revision: 1 };
     } else if (command === "export_project") {
       exportedFlag = flag;
       return { rows: 1 };
@@ -441,13 +444,13 @@ test("Save & apply reserves the case before the first IOC write and drains befor
 
 for (const conflict of [true, false]) {
   test(`IOC status ${conflict ? "conflict" : "write failure"} keeps annotations exportable and only disk failures block close`, async () => {
-    const projectId = "ioc-status-failure";
+    const projectId = `ioc-status-failure-${conflict}`;
     const rule: IocEntry = { flag: "critical", tag: "test", query: "message:beacon", pendingApply: true };
     const order: string[] = [];
     await withBackend(command => {
       order.push(command);
-      if (command === "bulk_preview") return { count: 1, previewToken: "checked" };
-      if (command === "bulk_update") return { updated: 1 };
+      if (command === "bulk_preview") return { count: 1, annotation_snapshot: { revision: 0 }, previewToken: "checked" };
+      if (command === "bulk_update") return { updated: 1, revision: 1 };
       if (command === "save_iocs") {
         if (order.includes("bulk_update")) throw conflict ? { sourceError: "IOC rules changed." } : new Error("disk full");
         return;
@@ -482,19 +485,19 @@ for (const [reason, visible] of [
   [ERROR_MESSAGES.currentResultsChanged, ERROR_MESSAGES.currentResultsChanged],
 ] as const) {
   test(`a stale bulk apply during IOC Save keeps export, retry and close available: ${reason}`, async () => {
-    const projectId = "ioc-stale-apply";
+    const projectId = `ioc-stale-apply-${reason}`;
     const order: string[] = [];
     let stale = true;
     await withBackend(async command => {
       order.push(command);
       if (command === "save_iocs") return;
-      if (command === "bulk_preview") return { count: 1, previewToken: "checked" };
+      if (command === "bulk_preview") return { count: 1, annotation_snapshot: { revision: 0 }, previewToken: "checked" };
       if (command === "bulk_update") {
         if (stale) {
           stale = false;
           throw new Error(reason);
         }
-        return { updated: 1 };
+        return { updated: 1, revision: 1 };
       }
       assert.equal(command, "export_project");
       return { rows: 1 };

@@ -194,15 +194,16 @@ pub fn bulk_update_with_job(
 }
 
 pub fn bulk_undo(store: &ProjectsStore, payload: BulkUndoPayload) -> Result<BulkApplied, AppError> {
-    bulk_undo_with_job(store, payload, &JobContext::none())
+    bulk_undo_with_job(store, payload, None, &JobContext::none())
 }
 
 pub fn bulk_undo_with_job(
     store: &ProjectsStore,
     payload: BulkUndoPayload,
+    expected: Option<AnnotationVersion>,
     job: &JobContext,
 ) -> Result<BulkApplied, AppError> {
     job.check_cancelled()?;
     let mut project = store.open_project_data(&payload.project_id)?;
-    undo_bulk_patch(&mut project.db, &project.revision, job).map_err(AppError::from)
+    undo_bulk_patch(&mut project.db, &project.revision, expected, job).map_err(AppError::from)
 }

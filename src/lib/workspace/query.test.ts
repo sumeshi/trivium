@@ -8,7 +8,7 @@ import { createWorkspaceController } from "./controller.ts";
 import { createWorkspaceQuery } from "./query.ts";
 import { createWorkspaceNavigation } from "./navigation.ts";
 import { ERROR_MESSAGES } from "../errors.ts";
-import { annotationChanges, annotationVersions, markAnnotationsChanged, forgetAnnotationVersion } from "../annotations/annotationVersions.ts";
+import { annotationChanges, annotationVersions, captureAnnotationReview, markAnnotationsChanged, markBulkAnnotationsChanged, forgetAnnotationVersion } from "../annotations/annotationVersions.ts";
 import { applyPresetView } from "../presets/presetView.ts";
 
 const TOTAL = PAGE_SIZE * 100;
@@ -629,6 +629,38 @@ test("a refresh joined to an in-flight page still reads the newer annotations", 
   assert.equal(workspace.annotationSnapshot().revision, 3);
   workspace.dispose();
   forgetAnnotationVersion("query-state");
+});
+
+test("a panel can detect an external update but only a published table page confirms it for edits", async () => {
+  const { workspace, queries, calls } = queryStateSetup();
+  const id = "query-state";
+  const page = queries.requestPage(0);
+  await settle();
+  calls[0].resolve(TOTAL, 2);
+  await page;
+  const earlier = captureAnnotationReview(id);
+  assert.equal(earlier()?.revision, 2);
+
+  workspace.beginPanelRead(id)({ revision: 3 });
+  const waiting = captureAnnotationReview(id);
+  assert.equal(waiting(), null);
+  const reload = queries.requestPage(0, true);
+  await settle();
+  calls[1].resolve(TOTAL, 3);
+  await reload;
+  assert.equal(earlier()?.revision, 2);
+  assert.equal(waiting(), null);
+  assert.equal(captureAnnotationReview(id)()?.revision, 3);
+
+  markBulkAnnotationsChanged(id, { revision: 4, updated: 0 });
+  assert.equal(captureAnnotationReview(id)(), null);
+  const restored = queries.requestPage(0, true);
+  await settle();
+  calls[2].resolve(TOTAL, 3);
+  await restored;
+  assert.equal(captureAnnotationReview(id)()?.revision, 3);
+  workspace.dispose();
+  forgetAnnotationVersion(id);
 });
 
 test("a new annotation revision refreshes analyses once without invalidating fresh page reads", async () => {
