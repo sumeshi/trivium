@@ -313,11 +313,6 @@
   .ioc-list-flag.flag-safe { color: var(--flag-safe-text); }
   .ioc-list-flag.flag-suspicious { color: var(--flag-suspicious-text); }
   .ioc-list-flag.flag-critical, .ioc-list-flag:not(.flag-safe):not(.flag-suspicious) { color: var(--flag-critical-text); }
-  .ioc-labels :global(.flag-select) { width: 112px; }
-  .ioc-labels :global(.flag-select-trigger) { padding: 4px 7px; border-radius: 4px; font-size: 11px; gap: 6px; }
-  .ioc-labels :global(.flag-label) { font-size: 10.5px; text-transform: none; letter-spacing: 0; }
-  .ioc-labels :global(.flag-select-menu) { min-width: 132px; border-radius: 4px; padding: 3px; }
-  .ioc-labels :global(.flag-option) { padding: 5px 7px; gap: 6px; }
   .ioc-cell-label { display: grid; grid-template-columns: auto minmax(0, 1fr) 82px; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 11px; }
   .ioc-editor textarea, .ioc-editor select { box-sizing: border-box; min-width: 0; max-width: 100%; width: 100%; padding: 4px 6px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface); color: var(--fg); font-size: 11px; }
   .ioc-editor textarea:focus-visible, .ioc-editor select:focus-visible, .ioc-select:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }

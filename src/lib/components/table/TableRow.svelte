@@ -158,10 +158,8 @@
             {@const pressed = selectedFlag === option.value}
             <button
               type="button"
+              class={`flag-${option.value}`}
               class:selected={pressed}
-              class:flag-safe={option.value === 'safe'}
-              class:flag-suspicious={option.value === 'suspicious'}
-              class:flag-critical={option.value === 'critical'}
               title={option.label}
               aria-label={option.label}
               aria-pressed={pressed}

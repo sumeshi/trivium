@@ -123,7 +123,7 @@
     <span title="Unselected flags stay unchanged">Flag</span>
     <div class="bulk-flag-buttons" role="group" aria-label="Bulk flag">
       {#each FLAG_OPTIONS as option}
-        <button type="button" class={`bulk-flag bulk-flag-${option.value}`} class:selected={flag === option.value}
+        <button type="button" class={`bulk-flag flag-${option.value}`} class:selected={flag === option.value}
           aria-label={`Set bulk flag ${option.label}`} aria-pressed={flag === option.value}
           title={`Set ${option.label}; click again to leave flags unchanged`} disabled={busy}
           on:click={() => chooseFlag(option.value)}>{option.hint}<span>{option.label}</span></button>
@@ -180,14 +180,8 @@
     .bulk-flag span { display: none; }
   }
   .bulk-flag { display: flex; align-items: center; justify-content: center; gap: 5px; padding: 4px 5px; border: 1px solid var(--border); border-radius: 4px; background: transparent; font: inherit; white-space: nowrap; }
-  .bulk-flag-safe { color: var(--positive); }
-  .bulk-flag-suspicious { color: var(--warning); }
-  .bulk-flag-critical { color: var(--danger); }
   .bulk-unflag { min-width: 25px; color: var(--muted); }
-  .bulk-flag:hover, .bulk-unflag.selected { background: var(--accent-soft); border-color: var(--accent-border); }
-  .bulk-flag-safe.selected { background: var(--flag-safe-selected-bg, var(--positive)); color: var(--flag-safe-selected-fg, var(--flag-selected-text)); border-color: var(--flag-safe-selected-border); }
-  .bulk-flag-suspicious.selected { background: var(--flag-suspicious-selected-bg, var(--warning)); color: var(--flag-suspicious-selected-fg, var(--flag-selected-text)); border-color: var(--flag-suspicious-selected-border); }
-  .bulk-flag-critical.selected { background: var(--flag-critical-selected-bg, var(--danger)); color: var(--flag-critical-selected-fg, var(--flag-selected-text)); border-color: var(--flag-critical-selected-border); }
+  .bulk-flag:hover:not(.selected), .bulk-unflag.selected { background: var(--accent-soft); border-color: var(--accent-border); }
   .bulk-flag:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
   .bulk-clear { display: inline-flex; justify-self: start; align-items: center; gap: 5px; white-space: nowrap; }
   .bulk-tag { display: flex; align-items: center; min-width: 0; gap: 5px; }

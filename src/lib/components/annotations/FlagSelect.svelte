@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
-  import { isTabKey } from '../../utils/keyboard';
-  import { placePopover, type PopoverPosition } from '../../utils/popoverPosition';
+  import { createEventDispatcher } from 'svelte';
+  import { isTabKey, menuItemIndex } from '../../utils/keyboard';
+  import { placePopover } from '../../utils/popoverPosition';
   import { FLAG_OPTIONS } from '../../table/state';
   import type { FlagSymbol } from '../../types';
 
@@ -11,37 +11,22 @@
   const dispatch = createEventDispatcher<{ change: FlagSymbol }>();
 
   let expanded = false;
-  let rootEl: HTMLDivElement | null = null;
-  let triggerEl: HTMLButtonElement | null = null;
-  let menuEl: HTMLUListElement | null = null;
-  let menuPosition: PopoverPosition | null = null;
-  let menuMinWidth = 0;
-  const estimatedMenuHeight = () => FLAG_OPTIONS.length * 36 + Math.max(0, FLAG_OPTIONS.length - 1) * 4 + 12;
+  let fromEnd = false;
+  let rootEl: HTMLDivElement;
+  let triggerEl: HTMLButtonElement;
 
-  const options = () => [...(menuEl?.querySelectorAll<HTMLButtonElement>('[role="option"]:not(:disabled)') ?? [])];
-  const openMenu = async (fromEnd = false) => {
+  const options = (menu: HTMLElement) =>
+    [...menu.querySelectorAll<HTMLButtonElement>('[role="option"]:not(:disabled)')];
+
+  const openMenu = (end = false) => {
     if (disabled || expanded) return;
+    fromEnd = end;
     expanded = true;
-    updateMenuPosition();
-    attachGlobalPositionListeners();
-    await tick();
-    if (!expanded || !menuEl?.isConnected) return;
-    updateMenuPosition();
-    const available = options();
-    (available.find(option => option.getAttribute('aria-selected') === 'true')
-      ?? (fromEnd ? available.at(-1) : available[0]))?.focus({ preventScroll: true });
   };
 
   const closeMenu = (restoreFocus = false) => {
-    if (!expanded) return;
     expanded = false;
-    detachGlobalPositionListeners();
-    if (restoreFocus) triggerEl?.focus({ preventScroll: true });
-  };
-
-  const toggleExpanded = () => {
-    if (expanded) closeMenu(true);
-    else void openMenu();
+    if (restoreFocus) triggerEl.focus({ preventScroll: true });
   };
 
   const selectValue = (next: FlagSymbol) => {
@@ -49,72 +34,28 @@
     if (next !== value) dispatch('change', next);
   };
 
-  const closeOutside = (event: Event) => {
-    if (event.target instanceof Node && !rootEl?.contains(event.target)) closeMenu();
-  };
-
-  const measureMenu = () => {
-    if (!menuEl) return null;
-    const style = (menuEl as HTMLElement).style;
-    const previousWidth = style?.width;
-    const previousHeight = style?.maxHeight;
-    const previousMinWidth = style?.minWidth;
-    if (style) {
-      style.width = '';
-      style.maxHeight = '';
-      style.minWidth = '';
-    }
-    const computedMinWidth = typeof getComputedStyle === 'function'
-      ? parseFloat(getComputedStyle(menuEl).minWidth) || 0 : 0;
-    const rect = menuEl.getBoundingClientRect();
-    const width = Math.max(rect.width || 0, menuEl.scrollWidth || 0, computedMinWidth);
-    const height = Math.max(rect.height || 0, menuEl.scrollHeight || 0);
-    if (style) {
-      style.width = previousWidth ?? '';
-      style.maxHeight = previousHeight ?? '';
-      style.minWidth = previousMinWidth ?? '';
-    }
-    return width > 0 ? { width, height, minWidth: computedMinWidth } : null;
-  };
-
-  const updateMenuPosition = () => {
-    if (!triggerEl) return;
-    const rect = triggerEl.getBoundingClientRect();
-    const width = rect.width ?? Math.max(0, (rect.right ?? rect.left) - rect.left);
-    const height = rect.height ?? Math.max(0, rect.bottom - (rect.top ?? rect.bottom));
-    const measured = measureMenu();
-    menuMinWidth = measured?.minWidth ?? 0;
-    const viewport = typeof window !== 'undefined'
-      ? { width: window.innerWidth, height: window.innerHeight } : { width: 0, height: 0 };
-    menuPosition = placePopover({
-      left: rect.left,
-      top: rect.top ?? rect.bottom - height,
-      right: rect.right ?? rect.left + width,
-      bottom: rect.bottom,
-      width,
-      height,
-    }, {
-      width: measured?.width ?? width,
-      height: measured?.height ?? estimatedMenuHeight(),
-    }, viewport, { gap: 6, margin: 8 });
-  };
-
-  const handleWindowScroll = () => {
-    if (!expanded) {
-      return;
-    }
-    updateMenuPosition();
-  };
-
-  const attachGlobalPositionListeners = () => {
-    window.addEventListener('scroll', handleWindowScroll, true);
-    window.addEventListener('resize', handleWindowScroll);
-  };
-
-  const detachGlobalPositionListeners = () => {
-    window.removeEventListener('scroll', handleWindowScroll, true);
-    window.removeEventListener('resize', handleWindowScroll);
-  };
+  function showMenu(menu: HTMLUListElement) {
+    const position = () => {
+      const { top, left } = placePopover(triggerEl.getBoundingClientRect(), menu.getBoundingClientRect(),
+        { width: window.innerWidth, height: window.innerHeight });
+      menu.style.top = top + 'px';
+      menu.style.left = left + 'px';
+    };
+    const closeOutside = (event: Event) => {
+      if (event.target instanceof Node && !rootEl.contains(event.target)) closeMenu();
+    };
+    const controller = new AbortController();
+    const { signal } = controller;
+    document.addEventListener('click', closeOutside, { signal });
+    document.addEventListener('focusin', closeOutside, { signal });
+    window.addEventListener('scroll', position, { capture: true, signal });
+    window.addEventListener('resize', position, { signal });
+    position();
+    const available = options(menu);
+    (available.find(option => option.getAttribute('aria-selected') === 'true')
+      ?? (fromEnd ? available.at(-1) : available[0]))?.focus({ preventScroll: true });
+    return { destroy: () => controller.abort() };
+  }
 
   const dismissOnEscape = (event: KeyboardEvent) => {
     if (event.key !== 'Escape' || !expanded) return false;
@@ -128,33 +69,19 @@
     if (dismissOnEscape(event) || event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     event.preventDefault();
-    void openMenu(event.key === 'ArrowUp');
+    openMenu(event.key === 'ArrowUp');
   };
 
   const handleListKey = (event: KeyboardEvent) => {
     if (dismissOnEscape(event) || event.altKey || event.ctrlKey || event.metaKey) return;
     if (isTabKey(event)) { closeMenu(true); return; }
-    const available = options();
-    if (!available.length) return;
+    const available = options(event.currentTarget as HTMLUListElement);
     const current = available.indexOf(document.activeElement as HTMLButtonElement);
-    const next = event.key === 'ArrowDown' ? (current + 1) % available.length
-      : event.key === 'ArrowUp' ? (current > 0 ? current - 1 : available.length - 1)
-      : event.key === 'Home' ? 0 : event.key === 'End' ? available.length - 1 : null;
+    const next = menuItemIndex(event.key, current, available.length);
     if (next === null) return;
     event.preventDefault();
-    available[next]?.focus();
+    available[next].focus();
   };
-
-  onMount(() => {
-    document.addEventListener('click', closeOutside);
-    document.addEventListener('focusin', closeOutside);
-  });
-
-  onDestroy(() => {
-    document.removeEventListener('click', closeOutside);
-    document.removeEventListener('focusin', closeOutside);
-    detachGlobalPositionListeners();
-  });
 
   $: activeOption = FLAG_OPTIONS.find((option) => option.value === value);
   $: triggerLabel = activeOption ? `Select flag severity: ${activeOption.label}`
@@ -173,7 +100,7 @@
     aria-expanded={expanded}
     aria-label={triggerLabel}
     title={activeOption ? undefined : `Invalid flag: ${value || '(empty)'}. Choose a severity.`}
-    on:click|stopPropagation={toggleExpanded}
+    on:click|stopPropagation={() => expanded ? closeMenu(true) : openMenu()}
     on:keydown={handleTriggerKey}
     disabled={disabled}
     bind:this={triggerEl}
@@ -184,14 +111,13 @@
     </span>
     <span class="flag-caret" aria-hidden="true">▾</span>
   </button>
-  {#if expanded && menuPosition}
+  {#if expanded}
     <ul
       class="popover flag-select-menu"
       role="listbox"
       aria-label="Flag options"
-      bind:this={menuEl}
+      use:showMenu
       on:keydown={handleListKey}
-      style={`top:${menuPosition.top}px; left:${menuPosition.left}px; width:${menuPosition.width}px; min-width:${Math.min(menuMinWidth, menuPosition.width)}px; max-height:${Math.min(240, menuPosition.maxHeight)}px;`}
     >
       {#each FLAG_OPTIONS as option}
         <li>
@@ -212,3 +138,68 @@
     </ul>
   {/if}
 </div>
+
+<style>
+  .flag-select-trigger, .flag-option {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .flag-select-trigger {
+    justify-content: space-between;
+    padding: 4px 7px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 11px;
+    transition: border 0.15s ease, background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+  }
+  .flag-select-trigger:disabled { opacity: 0.6; cursor: not-allowed; }
+  .flag-select-label { display: flex; align-items: center; gap: 8px; }
+  .flag-icon { font-size: 0.95rem; font-weight: 600; }
+  .flag-label { font-size: 10.5px; }
+  .flag-caret { font-size: 0.8rem; opacity: 0.7; }
+  .flag-select-menu {
+    position: fixed;
+    z-index: 200;
+    width: max-content;
+    min-width: min(132px, calc(100vw - 16px));
+    max-width: calc(100vw - 16px);
+    max-height: min(240px, calc(100vh - 16px));
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 3px;
+    border-radius: 4px;
+  }
+  .flag-option {
+    padding: 5px 7px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+  }
+  .flag-safe:not(.selected) { color: var(--flag-safe-text); }
+  .flag-suspicious:not(.selected) { color: var(--flag-suspicious-text); }
+  .flag-critical:not(.selected) { color: var(--flag-critical-text); }
+  .flag-select-trigger.flag-safe {
+    border-color: color-mix(in srgb, var(--positive) 30%, transparent);
+    background: var(--positive-soft);
+  }
+  .flag-select-trigger.flag-suspicious {
+    border-color: color-mix(in srgb, var(--warning) 30%, transparent);
+    background: var(--warning-soft);
+  }
+  .flag-select-trigger.flag-critical {
+    border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+    background: var(--danger-soft);
+  }
+  button:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+    outline-offset: 2px;
+  }
+</style>
