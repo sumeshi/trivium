@@ -21,60 +21,59 @@ The macOS builds are ad-hoc signed and haven’t been notarized by Apple. If mac
 ## Features
 
 <table>
-  <tr><th width="50%">Search across logs</th><th width="50%">Unified timeline</th></tr>
   <tr>
-    <td><img src="assets/screenshots/search-across-logs.png" alt="Matches for one IP address in four open logs"></td>
-    <td><img src="assets/screenshots/unified-timeline.png" alt="Security, VPN, and proxy events in chronological order"></td>
+    <td width="50%" align="center">
+      <a href="#filter-rules"><strong>Filter rules</strong></a><br>
+      <img src="assets/screenshots/filter-rules.png" alt="Rules matching failed logons on remote desktop servers">
+    </td>
+    <td width="50%" align="center">
+      <a href="#groups"><strong>Groups</strong></a><br>
+      <img src="assets/screenshots/groups.png" alt="Event counts and first and last activity for each account">
+    </td>
   </tr>
-  <tr><td>Trace an IP address or username across logs.</td><td>Put events from different logs in time order.</td></tr>
-</table>
-
-<table>
-  <tr><th width="50%">First / Last Seen</th><th width="50%">Compare rows</th></tr>
   <tr>
-    <td><img src="assets/screenshots/first-last-seen.png" alt="First and last events for the selected source IP"></td>
-    <td><img src="assets/screenshots/compare-rows.png" alt="Differences between a failed logon and two successful logons"></td>
+    <td align="center">
+      <a href="#bulk-annotate"><strong>Bulk annotate</strong></a><br>
+      <img src="assets/screenshots/bulk-annotation.png" alt="Applying a flag, a tag, and a note to matching rows">
+    </td>
+    <td align="center">
+      <a href="#extract"><strong>Extract</strong></a><br>
+      <img src="assets/screenshots/extracted-values.png" alt="Extracted IP addresses with occurrence and row counts">
+    </td>
   </tr>
-  <tr><td>Jump to the first or last occurrence of a value.</td><td>Compare failed and successful logons side by side.</td></tr>
-</table>
-
-<table>
-  <tr><th width="50%">Filter rules</th><th width="50%">Groups</th></tr>
   <tr>
-    <td><img src="assets/screenshots/filter-rules.png" alt="Rules matching failed logons on remote desktop servers"></td>
-    <td><img src="assets/screenshots/groups.png" alt="Event counts and first and last activity for each account"></td>
+    <td align="center">
+      <a href="#unified-timeline"><strong>Unified timeline</strong></a><br>
+      <img src="assets/screenshots/unified-timeline.png" alt="Security, VPN, and proxy events in chronological order">
+    </td>
+    <td align="center">
+      <a href="#search-across-logs"><strong>Search across logs</strong></a><br>
+      <img src="assets/screenshots/search-across-logs.png" alt="Matches for one IP address in four open logs">
+    </td>
   </tr>
-  <tr><td>Find failed logons on remote desktop servers.</td><td>Count events by account, host, or both.</td></tr>
-</table>
-
-<table>
-  <tr><th width="50%">Extract</th><th width="50%">Bulk annotate</th></tr>
   <tr>
-    <td><img src="assets/screenshots/extracted-values.png" alt="Extracted IP addresses with occurrence and row counts"></td>
-    <td><img src="assets/screenshots/bulk-annotation.png" alt="Applying a flag, a tag, and a note to matching rows"></td>
+    <td align="center">
+      <a href="#first--last-seen"><strong>First / Last Seen</strong></a><br>
+      <img src="assets/screenshots/first-last-seen.png" alt="First and last events for the selected source IP">
+    </td>
+    <td align="center">
+      <a href="#compare-rows"><strong>Compare rows</strong></a><br>
+      <img src="assets/screenshots/compare-rows.png" alt="Differences between a failed logon and two successful logons">
+    </td>
   </tr>
-  <tr><td>Pull IP addresses out of log messages.</td><td>Flag, tag, or add notes to related events.</td></tr>
 </table>
-
-### Investigate across logs
-
-An unfamiliar IP address turns up in a failed logon. Where else does it appear? **Search across logs** checks every column in each open log file, including rows hidden by filters. In this example, `203.0.113.42` appears in 525 rows across the security, VPN, and proxy logs. Open one log’s matches or build a **Unified timeline** from just the matching rows.
-
-If you’ve already narrowed down each log, start a timeline from a tab. By default, it uses each tab’s filters and visible columns. You can [choose the time column and event fields](assets/screenshots/merge-setup.png) for each log. Only events with valid timestamps appear, and each links back to its source row.
 
 ### Log viewer
 
-Preview logs before import. Choose the encoding, CSV delimiter, headers, and columns to keep. Reuse your selection across files with matching column names and order. If a file is malformed, you can recover readable rows.
+Preview files before import. Choose the encoding, CSV delimiter, headers, and columns to keep. Reuse your selection across files with matching column names and order. You can also recover readable rows from malformed files.
 
-Open logs in separate tabs. Pin, hide, resize, or reorder columns and inspect a full row, including nested JSON. If Trivium doesn’t recognize a timestamp, **Parse date/time** lets you preview a custom format in UTC.
+Open logs in separate tabs. Pin, hide, resize, or reorder columns and inspect full records, including nested JSON. If Trivium doesn’t recognize a timestamp, **Parse date/time** lets you preview a custom format in UTC.
 
-### Search & filter
+Flag events as **Safe**, **Suspicious**, or **Critical**. Add notes and tags, or bookmark individual rows to revisit them later.
 
-Search all columns or just the ones you choose. Combine text, number, and date rules with AND, OR, and NOT. Save searches, rules, column layouts, and sort order as presets for recurring investigations.
+### Search syntax
 
-#### Search syntax
-
-Text searches are case-insensitive.
+Search all columns or just the ones you choose. Text searches are case-insensitive.
 
 | Query | Matches |
 | --- | --- |
@@ -87,21 +86,45 @@ Text searches are case-insensitive.
 | `@tag:review` | Rows tagged `review` |
 | `@tag:*` | Rows with any tag |
 
-### Patterns & extraction
+### Filter rules
 
-Use built-in or custom [regex patterns](assets/screenshots/search-pattern.png) to find rows containing URLs, hashes, or IP addresses. To get a list of the values themselves, [extract matches](assets/screenshots/filter-extract.png) from the whole log or the current results. The new tab shows how often each value occurs and how many rows contain it.
+Combine text, number, and date conditions with AND, OR, and NOT. For example, find failed logons where `EventID` equals `4625` and `Computer` contains `RDS-`. Save searches, rules, column layouts, and sort order as presets for similar logs.
 
-### Timeline & analysis
+### Groups
 
-Select a spike in the timeline to inspect the events behind it. Break down activity by flag or tag, look for gaps and bursts, or open **Nearby events** to see what happened before and after a particular row.
+Group results by one or more columns. For example, count how often each account logged on to each host. Choose a time column to jump to each group’s first or last event. Use **Column stats** to spot rare values in a single column.
 
-Use **Column stats** to spot rare values and **Groups** to count combinations such as account and host. In row details, **First / Last Seen** finds the earliest and latest events with the same field value in the current results.
+### Bulk annotate
 
-**Compare rows** highlights differences against a baseline. Ignore timestamps or record IDs to group otherwise identical rows.
+Apply flags, notes, and tags to selected rows, the current results, or every row in a log. You can undo the last bulk change.
 
-### Flags, annotations & IOC rules
+### IOC rules
 
-Flag events as **Safe**, **Suspicious**, or **Critical**. Add notes and tags, or bookmark a row to revisit it in context. Turn a cell value into an indicator of compromise (IOC) rule to flag or tag matching rows. Import and export rules as CSV to reuse them across investigations.
+Turn a cell value into an indicator of compromise (IOC) rule to flag or tag matching rows. Import and export IOC rules as CSV to reuse them across investigations.
+
+### Extract
+
+Use built-in or custom [regex patterns](assets/screenshots/search-pattern.png) to find IP addresses, URLs, or hashes. [Extract matching values](assets/screenshots/filter-extract.png) from selected columns in the full log or the current results. A new tab lists each distinct value, its total occurrences, and the number of rows containing it.
+
+### Timeline
+
+View event counts over time by flag or tag. Select a spike to inspect the underlying rows, use **Time analysis** to find gaps and bursts, or open **Nearby events** to see what happened before and after a specific event.
+
+### Unified timeline
+
+Combine events from logs with different formats in chronological order. Trivium uses each tab’s filters and visible columns by default. [Choose a time column and event fields](assets/screenshots/merge-setup.png) for each log. Only events with valid timestamps appear, and each links back to its source row.
+
+### Search across logs
+
+Search all open log files for a selected cell value. For example, check which VPN and proxy logs contain the IP address `203.0.113.42`. Each log’s match count includes rows hidden by filters. Open one log’s matches in a new tab or combine just the matching events in a [unified timeline](#unified-timeline).
+
+### First / Last Seen
+
+In row details, choose a time column to jump to the earliest or latest event with the same field value in the current results.
+
+### Compare rows
+
+Compare selected rows side by side against a baseline. Highlight only the differences and ignore fields such as timestamps or record IDs to group otherwise identical rows.
 
 ### Save & export
 
@@ -128,7 +151,7 @@ Choose from 14 built-in themes or create your own. Import and export custom them
 
 ### Wallpaper
 
-Use a local PNG, JPEG, or WebP image as the table wallpaper.
+Use a local PNG, JPEG, or WebP image as your wallpaper.
 
 ![Log entries over a photograph of my dog](assets/screenshots/themes-wallpaper.png)
 
@@ -140,9 +163,19 @@ Use the standalone CLI to automate searches and CSV exports. See the [CLI refere
 
 ## Version compatibility
 
-Trivium is under active development. Breaking changes may occur between major or minor releases. Projects, presets, and CLI clients require matching major and minor versions. Patch releases are generally compatible.
+Major and minor releases may introduce breaking changes. Use the same major and minor versions for the desktop app, CLI, projects, and presets. Patch releases are generally compatible.
+
+Local projects are intended for active investigations. For long-term access, export the relevant rows and annotations to CSV and keep them with your report.
 
 To stop repeated warnings about an incompatible project, choose **Projects → Open projects folder**. Back up and delete only the subfolder named in the warning.
+
+## Contributing
+
+Trivium is under active development. We review bug reports and feature requests on [GitHub Issues](https://github.com/sumeshi/trivium/issues).
+
+We welcome new color themes and small adjustments to existing ones. We may add your theme to the built-in collection.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, testing, and pull requests. [DESIGN.md](DESIGN.md) covers the design principles contributors and coding agents should follow.
 
 ## License
 
@@ -152,5 +185,3 @@ Trivium is released under the [MIT License](LICENSE). See [third-party notices](
 
 Trivium was inspired by Eric Zimmerman's [Timeline Explorer](https://ericzimmerman.github.io/).  
 Many thanks to him for his excellent work.
-
-[GitHub Issues](https://github.com/sumeshi/trivium/issues)
