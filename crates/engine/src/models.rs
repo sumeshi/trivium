@@ -123,6 +123,14 @@ pub struct ViewState {
     pub search: String,
     #[serde(default, rename = "searchColumns")]
     pub search_columns: Vec<String>,
+    /// A preset can define a join order that includes temporarily unchecked columns.
+    #[serde(
+        default,
+        rename = "searchJoinOrder",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    pub search_join_order: Option<Vec<String>>,
     #[serde(default)]
     pub condition: Option<Value>,
     #[serde(default = "default_view_flag_filter", rename = "flagFilter")]
@@ -192,6 +200,7 @@ impl Default for ViewState {
         Self {
             search: String::new(),
             search_columns: Vec::new(),
+            search_join_order: None,
             condition: None,
             flag_filter: default_view_flag_filter(),
             bookmarked_only: false,

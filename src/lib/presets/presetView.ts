@@ -61,7 +61,7 @@ type PresetWorkspace = Pick<WorkspaceController,
 export function applyPresetView(workspace: PresetWorkspace, preset: Omit<PresetData, "version">): void {
   if (preset.filters !== undefined) {
     workspace.search.set(preset.filters.search);
-    workspace.searchColumns.restore(preset.filters.searchColumns);
+    workspace.searchColumns.restore(preset.filters);
     workspace.flagFilter.set(preset.filters.flagFilter);
     workspace.bookmarkedOnly.set(preset.filters.bookmarkedOnly);
   }

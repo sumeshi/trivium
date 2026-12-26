@@ -1,7 +1,7 @@
 import type { EditorGroup, EditorNode } from "../stores/condition";
-import type { FlagFilterValue } from "../types";
+import type { ViewState } from "../types";
 import type { ColumnDisplayFormat } from "../analysis/dateDisplay";
-import type { GroupFilterSnapshot, SavedGroupPanel } from "../analysis/grouping";
+import type { GroupFilterSnapshot } from "../analysis/grouping";
 import { formatDefinitionKey } from "../patterns/formats.ts";
 
 export interface HistoryEntry {
@@ -15,25 +15,9 @@ export interface History {
   index: number;
 }
 
-export interface SavedView {
+export interface SavedView extends Omit<ViewState, "condition" | "columnFormats"> {
   condition: EditorGroup;
-  search: string;
-  searchColumns: string[];
-  flagFilter: FlagFilterValue;
-  bookmarkedOnly: boolean;
-  hiddenColumns: string[];
-  /** Missing: first visible; empty: none; otherwise freeze through this display id. */
-  frozenThrough?: string;
-  sortKey: string | null;
-  sortDirection: "asc" | "desc";
-  /** Persisted widths keyed by data column id. Rebuilt when absent. */
-  columnWidths: Record<string, number>;
-  noteColumnWidth?: number;
-  columnOrder?: string[];
   columnFormats?: Record<string, ColumnDisplayFormat>;
-  groupPanel?: SavedGroupPanel;
-  /** Result-relative row at the top of the viewport. */
-  logicalRow: number;
 }
 
 const HISTORY_LIMIT = 50;

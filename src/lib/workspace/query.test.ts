@@ -313,7 +313,7 @@ test("checkbox edits preserve a restored join order until the scope is replaced"
   scope.set([]);
   scope.update(() => ["from", "to"]);
   assert.deepEqual(get(scope), ["to", "from"]);
-  scope.restore(["to", "from"]);
+  scope.restore({ searchColumns: ["to", "from"] });
   scope.update(columns => [...columns, "other"]);
   assert.deepEqual(get(scope), ["to", "other", "from"]);
   await finish();

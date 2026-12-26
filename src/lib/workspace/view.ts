@@ -70,7 +70,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     };
     return {
       search: get(workspace.search),
-      searchColumns: [...get(workspace.searchColumns)],
+      ...workspace.searchColumns.snapshot(),
       condition: cloneTree(get(workspace.conditionTree)) as unknown as Record<string, unknown>,
       flagFilter: get(workspace.flagFilter),
       bookmarkedOnly: get(workspace.bookmarkedOnly),
@@ -97,7 +97,6 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       projectId, view, rowSelection: structuredClone(get(workspace.rowSelection)),
       selectionSignature: viewport.signature, history: workspace.snapshotHistory(),
       qualifiedSearch: get(workspace.qualifiedSearch),
-      searchJoinOrder: workspace.searchColumns.joinOrder,
       ...(queryError?.cancelled ? { cancelledSearchPage: queryError.page } : {}),
       scrollLeft: viewport.scrollLeft, writable: canSave(), writer,
       canReload: persistent && !latest && writer.revision !== null && writer.baseline === JSON.stringify(view),

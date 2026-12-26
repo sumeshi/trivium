@@ -53,6 +53,10 @@ export function orderSearchColumns(
   return [...preferred.filter(take), ...source.filter(take), ...pending];
 }
 
+export function sameColumnOrder(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((id, index) => id === b[index]);
+}
+
 /** The search box and unscoped Rules share the Search in selection. */
 export function usesSearchScope(search: string, condition?: ConditionNode | null, qualified = false): boolean {
   return (!qualified && normalizeSearchText(search).length > 0) || ruleUsesSearchScope(condition);

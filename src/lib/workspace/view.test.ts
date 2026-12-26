@@ -80,18 +80,48 @@ test("workspace snapshots capture owned controls/history/IDs and flush a stable 
   assert.equal(view.snapshotSession(), null);
 });
 
-test("switching tabs preserves temporarily unchecked search columns in the join order only", () => {
-  const { workspace, view } = setup();
-  workspace.projectDetail.set({ ...detail("view-test"), columns: ["to", "other", "from"] });
+test("tab and disk views keep the preset join order when a search column is unchecked", async () => {
+  const { workspace, view, backend, writes } = setup();
+  const project = { ...detail("view-test"), columns: ["to", "c1", "from"] };
+  workspace.projectDetail.set(project);
   const scope = workspace.searchColumns;
-  scope.restore(["from", "to"]);
+  scope.restore({ searchColumns: ["from"] });
+  assert.equal(view.buildViewState().searchJoinOrder, undefined);
+  scope.restore({ searchColumns: ["from"], searchJoinOrder: ["from"] });
+  scope.restore(view.buildViewState());
+  scope.update(columns => [...columns, "to"]);
+  assert.deepEqual(get(scope), ["from", "to"]);
+
+  scope.restore({ searchColumns: ["from", "to"] });
   scope.update(() => ["to"]);
   const session = copyWorkspaceSession(view.snapshotSession()!);
-  assert.deepEqual(session.view.searchColumns, ["to"]);
+  await view.flushPersist("view-test");
+  backend.loadViewState = async () => ({ state: writes[0], status: "ok", revision: "saved" });
+  for (const tab of [session, null]) {
+    scope.set([]);
+    const state = (await view.loadSavedView(project, tab, () => true))!.saved!;
+    scope.restore(state);
+    assert.deepEqual(get(scope), ["to"]);
+    scope.update(columns => [...columns, "from"]);
+    assert.deepEqual(get(scope), ["from", "to"]);
+  }
+  workspace.dispose();
+});
+
+test("All data columns persists a reset even when every preset column is already unchecked", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { workspace, view, writes } = setup();
+  workspace.projectDetail.set({ ...detail("view-test"), columns: ["c1", "c2"] });
+  const scope = workspace.searchColumns;
+  scope.restore({ searchColumns: ["c2", "c1"] });
+  scope.update(() => []);
+  await view.flushPersist("view-test");
+  assert.deepEqual(writes[0].searchJoinOrder, ["c2", "c1"]);
+  view.watch();
   scope.set([]);
-  scope.restore(session.view.searchColumns!, session.searchJoinOrder);
-  scope.update(columns => [...columns, "from"]);
-  assert.deepEqual(get(scope), ["from", "to"]);
+  t.mock.timers.tick(250);
+  await Promise.resolve(); await Promise.resolve();
+  assert.equal(writes[1].searchJoinOrder, undefined);
   workspace.dispose();
 });
 
@@ -294,6 +324,7 @@ test("unsupported saved settings survive idle saves, close flushes and tab resto
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const unsupported: Partial<ViewState>[] = [
     { searchColumns: ["removed"] },
+    { searchJoinOrder: ["removed", "c1"] },
     { flagFilter: "future-value" as never },
     { sortKey: "removed" },
     { sortDirection: "natural" as never },

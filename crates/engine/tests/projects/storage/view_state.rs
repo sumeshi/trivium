@@ -79,6 +79,7 @@ fn sample_state() -> ViewState {
     ViewState {
         search: "powershell".to_string(),
         search_columns: vec!["c000002".to_string()],
+        search_join_order: Some(vec!["c000002".into(), "c000001".into()]),
         condition: Some(json!({
             "type": "group",
             "id": "root",
@@ -169,7 +170,8 @@ fn equivalent_views_keep_the_revision_but_a_real_change_retires_it() {
 #[test]
 fn view_state_round_trips_all_fields() {
     let (_root, store, id, _) = setup();
-    let state = sample_state();
+    let mut state = sample_state();
+    state.search_columns.push("c000003".into());
 
     save(&store, id, &state);
     let loaded = load(&store, id).expect("expected saved view state");
@@ -330,6 +332,9 @@ fn unsupported_saved_view_shapes_are_unreadable_and_preserved() {
         json!({"flagFilter": ""}),
         json!({"flagFilter": "future"}),
         json!({"searchColumns": ["unknown"]}),
+        json!({"searchJoinOrder": ["c000002", "unknown"]}),
+        json!({"searchJoinOrder": ["c000002", "C000002"]}),
+        json!({"searchColumns": ["c000001", "c000002"], "searchJoinOrder": ["c000002"]}),
         json!({"hiddenColumns": ["c000004"]}),
         json!({"condition": {"type":"group", "id":"root", "kind":"and", "collapsed":false, "children":[{"type":"unknown","id":"bad"}]}}),
         json!({"groupPanel":{"open":true,"columns":["c000001"],

@@ -1,7 +1,7 @@
 import { derived, get, writable } from "svelte/store";
 import type { ColumnMeta } from "../generated/engine";
 import type { AnnotationPatch, Backend } from "../backend";
-import type { FlagEntry, FlagFilterValue, FlagSymbol, LoadProjectResponse, ProjectRow, QueryFilters } from "../types";
+import type { FlagEntry, FlagFilterValue, FlagSymbol, LoadProjectResponse, ProjectRow, QueryFilters, ViewState } from "../types";
 import { createWorkspacePages } from "./pages.ts";
 import { emptySelection, selectionCount, toggleRowId } from "../table/selection.ts";
 import { pageColumnWindow } from "../columns/columnWindow.ts";
@@ -18,7 +18,7 @@ import {
   sameSnapshot, type AnnotationSnapshot, type RowChange,
 } from "../annotations/annotationVersions.ts";
 import {
-  emptyFilters, effectiveSearchColumns, filterIdentity, filterSignature, orderSearchColumns, queryFilters,
+  emptyFilters, effectiveSearchColumns, filterIdentity, filterSignature, orderSearchColumns, queryFilters, sameColumnOrder,
 } from "../filters/searchScope.ts";
 import { normalizeFlag, normalizeRow, applyAnnotationEntry } from "../table/state.ts";
 import type { CachedRow, MemoEditorTarget } from "../table/state";
@@ -78,27 +78,30 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   let restoredSearchOrder: string[] | undefined;
   const searchColumnOrder = (columns: readonly string[]) =>
     orderSearchColumns(columns, get(projectDetail)?.columns ?? [], restoredSearchOrder);
-  const publishSearchColumns = (next: string[]) => {
-    const previous = get(storedSearchColumns);
-    if (next.length !== previous.length || next.some((column, index) => column !== previous[index])) {
-      storedSearchColumns.set(next);
-    }
+  const publishSearchColumns = (columns: readonly string[], order?: string[]) => {
+    const changedOrder = restoredSearchOrder !== order;
+    restoredSearchOrder = order;
+    const next = searchColumnOrder(columns);
+    if (changedOrder || !sameColumnOrder(next, get(storedSearchColumns))) storedSearchColumns.set(next);
   };
   const searchColumns = {
     subscribe: storedSearchColumns.subscribe,
-    get joinOrder(): readonly string[] | undefined { return restoredSearchOrder; },
     set(columns: readonly string[]) {
-      restoredSearchOrder = undefined;
-      publishSearchColumns(searchColumnOrder(columns));
+      publishSearchColumns(columns);
     },
     update(change: (current: string[]) => string[]) {
-      publishSearchColumns(searchColumnOrder(change(get(storedSearchColumns))));
+      publishSearchColumns(change(get(storedSearchColumns)), restoredSearchOrder);
     },
-    restore(columns: readonly string[], joinOrder?: readonly string[]) {
-      const restored = [...new Set(joinOrder ?? columns)];
-      const ordered = orderSearchColumns(restored, get(projectDetail)?.columns ?? []);
-      restoredSearchOrder = ordered.some((id, index) => id !== restored[index]) ? restored : undefined;
-      publishSearchColumns(searchColumnOrder(columns));
+    snapshot() {
+      const searchColumns = [...get(storedSearchColumns)];
+      return restoredSearchOrder
+        ? { searchColumns, searchJoinOrder: [...restoredSearchOrder] } : { searchColumns };
+    },
+    restore({ searchColumns, searchJoinOrder }: Pick<ViewState, "searchColumns" | "searchJoinOrder">) {
+      if (searchJoinOrder) return publishSearchColumns(searchColumns, [...searchJoinOrder]);
+      const selected = [...new Set(searchColumns)];
+      const sourceOrder = orderSearchColumns(selected, get(projectDetail)?.columns ?? []);
+      publishSearchColumns(selected, sameColumnOrder(selected, sourceOrder) ? undefined : selected);
     },
   };
   const flagFilter = writable<FlagFilterValue>("all");

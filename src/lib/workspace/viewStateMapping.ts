@@ -3,6 +3,7 @@ import type { ViewState } from "../types";
 import { isCompareOp, rootGroup, type EditorGroup, type EditorNode } from "../stores/condition.ts";
 import type { SavedView } from "./viewState";
 import { isFlagFilterValue } from "../filters/flagFilters.ts";
+import { orderSearchColumns, sameColumnOrder } from "../filters/searchScope.ts";
 import { isColumnDisplayFormat } from "../analysis/dateDisplay.ts";
 import { isFormatDefinition } from "../patterns/formats.ts";
 
@@ -97,9 +98,12 @@ export function restoreView(
     return null;
   }
   const known = new Set(columns);
-  const { sortKey, frozenThrough, groupPanel } = value;
+  const { sortKey, frozenThrough, groupPanel, searchColumns, searchJoinOrder } = value;
   const unknown = (id: string) => !known.has(id);
-  if (value.searchColumns.some(unknown) || value.hiddenColumns.some(unknown)
+  if (searchJoinOrder !== undefined && (!strings(searchJoinOrder) || searchJoinOrder.some(unknown)
+    || new Set(searchJoinOrder).size !== searchJoinOrder.length
+    || !sameColumnOrder(searchColumns, orderSearchColumns(searchColumns, columns, searchJoinOrder)))) return null;
+  if (searchColumns.some(unknown) || value.hiddenColumns.some(unknown)
     || value.columnOrder?.some(unknown) || Object.keys(value.columnWidths).some(unknown)
     || Object.keys(columnFormats ?? {}).some(unknown)
     || (sortKey !== null && unknown(sortKey)) || (frozenThrough && unknown(frozenThrough))

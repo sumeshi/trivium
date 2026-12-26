@@ -181,7 +181,11 @@ export type SavedGroupNode = { label: string, value: string | null, count: numbe
 export type GroupSelection = { columns: Array<string>, path: Array<SavedGroupNode>, };
 export type SavedGroupFilter = { ids: Array<string>, selection: GroupSelection, };
 export type SavedGroupPanel = { open: boolean, columns: Array<string>, granularities: Record<string, GroupGranularity>, timeColumn?: string, sortBy: GroupSortKey, sortDirection: GroupSortDirection, filter: SavedGroupFilter | null, };
-export type ViewState = { search: string, searchColumns: Array<string>, condition: JsonValue | null, flagFilter: string, bookmarkedOnly: boolean, sortKey: string | null, sortDirection: string, hiddenColumns: Array<string>,
+export type ViewState = { search: string, searchColumns: Array<string>,
+/**
+ * A preset can define a join order that includes temporarily unchecked columns.
+ */
+searchJoinOrder?: Array<string>, condition: JsonValue | null, flagFilter: string, bookmarkedOnly: boolean, sortKey: string | null, sortDirection: string, hiddenColumns: Array<string>,
 /**
  * Missing keeps first-visible-column freezing; empty unfreezes data.
  * A column id freezes the display prefix through that id, excluding hidden widths.

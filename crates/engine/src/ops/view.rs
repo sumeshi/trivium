@@ -334,6 +334,7 @@ fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), Ap
     for key in state
         .search_columns
         .iter_mut()
+        .chain(state.search_join_order.iter_mut().flatten())
         .chain(state.sort_key.iter_mut())
         .chain(state.hidden_columns.iter_mut())
         .chain(state.column_order.iter_mut().flatten())
@@ -342,6 +343,20 @@ fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), Ap
         key.make_ascii_lowercase();
         if !known.contains(key.as_str()) {
             return Err(AppError::NotFound(format!("Unknown view column: {key:?}.")));
+        }
+    }
+    if let Some(order) = &state.search_join_order {
+        let mut selected: HashSet<_> = state.search_columns.iter().collect();
+        let joined = order
+            .iter()
+            .chain(columns.iter().map(|column| &column.id))
+            .filter(|id| selected.remove(*id));
+        if order.iter().collect::<HashSet<_>>().len() != order.len()
+            || !joined.eq(&state.search_columns)
+        {
+            return Err(AppError::InvalidInput(
+                "Invalid search column join order.".into(),
+            ));
         }
     }
     normalize_map(&mut state.column_widths, &known)?;

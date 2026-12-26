@@ -131,7 +131,9 @@ test('display order and ISO settings restore without changing query scope', () =
 test("only the current complete persisted schema is accepted", () => {
   const state = stored();
   for (const patch of [{ logicalRow: undefined }, { logicalRow: -1 },
-    { search: 1 }, { searchColumns: 'c000001' }, { bookmarkedOnly: 'true' }]) {
+    { search: 1 }, { searchColumns: 'c000001' }, { bookmarkedOnly: 'true' },
+    { searchJoinOrder: 'c000001' }, { searchJoinOrder: [columns[1], columns[1]] },
+    { searchColumns: [...columns], searchJoinOrder: [columns[1], columns[0]] }]) {
     assert.equal(restoreView({ ...state, ...patch } as ViewState, columns), null);
   }
 });
