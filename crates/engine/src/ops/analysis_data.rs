@@ -305,10 +305,10 @@ impl AnalysisSource {
             (RowSet::Range { excluded, .. }, _) => {
                 ProjectBatchReader::excluding(path, &projection, excluded)
             }
-            (RowSet::Ids(ids), _) if ids.len() >= total => {
+            (RowSet::Ids { ids, .. }, _) if ids.len() >= total => {
                 ProjectBatchReader::open(path, &projection)
             }
-            (RowSet::Ids(ids), Some((selected, job))) if ids.len() > total / 2 => {
+            (RowSet::Ids { ids, .. }, Some((selected, job))) if ids.len() > total / 2 => {
                 ProjectBatchReader::for_dense_rows(
                     path,
                     &projection,
@@ -317,7 +317,7 @@ impl AnalysisSource {
                     job,
                 )
             }
-            (RowSet::Ids(ids), _) => ProjectBatchReader::for_rows(path, &projection, ids),
+            (RowSet::Ids { ids, .. }, _) => ProjectBatchReader::for_rows(path, &projection, ids),
         };
         reader.map_err(AppError::from)
     }
@@ -352,7 +352,7 @@ pub(super) fn scoped_annotations(
     if let Some(range @ RowSet::Range { .. }) = rows {
         return Ok(storage::load_matching_flags_on(tx, fields, |id| {
             job.check_cancelled()?;
-            Ok(range.source_position(id).is_some())
+            Ok(range.contains(id))
         })?);
     }
     let selected = rows

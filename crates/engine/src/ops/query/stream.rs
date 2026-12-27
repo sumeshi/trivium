@@ -49,7 +49,7 @@ pub(super) fn resolve_batches(
         _ => None,
     };
     let candidates = source.as_ref().and_then(RowSet::explicit);
-    let cached_order = cached_order.and_then(RowSet::explicit);
+    let cached_order = cached_order.and_then(RowSet::reordered);
     let mut filtered = Vec::new();
     let mut annotated_filtered = 0;
     if columns.is_empty() {
@@ -116,9 +116,7 @@ pub(super) fn resolve_batches(
     }
     if let Some((sort, direction)) = sort {
         filtered = sort.finish(filtered, direction, job)?;
-    } else if let Some(order) =
-        cached_order.filter(|order| filtered.len() > 1 && !order.is_sorted())
-    {
+    } else if let Some(order) = cached_order.filter(|_| filtered.len() > 1) {
         // Refinement preserves the certified order, including source-order ties.
         let matching = SelectedRows::from_ids(total_rows, &filtered, job)?;
         filtered.clear();

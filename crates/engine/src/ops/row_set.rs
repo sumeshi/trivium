@@ -12,17 +12,28 @@ pub(crate) enum RowSet {
         total: usize,
         excluded: Arc<Vec<usize>>,
     },
-    Ids(Arc<Vec<usize>>),
+    Ids {
+        ids: Arc<Vec<usize>>,
+        source_order: bool,
+    },
 }
 
 impl From<Vec<usize>> for RowSet {
-    fn from(mut ids: Vec<usize>) -> Self {
-        ids.shrink_to_fit();
-        Self::Ids(Arc::new(ids))
+    fn from(ids: Vec<usize>) -> Self {
+        let source_order = ids.is_sorted();
+        Self::indexed(ids, source_order)
     }
 }
 
 impl RowSet {
+    fn indexed(mut ids: Vec<usize>, source_order: bool) -> Self {
+        ids.shrink_to_fit();
+        Self::Ids {
+            ids: Arc::new(ids),
+            source_order,
+        }
+    }
+
     pub fn all(total: usize) -> Self {
         Self::Range {
             total,
@@ -31,8 +42,9 @@ impl RowSet {
     }
 
     pub fn matches(ids: Vec<usize>, total: usize, job: &JobContext) -> Result<Self, AppError> {
-        if ids.len() <= total / 2 || !ids.is_sorted() {
-            return Ok(ids.into());
+        let source_order = ids.is_sorted();
+        if !source_order || ids.len() <= total / 2 {
+            return Ok(Self::indexed(ids, source_order));
         }
         if ids.len() == total {
             return Ok(Self::all(total));
@@ -55,40 +67,40 @@ impl RowSet {
         })
     }
 
-    /// Keep the cached display order intact when an aggregate only needs membership.
+    pub fn reordered(&self) -> Option<&[usize]> {
+        match self {
+            Self::Ids {
+                ids,
+                source_order: false,
+            } => Some(ids),
+            _ => None,
+        }
+    }
+
+    /// Restore source order without changing the cached display order.
     pub fn in_source_order(&self, total: usize, job: &JobContext) -> Result<Self, AppError> {
-        let Self::Ids(ids) = self else {
-            return Ok(self.clone());
-        };
-        if ids.len() == total {
+        if self.len() == total {
             return Ok(Self::all(total));
         }
-        if ids.is_sorted() {
+        let Some(ids) = self.reordered() else {
             return Ok(self.clone());
-        }
-        if ids.len() <= total / 2 {
-            return Ok(super::query::source_order(ids, job)?.into());
-        }
-        let selected = SelectedRows::new(total, self, job)?;
-        let mut excluded = Vec::with_capacity(total - ids.len());
-        for id in 0..total {
-            if id.is_multiple_of(4096) {
-                job.check_cancelled()?;
+        };
+        let dense = ids.len() > total / 2;
+        let ordered = SelectedRows::ordered_ids(total, ids, dense, job)?;
+        Ok(if dense {
+            Self::Range {
+                total,
+                excluded: Arc::new(ordered),
             }
-            if !selected.contains(id) {
-                excluded.push(id);
-            }
-        }
-        Ok(Self::Range {
-            total,
-            excluded: Arc::new(excluded),
+        } else {
+            Self::indexed(ordered, true)
         })
     }
 
     pub fn heap_bytes(&self) -> usize {
         let buffer = match self {
             Self::Range { excluded, .. } => excluded,
-            Self::Ids(ids) => ids,
+            Self::Ids { ids, .. } => ids,
         };
         buffer.capacity() * size_of::<usize>()
     }
@@ -96,7 +108,7 @@ impl RowSet {
     pub fn len(&self) -> usize {
         match self {
             Self::Range { total, excluded } => total - excluded.len(),
-            Self::Ids(ids) => ids.len(),
+            Self::Ids { ids, .. } => ids.len(),
         }
     }
 
@@ -125,7 +137,7 @@ impl RowSet {
                 }
                 index + skipped
             }
-            Self::Ids(ids) => ids[index],
+            Self::Ids { ids, .. } => ids[index],
         })
     }
 
@@ -136,11 +148,31 @@ impl RowSet {
     pub fn page(&self, range: Range<usize>) -> Cow<'_, [usize]> {
         match self {
             Self::Range { .. } => Cow::Owned(self.slice(range).collect()),
-            Self::Ids(ids) => Cow::Borrowed(&ids[range]),
+            Self::Ids { ids, .. } => Cow::Borrowed(&ids[range]),
         }
     }
 
-    pub fn source_position(&self, id: usize) -> Option<usize> {
+    pub fn position(&self, id: usize, job: &JobContext) -> Result<Option<usize>, AppError> {
+        let Some(rows) = self.reordered() else {
+            return Ok(self.source_position(id));
+        };
+        for (index, chunk) in rows.chunks(4096).enumerate() {
+            job.check_cancelled()?;
+            if let Some(offset) = chunk.iter().position(|&row| row == id) {
+                return Ok(Some(index * 4096 + offset));
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn contains(&self, id: usize) -> bool {
+        match self.reordered() {
+            Some(rows) => rows.contains(&id),
+            None => self.source_position(id).is_some(),
+        }
+    }
+
+    fn source_position(&self, id: usize) -> Option<usize> {
         match self {
             Self::Range { total, excluded } => {
                 if id >= *total {
@@ -151,33 +183,49 @@ impl RowSet {
                     .err()
                     .map(|skipped| id - skipped)
             }
-            Self::Ids(ids) => ids.binary_search(&id).ok(),
+            Self::Ids { ids, .. } => ids.binary_search(&id).ok(),
         }
     }
 
     pub fn explicit(&self) -> Option<&[usize]> {
         match self {
             Self::Range { .. } => None,
-            Self::Ids(ids) => Some(ids),
+            Self::Ids { ids, .. } => Some(ids),
         }
     }
 
     pub fn into_ids(self) -> Arc<Vec<usize>> {
         match self {
-            Self::Ids(ids) => ids,
+            Self::Ids { ids, .. } => ids,
             Self::Range { .. } => Arc::new(self.iter().collect()),
         }
     }
 
     pub fn reconcile(&self, ids: &[usize], job: &JobContext) -> Result<Vec<usize>, AppError> {
-        if let Self::Ids(rows) = self {
-            return select_explicit(ids, rows, SelectionMode::Reconcile, job);
+        job.check_cancelled()?;
+        if let &[id] = ids {
+            return Ok(self.position(id, job)?.map(|_| id).into_iter().collect());
         }
-        let mut selected: Vec<_> = ids
-            .iter()
-            .copied()
-            .filter(|&id| self.source_position(id).is_some())
-            .collect();
+        if let Self::Ids {
+            ids: rows,
+            source_order,
+        } = self
+        {
+            // Scan once for a custom display order or a large selection.
+            if !source_order || ids.len() > rows.len() / 4 {
+                return select_explicit(ids, rows, SelectionMode::Reconcile, job);
+            }
+        }
+        let mut selected = Vec::with_capacity(ids.len().min(self.len()));
+        for chunk in ids.chunks(4096) {
+            job.check_cancelled()?;
+            selected.extend(
+                chunk
+                    .iter()
+                    .copied()
+                    .filter(|&id| self.source_position(id).is_some()),
+            );
+        }
         selected.sort_unstable();
         selected.dedup();
         Ok(selected)
@@ -214,13 +262,13 @@ impl RowSet {
                     }
                     *excluded = Arc::new(rows);
                     if excluded.len() > *total / 2 {
-                        *self = Self::Ids(Arc::new(self.iter().collect()));
+                        *self = Self::indexed(self.iter().collect(), true);
                     }
                 } else {
-                    *self = Self::Ids(Arc::new(rows));
+                    *self = Self::indexed(rows, true);
                 }
             }
-            Self::Ids(ids) => *ids = Arc::new(select_explicit(&rows, ids, mode, job)?),
+            Self::Ids { ids, .. } => *self = select_explicit(&rows, ids, mode, job)?.into(),
         }
         Ok(())
     }
@@ -282,7 +330,7 @@ impl SelectedRows {
     pub fn new(total: usize, rows: &RowSet, job: &JobContext) -> Result<Self, AppError> {
         match rows {
             RowSet::Range { excluded, .. } => Self::build(total, excluded, true, job),
-            RowSet::Ids(ids) => Self::from_ids(total, ids, job),
+            RowSet::Ids { ids, .. } => Self::from_ids(total, ids, job),
         }
     }
 
@@ -299,6 +347,18 @@ impl SelectedRows {
         if (excluded && ids.is_empty()) || (!excluded && ids.len() == total) {
             return Ok(Self { words: None, total });
         }
+        Ok(Self {
+            words: Some(Self::bitmap(total, ids, excluded, job)?),
+            total,
+        })
+    }
+
+    fn bitmap(
+        total: usize,
+        ids: &[usize],
+        excluded: bool,
+        job: &JobContext,
+    ) -> Result<Vec<u64>, AppError> {
         let initial = if excluded { u64::MAX } else { 0 };
         let mut words = vec![initial; total.div_ceil(64)];
         for chunk in ids.chunks(4096) {
@@ -309,10 +369,39 @@ impl SelectedRows {
                 }
             }
         }
-        Ok(Self {
-            words: Some(words),
-            total,
-        })
+        Ok(words)
+    }
+
+    /// Enumerate unique source IDs or their complement, whichever the caller needs.
+    pub(super) fn ordered_ids(
+        total: usize,
+        ids: &[usize],
+        complement: bool,
+        job: &JobContext,
+    ) -> Result<Vec<usize>, AppError> {
+        // Keep the smaller sort buffer for sparse results.
+        if !complement && ids.len() < total.div_ceil(64) {
+            return super::query::source_order(ids, job);
+        }
+        let words = Self::bitmap(total, ids, complement, job)?;
+        let mut ordered = Vec::with_capacity(if complement {
+            total - ids.len()
+        } else {
+            ids.len()
+        });
+        for (index, mut word) in words.into_iter().enumerate() {
+            if index.is_multiple_of(64) {
+                job.check_cancelled()?;
+            }
+            while word != 0 {
+                let id = index * 64 + word.trailing_zeros() as usize;
+                if id < total {
+                    ordered.push(id);
+                }
+                word &= word - 1;
+            }
+        }
+        Ok(ordered)
     }
 
     pub fn contains(&self, id: usize) -> bool {
@@ -321,5 +410,27 @@ impl SelectedRows {
                 .words
                 .as_ref()
                 .is_none_or(|words| words[id / 64] & (1 << (id % 64)) != 0)
+    }
+}
+
+#[test]
+fn restored_order_preserves_display_order_and_selection_across_bitmap_boundaries() {
+    let job = JobContext::none();
+    let total = 8193;
+    for count in [2, 128, 129, 4096, 4097, 8192, total] {
+        let ids: Vec<_> = (0..count).map(|i| i * (total - 1) / (count - 1)).collect();
+        let displayed = RowSet::matches(ids.iter().rev().copied().collect(), total, &job).unwrap();
+        let source = displayed.in_source_order(total, &job).unwrap();
+        assert!(source.iter().eq(ids.iter().copied()));
+        assert!(displayed.iter().eq(ids.iter().rev().copied()));
+        for (rows, first, last) in [(&source, 0, total - 1), (&displayed, total - 1, 0)] {
+            assert_eq!(rows.position(last, &job).unwrap(), Some(count - 1));
+            assert_eq!(rows.reconcile(&[last], &job).unwrap(), [last]);
+            assert!(rows.reconcile(&[total], &job).unwrap().is_empty());
+            assert_eq!(
+                rows.reconcile(&[last, total, first, last], &job).unwrap(),
+                [first, last]
+            );
+        }
     }
 }

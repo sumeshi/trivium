@@ -306,9 +306,9 @@ fn broad_searches_fit_the_budget_without_losing_hidden_gaps_or_sort_order() {
     for start in [0, 4092, 4094, ids.len() - 4] {
         let page = start..start + 4;
         assert_eq!(&*cached.page(page.clone()), &ids[page]);
-        assert_eq!(cached.source_position(ids[start]), Some(start));
+        assert_eq!(cached.position(ids[start], &job).unwrap(), Some(start));
     }
-    assert_eq!(cached.source_position(4096), None);
+    assert_eq!(cached.position(4096, &job).unwrap(), None);
     assert_eq!(
         cached.reconcile(&[8191, 2, 4097, 2, 8193], &job).unwrap(),
         [2, 8191]

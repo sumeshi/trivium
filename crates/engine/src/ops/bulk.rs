@@ -120,7 +120,7 @@ fn resolve_bulk_target(
             hash.update((*total as u64).to_le_bytes());
             hash_row_ids(hash, excluded, job)?
         }
-        RowSet::Ids(ids) => hash_row_ids(hash, ids, job)?,
+        RowSet::Ids { ids, .. } => hash_row_ids(hash, ids, job)?,
     };
     source.verify_revision()?;
     Ok(BulkTarget { source, token })

@@ -83,27 +83,10 @@ pub fn locate_project_row_with_job(
 
     job.check_cancelled()?;
     job.report_progress(2, Some(3), Some("Finding original row in result".into()));
-    // Source-order results are already sorted by original ID. User-sorted
-    // results keep the cancellable scan without retaining an inverse map.
-    let sorted = payload
-        .spec
-        .sort_key
-        .as_deref()
-        .is_some_and(|key| !key.trim().is_empty());
     let position = if payload.row_index >= total_rows {
         None
-    } else if let Some(order) = ids.explicit().filter(|_| sorted) {
-        let mut position = None;
-        for (chunk_index, chunk) in order.chunks(4096).enumerate() {
-            job.check_cancelled()?;
-            if let Some(index) = chunk.iter().position(|id| *id == payload.row_index) {
-                position = Some(chunk_index * 4096 + index);
-                break;
-            }
-        }
-        position
     } else {
-        ids.source_position(payload.row_index)
+        ids.position(payload.row_index, job)?
     };
     job.check_cancelled()?;
     job.report_progress(3, Some(3), Some("Row location ready".into()));

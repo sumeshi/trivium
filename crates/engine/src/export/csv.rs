@@ -213,7 +213,7 @@ fn write_source(
         .iter()
         .map(|id| source.meta.require_column(id))
         .collect::<Result<Vec<_>, _>>()?;
-    let reordered = source.rows.explicit().filter(|ids| !ids.is_sorted());
+    let reordered = source.rows.reordered();
     let preserve_missing = source.meta.source_format.as_deref() == Some("csv");
     let mut missing = MissingFields::default();
     let rows = write_atomically(destination, job, validate, |workspace, writer| {

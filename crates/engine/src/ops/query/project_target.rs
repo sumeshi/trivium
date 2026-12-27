@@ -241,8 +241,6 @@ pub(in crate::ops) fn resolve_ordered(
             Some(result_cache::Membership {
                 filter,
                 tags: prepared.tag_predicates(),
-                source_order: scope.within.is_none()
-                    && spec.sort_key.as_deref().is_none_or(str::is_empty),
             })
         } else {
             None

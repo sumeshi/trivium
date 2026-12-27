@@ -35,7 +35,6 @@ const ENTRY_OVERHEAD_BYTES: usize =
 pub(super) struct Membership {
     pub filter: AnnotationFilter,
     pub tags: Option<std::sync::Arc<TagPredicate>>,
-    pub source_order: bool,
 }
 
 impl Membership {
@@ -46,12 +45,7 @@ impl Membership {
         row_index: usize,
         ids: &RowSet,
     ) -> bool {
-        let previous = || {
-            Some(match ids {
-                RowSet::Ids(rows) if !self.source_order => rows.contains(&row_index),
-                _ => ids.source_position(row_index).is_some(),
-            })
-        };
+        let previous = || Some(ids.contains(row_index));
         let before = self.filter.matches(
             &change.previous_flag,
             change.bookmarked ^ change.bookmark_changed,

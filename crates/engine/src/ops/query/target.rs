@@ -7,6 +7,7 @@ use crate::condition::{Condition, Node, Op};
 use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::models::FlagEntry;
+use crate::ops::row_set::SelectedRows;
 
 use super::search::PreparedQuery;
 
@@ -210,7 +211,10 @@ impl RowMatcher<'_> {
                 annotated += usize::from(entry.is_flagged());
             }
         }
-        Ok(Some((super::source_order(&ids, job)?, annotated)))
+        Ok(Some((
+            SelectedRows::ordered_ids(total, &ids, false, job)?,
+            annotated,
+        )))
     }
 
     pub(super) fn append_matching_rows(
