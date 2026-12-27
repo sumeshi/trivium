@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use polars::prelude::Series;
+use polars::prelude::{AnyValue, Series};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -248,7 +248,7 @@ fn build_tree(
                 let label = anyvalue_text(&value).unwrap_or_default();
                 // Keep missing, empty and whitespace-only values distinct;
                 // their exact drill-down remains useful even for a time level.
-                let time = if label.trim().is_empty() {
+                let time = if *granularity == GroupGranularity::Exact || label.trim().is_empty() {
                     None
                 } else {
                     bucket_with(*granularity, || {
@@ -264,8 +264,11 @@ fn build_tree(
                 path.push(if let Some(time) = time {
                     GroupValue::Time(time)
                 } else {
-                    let original = analysis_value(&value, &label);
-                    let tag = if original.is_null() {
+                    let original = match value {
+                        AnyValue::String(_) | AnyValue::StringOwned(_) => None,
+                        _ => Some(analysis_value(&value, &label)),
+                    };
+                    let tag = if value.is_null() {
                         json_kind::CSV
                     } else {
                         types.get(field)

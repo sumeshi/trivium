@@ -9,7 +9,8 @@ use super::group_time::{GroupTimeRange, UtcBucket};
 pub(crate) enum GroupValue {
     Exact {
         label: String,
-        value: Value,
+        // Text uses the label itself. A missing cell carries Some(Value::Null).
+        value: Option<Value>,
         kind: CellKind,
         tag: u8,
     },
@@ -109,25 +110,28 @@ impl GroupTreeBuilder {
         }
         let mut node = &mut self.root;
         for level in levels.drain(..) {
-            let (key, mut value, tag) = match level {
+            let (key, original, tag) = match level {
                 GroupValue::Exact {
                     label,
                     kind,
                     value,
                     tag,
                 } => (GroupKey::Exact(label, kind), value, tag),
-                GroupValue::Time(time) => (GroupKey::Time(time), Value::Null, json_kind::CSV),
+                GroupValue::Time(time) => (GroupKey::Time(time), None, json_kind::CSV),
             };
             let child = match node.children.entry(key) {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => {
-                    let (bytes, range) = match entry.key() {
-                        GroupKey::Exact(label, _) => (label.len(), None),
+                    let (bytes, value, range) = match entry.key() {
+                        GroupKey::Exact(label, _) => (
+                            label.len(),
+                            original.unwrap_or_else(|| Value::String(label.clone())),
+                            None,
+                        ),
                         GroupKey::Time(time) => {
                             let bucket = time.render();
                             let bytes = bucket.label.len();
-                            value = Value::String(bucket.label);
-                            (bytes, Some(bucket.range))
+                            (bytes, Value::String(bucket.label), Some(bucket.range))
                         }
                     };
                     if self.nodes >= max_nodes || bytes > max_bytes.saturating_sub(self.label_bytes)
@@ -214,7 +218,7 @@ mod tests {
                 .zip(values)
                 .map(|(label, value)| GroupValue::Exact {
                     label: label.clone(),
-                    value: value.clone(),
+                    value: Some(value.clone()),
                     kind: if value.is_null() {
                         CellKind::Null
                     } else {
