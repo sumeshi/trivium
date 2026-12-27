@@ -180,7 +180,8 @@ test('Export includes unsaved definitions while Import replaces the saved baseli
     { ...stored, tag: 'query,"調査"', query: 'c1:beacon', pendingApply: true },
     { flag: 'suspicious', tag: 'cell,"証拠"', query: '', cell: { column: 'c1', value: exact }, pendingApply: true },
   ];
-  const f = fixture({ importIocs: async () => structuredClone(imported) });
+  const source = structuredClone(imported);
+  const f = fixture({ importIocs: async () => source });
   f.editor.addCell('c1', '');
   assert.equal(await f.editor.exportFile('/export.csv'), true);
   assert.equal(f.editor.hasUnsavedChanges(), true);
@@ -188,6 +189,7 @@ test('Export includes unsaved definitions while Import replaces the saved baseli
     entries: [stored, { flag: 'critical', tag: '', query: '', cell: { column: 'c1', value: '' } }], allowOverwrite: true } });
   assert.deepEqual(f.project.iocs, [stored]);
   assert.equal(await f.editor.importFile('/import.csv'), true);
+  source[1].cell!.value = 'modified outside the editor';
   assert.deepEqual(definitions(get(f.editor.state).entries), imported);
   assert.equal(get(f.editor.state).applyId, null);
   assert.equal(f.editor.hasUnsavedChanges(), false);

@@ -23,6 +23,11 @@ interface EditorOptions {
   saved: (projectId: string, entries: IocEntry[]) => void;
 }
 
+function copyDefinition({ id: _, ...rule }: IocEntry) {
+  if (rule.cell) rule.cell = { ...rule.cell };
+  return rule;
+}
+
 /** A case owns its drafts and accepted operations independently of the drawer. */
 export function createIocEditor(options: EditorOptions) {
   const state = writable<IocEditorState>({ entries: [], draftId: null, applyId: null, busy: false, error: '', notice: '' });
@@ -32,17 +37,19 @@ export function createIocEditor(options: EditorOptions) {
   let panelOpen = false;
   let baseline: IocEntry[] = [];
   const expectedRules = () => options.project()?.ioc_error?.revision ?? baseline;
-  const definitions = (entries: readonly IocEntry[]) => entries.map(({ id: _, ...entry }) => structuredClone(entry));
-  const withIds = (entries: readonly IocEntry[]) => definitions(entries).map(entry => ({ ...entry, id: crypto.randomUUID() }));
+  const draftsFromBaseline = () => baseline.map(entry => ({ ...copyDefinition(entry), id: crypto.randomUUID() }));
+  const loadDefinitions = (entries: readonly IocEntry[]) => {
+    baseline = entries.map(copyDefinition);
+    return { entries: draftsFromBaseline(), draftId: null, applyId: null };
+  };
   const publishEntries = (entries: IocEntry[], draftId = get(state).draftId, applyId = get(state).applyId) =>
     state.update(current => ({ ...current, entries, draftId, applyId, error: '', notice: '' }));
   const editable = () => !disposed && !get(state).busy;
   const report = (error: unknown) => state.update(current => ({ ...current, error: errorMessage(error), notice: '' }));
   const replaceSaved = (entries: IocEntry[]) => {
-    const next = withIds(entries);
-    baseline = definitions(next);
-    state.update(current => ({ ...current, entries: next, draftId: null, applyId: null }));
-    options.saved(owner, definitions(next));
+    const next = loadDefinitions(entries);
+    state.update(current => ({ ...current, ...next }));
+    options.saved(owner, baseline.map(copyDefinition));
   };
   const changedDefinitions = (entries: IocEntry[]) => entries.length !== baseline.length || entries.some((entry, index) => {
     const saved = baseline[index];
@@ -119,9 +126,7 @@ export function createIocEditor(options: EditorOptions) {
       if (disposed) return;
       generation += 1;
       owner = projectId;
-      const next = withIds(entries);
-      baseline = definitions(next);
-      state.set({ entries: next, draftId: null, applyId: null, busy: false, error: '', notice: '' });
+      state.set({ ...loadDefinitions(entries), busy: false, error: '', notice: '' });
     },
     add: () => append(() => ({ flag: 'critical', tag: '', query: '' })),
     addCell: (column: string, value: string, kind?: CellKind) => append(() => createCellIocEntry(column, value, kind)),
@@ -152,7 +157,7 @@ export function createIocEditor(options: EditorOptions) {
       publishEntries(entries.filter(entry => entry.id !== id), draftId === id ? null : draftId, applyId === id ? null : applyId);
     },
     discard() {
-      if (editable()) publishEntries(withIds(baseline), null, null);
+      if (editable()) publishEntries(draftsFromBaseline(), null, null);
     },
     hasUnsavedChanges,
     isBusy: () => !disposed && get(state).busy,
@@ -175,7 +180,7 @@ export function createIocEditor(options: EditorOptions) {
         report(new Error('Enter a query before applying the selected rule.'));
         return Promise.resolve(false);
       }
-      const entries = definitions(drafts);
+      const entries = drafts.map(copyDefinition);
       const saveDefinitions = changedDefinitions(entries);
       if (!saveDefinitions && index < 0) {
         publishEntries(drafts, null, null);
@@ -218,7 +223,7 @@ export function createIocEditor(options: EditorOptions) {
       if (!drafts) return Promise.resolve(false);
       if (!drafts.length) { report(new Error('No rules to export.')); return Promise.resolve(false); }
       return run(async (api, projectId, current) => {
-        await api.exportIocs({ projectId, destination, entries: definitions(drafts), allowOverwrite: true });
+        await api.exportIocs({ projectId, destination, entries: drafts.map(copyDefinition), allowOverwrite: true });
         if (current()) notice('Rules exported.');
       });
     },
