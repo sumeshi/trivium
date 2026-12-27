@@ -78,14 +78,14 @@ fn column_stats_with_limits(
         job,
     )?;
     let field = source.meta.require_column(&payload.column)?;
-    let mut reader = source.selected_reader(&CellColumns::projection(&source.meta, [field]))?;
+    let (mut reader, selected) =
+        source.aggregate_reader(&CellColumns::projection(&source.meta, [field]), job)?;
     let empty = reader.empty_frame().map_err(AppError::from)?;
     let dtype = empty
         .column(&field.id)
         .map_err(anyhow::Error::from)?
         .dtype();
     let mut stats = StatsAccumulator::with_limits(&field.id, dtype, limits);
-    let selected = source.membership(job)?;
     while let Some(batch) = reader.next_with_job(job) {
         let batch = batch.map_err(AppError::from)?;
         let series = analysis_values(&batch.frame, field)?;

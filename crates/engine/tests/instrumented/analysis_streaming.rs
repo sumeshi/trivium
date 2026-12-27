@@ -199,6 +199,50 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
 }
 
 #[test]
+fn dense_sorted_stats_skip_an_unmatched_batch_between_hits() {
+    let _guard = common::serial();
+    let (root, store) = common::workspace();
+    let path = root.path().join("events.csv");
+    let csv = format!(
+        "value\n{}{}keep-a\n",
+        "keep-z\n".repeat(2 * PROJECT_BATCH_ROWS),
+        "drop\n".repeat(PROJECT_BATCH_ROWS + 1),
+    );
+    std::fs::write(&path, csv).unwrap();
+    let id = common::import(&store, &path);
+    let column = common::id(&common::column_ids(&store, id), "value");
+    let spec = QuerySpec {
+        filters: QueryFilters {
+            search: Some("keep".into()),
+            ..Default::default()
+        },
+        sort_key: Some(column.clone()),
+        sort_direction: Some("asc".into()),
+    };
+    let page = common::page(&store, id, spec.clone(), 0, 1);
+    assert_eq!(page.rows[0].row_index, 3 * PROJECT_BATCH_ROWS + 1);
+
+    reset_project_read_stats();
+    let stats = ops::stats::column_stats(
+        &store,
+        ColumnStatsPayload {
+            project_id: id,
+            column,
+            rare_max: 1,
+            spec,
+        },
+    )
+    .unwrap();
+    assert_eq!(stats.unique, 2);
+    assert_eq!(stats.top[0].count, 2 * PROJECT_BATCH_ROWS as u64);
+    assert_eq!(stats.rare[0].value, "keep-a");
+    assert_eq!(
+        project_read_stats().decoded_rows,
+        2 * PROJECT_BATCH_ROWS as u64 + 1
+    );
+}
+
+#[test]
 fn dense_time_and_histogram_scans_respect_exclusions_and_source_ids_across_batches() {
     use trivium_engine::project_io::last_column_read_projection;
     let _guard = common::serial();

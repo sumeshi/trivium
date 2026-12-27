@@ -223,10 +223,6 @@ impl AnalysisSource {
         self.rows.select(rows, SelectionMode::Exclude, job)
     }
 
-    pub fn membership(&self, job: &JobContext) -> Result<SelectedRows, AppError> {
-        SelectedRows::new(self.meta.total_records, &self.rows, job)
-    }
-
     pub fn annotations(
         &self,
         tx: &rusqlite::Transaction<'_>,
@@ -276,22 +272,52 @@ impl AnalysisSource {
         Ok(inferred.finish())
     }
 
+    /// Aggregates check membership in source order without changing the displayed result.
+    pub(super) fn aggregate_reader(
+        &self,
+        columns: &[String],
+        job: &JobContext,
+    ) -> Result<(ProjectBatchReader, SelectedRows), AppError> {
+        job.check_cancelled()?;
+        let selected = SelectedRows::new(self.meta.total_records, &self.rows, job)?;
+        let reader = self.reader(columns, Some((&selected, job)))?;
+        Ok((reader, selected))
+    }
+
     pub fn selected_reader(&self, columns: &[String]) -> Result<ProjectBatchReader, AppError> {
+        self.reader(columns, None)
+    }
+
+    fn reader(
+        &self,
+        columns: &[String],
+        bitmap: Option<(&SelectedRows, &JobContext)>,
+    ) -> Result<ProjectBatchReader, AppError> {
         let mut seen = HashSet::new();
         let projection: Vec<_> = columns
             .iter()
             .filter(|id| seen.insert(id.as_str()))
             .cloned()
             .collect();
-        let columns = &projection;
-        let reader = match &self.rows {
-            RowSet::Range { excluded, .. } => {
-                ProjectBatchReader::excluding(&self.revision.path, columns, excluded)
+        let path = &self.revision.path;
+        let total = self.meta.total_records;
+        let reader = match (&self.rows, bitmap) {
+            (RowSet::Range { excluded, .. }, _) => {
+                ProjectBatchReader::excluding(path, &projection, excluded)
             }
-            RowSet::Ids(ids) if ids.len() < self.meta.total_records => {
-                ProjectBatchReader::for_rows(&self.revision.path, columns, ids)
+            (RowSet::Ids(ids), _) if ids.len() >= total => {
+                ProjectBatchReader::open(path, &projection)
             }
-            _ => ProjectBatchReader::open(&self.revision.path, columns),
+            (RowSet::Ids(ids), Some((selected, job))) if ids.len() > total / 2 => {
+                ProjectBatchReader::for_dense_rows(
+                    path,
+                    &projection,
+                    ids,
+                    |id| selected.contains(id),
+                    job,
+                )
+            }
+            (RowSet::Ids(ids), _) => ProjectBatchReader::for_rows(path, &projection, ids),
         };
         reader.map_err(AppError::from)
     }

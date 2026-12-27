@@ -118,8 +118,7 @@ fn walk(
 ) -> Result<(), AppError> {
     let mut projection = columns.cells.to_vec();
     projection.extend(columns.extra.map(str::to_owned));
-    let mut reader = source.selected_reader(&projection)?;
-    let selected = source.membership(job)?;
+    let (mut reader, selected) = source.aggregate_reader(&projection, job)?;
     let expected = source.rows.len();
     let mut read_rows = 0;
     job.report_progress(0, Some(expected as u64), Some("Extracting values".into()));

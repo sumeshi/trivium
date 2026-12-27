@@ -17,6 +17,9 @@ use polars_parquet::read::{
 
 use crate::jobs::JobContext;
 
+mod batches;
+use batches::Batches;
+
 #[cfg(feature = "test-support")]
 use super::read_stats::{record_batch, record_group, record_io};
 
@@ -51,40 +54,6 @@ struct SelectedGroup {
     end: usize,
     batches: Batches,
     metadata: Arc<RowGroupMetadata>,
-}
-
-// Keep full scans lazy, even when a footer claims a very large row count.
-enum Batches {
-    Contiguous(Range<usize>),
-    Selected(Vec<Range<usize>>),
-}
-
-impl Batches {
-    fn len(&self) -> usize {
-        match self {
-            Self::Contiguous(range) => range.len().div_ceil(PROJECT_BATCH_ROWS),
-            Self::Selected(batches) => batches.len(),
-        }
-    }
-
-    fn get(&self, index: usize) -> Option<Range<usize>> {
-        match self {
-            Self::Contiguous(range) => {
-                let start = range.clone().step_by(PROJECT_BATCH_ROWS).nth(index)?;
-                Some(start..start.saturating_add(PROJECT_BATCH_ROWS).min(range.end))
-            }
-            Self::Selected(batches) => batches.get(index).cloned(),
-        }
-    }
-
-    fn covering(&self, row: usize) -> Option<(usize, Range<usize>)> {
-        let index = match self {
-            Self::Contiguous(range) => row.checked_sub(range.start)? / PROJECT_BATCH_ROWS,
-            Self::Selected(batches) => batches.partition_point(|range| range.end <= row),
-        };
-        let range = self.get(index)?;
-        range.contains(&row).then_some((index, range))
-    }
 }
 
 struct CompressedColumn {
@@ -123,28 +92,16 @@ impl ProjectBatchReader {
     /// Decode only the overlap with the half-open original row range.
     pub fn for_range(path: &Path, columns: &[String], start: usize, end: usize) -> Result<Self> {
         Self::select(path, columns, |group| {
-            Batches::Contiguous(group.start.max(start)..group.end.min(end))
+            Ok(Batches::Contiguous(
+                group.start.max(start)..group.end.min(end),
+            ))
         })
     }
 
     /// Trim excluded runs at group boundaries, skipping fully excluded groups.
     pub(crate) fn excluding(path: &Path, columns: &[String], excluded: &[usize]) -> Result<Self> {
-        Self::select(path, columns, |mut group| {
-            let first = excluded.partition_point(|&id| id < group.start);
-            let last = excluded.partition_point(|&id| id < group.end);
-            let mut missing = &excluded[first..last];
-            if missing.len() == group.len() {
-                return Batches::Contiguous(0..0);
-            }
-            while missing.first() == Some(&group.start) {
-                group.start += 1;
-                missing = &missing[1..];
-            }
-            while missing.last() == Some(&(group.end - 1)) {
-                group.end -= 1;
-                missing = &missing[..missing.len() - 1];
-            }
-            Batches::Contiguous(group)
+        Self::select(path, columns, |group| {
+            Ok(Batches::excluding(group, excluded))
         })
     }
 
@@ -166,26 +123,34 @@ impl ProjectBatchReader {
             ids.sort_unstable();
             ids.dedup();
         }
-        let reader = Self::select(path, columns, |group| {
-            let first = sorted.partition_point(|&row| row < group.start);
-            let last = sorted.partition_point(|&row| row < group.end);
-            let mut pending = &sorted[first..last];
-            let mut batches = Vec::new();
-            while let Some(&start) = pending.first() {
-                let limit = start.saturating_add(PROJECT_BATCH_ROWS);
-                let count = pending.partition_point(|&row| row < limit);
-                batches.push(start..pending[count - 1] + 1);
-                pending = &pending[count..];
-            }
-            Batches::Selected(batches)
-        })?;
+        let reader = Self::for_sorted_rows(path, columns, &sorted)?;
         Ok((reader, sorted))
+    }
+
+    fn for_sorted_rows(path: &Path, columns: &[String], rows: &[usize]) -> Result<Self> {
+        Self::select(path, columns, |group| Ok(Batches::for_rows(group, rows)))
+    }
+
+    /// Preserve the original order without copying a dense, unordered selection.
+    pub(crate) fn for_dense_rows(
+        path: &Path,
+        columns: &[String],
+        rows: &[usize],
+        contains: impl Fn(usize) -> bool,
+        job: &JobContext,
+    ) -> Result<Self> {
+        if rows.is_sorted() {
+            return Self::for_sorted_rows(path, columns, rows);
+        }
+        Self::select(path, columns, |group| {
+            Batches::for_bitmap(group, &contains, job)
+        })
     }
 
     fn select(
         path: &Path,
         columns: &[String],
-        mut plan: impl FnMut(Range<usize>) -> Batches,
+        mut plan: impl FnMut(Range<usize>) -> Result<Batches>,
     ) -> Result<Self> {
         let mut file = TrackedFile(super::open_data_file(path)?);
         let entry = super::footer::load(&mut file).context("failed to read Parquet footer")?;
@@ -209,7 +174,7 @@ impl ProjectBatchReader {
                 .checked_add(group.num_rows())
                 .filter(|&end| end <= total_rows)
                 .context("Parquet row groups exceed the file row count")?;
-            let batches = plan(offset..end);
+            let batches = plan(offset..end)?;
             if !schema.is_empty() && batches.len() > 0 {
                 groups.push(SelectedGroup {
                     start: offset,

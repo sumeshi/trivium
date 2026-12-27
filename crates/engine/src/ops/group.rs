@@ -211,8 +211,7 @@ fn build_tree(
     projected.extend(time_column.iter().cloned());
     projected.extend(json_kind::column(&source.meta).map(str::to_owned));
     let total = source.rows.len();
-    let selected = source.membership(job)?;
-    let mut reader = source.selected_reader(&projected)?;
+    let (mut reader, selected) = source.aggregate_reader(&projected, job)?;
     let mut tree = GroupTreeBuilder::default();
     let mut path = Vec::with_capacity(resolved.len());
     let mut scanned = 0;
