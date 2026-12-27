@@ -454,6 +454,25 @@ test("scroll and control changes save one latest view after idle and unsubscribe
   assert.equal(writes.length, 1);
 });
 
+test("idle changes during a slow view save write only the latest state with the new revision", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const first = Promise.withResolvers<string>();
+  const writes: string[][] = [];
+  const { workspace, view } = setup({ saveViewState: async ({ state, expectedRevision }) => {
+    writes.push([state.search, expectedRevision]);
+    return writes.length === 1 ? first.promise : "saved";
+  } });
+  view.watch();
+  for (const search of ["first", "intermediate", "latest"]) {
+    workspace.search.set(search);
+    t.mock.timers.tick(250);
+  }
+  first.resolve("first revision");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(writes, [["first", "missing"], ["latest", "first revision"]]);
+  workspace.dispose();
+});
+
 test("strict close waits for identical saves and preserves a revert queued during another write", async () => {
   const id = "pending-view";
   const writes: string[] = [];

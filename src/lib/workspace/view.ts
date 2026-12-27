@@ -32,11 +32,16 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
   let suspended = false;
   const subscriptions: Array<() => void> = [];
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let latest: { signature: string; saving: Promise<void>; feedback: ViewSaveFeedback; idleDue?: boolean } | undefined;
   let viewportRevision = 0;
   let lastViewport: { projectId: string | null; generation: number; signature: string; total: number;
     revision: number; logicalRow: number; scrollLeft: number; viewport?: WorkspaceViewport } | null = null;
   const notify = (message: string) => { if (!disposed) options.notify(message); };
-  const cancelScheduled = () => { if (timer) clearTimeout(timer); timer = null; };
+  const cancelScheduled = () => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    if (latest) latest.idleDue = false;
+  };
   const viewportSnapshot = () => {
     const projectId = get(workspace.currentProjectId), generation = get(workspace.viewGeneration);
     const signature = options.signature(), total = get(workspace.totalFilteredRows);
@@ -127,7 +132,6 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       ...(viewport.viewport ? { viewport: { ...viewport.viewport } } : {}),
     };
   };
-  let latest: { signature: string; saving: Promise<void>; feedback: ViewSaveFeedback } | undefined;
   const markRestored = (session: WorkspaceSession | null) => {
     if (!session || writer.baseline === JSON.stringify(session.view)) {
       writer.baseline = JSON.stringify(projectView());
@@ -152,8 +156,13 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       const feedback = { notify: options.notifySave ?? options.notify, notifyOnError };
       const saving = saveWorkspaceView(options.backend, projectId, state, writer, feedback, signature);
       latest = { signature, saving, feedback };
-      const clear = () => { if (latest?.saving === saving) latest = undefined; };
-      void saving.then(clear, clear);
+      const settled = () => {
+        if (latest?.saving !== saving) return;
+        const { idleDue } = latest;
+        latest = undefined;
+        if (idleDue) void flushPersist(projectId);
+      };
+      void saving.then(settled, settled);
     } else if (!notifyOnError) {
       // An explicit close joining an autosave owns the retry warning.
       latest.feedback.notifyOnError = false;
@@ -164,7 +173,12 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
   const schedulePersist = () => {
     if (suspended || !canSave()) return;
     cancelScheduled();
-    timer = setTimeout(() => { timer = null; void flushPersist(get(workspace.currentProjectId)); }, 250);
+    timer = setTimeout(() => {
+      timer = null;
+      // Capture the latest idle state once the previous write has settled.
+      if (latest) latest.idleDue = true;
+      else void flushPersist(get(workspace.currentProjectId));
+    }, 250);
   };
 
   // Subscribe here so viewport updates do not invalidate the parent component
