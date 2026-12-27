@@ -5,15 +5,37 @@ import type { Cell } from "../types";
 export type ComparedRow = { index: number; cells: Record<string, Cell> };
 export type Pattern = { indices: number[]; cells: Record<string, Cell> };
 
+function compareValue(a: string | null, b: string | null) {
+  if (a === b) return 0;
+  if (a === null) return -1;
+  if (b === null) return 1;
+  return a < b ? -1 : 1;
+}
+
 export function groupRows(rows: ComparedRow[], fields: string[]): Pattern[] {
-  const patterns = new Map<string, Pattern>();
-  for (const { index, cells } of rows) {
-    const key = JSON.stringify(fields.map(id => [cells[id]?.kind, cells[id]?.text]));
-    const pattern = patterns.get(key);
-    if (pattern) pattern.indices.push(index);
-    else patterns.set(key, { indices: [index], cells });
+  if (!rows.length) return [];
+  const groups = [rows.slice()];
+  for (const id of fields) {
+    if (groups.length === rows.length) break;
+    // Only split rows that still match on every preceding field.
+    for (let i = groups.length - 1; i >= 0; i--) {
+      const group = groups[i];
+      if (group.length === 1) continue;
+      const first = group[0].cells[id];
+      if (group.every(row => !differs(first, row.cells[id]))) continue;
+      group.sort((a, b) => compareValue(a.cells[id]?.kind ?? null, b.cells[id]?.kind ?? null)
+        || compareValue(a.cells[id]?.text ?? null, b.cells[id]?.text ?? null));
+      const parts: ComparedRow[][] = [];
+      for (const row of group) {
+        const part = parts.at(-1);
+        if (part && !differs(part[0].cells[id], row.cells[id])) part.push(row);
+        else parts.push([row]);
+      }
+      groups.splice(i, 1, ...parts);
+    }
   }
-  return [...patterns.values()];
+  groups.sort((a, b) => rows.indexOf(a[0]) - rows.indexOf(b[0]));
+  return groups.map(group => ({ indices: group.map(row => row.index), cells: group[0].cells }));
 }
 
 export function differs(a?: Cell, b?: Cell) {

@@ -135,10 +135,11 @@ test("export flags unprojected JSON fields and affected ancestors", () => {
 });
 
 test("comparison groups full typed values after exclusions and highlights Unicode differences", () => {
-  const rows = [cell("1"), cell("1"), { ...cell("1"), kind: "int" as const }].map((ua, index) =>
-    ({ index, cells: { ua, time: cell(String(index)) } }));
-  assert.equal(groupRows(rows, ["time", "ua"]).length, 3);
-  assert.deepEqual(groupRows(rows, ["ua"]).map(p => p.indices), [[0, 1], [2]]);
+  const rows = [cell("1"), { ...cell("1"), kind: "int" as const }, cell("1")].map((ua, i) =>
+    ({ index: 8 - i, cells: { ua, time: cell(String(i)), get body(): Cell { throw new Error("Already distinct"); } } }));
+  assert.deepEqual(groupRows(rows, ["ua", "time", "body"]).map(p => p.indices), [[8], [7], [6]]);
+  assert.deepEqual(groupRows(rows, ["ua"]).map(p => p.indices), [[8, 6], [7]]);
+  assert.deepEqual(groupRows(rows, []), [{ indices: [8, 7, 6], cells: rows[0].cells }]);
   const prefix = "x".repeat(5000);
   assert.deepEqual(difference(cell(prefix + "😀abc"), cell(prefix + "😁abc")),
     [{ text: prefix, changed: false }, { text: "😁", changed: true }, { text: "abc", changed: false }]);
