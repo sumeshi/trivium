@@ -1,7 +1,7 @@
 //! Unambiguous source spellings share one exact, nanosecond comparison key.
 use std::sync::LazyLock;
 
-use chrono::{Datelike, FixedOffset, Month, NaiveDate, Weekday};
+use chrono::{Datelike, FixedOffset, Month, NaiveDate, SecondsFormat, Weekday};
 use regex::{Captures, Regex};
 
 const MAX_TIMESTAMP_BYTES: usize = 160;
@@ -87,13 +87,14 @@ pub(crate) fn parse_datetime_nanos(text: &str) -> Option<i64> {
 
 pub(crate) fn format_datetime_with_precision(nanos: i64, precision: u8) -> String {
     let instant = chrono::DateTime::from_timestamp_nanos(nanos);
-    let mut iso = instant.format("%Y-%m-%dT%H:%M:%S").to_string();
-    if precision > 0 {
-        let fraction = format!("{:09}", instant.timestamp_subsec_nanos());
-        iso.push('.');
-        iso.push_str(&fraction[..usize::from(precision)]);
+    if precision == 0 {
+        return instant.to_rfc3339_opts(SecondsFormat::Secs, true);
     }
-    iso.push('Z');
+    let mut iso = instant.to_rfc3339_opts(SecondsFormat::Nanos, true);
+    if precision < 9 {
+        iso.truncate(iso.len() - 1 - usize::from(9 - precision));
+        iso.push('Z');
+    }
     iso
 }
 
@@ -287,6 +288,10 @@ mod tests {
         let whole = parse_datetime_nanos("2026-11-14T03:04:05Z").unwrap();
         for precision in 1..=9 {
             let zero = "0".repeat(precision);
+            assert_eq!(
+                format_datetime_with_precision(whole, precision as u8),
+                format!("2026-11-14T03:04:05.{zero}Z")
+            );
             for source in [
                 format!("2026-11-14T12:04:05.{zero}+09:00"),
                 format!("2026/11/14 03:04:05,{zero} UTC"),
@@ -308,6 +313,14 @@ mod tests {
         assert_eq!(
             parse_datetime_with_precision("2026-11-14T03:04:05Z"),
             Some((whole, 0))
+        );
+        assert_eq!(
+            format_datetime_with_precision(whole, 0),
+            "2026-11-14T03:04:05Z"
+        );
+        assert_eq!(
+            format_datetime_with_precision(-880_000_000, 7),
+            "1969-12-31T23:59:59.1200000Z"
         );
     }
 

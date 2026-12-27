@@ -186,19 +186,16 @@ impl AnalysisSource {
         analyze: impl FnOnce(&AnalysisColumn<'_>, ColumnKind) -> Result<T, AppError>,
     ) -> Result<T, AppError> {
         self.rows = self.rows.in_source_order(self.meta.total_records, job)?;
-        let input = self.read_column(column, job)?;
-        let kind = self.column_kind(&input, as_datetime, job)?;
-        let result = analyze(&input, kind);
-        job.check_cancelled()?;
-        self.verify_revision()?;
-        result
-    }
-
-    fn read_column(&self, column: &str, job: &JobContext) -> Result<AnalysisColumn<'_>, AppError> {
         job.check_cancelled()?;
         let field = self.meta.require_column(column)?;
         let datetime_format = self.meta.datetime_format(column)?;
-        let projection = CellColumns::projection(&self.meta, [field]);
+        let datetime = as_datetime || datetime_format.is_some();
+        // Explicit datetime parsing uses the stored value regardless of its JSON type.
+        let projection = if datetime {
+            vec![field.id.clone()]
+        } else {
+            CellColumns::projection(&self.meta, [field])
+        };
         let cached = if self.rows.explicit().is_some() || self.rows.len() <= PROJECT_BATCH_ROWS {
             let ids = self.rows.page(0..self.rows.len());
             cache_selection(self.selected_reader(&projection)?, &ids, job)?
@@ -206,26 +203,31 @@ impl AnalysisSource {
             None
         };
         job.check_cancelled()?;
-        Ok(AnalysisColumn {
+        let input = AnalysisColumn {
             data: ColumnData::Project {
-                source: self,
+                source: &self,
                 field,
                 projection,
                 cached,
             },
             datetime_format,
-        })
+        };
+        let kind = if datetime {
+            ColumnKind::Datetime
+        } else {
+            self.infer_column_kind(&input, job)?
+        };
+        let result = analyze(&input, kind);
+        job.check_cancelled()?;
+        self.verify_revision()?;
+        result
     }
 
-    fn column_kind(
+    fn infer_column_kind(
         &self,
         column: &AnalysisColumn<'_>,
-        as_datetime: bool,
         job: &JobContext,
     ) -> Result<ColumnKind, AppError> {
-        if as_datetime || column.datetime_format.is_some() {
-            return Ok(ColumnKind::Datetime);
-        }
         if self.rows.len() == self.meta.total_records {
             if let ColumnData::Project {
                 field,

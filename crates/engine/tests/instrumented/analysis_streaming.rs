@@ -283,6 +283,51 @@ fn dense_time_and_histogram_scans_respect_exclusions_and_source_ids_across_batch
 }
 
 #[test]
+fn datetime_analysis_reads_json_type_tags_only_for_inference() {
+    use ops::projects::datetime_format::{save_datetime_format, DateTimeFormatRequest};
+
+    let _guard = common::serial();
+    let (root, store) = common::workspace();
+    let path = root.path().join("events.jsonl");
+    std::fs::write(
+        &path,
+        r#"{"ts":"2026-01-01T00:00:00Z"}
+{"ts":null}
+{"other":1}"#,
+    )
+    .unwrap();
+    let id = common::import(&store, &path);
+    let column = common::id(&common::column_ids(&store, id), "/ts");
+    let read = |as_datetime: bool| {
+        let request = serde_json::from_value(serde_json::json!({
+            "projectId": id, "column": column, "asDatetime": as_datetime
+        }))
+        .unwrap();
+        reset_project_read_stats();
+        let time = ops::time::time_analysis(&store, request).unwrap();
+        assert_eq!(
+            (time.sessions[0].count, time.missing, time.invalid),
+            (1, 2, 0)
+        );
+        project_read_stats().column_bytes
+    };
+    let inferred = read(false);
+    let explicit = read(true);
+    assert!(explicit > 0 && explicit < inferred);
+    save_datetime_format(
+        &store,
+        DateTimeFormatRequest {
+            project_id: id,
+            column_id: column.clone(),
+            pattern: Some("yyyy-MM-ddTHH:mm:ssZ".into()),
+        },
+        None,
+    )
+    .unwrap();
+    assert_eq!(read(false), explicit);
+}
+
+#[test]
 fn time_analysis_reuses_the_source_kind_and_replays_only_endpoint_batches() {
     let _guard = common::serial();
     let root = tempfile::tempdir().unwrap();
