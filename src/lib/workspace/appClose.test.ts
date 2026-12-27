@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
+import { setImmediate as turn } from "node:timers/promises";
 import { get } from "svelte/store";
 import { createAppClose, installAppCloseListener } from "./appClose.ts";
 import type { AppCloseOperations } from "./appClose.ts";
@@ -7,12 +8,6 @@ import { acceptSave, flushAllSaves, reopenSaveAdmission, sealSaveAdmission } fro
 import { saveWorkspaceView } from "./session.ts";
 import type { ViewState } from "../types.ts";
 
-function deferred<T = void>() {
-  let resolve!: (value: T | PromiseLike<T>) => void, reject!: (error: Error) => void;
-  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
-}
-const turn = () => new Promise<void>(resolve => setImmediate(resolve));
 function fixture(overrides: Partial<AppCloseOperations> = {}) {
   const calls: string[] = [];
   const close = createAppClose({
@@ -34,7 +29,7 @@ test("close freezes input, drains accepted flows, saves the final view, then sea
 });
 
 test("repeated X events share one attempt and a pending drain cannot be canceled unseen", async () => {
-  const held = deferred(); let drained = 0;
+  const held = Promise.withResolvers<void>(); let drained = 0;
   const { close, calls } = fixture({ drain: async () => { if (++drained === 1) await held.promise; } });
   const first = close.request();
   assert.equal(close.request(), first);
@@ -72,7 +67,7 @@ test("failed drains show their error before acknowledging it and require an expl
 });
 
 test("failure recovery finishes before Retry or Keep open can start a competing attempt", async () => {
-  const reset = deferred(); let cancels = 0;
+  const reset = Promise.withResolvers<void>(); let cancels = 0;
   const { close } = fixture({ drain: async () => { throw new Error("failed"); },
     cancelNative: async () => { cancels++; await reset.promise; } });
   const closing = close.request(); await turn();
@@ -99,7 +94,7 @@ test("strict active-view errors are drained once and repaired saves close on the
 });
 
 test("a close leaves admission open for nested saves from already accepted parent flows", async () => {
-  const preview = deferred(), written = deferred(); let finishes = 0;
+  const preview = Promise.withResolvers<void>(), written = Promise.withResolvers<void>(); let finishes = 0;
   const parent = acceptSave(async () => { await preview.promise; await acceptSave(() => written.promise); });
   const { close } = fixture({ drain: flushAllSaves, seal: sealSaveAdmission, resume: reopenSaveAdmission,
     finish: async () => { finishes++; } });
@@ -110,14 +105,14 @@ test("a close leaves admission open for nested saves from already accepted paren
 });
 
 test("a disposed close owner cannot exit after its old drain completes", async () => {
-  const held = deferred();
+  const held = Promise.withResolvers<void>();
   const { close, calls } = fixture({ drain: () => held.promise });
   const closing = close.request(); close.dispose(); held.resolve(); await closing;
   assert.deepEqual(calls, ["freeze"]);
 });
 
 test("startup stays inert until listener and pending-close query finish, then replays an early X", async () => {
-  const pending = deferred<boolean>(); const calls: string[] = []; let event!: () => void;
+  const pending = Promise.withResolvers<boolean>(); const calls: string[] = []; let event!: () => void;
   const ready = installAppCloseListener({
     listen: async handler => { event = handler; calls.push("listen"); return () => { calls.push("stop"); }; },
     pending: () => pending.promise, current: () => true,
@@ -143,7 +138,7 @@ test("a native startup close pending before JS is replayed and failed readiness 
 });
 
 test("an unmounted startup owner removes its listener without opening admission", async () => {
-  let current = true; const pending = deferred<boolean>(), calls: string[] = [];
+  let current = true; const pending = Promise.withResolvers<boolean>(), calls: string[] = [];
   const ready = installAppCloseListener({
     listen: async () => () => { calls.push("stop"); }, pending: () => pending.promise, current: () => current,
     enable: () => { calls.push("enable"); }, request: () => { calls.push("request"); },

@@ -6,6 +6,7 @@ globalThis.window={};
 globalThis.HTMLElement=class {};
 globalThis.HTMLOptionElement=class extends HTMLElement {};
 document.querySelector=()=>null;
+const {setImmediate:nextTurn}=await import('node:timers/promises');
 const {get}=await import('svelte/store');
 const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
 const {reopenSaveAdmission}=await import('./src/lib/workspace/saveDrain.ts');
@@ -15,6 +16,11 @@ const summary=id=>({meta:{id,name:id,source_file_name:id+'.csv',created_at:'2026
 const detail=id=>({project:summary(id),columns:['c1'],column_max_chars:{},
   column_kinds:{},iocs:[],});
 const failReads=new Set(),heldReads=new Map();
+const holdRead=id=>{
+  const started=Promise.withResolvers(),read=Promise.withResolvers();
+  heldReads.set(id,()=>{started.resolve();return read.promise;});
+  return {...read,started:started.promise};
+};
 const loaded=[],deleted=[],extractionJobs=[],groupJobs=[],nearbyJobs=[],logJobs=[],deleteJobs=[],cancelledRequests=[];
 let failDelete=false,holdDeletes=false,finished=0;
 let listedProjects=['a','b'];
@@ -189,7 +195,7 @@ mockIPC((command,args)=>{
 });
 for(const id of ['a','b']){
  const selecting=state.handleSelectProject(id);
- await new Promise(resolve=>setImmediate(resolve));
+ await nextTurn();
  const before=app.$capture_state().importSelectionRevision;
  if(id==='a') await state.fileDrop.handle({type:'drop',batch:'first',paths:['/input/new.csv'],ignored:0});
  else await state.pickCsv();
@@ -202,8 +208,7 @@ app.$destroy();clearMocks();
 `));
 
 test('a slow Recent selection keeps the drawer open after a newer import interaction', () => runSvelteTest(appFixture + String.raw`
-const read=Promise.withResolvers();
-heldReads.set('a',()=>read.promise);
+const read=holdRead('a');
 state.selectImportFiles(['one.csv','two.csv']);
 const selecting=state.handleSelectProject(['a']);
 await tick();
@@ -227,7 +232,7 @@ mockIPC((command,args)=>{
 state.selectImportFiles(['/input/new.csv']);
 const importing=state.createProject();
 const selecting=state.handleSelectProject('b');
-await new Promise(resolve=>setImmediate(resolve));
+await nextTurn();
 finishImport(summary('imported'));await importing;
 assert.equal(app.$capture_state().sidebarOpen,true);
 assert.equal(get(state.projectState).isLoadingDetail,true);
@@ -276,25 +281,18 @@ app.$destroy();clearMocks();
 `));
 
 test('a superseded case read cannot dismiss Recent while the newer case is loading', () => runSvelteTest(appFixture + String.raw`
-let readA,readB,resolveA,rejectB;
-const startedA=new Promise(resolve=>{readA=resolve;});
-const startedB=new Promise(resolve=>{readB=resolve;});
-const replyA=new Promise(resolve=>{resolveA=resolve;});
-const replyB=new Promise((_,reject)=>{rejectB=reject;});
-heldReads.set('a',()=>{readA();return replyA;});
-heldReads.set('b',()=>{readB();return replyB;});
-
+const readA=holdRead('a'),readB=holdRead('b');
 const first=state.handleSelectProject('a');
-await startedA;
+await readA.started;
 const second=state.handleSelectProject('b');
-await startedB;
+await readB.started;
 await first;
-resolveA(detail('a'));
+readA.resolve(detail('a'));
 assert.equal(get(state.projectState).selectedProjectId,'b');
 assert.equal(get(state.projectState).isLoadingDetail,true);
 assert.equal(app.$capture_state().sidebarOpen,true,'only a ready selection may dismiss Recent');
 
-rejectB(Error('B could not be opened.'));
+readB.reject(Error('B could not be opened.'));
 await second;
 assert.equal(get(state.projectState).detailError,'B could not be opened.');
 assert.equal(app.$capture_state().sidebarOpen,true,'a failed selection leaves Recent available');
@@ -306,10 +304,9 @@ app.$destroy();clearMocks();
 `));
 
 test('returning to a source tab cannot resume an abandoned row link', () => runSvelteTest(appFixture + String.raw`
-const started=Promise.withResolvers(),read=Promise.withResolvers();
-heldReads.set('a',()=>{started.resolve();return read.promise;});
+const read=holdRead('a');
 const link=state.jumpToSource({projectId:'a',rowIndex:12});
-await started.promise;
+await read.started;
 await state.handleSelectProject('b');
 heldReads.delete('a');
 await state.handleSelectProject('a');
@@ -324,13 +321,9 @@ app.$destroy();clearMocks();
 `));
 
 test('selecting a still-loading case again keeps its Recent drawer open', () => runSvelteTest(appFixture + String.raw`
-let read,resolveRead;
-const started=new Promise(resolve=>{read=resolve;});
-const reply=new Promise(resolve=>{resolveRead=resolve;});
-heldReads.set('a',()=>{read();return reply;});
-
+const read=holdRead('a');
 const selecting=state.handleSelectProject('a');
-await started;
+await read.started;
 const reselecting=state.handleSelectProject('a');
 assert.deepEqual(loaded,['a'],'a repeated selection does not start another read');
 assert.equal(get(state.projectState).isLoadingDetail,true);
@@ -339,7 +332,7 @@ assert.equal(app.$capture_state().sidebarOpen,true);
 state.closeSidebar();
 await tick();
 app.$inject_state({sidebarOpen:true});
-resolveRead(detail('a'));
+read.resolve(detail('a'));
 await Promise.all([selecting,reselecting]);
 assert.equal(get(state.projectState).projectDetail.project.meta.id,'a');
 assert.equal(app.$capture_state().sidebarOpen,true,'the first selection does not own the reopened drawer');
@@ -399,7 +392,7 @@ mockIPC(async(command,args)=>{
  throw new Error('Unexpected IPC '+command);
 });
 const recent=()=>get(state.projectState).projects.find(project=>project.meta.id==='a').meta.flagged_records;
-const settle=async()=>{await new Promise(resolve=>setImmediate(resolve));await tick();};
+const settle=async()=>{await nextTurn();await tick();};
 const saving=state.backend.updateFlag({projectId:'a',rowIndex:0,flag:'critical'});
 await started;
 await state.handleSelectProject('b');
@@ -605,7 +598,6 @@ assert.equal(get(toast),null);
 
 test('closing a tab during restore waits for its teardown save and retains failed edits for retry', () => runSvelteTest(appFixture + String.raw`
 const Project=await compileHeadless('ProjectView');
-const settle=()=>new Promise(resolve=>setImmediate(resolve));
 const first=Promise.withResolvers(),writes=[];
 const backend=state.backend;
 backend.loadViewState=async()=>({status:'missing',revision:'missing'});
@@ -621,7 +613,7 @@ const open=async()=>{
  await state.handleSelectProject('a');
  const view=await mountHeadless(Project,{projectDetail:detail('a'),backend,
   session:state.sessions.get('a'),onSessionSnapshot:state.retainUnmountedSession,notifyViewSave:state.notifyViewSave});
- app.$inject_state({activeView:view});await settle();
+ app.$inject_state({activeView:view});await nextTurn();
  return view;
 };
 const original=await open();
@@ -629,7 +621,7 @@ original.$capture_state().workspace.search.set('latest');await tick();
 await state.handleSelectProject('b');
 original.$destroy();app.$inject_state({activeView:null});
 const restored=await open();
-const closing=state.handleCloseTab('a');await settle();
+const closing=state.handleCloseTab('a');await nextTurn();
 assert.ok(get(state.projectState).openProjectIds.includes('a'));
 first.reject(Error('Failed while switching tabs'));
 await closing;
@@ -646,7 +638,6 @@ const viewSaveFixture = appFixture + String.raw`
 const {toast}=await import('./src/lib/utils/toast.ts');
 const first=Promise.withResolvers(),messages=[],writes=[];
 const stop=toast.subscribe(entry=>{if(entry)messages.push(entry);});
-const settle=()=>new Promise(resolve=>setImmediate(resolve));
 const Project=await compileHeadless('ProjectView');
 const backend=state.backend;
 backend.loadViewState=async()=>({status:'missing',revision:'missing'});
@@ -660,15 +651,15 @@ const openView=async search=>{
  await state.handleSelectProject('a');
  const project=await mountHeadless(Project,{projectDetail:detail('a'),backend,
   onSessionSnapshot:state.retainUnmountedSession,notifyViewSave:state.notifyViewSave});
- await settle();
+ await nextTurn();
  project.$capture_state().workspace.search.set(search);await tick();
  return project;
 };
 const switchAway=async(search,autosave=false)=>{
  const project=await openView(search);
- if(autosave){void project.$capture_state().flushPersist('a');await settle();}
+ if(autosave){void project.$capture_state().flushPersist('a');await nextTurn();}
  await state.handleSelectProject('b');
- project.$destroy();await settle();
+ project.$destroy();await nextTurn();
  assert.equal(get(state.projectState).selectedProjectId,'b');
 };
 `;
@@ -688,7 +679,7 @@ const other=summary('b');other.meta.source_file_name='a.csv';
 backend.listProjects=async()=>({projects:[summary('a'),other],warnings:[]});
 await state.projectController.loadProjects(true);
 await switchAway('login');
-first.reject(Error('Database is locked'));await settle();
+first.reject(Error('Database is locked'));await nextTurn();
 assert.deepEqual(messages,[{message:'Could not save view settings for a.csv [a]. Database is locked',tone:'error'}]);
 await state.close.request();
 assert.equal(get(state.closeState).phase,'failed');
@@ -706,7 +697,7 @@ await switchAway('login',true);
 await state.handleSelectProject('a');
 const {mock}=await import('node:test');
 mock.timers.enable({apis:['setTimeout']});
-first.resolve(null);await settle();
+first.resolve(null);await nextTurn();
 assert.equal(messages.length,1);
 assert.match(messages[0].message,/a\.csv.*changed elsewhere.*reopen/);
 assert.doesNotMatch(messages[0].message,/This tab|b\.csv/);
@@ -729,7 +720,7 @@ test('a conflict on the final view save keeps the local filters available and ne
 const project=await openView('login');
 app.$inject_state({activeView:project});
 const closing=state.close.request();
-await settle();
+await nextTurn();
 assert.deepEqual(writes,[['a','login']]);
 first.resolve(null);await closing;
 assert.equal(finished,0);
@@ -749,7 +740,7 @@ for (const timing of ['queued', 'during close']) {
 await switchAway('login',true);
 const {showToast}=await import('./src/lib/utils/toast.ts');
 showToast('Export complete');
-if ('${timing}'==='queued') { first.resolve(null); await settle(); }
+if ('${timing}'==='queued') { first.resolve(null); await nextTurn(); }
 const closing=state.close.request();
 if ('${timing}'!=='queued') first.resolve(null);
 await closing;
@@ -768,7 +759,7 @@ test('a conflict during tab close protects the active view even when window clos
 const project=await openView('login');
 app.$inject_state({activeView:project});
 const tab=state.handleCloseTab('a');
-await settle();
+await nextTurn();
 const quit=state.close.request();
 first.resolve(null);
 await Promise.all([tab,quit]);
@@ -787,7 +778,7 @@ project.$destroy();stop();app.$destroy();clearMocks();
 test('Close all checks inactive saves before removing any tab and does not count a conflict as a failed write', () => runSvelteTest(viewSaveFixture + String.raw`
 await switchAway('login',true);
 const closing=state.handleCloseTabs(null);
-await settle();
+await nextTurn();
 first.resolve(null);
 await closing;
 assert.deepEqual(get(state.projectState).openProjectIds,['a','b']);
@@ -806,7 +797,7 @@ test('an unseen conflict only interrupts closing its own tab, once', () => runSv
 await switchAway('login',true);
 const {showToast}=await import('./src/lib/utils/toast.ts');
 showToast('Export complete');
-first.resolve(null);await settle();
+first.resolve(null);await nextTurn();
 await state.handleCloseTab('b');
 assert.deepEqual(get(state.projectState).openProjectIds,['a']);
 assert.equal(get(toast).message,'Export complete');
@@ -825,7 +816,7 @@ const other=Promise.withResolvers();
 state.retainUnmountedSession(tabSession('b',{search:'logout'}));
 backend.saveViewState=()=>other.promise;
 const closing=state.handleCloseTabs(null);
-first.resolve(null);await settle();
+first.resolve(null);await nextTurn();
 other.reject(Error('Storage offline'));await closing;
 assert.deepEqual(get(state.projectState).openProjectIds,['a','b']);
 assert.match(get(toast).message,/Storage offline/);
@@ -1024,7 +1015,7 @@ const save=new Promise(resolve=>{release=resolve;});
 app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,snapshotSession:()=>null,
  canFlushView:()=>true,saveBeforeTabClose:()=>save,markTabViewSaved:()=>{}}});
 const opening=state.openLogResults({projectId:'a',logs:[{projectId:'a'}]});
-await new Promise(resolve=>setImmediate(resolve));
+await nextTurn();
 const closing=state.handleCloseTab('a');
 logJobs.shift()(summary('late'));
 await opening;
@@ -1038,13 +1029,13 @@ test('retiring another input discards a late timeline without cancelling unrelat
 await state.handleSelectProject('b');
 await state.handleSelectProject('a');
 const opening=state.openLogResults({projectId:'a',logs:[{projectId:'a'},{projectId:'b'}]});
-await new Promise(resolve=>setImmediate(resolve));
+await nextTurn();
 const request=get(state.pendingAnalysisTab).requestId;
 state.cancelAnalysisTab(['unrelated']);
 assert.equal(get(state.pendingAnalysisTab).requestId,request);
 state.requestDeleteProjects(['b']);
 const deleting=state.confirmDeleteProjects();
-await new Promise(resolve=>setImmediate(resolve));
+await nextTurn();
 logJobs.shift()(summary('late'));
 await Promise.all([opening,deleting]);
 assert.ok(cancelledRequests.includes(request));
@@ -1059,7 +1050,7 @@ const {toast,clearToasts}=await import('./src/lib/utils/toast.ts');
 await state.handleSelectProject(['a','b']);
 const open=()=>state.openLogResults({projectId:'a',logs:[{projectId:'a'},{projectId:'b'}]});
 const pending=open();
-await new Promise(resolve=>setImmediate(resolve));
+await nextTurn();
 listedProjects=['a'];
 await state.refreshRecent();
 logJobs.shift()(summary('late'));
@@ -1081,7 +1072,7 @@ await state.handleSelectProject('a');
 const request={projectId:'a',logs:[{projectId:'a',name:'a.csv',time:'timestamp'}]};
 const open=()=>state.openLogResults(request);
 const cancelled=open();
-await new Promise(resolve=>setImmediate(resolve));
+await nextTurn();
 state.cancelAnalysisTab();
 logJobs.shift()(summary('discarded'));
 await cancelled;
@@ -1089,7 +1080,7 @@ assert.deepEqual(deleted,['discarded']);
 assert.equal(get(toast),null,'explicit cancellation stays silent');
 assert.deepEqual(get(state.projectState).openProjectIds,['a']);
 const published=open();
-await new Promise(resolve=>setImmediate(resolve));
+await nextTurn();
 logJobs.shift()(summary('temporary'));
 await published;
 assert.equal(get(state.projectState).selectedProjectId,'temporary');
@@ -1113,7 +1104,7 @@ await state.handleSelectProject('a');
 const sourceDetail=get(state.projectState).projectDetail;
 for(let index=0;index<2;index++){
  const operation=extract();
- await new Promise(resolve=>setImmediate(resolve));
+ await nextTurn();
  assert.equal(extractionJobs.length,index+1);
  assert.equal(extractionJobs[index].request.projectId,'a');
  extractionJobs[index].resolve(summary('result-'+index));
@@ -1137,7 +1128,7 @@ clearMocks();
 test('group results activate from the source, respect later tab changes and clean up late publication after close', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
 const active=groups();
-await new Promise(resolve=>setImmediate(resolve));
+await nextTurn();
 assert.equal(groupJobs[0].request.timeColumn,'time');
 assert.equal(groupJobs[0].request.groupSortBy,'count');
 groupJobs[0].resolve(summary('group-results'));
@@ -1146,7 +1137,7 @@ assert.equal(get(state.projectState).selectedProjectId,'group-results');
 assert.deepEqual(temporaryIds(get(state.projectState)),['group-results']);
 await state.handleSelectProject('a');
 const background=groups();
-await new Promise(resolve=>setImmediate(resolve));
+await nextTurn();
 await state.handleSelectProject('b');
 groupJobs[1].resolve(summary('background-groups'));
 await background;
@@ -1155,7 +1146,7 @@ assert.ok(temporaryIds(get(state.projectState)).includes('background-groups'));
 assert.ok(!loaded.includes('background-groups'));
 await state.handleSelectProject('a');
 const pending=groups();
-await new Promise(resolve=>setImmediate(resolve));
+await nextTurn();
 await state.handleCloseTab('a');
 assert.ok(cancelledRequests.includes(groupJobs[2].requestId));
 groupJobs[2].resolve(summary('retired-groups'));
@@ -1170,7 +1161,7 @@ test('late results stay in the background after new input or a round trip to ano
 await state.handleSelectProject('a');
 for (const action of ['switch', 'edit']) {
   const result=groups();
-  await new Promise(resolve=>setImmediate(resolve));
+  await nextTurn();
   if(action==='switch') {
     await state.handleSelectProject('b');
     await state.handleSelectProject('a');
@@ -1190,7 +1181,7 @@ test('nearby results open a temporary tab with the selected source timestamp', (
 await state.handleSelectProject('a');
 const request={projectId:'a',rowIndex:3,columnId:'c2',minutes:30};
 const operation=state.startNearbyResults(request);
-await new Promise(resolve=>setImmediate(resolve));
+await nextTurn();
 assert.deepEqual(nearbyJobs[0].request,request);
 assert.ok(nearbyJobs[0].requestId);
 nearbyJobs[0].resolve(summary('nearby-results'));
@@ -1209,18 +1200,14 @@ const nearby=()=>state.startNearbyResults({projectId:'a',rowIndex:0,columnId:'c1
 for(const [kind,start,jobs] of [['group',groups,groupJobs],['nearby',nearby,nearbyJobs]]){
  await state.handleSelectProject('a');
  const result=kind+'-results';
- let entered,release;
- const requested=new Promise(resolve=>{entered=resolve;});
- const response=new Promise(resolve=>{release=()=>resolve(detail(result));});
- heldReads.set(result,()=>{entered();return response;});
-
+ const read=holdRead(result);
  const operation=start();
- await new Promise(resolve=>setImmediate(resolve));
+ await nextTurn();
  const generation=jobs.at(-1);
  assert.equal(get(state.pendingAnalysisTab)?.requestId,generation.requestId);
  assert.equal(get(state.pendingAnalysisTab).label,kind==='group'?'group results':'nearby events');
  generation.resolve(summary(result));
- await requested;
+ await read.started;
  const opening=get(state.projectState);
  assert.equal(opening.selectedProjectId,result);
  assert.equal(opening.isLoadingDetail,true);
@@ -1229,7 +1216,7 @@ for(const [kind,start,jobs] of [['group',groups,groupJobs],['nearby',nearby,near
  state.cancelAnalysisTab();
  assert.deepEqual(cancelledRequests,[],'the old generation ID must not receive a cancellation');
 
- release();await operation;
+ read.resolve(detail(result));await operation;
  assert.equal(get(state.projectState).projectDetail.project.meta.id,result);
 }
 app.$destroy();
@@ -1239,7 +1226,7 @@ clearMocks();
 test('a temporary result can retry its first read without making close report a save failure', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
 const operation=groups();
-await new Promise(resolve=>setImmediate(resolve));
+await nextTurn();
 failReads.add('group-results');
 groupJobs[0].resolve(summary('group-results'));
 await operation;
@@ -1260,7 +1247,7 @@ test('automatic group and import activation leave a header-owned report chooser 
 await state.handleSelectProject('a');
 app.$inject_state({header:{canAutoNavigate:()=>false}});
 const grouped=groups();
-await new Promise(resolve=>setImmediate(resolve));
+await nextTurn();
 groupJobs[0].resolve(summary('group-results'));await grouped;
 assert.equal(get(state.projectState).selectedProjectId,'a');
 assert.deepEqual(get(state.projectState).openProjectIds,['a','group-results']);
@@ -1279,65 +1266,71 @@ assert.deepEqual(loaded,['a']);
 app.$destroy();clearMocks();
 `));
 
-test('an earlier group result opens in the background while Import and open is running', () => runSvelteTest(appFixture + String.raw`
-await state.handleSelectProject('a');
-const grouped=groups();
-await new Promise(resolve=>setImmediate(resolve));
-assert.equal(groupJobs.length,1);
+test('Import and open takes priority over earlier group and extraction results, even when Recent refreshes', () => runSvelteTest(String.raw`
+for(const kind of ['group','extraction']){
+ ${appFixture}
+ await state.handleSelectProject('a');
+ const grouped=kind==='group';
+ const operation=grouped?groups():extract();
+ await nextTurn();
+ const jobs=grouped?groupJobs:extractionJobs;
+ assert.equal(jobs.length,1);
+ if(!grouped)await state.handleCloseTab('a');
+ const source=grouped?'a':null;
+ assert.equal(get(state.projectState).selectedProjectId,source);
 
-let startImport,finishImport;
-const importStarted=new Promise(resolve=>{startImport=resolve;});
-const imported=new Promise(resolve=>{finishImport=resolve;});
-mockIPC((command,args)=>{
- if(command==='create_project') { startImport();return imported; }
- if(command==='load_project') {
-  const id=args.request.projectId;
-  loaded.push(id);
-  return detail(id);
- }
- if(command==='list_projects') return {projects:[summary('a'),summary('b'),summary('imported')],warnings:[]};
- throw new Error('Unexpected IPC '+command);
-});
-app.$inject_state({sidebarOpen:true});
-await tick();
-state.projectController.setPendingFiles(['imported.csv']);
-const importing=state.createProject();
-await importStarted;
-groupJobs[0].resolve(summary('group-results'));
-await grouped;
-
-assert.equal(get(state.projectState).selectedProjectId,'a');
-assert.deepEqual(temporaryIds(get(state.projectState)),['group-results']);
-assert.deepEqual(loaded,['a']);
-finishImport(summary('imported'));
-await importing;
-assert.equal(get(state.projectState).selectedProjectId,'imported');
-assert.deepEqual(get(state.projectState).openProjectIds,['a','group-results','imported']);
-assert.deepEqual(loaded,['a','imported']);
-assert.equal(app.$capture_state().sidebarOpen,false);
-app.$destroy();clearMocks();
+ const started=Promise.withResolvers(),imported=Promise.withResolvers();
+ mockIPC((command,args)=>{
+  if(command==='create_project') { started.resolve();return imported.promise; }
+  if(command==='load_project') {
+   const id=args.request.projectId;
+   loaded.push(id);
+   return detail(id);
+  }
+  if(command==='list_projects') return {projects:listedProjects.map(summary),warnings:[]};
+  throw new Error('Unexpected IPC '+command);
+ });
+ app.$inject_state({sidebarOpen:true});
+ await tick();
+ state.projectController.setPendingFiles(['imported.csv']);
+ const importing=state.createProject();
+ await started.promise;
+ const result=kind+'-results';
+ jobs[0].resolve(summary(result));
+ await operation;
+ assert.equal(get(state.projectState).selectedProjectId,source);
+ assert.deepEqual(temporaryIds(get(state.projectState)),[result]);
+ await state.refreshRecent();
+ assert.equal(get(state.projectState).selectedProjectId,source);
+ assert.deepEqual(loaded,['a']);
+ listedProjects.push('imported');
+ imported.resolve(summary('imported'));
+ await importing;
+ assert.equal(get(state.projectState).selectedProjectId,'imported');
+ assert.deepEqual(get(state.projectState).openProjectIds,grouped?['a',result,'imported']:[result,'imported']);
+ assert.deepEqual(loaded,['a','imported']);
+ assert.equal(app.$capture_state().sidebarOpen,false);
+ app.$destroy();clearMocks();
+}
 `));
 
 test('an earlier Nearby result does not cancel a reload of its source', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
 const nearby=state.startNearbyResults({projectId:'a',rowIndex:0,columnId:'c1',minutes:5});
-await new Promise(resolve=>setImmediate(resolve));
+await nextTurn();
 assert.equal(nearbyJobs.length,1);
 
-let startReload,finishReload;
-const reloadStarted=new Promise(resolve=>{startReload=resolve;});
-const reloaded=new Promise(resolve=>{finishReload=resolve;});
-heldReads.set('a',()=>{ startReload();return reloaded; });
+const read=holdRead('a');
 const reloading=state.handleRefreshRequest();
 assert.equal(get(state.projectState).isLoadingDetail,true);
-await reloadStarted;
+await read.started;
 nearbyJobs[0].resolve(summary('nearby-results'));
 await nearby;
 
 assert.deepEqual(cancelledRequests,[]);
 assert.equal(get(state.projectState).selectedProjectId,'a');
 assert.deepEqual(temporaryIds(get(state.projectState)),['nearby-results']);
-finishReload({...detail('a'),loadedBy:'explicit reload'});
+read.resolve({...detail('a'),loadedBy:'explicit reload'});
 await reloading;
 assert.equal(get(state.projectState).projectDetail.loadedBy,'explicit reload');
 assert.deepEqual(loaded,['a','a']);
@@ -1385,7 +1378,7 @@ for (const failure of [{ rejection: 'Description changed' }, Error('Disk full'),
   write = Promise.withResolvers();
   const saving = dialog.$capture_state().save();
   const closing = state.close.request();
-  await new Promise(resolve => setImmediate(resolve));
+  await nextTurn();
   assert.equal(get(state.closeState).phase, 'waiting');
   assert.equal(finished, 0);
   if (failure) write.reject(failure);
@@ -1421,7 +1414,7 @@ mockIPC((command)=>{
 });
 const project=await mountHeadless(Project,{projectDetail:detail('a'),backend:state.backend});
 app.$inject_state({activeView:project});
-await new Promise(resolve=>setImmediate(resolve));
+await nextTurn();
 globalThis.__workspace=project.$capture_state().workspace;
 const table=await mountHeadless(Table);
 project.$inject_state({dataTable:table});
@@ -1444,7 +1437,7 @@ format.$inject_state({mode:'custom',pattern});await tick();
 assert.match(project.unsavedDraftMessage(),/date\/time/);
 assert.equal(typeof pendingPreview,'function');
 pendingPreview();pendingPreview=undefined;
-await new Promise(resolve=>setImmediate(resolve));await tick();
+await nextTurn();await tick();
 assert.equal(format.$capture_state().previewing,false);
 globalThis.setTimeout=nativeSetTimeout;globalThis.clearTimeout=nativeClearTimeout;
 assert.equal(project.canAutoNavigate(),false,'a dirty date/time draft blocks navigation');
@@ -1499,7 +1492,7 @@ app.$destroy();clearMocks();
 test('failed deletion of an unpublished result is reported once before native cleanup', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
 const operation=groups();
-await new Promise(resolve=>setImmediate(resolve));
+await nextTurn();
 state.cancelAnalysisTab();
 failDelete=true;
 groupJobs[0].resolve(summary('cancelled-result'));
@@ -1523,7 +1516,7 @@ clearMocks();
 test('an extraction completing after navigation adds a background tab without replacing the selected project', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
 const operation=extract();
-await new Promise(resolve=>setImmediate(resolve));
+await nextTurn();
 await state.handleSelectProject('b');
 const selectedDetail=get(state.projectState).projectDetail;
 extractionJobs[0].resolve(summary('late-result'));
@@ -1536,83 +1529,30 @@ app.$destroy();
 clearMocks();
 `));
 
-test('an extraction finishing after its last source tab closes opens its result', () => runSvelteTest(appFixture + String.raw`
-await state.handleSelectProject('a');
-const operation=extract();
-await new Promise(resolve=>setImmediate(resolve));
-await state.handleCloseTab('a');
-assert.deepEqual(get(state.projectState).openProjectIds,[]);
-assert.equal(get(state.projectState).selectedProjectId,null);
-extractionJobs[0].resolve(summary('late-result'));
-await operation;
-assert.deepEqual(get(state.projectState).openProjectIds,['late-result']);
-assert.deepEqual(temporaryIds(get(state.projectState)),['late-result']);
-assert.equal(get(state.projectState).selectedProjectId,'late-result');
-assert.equal(get(state.projectState).projectDetail.project.meta.id,'late-result');
-assert.deepEqual(loaded,['a','late-result']);
-app.$destroy();
-clearMocks();
-`));
-
-test('refreshing Recent does not activate a background extraction during Import and open', () => runSvelteTest(appFixture + String.raw`
-await state.handleSelectProject('a');
-const extracting=extract();
-await new Promise(resolve=>setImmediate(resolve));
-await state.handleCloseTab('a');
-assert.equal(get(state.projectState).selectedProjectId,null);
-
-let startImport,finishImport;
-let importedOnDisk=false;
-const importStarted=new Promise(resolve=>{startImport=resolve;});
-const imported=new Promise(resolve=>{finishImport=resolve;});
-mockIPC((command,args)=>{
- if(command==='create_project') { startImport();return imported; }
- if(command==='load_project') {
-  const id=args.request.projectId;
-  loaded.push(id);
-  return detail(id);
- }
- if(command==='list_projects') return {projects:[summary('a'),summary('b'),...(importedOnDisk?[summary('imported')]:[])],warnings:[]};
- throw new Error('Unexpected IPC '+command);
-});
-app.$inject_state({sidebarOpen:true});
-await tick();
-state.projectController.setPendingFiles(['imported.csv']);
-const importing=state.createProject();
-await importStarted;
-extractionJobs[0].resolve(summary('extracted'));
-await extracting;
-
-assert.equal(get(state.projectState).selectedProjectId,null);
-assert.deepEqual(temporaryIds(get(state.projectState)),['extracted']);
-await state.refreshRecent();
-assert.equal(get(state.projectState).selectedProjectId,null);
-assert.deepEqual(loaded,['a']);
-importedOnDisk=true;
-finishImport(summary('imported'));
-await importing;
-assert.equal(get(state.projectState).selectedProjectId,'imported');
-assert.deepEqual(get(state.projectState).openProjectIds,['extracted','imported']);
-assert.deepEqual(loaded,['a','imported']);
-assert.equal(app.$capture_state().sidebarOpen,false);
-app.$destroy();clearMocks();
-`));
-
-test('the first read of a late extraction can fail without blocking close', () => runSvelteTest(appFixture + String.raw`
-await state.handleSelectProject('a');
-const operation=extract();
-await new Promise(resolve=>setImmediate(resolve));
-await state.handleCloseTab('a');
-failReads.add('late-result');
-extractionJobs[0].resolve(summary('late-result'));
-await operation;
-assert.equal(get(state.projectState).selectedProjectId,'late-result');
-assert.match(get(state.projectState).detailError,/file missing/);
-await state.close.request();
-assert.equal(finished,1);
-assert.deepEqual(deleted,[]);
-app.$destroy();
-clearMocks();
+test('an extraction finishing after its source closes opens its result and a failed read still permits close', () => runSvelteTest(String.raw`
+for(const failRead of [false,true]){
+ ${appFixture}
+ await state.handleSelectProject('a');
+ const operation=extract();
+ await nextTurn();
+ await state.handleCloseTab('a');
+ assert.deepEqual(get(state.projectState).openProjectIds,[]);
+ assert.equal(get(state.projectState).selectedProjectId,null);
+ if(failRead)failReads.add('late-result');
+ extractionJobs[0].resolve(summary('late-result'));
+ await operation;
+ assert.deepEqual(get(state.projectState).openProjectIds,['late-result']);
+ assert.deepEqual(temporaryIds(get(state.projectState)),['late-result']);
+ assert.equal(get(state.projectState).selectedProjectId,'late-result');
+ assert.deepEqual(loaded,['a','late-result']);
+ if(failRead){
+  assert.match(get(state.projectState).detailError,/file missing/);
+  await state.close.request();
+  assert.equal(finished,1);
+  assert.deepEqual(deleted,[]);
+ }else assert.equal(get(state.projectState).projectDetail.project.meta.id,'late-result');
+ app.$destroy();clearMocks();
+}
 `));
 
 test('opening the unified timeline for an inactive tab activates that tab first', () => runSvelteTest(appFixture + String.raw`
@@ -1654,10 +1594,9 @@ app.$inject_state({activeView:{
  openTimeline:()=>events.push('timeline'),jumpFromLog:()=>events.push('row'),
 }});
 for (const id of ['b','a']) {
- const started=Promise.withResolvers(),read=Promise.withResolvers();
- heldReads.set(id,()=>{started.resolve();return read.promise;});
+ const read=holdRead(id);
  const opening=id==='b'?state.handleOpenTimeline(id):state.jumpToSource({projectId:id,rowIndex:1});
- await started.promise;
+ await read.started;
  if(id==='b'){
   app.$inject_state({sidebarOpen:true});await tick();
   state.requestDeleteProjects(['a']);await tick();
@@ -1715,15 +1654,14 @@ const backend={loadViewState:async()=>({status:'missing'}),cancelRequest:async()
   annotated_total:0,annotated_filtered:0,annotation_revision:0})};
 const project=await mountHeadless(Project,{projectDetail:detail('b'),backend,onSessionSnapshot:state.retainUnmountedSession});
 app.$inject_state({activeView:project});
-await new Promise(resolve=>setImmediate(resolve));
+await nextTurn();
 project.$capture_state().workspace.search.set('local');await tick();
-let fail;
-heldReads.set('a',()=>new Promise((_,reject)=>{fail=reject;}));
+const read=holdRead('a');
 const closing=state.handleCloseTabs('a');
-await new Promise(resolve=>setImmediate(resolve));
+await read.started;
 assert.equal(get(state.projectState).selectedProjectId,'a');
 project.$destroy();app.$inject_state({activeView:null});
-fail(Error('Missing data'));await closing;
+read.reject(Error('Missing data'));await closing;
 assert.deepEqual(get(state.projectState).openProjectIds,['a','b']);
 assert.deepEqual(writes,['local']);
 await state.handleCloseTab('b');
@@ -1871,13 +1809,13 @@ await state.handleSelectProject('a');await state.handleSelectProject('b');
 await state.projectController.adoptTemporaryProject(summary('temporary'),false);
 holdDeletes=true;
 const operation=state.handleCloseTabs(null);
-for(let i=0;i<4;i++)await new Promise(resolve=>setImmediate(resolve));
+for(let i=0;i<4;i++)await nextTurn();
 assert.equal(get(state.projectState).selectedProjectId,null);
 assert.equal(app.$capture_state().tabCloseBusy,true);
 await state.handleSelectProject('a');
 assert.deepEqual(loaded,['a','b'],'navigation is held while a bulk close is running');
 const closing=state.close.request();
-await new Promise(resolve=>setImmediate(resolve));assert.equal(finished,0);
+await nextTurn();assert.equal(finished,0);
 assert.equal(deleteJobs.length,1);deleteJobs[0].resolve();
 await operation;await closing;
 assert.deepEqual(get(state.projectState).openProjectIds,[]);
@@ -1888,21 +1826,26 @@ assert.equal(app.$capture_state().tabCloseBusy,false);
 app.$destroy();clearMocks();
 `));
 
-test('a failed active temporary-tab cleanup stops Close all and preserves the other tabs', () => runSvelteTest(appFixture + String.raw`
-await state.handleSelectProject('a');await state.handleSelectProject('b');
-await state.projectController.adoptTemporaryProject(summary('temporary'));
-failDelete=true;
-await state.handleCloseTabs(null);
-assert.deepEqual(get(state.projectState).openProjectIds,['a','b','temporary']);
-assert.equal(get(state.projectState).selectedProjectId,'temporary');
-assert.deepEqual(temporaryIds(get(state.projectState)),['temporary']);
-assert.equal(app.$capture_state().tabCloseBusy,false);
-app.$destroy();clearMocks();
+test('Close all stops on failed temporary cleanup and leaves the failed tab active and saved cases reopenable', () => runSvelteTest(String.raw`
+for(const active of [true,false]){
+ ${appFixture}
+ await state.handleSelectProject('a');await state.handleSelectProject('b');
+ await state.projectController.adoptTemporaryProject(summary('temporary'),active);
+ failDelete=true;
+ await state.handleCloseTabs(null);
+ assert.deepEqual(get(state.projectState).openProjectIds,active?['a','b','temporary']:['temporary']);
+ assert.equal(get(state.projectState).selectedProjectId,'temporary');
+ assert.deepEqual(temporaryIds(get(state.projectState)),['temporary']);
+ assert.deepEqual(get(state.projectState).projects.filter(item=>item.meta.id!=='temporary').map(item=>item.meta.id),['a','b']);
+ assert.deepEqual(deleted,['temporary']);
+ assert.equal(app.$capture_state().tabCloseBusy,false);
+ app.$destroy();clearMocks();
+}
 `));
 
 test('Close all cancels a pending extraction and never reopens its late result', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
-const operation=extract();await new Promise(resolve=>setImmediate(resolve));
+const operation=extract();await nextTurn();
 await state.handleCloseTabs(null);
 assert.deepEqual(get(state.projectState).openProjectIds,[]);
 extractionJobs[0].resolve(summary('cancelled-result'));await operation;
@@ -1914,10 +1857,10 @@ app.$destroy();clearMocks();
 test('Close others preserves a kept source extraction completing during temporary-tab cleanup', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
 await state.projectController.adoptTemporaryProject(summary('old-result'),false);
-const scan=extract();await new Promise(resolve=>setImmediate(resolve));
+const scan=extract();await nextTurn();
 holdDeletes=true;
 const batch=state.handleCloseTabs('a');
-for(let i=0;i<4;i++)await new Promise(resolve=>setImmediate(resolve));
+for(let i=0;i<4;i++)await nextTurn();
 assert.equal(app.$capture_state().tabCloseBusy,true);
 extractionJobs[0].resolve(summary('new-result'));await scan;
 assert.deepEqual(get(state.projectState).openProjectIds,['a','new-result']);
@@ -1928,39 +1871,20 @@ assert.deepEqual(deleted,['old-result']);assert.deepEqual(loaded,['a']);
 app.$destroy();clearMocks();
 `));
 
-test('a failed inactive temporary cleanup leaves the failed tab active and saved cases reopenable', () => runSvelteTest(appFixture + String.raw`
-await state.handleSelectProject('a');await state.handleSelectProject('b');
-await state.projectController.adoptTemporaryProject(summary('temporary'),false);
-failDelete=true;
-await state.handleCloseTabs(null);
-assert.deepEqual(get(state.projectState).openProjectIds,['temporary']);
-assert.equal(get(state.projectState).selectedProjectId,'temporary');
-assert.deepEqual(get(state.projectState).projects.filter(item=>item.meta.id!=='temporary').map(item=>item.meta.id),['a','b']);
-assert.deepEqual(deleted,['temporary']);
-app.$destroy();clearMocks();
-`));
-
-test('Close right preserves the active left tab and an inactive context tab without extra loads', () => runSvelteTest(appFixture + String.raw`
-await state.handleSelectProject('a');await state.handleSelectProject('b');
-await state.projectController.adoptTemporaryProject(summary('right'),false);
-await state.handleSelectProject('a');
-const loads=[...loaded];
-await state.handleCloseTabs('b',true);
-assert.deepEqual(get(state.projectState).openProjectIds,['a','b']);
-assert.equal(get(state.projectState).selectedProjectId,'a');
-assert.deepEqual(loaded,loads);assert.deepEqual(deleted,['right']);
-await state.handleCloseTabs('b',true);
-assert.deepEqual(get(state.projectState).openProjectIds,['a','b']);
-app.$destroy();clearMocks();
-`));
-
-test('Close right selects the context tab once when the active tab is on its right', () => runSvelteTest(appFixture + String.raw`
-await state.handleSelectProject('a');await state.handleSelectProject('b');
-await state.projectController.adoptTemporaryProject(summary('right'));
-await state.handleCloseTabs('b',true);
-assert.deepEqual(get(state.projectState).openProjectIds,['a','b']);
-assert.equal(get(state.projectState).selectedProjectId,'b');
-assert.deepEqual(loaded,['a','b','right','b']);
-assert.deepEqual(deleted,['right']);
-app.$destroy();clearMocks();
+test('Close right selects the context tab only when closing the active tab', () => runSvelteTest(String.raw`
+for(const activeRight of [false,true]){
+ ${appFixture}
+ await state.handleSelectProject('a');await state.handleSelectProject('b');
+ await state.projectController.adoptTemporaryProject(summary('right'),activeRight);
+ if(!activeRight)await state.handleSelectProject('a');
+ const loads=[...loaded];
+ await state.handleCloseTabs('b',true);
+ assert.deepEqual(get(state.projectState).openProjectIds,['a','b']);
+ assert.equal(get(state.projectState).selectedProjectId,activeRight?'b':'a');
+ assert.deepEqual(loaded,activeRight?['a','b','right','b']:loads);
+ assert.deepEqual(deleted,['right']);
+ await state.handleCloseTabs('b',true);
+ assert.deepEqual(get(state.projectState).openProjectIds,['a','b']);
+ app.$destroy();clearMocks();
+}
 `));

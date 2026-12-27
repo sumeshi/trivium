@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
+import { setImmediate as turn } from "node:timers/promises";
 import { queueAfterAnnotationWrites, queueAnnotationWrite } from "../annotations/annotationWrites.ts";
 import { saveWorkspaceView, waitForWorkspaceSave } from "./session.ts";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
@@ -7,12 +8,6 @@ import { createBackend } from "../backend.ts";
 import { acceptSave, flushAllSaves, reopenSaveAdmission, sealSaveAdmission, trackAcceptedSave } from "./saveDrain.ts";
 import type { ViewState } from "../types.ts";
 
-function deferred() {
-  let resolve!: () => void, reject!: (error: Error) => void;
-  const promise = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
-}
-const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 function view(search: string): ViewState {
   return { search, searchColumns: [], flagFilter: "all", bookmarkedOnly: false,
     condition: { type: "group", id: "root", kind: "and", collapsed: false, children: [] },
@@ -25,7 +20,7 @@ afterEach(async () => {
 });
 
 test("global close waits annotation, view, and export work from every case", async () => {
-  const annotation = deferred(), workspace = deferred(), exporting = deferred();
+  const annotation = Promise.withResolvers<void>(), workspace = Promise.withResolvers<void>(), exporting = Promise.withResolvers<void>();
   const saves = [
     queueAnnotationWrite("close-tab-a", () => annotation.promise),
     saveWorkspaceView({ saveViewState: () => workspace.promise.then(() => "saved") }, "closed-tab-b", view("new")),
@@ -42,7 +37,7 @@ test("global close waits annotation, view, and export work from every case", asy
 });
 
 test("sealing rejects new producers while already queued saves finish in order", async () => {
-  const held = deferred();
+  const held = Promise.withResolvers<void>();
   const calls: string[] = [];
   const backend = { saveViewState: async ({ state }: { state: ViewState }) => { calls.push(state.search); return "saved"; } };
   const first = queueAnnotationWrite("close-accepted-a", () => held.promise);
@@ -74,7 +69,7 @@ test("settled failures survive caller catches and queue cleanup until a close wa
 });
 
 test("a failed draining save is never silently skipped by a later successful one", async () => {
-  const held = deferred();
+  const held = Promise.withResolvers<void>();
   const failed = saveWorkspaceView({ saveViewState: () => held.promise.then(() => "saved") }, "close-inflight-failure", view("failed"));
   const rejected = assert.rejects(failed, /storage failed/);
   const later = saveWorkspaceView({ saveViewState: async () => "saved" }, "close-inflight-failure", view("later"));
@@ -87,7 +82,7 @@ test("a failed draining save is never silently skipped by a later successful one
 });
 
 test("the whole accepted bulk flow survives a close while its preview is pending", async () => {
-  const preview = deferred(), update = deferred();
+  const preview = Promise.withResolvers<void>(), update = Promise.withResolvers<void>();
   const calls: string[] = [];
   const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
   Object.defineProperty(globalThis, "window", { value: {}, configurable: true });
@@ -116,11 +111,11 @@ test("the whole accepted bulk flow survives a close while its preview is pending
 });
 
 test("accepted direct callbacks can finish after sealing and their failures remain visible", async () => {
-  const held = deferred();
+  const held = Promise.withResolvers<void>();
   const operation = acceptSave(() => held.promise);
   const rejected = assert.rejects(operation, /direct save failed/);
   sealSaveAdmission();
-  const nested = deferred();
+  const nested = Promise.withResolvers<void>();
   const acceptedCallback = trackAcceptedSave(nested.promise);
   const closing = assert.rejects(flushAllSaves(), /save or export failed/);
   held.reject(new Error("direct save failed")); nested.resolve();
@@ -128,7 +123,7 @@ test("accepted direct callbacks can finish after sealing and their failures rema
 });
 
 test("workspace revisit waits for a later accepted view save queued while an earlier save is pending", async () => {
-  const old = deferred(), next = deferred();
+  const old = Promise.withResolvers<void>(), next = Promise.withResolvers<void>();
   const first = saveWorkspaceView({ saveViewState: () => old.promise.then(() => "saved") }, "close-view-revisit", view("old"));
   let ready = false;
   const revisiting = waitForWorkspaceSave("close-view-revisit").then(() => { ready = true; });

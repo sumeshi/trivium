@@ -8,13 +8,6 @@ import type { Backend } from "../backend.ts";
 import type { LoadProjectResponse, ProjectListing, ProjectSummary, ViewState } from "../types.ts";
 import { initialAnalysisInputs } from "../analysis/analysisInputs.ts";
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
-}
-
 function summary(id: string): ProjectSummary {
   return { meta: { description: null, source_sha256: null, source_format: null, source_size: null, source_path: null, created_with_version: "0.8.0", has_json_types: false, columns: [], id, name: id, source_file_name: `${id}.csv`, created_at: "2026-11-11",
     total_records: 100, flagged_records: 0 } };
@@ -61,7 +54,7 @@ test("saved-case discovery failures remain visible until a successful retry with
 });
 
 test("a late discovery failure cannot replace a newer successful project list", async () => {
-  const old = deferred<ProjectListing>();
+  const old = Promise.withResolvers<ProjectListing>();
   let calls = 0;
   const { controller, projects } = fixture({ listProjects: () => ++calls === 1 ? old.promise : Promise.resolve({ projects: [summary("a"), summary("b"), summary("c")], warnings: [] }) });
   const first = controller.loadProjects();
@@ -136,7 +129,7 @@ test("duplicate prompts distinguish matching filenames by path, then by project"
 test("late duplicate confirmation cannot take over a newer selection or add partial tabs", async () => {
   const { backend, projects } = fixture();
   projects[0].meta.source_sha256 = projects[1].meta.source_sha256 = "a".repeat(64);
-  const held = deferred<boolean>();
+  const held = Promise.withResolvers<boolean>();
   const controller = createProjectController(backend, undefined, () => held.promise);
   await controller.loadProjects();
   const opening = controller.selectProject(["a", "b"]);
@@ -168,8 +161,8 @@ test("opening and closing compact tabs never deletes saved projects or caches in
 });
 
 test("late project details cannot replace the active tab", async () => {
-  const a = deferred<LoadProjectResponse>();
-  const b = deferred<LoadProjectResponse>();
+  const a = Promise.withResolvers<LoadProjectResponse>();
+  const b = Promise.withResolvers<LoadProjectResponse>();
   const { controller } = fixture({ loadProject: (id) => id === "a" ? a.promise : b.promise });
   const first = controller.selectProject("a");
   const second = controller.selectProject("b");
@@ -183,7 +176,7 @@ test("late project details cannot replace the active tab", async () => {
 });
 
 test("an unreadable selected case retains an owned error and retries without another import or list scan", async () => {
-  const retry = deferred<LoadProjectResponse>();
+  const retry = Promise.withResolvers<LoadProjectResponse>();
   const loads: string[] = [];
   let lists = 0, failed = true;
   const f = fixture({
@@ -221,7 +214,7 @@ test("an unreadable selected case retains an owned error and retries without ano
 });
 
 test("late case-load failures cannot replace a newer error and closing the failed case clears it", async () => {
-  const old = deferred<LoadProjectResponse>();
+  const old = Promise.withResolvers<LoadProjectResponse>();
   const f = fixture({ loadProject: id => id === "a" ? old.promise : Promise.reject("Current case is unreadable.") });
   const first = f.controller.selectProject("a");
   await assert.rejects(f.controller.selectProject("b"));
@@ -241,7 +234,7 @@ test("late case-load failures cannot replace a newer error and closing the faile
 
 test("closing a loading tab invalidates both its late success and late failure", async () => {
   for (const reject of [false, true]) {
-    const response = deferred<LoadProjectResponse>();
+    const response = Promise.withResolvers<LoadProjectResponse>();
     const { controller } = fixture({ loadProject: () => response.promise });
     const loading = controller.selectProject("a");
     await controller.closeProject("a");
@@ -256,7 +249,7 @@ test("closing a loading tab invalidates both its late success and late failure",
 });
 
 test("an import finishing after a user switches tabs does not steal the active tab", async () => {
-  const imported = deferred<ProjectSummary>();
+  const imported = Promise.withResolvers<ProjectSummary>();
   const { controller } = fixture({ createProject: () => imported.promise });
   await controller.loadProjects();
   controller.setPendingFiles(["/tmp/c.csv"]);
@@ -297,8 +290,8 @@ test("saving one field preserves independently refreshed metadata in Recent", as
 });
 
 test("a late datetime reset cannot replace a reopened tab's column kinds", async () => {
-  const pending = deferred<{ datetimeFormats: null }>();
-  const started = deferred<void>();
+  const pending = Promise.withResolvers<{ datetimeFormats: null }>();
+  const started = Promise.withResolvers<void>();
   const { controller } = fixture({
     loadProject: async id => ({ ...detail(id), column_kinds: { c1: "datetime" } }),
     saveDateTimeFormat: async () => { started.resolve(); return pending.promise; },
@@ -315,7 +308,7 @@ test("a late datetime reset cannot replace a reopened tab's column kinds", async
 });
 
 test("Recent keeps edits made during discovery and accepts later refreshes", async () => {
-  const pending = deferred<ProjectListing>();
+  const pending = Promise.withResolvers<ProjectListing>();
   const { controller, backend } = fixture({ listProjects: () => pending.promise });
   await controller.selectProject("a");
   const read = controller.loadProjects(true);
@@ -379,7 +372,7 @@ test("tab snapshots isolate controls, history and original-ID selections without
 });
 
 test("view saves stay ordered across tab instances and reopening waits for the final write", async () => {
-  const oldWrite = deferred<void>();
+  const oldWrite = Promise.withResolvers<void>();
   const calls: string[] = [];
   const backend = { saveViewState: async ({ state }: { state: ViewState }) => {
     calls.push(state.search);
@@ -403,7 +396,7 @@ test("view saves stay ordered across tab instances and reopening waits for the f
 });
 
 test("switching or closing a loading tab cancels only its owned native load", async () => {
-  const a = deferred<LoadProjectResponse>(), b = deferred<LoadProjectResponse>();
+  const a = Promise.withResolvers<LoadProjectResponse>(), b = Promise.withResolvers<LoadProjectResponse>();
   const cancelled: string[] = [], requests: string[] = [];
   const { controller } = fixture({
     loadProject: (id, requestId) => { requests.push(requestId!); return id === "a" ? a.promise : b.promise; },
@@ -422,7 +415,7 @@ test("switching or closing a loading tab cancels only its owned native load", as
 });
 
 test("deleting an active case closes its tab and settles teardown before native deletion", async () => {
-  const teardown = deferred<void>();
+  const teardown = Promise.withResolvers<void>();
   let deleted = false, enteredHook = false;
   const f = fixture({ deleteProject: async id => {
     assert.equal(id, "a");
@@ -473,7 +466,7 @@ test("a failed deletion restores its open tab, view and selection without deleti
 });
 
 test("Recent retains pending deletions and removes only the acknowledged case without rescanning", async () => {
-  const deletion = deferred<void>();
+  const deletion = Promise.withResolvers<void>();
   let lists = 0;
   const f = fixture({
     listProjects: async () => { lists += 1; return { projects: [summary("a"), summary("b"), summary("c")], warnings: [] }; },
@@ -495,8 +488,8 @@ test("Recent retains pending deletions and removes only the acknowledged case wi
 });
 
 test("a delayed Recent refresh keeps new flag counts without reviving a deleted case", async () => {
-  const deletion = deferred<void>();
-  const staleList = deferred<ProjectListing>();
+  const deletion = Promise.withResolvers<void>();
+  const staleList = Promise.withResolvers<ProjectListing>();
   let lists = 0;
   const f = fixture({
     listProjects: () => ++lists === 1 ? Promise.resolve({ projects: [summary("a"), summary("b"), summary("c")], warnings: [] }) : staleList.promise,
@@ -527,7 +520,7 @@ test("a delayed Recent refresh keeps new flag counts without reviving a deleted 
 
 for (const first of ["refresh", "deletion"]) {
   test(`Recent drops only successfully deleted projects' warnings when ${first} finishes first`, async () => {
-    const scan = deferred<ProjectListing>(), deletion = deferred<void>();
+    const scan = Promise.withResolvers<ProjectListing>(), deletion = Promise.withResolvers<void>();
     const warnings = ["a", "b", "c", null].map(project_id => ({ project_id, message: "Cannot read project." }));
     let initial = true;
     const { controller } = fixture({
@@ -553,7 +546,7 @@ for (const first of ["refresh", "deletion"]) {
 }
 
 test("discovery keeps an in-flight deletion in place even if storage has already removed it", async () => {
-  const deletion = deferred<void>();
+  const deletion = Promise.withResolvers<void>();
   let lists = 0;
   const f = fixture({
     listProjects: async () => ({
@@ -577,7 +570,7 @@ test("discovery keeps an in-flight deletion in place even if storage has already
 
 for (const active of [false, true]) {
   test(`a failed ${active ? "active" : "inactive"} case deletion does not steal a later tab selection`, async () => {
-    const deletion = deferred<void>();
+    const deletion = Promise.withResolvers<void>();
     const f = fixture({ deleteProject: () => deletion.promise });
     await f.controller.loadProjects();
     await f.controller.selectProject("a");
