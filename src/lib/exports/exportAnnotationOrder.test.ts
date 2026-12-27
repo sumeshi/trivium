@@ -5,11 +5,6 @@ import { createBackend } from "../backend.ts";
 import type { ExportProjectArgs } from "../backend.ts";
 import { flushAllSaves } from "../workspace/saveDrain.ts";
 
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>((yes) => { resolve = yes; });
-  return { promise, resolve };
-}
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 afterEach(async () => { await flushAllSaves().catch(() => {}); });
@@ -32,7 +27,7 @@ async function withBackend(
 for (const firstSucceeds of [true, false]) {
   for (const lastSucceeds of [true, false]) {
     test(`native CSV waits for queued annotation outcomes: first=${firstSucceeds}, last=${lastSucceeds}`, async () => {
-      const gates = [deferred(), deferred()];
+      const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
       let flag = "", calls = 0, exports = 0;
       const projectId = `export-order-${firstSucceeds}-${lastSucceeds}`;
       await withBackend(async (command, args) => {
@@ -73,7 +68,7 @@ for (const firstSucceeds of [true, false]) {
 }
 
 test("native export captures its query and destination before waiting; later writes cannot overtake it", async () => {
-  const held = deferred(), exporting = deferred();
+  const held = Promise.withResolvers<void>(), exporting = Promise.withResolvers<void>();
   const order: string[] = [];
   let flag = "";
   await withBackend(async (command, args) => {
@@ -107,7 +102,7 @@ test("native export captures its query and destination before waiting; later wri
 });
 
 test("cancelling an export waiting on annotations skips native dispatch and drains later saves", async () => {
-  const hold = deferred();
+  const hold = Promise.withResolvers<void>();
   const order: string[] = [];
   const requestId = "queued-export-cancel";
   await withBackend(async (command, args) => {

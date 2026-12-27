@@ -16,12 +16,6 @@ const args = (): BulkAnnotateArgs => buildBulkAnnotateArgs({
   query: { ...filters, sortKey: "c000001", sortDirection: "desc" },
   patch: buildBulkPatch({ ...blank, tag: "review" }),
 });
-const deferred = <T>() => {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>(done => { resolve = done; });
-  return { promise, resolve };
-};
-
 test("a retained bulk edit is clean when its values and target return to the last successful apply", async () => {
   const editor = createBulkEditor();
   editor.edit({ memo: "reviewed" });
@@ -100,7 +94,7 @@ test("direct Apply internally previews and commits exactly once with its token",
 });
 
 test("a changed draft or target during the internal preview prevents the write", async () => {
-  const waiting = deferred<BulkCount>();
+  const waiting = Promise.withResolvers<BulkCount>();
   let current = true, writes = 0;
   const result = applyBulkAnnotation({
     bulkPreview: () => waiting.promise,
@@ -113,7 +107,7 @@ test("a changed draft or target during the internal preview prevents the write",
 });
 
 test("an Apply snapshot cannot be retargeted by mutable inputs while preview waits", async () => {
-  const waiting = deferred<BulkCount>();
+  const waiting = Promise.withResolvers<BulkCount>();
   const input = args();
   input.target = "selection"; input.rowIndices = [2];
   input.condition = { column: "c000002", op: "eq", values: ["original"], negated: false };
@@ -138,7 +132,7 @@ test("an Apply snapshot cannot be retargeted by mutable inputs while preview wai
 });
 
 test("closing the form can retain its captured mutation without consulting the new case", async () => {
-  const waiting = deferred<BulkCount>();
+  const waiting = Promise.withResolvers<BulkCount>();
   let mounted = true, activeCase = "p1";
   const owner = "p1";
   let writtenCase = "";

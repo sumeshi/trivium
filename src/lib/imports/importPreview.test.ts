@@ -9,16 +9,9 @@ import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 const result = (value: string): ImportPreview => ({ columnSchema: 'sample', columns: ['value'], rows: [[value]], encoding: 'utf-8',
   bom: false, previewToken: 'preview-token', truncated: false, suggestedDelimiter: null, warnings: [] });
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: unknown) => void;
-  const promise = new Promise<T>((ok, fail) => { resolve = ok; reject = fail; });
-  return { promise, resolve, reject };
-}
-
 test('disabled import preview performs no read and enabling snapshots settings without changing them', async () => {
   const calls: unknown[] = [];
-  const request = deferred<ImportPreview>();
+  const request = Promise.withResolvers<ImportPreview>();
   const preview = createImportPreview({
     previewImport: args => { calls.push(structuredClone(args)); return request.promise; },
     cancelRequest: async () => 0,
@@ -40,11 +33,11 @@ test('disabled import preview performs no read and enabling snapshots settings w
 });
 
 test('switching files or settings cancels the old preview and rejects its late response', async () => {
-  const reads: Array<{ args: { requestId?: string }; job: ReturnType<typeof deferred<ImportPreview>> }> = [];
+  const reads: Array<{ args: { requestId?: string }; job: PromiseWithResolvers<ImportPreview> }> = [];
   const cancelled: string[] = [];
   const preview = createImportPreview({
     previewImport: args => {
-      const job = deferred<ImportPreview>(); reads.push({ args, job }); return job.promise;
+      const job = Promise.withResolvers<ImportPreview>(); reads.push({ args, job }); return job.promise;
     },
     cancelRequest: async id => { cancelled.push(id); return 1; },
   });
@@ -67,10 +60,10 @@ test('switching files or settings cancels the old preview and rejects its late r
 });
 
 test('turning preview off or closing its component cancels work and ignores late errors', async () => {
-  const reads: Array<ReturnType<typeof deferred<ImportPreview>>> = [];
+  const reads: PromiseWithResolvers<ImportPreview>[] = [];
   let cancelled = 0;
   const preview = createImportPreview({
-    previewImport: () => { const job = deferred<ImportPreview>(); reads.push(job); return job.promise; },
+    previewImport: () => { const job = Promise.withResolvers<ImportPreview>(); reads.push(job); return job.promise; },
     cancelRequest: async () => ++cancelled,
   });
   preview.configure({ path: '/logs/input.csv' });
@@ -87,9 +80,9 @@ test('turning preview off or closing its component cancels work and ignores late
 });
 
 test('a schema check shares the visible sample and can fall back when it closes', async () => {
-  const reads: ReturnType<typeof deferred<ImportPreview>>[] = [];
+  const reads: PromiseWithResolvers<ImportPreview>[] = [];
   const preview = createImportPreview({
-    previewImport: () => { const job = deferred<ImportPreview>(); reads.push(job); return job.promise; },
+    previewImport: () => { const job = Promise.withResolvers<ImportPreview>(); reads.push(job); return job.promise; },
     cancelRequest: async () => 1,
   });
   const request = { path: 'source.csv', delimiter: ';' };
@@ -167,7 +160,7 @@ test('matching skips changed files until a fresh visible preview, even when the 
 });
 
 test('changing the import selection cancels the batch without applying any earlier matches', async () => {
-  const held = deferred<ImportPreview>();
+  const held = Promise.withResolvers<ImportPreview>();
   const cancelled: string[] = [], calls: string[] = [];
   const sample = { ...result('sample'), columnSources: ['/a/b', '/a~1b'] };
   const preview = createImportPreview({

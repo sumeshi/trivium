@@ -8,12 +8,6 @@ import type { DetailField } from './rowDetails';
 import { createConditionState } from '../stores/condition.ts';
 
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
-}
 const full = (text: string): GetCellResult => ({ text, kind: 'string', truncated: false, length: text.length });
 const target = { projectId: 'case-a', rowIndex: 91, columnId: 'focus' };
 const source = (text: string, truncated = false): Cell => ({ ...full(text), truncated });
@@ -28,7 +22,7 @@ function loaded(fields: ReadonlyMap<string, DetailField>, column: string): GetCe
 test('a viewport batches missing and truncated fields, skips exact cells and drops crossed viewports', async () => {
   let fields: ReadonlyMap<string, DetailField> = new Map();
   const calls: (readonly string[])[] = [];
-  const first = deferred<GetRowCellsResult>();
+  const first = Promise.withResolvers<GetRowCellsResult>();
   const loader = createRowDetails({
     cancel() {}, changed(next) { fields = next; },
     async read(request, columns) {
@@ -63,7 +57,7 @@ test('a viewport batches missing and truncated fields, skips exact cells and dro
 test('switching or closing a row cancels reads, clears full values, and rejects late replies', async () => {
   let fields: ReadonlyMap<string, DetailField> = new Map();
   let cancelled = 0;
-  const old = deferred<GetRowCellsResult>(), next = deferred<GetRowCellsResult>();
+  const old = Promise.withResolvers<GetRowCellsResult>(), next = Promise.withResolvers<GetRowCellsResult>();
   const calls: Array<{ projectId: string; rowIndex: number }> = [];
   const loader = createRowDetails({
     changed(value) { fields = value; }, cancel() { cancelled += 1; },

@@ -15,11 +15,6 @@ import { flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from "./workspa
 import { exportDefinitionFile } from "./saveDestination.ts";
 import { ERROR_MESSAGES } from "./errors.ts";
 
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>(yes => { resolve = yes; });
-  return { promise, resolve };
-}
 const turn = () => new Promise<void>(resolve => setImmediate(resolve));
 async function withBackend(handler: Parameters<typeof mockIPC>[0], run: (backend: Backend) => Promise<void>) {
   reopenSaveAdmission();
@@ -39,7 +34,7 @@ async function withBackend(handler: Parameters<typeof mockIPC>[0], run: (backend
 
 test("only edits that can change membership delay the export counts", async () => {
   const projectId = "pending-export-counts";
-  const held = deferred();
+  const held = Promise.withResolvers<void>();
   await withBackend(async () => {
     await held.promise;
     return { change: null };
@@ -72,7 +67,7 @@ test("pattern catalog reads and invalid definitions do not poison close, but act
   const invalid = "Invalid format regex: unclosed character class";
   const modeByFailure = { read: "Cannot read catalog.", validation: invalid, write: "Disk full." };
   for (const [mode, message] of Object.entries(modeByFailure)) {
-    const gate = deferred();
+    const gate = Promise.withResolvers<void>();
     const order: string[] = [];
     await withBackend(async command => {
       order.push(command);
@@ -147,7 +142,7 @@ test("preset and view validation rejections do not block close", async () => {
 
 for (const mutation of directMutations) {
   test(`normal close awaits accepted ${mutation.command} and rejects a new request`, async () => {
-    const gate = deferred();
+    const gate = Promise.withResolvers<void>();
     let calls = 0, closed = false;
     await withBackend(async command => {
       assert.equal(command, mutation.command);
@@ -226,7 +221,7 @@ test("IOC import validation leaves close available but an actual write failure b
   const existing: IocEntry = { flag: "safe", tag: "existing", query: "original rule" };
   const project = { project: { meta: { id: projectId } }, columns: ["c1"] } as LoadProjectResponse;
   for (const rejection of [{ sourceError: "IOC CSV line 3: invalid flag" }, "Database write failed."]) {
-    const gate = deferred();
+    const gate = Promise.withResolvers<void>();
     let closeSettled = false;
     await withBackend(async (command, args) => {
       assert.equal(command, "import_iocs");
@@ -307,7 +302,7 @@ for (const rejection of [
 ]) {
   test(`Bulk and IOC Undo keep export and close available after: ${rejection}`, async () => {
     const projectId = rejection;
-    const gate = deferred();
+    const gate = Promise.withResolvers<void>();
     const order: string[] = [];
     await withBackend(async command => {
       order.push(command);
@@ -389,7 +384,7 @@ test("a Bulk Undo storage failure remains visible to close and export", async ()
 });
 
 test("Save & apply reserves the case before the first IOC write and drains before later annotations or exports", async () => {
-  const firstSave = deferred(), statusSave = deferred();
+  const firstSave = Promise.withResolvers<void>(), statusSave = Promise.withResolvers<void>();
   const order: string[] = [];
   const projectId = "ioc-ordered-case";
   let flag = "";
@@ -531,7 +526,7 @@ for (const [reason, visible] of [
 }
 
 test("an accepted view queue dispatches its deferred native save after admission is sealed", async () => {
-  const gate = deferred();
+  const gate = Promise.withResolvers<void>();
   let calls = 0;
   const state: ViewState = { search: "final state", searchColumns: [],
     hiddenColumns: [], condition: null, flagFilter: "all", bookmarkedOnly: false,
@@ -568,7 +563,8 @@ test("sealing save admission leaves lifecycle reads available", async () => {
 });
 
 test("native deletion waits for queued teardown views and annotations in that case only", async () => {
-  const viewGates = [deferred(), deferred()], annotationGate = deferred();
+  const viewGates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const annotationGate = Promise.withResolvers<void>();
   const projectId = "delete-after-teardown";
   const order: string[] = [];
   let exists = true, viewCalls = 0;
@@ -623,7 +619,7 @@ test("native deletion waits for queued teardown views and annotations in that ca
 });
 
 test("a cancelled project load does not start after annotation writes drain", async () => {
-  const started = deferred(), gate = deferred();
+  const started = Promise.withResolvers<void>(), gate = Promise.withResolvers<void>();
   const commands: string[] = [];
   let loads = 0;
   await withBackend(async (command) => {
@@ -654,7 +650,7 @@ test("a cancelled project load does not start after annotation writes drain", as
 for (const read of ["loadProject", "countLog"] as const) {
   test(`a failed queued annotation write rejects ${read} without reading stale data and allows retry`, async () => {
     const projectId = `checked-read-${read}`;
-    const started = deferred(), gate = deferred();
+    const started = Promise.withResolvers<void>(), gate = Promise.withResolvers<void>();
     const commands: string[] = [];
     await withBackend(async command => {
       commands.push(command);
@@ -766,7 +762,7 @@ const logSource = (projectId: string) => ({
 });
 
 test("matched logs copy edits in request order on the source, independently of the launching tab", async () => {
-  const scan = deferred(), order: string[] = [];
+  const scan = Promise.withResolvers<void>(), order: string[] = [];
   await withBackend(async (command, args) => {
     if (command === "open_logs_csv") {
       order.push("matches");
@@ -794,7 +790,7 @@ test("matched logs copy edits in request order on the source, independently of t
 });
 
 test("cancelling a result frees writes on every input and still returns late files for cleanup", async () => {
-  const scan = deferred(), order: string[] = [];
+  const scan = Promise.withResolvers<void>(), order: string[] = [];
   await withBackend(async command => {
     order.push(command);
     if (command === "open_logs_csv") { await scan.promise; return { meta: { id: "discard" } }; }

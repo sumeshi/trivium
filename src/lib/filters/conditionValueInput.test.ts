@@ -11,13 +11,6 @@ const row = (patch: Partial<EditorCondition>): EditorCondition => ({
 });
 const response = (valid: boolean): ConditionValueCheckResult => ({ valid, hint: null, values: [] });
 const flush = async () => { for (let i = 0; i < 4; i++) await Promise.resolve(); };
-const deferred = () => {
-  let resolve!: (value: ConditionValueCheckResult) => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<ConditionValueCheckResult>((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
-};
-
 test("validation consumes the exact query values without rounding or splitting exact source cells", () => {
   const source = "2026-11-12T09:30:00.123456789+09:00";
   assert.deepEqual(conditionValues(row({ value: source })), [source]);
@@ -37,7 +30,8 @@ test("value hints distinguish exact text from ordered datetime and numeric compa
 
 test("changing column/operator/value cannot publish an old parser response", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const old = deferred(), current = deferred();
+  const old = Promise.withResolvers<ConditionValueCheckResult>();
+  const current = Promise.withResolvers<ConditionValueCheckResult>();
   const published: ConditionValueCheckState[] = [];
   const seen: string[][] = [];
   const checker = createConditionValueChecker({ delay: 0, publish: (state) => published.push(state),
@@ -59,7 +53,7 @@ test("changing column/operator/value cannot publish an old parser response", asy
 
 test("closing the editor prevents late failures and cancels pending debounce work", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const held = deferred();
+  const held = Promise.withResolvers<ConditionValueCheckResult>();
   const published: ConditionValueCheckState[] = [];
   let calls = 0;
   const checker = createConditionValueChecker({ delay: 0, publish: (state) => published.push(state), validate: () => { calls += 1; return held.promise; } });

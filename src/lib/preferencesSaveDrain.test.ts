@@ -6,11 +6,6 @@ import { setTheme, theme } from "./appearance/theme.ts";
 import { DEFAULT_TABLE_TEXT_SIZE, setTableTextSize, tableTextSize } from "./appearance/tableTextSize.ts";
 import { flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from "./workspace/saveDrain.ts";
 
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>(yes => { resolve = yes; });
-  return { promise, resolve };
-}
 const turn = () => new Promise<void>(resolve => setImmediate(resolve));
 
 async function withPreferences(write: (value: unknown) => Promise<void>, run: (cache: Map<string, string>) => Promise<void>) {
@@ -44,7 +39,7 @@ async function withPreferences(write: (value: unknown) => Promise<void>, run: (c
 }
 
 test("normal close drains theme and text preference files before exiting", async () => {
-  const gate = deferred();
+  const gate = Promise.withResolvers<void>();
   const writes: unknown[] = [];
   await withPreferences(async value => { writes.push(value); await gate.promise; }, async cache => {
     const choices = [setTheme("dark"), setTableTextSize(130)];
@@ -70,7 +65,7 @@ test("normal close drains theme and text preference files before exiting", async
 });
 
 test("already accepted queued preference changes complete after admission seals", async () => {
-  const gate = deferred();
+  const gate = Promise.withResolvers<void>();
   const writes: unknown[] = [];
   await withPreferences(async value => { writes.push(value); if (writes.length === 1) await gate.promise; }, async () => {
     const choices = [setTableTextSize(115), setTableTextSize(130), setTableTextSize(145)];

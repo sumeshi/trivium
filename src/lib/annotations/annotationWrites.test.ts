@@ -5,16 +5,10 @@ import {
   queueAnnotationWrite, drainAnnotationsForDeletion,
 } from "./annotationWrites.ts";
 
-function deferred() {
-  let resolve!: () => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
-}
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 test("closing and reopening waits for the old annotation commit while another case remains usable", async () => {
-  const held = deferred();
+  const held = Promise.withResolvers<void>();
   let flag = "", count = 0, reopened = false;
   const oldTabWrite = queueAnnotationWrite("annotation-reopen-a", async () => {
     await held.promise;
@@ -40,7 +34,7 @@ test("closing and reopening waits for the old annotation commit while another ca
 });
 
 test("same-case mutations keep order across tab instances and a reopen includes newly queued writes", async () => {
-  const first = deferred(), second = deferred();
+  const first = Promise.withResolvers<void>(), second = Promise.withResolvers<void>();
   const changes: string[] = [];
   const old = queueAnnotationWrite("annotation-order-a", async () => { await first.promise; changes.push("flag"); });
   let ready = false;
@@ -59,7 +53,7 @@ test("same-case mutations keep order across tab instances and a reopen includes 
 });
 
 test("a failed edit rejects a pending reopen without blocking the next edit or a fresh retry", async () => {
-  const held = deferred();
+  const held = Promise.withResolvers<void>();
   const failed = queueAnnotationWrite("annotation-failure", () => held.promise);
   const rejected = assert.rejects(failed, /storage failed/);
   let saved = false;
@@ -73,7 +67,7 @@ test("a failed edit rejects a pending reopen without blocking the next edit or a
 });
 
 test("an export snapshot follows earlier writes and prevents later writes from overtaking it", async () => {
-  const writeHeld = deferred(), exportHeld = deferred();
+  const writeHeld = Promise.withResolvers<void>(), exportHeld = Promise.withResolvers<void>();
   const order: string[] = [];
   const write = queueAnnotationWrite("annotation-export-order", async () => {
     await writeHeld.promise; order.push("saved");
@@ -92,7 +86,7 @@ test("an export snapshot follows earlier writes and prevents later writes from o
 });
 
 test("all exports requested before a save failure is acknowledged stop; a fresh retry uses confirmed state", async () => {
-  const held = deferred();
+  const held = Promise.withResolvers<void>();
   const write = queueAnnotationWrite("annotation-export-failure", () => held.promise);
   const writeRejected = assert.rejects(write, /storage failed/);
   let exports = 0;
@@ -120,7 +114,7 @@ test("failed exports do not count as annotation failures or block another case",
     throw new Error("destination exists");
   }), /destination exists/);
   assert.equal(await queueAfterAnnotationWrites("annotation-export-bad-path", async () => "retried"), "retried");
-  const held = deferred();
+  const held = Promise.withResolvers<void>();
   const write = queueAnnotationWrite("annotation-export-other-pending", () => held.promise);
   assert.equal(await queueAfterAnnotationWrites("annotation-export-independent", async () => "independent"), "independent");
   held.resolve(); await write;

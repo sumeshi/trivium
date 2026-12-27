@@ -7,12 +7,6 @@ import { EDITABLE_THEME_COLORS, getUserTheme, normalizeThemeHex, themeTokens } f
 import { flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from "../workspace/saveDrain.ts";
 
 const turn = () => new Promise<void>(resolve => setImmediate(resolve));
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>(yes => { resolve = yes; });
-  return { promise, resolve };
-}
-
 async function environment(run: (f: {
   files: Map<string, string>; cache: Map<string, string>; styles: Map<string, string>; attrs: Map<string, string>;
   writes: string[]; hold: (value: Promise<void> | null) => void;
@@ -135,7 +129,7 @@ test("a preview cancelled before or after startup finishes restores the saved th
   await environment(async f => {
     for (const closeEarly of [true, false]) {
       await setTheme("light");
-      const gate = deferred();
+      const gate = Promise.withResolvers<void>();
       f.files.set("/managed/theme.json", JSON.stringify({ theme: "dark" }));
       f.holdRead("/managed/theme.json", gate.promise);
       const startup = initTheme();
@@ -204,7 +198,7 @@ test("accent edits inherit focus color unless the imported profile specifies one
 test("a newer explicit theme selection wins over a pending save and its eventual cancel", async () => {
   await environment(async f => {
     await setTheme("dark");
-    const gate = deferred(); f.hold(gate.promise);
+    const gate = Promise.withResolvers<void>(); f.hold(gate.promise);
     const preview = beginThemePreview(), draft = createThemeDraft("dark", "editor-late-copy");
     const saving = preview.save(draft);
     await turn();
@@ -236,7 +230,7 @@ test("cancelled and superseded previews cannot save or repaint over a newer choi
 test("normal close waits for an accepted theme save including its selected preference", async () => {
   await environment(async f => {
     await setTheme("dark");
-    const gate = deferred(); f.hold(gate.promise);
+    const gate = Promise.withResolvers<void>(); f.hold(gate.promise);
     const preview = beginThemePreview(), draft = createThemeDraft("dark", "editor-drained-copy");
     const saving = preview.save(draft); sealSaveAdmission();
     let finished = false;
@@ -339,7 +333,7 @@ test("out-of-order file reads cannot make an older import replace a newer succes
     await setTheme("dark");
     const slow = createThemeDraft("dark", "editor-import-old"), fast = createThemeDraft("dark", "editor-import-new");
     f.files.set("/source/slow.json", JSON.stringify(slow)); f.files.set("/source/fast.json", JSON.stringify(fast));
-    const read = deferred(); f.holdRead("/source/slow.json", read.promise);
+    const read = Promise.withResolvers<void>(); f.holdRead("/source/slow.json", read.promise);
     const old = importThemeFile("/source/slow.json"); await turn();
     await importThemeFile("/source/fast.json");
     read.resolve(); await old;

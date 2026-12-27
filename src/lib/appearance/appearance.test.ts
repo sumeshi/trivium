@@ -14,11 +14,6 @@ import { DEFAULT_WALLPAPER, parseWallpaperImage, parseWallpaperSettings, wallpap
 import { flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from "../workspace/saveDrain.ts";
 
 const turn = () => new Promise<void>(resolve => setImmediate(resolve));
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>(yes => { resolve = yes; });
-  return { promise, resolve };
-}
 const custom = (id = "custom-test"): UserTheme => ({ type: "trivium-theme", id, name: "Custom test", base: "dark", colors: { accent: "#bbccee" } });
 const image = { dataUrl: "data:image/png;base64,AA==", width: 64, height: 32 };
 
@@ -313,7 +308,7 @@ test("theme selection warnings are separate from catalog warnings and clear on s
 
 test("late native appearance reads preserve explicit preferences chosen during startup", async () => {
   await environment(async f => {
-    const gate = deferred();
+    const gate = Promise.withResolvers<void>();
     f.files.set("/managed/theme.json", JSON.stringify({ theme: "light" }));
     f.files.set("/managed/appearance.json", JSON.stringify(DEFAULT_WALLPAPER));
     f.readHandler(async (_path, bytes) => { await gate.promise; return bytes; });
@@ -357,7 +352,7 @@ test("a replacement requested during startup waits for saved wallpaper strength"
   await environment(async f => {
     const saved = { ...DEFAULT_WALLPAPER, enabled: false, strength: 82 };
     f.files.set("/managed/appearance.json", JSON.stringify(saved));
-    const preference = deferred();
+    const preference = Promise.withResolvers<void>();
     f.readHandler(async (_path, bytes) => { await preference.promise; return bytes; });
     const startup = initWallpaper();
     const replacing = importWallpaper("/source/replacement.png");
@@ -666,7 +661,7 @@ test("slider changes after an image commit persist after its older settings snap
   context.mock.timers.enable({ apis: ["setTimeout"] });
   try {
     await environment(async f => {
-      const gate = deferred();
+      const gate = Promise.withResolvers<void>();
       f.holdWrite(gate.promise);
       const initial = setWallpaperSettings({ enabled: false, strength: 5 });
       context.mock.timers.tick(100);
@@ -693,7 +688,7 @@ test("slider changes after an image commit persist after its older settings snap
 test("pending image imports merge later settings and a failed second import retains the first committed copy", async () => {
   await environment(async f => {
     await initWallpaper();
-    const gate = deferred(), nextImage = { ...image, dataUrl: "data:image/png;base64,AQ==" };
+    const gate = Promise.withResolvers<void>(), nextImage = { ...image, dataUrl: "data:image/png;base64,AQ==" };
     let managed = image, imports = 0;
     f.imageHandler(async (command, args) => {
       if (command !== "import_wallpaper") return managed;
@@ -726,7 +721,7 @@ test("explicitly disabling a background while an image is importing wins over au
   await environment(async f => {
     await initWallpaper();
     await setWallpaperSettings({ ...get(wallpaper).settings, enabled: true });
-    const gate = deferred();
+    const gate = Promise.withResolvers<void>();
     f.imageHandler(async () => { await gate.promise; return image; });
     const importing = importWallpaper("/source/next");
     await turn();
@@ -740,7 +735,7 @@ test("explicitly disabling a background while an image is importing wins over au
 test("enabling a background while it is being cleared wins over the automatic disable", async () => {
   await environment(async f => {
     await initWallpaper();
-    const gate = deferred();
+    const gate = Promise.withResolvers<void>();
     f.imageHandler(async command => {
       if (command === "clear_wallpaper") { await gate.promise; return null; }
       return image;
@@ -760,7 +755,7 @@ test("late catalog startup reads cannot replace a newly imported definition with
   await environment(async f => {
     const old = custom("catalog-race-theme");
     f.files.set("/managed/themes/catalog-race-theme.json", JSON.stringify(old));
-    const gate = deferred();
+    const gate = Promise.withResolvers<void>();
     let reading = false;
     f.readHandler(async (path, value) => {
       if (!reading && path === "/managed/themes/catalog-race-theme.json") { reading = true; await gate.promise; }
@@ -844,7 +839,7 @@ test("an on-disk duplicate waits for the native replacement decision before writ
     const path = "/managed/themes/pending-confirmation.json";
     f.files.set(path, JSON.stringify(existing));
     f.files.set("/source/replacement.json", JSON.stringify({ ...existing, name: "Updated" }));
-    const gate = deferred();
+    const gate = Promise.withResolvers<void>();
     let asked = false;
     const importing = importThemeFile("/source/replacement.json", async name => {
       assert.equal(name, existing.name, "identify the existing palette before the catalog loads");

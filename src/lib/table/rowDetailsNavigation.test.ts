@@ -29,12 +29,6 @@ function prepare(open: (row: ProjectRow) => void, refresh: (revision: number, ro
   });
 }
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((yes) => { resolve = yes; });
-  return { promise, resolve };
-}
-
 test('previous and next follow fresh filtered descending result positions and stop at boundaries', async () => {
   const order = [98, 41, 6];
   let current = currentRow();
@@ -75,7 +69,7 @@ test('previous and next follow fresh filtered descending result positions and st
 
 for (const outcome of ['success', 'failure', 'cancellation']) {
   test('First/Last Seen replaces a pending lookup and keeps a usable position on ' + outcome, async () => {
-    const old = deferred<LocateProjectRowResponse>();
+    const old = Promise.withResolvers<LocateProjectRowResponse>();
     let anchorReads = 0;
     let current = currentRow();
     let state: DetailNavigationState | undefined;
@@ -111,8 +105,8 @@ for (const outcome of ['success', 'failure', 'cancellation']) {
 test('cancelling an observation restores an interrupted annotation refresh on the original row', async () => {
   const current = currentRow();
   const links = createObservationLinks();
-  const page = deferred<QueryProjectRowsResponse>();
-  const started = deferred<void>();
+  const page = Promise.withResolvers<QueryProjectRowsResponse>();
+  const started = Promise.withResolvers<void>();
   const refreshed: number[] = [];
   const navigation = createRowDetailsNavigation({
     current: () => current,
@@ -168,8 +162,8 @@ test('a stale annotation snapshot retries just the adjacent position without los
 
 test('late locate and page responses cannot change a closed dialog, new tab or new filter result', async () => {
   let current: ReturnType<typeof currentRow> | null = currentRow();
-  const located = deferred<LocateProjectRowResponse>();
-  const page = deferred<QueryProjectRowsResponse>();
+  const located = Promise.withResolvers<LocateProjectRowResponse>();
+  const page = Promise.withResolvers<QueryProjectRowsResponse>();
   let state: DetailNavigationState | undefined;
   let cancelled = 0;
   const opened: number[] = [];
@@ -250,7 +244,7 @@ test('an external bookmark edit refreshes the original row even when result orde
 
 test('a failed refresh cannot publish a location snapshot from before a local edit', async () => {
   const current = currentRow();
-  const lookup = deferred<LocateProjectRowResponse>();
+  const lookup = Promise.withResolvers<LocateProjectRowResponse>();
   let state: DetailNavigationState | undefined;
   const navigation = createRowDetailsNavigation({
     current: () => current,

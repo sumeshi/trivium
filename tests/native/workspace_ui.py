@@ -358,9 +358,8 @@ class WorkspaceView(WebView):
         """)
 
     def state(self) -> dict[str, Any]:
-        state = self.view()
-        state.update(self.script("""
-          return {active:document.querySelector('[role=tab][aria-selected=true]')?.id??'',
+        return self.read_only_script(self.READ_VIEW_JS + """
+          return {...readView(),active:document.querySelector('[role=tab][aria-selected=true]')?.id??'',
             headers:[...document.querySelectorAll('.data-header .header-label')].map(e=>e.textContent.trim()),
             empty:!!document.querySelector('.empty-rows'),
             selectedIds:[...document.querySelectorAll('.data-row input[aria-label^="Select row "]:checked')]
@@ -369,8 +368,7 @@ class WorkspaceView(WebView):
             scrollLeft:document.querySelector('.virtual-viewport')?.scrollLeft??0,
             views:document.querySelectorAll('.project-view').length,
             tabs:document.querySelectorAll('[role=tab]').length};
-        """))
-        return state
+        """)
 
     def horizontal(self, delta: int) -> dict[str, int]:
         before = self.state()["scrollLeft"]
@@ -394,12 +392,17 @@ class WorkspaceView(WebView):
                 count * 32 < state["viewportHeight"] or visible[-1]["bottom"] >= state["bottom"] - 1)
         return wait_for(self.state, ready, f"{count} fully loaded workspace results")
 
+    def latest_applied_query(self) -> dict[str, Any] | None:
+        return self.read_only_script("""
+          const latest=window.__workspaceIpc.findLast(({name,request})=>name==='query_project_rows'
+            &&'searchColumns' in request&&'flagFilter' in request);
+          return latest&&'result' in latest?latest.request:null;
+        """)
+
     def applied(self, **expected: Any) -> dict[str, Any]:
-        def latest() -> dict[str, Any] | None:
-            entry = next((item for item in reversed(self.trace()) if item["name"] == "query_project_rows"
-                          and "searchColumns" in item["request"] and "flagFilter" in item["request"]), None)
-            return entry if entry and "result" in entry and all(entry["request"].get(key) == value for key, value in expected.items()) else None
-        return wait_for(latest, bool, f"applied native query {expected}")["request"]
+        return wait_for(self.latest_applied_query,
+                        lambda query: query is not None and all(query.get(key) == value for key, value in expected.items()),
+                        f"applied native query {expected}")
 
     def wait_for_saved_view(self, project_id: str, predicate, description: str):
         return wait_for(lambda: self.command("load_view_state", {"projectId": project_id}, request=True)["state"],

@@ -5,11 +5,6 @@ import { createBackend } from '../backend.ts';
 import { flushAllSaves } from '../workspace/saveDrain.ts';
 import type { ExtractPayload } from './extractTypes';
 
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>(yes => { resolve = yes; });
-  return { promise, resolve };
-}
 const turn = () => new Promise<void>(resolve => setImmediate(resolve));
 const request = (projectId: string): ExtractPayload => ({ projectId, columns: ['c1'], scope: 'filtered',
   format: { id: 'test-pattern', name: 'Test', pattern: 'match' },
@@ -23,7 +18,7 @@ async function usingBackend(handler: Parameters<typeof mockIPC>[0], run: (backen
 }
 
 test('extraction freezes its request after earlier annotations and before later writes', async () => {
-  const saving = deferred(), scanning = deferred();
+  const saving = Promise.withResolvers<void>(), scanning = Promise.withResolvers<void>();
   const order: string[] = [];
   await usingBackend(async (command, wire) => {
     const payload = (wire as { payload: Record<string, unknown> }).payload;
@@ -54,7 +49,7 @@ test('extraction freezes its request after earlier annotations and before later 
 });
 
 test('cancelling an extraction queued behind a save never starts the scan or poisons closing', async () => {
-  const saving = deferred();
+  const saving = Promise.withResolvers<void>();
   let scans = 0;
   await usingBackend(async command => {
     if (command === 'cancel_request_jobs') return 0;
@@ -87,7 +82,7 @@ test('a failed annotation stops extraction before target resolution and remains 
 });
 
 test('canceling a queued extraction leaves an unseen save failure for the next export', async () => {
-  const saving = deferred();
+  const saving = Promise.withResolvers<void>();
   const projectId = 'canceled-extraction-save-failure';
   let exports = 0;
   await usingBackend(async command => {

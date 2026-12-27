@@ -7,12 +7,6 @@ import { persistAndApplyIocRule } from './iocRules.ts';
 import type { Backend, BulkAnnotateArgs } from '../backend';
 import type { IocEntry, LoadProjectResponse } from '../types';
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
-}
 const stored: IocEntry = { flag: 'critical', tag: 'review', query: 'message:beacon' };
 const definitions = (entries: IocEntry[]) => entries.map(({ id: _, ...entry }) => entry);
 function fixture(overrides: Partial<Backend> = {}, entries: IocEntry[] = [stored]) {
@@ -219,8 +213,8 @@ test('a whitespace-only IOC cannot start a bulk change, even with a pasted next-
 
 test('an accepted Save & apply freezes its case and full literal through panel teardown and save drain', async () => {
   await flushAllSaves().catch(() => {});
-  const reply = deferred<{ updated: number }>();
-  const started = deferred<void>();
+  const reply = Promise.withResolvers<{ updated: number }>();
+  const started = Promise.withResolvers<void>();
   let target: BulkAnnotateArgs | undefined;
   let permits: (() => boolean) | undefined;
   const f = fixture({ bulkApply: async (args, isCurrent) => {
@@ -250,7 +244,7 @@ test('an accepted Save & apply freezes its case and full literal through panel t
 
 test('late IOC saves and errors cannot replace another case draft or its saved definitions', async () => {
   for (const fails of [false, true]) {
-    const reply = deferred<void>();
+    const reply = Promise.withResolvers<void>();
     const f = fixture({ saveIocs: () => reply.promise });
     f.editor.update(get(f.editor.state).entries[0].id!, 'tag', 'old draft');
     const saving = f.editor.save();

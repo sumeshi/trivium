@@ -233,8 +233,8 @@ class WebView:
                 time.sleep(.1)
         raise AssertionError("Unreachable")
 
-    def view(self) -> dict[str, Any]:
-        return self.read_only_script(r"""
+    READ_VIEW_JS = r"""
+        const readView=()=>{
           const input=document.querySelector('.row-jump input');
           const boundary=[...document.querySelectorAll('.row-jump [aria-label="First"],.row-jump [aria-label="Last"]')];
           const trace=window.__navigationIpc??window.__workspaceIpc??[];
@@ -266,7 +266,11 @@ class WebView:
             search:document.querySelector('[aria-label="Search rows"]')?.value??'',
             goInput:document.querySelector('.row-jump input')?.value??'',
             toast:document.querySelector('.toast[role=status],.toast[role=alert]')?.textContent.trim()??''};
-        """)
+        };
+    """
+
+    def view(self) -> dict[str, Any]:
+        return self.read_only_script(self.READ_VIEW_JS + "return readView();")
 
     def result(self, count: int, target: int | None = None, stride: int = 1) -> dict[str, Any]:
         def good(view: dict[str, Any]) -> bool:

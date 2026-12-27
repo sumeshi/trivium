@@ -7,11 +7,6 @@ import { get } from "svelte/store";
 import { annotationVersions, confirmAnnotationPage, forgetAnnotationVersion, invalidateAnnotationAnalyses } from "./annotationVersions.ts";
 import type { BulkAnnotateArgs, BulkUndoArgs, UpdateFlagArgs } from "../backend.ts";
 
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>(done => { resolve = done; });
-  return { promise, resolve };
-}
 const turn = () => new Promise<void>(done => setImmediate(done));
 
 async function withBackend(handler: Parameters<typeof mockIPC>[0], run: (api: ReturnType<typeof createBackend>) => Promise<void>) {
@@ -112,7 +107,7 @@ test("a background read cannot authorize an already queued Apply or Undo", async
   const changed = { revision: 2, generation: "external" };
   invalidateAnnotationAnalyses(projectId, reviewed);
   confirmAnnotationPage(projectId, reviewed);
-  const held = deferred();
+  const held = Promise.withResolvers<void>();
   await withBackend(async (command, args) => {
     if (command === "export_project") { await held.promise; return { rows: 1 }; }
     if (command === "bulk_preview") return { count: 1, annotation_snapshot: changed, previewToken: "new" };
@@ -133,7 +128,9 @@ test("a background read cannot authorize an already queued Apply or Undo", async
 });
 
 test("the whole Apply follows earlier edits and precedes export and later edits, even while its preview waits", async () => {
-  const first = deferred(), preview = deferred(), output = deferred();
+  const first = Promise.withResolvers<void>();
+  const preview = Promise.withResolvers<void>();
+  const output = Promise.withResolvers<void>();
   const order: string[] = [];
   let flag = "", revision = 0;
   await withBackend(async (command, args) => {
@@ -177,7 +174,7 @@ test("the whole Apply follows earlier edits and precedes export and later edits,
 });
 
 test("an Apply freezes case, selection and patch before it waits for another save", async () => {
-  const held = deferred();
+  const held = Promise.withResolvers<void>();
   const payloads: Record<string, unknown>[] = [];
   await withBackend(async (command, args) => {
     const p = (args as { payload: Record<string, unknown> }).payload;
@@ -204,7 +201,7 @@ test("an Apply freezes case, selection and patch before it waits for another sav
 });
 
 test("a stale queued Apply skips both native stages and does not block a subsequent export", async () => {
-  const held = deferred();
+  const held = Promise.withResolvers<void>();
   const calls: string[] = [];
   let current = true;
   await withBackend(async command => {
@@ -283,7 +280,7 @@ test("a failed accepted Apply stops the already queued export before it can writ
 
 test("queued Undo keeps its project and follows earlier local saves", async () => {
   const projectId = "local-edits";
-  const held = deferred();
+  const held = Promise.withResolvers<void>();
   const order: string[] = [];
   await withBackend(async (command, args) => {
     const { payload, expectedAnnotations } = args as { payload: Record<string, unknown>; expectedAnnotations: unknown };

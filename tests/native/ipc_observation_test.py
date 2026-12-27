@@ -48,12 +48,29 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
         class Capture:
             def script(self, source, *args):
                 return source
+            read_only_script = script
         checkpoint = WorkspaceView.checkpoint(Capture())
         trace = WorkspaceView.trace(Capture(), after=0)
         diagnostics = WorkspaceView.diagnostics(Capture())
+        applied = WorkspaceView.latest_applied_query(Capture())
         return (f"const checkpoint=new Function({json.dumps(checkpoint)});"
                 f"const trace=after=>new Function({json.dumps(trace)})(after);"
+                f"const applied=new Function({json.dumps(applied)});"
                 f"const diagnostics=new Function({json.dumps(diagnostics)});\n")
+
+    def test_workspace_query_waits_for_the_latest_request_even_if_an_older_one_succeeded(self):
+        self.check(WorkspaceView, self.workspace_cursor_api() + r"""
+const request={projectId:'p1',searchColumns:[],flagFilter:[]};
+await(await call('query_project_rows',request)).json();
+const next={...request,search:'keep'};
+const pending=await call('query_project_rows',next);
+assert.equal(applied(),null);
+await pending.json();
+await(await call('query_project_rows',{projectId:'p1'})).json();
+assert.deepEqual(applied(),next);
+status='error';await(await call('query_project_rows',request)).json();
+assert.equal(applied(),null);
+""")
 
     def test_workspace_trace_exposes_top_level_project_writes_for_fixture_cleanup(self):
         self.check(WorkspaceView, self.workspace_cursor_api() + r"""

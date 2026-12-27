@@ -8,11 +8,6 @@ import type { FormatCatalog, FormatCatalogEntry, FormatDefinition } from "./form
 const definition: FormatDefinition = { id: "ip", name: "IPv4", pattern: "[0-9.]+" };
 const entry: FormatCatalogEntry = { definition, builtin: false };
 const catalog: FormatCatalog = { entries: [entry], warnings: [] };
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>(yes => { resolve = yes; });
-  return { promise, resolve };
-}
 function backend(overrides: Partial<FormatCatalogBackend> = {}): FormatCatalogBackend {
   return { listFormats: async () => catalog,
     saveFormat: async (format: FormatDefinition) => ({ definition: format, builtin: false }),
@@ -20,7 +15,7 @@ function backend(overrides: Partial<FormatCatalogBackend> = {}): FormatCatalogBa
 }
 
 test("catalog loading is shared and late backend responses cannot replace the current catalog", async () => {
-  const first = deferred<FormatCatalog>();
+  const first = Promise.withResolvers<FormatCatalog>();
   let calls = 0;
   const a = backend({ listFormats: () => { calls++; return first.promise; } });
   const loading = ensureFormatsLoaded(a);
@@ -35,7 +30,7 @@ test("catalog loading is shared and late backend responses cannot replace the cu
 });
 
 test("catalog mutations serialize without changing frozen definitions already applied to a case", async () => {
-  const first = deferred<FormatCatalogEntry>();
+  const first = Promise.withResolvers<FormatCatalogEntry>();
   const order: string[] = [];
   const service = backend({ saveFormat: async format => {
     order.push(`save:${format.name}`);
@@ -78,7 +73,7 @@ test("successful catalog loads separate warnings from load errors", async () => 
 });
 
 test("catalog loading is shared and clears after success or failure", async () => {
-  const pending = deferred<FormatCatalog>();
+  const pending = Promise.withResolvers<FormatCatalog>();
   const service = backend({ listFormats: () => pending.promise });
   const loading = ensureFormatsLoaded(service);
   assert.equal(get(formatCatalogLoading), true);
@@ -101,8 +96,8 @@ test("imported or retargeted pattern IDs cannot silently replace another definit
     return { definition: format, builtin: false };
   } });
   const incoming = { ...definition, name: "Alternative" };
-  const decision = deferred<boolean>();
-  const asked = deferred<string>();
+  const decision = Promise.withResolvers<boolean>();
+  const asked = Promise.withResolvers<string>();
   const imported = saveCustomFormat(service, incoming, null, name => {
     asked.resolve(name);
     return decision.promise;
@@ -128,7 +123,7 @@ test("a second editor checks the committed version before replacing a pattern", 
 });
 
 test("a reload started during a save cannot replace its committed catalog entry", async () => {
-  const saved = deferred<FormatCatalogEntry>(), reloaded = deferred<FormatCatalog>();
+  const saved = Promise.withResolvers<FormatCatalogEntry>(), reloaded = Promise.withResolvers<FormatCatalog>();
   let loads = 0;
   const service = backend({ listFormats: () => ++loads === 1 ? Promise.resolve(catalog) : reloaded.promise,
     saveFormat: () => saved.promise });
