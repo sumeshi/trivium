@@ -72,7 +72,6 @@ impl FormatInput {
         &self,
         index: usize,
         text: &str,
-        transient: usize,
         row: FormatRow<'_>,
         sink: &mut impl PrimitiveSink,
     ) -> Result<bool, AppError> {
@@ -86,7 +85,7 @@ impl FormatInput {
                 return JsonSelection::WHOLE.scan(text, index, sink);
             }
         }
-        sink.visit(text, transient)
+        sink.visit(text)
     }
 }
 

@@ -1,6 +1,6 @@
 use std::{collections::HashMap, hash::Hash, mem::size_of};
 
-pub(super) const ALLOCATION_OVERHEAD: usize = 32;
+pub(crate) const ALLOCATION_OVERHEAD: usize = 32;
 
 fn buckets<K, V>(table: &HashMap<K, V>) -> usize {
     // These maps only insert. SwissTable's usable capacity (3, 7, 14, 28, ...)
@@ -24,7 +24,17 @@ pub(super) fn table_bytes<K, V>(table: &HashMap<K, V>) -> usize {
     bytes_for::<K, V>(buckets(table))
 }
 
-pub(super) fn reserve_entry<K: Hash + Eq, V>(
+// Charge the rehash peak even after growth so key order cannot change admission.
+fn peak_bytes<K, V>(target: usize) -> usize {
+    let previous = if target > 4 { target / 2 } else { 0 };
+    bytes_for::<K, V>(previous).saturating_add(bytes_for::<K, V>(target))
+}
+
+pub(crate) fn table_peak_bytes<K, V>(table: &HashMap<K, V>) -> usize {
+    peak_bytes::<K, V>(buckets(table))
+}
+
+pub(crate) fn reserve_entry<K: Hash + Eq, V>(
     table: &mut HashMap<K, V>,
     available: usize,
 ) -> Result<(), ()> {
@@ -33,10 +43,7 @@ pub(super) fn reserve_entry<K: Hash + Eq, V>(
     if grow {
         target = target.saturating_mul(2).max(4);
     }
-    // Charge the rehash peak even after growth so key order cannot change admission.
-    let previous = if target > 4 { target / 2 } else { 0 };
-    let peak = bytes_for::<K, V>(previous).saturating_add(bytes_for::<K, V>(target));
-    if peak > available {
+    if peak_bytes::<K, V>(target) > available {
         return Err(());
     }
     if grow {

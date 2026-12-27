@@ -152,19 +152,22 @@ fn walk(
                     let value = series
                         .get(local)
                         .map_err(|error| AppError::Other(error.into()))?;
-                    let Some(text) = present_text(&value, sink.accumulator.available())
-                        .map_err(|_| limit_error())?
-                        .filter(|text| !text.is_empty())
-                    else {
-                        continue;
+                    let text = if let Some(text) = value.extract_str() {
+                        std::borrow::Cow::Borrowed(text)
+                    } else {
+                        let Some(text) = present_text(&value, sink.accumulator.available())
+                            .map_err(|_| limit_error())?
+                        else {
+                            continue;
+                        };
+                        if let std::borrow::Cow::Owned(value) = &text {
+                            sink.check_scratch(value.capacity())?;
+                        }
+                        text
                     };
-                    let transient = match &text {
-                        std::borrow::Cow::Owned(value) => value.capacity(),
-                        _ => 0,
-                    };
-                    columns
-                        .input
-                        .scan_cell(index, &text, transient, source, &mut sink)?;
+                    if !text.is_empty() {
+                        columns.input.scan_cell(index, &text, source, &mut sink)?;
+                    }
                 }
             }
             read_rows += 1;
@@ -217,18 +220,15 @@ impl PrimitiveSink for Extraction<'_> {
         self.job.check_cancelled()
     }
 
-    fn check_scratch(&self, bytes: usize) -> Result<(), AppError> {
-        if bytes > self.accumulator.available() {
-            return Err(limit_error());
-        }
-        Ok(())
+    fn check_scratch(&mut self, bytes: usize) -> Result<(), AppError> {
+        self.accumulator.reserve_scratch(bytes)
     }
 
-    fn visit(&mut self, text: &str, transient: usize) -> Result<bool, AppError> {
+    fn visit(&mut self, text: &str) -> Result<bool, AppError> {
         self.job.check_cancelled()?;
         let mut occurrences = self.matcher.occurrences(text);
         while let Some(found) = occurrences.next_with_check(&mut || self.job.check_cancelled())? {
-            self.accumulator.observe(self.row, found, transient)?;
+            self.accumulator.observe(self.row, found.value)?;
         }
         Ok(false)
     }

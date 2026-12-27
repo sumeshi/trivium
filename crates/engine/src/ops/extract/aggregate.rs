@@ -1,7 +1,12 @@
 use std::{collections::HashMap, mem::size_of};
 
 use crate::{
-    analysis::AggregationLimits, error::AppError, formats::FormatOccurrence, jobs::JobContext,
+    analysis::{
+        key_table::{reserve_entry, table_peak_bytes, ALLOCATION_OVERHEAD},
+        AggregationLimits,
+    },
+    error::AppError,
+    jobs::JobContext,
 };
 
 pub(super) struct ExtractValue {
@@ -11,7 +16,6 @@ pub(super) struct ExtractValue {
 }
 
 pub(super) const MAX_VALUE_BYTES: usize = 64 * 1024;
-const ALLOCATION_BYTES: usize = 32;
 
 struct Count {
     occurrences: u64,
@@ -24,6 +28,7 @@ struct Count {
 pub(super) struct Accumulator {
     counts: HashMap<String, Count>,
     bytes: usize,
+    scratch: usize,
     limits: AggregationLimits,
 }
 
@@ -36,15 +41,27 @@ impl Accumulator {
         Self {
             counts: HashMap::new(),
             bytes: 0,
+            scratch: 0,
             limits,
         }
     }
 
-    fn retained(&self) -> usize {
-        self.bytes
-            .saturating_add(table_bytes(self.counts.capacity()))
-            // Reserve the final ranked vector while the map still exists.
-            .saturating_add(self.counts.len() * size_of::<ExtractValue>())
+    pub fn available(&self) -> usize {
+        self.limits
+            .bytes
+            .saturating_sub(self.bytes)
+            .saturating_sub(table_peak_bytes(&self.counts))
+    }
+
+    // Keep room for the largest decoded cell, regardless of when it occurs.
+    pub fn reserve_scratch(&mut self, bytes: usize) -> Result<(), AppError> {
+        if bytes > self.scratch {
+            if bytes > self.available() {
+                return Err(limit_error());
+            }
+            self.scratch = bytes;
+        }
+        Ok(())
     }
 
     pub fn finish(self, job: &JobContext) -> Result<Vec<ExtractValue>, AppError> {
@@ -68,17 +85,8 @@ impl Accumulator {
         job.check_cancelled()?;
         Ok(values)
     }
-    pub fn available(&self) -> usize {
-        self.limits.bytes.saturating_sub(self.retained())
-    }
 
-    pub fn observe(
-        &mut self,
-        row: usize,
-        found: FormatOccurrence<'_>,
-        transient: usize,
-    ) -> Result<(), AppError> {
-        let value = found.value;
+    pub fn observe(&mut self, row: usize, value: &str) -> Result<(), AppError> {
         if value.len() > MAX_VALUE_BYTES {
             return Err(AppError::Message("An extracted value exceeds 64 KiB. Choose a narrower pattern; no complete result was produced.".into()));
         }
@@ -92,31 +100,18 @@ impl Accumulator {
             if self.counts.len() >= self.limits.distinct {
                 return Err(limit_error());
             }
-            let added = value.len().saturating_add(ALLOCATION_BYTES);
-            let next_capacity = if self.counts.len() == self.counts.capacity() {
-                (self.counts.capacity().saturating_add(1) * 2).max(3)
-            } else {
-                self.counts.capacity()
-            };
-            let rehash = if next_capacity != self.counts.capacity() {
-                table_bytes(self.counts.capacity())
-            } else {
-                0
-            };
-            let needed = self
+            // The ranked output vector coexists with the map during finish.
+            let bytes = self
                 .bytes
-                .saturating_add(added)
-                .saturating_add(table_bytes(next_capacity))
-                .saturating_add(rehash)
-                .saturating_add((self.counts.len() + 1) * size_of::<ExtractValue>())
-                .saturating_add(transient);
-            if needed > self.limits.bytes {
-                return Err(limit_error());
-            }
-            if next_capacity != self.counts.capacity() {
-                self.counts.try_reserve(1).map_err(|_| limit_error())?;
-            }
-            self.bytes += added;
+                .saturating_add(value.len())
+                .saturating_add(ALLOCATION_OVERHEAD + size_of::<ExtractValue>());
+            let budget = self
+                .limits
+                .bytes
+                .saturating_sub(bytes)
+                .saturating_sub(self.scratch);
+            reserve_entry(&mut self.counts, budget).map_err(|_| limit_error())?;
+            self.bytes = bytes;
             self.counts.insert(
                 value.into(),
                 Count {
@@ -125,19 +120,32 @@ impl Accumulator {
                     last_row: row,
                 },
             );
-            if self.retained().saturating_add(transient) > self.limits.bytes {
-                return Err(limit_error());
-            }
         }
         Ok(())
     }
 }
 
-fn table_bytes(capacity: usize) -> usize {
-    // Conservative load factor, slot control bytes and allocation overhead.
-    capacity
-        .saturating_mul(2)
-        .saturating_add(16)
-        .saturating_mul(size_of::<(String, Count)>() + 1)
-        .saturating_add(ALLOCATION_BYTES)
+#[test]
+fn key_order_does_not_change_the_budget_across_table_growth() {
+    let long = "x".repeat(1024);
+    let scan = |keys: [&str; 5], scratch| {
+        let mut counts = Accumulator::new(AggregationLimits {
+            distinct: 5,
+            bytes: 3200,
+        });
+        for (row, key) in keys.iter().enumerate() {
+            if key.len() == long.len() {
+                counts.reserve_scratch(scratch)?;
+            }
+            counts.observe(row, key)?;
+        }
+        counts.finish(&JobContext::none())
+    };
+    let keys = [long.as_str(), "a", "b", "c", "d"];
+    let mut reversed = keys;
+    reversed.reverse();
+    for order in [keys, reversed] {
+        assert_eq!(scan(order, 1024).unwrap().len(), 5);
+        assert!(scan(order, 2048).is_err());
+    }
 }

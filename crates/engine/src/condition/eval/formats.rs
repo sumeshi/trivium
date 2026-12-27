@@ -73,7 +73,7 @@ impl PreparedFormat {
         }
         for (index, cell) in cells.enumerate() {
             if let Some(text) = cell {
-                if self.input.scan_cell(index, text, 0, row, &mut sink)? {
+                if self.input.scan_cell(index, text, row, &mut sink)? {
                     return Ok(!self.negated);
                 }
             }
@@ -130,7 +130,7 @@ impl<F: FnMut() -> Result<(), AppError>> PrimitiveSink for Match<'_, F> {
         (self.check)()
     }
 
-    fn visit(&mut self, text: &str, _transient: usize) -> Result<bool, AppError> {
+    fn visit(&mut self, text: &str) -> Result<bool, AppError> {
         match &self.condition.matcher {
             ValueMatcher::Pattern { format, equals } => {
                 format.has_match_with_check(text, equals.as_deref(), self.check)

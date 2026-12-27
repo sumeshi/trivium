@@ -4,7 +4,7 @@ pub mod group;
 pub mod group_time;
 pub mod histogram;
 pub mod infer;
-mod key_table;
+pub(crate) mod key_table;
 pub mod stats;
 pub(crate) mod temporal;
 pub mod time;

@@ -81,11 +81,11 @@ impl JsonSelection {
 
 pub(crate) trait PrimitiveSink {
     fn check(&mut self) -> Result<(), AppError>;
-    fn check_scratch(&self, _bytes: usize) -> Result<(), AppError> {
+    fn check_scratch(&mut self, _bytes: usize) -> Result<(), AppError> {
         Ok(())
     }
     /// Return true once the caller has all the values it needs.
-    fn visit(&mut self, text: &str, transient: usize) -> Result<bool, AppError>;
+    fn visit(&mut self, text: &str) -> Result<bool, AppError>;
 }
 
 struct Walk<'a, S> {
@@ -103,8 +103,8 @@ impl<S: PrimitiveSink> Walk<'_, S> {
         self.sink.check().map_err(|error| self.stop(Err(error)))
     }
 
-    fn emit<E: de::Error>(&mut self, text: &str, transient: usize) -> Result<(), E> {
-        match self.sink.visit(text, transient) {
+    fn emit<E: de::Error>(&mut self, text: &str) -> Result<(), E> {
+        match self.sink.visit(text) {
             Ok(false) => Ok(()),
             outcome => Err(self.stop(outcome)),
         }
@@ -127,19 +127,16 @@ impl<S: PrimitiveSink> Walk<'_, S> {
             }),
             b'"' if selection.selected => {
                 if !text.contains('\\') {
-                    return self.emit(&text[1..text.len() - 1], 0);
+                    return self.emit(&text[1..text.len() - 1]);
                 }
                 let transient = text.len().saturating_mul(2);
                 self.sink
                     .check_scratch(transient)
                     .map_err(|error| self.stop(Err(error)))?;
-                parser.deserialize_str(Text {
-                    state: self,
-                    transient,
-                })
+                parser.deserialize_str(Text { state: self })
             }
             b'n' => return Ok(()),
-            _ if selection.selected => return self.emit(text, 0),
+            _ if selection.selected => return self.emit(text),
             _ => return Ok(()),
         };
         result.map_err(E::custom)
@@ -205,7 +202,6 @@ impl<'de, S: PrimitiveSink> Visitor<'de> for Container<'_, '_, '_, S> {
 
 struct Text<'walk, 'sink, S> {
     state: &'walk mut Walk<'sink, S>,
-    transient: usize,
 }
 
 impl<'de, S: PrimitiveSink> Visitor<'de> for Text<'_, '_, S> {
@@ -216,7 +212,7 @@ impl<'de, S: PrimitiveSink> Visitor<'de> for Text<'_, '_, S> {
     }
 
     fn visit_str<E: de::Error>(self, text: &str) -> Result<(), E> {
-        self.state.emit(text, self.transient)
+        self.state.emit(text)
     }
 }
 
