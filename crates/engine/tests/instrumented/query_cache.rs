@@ -461,7 +461,7 @@ fn filtered_data_only_hit_refreshes_the_result_internal_flagged_count() {
     assert_eq!(resolve_count(), 1);
 
     update(&store, id, 3, Some("critical"), None, None);
-    let second = common::page(&store, id, spec, 0, PAGE);
+    let second = common::page(&store, id, spec.clone(), 0, PAGE);
     assert_eq!(
         resolve_count(),
         1,
@@ -472,6 +472,24 @@ fn filtered_data_only_hit_refreshes_the_result_internal_flagged_count() {
         second.annotated_filtered, 1,
         "the result-internal count must be refreshed on a cache hit"
     );
+
+    // A replacement snapshot can move flags without changing the total.
+    let path = store.database_path(&id);
+    let entry = trivium_engine::storage::load_flags(&path)
+        .unwrap()
+        .remove(&3)
+        .unwrap();
+    for missing in [3, 4] {
+        let flags = (0..ROWS)
+            .filter(|&row| row != missing)
+            .map(|row| (row, entry.clone()))
+            .collect();
+        trivium_engine::storage::save_flags(&path, &flags).unwrap();
+        let page = common::page(&store, id, spec.clone(), 0, PAGE);
+        assert_eq!(page.annotated_total, ROWS - 1);
+        assert_eq!(page.annotated_filtered, usize::from(missing != 3));
+    }
+    assert_eq!(resolve_count(), 1);
 }
 
 #[test]

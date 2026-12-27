@@ -37,7 +37,7 @@ use crate::{
     jobs::JobContext,
     models::ProjectRow,
     project_io::{read_page_dataframe_with_job, read_page_rows_dataframe_with_job},
-    storage::count_matching_flags_on,
+    storage,
     store::{ProjectData, ProjectsStore},
 };
 
@@ -188,6 +188,11 @@ pub fn query_project_rows_bounded(
     query_rows(store, payload, page_columns, None, PageMode::Bounded, job)
 }
 
+// Scattered ID lookups must save enough sequential reads to cover the seeks.
+fn sparse_limit(population: usize) -> usize {
+    population / 32
+}
+
 fn query_rows(
     store: &ProjectsStore,
     mut payload: QueryRowsPayload,
@@ -335,8 +340,15 @@ fn query_rows(
     let prepared = page.prepare(store, &meta, &row_ids, &read.tx, job)?;
     let annotated_filtered =
         result.filtered_flag_count(key.as_ref(), version, total_rows, annotated_total, || {
-            let selected = SelectedRows::new(total_rows, &result.ids, job)?;
-            let count = count_matching_flags_on(&read.tx, |id| selected.contains(id), job)?;
+            let count = match result.ids.explicit() {
+                Some(ids) if ids.len() <= sparse_limit(annotated_total) => {
+                    storage::count_flags_at(&read.tx, ids, job)?
+                }
+                _ => {
+                    let selected = SelectedRows::new(total_rows, &result.ids, job)?;
+                    storage::count_matching_flags_on(&read.tx, |id| selected.contains(id), job)?
+                }
+            };
             read.snapshot.verify()?;
             Ok(count)
         })?;

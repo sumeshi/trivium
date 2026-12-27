@@ -187,17 +187,14 @@ pub(super) struct RowMatcher<'a> {
 }
 
 impl RowMatcher<'_> {
-    // With no other predicates, a missing annotation must rule out the whole row.
-    // Keep the linear scan for dense maps to bound the cost of restoring source order.
+    // Annotation IDs can narrow the search only if unannotated rows cannot match.
     pub(super) fn sparse_annotations(
         &self,
         total: usize,
+        limit: usize,
         job: &JobContext,
     ) -> Result<Option<(Vec<usize>, usize)>, AppError> {
-        if self.prepared.has_predicate()
-            || self.filter.accepts(None)
-            || self.flags.len() > total / 2
-        {
+        if self.filter.accepts(None) || self.flags.len() > limit {
             return Ok(None);
         }
         let mut ids = Vec::new();

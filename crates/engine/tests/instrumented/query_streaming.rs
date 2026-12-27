@@ -259,7 +259,21 @@ fn streaming_search_matches_full_frame_across_batch_boundaries_and_annotation_re
     let flags = load_flags(&fixture.store.database_path(&fixture.id)).unwrap();
     let all_columns = fixture.columns.values().cloned().collect::<Vec<_>>();
     let cohort = common::id(&fixture.columns, "cohort");
+    let sorted = |search: Option<&str>, flag: &str| QuerySpec {
+        filters: QueryFilters {
+            search: search.map(str::to_owned),
+            search_columns: Some(vec![cohort.clone()]),
+            flag_filter: Some(flag.into()),
+            bookmarked_only: Some(true),
+            ..Default::default()
+        },
+        sort_key: Some(common::id(&fixture.columns, "id")),
+        sort_direction: Some("desc".into()),
+    };
     for spec in [
+        sorted(None, "all"),
+        sorted(Some("keep @tag:review"), "critical"),
+        sorted(Some("keep"), "suspicious"),
         common::filtered(QueryFilters {
             search: Some("keep".into()),
             search_columns: Some(vec![cohort.clone()]),
@@ -307,7 +321,15 @@ fn streaming_search_matches_full_frame_across_batch_boundaries_and_annotation_re
         );
         let reads = project_read_stats();
         assert!(reads.max_batch_rows <= PROJECT_BATCH_ROWS as u64);
-        if spec.filters.search_columns.is_some() {
+        if spec.sort_key.is_some() {
+            assert!(
+                reads.decoded_rows < ROWS as u64 / 2,
+                "sparse bookmarks scanned the source: {reads:?}"
+            );
+            if reference.filtered.is_empty() {
+                assert_eq!(reads.decoded_rows, 0);
+            }
+        } else if spec.filters.search_columns.is_some() {
             assert_eq!(reads.decoded_rows, ROWS as u64);
             assert!(
                 reads.decoded_row_groups >= 2,

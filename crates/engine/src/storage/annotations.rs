@@ -171,6 +171,23 @@ pub(crate) fn load_matching_flags_on(
     Ok(flags)
 }
 
+pub(crate) fn count_flags_at(
+    tx: &rusqlite::Transaction<'_>,
+    ids: &[usize],
+    job: &JobContext,
+) -> Result<usize> {
+    let mut statement =
+        tx.prepare_cached("SELECT 1 FROM annotations WHERE row_id=?1 AND flagged=1")?;
+    let mut count = 0;
+    for chunk in ids.chunks(1024) {
+        job.check_cancelled()?;
+        for &id in chunk {
+            count += usize::from(statement.exists([i64::try_from(id)?])?);
+        }
+    }
+    Ok(count)
+}
+
 pub(crate) fn count_matching_flags_on(
     tx: &rusqlite::Transaction<'_>,
     matches: impl Fn(usize) -> bool,

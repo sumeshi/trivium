@@ -34,16 +34,25 @@ pub(super) fn resolve_batches(
         );
         job.check_cancelled()
     };
-    if columns.is_empty() && cached_order.is_none() && sort.is_none() {
-        if let Some(result) = matcher.sparse_annotations(total_rows, job)? {
-            evaluated(total_rows)?;
-            return Ok(result);
-        }
-    }
     // Partitioning a batch needs source order, even for a sorted refinement.
-    let source = cached_order
+    let mut source = cached_order
         .map(|rows| rows.in_source_order(total_rows, job))
         .transpose()?;
+    if source.is_none() {
+        let direct = columns.is_empty() && !matcher.prepared.has_predicate();
+        let limit = if direct {
+            total_rows / 2
+        } else {
+            super::sparse_limit(total_rows)
+        };
+        if let Some((ids, flagged)) = matcher.sparse_annotations(total_rows, limit, job)? {
+            if direct || ids.is_empty() {
+                evaluated(total_rows)?;
+                return Ok((ids, flagged));
+            }
+            source = Some(RowSet::from(ids));
+        }
+    }
     let excluded = match &source {
         Some(RowSet::Range { excluded, .. }) if !excluded.is_empty() => Some(excluded.as_slice()),
         _ => None,
@@ -80,7 +89,7 @@ pub(super) fn resolve_batches(
         }
     } else {
         let mut reader = match candidates {
-            Some(rows) => ProjectBatchReader::for_rows(path, columns, rows),
+            Some(rows) => ProjectBatchReader::for_sorted_rows(path, columns, rows),
             None => ProjectBatchReader::excluding(path, columns, excluded.unwrap_or_default()),
         }
         .map_err(AppError::from)?;
