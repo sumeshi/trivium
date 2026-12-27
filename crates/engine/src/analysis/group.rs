@@ -23,7 +23,8 @@ enum GroupKey {
     Time(UtcBucket),
 }
 
-type Children = HashMap<GroupKey, PartialNode>;
+// Move only keys and pointers when the map grows or siblings are sorted.
+type Children = HashMap<GroupKey, Box<PartialNode>>;
 
 pub const MAX_GROUP_LEVELS: usize = 8;
 pub const MAX_GROUP_NODES: usize = super::MAX_PANEL_ITEMS;
@@ -140,12 +141,12 @@ impl GroupTreeBuilder {
                     }
                     self.nodes += 1;
                     self.label_bytes += bytes;
-                    entry.insert(PartialNode {
+                    entry.insert(Box::new(PartialNode {
                         value,
                         range,
                         tag,
                         ..PartialNode::default()
-                    })
+                    }))
                 }
             };
             child.count += 1;
@@ -179,20 +180,23 @@ fn finalize(children: Children) -> Vec<GroupNode> {
                     CellKind::String,
                 ),
             };
-            GroupNode {
-                value: child.value,
-                label,
-                count: child.count,
-                children: finalize(child.children),
-                range: child.range,
-                observed: child.observed,
-                tag: child.tag,
-                kind,
-            }
+            ((label, kind), child)
         })
         .collect();
-    nodes.sort_unstable_by(|a, b| (&a.label, a.kind).cmp(&(&b.label, b.kind)));
+    nodes.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     nodes
+        .into_iter()
+        .map(|((label, kind), child)| GroupNode {
+            value: child.value,
+            label,
+            count: child.count,
+            children: finalize(child.children),
+            range: child.range,
+            observed: child.observed,
+            tag: child.tag,
+            kind,
+        })
+        .collect()
 }
 
 #[cfg(test)]
