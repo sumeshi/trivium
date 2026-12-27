@@ -115,7 +115,8 @@ test('a deferred projection reads only the visible result positions and rejects 
 import { createWorkspaceController } from './src/lib/workspace/controller.ts';
 const workspace = createWorkspaceController();
 const columns = ['a', 'b', 'tiny', ...Array.from({ length: 200 }, (_, i) => 'field' + i)];
-workspace.projectDetail.set({ project: { meta: { id: 'case', total_records: 10 } }, columns, column_kinds: {} });
+const labels = columns.map(id => ({ id, label: id === 'field0' ? 'w'.repeat(130) : id }));
+workspace.projectDetail.set({ project: { meta: { id: 'case', total_records: 10, columns: labels } }, columns, column_kinds: {} });
 workspace.currentProjectId.set('case');
 workspace.columnWidths.initialize(get(workspace.projectDetail));
 workspace.sortKey.set('b');
@@ -132,12 +133,16 @@ workspace.registerLoadedPage(0, 0, [7, 9, 2, 8, 1].map(id => {
 }));
 const calls = [];
 let delay, changed = false;
+const sample = (row, id) => {
+  const index = Number(id.slice(5));
+  if (index % 20 === 0) return text('host');
+  return { ...text(row === 8 && index > 180 ? 'twelve chars' : id + row), truncated: id === 'field198' };
+};
 workspace.backend.set({ cancelRequest: async () => 0, queryProjectRows: async args => {
   calls.push(args);
   if (delay) await delay.promise;
   return { offset: args.offset, result_token: 'snapshot', rows: [9, 2, changed ? 1 : 8].map(row_index => ({
-    row_index, cells: Object.fromEntries(args.pageColumns.map(id => [id,
-      { ...text(row_index === 8 ? 'twelve chars' : 'x'), truncated: id === 'field198' }]))
+    row_index, cells: Object.fromEntries(args.pageColumns.map(id => [id, sample(row_index, id)]))
   })) };
 } });
 const { table, errors, fit } = await open(workspace);
@@ -145,8 +150,10 @@ await fit();
 assert.equal(calls.length, 1);
 const { offset, limit, sortKey, search, pageColumns } = calls[0];
 assert.deepEqual([offset, limit, sortKey, search], [1, 3, 'b', 'needle']);
-assert.deepEqual(pageColumns, ['a', ...columns.slice(3)]);
+assert.deepEqual(pageColumns, ['a', ...columns.slice(4)], 'a header at maximum width needs no previews');
 const measured = get(workspace.columnWidths);
+assert.equal(measured.get('field0'), MAX_DATA_WIDTH);
+assert.equal(measurements.filter(value => value === 'host').length, 1);
 assert.equal(measurements.filter(value => value === 'twelve chars').length, 1);
 assert.equal(measured.get('field198'), 130, 'the preview includes its truncation marker');
 assert.equal(measured.get('field199'), 122);

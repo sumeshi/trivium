@@ -170,9 +170,10 @@
         </tr></thead>
         <tbody>
           {#each shown as id (id)}
+            {@const render = inView.has(id) || typeof IntersectionObserver === 'undefined'}
             <tr data-column-id={id} use:observeField>
-              <td class="field">{labels.get(id)}</td>
-              {#if inView.has(id) || typeof IntersectionObserver === 'undefined'}
+              <td class="field" class:pending={!render}>{labels.get(id)}</td>
+              {#if render}
                 {@const mixed = visible.some(p => p.cells[id]?.text != null && p.cells[id].kind !== 'string')}
                 {#each visible as pattern}
                   {@const cell = pattern.cells[id]}
@@ -203,6 +204,7 @@
   table { table-layout: fixed; min-width: calc(var(--field-width) + var(--value-count) * var(--value-width)); }
   th { z-index: 2; }
   .field { position: sticky; left: 0; width: var(--field-width); background: var(--surface); overflow-wrap: anywhere; }
+  .field.pending { position: static; opacity: 0; }
   th.field { z-index: 3; }
   @media (min-width: 580px) {
     .scroll { scroll-padding-left: calc(var(--field-width) + var(--value-width)); }

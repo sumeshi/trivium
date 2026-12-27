@@ -142,10 +142,12 @@ export async function visibleColumnWidths({ viewport, header, columns, labels, f
     if (!Object.hasOwn(row.cells, id)) throw new Error('Some column previews are unavailable. Try auto-fit again.');
     const format = formats[id];
     const text = format ? formatColumnCell(row.cells[id], format).text : cached ?? previewText(row.cells[id]);
-    let size = measured.get(text);
-    if (size === undefined) {
-      size = clampDataWidth(fitted(cellWidth(text) + padding));
-      if (text.length <= 128 && measured.size < 512) measured.set(text, size);
+    const size = measured.get(text) ?? clampDataWidth(fitted(cellWidth(text) + padding));
+    if (text.length <= 128) {
+      // Keep frequently used measurements even when unique values fill the cache.
+      measured.delete(text);
+      if (measured.size === 512) measured.delete(measured.keys().next().value!);
+      measured.set(text, size);
     }
     widths.set(id, Math.max(width, size));
   };
@@ -160,7 +162,7 @@ export async function visibleColumnWidths({ viewport, header, columns, labels, f
     for (const { index } of samples) {
       const row = cache.get(index);
       if (!row || !Object.hasOwn(row.displayCache, id)) {
-        deferred.push(id);
+        if (widths.get(id)! < MAX_DATA_WIDTH) deferred.push(id);
         break;
       }
       include(id, row, row.displayCache[id]);
