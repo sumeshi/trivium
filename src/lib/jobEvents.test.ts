@@ -44,7 +44,6 @@ mockIPC((command, args) => {
   if (command.startsWith('plugin:')) return null;
   throw Error('Unexpected IPC ' + command);
 }, { shouldMockEvents: true });
-globalThis.__annotations = (await import('./src/lib/annotations/annotationVersions.ts')).annotationVersions;
 const App = await compileHeadless('../../App');
 const app = await mountHeadless(App);
 const settle = async () => {

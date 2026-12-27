@@ -16,6 +16,7 @@ test("validation consumes the exact query values without rounding or splitting e
   assert.deepEqual(conditionValues(row({ value: source })), [source]);
   assert.deepEqual(conditionValues(row({ value: "18446744073709551615" })), ["18446744073709551615"]);
   assert.deepEqual(conditionValues(row({ op: "in", value: "a,b", exact: true })), ["a,b"]);
+  assert.deepEqual(conditionValues(row({ op: "in", value: "a,b", sourceValues: ["a,b"] })), ["a,b"]);
   assert.deepEqual(conditionValues(row({ op: "in", value: " a, b , ,c" })), ["a", "b", "c"]);
 });
 
@@ -72,6 +73,10 @@ test("rapid typing checks only the latest value and disposal cancels pending deb
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const seen: string[][] = [];
   const checker = createConditionValueChecker({ delay: 10, publish: () => {}, validate: async (input) => { seen.push(input.values); return response(true); } });
+  checker.schedule({ kind: "string", op: "regex", values: ["cancelled"] });
+  checker.schedule({ kind: "string", op: "eq", values: [""] });
+  t.mock.timers.tick(10); await flush();
+  assert.deepEqual(seen, []);
   checker.schedule({ kind: "datetime", op: "ge", values: ["2026-"] });
   checker.schedule({ kind: "datetime", op: "ge", values: ["2026-11-12T00:00:00.123456789Z"] });
   t.mock.timers.tick(9); await flush();
@@ -102,6 +107,7 @@ for(const [column,op,value,hint] of [
  ['timestamp','ge','2026-11-20T00:00:00.123456789Z','9 fractional digits'],
  ['number','ge','1.5','decimals and exponents'],
  ['text','regex','(?i)error','Regular expression (Rust syntax)'],
+ ['text','kind','string','source type'],
 ]){
  control.$set({node:node(column,op,value)});await flush();
  assert.equal(control.$capture_state().checkMessage,'','pending checks must not add a text row');
@@ -116,13 +122,22 @@ for(const [column,op,value,hint] of [
  assert.match(state.inputHint,/Parser detail on hover/);
  assert.doesNotMatch(state.inputHint,/accepted\./);
 }
+control.$set({node:node('text','in',', ')});await flush();await check();
+assert.deepEqual(calls.at(-1).request.values,[]);
+calls.at(-1).resolve({valid:false,hint:'Enter at least one condition value.',values:[]});
+await flush();assert.match(control.$capture_state().checkMessage,/at least one/);
+const checked=calls.length;
 const single={...node('text','in','alice,bob'),sourceValues:['alice,bob']};
 control.$set({node:single});await flush();await check();
-assert.deepEqual(calls.at(-1).request.values,['alice,bob']);
+assert.equal(control.$capture_state().checkMessage,'');
 assert.match(control.$capture_state().inputHint,/commas are part of it/);
 control.$set({node:node('text','in','alice,bob')});await flush();await check();
-assert.deepEqual(calls.at(-1).request.values,['alice','bob']);
 assert.match(control.$capture_state().inputHint,/Comma-separated/);
+for(const op of ['eq','ne','contains','startsWith','endsWith']){
+ control.$set({node:node('text',op,'value')});await flush();await check();
+ assert.doesNotMatch(control.$capture_state().inputHint,/Checking format/);
+}
+assert.equal(calls.length,checked,'literal comparisons need no parser call');
 control.$set({node:node('timestamp','ge','bad-date')});await flush();await check();
 calls.at(-1).resolve({valid:false,hint:'Use an ISO timestamp.',values:[{valid:false,error:'Invalid timestamp.',parsedNanos:null}]});
 await flush();
@@ -133,6 +148,7 @@ control.$set({node:node('timestamp','ge','1767225598012')});await flush();await 
 assert.equal(calls.at(-1).request.kind,'string');
 assert.match(control.$capture_state().inputHint,/exact numbers or timestamps/);
 control.$set({node:node('text','contains','')});await flush();
+calls.at(-1).resolve({valid:false,hint:'Late result',values:[]});await flush();
 assert.equal(control.$capture_state().checkMessage,'');
 assert.match(control.$capture_state().inputHint,/Enter text to apply this rule/);
 control.$destroy();

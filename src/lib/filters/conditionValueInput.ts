@@ -4,6 +4,7 @@ import type { ConditionValuesValidation, ValidateConditionValuesArgs } from "../
 export type ConditionValueCheckInput = ValidateConditionValuesArgs;
 export type ConditionValueCheckResult = ConditionValuesValidation;
 export type ConditionValueCheckState =
+  | { status: "idle" }
   | { status: "checking" }
   | { status: "checked"; result: ConditionValueCheckResult }
   | { status: "unavailable"; error: unknown };
@@ -64,6 +65,10 @@ export function createConditionValueChecker(options: {
       if (disposed) return;
       const ticket = ++generation;
       clear();
+      if (input.values.length && !isOrderedCondition(input.op) && input.op !== "regex" && input.op !== "kind") {
+        options.publish({ status: "idle" });
+        return;
+      }
       const snapshot = { ...input, values: [...input.values] };
       options.publish({ status: "checking" });
       timer = setTimeout(async () => {

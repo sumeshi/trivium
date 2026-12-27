@@ -418,7 +418,7 @@ test("a failed final import does not reopen a completed tab the user already clo
   f.controller.setPendingFiles(["good.csv", "bad.json"]);
   const importing = f.controller.createProjects();
   await turn();
-  await f.controller.closeProject("good.csv");
+  await f.controller.closeProjects(["good.csv"]);
   last.resolve();
   const result = await importing;
   assert.deepEqual(result.imported.map(item => item.meta.id), ["good.csv"]);
@@ -602,7 +602,7 @@ test("refresh during import publishes committed tabs once and respects later clo
   const recent = get(controller.state).projects;
   assert.deepEqual(recent.map(p => p.meta.id), ["first", "second", "third"]);
   assert.equal(recent[0].meta.description, "Edited on disk");
-  await controller.closeProject("third");
+  await controller.closeProjects(["third"]);
   await controller.deleteProject("third");
   fourth.resolve();
   await importing;
@@ -620,7 +620,7 @@ test("an import batch only checks duplicates against tabs that are still open", 
   } });
   const create = backend.createProject;
   backend.createProject = async args => {
-    if (args.path === "second.csv") await controller.closeProject("first.csv");
+    if (args.path === "second.csv") await controller.closeProjects(["first.csv"]);
     const project = await create(args);
     project.meta.source_sha256 = (args.path === "first.csv" || args.path === "second.csv" ? "a" : "b").repeat(64);
     return project;

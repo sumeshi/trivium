@@ -15,7 +15,7 @@ import {
 import {
   emptyFilters, effectiveSearchColumns, filterIdentity, filterSignature, orderSearchColumns, queryFilters, sameColumnOrder,
 } from "../filters/searchScope.ts";
-import { normalizeFlag, normalizeRow, applyAnnotationEntry } from "../table/state.ts";
+import { flagCountDelta, normalizeFlag, normalizeRow, applyAnnotationEntry } from "../table/state.ts";
 import type { CachedRow, MemoEditorTarget } from "../table/state";
 
 export interface AnnotationSaveOptions {
@@ -280,7 +280,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     const scopeKey = filtered ? annotationScopeKey() : null;
     for (const state of pendingAnnotations.values()) {
       if (filtered && state.scopeKey !== scopeKey) continue;
-      const change = Number(Boolean(state.displayedFlag)) - Number(Boolean(state.confirmed.flag));
+      const change = flagCountDelta(state.confirmed.flag, state.displayedFlag);
       if (!change) continue;
       // A newer page can count a committed edit without returning its row.
       // Trust those counts until the outstanding saves settle, then recount.
@@ -349,7 +349,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   function publishAnnotation(rowIndex: number, state: PendingAnnotation): void {
     const entry = pendingEntry(state);
     const flag = normalizeFlag(entry.flag);
-    const delta = Number(Boolean(flag)) - Number(Boolean(state.displayedFlag));
+    const delta = flagCountDelta(state.displayedFlag, flag);
     state.displayedFlag = flag;
     const previouslyBlocked = get(largePages);
     updateCachedRow(rowIndex, (cached) => applyAnnotationEntry(cached, entry));

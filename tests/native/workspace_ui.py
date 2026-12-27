@@ -568,8 +568,10 @@ def fixture(web: WorkspaceView, root: Path, total: int = 512) -> dict[str, Any]:
 
 
 def main() -> None:
-    stages = [
+    linux_only = [
         ("native external file drop and manual import", lambda: verify_file_drop(web, data, root, evidence, report)),
+    ]
+    first = [
         ("review query feedback, note width and row navigation", lambda: verify_review_fixes(web, data, root, evidence, report)),
         ("normal close drains saves before exit", lambda: verify_graceful_close(app, data, root, evidence, report)),
         ("IOC validation and ordered annotation export", lambda: verify_boundary_integrity(web, data, root, evidence, report)),
@@ -594,6 +596,8 @@ def main() -> None:
         ("refined imports, scope, grouping and styling", lambda: verify_refinements(web, data, root, evidence, report)),
         ("stable stripes while scrolling", lambda: verify_scroll_rendering(web, data, evidence, report)),
         ("virtualized wide table and unchanged rows", lambda: verify_wide_table(web, data, root, evidence, report)),
+    ]
+    second = [
         ("saved arbitrary column pinning", lambda: verify_column_pinning(web, data, root, evidence, report)),
         ("column ordering, widths and ISO display", lambda: verify_column_presentation(web, data, root, evidence, report)),
         ("compact scrollable row detail", lambda: verify_compact_detail(web, data, root, evidence, report)),
@@ -628,7 +632,12 @@ def main() -> None:
     selection.add_argument("--stage", metavar="NAME", action="append",
                            help="Run an exact stage name. Repeat to select stages in suite order.")
     selection.add_argument("--list-stages", action="store_true", help="Print stage names and exit")
+    windows_parts = {"1": first, "2": second}
+    parser.add_argument("--windows-part", choices=windows_parts, help="Run or list one Windows CI session")
     args = parser.parse_args()
+    if args.windows_part and args.stage:
+        parser.error("--stage is not allowed with argument --windows-part")
+    stages = windows_parts[args.windows_part] if args.windows_part else linux_only + first + second
     stage_names = [name for name, _ in stages]
     if args.list_stages:
         print("\n".join(stage_names))

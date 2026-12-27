@@ -1,5 +1,5 @@
 const COLUMN_BLOCK = 32;
-const FULL_COLUMN_LIMIT = 5 * COLUMN_BLOCK;
+export const FULL_COLUMN_LIMIT = 5 * COLUMN_BLOCK;
 
 /** Stable source-column geometry shared by the table header and virtual rows. */
 export interface TableColumn {

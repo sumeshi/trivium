@@ -434,21 +434,22 @@ export function createProjectController(backend: Backend, {
   }
 
   /** Closing a tab only changes this workspace; it never deletes a project. */
-  function detachProject(projectId: string, selectAdjacent: boolean) {
+  function detachProjects(targets: readonly string[], selectAdjacent: boolean) {
+    const ids = new Set(targets);
     const current = get(state);
-    const index = current.openProjectIds.indexOf(projectId);
-    if (index < 0) return;
-    const openProjectIds = current.openProjectIds.filter((id) => id !== projectId);
-    if (current.selectedProjectId !== projectId) {
-      state.update((value) => ({ ...value, openProjectIds }));
+    const openProjectIds = current.openProjectIds.filter(id => !ids.has(id));
+    if (openProjectIds.length === current.openProjectIds.length) return;
+    if (!current.selectedProjectId || !ids.has(current.selectedProjectId)) {
+      state.set({ ...current, openProjectIds });
       return;
     }
+    const index = current.openProjectIds.indexOf(current.selectedProjectId);
     const nextId = selectAdjacent ? openProjectIds[Math.min(index, openProjectIds.length - 1)] ?? null : null;
     return transition(nextId, { openProjectIds });
   }
 
-  async function closeProject(projectId: string, selectAdjacent = true) {
-    await detachProject(projectId, selectAdjacent)?.ready;
+  async function closeProjects(ids: readonly string[], selectAdjacent = ids.length === 1) {
+    await detachProjects(ids, selectAdjacent)?.ready;
   }
 
   async function refreshSelected() {
@@ -662,7 +663,7 @@ export function createProjectController(backend: Backend, {
     let canRestore: (() => boolean) | undefined;
     let adjacentLoadFailed = false;
     try {
-      const closing = detachProject(projectId, selectAdjacent);
+      const closing = detachProjects([projectId], selectAdjacent);
       canRestore = closing?.current;
       // Only a neighbor's read can fail after the target was detached.
       try { await closing?.ready; }
@@ -749,7 +750,7 @@ export function createProjectController(backend: Backend, {
   return {
     dispose, preview, importProgress: { subscribe: importProgress.subscribe },
     state: { subscribe: state.subscribe }, canCreateProject, loadProjects, updateIocs, saveDateTimeFormat,
-    claimNavigation, navigationGuard, selectProject, closeProject, refreshSelected, createProjects, cancelImport,
+    claimNavigation, navigationGuard, selectProject, closeProjects, refreshSelected, createProjects, cancelImport,
     deleteProject, deleteProjects, adoptTemporaryProject,
     pendingDescription, setPendingDelimiter, setPendingColumns, applyMatchingColumns, setPendingFiles, setPendingRestoreAnnotations, setPendingImportOptions,
     resetPending, updateSummary,

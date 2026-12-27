@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
 import { columnLabelList, columnPickerLabels, filterColumnLabels } from "./columnLabelFilter.ts";
 
 const columns = ["c1", "c2", "c3", "RawName"];
@@ -47,3 +48,18 @@ test("column pickers distinguish repeated source headers by their original posit
   assert.equal(pickerLabels.get("c4096"), "Host (column 4096)");
   assert.deepEqual(filterColumnLabels(columns, pickerLabels, "(column 4096)"), ["c4096"]);
 });
+
+test("wide rule and group selectors keep the current column until first use", () => runSvelteTest(String.raw`
+const Select = await compileHeadless("filters/ColumnSelect");
+const columns = Array.from({length: 161}, (_, i) => "c"+i);
+const select = await mountHeadless(Select, { columns, labels: new Map(), value: "c160", choose() {} });
+const options = () => select.$capture_state().choices;
+assert.deepEqual(options(), ["c160"]);
+select.$set({value: ""}); await tick();
+assert.deepEqual(options(), [], "Search in has its own option");
+select.$capture_state().expand(); await tick();
+assert.deepEqual(options(), columns);
+select.$set({value: "c3"}); await tick();
+assert.deepEqual(options(), columns);
+select.$destroy();
+`));

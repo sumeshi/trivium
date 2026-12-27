@@ -37,7 +37,7 @@ test('generated CSVs open in the ordinary controller and survive Recent refreshe
   assert.deepEqual(state.openProjectIds, ['source', 'extract']);
   assert.deepEqual(state.projects.filter(isSourceLog).map(project => project.meta.id), ['source']);
   assert.deepEqual(f.loaded, ['source', 'extract']);
-  await f.controller.closeProject('source');
+  await f.controller.closeProjects(['source']);
   const { projects, openProjectIds } = get(f.controller.state);
   assert.equal(projects.filter(project => openProjectIds.includes(project.meta.id)).some(isSourceLog), false);
   f.controller.dispose();

@@ -1,4 +1,5 @@
 import { get, writable } from "svelte/store";
+import { flagCountDelta } from "../table/state.ts";
 import type { AnnotationChange, AnnotationVersion, BulkApplied, GroupKind, QueryRowsResponse, TagCondition } from "../generated/engine";
 import type { ConditionNode, QueryFilters } from "../types";
 
@@ -41,6 +42,8 @@ type Versions = AnnotationSnapshot & { all: number; flags: number; tags: number;
 const initialVersion: Versions = { revision: 0, all: 0, flags: 0, tags: 0, review: 0 };
 const versions = writable<Record<string, Versions>>({});
 export const annotationVersions = { subscribe: versions.subscribe };
+const flagCounts = writable<{ projectId: string } | null>(null);
+export const flagCountChanges = { subscribe: flagCounts.subscribe };
 const changes = writable<AnnotationEvent | null>(null);
 export const annotationChanges = { subscribe: changes.subscribe };
 
@@ -79,11 +82,14 @@ export function invalidateAnnotationAnalyses(projectId: string, snapshot?: Annot
   const unknown = !change || (snapshot && !local);
   const { revision, generation } = snapshot ?? last;
   const all = last.all + 1;
+  const countChanged = unknown || flagCountDelta(change.previousFlag, change.flag) !== 0;
   versions.set({ ...current, [projectId]: {
     revision, generation, all, review: !snapshot || local ? last.review : null,
     flags: unknown || change.flag !== change.previousFlag ? all : last.flags,
     tags: unknown || change.tagsChanged ? all : last.tags,
   } });
+  // The first read establishes a baseline. Writes and conflicts can precede that read.
+  if (countChanged && (current[projectId] || writes.has(projectId))) flagCounts.set({ projectId });
 }
 
 function publish(event: AnnotationEvent, snapshot?: AnnotationCommit): void {

@@ -2,6 +2,7 @@
   import { formatCount } from "../../utils/formatCount";
   import { keepNavigationFocus } from "../../utils/keyboard";
   import Icon from "../Icon.svelte";
+  import ColumnSelect from "../filters/ColumnSelect.svelte";
   import TimeColumnOptions from "./TimeColumnOptions.svelte";
   import { analysisKey, createAnalysisRead } from "../../analysis/analysisRead";
   import { createEventDispatcher, onDestroy, tick } from "svelte";
@@ -273,13 +274,10 @@
       {#each groupColumns as name, index (name)}
         <li data-group-column={name} style={`--level-depth: ${index}`}>
           <span class="level-link" aria-hidden="true"><Icon name={index === 0 ? 'level' : 'next'} size={12} /></span>
-          <select class="level-column" id={`group-level-${index}`} aria-label={`Group level ${index + 1} column`}
-            value={name} title={$columnLabels.get(name) ?? name}
-            on:change={event => replaceColumn(index, event.currentTarget.value)}>
-            {#each columns.filter(column => column === name || !groupColumns.includes(column)) as column}
-              <option value={column}>{$columnLabels.get(column) ?? column}</option>
-            {/each}
-          </select>
+          <ColumnSelect class="level-column" id={`group-level-${index}`} aria-label={`Group level ${index + 1} column`}
+            value={name} title={$columnLabels.get(name) ?? name} labels={$columnLabels}
+            columns={columns.filter(column => column === name || !groupColumns.includes(column))}
+            choose={column => replaceColumn(index, column)} />
           {#if $projectDetail?.column_kinds[name] === "datetime" || selectedGranularities[index] !== "exact"}
             <select class="group-granularity" id={`group-calendar-${index}`}
               aria-label={`Group ${$columnLabels.get(name) ?? name} by`} title="Datetime groups use UTC"
@@ -435,7 +433,7 @@
   .group-levels { list-style: none; padding: 0; margin: 0; display: grid; gap: 3px; }
   .group-levels li { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; padding-left: calc(5px + min(var(--level-depth), 3) * 5px); border-left: 2px solid var(--border); }
   .level-link { display: inline-flex; align-items: center; flex: 0 0 12px; color: var(--muted); }
-  .level-column { flex: 1 1 96px; min-width: min(96px, 100%); width: 0; height: 27px; padding: 0 5px; font-size: 11px; }
+  .group-levels :global(.level-column) { flex: 1 1 96px; min-width: min(96px, 100%); width: 0; height: 27px; padding: 0 5px; font-size: 11px; }
   .group-granularity { flex: 0 0 102px; width: 102px; height: 25px; padding: 0 3px; font-size: 10px; }
   .group-summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 0; padding-top: 8px; border-top: 1px solid var(--border); font-size: 10px; color: var(--muted); }
   .group-sort { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; min-width: 0; }

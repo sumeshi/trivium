@@ -8,7 +8,7 @@
   import type { UnlistenFn } from '@tauri-apps/api/event';
   import { confirm } from '@tauri-apps/plugin-dialog';
   import { createBulkEditor } from './lib/annotations/bulkAnnotation';
-  import { annotationVersions } from './lib/annotations/annotationVersions';
+  import { flagCountChanges } from './lib/annotations/annotationVersions';
   import { createBackend } from './lib/backend';
   import { listenToJobEvents } from './lib/jobEvents';
   import type { Backend } from './lib/backend';
@@ -438,18 +438,19 @@ The project stays in Recent either way.`,
 
   const openProjectsFolder = () => readProject(() => invoke<void>('open_projects_folder'), 'Could not open the projects folder.');
 
-  let listedAnnotationVersions = $annotationVersions;
+  let recentCountsDirty = false;
+  onDestroy(flagCountChanges.subscribe(change => {
+    const project = change && projectsById?.get(change.projectId);
+    if (project && isSourceLog(project)) recentCountsDirty = true;
+  }));
   const refreshRecent = () => projectController.loadProjects(true).catch((error) => {
     console.error(error);
     showToast('Failed to load projects.', 'error');
   });
 
-  // Recent shows flag counts. Forgetting a deleted case must not reopen the next one during a batch.
-  $: if (sidebarOpen && !workspaceBlocked && listedAnnotationVersions !== $annotationVersions) {
-    const flagsChanged = Object.keys($annotationVersions).some(id =>
-      $annotationVersions[id].flags !== (listedAnnotationVersions[id]?.flags ?? 0));
-    listedAnnotationVersions = $annotationVersions;
-    if (flagsChanged) void refreshRecent();
+  $: if (sidebarOpen && !workspaceBlocked && recentCountsDirty) {
+    recentCountsDirty = false;
+    void refreshRecent();
   }
 
   const handleRefreshRequest = async () => {
@@ -556,18 +557,39 @@ The project stays in Recent either way.`,
     }
   };
 
-  const closeTab = async (projectId: string, selectAdjacent: boolean) => {
-    if (projectsById.get(projectId)?.temporary) {
-      await projectController.deleteProject(projectId, tick, { selectAdjacent });
-    } else {
-      const outgoing = $projectState.selectedProjectId === projectId ? activeView : null;
-      await readProject(() => {
-        const closing = projectController.closeProject(projectId, selectAdjacent);
-        if (!$projectState.openProjectIds.includes(projectId)) outgoing?.markTabViewSaved();
-        return closing;
-      }, 'Failed to load the next project.');
+  const closeSavedTabs = async (ids: readonly string[], selectAdjacent: boolean) => {
+    const active = $projectState.selectedProjectId;
+    const outgoing = active && ids.includes(active) ? activeView : null;
+    await readProject(() => {
+      const closing = projectController.closeProjects(ids, selectAdjacent);
+      if (active && !$projectState.openProjectIds.includes(active)) outgoing?.markTabViewSaved();
+      return closing;
+    }, 'Failed to load the next project.');
+  };
+
+  const retireTabs = async (targets: string[], selectAdjacent: boolean) => {
+    const saved: string[] = [];
+    for (const id of targets) {
+      if (!projectsById.get(id)?.temporary) {
+        saved.push(id);
+        continue;
+      }
+      // A failed temporary delete must leave the rest of the batch open.
+      if (saved.length) {
+        await closeSavedTabs(saved, selectAdjacent);
+        saved.length = 0;
+      }
+      if (!$projectState.openProjectIds.includes(id)) continue;
+      try {
+        await projectController.deleteProject(id, tick, { selectAdjacent });
+      } catch (error) {
+        if (!$projectState.selectedProjectId && $projectState.openProjectIds.includes(id)) {
+          await readProject(() => projectController.selectProject(id), 'Could not reopen the tab.');
+        }
+        throw error;
+      }
     }
-    await tick();
+    if (saved.length) await closeSavedTabs(saved, selectAdjacent);
   };
 
   const restoreWorkspaceFocus = async (preferred?: HTMLElement | null) => {
@@ -613,17 +635,7 @@ The project stays in Recent either way.`,
         if (keepProjectId && active && ids.has(active)) {
           if (!await readProject(() => projectController.selectProject(keepProjectId), 'Failed to open the kept tab.')) return;
         }
-        for (const projectId of targets) {
-          if (!$projectState.openProjectIds.includes(projectId)) continue;
-          try {
-            await closeTab(projectId, !batch);
-          } catch (error) {
-            if (!$projectState.selectedProjectId && $projectState.openProjectIds.includes(projectId)) {
-              await readProject(() => projectController.selectProject(projectId), 'Could not reopen the tab.');
-            }
-            throw error;
-          }
-        }
+        await retireTabs(targets, !batch);
       });
     } catch (error) {
       failure = errorMessage(error, 'Could not close the tabs.');

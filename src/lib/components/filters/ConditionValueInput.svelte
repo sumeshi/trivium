@@ -14,7 +14,7 @@
   const { backend, projectDetail, patchCondition } = useWorkspace();
 
   export let node: EditorCondition;
-  let state: ConditionValueCheckState | null = null;
+  let state: ConditionValueCheckState = { status: "idle" };
   let checkedKey = "";
   let checkedBackend: Backend | null = null;
   const checker = createConditionValueChecker({
@@ -42,14 +42,14 @@
     checker.schedule({ kind, op: node.op, values: conditionValues(node) });
   }
   $: draft = isIncompleteTextCondition(node);
-  $: invalid = state?.status === "checked" && !state.result.valid;
-  $: checkedValues = state?.status === "checked" ? state.result.values : [];
+  $: invalid = state.status === "checked" && !state.result.valid;
+  $: checkedValues = state.status === "checked" ? state.result.values : [];
   $: errors = checkedValues.flatMap((value, index) => value.error
     ? [`${checkedValues.length > 1 ? `Value ${index + 1}: ` : ""}${value.error}`] : []);
-  $: validationHint = state?.status === "checked" ? state.result.hint : null;
+  $: validationHint = state.status === "checked" ? state.result.hint : null;
   $: statusHint = draft ? "Enter text to apply this rule."
-    : state?.status === "checking" ? "Checking format…"
-      : state?.status === "unavailable" ? "Format check unavailable." : null;
+    : state.status === "checking" ? "Checking format…"
+      : state.status === "unavailable" ? "Format check unavailable." : null;
   $: inputHint = [savedValuesHint ?? help.hint, validationHint && validationHint !== help.hint ? validationHint : null, statusHint]
     .filter(Boolean).join("\n");
   $: checkMessage = invalid ? errors.join(" ") || validationHint || "This value is not valid for the comparison." : "";
@@ -77,7 +77,7 @@
       aria-label="Value"
       aria-describedby={`condition-help-${node.id} condition-check-${node.id}`}
       aria-invalid={invalid ? "true" : undefined}
-      aria-busy={state?.status === "checking" ? "true" : undefined}
+      aria-busy={state.status === "checking" ? "true" : undefined}
       data-condition-id={node.id}
       autocomplete="off"
       autocapitalize="off"

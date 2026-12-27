@@ -145,11 +145,11 @@ test("opening and closing compact tabs never deletes saved projects or caches in
   await controller.selectProject("b");
   await controller.selectProject("c");
   assert.deepEqual(get(controller.state).openProjectIds, ["a", "b", "c"]);
-  await controller.closeProject("b");
+  await controller.closeProjects(["b"]);
   assert.equal(get(controller.state).selectedProjectId, "c");
-  await controller.closeProject("c");
+  await controller.closeProjects(["c"]);
   assert.equal(get(controller.state).selectedProjectId, "a");
-  await controller.closeProject("a");
+  await controller.closeProjects(["a"]);
   assert.equal(get(controller.state).selectedProjectId, null);
   assert.equal(get(controller.state).projectDetail, null);
   assert.equal(get(controller.state).projects.length, 3);
@@ -221,9 +221,9 @@ test("late case-load failures cannot replace a newer error and closing the faile
   await first;
   assert.equal(get(f.controller.state).selectedProjectId, "b");
   assert.equal(get(f.controller.state).detailError, "Current case is unreadable.");
-  await f.controller.closeProject("a");
+  await f.controller.closeProjects(["a"]);
   assert.equal(get(f.controller.state).detailError, "Current case is unreadable.");
-  await f.controller.closeProject("b");
+  await f.controller.closeProjects(["b"]);
   assert.equal(get(f.controller.state).selectedProjectId, null);
   assert.equal(get(f.controller.state).detailError, "");
   f.controller.dispose();
@@ -243,7 +243,7 @@ test("closing a tab and refreshing Recent publish the replacement with its own r
     const stop = controller.state.subscribe(state => {
       if (state.selectedProjectId === "a" && state.isLoadingDetail) selections.push(controller.selectProject("a"));
     });
-    const switching = action === "close" ? controller.closeProject("b") : controller.loadProjects(true);
+    const switching = action === "close" ? controller.closeProjects(["b"]) : controller.loadProjects(true);
     await Promise.resolve();
     pending.reject(new Error("Read failed"));
     await assert.rejects(switching, /Read failed/);
@@ -258,7 +258,7 @@ test("closing a loading tab invalidates both its late success and late failure",
     const response = Promise.withResolvers<LoadProjectResponse>();
     const { controller } = fixture({ loadProject: () => response.promise });
     const loading = controller.selectProject("a");
-    await controller.closeProject("a");
+    await controller.closeProjects(["a"]);
     if (reject) response.reject(new Error("late failure"));
     else response.resolve(detail("a"));
     await loading;

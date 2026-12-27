@@ -3,6 +3,7 @@
   import Icon from "../Icon.svelte";
   import type { CompareOp } from "../../types";
   import type { EditorNode } from "../../stores/condition";
+  import ColumnSelect from "./ColumnSelect.svelte";
   import ConditionValueInput from "./ConditionValueInput.svelte";
   import FormatConditionFields from './FormatConditionFields.svelte';
 
@@ -133,17 +134,10 @@
     </div>
   {:else}
     <div class="condition-row">
-      <select
-        class="condition-column"
-        value={node.column}
-        on:change={(event) => patchCondition(node.id, { column: event.currentTarget.value })}
-        aria-label="Column"
-      >
+      <ColumnSelect class="condition-column" aria-label="Column" {columns} labels={$columnLabels}
+        value={node.column} choose={column => patchCondition(node.id, { column })}>
         {#if node.searchScope && node.op !== "kind"}<option value="">Search in</option>{/if}
-        {#each columns as column}
-          <option value={column}>{$columnLabels.get(column) ?? column}</option>
-        {/each}
-      </select>
+      </ColumnSelect>
       <select
         class="condition-operator"
         value={node.op}
@@ -180,7 +174,7 @@
   .condition-connector span { min-width: 24px; padding: 0 2px; text-align: center; }
   .condition-connector::after { content: ''; flex: 1; height: 1px; background: var(--border); }
   .condition-row { display: grid; grid-template-columns: minmax(0, 1fr) 96px 77px; align-items: center; gap: 4px; min-width: 0; }
-  .condition-row select, .condition-row input { min-width: 0; width: 100%; height: 27px; padding: 0 6px; font-size: 11px; }
+  .condition-row > :global(select), .condition-row input { min-width: 0; width: 100%; height: 27px; padding: 0 6px; font-size: 11px; }
   .condition-row :global(.condition-value-input), .condition-row :global(.format-fields) { grid-column: 1 / 3; min-width: 0; }
   .condition-row :global(.condition-value) { min-width: 0; width: 100%; min-height: 27px; max-height: 160px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--fg); font: inherit; font-size: 11px; line-height: 17px; white-space: pre; }
   .condition-row :global(.condition-value[aria-invalid="true"]) { border-color: var(--danger); }

@@ -88,6 +88,10 @@ export function normalizeFlag(f: string | null | undefined): FlagSymbol | "" {
   return "";
 }
 
+export function flagCountDelta(previous: string, next: string): number {
+  return Number(Boolean(normalizeFlag(next))) - Number(Boolean(normalizeFlag(previous)));
+}
+
 export function normalizeRow(incoming: ProjectRow): CachedRow {
   const { displayCache, cellBytes } = buildCellCaches(incoming.cells);
   return {
