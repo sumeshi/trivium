@@ -5,7 +5,7 @@ use super::{
 use crate::{
     models::CellKind,
     number::parse_canonical_i128,
-    value_utils::{anyvalue_to_search_string, json_kind},
+    value_utils::{anyvalue_text, json_kind},
 };
 use polars::prelude::{AnyValue, Series};
 use std::collections::HashMap;
@@ -112,13 +112,8 @@ fn int_point(series: &Series, idx: usize, tag: u8) -> Option<i128> {
         AnyValue::UInt16(value) => Some(i128::from(value)),
         AnyValue::UInt32(value) => Some(i128::from(value)),
         AnyValue::UInt64(value) => Some(i128::from(value)),
-        _ => canonical_i128(&value),
+        _ => parse_canonical_i128(anyvalue_text(&value)?.trim()),
     }
-}
-
-fn canonical_i128(value: &AnyValue) -> Option<i128> {
-    let text = anyvalue_to_search_string(value)?;
-    parse_canonical_i128(text.trim())
 }
 
 pub(super) fn histogram(

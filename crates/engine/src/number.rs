@@ -2,8 +2,10 @@ use std::cmp::Ordering;
 
 /// Recognize canonical integers without treating padded identifiers as numbers.
 pub(crate) fn parse_canonical_i128(text: &str) -> Option<i128> {
-    let value = text.parse::<i128>().ok()?;
-    (text == "-0" || text == value.to_string()).then_some(value)
+    match text.as_bytes() {
+        [b'+', ..] | [b'0', _, ..] | [b'-', b'0', _, ..] => None,
+        _ => text.parse().ok(),
+    }
 }
 
 /// Exact finite base-ten key. Keeping significant digits and their decimal
@@ -137,6 +139,17 @@ impl ExactNumber {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn canonical_integers_allow_signed_zero_but_reject_padding() {
+        for value in [i128::MIN, -10, 0, 10, i128::MAX] {
+            assert_eq!(parse_canonical_i128(&value.to_string()), Some(value));
+        }
+        assert_eq!(parse_canonical_i128("-0"), Some(0));
+        for text in ["+1", "00", "01", "-00", "-01", "1.0", "1e2", " 1"] {
+            assert_eq!(parse_canonical_i128(text), None, "{text}");
+        }
+    }
 
     #[test]
     fn equivalent_spellings_and_signed_zero_share_keys() {
