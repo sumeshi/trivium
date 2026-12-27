@@ -137,9 +137,9 @@ fn custom_datetime_keys_match_in_page_and_full_cells_without_rewriting_values() 
     };
     assert_eq!(
         time_columns(0, vec![id("label"), timestamp.clone()]),
-        [timestamp.clone()]
+        [timestamp.as_str()]
     );
-    assert_eq!(time_columns(0, vec![auto.clone()]), [auto.clone()]);
+    assert_eq!(time_columns(0, vec![auto.clone()]), [auto.as_str()]);
     assert!(time_columns(1, vec![timestamp.clone()]).is_empty());
     for search in [None, Some("label:event"), Some("label:event")] {
         let page = ops::rows::query_project_rows(
