@@ -601,6 +601,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     flagFilter,
     bookmarkedOnly,
     appliedFilters,
+    appliedFilterKey: derived(appliedFilters, () => appliedFilters.identity.signature),
     analysisQuery,
     scopedFilters,
     querySignature,

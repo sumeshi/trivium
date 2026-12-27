@@ -340,8 +340,8 @@ for(const settled of [true,false]){
 `));
 
 test('column stats explains whitespace in numeric histograms and keeps the histogram when only missing values remain', () => runSvelteTest(String.raw`
-const filters = {search:'', searchColumns:[], flagFilter:'all', bookmarkedOnly:false, condition:null};
-const appliedFilters = writable(filters);
+const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
+const workspace=globalThis.__workspace=createWorkspaceController();
 const histogramRequests = [];
 const result = (search) => ({column:'score', kind:'int', missing:search ? 1 : 2, invalid:0, outside:0,
   buckets:[search ? {start:'',end:'',count:0} : {start:'10',end:'20',count:2}]});
@@ -350,17 +350,14 @@ const api = {
     top:search ? [] : [{value:'  ',count:1},{value:'10',count:1},{value:'20',count:1}], rare:[]}),
   histogram: async ({search}) => { histogramRequests.push(search); return result(search); },
 };
-globalThis.__annotations = writable({});
-globalThis.__workspace = {backend:writable(api), analysisQuery:appliedFilters, columnLabels:writable(new Map()),
-  projectDetail:writable({project:{meta:{id:'case'}}, columns:['score'], column_kinds:{score:'int'}}),
-  beginPanelRead: () => () => false,
-  createReadScope: () => ({run: (_key, _api, work) => work('request'),cancel(){},cancelAll(){},dispose(){}})};
+workspace.backend.set(api);
+workspace.projectDetail.set({project:{meta:{id:'case'}}, columns:['score'], column_kinds:{score:'int'}});
 const panel = await mountHeadless(await compileHeadless('analysis/StatsPanel'), {resultReady:true,column:'score'});
 await tick();
 assert.deepEqual(panel.$capture_state().histogram, result(''));
 assert.equal(panel.$capture_state().stats.top[0].value,'  ');
 assert.match(panel.$capture_state().missingNote,/empty and whitespace-only strings as missing/);
-appliedFilters.set({...filters, search:'keep'});
+workspace.appliedFilters.update(filters=>({...filters, search:'keep'}));
 for (let i=0; i<4; i++) await tick();
 const state = panel.$capture_state();
 assert.equal(state.stats.kind, 'null');
@@ -369,7 +366,7 @@ assert.deepEqual(state.histogram, result('keep'));
 assert.equal(state.histogramTotal, 0);
 assert.equal(state.missingNote, '');
 assert.deepEqual(histogramRequests, ['', 'keep']);
-panel.$destroy();
+panel.$destroy();workspace.dispose();
 `));
 
 test('clearing a datetime format does not request a histogram for stale column stats', () => runSvelteTest(String.raw`

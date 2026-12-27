@@ -9,7 +9,7 @@
   import TimeSpanList from "./TimeSpanList.svelte";
   import { useWorkspace } from "../../workspace/context";
   const workspace = useWorkspace();
-  const { analysisQuery, resultAnnotationVersion, backend, projectDetail } = workspace;
+  const { analysisQuery, appliedFilterKey, resultAnnotationVersion, backend, projectDetail } = workspace;
 
   export let resultReady: boolean;
   export let inputs: TimeAnalysisInputs = { ...DEFAULT_TIME_ANALYSIS_INPUTS };
@@ -39,7 +39,7 @@
 
   $: {
     const settings = validSettings(inputs);
-    const key = analysisKey($projectDetail, $analysisQuery, $resultAnnotationVersion, column, settings);
+    const key = analysisKey($projectDetail, $appliedFilterKey, $analysisQuery, $resultAnnotationVersion, column, settings);
     analysisRead.update(projectId && column ? $backend : null, resultReady, key,
       !settings ? "Time analysis settings must be non-negative whole numbers." : (api, run) => run(
         requestId => api.timeAnalysis({ requestId, projectId, column, asDatetime: true, ...settings, ...$analysisQuery }),

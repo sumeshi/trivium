@@ -4,7 +4,6 @@
   import { onDestroy, onMount, tick } from "svelte";
   import type { AnalysisQuery, Backend } from "../../backend";
   import type { TimelineInputs } from "../../analysis/analysisInputs";
-  import { filterIdentity } from "../../filters/searchScope";
   import type { Histogram, HistogramBucket } from "../../types";
   import {
     formatTimelineNanos, panTimelineRange, parseTimelineNanos, timelineRangeOutside, zoomTimelineRange,
@@ -22,7 +21,8 @@
   import { annotationVersions } from '../../annotations/annotationVersions';
   import { useWorkspace } from "../../workspace/context";
   const {
-    analysisQuery, beginPanelRead, requestAnnotationRefresh, resultAnnotationVersion, backend, columnLabels, projectDetail, filterByRange, clearTimelineRange, createReadScope,
+    analysisQuery, appliedFilterKey, beginPanelRead, requestAnnotationRefresh, resultAnnotationVersion, backend,
+    columnLabels, projectDetail, filterByRange, clearTimelineRange, createReadScope,
   } = useWorkspace();
 
   const reads = createReadScope();
@@ -286,8 +286,7 @@
     requests.invalidate();
     reads.cancelAll();
     if (requestTimer !== null) clearTimeout(requestTimer);
-    queued = [args[0], args[1], args[2], args[3] ? { ...args[3] } : null,
-      structuredClone(args[4]), args[5], args[6]];
+    queued = args;
     loading = true;
     requestTimer = setTimeout(() => {
       requestTimer = null;
@@ -307,13 +306,15 @@
   $: timeColumns = $projectDetail?.columns ?? [];
   $: projectId = $projectDetail?.project.meta.id ?? "";
   $: periodScope = JSON.stringify([projectId, column]);
-  $: resetKey = JSON.stringify([periodScope, filterIdentity($analysisQuery), $projectDetail?.project.meta.datetime_formats ?? {}]);
+  $: formatsKey = JSON.stringify($projectDetail?.project.meta.datetime_formats ?? {});
+  $: resetKey = periodScope + formatsKey + $appliedFilterKey;
   $: if (resultReady && viewport && viewport.scope !== (viewport.range ? resetKey : periodScope)) viewport = null;
   $: zoomRange = viewport?.range ?? null;
   $: autoFocus = viewport === null;
   $: if (resultReady && (resetKey !== lastResetKey || $analysisQuery.expectedResultToken !== lastResultToken)) {
     lastResetKey = resetKey;
     lastResultToken = $analysisQuery.expectedResultToken;
+    lastRequestKey = "";
     loadedHistogram = null;
     inspectedIndex = null;
     cancelHistogram();
@@ -322,7 +323,7 @@
   }
 
   $: requestKey = JSON.stringify([
-    resetKey, $analysisQuery.sortKey, $analysisQuery.sortDirection, $analysisQuery.expectedResultToken,
+    $analysisQuery.sortKey, $analysisQuery.sortDirection,
     zoomRange, autoFocus, view, $resultAnnotationVersion,
   ]);
   $: annotationVersion = $annotationVersions[projectId]?.[view] ?? 0;
@@ -338,7 +339,7 @@
   } else if (resultReady && (requestKey !== lastRequestKey || annotationVersion !== lastAnnotationVersion)) {
     lastRequestKey = requestKey;
     lastAnnotationVersion = annotationVersion;
-    scheduleHistogram($backend, projectId, column, zoomRange, $analysisQuery, autoFocus, view);
+    scheduleHistogram($backend, projectId, column, zoomRange && { ...zoomRange }, $analysisQuery, autoFocus, view);
   }
 
   $: buckets = timelinePlotBuckets(histogram?.buckets ?? []);

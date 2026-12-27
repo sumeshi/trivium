@@ -105,9 +105,15 @@ try{
  assert.deepEqual(get(workspace.conditionPayload),manual);
  assert.equal(requests.at(-1).focus,false);
  assert.equal(state().histogram.buckets[0].start,oldStart);
+ const beforeZoom=requests.length;
+ state().zoom(.9);await flush();
  state().zoom(.8);await settle();
+ assert.equal(requests.length,beforeZoom+1);
  const zoomed=requests.at(-1).range;
  assert.ok(zoomed);
+ workspace.resultToken.set('refreshed');await settle();
+ assert.equal(requests.at(-1).expectedResultToken,'refreshed');
+ assert.deepEqual(requests.at(-1).range,zoomed);
  workspace.sortKey.set('Host');workspace.resultToken.set('sorted');await settle();
  assert.equal(requests.at(-1).expectedResultToken,'sorted');
  assert.deepEqual(requests.at(-1).range,zoomed,'sorting the table preserves the timeline zoom');

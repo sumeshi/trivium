@@ -10,7 +10,7 @@
   import { datetimeAnalysisColumns } from "../../analysis/analysisColumns";
   import { columnUtcOffset, formatDateTimeInColumn } from "../../columns/columnDisplay";
   import { showToast } from "../../utils/toast";
-  import { GROUP_GRANULARITIES, GROUP_PAGE_SIZE, groupDisplayValue, groupRowsPage, isMissingGroup, MAX_GROUP_LEVELS, pruneGroupGranularities, selectedGroupGranularities, visibleGroups } from "../../analysis/grouping";
+  import { createGroupOrder, GROUP_GRANULARITIES, GROUP_PAGE_SIZE, groupDisplayValue, groupRowsPage, isMissingGroup, MAX_GROUP_LEVELS, pruneGroupGranularities, selectedGroupGranularities } from "../../analysis/grouping";
   import type { GroupGranularity, GroupSortDirection, GroupSortKey } from "../../analysis/grouping";
   import type { GroupTreeArgs, OpenGroupCsvArgs } from "../../backend";
   import type { GroupTreeNode, GroupTreeResponse } from "../../types";
@@ -18,7 +18,8 @@
   import { useWorkspace } from "../../workspace/context";
 
   const workspace = useWorkspace();
-  const { backend, columnFormats, columnLabels, projectDetail, analysisQuery, resultAnnotationVersion, filterByGroupPath, clearGroupFilter, groupSelection, captureRows } = workspace;
+  const { backend, columnFormats, columnLabels, projectDetail, analysisQuery, appliedFilterKey, resultAnnotationVersion,
+    filterByGroupPath, clearGroupFilter, groupSelection, captureRows } = workspace;
   const treeRead = createAnalysisRead(workspace, (busy, message) => {
     loading = busy; error = message;
   }, clearTree);
@@ -66,7 +67,7 @@
     previousColumns = [...groupColumns];
     previousGranularities = [...selectedGranularities];
   }
-  $: requestKey = analysisKey($projectDetail, $analysisQuery, $resultAnnotationVersion,
+  $: requestKey = analysisKey($projectDetail, $appliedFilterKey, $analysisQuery, $resultAnnotationVersion,
     [groupColumns, selectedGranularities, effectiveTimeColumn, refreshRevision]);
   $: treeRead.update(projectId && groupColumns.length ? $backend : null, resultReady && !changingPath, requestKey, (api, run) => {
     const scope: GroupTreeArgs = structuredClone({
@@ -79,7 +80,8 @@
       next => { tree = next; treeScope = scope; },
     );
   });
-  $: visible = visibleGroups(tree?.nodes ?? [], expanded, sortBy, sortDirection);
+  $: visibleGroups = createGroupOrder(tree?.nodes ?? [], sortBy, sortDirection);
+  $: visible = visibleGroups(expanded);
   $: presentation = groupRowsPage(visible, page);
   $: treeReady = resultReady && !!tree && !loading && treeRead.matchesScope(requestKey);
 

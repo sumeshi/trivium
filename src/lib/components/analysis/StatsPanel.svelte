@@ -11,7 +11,7 @@
   import ColumnSelect from "../filters/ColumnSelect.svelte";
   import { useWorkspace } from "../../workspace/context";
   const workspace = useWorkspace();
-  const { analysisQuery, resultAnnotationVersion, backend, columnLabels, projectDetail } = workspace;
+  const { analysisQuery, appliedFilterKey, resultAnnotationVersion, backend, columnLabels, projectDetail } = workspace;
 
   export let resultReady: boolean;
 
@@ -61,8 +61,9 @@
     value !== null && Number.isInteger(value) && value >= MIN_HISTOGRAM_BUCKETS && value <= MAX_HISTOGRAM_BUCKETS;
 
   $: api = projectId && column ? $backend : null;
-  $: statsKey = analysisKey($projectDetail, $analysisQuery, $resultAnnotationVersion, column, rareMax);
-  $: histogramKey = analysisKey($projectDetail, $analysisQuery, $resultAnnotationVersion, [column, histogramMode], bucketCount);
+  $: statsKey = analysisKey($projectDetail, $appliedFilterKey, $analysisQuery, $resultAnnotationVersion, column, rareMax);
+  $: histogramKey = analysisKey($projectDetail, $appliedFilterKey, $analysisQuery, $resultAnnotationVersion,
+    [column, histogramMode], bucketCount);
 
   $: {
     const max = rareMax;

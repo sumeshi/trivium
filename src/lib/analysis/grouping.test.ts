@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { groupDisplayValue, groupRowsPage, selectedGroupGranularities, visibleGroups } from "./grouping.ts";
+import { createGroupOrder, groupDisplayValue, groupRowsPage, selectedGroupGranularities } from "./grouping.ts";
 import type { GroupTreeNode } from "../types";
 import type { EditorCondition, EditorGroup } from "../stores/condition";
 import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
@@ -10,8 +10,10 @@ import { createConditionState, presetCondition } from "../stores/condition.ts";
 const node = (label: string, children: GroupTreeNode[] = [], value: unknown = label): GroupTreeNode =>
   ({ label, children, value, count: 1 });
 
-const ordered = (nodes: GroupTreeNode[], by: "name" | "count", dir: "asc" | "desc") =>
-  visibleGroups(nodes, new Set(), by, dir).map(row => row.node);
+const ordered = (nodes: GroupTreeNode[], by: "name" | "count", dir: "asc" | "desc") => {
+  const visible = createGroupOrder(nodes, by, dir);
+  return visible(new Set()).map(row => row.node);
+};
 
 test("group ordering sorts siblings by name or count without changing source values", () => {
   const nodes = [
@@ -26,8 +28,8 @@ test("group ordering sorts siblings by name or count without changing source val
   assert.deepEqual(labels("name", "desc"), ["gamma", "beta", "alpha"]);
   assert.deepEqual(labels("count", "asc"), ["alpha", "gamma", "beta"]);
   assert.deepEqual(labels("count", "desc"), ["beta", "alpha", "gamma"]);
-  const expanded = new Set(nodes);
-  const { rows } = groupRowsPage(visibleGroups(nodes, expanded, "count", "desc"), 0);
+  const visible = createGroupOrder(nodes, "count", "desc");
+  const { rows } = groupRowsPage(visible(new Set(nodes)), 0);
   assert.deepEqual(rows.map(row => row.node.label), ["beta", "z", "a", "alpha", "9007199254740993", "gamma"]);
   const sortedPath = rows[4].path;
   assert.equal(sortedPath[0], nodes[1]);
@@ -70,7 +72,8 @@ test("sorting retains null, empty and whitespace groups and exact calendar range
 test("sorting precedes pagination and preserves expanded paths across sibling reordering", () => {
   const root = node("parent", Array.from({ length: 205 }, (_, index) =>
     ({ ...node(`child-${String(index).padStart(3, "0")}`), count: index + 1 })));
-  const sorted = visibleGroups([root], new Set([root]), "count", "desc");
+  const visible = createGroupOrder([root], "count", "desc");
+  const sorted = visible(new Set([root]));
   const first = groupRowsPage(sorted, 0);
   const second = groupRowsPage(sorted, 1);
   const last = groupRowsPage(sorted, 2);
@@ -121,20 +124,30 @@ test("significant whitespace is visible without changing exact group predicates"
 });
 
 test("group pages include expanded ancestors only and clamp after collapse", () => {
-  const children = Array.from({ length: 205 }, (_, index) => ({ ...node(`child-${index}`), count: 205 - index }));
+  let comparisons = 0;
+  const children = Array.from({ length: 205 }, (_, index) => ({
+    ...node(`child-${index}`), get count() { comparisons++; return 205 - index; },
+  }));
   const root = node("parent", children);
   root.count = children.length;
   const groups = [root, node("other")];
-  const open = visibleGroups(groups, new Set([root]), "count", "desc");
+  const visible = createGroupOrder(groups, "count", "desc");
+  visible(new Set());
+  assert.equal(comparisons, 0, "collapsed branches stay unsorted");
+  const open = visible(new Set([root]));
+  assert.ok(comparisons > 0);
   const page = groupRowsPage(open, 1);
   assert.equal(page.rows.length, 100);
   assert.equal(page.total, 207);
   assert.equal(page.rows[0].node.label, "child-99");
   assert.deepEqual(page.rows[0].path.map((part) => part.label), ["parent", "child-99"]);
-  const collapsed = groupRowsPage(visibleGroups(groups, new Set(), "count", "desc"), 2);
+  const collapsed = groupRowsPage(visible(new Set()), 2);
   assert.equal(collapsed.page, 0);
   assert.equal(collapsed.pages, 1);
   assert.deepEqual(collapsed.rows.map((row) => row.node.label), ["parent", "other"]);
+  comparisons = 0;
+  assert.deepEqual(visible(new Set([root])), open);
+  assert.equal(comparisons, 0, "reopening a branch reuses its order");
 });
 
 test("expanding and collapsing a group on a later page keeps its parent in place", () => runSvelteTest(String.raw`
@@ -159,6 +172,12 @@ try {
     assert.equal(rows[2].node, parent);
     assert.equal(rows[3].depth, expanded ? 1 : 0);
   }
+  toggle(parent);
+  panel.$capture_state().toggleSortDirection();
+  await tick();
+  const {page, rows} = panel.$capture_state().presentation;
+  assert.equal(page, 0);
+  assert.deepEqual(rows.slice(7, 9).map(row => row.node), [parent, child]);
 } finally { panel.$destroy(); workspace.dispose(); }
 `));
 
@@ -260,20 +279,17 @@ test("group result tabs reuse the displayed scope, datetime column and sibling s
 const flush=async()=>{for(let i=0;i<5;i++){await Promise.resolve();await tick();}};
 const calls=[];
 const condition={column:'',op:'contains',values:['keep'],negated:false};
-const filters=writable({search:'',searchColumns:['message'],flagFilter:'all',bookmarkedOnly:false,condition,
- sortKey:'message',sortDirection:'desc',expectedResultToken:'displayed'});
+const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
+const workspace=globalThis.__workspace=createWorkspaceController();
+workspace.appliedFilters.update(filters=>({...filters,searchColumns:['message'],condition}));
+workspace.sortKey.set('message');workspace.sortDirection.set('desc');workspace.resultToken.set('displayed');
 const occurrence={timestamp:'2026-12-02T00:00:00.000000001Z',rowIndex:42};
 let pending=false;
-globalThis.__annotations=writable({});
-globalThis.__workspace={
- captureRows:()=>pending?'Wait for annotation changes.':{},
- backend:writable({groupTree:async request=>{calls.push(request);return {columns:request.groupColumns,
+workspace.captureRows=()=>pending?'Wait for annotation changes.':{};
+workspace.backend.set({groupTree:async request=>{calls.push(request);return {columns:request.groupColumns,
   result_token:'displayed',datetimeFormats:{timestamp:null},
-  nodes:[{label:'alpha',value:'alpha',count:2,children:[],first:occurrence,last:occurrence}],total:2};}}),
- columnFormats:writable({}),columnLabels:writable(new Map()),analysisQuery:filters,
- projectDetail:writable({project:{meta:{id:'case'}},columns:['host','timestamp','message'],column_kinds:{timestamp:'datetime'}}),
- groupSelection:writable(null),filterByGroupPath(){},clearGroupFilter(){},
- createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){},cancelAll(){},dispose(){}})};
+  nodes:[{label:'alpha',value:'alpha',count:2,children:[],first:occurrence,last:occurrence}],total:2};}});
+workspace.projectDetail.set({project:{meta:{id:'case'}},columns:['host','timestamp','message'],column_kinds:{timestamp:'datetime'}});
 const Panel=await compileHeadless('analysis/GroupingPanel');
 const panel=await mountHeadless(Panel,{groupColumns:['host'],timeColumn:'timestamp',sortBy:'name',sortDirection:'asc'});
 const exports=[], jumps=[];
@@ -308,7 +324,7 @@ try{
  await flush();
  panel.$capture_state().openResults();
  assert.equal(exports.length,1);
- filters.update(filter=>({...filter,searchColumns:['host']}));
+ workspace.appliedFilters.update(filter=>({...filter,searchColumns:['host']}));
  await flush();
  assert.equal(calls.length,2,'a condition-only scope change must rescan groups');
  assert.deepEqual(calls[1].searchColumns,['host']);
@@ -319,7 +335,7 @@ try{
  assert.equal(jumps[1].signal.aborted,true);
  assert.equal(calls.length,3);
  assert.equal('timeColumn' in calls[2],false);
-} finally { panel.$destroy(); }
+} finally { panel.$destroy(); workspace.dispose(); }
 `));
 
 test("repeated group selection is a no-op and Ungroup restores pre-existing OR rules", () => {
@@ -565,21 +581,27 @@ test("a tab can restore verified group ownership without changing or reclaiming 
   assert.deepEqual(get(changed.conditionTree), edited, "mismatched snapshots cannot claim manual Rules");
 });
 
-test("Remove level and Ungroup all clear their owned filters while local Back keeps the hierarchy", () => runSvelteTest(String.raw`
-const {get,derived}=await import('svelte/store');
-const {createConditionState,presetCondition}=await import('./src/lib/stores/condition.ts');
-const conditions=createConditionState();
+const groupFixture = String.raw`
+const {get}=await import('svelte/store');
+const {presetCondition}=await import('./src/lib/stores/condition.ts');
+const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
+const conditions=globalThis.__workspace=createWorkspaceController();
+conditions.currentProjectId.set('case');
+conditions.onDispose(conditions.filterInputs.subscribe(conditions.appliedFilters.set));
+const flush=async()=>{for(let i=0;i<8;i++){await Promise.resolve();await tick();}};
+const setUp=(columns,column_kinds,groupTree=async request=>({columns:request.groupColumns,nodes:[],total:1}))=>{
+ conditions.backend.set({groupTree});
+ conditions.projectDetail.set({project:{meta:{id:'case'}},columns,column_kinds});
+};
+const Panel=await compileHeadless('analysis/GroupingPanel');
+`;
+
+test("Remove level and Ungroup all clear their owned filters while local Back keeps the hierarchy", () => runSvelteTest(groupFixture + String.raw`
 const original={kind:'or',children:[{column:'gate',op:'eq',values:['keep'],negated:false},{column:'gate',op:'eq',values:['other'],negated:false}]};
 conditions.conditionTree.set(presetCondition(original));
 const columns=['host','user','event'];
 const path=['alpha','alice','9007199254740993'].map(label=>({label,value:label,count:1,children:[]}));
-const flush=async()=>{for(let i=0;i<8;i++){await Promise.resolve();await tick();}};
-globalThis.__annotations=writable({});
-globalThis.__workspace={...conditions,backend:writable({groupTree:async request=>({columns:request.groupColumns,nodes:[],total:1})}),columnFormats:writable({}),
- projectDetail:writable({project:{meta:{id:'case'}},columns,column_kinds:{host:'string',user:'string',event:'int'}}),
- columnLabels:writable(new Map()),analysisQuery:derived(conditions.conditionPayload,condition=>({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition})),
- createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){},cancelAll(){},dispose(){}})};
-const Panel=await compileHeadless('analysis/GroupingPanel');
+setUp(columns,{host:'string',user:'string',event:'int'});
 const panel=await mountHeadless(Panel,{groupColumns:[...columns]});
 const state=()=>panel.$capture_state();
 const expected=length=>length?{kind:'and',children:[original,...columns.slice(0,length).map((column,index)=>({column,op:'eq',values:[path[index].label],negated:false}))]}:original;
@@ -616,29 +638,20 @@ try{
  restored.$capture_state().selectPath(1);await flush();
  assert.deepEqual(get(conditions.conditionPayload),expected(1));
  restored.$destroy();
-}finally{conditions.clearGroupFilter();}
+}finally{conditions.dispose();}
 `));
 
-test("history restores exact group Rules on drawer reopen until a later explicit hierarchy change", () => runSvelteTest(String.raw`
-const {get,derived}=await import('svelte/store');
-const {createConditionState,presetCondition}=await import('./src/lib/stores/condition.ts');
-const {createViewHistory}=await import('./src/lib/stores/viewHistory.ts');
-const conditions=createConditionState();
+test("history restores exact group Rules on drawer reopen until a later explicit hierarchy change", () => runSvelteTest(groupFixture + String.raw`
 const original={kind:'or',children:[{column:'gate',op:'eq',values:['keep'],negated:false},{column:'gate',op:'eq',values:['other'],negated:false}]};
 conditions.conditionTree.set(presetCondition(original));
 conditions.addFilterCondition('tenant','eq','manual');
 const manual=structuredClone(get(conditions.conditionPayload));
 const columns=['host','user','event'];
 const path=['alpha','alice','9007199254740993'].map(label=>({label,value:label,count:1,children:[]}));
-const history=createViewHistory();history.setHistoryProject('case');history.resetHistory(get(conditions.conditionTree),0);
+const history=conditions;history.setHistoryProject('case');history.resetHistory(get(conditions.conditionTree),0);
 const record=()=>history.recordAppliedCondition(0,get(conditions.conditionTree),0,conditions.snapshotGroupFilter());
-const flush=async()=>{for(let i=0;i<8;i++){await Promise.resolve();await tick();}};
-globalThis.__annotations=writable({});
-globalThis.__workspace={...conditions,backend:writable({groupTree:async request=>({columns:request.groupColumns,nodes:[],total:1})}),columnFormats:writable({}),
- projectDetail:writable({project:{meta:{id:'case'}},columns:[...columns,'gate','tenant'],column_kinds:{host:'string',user:'string',event:'int'}}),
- columnLabels:writable(new Map()),analysisQuery:derived(conditions.conditionPayload,condition=>({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition})),
- createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){},cancelAll(){},dispose(){}})};
-const Panel=await compileHeadless('analysis/GroupingPanel');let panel=await mountHeadless(Panel,{groupColumns:[...columns]});
+setUp([...columns,'gate','tenant'],{host:'string',user:'string',event:'int'});
+let panel=await mountHeadless(Panel,{groupColumns:[...columns]});
 try{
  await flush();panel.$capture_state().applyPath(path);await flush();record();
  const selected=structuredClone(get(conditions.conditionPayload));
@@ -655,7 +668,7 @@ try{
  assert.equal(get(conditions.groupSelection).path.length,1);
  conditions.clearGroupFilter();await flush();
  assert.deepEqual(get(conditions.conditionPayload),manual,'only an explicit hierarchy change removes owned suffixes; manual Rules survive');
-}finally{panel.$destroy();}
+}finally{panel.$destroy();conditions.dispose();}
 `));
 
 test("group choices, Back and level changes apply before another click can reuse stale counts", () => runSvelteTest(String.raw`
@@ -709,22 +722,14 @@ assert.equal(state().tree.total,2);
 panel.$destroy();project.$destroy();
 `));
 
-test("group selection, Ungroup and hierarchy edits synchronize through the actual panel", () => runSvelteTest(String.raw`
-const {get,derived}=await import('svelte/store');
-const {createConditionState,presetCondition}=await import('./src/lib/stores/condition.ts');
-const conditions=createConditionState();
+test("group selection, Ungroup and hierarchy edits synchronize through the actual panel", () => runSvelteTest(groupFixture + String.raw`
 const original={column:'gate',op:'eq',values:['keep'],negated:false};
 conditions.conditionTree.set(presetCondition(original));
 const path=[{label:'alpha',value:'alpha',count:1,children:[]}];
 const requests=[];
-const flush=async()=>{for(let i=0;i<8;i++){await Promise.resolve();await tick();}};
-globalThis.__annotations=writable({});
-globalThis.__workspace={...conditions,backend:writable({groupTree:async request=>{requests.push(request);return {columns:request.groupColumns,nodes:path,total:1};}}),columnFormats:writable({}),
- projectDetail:writable({project:{meta:{id:'case'}},columns:['host','time'],column_kinds:{host:'string',time:'datetime'}}),
- columnLabels:writable(new Map()),analysisQuery:derived(conditions.conditionPayload,condition=>({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition})),
- goBack(){},canGoBack:writable(false),
- createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){},cancelAll(){},dispose(){}})};
-const Panel=await compileHeadless('analysis/GroupingPanel');
+setUp(['host','time'],{host:'string',time:'datetime'},async request=>{
+ requests.push(request);return {columns:request.groupColumns,nodes:path,total:1};
+});
 const panel=await mountHeadless(Panel,{groupColumns:['host']});
 const state=()=>panel.$capture_state();
 try{
@@ -740,7 +745,7 @@ try{
  panel.$set({groupColumns:['time'],granularities:{time:'day'}});await flush();
  assert.deepEqual(get(conditions.conditionPayload),original,'Changed group levels retire the former path');
  assert.deepEqual(state().groupColumns,['time']);
-}finally{panel.$destroy();}
+}finally{panel.$destroy();conditions.dispose();}
 `));
 
 test("changing a mixed level's calendar grouping retains its order, scope and keyboard focus", () => runSvelteTest(String.raw`

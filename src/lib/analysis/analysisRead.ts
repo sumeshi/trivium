@@ -4,12 +4,13 @@ import type { WorkspaceController } from "../workspace/controller";
 import { createPanelRequest } from "../panelRequest.ts";
 
 export function analysisKey(
-  detail: LoadProjectResponse | null, query: AnalysisQuery, annotationRevision: number, inputs: unknown,
+  detail: LoadProjectResponse | null, filters: string, query: AnalysisQuery, annotationRevision: number, inputs: unknown,
   numericInputs?: number | Record<string, number> | null,
 ) {
   const meta = detail?.project.meta;
-  const scope = JSON.stringify([meta?.id, meta?.datetime_formats ?? {}, query, annotationRevision, inputs]);
-  return { scope, numbers: JSON.stringify(numericInputs) };
+  const scope = JSON.stringify([meta?.id, meta?.datetime_formats ?? {}, query.sortKey, query.sortDirection,
+    query.expectedResultToken, annotationRevision, inputs]);
+  return { filters, scope, numbers: JSON.stringify(numericInputs) };
 }
 
 type Key = ReturnType<typeof analysisKey>;
@@ -30,7 +31,7 @@ export function createAnalysisRead(
     setStatus(busy, message);
   };
   const request = createPanelRequest(status, workspace.requestAnnotationRefresh);
-  const matchesScope = (key: Key) => active?.key.scope === key.scope;
+  const matchesScope = (key: Key) => active?.key.scope === key.scope && active.key.filters === key.filters;
 
   function cancel() {
     clearTimeout(timer);

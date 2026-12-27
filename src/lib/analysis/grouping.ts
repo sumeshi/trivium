@@ -50,11 +50,8 @@ export function groupDisplayValue(node: GroupTreeNode): string {
   return exactValueLabel(node.label, "(empty string)", missing, node);
 }
 
-/** Node identity lasts for one result. Siblings share a single ancestor path. */
-export function visibleGroups(
-  nodes: readonly GroupTreeNode[], expanded: ReadonlySet<GroupTreeNode>,
-  by: GroupSortKey, direction: GroupSortDirection,
-): VisibleGroup[] {
+/** Sibling arrays are stable for one result. Sort each branch when first revealed. */
+export function createGroupOrder(nodes: readonly GroupTreeNode[], by: GroupSortKey, direction: GroupSortDirection) {
   const compareText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
   const names = (left: GroupTreeNode, right: GroupTreeNode) =>
     compareText(left.label, right.label)
@@ -64,15 +61,28 @@ export function visibleGroups(
   const compare = by === "count"
     ? (left: GroupTreeNode, right: GroupTreeNode) => sign * (left.count - right.count) || names(left, right)
     : (left: GroupTreeNode, right: GroupTreeNode) => sign * names(left, right);
-  const visible: VisibleGroup[] = [];
-  function visit(siblings: readonly GroupTreeNode[], parents: GroupTreeNode[]) {
-    for (const node of [...siblings].sort(compare)) {
-      visible.push({ node, parents });
-      if (expanded.has(node)) visit(node.children, [...parents, node]);
+  const sorted = new Map<readonly GroupTreeNode[], GroupTreeNode[]>();
+  function ordered(siblings: readonly GroupTreeNode[]) {
+    if (siblings.length < 2) return siblings;
+    let result = sorted.get(siblings);
+    if (!result) {
+      result = [...siblings].sort(compare);
+      sorted.set(siblings, result);
     }
+    return result;
   }
-  visit(nodes, []);
-  return visible;
+
+  return (expanded: ReadonlySet<GroupTreeNode>): VisibleGroup[] => {
+    const visible: VisibleGroup[] = [];
+    function visit(siblings: readonly GroupTreeNode[], parents: GroupTreeNode[]) {
+      for (const node of ordered(siblings)) {
+        visible.push({ node, parents });
+        if (expanded.has(node)) visit(node.children, [...parents, node]);
+      }
+    }
+    visit(nodes, []);
+    return visible;
+  };
 }
 
 export function groupRowsPage(visible: readonly VisibleGroup[], requestedPage: number) {
