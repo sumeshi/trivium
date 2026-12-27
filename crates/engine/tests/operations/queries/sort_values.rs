@@ -80,18 +80,15 @@ fn source_numeric_spelling_is_shared_by_sort_and_ordered_conditions() {
                 &store,
                 QueryRowsPayload {
                     project_id: project,
-                    spec: QuerySpec {
-                        filters: QueryFilters {
-                            condition: Some(Node::Condition(Condition {
-                                column: column.clone(),
-                                op,
-                                values: vec![bound.into()],
-                                negated: false,
-                            })),
-                            ..Default::default()
-                        },
+                    spec: common::filtered(QueryFilters {
+                        condition: Some(Node::Condition(Condition {
+                            column: column.clone(),
+                            op,
+                            values: vec![bound.into()],
+                            negated: false,
+                        })),
                         ..Default::default()
-                    },
+                    }),
                     offset: None,
                     limit: Some(100),
                 },

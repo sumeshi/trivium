@@ -15,7 +15,7 @@ use trivium_engine::{
         dupes::{DupeMode, DupesPayload},
         rows::{
             clear_result_cache, query_project_rows_with_job, AnalysisPage, AnalysisRequest,
-            QueryFilters, QueryRowsPayload, QuerySpec,
+            QueryFilters, QueryRowsPayload,
         },
         surround::{SurroundMode, SurroundingRowsPayload},
     },
@@ -203,13 +203,10 @@ fn column_empty_scan_reports_progress_before_cancellation() {
         &data.store,
         QueryRowsPayload {
             project_id: data.id,
-            spec: QuerySpec {
-                filters: QueryFilters {
-                    flag_filter: Some("critical".into()),
-                    ..Default::default()
-                },
+            spec: common::filtered(QueryFilters {
+                flag_filter: Some("critical".into()),
                 ..Default::default()
-            },
+            }),
             offset: None,
             limit: None,
         },

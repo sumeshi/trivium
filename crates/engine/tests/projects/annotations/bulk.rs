@@ -15,7 +15,6 @@ use trivium_engine::ops::bulk::{
     bulk_preview, bulk_preview_with_job, bulk_undo, bulk_update, bulk_update_with_job,
     BulkAnnotatePayload, BulkApplyPayload, BulkUndoPayload,
 };
-use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::iocs::SaveIocsPayload;
 use trivium_engine::ops::rows::{QueryRowsResponse, QuerySpec};
 use trivium_engine::storage::load_flags;
@@ -90,13 +89,10 @@ fn payload(
         project_id: id,
         target: target.to_string(),
         row_indices,
-        spec: QuerySpec {
-            filters: QueryFilters {
-                search: search.map(|value| value.to_string()),
-                ..Default::default()
-            },
+        spec: common::filtered(QueryFilters {
+            search: search.map(|value| value.to_string()),
             ..Default::default()
-        },
+        }),
         patch: AnnotationPatch {
             flag: Some(flag.to_string()),
             memo: memo.map(|value| Some(value.to_string())),
@@ -161,18 +157,16 @@ fn update_single(
     tags: Option<Vec<&str>>,
     bookmarked: Option<bool>,
 ) {
-    update_annotation(
+    common::annotate(
         store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index,
-            patch: AnnotationPatch {
-                flag: flag.map(str::to_string),
-                memo: memo.map(|value| value.map(str::to_string)),
-                tags: tags.map(|values| values.into_iter().map(str::to_string).collect()),
-                bookmarked,
-                ..Default::default()
-            },
+        id,
+        row_index,
+        AnnotationPatch {
+            flag: flag.map(str::to_string),
+            memo: memo.map(|value| value.map(str::to_string)),
+            tags: tags.map(|values| values.into_iter().map(str::to_string).collect()),
+            bookmarked,
+            ..Default::default()
         },
     )
     .expect("single update failed");
@@ -771,18 +765,16 @@ fn failed_preview_token_leaves_annotations_unchanged() {
 #[test]
 fn saved_ioc_rule_uses_preview_apply_and_durable_undo_without_overwriting_other_fields() {
     let (root, store, id, _) = setup(false);
-    update_annotation(
+    common::annotate(
         &store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index: 2,
-            patch: AnnotationPatch {
-                flag: Some("safe".into()),
-                memo: Some(Some("human note".into())),
-                tags: Some(vec!["manual".into()]),
-                bookmarked: Some(true),
-                ..Default::default()
-            },
+        id,
+        2,
+        AnnotationPatch {
+            flag: Some("safe".into()),
+            memo: Some(Some("human note".into())),
+            tags: Some(vec!["manual".into()]),
+            bookmarked: Some(true),
+            ..Default::default()
         },
     )
     .unwrap();

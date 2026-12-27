@@ -129,13 +129,10 @@ fn search_limits_apply_before_ast_construction_and_keep_boundary_queries() {
     let error = validate_search_query(&too_many).unwrap_err();
     assert!(error.contains("64 terms"), "{error}");
     assert_eq!(search_to_node(&too_many).unwrap_err(), error);
-    let spec = trivium_engine::ops::rows::QuerySpec {
-        filters: QueryFilters {
-            search: Some(too_many.clone()),
-            ..Default::default()
-        },
+    let spec = common::filtered(QueryFilters {
+        search: Some(too_many.clone()),
         ..Default::default()
-    };
+    });
     assert_eq!(spec.validate_filter().unwrap_err().to_string(), error);
     let ioc = trivium_engine::models::IocEntry {
         flag: "safe".into(),

@@ -137,7 +137,7 @@ fn column_scan_matches_row_evaluation_across_chunks_scopes_and_negation() {
     use trivium_engine::{
         condition::{Group, GroupKind},
         jobs::JobContext,
-        ops::rows::{resolve_target, QuerySpec},
+        ops::rows::resolve_target,
     };
 
     let mut first = Series::new("first".into(), [Some("failed"), None, Some("failed login")]);
@@ -180,14 +180,11 @@ fn column_scan_matches_row_evaluation_across_chunks_scopes_and_negation() {
                     let query = |condition| {
                         resolve_target(
                             &frame,
-                            &QuerySpec {
-                                filters: QueryFilters {
-                                    condition: Some(condition),
-                                    search_columns: scope.clone(),
-                                    ..Default::default()
-                                },
+                            &crate::common::filtered(QueryFilters {
+                                condition: Some(condition),
+                                search_columns: scope.clone(),
                                 ..Default::default()
-                            },
+                            }),
                             &columns,
                             &HashMap::new(),
                             &JobContext::none(),

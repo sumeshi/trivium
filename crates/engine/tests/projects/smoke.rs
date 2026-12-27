@@ -16,7 +16,6 @@ use trivium_engine::condition::{Condition, Group, GroupKind, Node, Op};
 use trivium_engine::models::{IocEntry, ViewState};
 use trivium_engine::ops;
 use trivium_engine::ops::dupes::{DupeMode, DupesPayload};
-use trivium_engine::ops::flags::UpdateAnnotationPayload;
 use trivium_engine::ops::group::GroupTreePayload;
 use trivium_engine::ops::histogram::{HistogramPayload, HistogramRange};
 use trivium_engine::ops::iocs::SaveIocsPayload;
@@ -549,13 +548,10 @@ fn histogram_bucket_sum_matches_filtered_rows() {
             project_id: id,
             column: event_id.clone(),
             buckets: 4,
-            spec: QuerySpec {
-                filters: QueryFilters {
-                    condition,
-                    ..Default::default()
-                },
+            spec: common::filtered(QueryFilters {
+                condition,
                 ..Default::default()
-            },
+            }),
             focus: false,
             range: None,
         },
@@ -593,13 +589,10 @@ fn histogram_bucket_sum_matches_filtered_rows() {
             project_id: id,
             column: event_id.clone(),
             buckets: 4,
-            spec: QuerySpec {
-                filters: QueryFilters {
-                    search: Some("WS01".to_string()),
-                    ..Default::default()
-                },
+            spec: common::filtered(QueryFilters {
+                search: Some("WS01".to_string()),
                 ..Default::default()
-            },
+            }),
             focus: false,
             range: None,
         },
@@ -959,16 +952,14 @@ fn sort_and_pagination() {
 fn flag_update_and_flag_filter() {
     let (_root, store, id, _ids) = setup_project();
 
-    let updated = ops::flags::update_annotation(
+    let updated = common::annotate(
         &store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index: 0,
-            patch: AnnotationPatch {
-                flag: Some("suspicious".to_string()),
-                memo: Some(Some("manual note".to_string())),
-                ..Default::default()
-            },
+        id,
+        0,
+        AnnotationPatch {
+            flag: Some("suspicious".to_string()),
+            memo: Some(Some("manual note".to_string())),
+            ..Default::default()
         },
     )
     .expect("update failed");
@@ -1001,27 +992,23 @@ fn saving_iocs_does_not_flag_rows() {
     let (_root, store, id, ids) = setup_project();
 
     // User flag on an alice/4624 row (no IOC match) and on a 4625 row.
-    ops::flags::update_annotation(
+    common::annotate(
         &store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index: 0,
-            patch: AnnotationPatch {
-                flag: Some("safe".to_string()),
-                ..Default::default()
-            },
+        id,
+        0,
+        AnnotationPatch {
+            flag: Some("safe".to_string()),
+            ..Default::default()
         },
     )
     .expect("update failed");
-    ops::flags::update_annotation(
+    common::annotate(
         &store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index: 7,
-            patch: AnnotationPatch {
-                flag: Some("safe".to_string()),
-                ..Default::default()
-            },
+        id,
+        7,
+        AnnotationPatch {
+            flag: Some("safe".to_string()),
+            ..Default::default()
         },
     )
     .expect("update failed");
@@ -1069,16 +1056,14 @@ fn saving_iocs_does_not_flag_rows() {
 fn export_and_reimport_roundtrip() {
     let (root, store, id, ids) = setup_project();
 
-    ops::flags::update_annotation(
+    common::annotate(
         &store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index: 0,
-            patch: AnnotationPatch {
-                flag: Some("suspicious".to_string()),
-                memo: Some(Some("manual note".to_string())),
-                ..Default::default()
-            },
+        id,
+        0,
+        AnnotationPatch {
+            flag: Some("suspicious".to_string()),
+            memo: Some(Some("manual note".to_string())),
+            ..Default::default()
         },
     )
     .expect("update failed");

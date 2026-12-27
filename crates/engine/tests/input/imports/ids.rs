@@ -110,13 +110,10 @@ fn displayed_labels_search_the_same_column_even_when_a_literal_header_collides()
         let page = common::query(
             &store,
             meta.id,
-            QuerySpec {
-                filters: QueryFilters {
-                    search: Some(format!(r#""{}":a"#, column.label.replace("  ", " "))),
-                    ..Default::default()
-                },
+            common::filtered(QueryFilters {
+                search: Some(format!(r#""{}":a"#, column.label.replace("  ", " "))),
                 ..Default::default()
-            },
+            }),
         );
         assert_eq!(page.total_filtered_rows, 1);
         assert_eq!(page.rows[0].row_index, column.order);
@@ -307,13 +304,10 @@ fn csv_original_cells_and_duplicate_columns_keep_their_values() {
     let second_condition = common::query(
         &store,
         id,
-        QuerySpec {
-            filters: QueryFilters {
-                condition: Some(condition(&second_msg, "beta")),
-                ..Default::default()
-            },
+        common::filtered(QueryFilters {
+            condition: Some(condition(&second_msg, "beta")),
             ..Default::default()
-        },
+        }),
     );
     assert_eq!(second_condition.total_filtered_rows, 1);
     assert_eq!(
@@ -328,14 +322,11 @@ fn csv_original_cells_and_duplicate_columns_keep_their_values() {
     let first_scoped = common::query(
         &store,
         id,
-        QuerySpec {
-            filters: QueryFilters {
-                search: Some("second".to_string()),
-                search_columns: Some(vec![first_msg.clone()]),
-                ..Default::default()
-            },
+        common::filtered(QueryFilters {
+            search: Some("second".to_string()),
+            search_columns: Some(vec![first_msg.clone()]),
             ..Default::default()
-        },
+        }),
     );
     assert_eq!(
         first_scoped.total_filtered_rows, 0,
@@ -344,14 +335,11 @@ fn csv_original_cells_and_duplicate_columns_keep_their_values() {
     let second_scoped = common::query(
         &store,
         id,
-        QuerySpec {
-            filters: QueryFilters {
-                search: Some("second".to_string()),
-                search_columns: Some(vec![second_msg.clone()]),
-                ..Default::default()
-            },
+        common::filtered(QueryFilters {
+            search: Some("second".to_string()),
+            search_columns: Some(vec![second_msg.clone()]),
             ..Default::default()
-        },
+        }),
     );
     assert_eq!(second_scoped.total_filtered_rows, 1);
 
@@ -579,13 +567,10 @@ fn jsonl_pointer_paths_keep_collisions_apart() {
     let collision = common::query(
         &store,
         id,
-        QuerySpec {
-            filters: QueryFilters {
-                condition: Some(condition(&literal, "3")),
-                ..Default::default()
-            },
+        common::filtered(QueryFilters {
+            condition: Some(condition(&literal, "3")),
             ..Default::default()
-        },
+        }),
     );
     assert_eq!(collision.total_filtered_rows, 1);
     assert_eq!(collision.rows[0].row_index, 2);

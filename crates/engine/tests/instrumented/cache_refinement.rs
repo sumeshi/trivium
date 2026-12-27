@@ -11,7 +11,6 @@ use trivium_engine::{
     ops::{
         bulk::{bulk_preview, BulkAnnotatePayload},
         export::{export_project, ExportProjectPayload},
-        flags::{update_annotation, UpdateAnnotationPayload},
         projects::create_project,
         rows::{
             clear_result_cache, locate_project_row, query_project_rows, result_cache_stats,
@@ -77,14 +76,11 @@ impl Fixture {
     }
 
     fn base(&self) -> QuerySpec {
-        QuerySpec {
-            filters: QueryFilters {
-                search: Some("powershell".into()),
-                search_columns: Some(vec![self.col("command")]),
-                ..Default::default()
-            },
+        common::filtered(QueryFilters {
+            search: Some("powershell".into()),
+            search_columns: Some(vec![self.col("command")]),
             ..Default::default()
-        }
+        })
     }
 
     fn locate(&self, row_index: usize, spec: &QuerySpec) -> LocateRowResponse {
@@ -104,17 +100,15 @@ impl Fixture {
     }
 
     fn annotate(&self, row_index: usize, tag: &str, bookmarked: bool) {
-        update_annotation(
+        common::annotate(
             &self.store,
-            UpdateAnnotationPayload {
-                project_id: self.id,
-                row_index,
-                patch: AnnotationPatch {
-                    flag: Some("critical".into()),
-                    tags: Some(vec![tag.into()]),
-                    bookmarked: Some(bookmarked),
-                    ..Default::default()
-                },
+            self.id,
+            row_index,
+            AnnotationPatch {
+                flag: Some("critical".into()),
+                tags: Some(vec![tag.into()]),
+                bookmarked: Some(bookmarked),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -276,14 +270,11 @@ fn all_matching_bases_skip_satisfied_columns_without_a_candidate_mask() {
     let _guard = common::serial();
     clear_result_cache();
     let f = Fixture::csv();
-    let mut spec = QuerySpec {
-        filters: QueryFilters {
-            search: Some("r".into()),
-            search_columns: Some(vec![f.col("label")]),
-            ..Default::default()
-        },
+    let mut spec = common::filtered(QueryFilters {
+        search: Some("r".into()),
+        search_columns: Some(vec![f.col("label")]),
         ..Default::default()
-    };
+    });
     assert_eq!(f.locate(7, &spec).total_filtered_rows, 8);
     f.annotate(2, "review", false);
     spec.filters.condition = Some(clause(f.col("status"), Op::Eq, "keep"));

@@ -87,13 +87,10 @@ fn json_number_spelling_survives_preview_import_exact_search_and_csv_export() {
             let matched = common::query(
                 &store,
                 id,
-                QuerySpec {
-                    filters: QueryFilters {
-                        condition: Some(condition(reading, Op::Eq, number)),
-                        ..Default::default()
-                    },
+                common::filtered(QueryFilters {
+                    condition: Some(condition(reading, Op::Eq, number)),
                     ..Default::default()
-                },
+                }),
             );
             assert_eq!(matched.total_filtered_rows, 1, "{name}: {number}");
             assert_eq!(matched.rows[0].row_index, index, "{name}: {number}");
@@ -288,13 +285,10 @@ fn adjacent_long_integers_compare_without_rounding() {
     let hits = common::query(
         &store,
         id,
-        QuerySpec {
-            filters: QueryFilters {
-                condition: Some(condition(n, Op::Gt, "9007199254740992")),
-                ..Default::default()
-            },
+        common::filtered(QueryFilters {
+            condition: Some(condition(n, Op::Gt, "9007199254740992")),
             ..Default::default()
-        },
+        }),
     );
     assert_eq!(hits.total_filtered_rows, 3);
     assert!(hits
@@ -342,13 +336,10 @@ fn decimals_and_large_numeric_comparisons_preserve_exact_source_values() {
             &store,
             QueryRowsPayload {
                 project_id: id,
-                spec: QuerySpec {
-                    filters: QueryFilters {
-                        condition: Some(condition(n, op, "1")),
-                        ..Default::default()
-                    },
+                spec: common::filtered(QueryFilters {
+                    condition: Some(condition(n, op, "1")),
                     ..Default::default()
-                },
+                }),
                 offset: None,
                 limit: None,
             },
@@ -360,19 +351,16 @@ fn decimals_and_large_numeric_comparisons_preserve_exact_source_values() {
     let by_text = common::query(
         &store,
         id,
-        QuerySpec {
-            filters: QueryFilters {
-                condition: Some(Node::Group(Group {
-                    kind: GroupKind::Or,
-                    children: vec![
-                        condition(n, Op::Eq, "1.5"),
-                        condition(n, Op::Eq, "170141183460469231731687303715884105728"),
-                    ],
-                })),
-                ..Default::default()
-            },
+        common::filtered(QueryFilters {
+            condition: Some(Node::Group(Group {
+                kind: GroupKind::Or,
+                children: vec![
+                    condition(n, Op::Eq, "1.5"),
+                    condition(n, Op::Eq, "170141183460469231731687303715884105728"),
+                ],
+            })),
             ..Default::default()
-        },
+        }),
     );
     assert_eq!(by_text.total_filtered_rows, 2);
 }

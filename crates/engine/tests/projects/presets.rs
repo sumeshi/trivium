@@ -163,14 +163,11 @@ fn unscoped_rule_uses_the_restored_search_columns_after_reordering() {
     let page = common::query(
         &store,
         target,
-        ops::rows::QuerySpec {
-            filters: QueryFilters {
-                condition: loaded.condition,
-                search_columns: Some(loaded.filters.unwrap().search_columns),
-                ..Default::default()
-            },
+        common::filtered(QueryFilters {
+            condition: loaded.condition,
+            search_columns: Some(loaded.filters.unwrap().search_columns),
             ..Default::default()
-        },
+        }),
     );
     assert_eq!(page.total_filtered_rows, 1);
     assert_eq!(page.rows[0].row_index, 1);
@@ -231,14 +228,11 @@ fn joined_preset_keeps_explicit_and_all_column_order_after_reordering() {
         let page = common::query(
             &store,
             target,
-            ops::rows::QuerySpec {
-                filters: QueryFilters {
-                    condition: loaded.condition,
-                    search_columns: Some(scope),
-                    ..Default::default()
-                },
+            common::filtered(QueryFilters {
+                condition: loaded.condition,
+                search_columns: Some(scope),
                 ..Default::default()
-            },
+            }),
         );
         assert_eq!(page.total_filtered_rows, 1);
         assert_eq!(page.rows[0].row_index, 0);
@@ -757,18 +751,16 @@ fn filter_snapshot_survives_disk_reopen_and_reordered_source_query() {
             (6, "suspicious", true),
             (8, "", true),
         ] {
-            ops::flags::update_annotation(
+            common::annotate(
                 &store,
-                ops::flags::UpdateAnnotationPayload {
-                    project_id,
-                    row_index,
-                    patch: AnnotationPatch {
-                        flag: Some(flag.into()),
-                        memo: Some(Some("<XML>調査, \"quoted\"</XML>\r\n".into())),
-                        tags: Some(vec!["review".into()]),
-                        bookmarked: Some(bookmarked),
-                        ..Default::default()
-                    },
+                project_id,
+                row_index,
+                AnnotationPatch {
+                    flag: Some(flag.into()),
+                    memo: Some(Some("<XML>調査, \"quoted\"</XML>\r\n".into())),
+                    tags: Some(vec!["review".into()]),
+                    bookmarked: Some(bookmarked),
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -1185,13 +1177,10 @@ fn qualified_source_labels_keep_their_text_and_result_after_schema_reordering() 
     let page = common::page(
         &store,
         target,
-        ops::rows::QuerySpec {
-            filters: QueryFilters {
-                search: Some(filters.search),
-                ..Default::default()
-            },
+        common::filtered(QueryFilters {
+            search: Some(filters.search),
             ..Default::default()
-        },
+        }),
         0,
         10,
     );
@@ -1233,13 +1222,10 @@ fn qualified_unicode_labels_keep_their_text_and_result_after_schema_reordering()
     let page = common::page(
         &store,
         target,
-        ops::rows::QuerySpec {
-            filters: QueryFilters {
-                search: Some(filters.search),
-                ..Default::default()
-            },
+        common::filtered(QueryFilters {
+            search: Some(filters.search),
             ..Default::default()
-        },
+        }),
         0,
         10,
     );
@@ -1341,13 +1327,10 @@ fn a_portable_search_cannot_rebind_an_id_like_header_or_a_duplicate_header() {
                 &store,
                 ops::rows::QueryRowsPayload {
                     project_id,
-                    spec: ops::rows::QuerySpec {
-                        filters: QueryFilters {
-                            search: Some(search.into()),
-                            ..Default::default()
-                        },
+                    spec: common::filtered(QueryFilters {
+                        search: Some(search.into()),
                         ..Default::default()
-                    },
+                    }),
                     offset: None,
                     limit: Some(10),
                 },
@@ -1419,13 +1402,10 @@ fn preset_search_rejects_display_aliases_that_rebind_to_other_sources() {
             let page = common::query(
                 &store,
                 project_id,
-                ops::rows::QuerySpec {
-                    filters: QueryFilters {
-                        search: Some(search.into()),
-                        ..Default::default()
-                    },
+                common::filtered(QueryFilters {
+                    search: Some(search.into()),
                     ..Default::default()
-                },
+                }),
             );
             assert_eq!(page.total_filtered_rows, 1);
             page.rows[0].row_index
@@ -1503,13 +1483,10 @@ fn named_preset_search_preserves_matching_csv_and_json_fields() {
         let page = common::query(
             &store,
             target,
-            ops::rows::QuerySpec {
-                filters: QueryFilters {
-                    search: Some(filters.search),
-                    ..Default::default()
-                },
+            common::filtered(QueryFilters {
+                search: Some(filters.search),
                 ..Default::default()
-            },
+            }),
         );
         assert_eq!(page.total_filtered_rows, 1);
         assert_eq!(page.rows[0].row_index, 0);

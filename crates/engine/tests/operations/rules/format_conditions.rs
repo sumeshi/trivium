@@ -44,13 +44,10 @@ impl Fixture {
         common::page(
             &self.store,
             self.id,
-            QuerySpec {
-                filters: QueryFilters {
-                    condition: Some(node),
-                    ..Default::default()
-                },
+            common::filtered(QueryFilters {
+                condition: Some(node),
                 ..Default::default()
-            },
+            }),
             0,
             20,
         )
@@ -242,13 +239,10 @@ fn saved_csv_and_jsonl_queries_match_any_source_cell_then_negate_the_aggregate()
         let manual=Node::Condition(Condition {column:id.clone(),op:Op::Ne,values:vec!["r3".into()],negated:false});
         let combined=Node::Group(Group {kind:GroupKind::And,children:vec![manual,node.clone()]});
         assert_eq!(f.query(combined.clone()),[0,1]);
-        let spec=QuerySpec{
-            filters: QueryFilters {
+        let spec=common::filtered(QueryFilters {
                 condition:Some(combined),
                 ..Default::default()
-            },
-            ..Default::default()
-        };
+            });
         let destination=f.root.path().join("matched.csv");
         ops::export::export_project(&f.store,ExportProjectPayload {
             project_id:f.id,destination:destination.to_string_lossy().into_owned(),scope:Some("filtered".into()),
@@ -373,13 +367,10 @@ fn invalid_format_scope_is_rejected_and_missing_cells_have_normal_negation_seman
             &f.store,
             QueryRowsPayload {
                 project_id: f.id,
-                spec: QuerySpec {
-                    filters: QueryFilters {
-                        condition: Some(format(columns, &def, None, false)),
-                        ..Default::default()
-                    },
+                spec: common::filtered(QueryFilters {
+                    condition: Some(format(columns, &def, None, false)),
                     ..Default::default()
-                },
+                }),
                 offset: None,
                 limit: None,
             },

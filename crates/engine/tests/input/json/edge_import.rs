@@ -97,13 +97,10 @@ fn nested_empty_objects_survive_import_query_full_cell_reopen_and_csv_export() {
         let matches = common::query(
             &store,
             meta.id,
-            QuerySpec {
-                filters: QueryFilters {
-                    search: Some(format!("{context}:{{}}")),
-                    ..Default::default()
-                },
+            common::filtered(QueryFilters {
+                search: Some(format!("{context}:{{}}")),
                 ..Default::default()
-            },
+            }),
         );
         assert_eq!(
             matches

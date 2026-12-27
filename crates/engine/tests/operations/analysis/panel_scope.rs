@@ -11,7 +11,6 @@ use uuid::Uuid;
 
 use trivium_engine::jobs::JobContext;
 use trivium_engine::ops;
-use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::histogram::HistogramPayload;
 use trivium_engine::ops::logs::{
     count_log, open_logs_csv, LogCount, LogInput, LogQuery, OpenLogsPayload,
@@ -49,15 +48,13 @@ fn bookmark(store: &ProjectsStore, id: Uuid, row_index: usize) {
 }
 
 fn set_bookmark(store: &ProjectsStore, id: Uuid, row_index: usize, value: bool) {
-    update_annotation(
+    common::annotate(
         store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index,
-            patch: AnnotationPatch {
-                bookmarked: Some(value),
-                ..Default::default()
-            },
+        id,
+        row_index,
+        AnnotationPatch {
+            bookmarked: Some(value),
+            ..Default::default()
         },
     )
     .expect("bookmark failed");
@@ -226,13 +223,10 @@ fn stats_histogram_and_time_follow_bookmark_and_search_scope() {
     bookmark(&store, id, 1);
     bookmark(&store, id, 4);
 
-    let bookmarked = QuerySpec {
-        filters: QueryFilters {
-            bookmarked_only: Some(true),
-            ..Default::default()
-        },
+    let bookmarked = common::filtered(QueryFilters {
+        bookmarked_only: Some(true),
         ..Default::default()
-    };
+    });
     let stats = ops::stats::column_stats(
         &store,
         ColumnStatsPayload {
@@ -253,13 +247,10 @@ fn stats_histogram_and_time_follow_bookmark_and_search_scope() {
             project_id: id,
             column: ts_column.clone(),
             buckets: 6,
-            spec: QuerySpec {
-                filters: QueryFilters {
-                    bookmarked_only: Some(true),
-                    ..Default::default()
-                },
+            spec: common::filtered(QueryFilters {
+                bookmarked_only: Some(true),
                 ..Default::default()
-            },
+            }),
             focus: false,
             range: None,
         },
@@ -285,13 +276,10 @@ fn stats_histogram_and_time_follow_bookmark_and_search_scope() {
             session_minutes: 30,
             burst_window_seconds: 60,
             burst_min: 10,
-            spec: QuerySpec {
-                filters: QueryFilters {
-                    bookmarked_only: Some(true),
-                    ..Default::default()
-                },
+            spec: common::filtered(QueryFilters {
+                bookmarked_only: Some(true),
                 ..Default::default()
-            },
+            }),
         },
     )
     .expect("time analysis");
@@ -303,14 +291,11 @@ fn stats_histogram_and_time_follow_bookmark_and_search_scope() {
 
     // A search scoped to a column that does not contain the term yields no
     // rows, rather than falling back to the visible-column list.
-    let scoped = QuerySpec {
-        filters: QueryFilters {
-            search: Some("alpha".to_string()),
-            search_columns: Some(vec![id_column.clone()]),
-            ..Default::default()
-        },
+    let scoped = common::filtered(QueryFilters {
+        search: Some("alpha".to_string()),
+        search_columns: Some(vec![id_column.clone()]),
         ..Default::default()
-    };
+    });
     let scoped_stats = ops::stats::column_stats(
         &store,
         ColumnStatsPayload {
@@ -1023,15 +1008,13 @@ fn opening_matches_copies_the_annotations_that_selected_the_rows() {
     let other = store.clone();
     let change: ProgressFn = std::sync::Arc::new(move |progress| {
         if progress.message.as_deref() == Some("Evaluating query") {
-            update_annotation(
+            common::annotate(
                 &other,
-                UpdateAnnotationPayload {
-                    project_id,
-                    row_index: 0,
-                    patch: AnnotationPatch {
-                        bookmarked: Some(false),
-                        ..Default::default()
-                    },
+                project_id,
+                0,
+                AnnotationPatch {
+                    bookmarked: Some(false),
+                    ..Default::default()
                 },
             )
             .unwrap();

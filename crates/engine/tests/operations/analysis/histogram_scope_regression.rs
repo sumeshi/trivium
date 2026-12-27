@@ -11,10 +11,7 @@ use trivium_engine::{
     condition::{Condition, Group, GroupKind, Node, Op},
     jobs::JobContext,
     models::FlagEntry,
-    ops::{
-        self,
-        rows::{resolve_target, QuerySpec},
-    },
+    ops::{self, rows::resolve_target},
     store::ProjectsStore,
 };
 
@@ -76,18 +73,15 @@ fn assert_histogram_intervals(series: Series, buckets: usize, range: Option<(&st
             rows.len() as u64
         );
         for bucket in histogram.buckets {
-            let spec = QuerySpec {
-                filters: QueryFilters {
-                    condition: Some(bounds(
-                        series.name(),
-                        &bucket.start,
-                        &bucket.end,
-                        bucket.end_inclusive,
-                    )),
-                    ..Default::default()
-                },
+            let spec = common::filtered(QueryFilters {
+                condition: Some(bounds(
+                    series.name(),
+                    &bucket.start,
+                    &bucket.end,
+                    bucket.end_inclusive,
+                )),
                 ..Default::default()
-            };
+            });
             let target = resolve_target(
                 &frame,
                 &spec,

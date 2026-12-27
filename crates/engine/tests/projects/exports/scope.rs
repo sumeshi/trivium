@@ -15,7 +15,6 @@ use trivium_engine::jobs::{queue_job, request_cancel, JobContext, JobKind};
 use trivium_engine::ops::export::{
     export_project, export_project_with_job, ExportProjectPayload, ExportResult,
 };
-use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::projects::{self, CreateProjectPayload};
 use trivium_engine::ops::rows::{QueryFilters, QuerySpec};
 use trivium_engine::store::ProjectsStore;
@@ -146,15 +145,13 @@ fn sorted_export_keeps_large_notes_aligned_across_annotation_batches() {
     let root = directory.path();
     let id = create(&store, root);
     for row_index in [0, 2] {
-        update_annotation(
+        common::annotate(
             &store,
-            UpdateAnnotationPayload {
-                project_id: id,
-                row_index,
-                patch: AnnotationPatch {
-                    memo: Some(Some(row_index.to_string().repeat(4 * 1024 * 1024))),
-                    ..Default::default()
-                },
+            id,
+            row_index,
+            AnnotationPatch {
+                memo: Some(Some(row_index.to_string().repeat(4 * 1024 * 1024))),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -381,18 +378,16 @@ fn annotation_columns_are_independent_and_optional() {
     let (directory, store) = common::workspace();
     let root = directory.path();
     let id = create(&store, root);
-    update_annotation(
+    common::annotate(
         &store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index: 0,
-            patch: AnnotationPatch {
-                flag: Some("safe".to_string()),
-                memo: Some(Some("note".to_string())),
-                tags: Some(vec!["alpha".to_string(), "beta".to_string()]),
-                bookmarked: Some(true),
-                ..Default::default()
-            },
+        id,
+        0,
+        AnnotationPatch {
+            flag: Some("safe".to_string()),
+            memo: Some(Some("note".to_string())),
+            tags: Some(vec!["alpha".to_string(), "beta".to_string()]),
+            bookmarked: Some(true),
+            ..Default::default()
         },
     )
     .expect("annotation failed");
@@ -445,15 +440,13 @@ fn data_column_with_trivium_name_renames_the_annotation_column() {
                 1,beta,source-b\n";
     fs::write(&path, text).expect("failed to write fixture");
     let id = common::import(&store, &path);
-    update_annotation(
+    common::annotate(
         &store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index: 0,
-            patch: AnnotationPatch {
-                tags: Some(vec!["user-tag".to_string()]),
-                ..Default::default()
-            },
+        id,
+        0,
+        AnnotationPatch {
+            tags: Some(vec!["user-tag".to_string()]),
+            ..Default::default()
         },
     )
     .expect("annotation failed");
@@ -682,18 +675,16 @@ fn export_then_restore_roundtrips_tags_bookmark_and_memo() {
     let (directory, store) = common::workspace();
     let root = directory.path();
     let id = create(&store, root);
-    update_annotation(
+    common::annotate(
         &store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index: 1,
-            patch: AnnotationPatch {
-                flag: Some("critical".to_string()),
-                memo: Some(Some("triage".to_string())),
-                tags: Some(vec!["host".to_string(), "triage".to_string()]),
-                bookmarked: Some(true),
-                ..Default::default()
-            },
+        id,
+        1,
+        AnnotationPatch {
+            flag: Some("critical".to_string()),
+            memo: Some(Some("triage".to_string())),
+            tags: Some(vec!["host".to_string(), "triage".to_string()]),
+            bookmarked: Some(true),
+            ..Default::default()
         },
     )
     .expect("annotation failed");

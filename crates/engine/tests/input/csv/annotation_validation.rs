@@ -11,7 +11,6 @@ use trivium_engine::{
     jobs::JobContext,
     ops::{
         export::{export_project, ExportProjectPayload},
-        flags::{update_annotation, UpdateAnnotationPayload},
         import_preview::{preview_import, PreviewImportPayload},
         projects::{create_project, load_project, CreateProjectPayload, ProjectRequest},
     },
@@ -125,15 +124,13 @@ fn data_only_export_warns_about_original_notes_and_can_omit_them_by_source_id() 
     let project = create_project(&store, payload(&path, true)).unwrap();
     assert!(project.meta.import_report.unwrap().warnings.is_empty());
     let project_id = project.meta.id;
-    update_annotation(
+    common::annotate(
         &store,
-        UpdateAnnotationPayload {
-            project_id,
-            row_index: 0,
-            patch: AnnotationPatch {
-                memo: Some(None),
-                ..Default::default()
-            },
+        project_id,
+        0,
+        AnnotationPatch {
+            memo: Some(None),
+            ..Default::default()
         },
     )
     .unwrap();

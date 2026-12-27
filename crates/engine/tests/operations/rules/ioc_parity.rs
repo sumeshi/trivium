@@ -11,7 +11,6 @@ use csv::ReaderBuilder;
 
 use trivium_engine::models::IocEntry;
 use trivium_engine::ops;
-use trivium_engine::ops::flags::UpdateAnnotationPayload;
 use trivium_engine::ops::iocs::SaveIocsPayload;
 use trivium_engine::ops::projects::ProjectRequest;
 use trivium_engine::ops::rows::QuerySpec;
@@ -55,16 +54,14 @@ fn setup() -> (tempfile::TempDir, ProjectsStore, uuid::Uuid) {
         (5usize, "safe", None),
         (6usize, "", Some("memo only")),
     ] {
-        ops::flags::update_annotation(
+        common::annotate(
             &store,
-            UpdateAnnotationPayload {
-                project_id: id,
-                row_index,
-                patch: AnnotationPatch {
-                    flag: Some(flag.to_string()),
-                    memo: memo.map(|m| Some(m.to_string())),
-                    ..Default::default()
-                },
+            id,
+            row_index,
+            AnnotationPatch {
+                flag: Some(flag.to_string()),
+                memo: memo.map(|m| Some(m.to_string())),
+                ..Default::default()
             },
         )
         .expect("failed to set user flag");

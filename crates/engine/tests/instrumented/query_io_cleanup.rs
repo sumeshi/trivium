@@ -11,12 +11,9 @@ use uuid::Uuid;
 use trivium_engine::{
     jobs::{queue_job, request_cancel, JobContext, JobKind, ProgressFn},
     models::UpdateFlagResponse,
-    ops::{
-        flags::{update_annotation, UpdateAnnotationPayload},
-        rows::{
-            locate_project_row, locate_project_row_with_job, reset_resolve_count, resolve_count,
-            LocateRowPayload, QueryRowsResponse, QuerySpec,
-        },
+    ops::rows::{
+        locate_project_row, locate_project_row_with_job, reset_resolve_count, resolve_count,
+        LocateRowPayload, QueryRowsResponse, QuerySpec,
     },
     project_io::{read_page_rows_dataframe, read_page_rows_dataframe_with_job},
     store::ProjectsStore,
@@ -53,18 +50,16 @@ impl Fixture {
         bookmarked: bool,
         tags: &[&str],
     ) -> UpdateFlagResponse {
-        update_annotation(
+        common::annotate(
             &self.store,
-            UpdateAnnotationPayload {
-                project_id: self.id,
-                row_index: row,
-                patch: AnnotationPatch {
-                    flag: Some(flag.into()),
-                    memo: Some(Some(format!("Note <row-{row}>"))),
-                    tags: Some(tags.iter().map(|tag| (*tag).into()).collect()),
-                    bookmarked: Some(bookmarked),
-                    ..Default::default()
-                },
+            self.id,
+            row,
+            AnnotationPatch {
+                flag: Some(flag.into()),
+                memo: Some(Some(format!("Note <row-{row}>"))),
+                tags: Some(tags.iter().map(|tag| (*tag).into()).collect()),
+                bookmarked: Some(bookmarked),
+                ..Default::default()
             },
         )
         .unwrap()
@@ -102,13 +97,10 @@ fn portable_case_copies_keep_independent_cached_bookmarks() {
     let left = first.annotate(0, "safe", true, &[]);
     let right = second.annotate(2, "safe", true, &[]);
     assert_eq!(left.revision, right.revision);
-    let bookmarks = QuerySpec {
-        filters: QueryFilters {
-            bookmarked_only: Some(true),
-            ..Default::default()
-        },
+    let bookmarks = common::filtered(QueryFilters {
+        bookmarked_only: Some(true),
         ..Default::default()
-    };
+    });
     assert_eq!(row_ids(&first.query(bookmarks.clone())), [0]);
     let narrowed = QuerySpec {
         filters: QueryFilters {
@@ -126,13 +118,10 @@ fn portable_case_copies_keep_independent_cached_bookmarks() {
 fn data_only_cached_pages_keep_current_annotations_and_distinct_counts() {
     let _guard = common::serial();
     let fixture = Fixture::new();
-    let spec = QuerySpec {
-        filters: QueryFilters {
-            search: Some("NAME:keep".into()),
-            ..Default::default()
-        },
+    let spec = common::filtered(QueryFilters {
+        search: Some("NAME:keep".into()),
         ..Default::default()
-    };
+    });
     reset_resolve_count();
     assert_eq!(row_ids(&fixture.query(spec.clone())), [0, 2, 4, 5]);
     assert_eq!(resolve_count(), 1);
@@ -169,33 +158,24 @@ fn annotation_dependent_membership_changes_after_each_cached_snapshot() {
     for (row, spec) in [
         (
             2,
-            QuerySpec {
-                filters: QueryFilters {
-                    flag_filter: Some("critical".into()),
-                    ..Default::default()
-                },
+            common::filtered(QueryFilters {
+                flag_filter: Some("critical".into()),
                 ..Default::default()
-            },
+            }),
         ),
         (
             3,
-            QuerySpec {
-                filters: QueryFilters {
-                    bookmarked_only: Some(true),
-                    ..Default::default()
-                },
+            common::filtered(QueryFilters {
+                bookmarked_only: Some(true),
                 ..Default::default()
-            },
+            }),
         ),
         (
             4,
-            QuerySpec {
-                filters: QueryFilters {
-                    search: Some("@tag:review".into()),
-                    ..Default::default()
-                },
+            common::filtered(QueryFilters {
+                search: Some("@tag:review".into()),
                 ..Default::default()
-            },
+            }),
         ),
     ] {
         let before = fixture.query(spec.clone());

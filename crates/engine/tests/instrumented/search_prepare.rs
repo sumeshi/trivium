@@ -64,15 +64,12 @@ fn spec(
     search_columns: Option<Vec<String>>,
     condition: Option<Node>,
 ) -> QuerySpec {
-    QuerySpec {
-        filters: QueryFilters {
-            search: search.map(str::to_string),
-            search_columns,
-            condition,
-            ..Default::default()
-        },
+    common::filtered(QueryFilters {
+        search: search.map(str::to_string),
+        search_columns,
+        condition,
         ..Default::default()
-    }
+    })
 }
 
 fn condition(column: String, op: Op, values: &[&str]) -> Node {

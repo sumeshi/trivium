@@ -11,7 +11,6 @@ use trivium_engine::ops;
 use trivium_engine::ops::bulk::{
     bulk_preview, bulk_undo, bulk_update, BulkAnnotatePayload, BulkUndoPayload,
 };
-use trivium_engine::ops::flags::UpdateAnnotationPayload;
 use trivium_engine::ops::projects::ProjectRequest;
 use trivium_engine::ops::rows::{
     clear_result_cache, query_project_rows, reset_resolve_count, resolve_count, result_cache_stats,
@@ -60,17 +59,15 @@ fn update(
     memo: Option<&str>,
     bookmarked: Option<bool>,
 ) {
-    ops::flags::update_annotation(
+    common::annotate(
         store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index,
-            patch: AnnotationPatch {
-                flag: flag.map(str::to_string),
-                memo: memo.map(|text| Some(text.to_string())),
-                bookmarked,
-                ..Default::default()
-            },
+        id,
+        row_index,
+        AnnotationPatch {
+            flag: flag.map(str::to_string),
+            memo: memo.map(|text| Some(text.to_string())),
+            bookmarked,
+            ..Default::default()
         },
     )
     .expect("failed to update annotation");
@@ -112,13 +109,10 @@ fn changed_condition_returns_new_ids_without_mixing() {
     let first = common::page(
         &store,
         id,
-        QuerySpec {
-            filters: QueryFilters {
-                search: Some("special-a".to_string()),
-                ..Default::default()
-            },
+        common::filtered(QueryFilters {
+            search: Some("special-a".to_string()),
             ..Default::default()
-        },
+        }),
         0,
         PAGE,
     );
@@ -127,13 +121,10 @@ fn changed_condition_returns_new_ids_without_mixing() {
     let second = common::page(
         &store,
         id,
-        QuerySpec {
-            filters: QueryFilters {
-                search: Some("special-b".to_string()),
-                ..Default::default()
-            },
+        common::filtered(QueryFilters {
+            search: Some("special-b".to_string()),
             ..Default::default()
-        },
+        }),
         0,
         PAGE,
     );
@@ -143,13 +134,10 @@ fn changed_condition_returns_new_ids_without_mixing() {
     let again = common::page(
         &store,
         id,
-        QuerySpec {
-            filters: QueryFilters {
-                search: Some("special-a".to_string()),
-                ..Default::default()
-            },
+        common::filtered(QueryFilters {
+            search: Some("special-a".to_string()),
             ..Default::default()
-        },
+        }),
         0,
         PAGE,
     );
@@ -161,24 +149,21 @@ fn changed_condition_returns_new_ids_without_mixing() {
 fn edits_preserve_only_results_whose_annotation_predicates_still_match() {
     let _guard = cache_test_guard();
     let (_root, store, id) = setup_project();
-    let search = |text: &str| QuerySpec {
-        filters: QueryFilters {
+    let search = |text: &str| {
+        common::filtered(QueryFilters {
             search: Some(text.into()),
             ..Default::default()
-        },
-        ..Default::default()
+        })
     };
     let read = |spec: &QuerySpec| common::page(&store, id, spec.clone(), 0, PAGE);
     let tag = |value: &str| {
-        ops::flags::update_annotation(
+        common::annotate(
             &store,
-            UpdateAnnotationPayload {
-                project_id: id,
-                row_index: 3,
-                patch: AnnotationPatch {
-                    add_tags: vec![value.into()],
-                    ..Default::default()
-                },
+            id,
+            3,
+            AnnotationPatch {
+                add_tags: vec![value.into()],
+                ..Default::default()
             },
         )
         .unwrap();
@@ -228,27 +213,22 @@ fn mixed_tag_alternatives_keep_matching_rows_but_recheck_unknown_source_terms() 
         common::page(
             &store,
             id,
-            QuerySpec {
-                filters: QueryFilters {
-                    search: Some(search.into()),
-                    ..Default::default()
-                },
+            common::filtered(QueryFilters {
+                search: Some(search.into()),
                 ..Default::default()
-            },
+            }),
             0,
             PAGE,
         )
     };
     let set = |row_index, tags: &[&str]| {
-        ops::flags::update_annotation(
+        common::annotate(
             &store,
-            UpdateAnnotationPayload {
-                project_id: id,
-                row_index,
-                patch: AnnotationPatch {
-                    tags: Some(tags.iter().map(|s| s.to_string()).collect()),
-                    ..Default::default()
-                },
+            id,
+            row_index,
+            AnnotationPatch {
+                tags: Some(tags.iter().map(|s| s.to_string()).collect()),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -286,13 +266,10 @@ fn annotation_filters_miss_after_an_annotation_update() {
     let _guard = cache_test_guard();
     let (_root, store, id) = setup_project();
 
-    let priority = QuerySpec {
-        filters: QueryFilters {
-            flag_filter: Some("suspicious|critical".to_string()),
-            ..Default::default()
-        },
+    let priority = common::filtered(QueryFilters {
+        flag_filter: Some("suspicious|critical".to_string()),
         ..Default::default()
-    };
+    });
     let before = common::page(&store, id, priority.clone(), 0, PAGE);
     assert_eq!(before.total_filtered_rows, 0);
     assert_eq!(resolve_count(), 1);
@@ -307,13 +284,10 @@ fn annotation_filters_miss_after_an_annotation_update() {
     assert_eq!(kept.rows[0].flag, "suspicious");
     assert_eq!(resolve_count(), 2);
 
-    let bookmarked = QuerySpec {
-        filters: QueryFilters {
-            bookmarked_only: Some(true),
-            ..Default::default()
-        },
+    let bookmarked = common::filtered(QueryFilters {
+        bookmarked_only: Some(true),
         ..Default::default()
-    };
+    });
     let before = common::page(&store, id, bookmarked.clone(), 0, PAGE);
     assert_eq!(before.total_filtered_rows, 0);
     assert_eq!(resolve_count(), 3);
@@ -338,13 +312,10 @@ fn cold_and_cached_pages_reject_a_missing_annotation_generation() {
     update(&store, id, 0, Some("critical"), None, None);
     let key = "annotation_version";
     let generation = load_setting_bytes(&dir, key).unwrap().unwrap();
-    let search = QuerySpec {
-        filters: QueryFilters {
-            search: Some("special".into()),
-            ..Default::default()
-        },
+    let search = common::filtered(QueryFilters {
+        search: Some("special".into()),
         ..Default::default()
-    };
+    });
     for offset in [0, PAGE] {
         remove_setting(&dir, key).unwrap();
         for query_spec in [QuerySpec::default(), search.clone(), spec.clone()] {
@@ -418,12 +389,11 @@ fn memo_and_flag_updates_keep_a_data_only_result_cached() {
 fn each_project_keeps_eight_recent_searches_and_the_ninth_evicts_the_lru() {
     let _guard = cache_test_guard();
     let (_root, store, id) = setup_project();
-    let spec = |row| QuerySpec {
-        filters: QueryFilters {
+    let spec = |row| {
+        common::filtered(QueryFilters {
             search: Some(format!("r{row:02}")),
             ..Default::default()
-        },
-        ..Default::default()
+        })
     };
     for row in 0..8 {
         assert_eq!(
@@ -481,13 +451,10 @@ fn filtered_data_only_hit_refreshes_the_result_internal_flagged_count() {
     let _guard = cache_test_guard();
     let (_root, store, id) = setup_project();
 
-    let spec = QuerySpec {
-        filters: QueryFilters {
-            search: Some("special-a".to_string()),
-            ..Default::default()
-        },
+    let spec = common::filtered(QueryFilters {
+        search: Some("special-a".to_string()),
         ..Default::default()
-    };
+    });
     let first = common::page(&store, id, spec.clone(), 0, PAGE);
     assert_eq!(first.total_filtered_rows, 1);
     assert_eq!(first.annotated_filtered, 0);
@@ -559,13 +526,10 @@ fn cold_and_cached_pages_only_decode_visible_annotations_after_edits() {
         ops::rows::LocateRowPayload {
             project_id: id,
             row_index: 50,
-            spec: QuerySpec {
-                filters: QueryFilters {
-                    search: Some("special".into()),
-                    ..Default::default()
-                },
+            spec: common::filtered(QueryFilters {
+                search: Some("special".into()),
                 ..Default::default()
-            },
+            }),
         },
     )
     .unwrap();
@@ -582,13 +546,10 @@ fn undo_invalidates_a_flag_filtered_result() {
     let _guard = cache_test_guard();
     let (_root, store, id) = setup_project();
 
-    let priority = QuerySpec {
-        filters: QueryFilters {
-            flag_filter: Some("suspicious|critical".to_string()),
-            ..Default::default()
-        },
+    let priority = common::filtered(QueryFilters {
+        flag_filter: Some("suspicious|critical".to_string()),
         ..Default::default()
-    };
+    });
     let before = common::page(&store, id, priority.clone(), 0, PAGE);
     assert_eq!(before.total_filtered_rows, 0);
     assert_eq!(resolve_count(), 1);

@@ -7,7 +7,6 @@ use trivium_engine::{
     ops::{
         self,
         export::ExportProjectPayload,
-        flags::{update_annotation, UpdateAnnotationPayload},
         histogram::HistogramPayload,
         rows::{QueryFilters, QuerySpec, ResultRequest},
         stats::ColumnStatsPayload,
@@ -53,16 +52,14 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
     let id = common::import(&store, &path);
     let ids = common::column_ids(&store, id);
     for row in [3, 9999, 19998] {
-        update_annotation(
+        common::annotate(
             &store,
-            UpdateAnnotationPayload {
-                project_id: id,
-                row_index: row,
-                patch: AnnotationPatch {
-                    flag: Some("critical".into()),
-                    memo: Some(Some(format!("memo {row}\n\"quoted\""))),
-                    ..Default::default()
-                },
+            id,
+            row,
+            AnnotationPatch {
+                flag: Some("critical".into()),
+                memo: Some(Some(format!("memo {row}\n\"quoted\""))),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -228,16 +225,14 @@ fn dense_time_and_histogram_scans_respect_exclusions_and_source_ids_across_batch
     let store = ProjectsStore::new(root.path().to_owned()).unwrap();
     let id = common::import(&store, &path);
     let ids = common::column_ids(&store, id);
-    update_annotation(
+    common::annotate(
         &store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index: 2 * PROJECT_BATCH_ROWS,
-            patch: AnnotationPatch {
-                flag: Some("critical".into()),
-                tags: Some(vec!["final".into()]),
-                ..Default::default()
-            },
+        id,
+        2 * PROJECT_BATCH_ROWS,
+        AnnotationPatch {
+            flag: Some("critical".into()),
+            tags: Some(vec!["final".into()]),
+            ..Default::default()
         },
     )
     .unwrap();

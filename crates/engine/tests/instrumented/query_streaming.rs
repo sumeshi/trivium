@@ -12,7 +12,6 @@ use trivium_engine::{
         self,
         bulk::BulkAnnotatePayload,
         export::ExportProjectPayload,
-        flags::UpdateAnnotationPayload,
         rows::{
             clear_result_cache, locate_project_row, resolve_count, resolve_project_target,
             resolve_target, LocateRowPayload, QuerySpec,
@@ -241,17 +240,15 @@ fn streaming_search_matches_full_frame_across_batch_boundaries_and_annotation_re
         DEFAULT_BATCH_ROWS + 1,
         ROWS - 1,
     ] {
-        ops::flags::update_annotation(
+        common::annotate(
             &fixture.store,
-            UpdateAnnotationPayload {
-                project_id: fixture.id,
-                row_index: row,
-                patch: AnnotationPatch {
-                    flag: Some(if row % 2 == 0 { "critical" } else { "safe" }.into()),
-                    tags: Some(vec!["review".into()]),
-                    bookmarked: Some(row % 2 == 0),
-                    ..Default::default()
-                },
+            fixture.id,
+            row,
+            AnnotationPatch {
+                flag: Some(if row % 2 == 0 { "critical" } else { "safe" }.into()),
+                tags: Some(vec!["review".into()]),
+                bookmarked: Some(row % 2 == 0),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -263,53 +260,35 @@ fn streaming_search_matches_full_frame_across_batch_boundaries_and_annotation_re
     let all_columns = fixture.columns.values().cloned().collect::<Vec<_>>();
     let cohort = common::id(&fixture.columns, "cohort");
     for spec in [
-        QuerySpec {
-            filters: QueryFilters {
-                search: Some("keep".into()),
-                search_columns: Some(vec![cohort.clone()]),
-                ..Default::default()
-            },
+        common::filtered(QueryFilters {
+            search: Some("keep".into()),
+            search_columns: Some(vec![cohort.clone()]),
             ..Default::default()
-        },
-        QuerySpec {
-            filters: QueryFilters {
-                search: Some("keep @tag:review".into()),
-                search_columns: Some(vec![cohort.clone()]),
-                ..Default::default()
-            },
+        }),
+        common::filtered(QueryFilters {
+            search: Some("keep @tag:review".into()),
+            search_columns: Some(vec![cohort.clone()]),
             ..Default::default()
-        },
-        QuerySpec {
-            filters: QueryFilters {
-                search: Some("@tag:review".into()),
-                ..Default::default()
-            },
+        }),
+        common::filtered(QueryFilters {
+            search: Some("@tag:review".into()),
             ..Default::default()
-        },
-        QuerySpec {
-            filters: QueryFilters {
-                search: Some("-@tag:review".into()),
-                ..Default::default()
-            },
+        }),
+        common::filtered(QueryFilters {
+            search: Some("-@tag:review".into()),
             ..Default::default()
-        },
-        QuerySpec {
-            filters: QueryFilters {
-                search: Some("keep".into()),
-                search_columns: Some(vec![cohort.clone()]),
-                flag_filter: Some("critical|none".into()),
-                ..Default::default()
-            },
+        }),
+        common::filtered(QueryFilters {
+            search: Some("keep".into()),
+            search_columns: Some(vec![cohort.clone()]),
+            flag_filter: Some("critical|none".into()),
             ..Default::default()
-        },
-        QuerySpec {
-            filters: QueryFilters {
-                flag_filter: Some("critical".into()),
-                bookmarked_only: Some(true),
-                ..Default::default()
-            },
+        }),
+        common::filtered(QueryFilters {
+            flag_filter: Some("critical".into()),
+            bookmarked_only: Some(true),
             ..Default::default()
-        },
+        }),
     ] {
         let reference =
             resolve_target(&frame, &spec, &all_columns, &flags, &JobContext::none()).unwrap();
@@ -364,25 +343,20 @@ fn streaming_search_matches_full_frame_across_batch_boundaries_and_annotation_re
             "Repeated query rescanned {spec:?}"
         );
     }
-    let spec = QuerySpec {
-        filters: QueryFilters {
-            search: Some("keep".into()),
-            search_columns: Some(vec![cohort]),
-            ..Default::default()
-        },
+    let spec = common::filtered(QueryFilters {
+        search: Some("keep".into()),
+        search_columns: Some(vec![cohort]),
         ..Default::default()
-    };
+    });
     let before =
         resolve_project_target(&fixture.store, fixture.id, &spec, &JobContext::none()).unwrap();
-    ops::flags::update_annotation(
+    common::annotate(
         &fixture.store,
-        UpdateAnnotationPayload {
-            project_id: fixture.id,
-            row_index: PROJECT_BATCH_ROWS + 4,
-            patch: AnnotationPatch {
-                flag: Some("critical".into()),
-                ..Default::default()
-            },
+        fixture.id,
+        PROJECT_BATCH_ROWS + 4,
+        AnnotationPatch {
+            flag: Some("critical".into()),
+            ..Default::default()
         },
     )
     .unwrap();
@@ -499,13 +473,10 @@ fn cancellation_after_decoding_never_publishes_a_partial_streamed_result() {
         contents.push_str(&format!("r{row},keep {}\n", "x".repeat(512)));
     }
     let fixture = Fixture::new("csv", &contents);
-    let spec = QuerySpec {
-        filters: QueryFilters {
-            search: Some("keep".into()),
-            ..Default::default()
-        },
+    let spec = common::filtered(QueryFilters {
+        search: Some("keep".into()),
         ..Default::default()
-    };
+    });
     clear_result_cache();
     reset_project_read_counters();
     let guard = queue_job(JobKind::Query, Some(fixture.id)).unwrap();
@@ -562,16 +533,14 @@ fn page_responses_report_the_annotation_snapshot_revision_on_all_query_paths() {
     let fixture = Fixture::new("csv", "id,message\nr0,keep\nr1,drop\nr2,keep\n");
     let query = |spec: QuerySpec| common::page(&fixture.store, fixture.id, spec, 0, 20);
     let update = |row_index: usize, flag: &str, memo: &str| {
-        ops::flags::update_annotation(
+        common::annotate(
             &fixture.store,
-            UpdateAnnotationPayload {
-                project_id: fixture.id,
-                row_index,
-                patch: AnnotationPatch {
-                    flag: Some(flag.into()),
-                    memo: Some(Some(memo.into())),
-                    ..Default::default()
-                },
+            fixture.id,
+            row_index,
+            AnnotationPatch {
+                flag: Some(flag.into()),
+                memo: Some(Some(memo.into())),
+                ..Default::default()
             },
         )
         .unwrap()
@@ -590,13 +559,10 @@ fn page_responses_report_the_annotation_snapshot_revision_on_all_query_paths() {
         (1, 1)
     );
 
-    let spec = QuerySpec {
-        filters: QueryFilters {
-            search: Some("keep".into()),
-            ..Default::default()
-        },
+    let spec = common::filtered(QueryFilters {
+        search: Some("keep".into()),
         ..Default::default()
-    };
+    });
     clear_result_cache();
     let cold = query(spec.clone());
     let cached = query(spec.clone());

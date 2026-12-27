@@ -7,7 +7,6 @@ use trivium_engine::ops::rows::QueryFilters;
 
 use trivium_engine::import::csv::MAX_CSV_COLUMNS;
 use trivium_engine::ops::export::{export_project, ExportProjectPayload};
-use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::projects;
 use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::ops::rows::QuerySpec;
@@ -272,17 +271,15 @@ fn input_flag_and_memo_columns_survive_export_with_annotations() {
 
     let id = common::import(&store, &path);
 
-    update_annotation(
+    common::annotate(
         &store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index: 0,
-            patch: AnnotationPatch {
-                flag: Some("safe".to_string()),
-                memo: Some(Some("investigated".to_string())),
-                tags: Some(vec!["alpha".to_string()]),
-                ..Default::default()
-            },
+        id,
+        0,
+        AnnotationPatch {
+            flag: Some("safe".to_string()),
+            memo: Some(Some("investigated".to_string())),
+            tags: Some(vec!["alpha".to_string()]),
+            ..Default::default()
         },
     )
     .expect("failed to annotate row");
@@ -465,15 +462,13 @@ fn export_with_annotations_rejects_a_record_too_large_to_reimport() {
     let project = projects::create_project(&store, common::import_payload(&source))
         .unwrap()
         .meta;
-    update_annotation(
+    common::annotate(
         &store,
-        UpdateAnnotationPayload {
-            project_id: project.id,
-            row_index: 0,
-            patch: AnnotationPatch {
-                memo: Some(Some("x".repeat(3 * 1024 * 1024))),
-                ..Default::default()
-            },
+        project.id,
+        0,
+        AnnotationPatch {
+            memo: Some(Some("x".repeat(3 * 1024 * 1024))),
+            ..Default::default()
         },
     )
     .unwrap();

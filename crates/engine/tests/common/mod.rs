@@ -10,11 +10,14 @@ use std::path::Path;
 
 use uuid::Uuid;
 
-use trivium_engine::models::ProjectRow;
+use trivium_engine::annotation::AnnotationPatch;
+use trivium_engine::error::AppError;
+use trivium_engine::models::{ProjectRow, UpdateFlagResponse};
 use trivium_engine::ops::export::ExportProjectPayload;
+use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::projects::{self, CreateProjectPayload, ProjectRequest};
 use trivium_engine::ops::rows::{
-    query_project_rows, QueryRowsPayload, QueryRowsResponse, QuerySpec,
+    query_project_rows, QueryFilters, QueryRowsPayload, QueryRowsResponse, QuerySpec,
 };
 use trivium_engine::store::ProjectsStore;
 
@@ -61,6 +64,22 @@ pub fn export_payload(project_id: Uuid, path: &Path) -> ExportProjectPayload {
     }
 }
 
+pub fn annotate(
+    store: &ProjectsStore,
+    project_id: Uuid,
+    row_index: usize,
+    patch: AnnotationPatch,
+) -> Result<UpdateFlagResponse, AppError> {
+    update_annotation(
+        store,
+        UpdateAnnotationPayload {
+            project_id,
+            row_index,
+            patch,
+        },
+    )
+}
+
 /// Maps original source name (CSV header / JSON Pointer) to internal column id.
 pub fn column_ids(store: &ProjectsStore, project_id: Uuid) -> HashMap<String, String> {
     let loaded = projects::load_project(store, ProjectRequest { project_id })
@@ -89,6 +108,13 @@ pub fn search(ids: &HashMap<String, String>, column: &str, expression: &str) -> 
 /// Exact text of one cell, or `None` for null/missing.
 pub fn cell_text<'a>(row: &'a ProjectRow, column: &str) -> Option<&'a str> {
     row.cells.get(column).and_then(|cell| cell.text.as_deref())
+}
+
+pub fn filtered(filters: QueryFilters) -> QuerySpec {
+    QuerySpec {
+        filters,
+        ..Default::default()
+    }
 }
 
 #[track_caller]

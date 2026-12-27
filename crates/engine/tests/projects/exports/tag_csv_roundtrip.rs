@@ -8,7 +8,6 @@ use trivium_engine::ops::rows::QueryFilters;
 
 use trivium_engine::ops::{
     export::{export_project, ExportProjectPayload},
-    flags::{update_annotation, UpdateAnnotationPayload},
     projects::{create_project, CreateProjectPayload},
     rows::QuerySpec,
 };
@@ -64,18 +63,16 @@ fn special_tag_names_survive_export_restore_and_exact_tag_search() {
     .into_iter()
     .map(str::to_owned)
     .collect::<Vec<_>>();
-    update_annotation(
+    common::annotate(
         &store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index: 0,
-            patch: AnnotationPatch {
-                flag: Some("critical".into()),
-                memo: Some(Some("original note".into())),
-                tags: Some(tags.clone()),
-                bookmarked: Some(true),
-                ..Default::default()
-            },
+        id,
+        0,
+        AnnotationPatch {
+            flag: Some("critical".into()),
+            memo: Some(Some("original note".into())),
+            tags: Some(tags.clone()),
+            bookmarked: Some(true),
+            ..Default::default()
         },
     )
     .unwrap();
@@ -116,13 +113,10 @@ fn special_tag_names_survive_export_restore_and_exact_tag_search() {
         let results = common::query(
             &store,
             restored,
-            QuerySpec {
-                filters: QueryFilters {
-                    search: Some(search.into()),
-                    ..Default::default()
-                },
+            common::filtered(QueryFilters {
+                search: Some(search.into()),
                 ..Default::default()
-            },
+            }),
         );
         assert_eq!(results.total_filtered_rows, expected, "{search}");
     }
@@ -234,18 +228,16 @@ fn repeated_exports_restore_latest_annotations_despite_canonical_and_suffixed_so
         );
         let initial = import(&store, &source, false).unwrap();
         for row in [0, 1] {
-            update_annotation(
+            common::annotate(
                 &store,
-                UpdateAnnotationPayload {
-                    project_id: initial,
-                    row_index: row,
-                    patch: AnnotationPatch {
-                        flag: Some("safe".into()),
-                        memo: Some(Some("first investigation note".into())),
-                        tags: Some(vec!["first investigation tag".into()]),
-                        bookmarked: Some(true),
-                        ..Default::default()
-                    },
+                initial,
+                row,
+                AnnotationPatch {
+                    flag: Some("safe".into()),
+                    memo: Some(Some("first investigation note".into())),
+                    tags: Some(vec!["first investigation tag".into()]),
+                    bookmarked: Some(true),
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -288,37 +280,33 @@ fn repeated_exports_restore_latest_annotations_despite_canonical_and_suffixed_so
                 );
                 assert_eq!(restored[&0].tags, ["first investigation tag"]);
                 assert!(restored[&0].bookmarked);
-                update_annotation(
+                common::annotate(
                     &store,
-                    UpdateAnnotationPayload {
-                        project_id: current,
-                        row_index: 0,
-                        patch: AnnotationPatch {
-                            flag: Some("critical".into()),
-                            memo: Some(Some("latest <note>\n<alice@example.org>".into())),
-                            tags: Some(vec![
-                                "latest;exact".into(),
-                                r#"["literal"]"#.into(),
-                                " padded ".into(),
-                            ]),
-                            bookmarked: Some(false),
-                            ..Default::default()
-                        },
+                    current,
+                    0,
+                    AnnotationPatch {
+                        flag: Some("critical".into()),
+                        memo: Some(Some("latest <note>\n<alice@example.org>".into())),
+                        tags: Some(vec![
+                            "latest;exact".into(),
+                            r#"["literal"]"#.into(),
+                            " padded ".into(),
+                        ]),
+                        bookmarked: Some(false),
+                        ..Default::default()
                     },
                 )
                 .unwrap();
-                update_annotation(
+                common::annotate(
                     &store,
-                    UpdateAnnotationPayload {
-                        project_id: current,
-                        row_index: 1,
-                        patch: AnnotationPatch {
-                            flag: Some(String::new()),
-                            memo: Some(None),
-                            tags: Some(Vec::new()),
-                            bookmarked: Some(false),
-                            ..Default::default()
-                        },
+                    current,
+                    1,
+                    AnnotationPatch {
+                        flag: Some(String::new()),
+                        memo: Some(None),
+                        tags: Some(Vec::new()),
+                        bookmarked: Some(false),
+                        ..Default::default()
                     },
                 )
                 .unwrap();

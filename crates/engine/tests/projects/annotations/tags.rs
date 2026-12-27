@@ -12,7 +12,6 @@ use trivium_engine::ops;
 use trivium_engine::ops::bulk::{
     bulk_preview, bulk_undo, bulk_update, BulkAnnotatePayload, BulkUndoPayload,
 };
-use trivium_engine::ops::flags::UpdateAnnotationPayload;
 use trivium_engine::ops::group::GroupTreePayload;
 use trivium_engine::ops::histogram::HistogramPayload;
 use trivium_engine::ops::projects::CreateProjectPayload;
@@ -79,18 +78,16 @@ fn update(
     tags: Option<Vec<&str>>,
     bookmarked: Option<bool>,
 ) -> trivium_engine::models::UpdateFlagResponse {
-    ops::flags::update_annotation(
+    common::annotate(
         store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index,
-            patch: AnnotationPatch {
-                flag: Some(flag.to_string()),
-                memo: memo.map(|value| Some(value.to_string())),
-                tags: tags.map(|values| values.into_iter().map(str::to_string).collect()),
-                bookmarked,
-                ..Default::default()
-            },
+        id,
+        row_index,
+        AnnotationPatch {
+            flag: Some(flag.to_string()),
+            memo: memo.map(|value| Some(value.to_string())),
+            tags: tags.map(|values| values.into_iter().map(str::to_string).collect()),
+            bookmarked,
+            ..Default::default()
         },
     )
     .expect("update_annotation failed")

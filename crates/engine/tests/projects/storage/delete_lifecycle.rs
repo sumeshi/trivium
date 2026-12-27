@@ -4,7 +4,6 @@ use trivium_engine::{
     annotation::AnnotationPatch,
     jobs::{queue_job, JobContext, JobKind, ProgressFn, PROGRESS_INTERVAL},
     ops::{
-        flags::{update_annotation, UpdateAnnotationPayload},
         projects::{arm_delete_fault, delete_project, DeleteFault, ProjectRequest},
         rows::{query_project_rows_with_job, QueryRowsPayload, QuerySpec},
     },
@@ -26,17 +25,15 @@ impl Fixture {
         let source = root.path().join("evidence.csv");
         fs::write(&source, b"id,value\n0,evidence\n").unwrap();
         let id = crate::common::import(&store, &source);
-        update_annotation(
+        crate::common::annotate(
             &store,
-            UpdateAnnotationPayload {
-                project_id: id,
-                row_index: 0,
-                patch: AnnotationPatch {
-                    flag: Some("critical".into()),
-                    memo: Some(Some("preserve".into())),
-                    bookmarked: Some(true),
-                    ..Default::default()
-                },
+            id,
+            0,
+            AnnotationPatch {
+                flag: Some("critical".into()),
+                memo: Some(Some("preserve".into())),
+                bookmarked: Some(true),
+                ..Default::default()
             },
         )
         .unwrap();

@@ -50,13 +50,10 @@ fn setup() -> (
 fn payload(id: Uuid, group_columns: Vec<&str>, search: Option<&str>) -> GroupTreePayload {
     GroupTreePayload {
         project_id: id,
-        spec: QuerySpec {
-            filters: QueryFilters {
-                search: search.map(|value| value.to_string()),
-                ..Default::default()
-            },
+        spec: common::filtered(QueryFilters {
+            search: search.map(|value| value.to_string()),
             ..Default::default()
-        },
+        }),
         group_columns: group_columns
             .into_iter()
             .map(|name| name.to_string())
@@ -237,18 +234,15 @@ fn grouping_exact_match_tokens_replay_against_the_base_result() {
     let request = |token: Option<String>| GroupTreeRequest {
         action: GroupTreePayload {
             project_id: id,
-            spec: QuerySpec {
-                filters: QueryFilters {
-                    condition: Some(Node::Condition(Condition {
-                        column: user.clone(),
-                        op: Op::Eq,
-                        values: vec!["alice".into()],
-                        negated: false,
-                    })),
-                    ..Default::default()
-                },
+            spec: common::filtered(QueryFilters {
+                condition: Some(Node::Condition(Condition {
+                    column: user.clone(),
+                    op: Op::Eq,
+                    values: vec!["alice".into()],
+                    negated: false,
+                })),
                 ..Default::default()
-            },
+            }),
             group_columns: vec![host.clone()],
             group_granularities: Vec::new(),
             time_column: None,

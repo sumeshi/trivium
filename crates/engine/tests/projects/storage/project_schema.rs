@@ -13,7 +13,6 @@ use trivium_engine::condition::{Condition, Node, Op};
 use trivium_engine::models::{ColumnMeta, ProjectMeta};
 use trivium_engine::ops::export::{export_project, ExportProjectPayload};
 use trivium_engine::ops::projects::{load_project, ProjectRequest};
-use trivium_engine::ops::rows::QuerySpec;
 use trivium_engine::project_io::{
     is_internal_column, read_original_records, write_project_dataframe,
 };
@@ -173,13 +172,10 @@ fn same_label_columns_are_addressed_by_id() {
     let first = common::query(
         &store,
         id,
-        QuerySpec {
-            filters: QueryFilters {
-                condition: Some(condition("c000001", "beta")),
-                ..Default::default()
-            },
+        common::filtered(QueryFilters {
+            condition: Some(condition("c000001", "beta")),
             ..Default::default()
-        },
+        }),
     );
     assert_eq!(first.total_filtered_rows, 1);
     assert_eq!(common::cell_text(&first.rows[0], "c000001"), Some("beta"));
@@ -188,13 +184,10 @@ fn same_label_columns_are_addressed_by_id() {
     let second = common::query(
         &store,
         id,
-        QuerySpec {
-            filters: QueryFilters {
-                condition: Some(condition("c000002", "x")),
-                ..Default::default()
-            },
+        common::filtered(QueryFilters {
+            condition: Some(condition("c000002", "x")),
             ..Default::default()
-        },
+        }),
     );
     assert_eq!(second.total_filtered_rows, 1);
     assert_eq!(common::cell_text(&second.rows[0], "c000001"), Some("alpha"));
@@ -203,14 +196,11 @@ fn same_label_columns_are_addressed_by_id() {
     let scoped = common::query(
         &store,
         id,
-        QuerySpec {
-            filters: QueryFilters {
-                search: Some("z".to_string()),
-                search_columns: Some(vec!["c000002".to_string()]),
-                ..Default::default()
-            },
+        common::filtered(QueryFilters {
+            search: Some("z".to_string()),
+            search_columns: Some(vec!["c000002".to_string()]),
             ..Default::default()
-        },
+        }),
     );
     assert_eq!(scoped.total_filtered_rows, 1);
     assert_eq!(common::cell_text(&scoped.rows[0], "c000001"), Some("gamma"));
@@ -218,13 +208,10 @@ fn same_label_columns_are_addressed_by_id() {
     let reserved_name = common::query(
         &store,
         id,
-        QuerySpec {
-            filters: QueryFilters {
-                condition: Some(condition("c000003", "reserved-b")),
-                ..Default::default()
-            },
+        common::filtered(QueryFilters {
+            condition: Some(condition("c000003", "reserved-b")),
             ..Default::default()
-        },
+        }),
     );
     assert_eq!(reserved_name.total_filtered_rows, 1);
     assert_eq!(
@@ -236,13 +223,10 @@ fn same_label_columns_are_addressed_by_id() {
     let original_only = common::query(
         &store,
         id,
-        QuerySpec {
-            filters: QueryFilters {
-                search: Some("original-only".to_string()),
-                ..Default::default()
-            },
+        common::filtered(QueryFilters {
+            search: Some("original-only".to_string()),
             ..Default::default()
-        },
+        }),
     );
     assert_eq!(original_only.total_filtered_rows, 0);
 }

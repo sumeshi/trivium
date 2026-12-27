@@ -13,7 +13,7 @@ use trivium_engine::{
             create_project,
             datetime_format::{save_datetime_format, DateTimeFormatRequest},
         },
-        rows::{query_project_rows, QueryFilters, QuerySpec},
+        rows::{query_project_rows, QueryFilters},
     },
     store::ProjectsStore,
 };
@@ -55,19 +55,16 @@ fn empty_text_matches_only_present_cells_even_when_joining_columns() {
         ("", joined, Op::Regex, false, vec![0, 2]),
         ("", joined, Op::Regex, true, vec![1, 3, 4]),
     ] {
-        let spec = QuerySpec {
-            filters: QueryFilters {
-                search_columns: Some(scope.to_vec()),
-                condition: Some(Node::Condition(Condition {
-                    column: column.into(),
-                    op,
-                    values: vec![if op == Op::Regex { "^$" } else { "" }.into()],
-                    negated,
-                })),
-                ..Default::default()
-            },
+        let spec = common::filtered(QueryFilters {
+            search_columns: Some(scope.to_vec()),
+            condition: Some(Node::Condition(Condition {
+                column: column.into(),
+                op,
+                values: vec![if op == Op::Regex { "^$" } else { "" }.into()],
+                negated,
+            })),
             ..Default::default()
-        };
+        });
         let page = common::query(&store, project_id, spec.clone());
         assert_eq!(
             page.rows
@@ -174,19 +171,16 @@ fn unscoped_exact_and_regex_conditions_preserve_case_across_query_export_and_bul
     .into_iter()
     .enumerate()
     {
-        let spec = QuerySpec {
-            filters: QueryFilters {
-                search_columns: Some(vec![value.clone()]),
-                condition: Some(Node::Condition(Condition {
-                    column: String::new(),
-                    op,
-                    values: vec![text.into()],
-                    negated,
-                })),
-                ..Default::default()
-            },
+        let spec = common::filtered(QueryFilters {
+            search_columns: Some(vec![value.clone()]),
+            condition: Some(Node::Condition(Condition {
+                column: String::new(),
+                op,
+                values: vec![text.into()],
+                negated,
+            })),
             ..Default::default()
-        };
+        });
         let query = common::query(&store, project, spec.clone());
         assert_eq!(
             query
@@ -268,19 +262,16 @@ fn joined_unicode_text_keeps_case_and_empty_cells_keep_existing_boundaries() {
         let query = common::query(
             &store,
             project,
-            QuerySpec {
-                filters: QueryFilters {
-                    search_columns: Some(scope.clone()),
-                    condition: Some(Node::Condition(Condition {
-                        column: String::new(),
-                        op,
-                        values: vec![text.into()],
-                        negated: false,
-                    })),
-                    ..Default::default()
-                },
+            common::filtered(QueryFilters {
+                search_columns: Some(scope.clone()),
+                condition: Some(Node::Condition(Condition {
+                    column: String::new(),
+                    op,
+                    values: vec![text.into()],
+                    negated: false,
+                })),
                 ..Default::default()
-            },
+            }),
         );
         assert_eq!(
             query

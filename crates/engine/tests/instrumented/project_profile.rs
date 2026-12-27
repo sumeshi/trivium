@@ -372,7 +372,7 @@ fn saving_datetime_format_never_rebuilds_the_profile() {
 
 #[test]
 fn same_size_same_mtime_replacement_invalidates_profile_and_query() {
-    use trivium_engine::ops::rows::{QueryFilters, QuerySpec};
+    use trivium_engine::ops::rows::QueryFilters;
     let _guard = common::serial();
     let (fixture, store) = common::workspace();
     let path = fixture.path().join("replace.csv");
@@ -391,13 +391,10 @@ fn same_size_same_mtime_replacement_invalidates_profile_and_query() {
         common::query(
             &store,
             meta.id,
-            QuerySpec {
-                filters: QueryFilters {
-                    search: Some("1".into()),
-                    ..Default::default()
-                },
+            common::filtered(QueryFilters {
+                search: Some("1".into()),
                 ..Default::default()
-            },
+            }),
         )
         .total_filtered_rows
     };

@@ -11,7 +11,6 @@ use trivium_engine::{
     jobs::JobContext,
     ops::{
         export::{export_project, ExportProjectPayload},
-        flags::{update_annotation, UpdateAnnotationPayload},
         projects::{create_project, CreateProjectPayload},
     },
     project_io::{
@@ -199,18 +198,16 @@ fn maximum_width_repeated_annotated_exports_open_normally_and_restore_annotation
         .unwrap()
         .meta
         .id;
-    update_annotation(
+    common::annotate(
         &store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index: 0,
-            patch: AnnotationPatch {
-                flag: Some("critical".into()),
-                memo: Some(Some("<alice@example.test>\nexact note".into())),
-                tags: Some(vec!["review".into()]),
-                bookmarked: Some(true),
-                ..Default::default()
-            },
+        id,
+        0,
+        AnnotationPatch {
+            flag: Some("critical".into()),
+            memo: Some(Some("<alice@example.test>\nexact note".into())),
+            tags: Some(vec!["review".into()]),
+            bookmarked: Some(true),
+            ..Default::default()
         },
     )
     .unwrap();
@@ -260,18 +257,16 @@ fn maximum_width_repeated_annotated_exports_open_normally_and_restore_annotation
         }
     }
     let latest_note = "new note\r\n\"literal\"";
-    update_annotation(
+    common::annotate(
         &store,
-        UpdateAnnotationPayload {
-            project_id: restored_id,
-            row_index: 0,
-            patch: AnnotationPatch {
-                flag: Some("safe".into()),
-                memo: Some(Some(latest_note.into())),
-                tags: Some(vec!["latest".into()]),
-                bookmarked: Some(false),
-                ..Default::default()
-            },
+        restored_id,
+        0,
+        AnnotationPatch {
+            flag: Some("safe".into()),
+            memo: Some(Some(latest_note.into())),
+            tags: Some(vec!["latest".into()]),
+            bookmarked: Some(false),
+            ..Default::default()
         },
     )
     .unwrap();

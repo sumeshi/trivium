@@ -15,7 +15,7 @@ use trivium_engine::models::{FlagEntry, UpdateFlagResponse};
 use trivium_engine::ops;
 use trivium_engine::ops::bulk::{bulk_preview, bulk_update, BulkAnnotatePayload};
 use trivium_engine::ops::export::{export_project, ExportProjectPayload};
-use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
+use trivium_engine::ops::flags::UpdateAnnotationPayload;
 use trivium_engine::ops::projects::{load_project, CreateProjectPayload, ProjectRequest};
 use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QuerySpec};
 use trivium_engine::storage::load_flags;
@@ -47,18 +47,16 @@ fn update(
     tags: Option<Vec<&str>>,
     bookmarked: Option<bool>,
 ) -> UpdateFlagResponse {
-    update_annotation(
+    common::annotate(
         store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index,
-            patch: AnnotationPatch {
-                flag: flag.map(str::to_string),
-                memo: memo.map(|value| value.map(str::to_string)),
-                tags: tags.map(|values| values.into_iter().map(str::to_string).collect()),
-                bookmarked,
-                ..Default::default()
-            },
+        id,
+        row_index,
+        AnnotationPatch {
+            flag: flag.map(str::to_string),
+            memo: memo.map(|value| value.map(str::to_string)),
+            tags: tags.map(|values| values.into_iter().map(str::to_string).collect()),
+            bookmarked,
+            ..Default::default()
         },
     )
     .expect("update_annotation failed")

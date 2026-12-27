@@ -11,7 +11,6 @@ use trivium_engine::{
     models::ProjectMeta,
     ops::{
         self,
-        flags::UpdateAnnotationPayload,
         group::{open_group_csv, GroupTreeNode, GroupTreePayload, GroupTreeResponse},
         projects::ProjectRequest,
         rows::{QueryRowsPayload, QuerySpec},
@@ -235,16 +234,14 @@ fn hour_groups_respect_search_flag_bookmark_and_condition_together() {
     let parent = common::id(&ids, "/parent");
     let timestamp = common::id(&ids, "/ts");
     for row_index in [0, 1] {
-        ops::flags::update_annotation(
+        common::annotate(
             &store,
-            UpdateAnnotationPayload {
-                project_id: id,
-                row_index,
-                patch: AnnotationPatch {
-                    flag: Some("critical".into()),
-                    bookmarked: Some(row_index == 0),
-                    ..Default::default()
-                },
+            id,
+            row_index,
+            AnnotationPatch {
+                flag: Some("critical".into()),
+                bookmarked: Some(row_index == 0),
+                ..Default::default()
             },
         )
         .unwrap();

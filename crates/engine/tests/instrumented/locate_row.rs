@@ -17,13 +17,9 @@ use uuid::Uuid;
 use trivium_engine::{
     jobs::{queue_job, request_cancel, JobContext, JobKind, ProgressFn},
     models::{ColumnMeta, ProjectMeta},
-    ops::{
-        flags::{update_annotation, UpdateAnnotationPayload},
-        rows::{
-            locate_project_row, locate_project_row_with_job, query_project_rows,
-            reset_resolve_count, resolve_count, LocateRowPayload, LocateRowResponse,
-            QueryRowsPayload, QuerySpec,
-        },
+    ops::rows::{
+        locate_project_row, locate_project_row_with_job, query_project_rows, reset_resolve_count,
+        resolve_count, LocateRowPayload, LocateRowResponse, QueryRowsPayload, QuerySpec,
     },
     project_io::{
         last_column_read_projection, project_full_reads, project_page_reads,
@@ -71,16 +67,14 @@ fn locate(store: &ProjectsStore, id: Uuid, original: usize, spec: QuerySpec) -> 
 }
 
 fn update(store: &ProjectsStore, id: Uuid, row: usize, flag: Option<&str>, bookmark: Option<bool>) {
-    update_annotation(
+    common::annotate(
         store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index: row,
-            patch: AnnotationPatch {
-                flag: flag.map(str::to_owned),
-                bookmarked: bookmark,
-                ..Default::default()
-            },
+        id,
+        row,
+        AnnotationPatch {
+            flag: flag.map(str::to_owned),
+            bookmarked: bookmark,
+            ..Default::default()
         },
     )
     .unwrap();
@@ -201,13 +195,10 @@ fn annotation_dependent_lookup_invalidates_flag_and_bookmark_results() {
     assert_eq!(locate(&store, id, 50, spec.clone()).position, None);
     assert_eq!(locate(&store, id, 5, spec).position, Some(0));
 
-    let bookmarked = QuerySpec {
-        filters: QueryFilters {
-            bookmarked_only: Some(true),
-            ..Default::default()
-        },
+    let bookmarked = common::filtered(QueryFilters {
+        bookmarked_only: Some(true),
         ..Default::default()
-    };
+    });
     assert_eq!(
         locate(&store, id, 5, bookmarked.clone()).total_filtered_rows,
         0

@@ -98,18 +98,15 @@ fn phrase_boundaries_negation_and_selected_scope_share_the_prepared_query() {
         (r#"-second:" login""#, vec![0, 1, 4, 5, 6, 7, 8]),
     ] {
         for converted in [false, true] {
-            let spec = QuerySpec {
-                filters: QueryFilters {
-                    search: (!converted).then(|| query.into()),
-                    condition: if converted {
-                        search_to_node(query).unwrap()
-                    } else {
-                        None
-                    },
-                    ..Default::default()
+            let spec = common::filtered(QueryFilters {
+                search: (!converted).then(|| query.into()),
+                condition: if converted {
+                    search_to_node(query).unwrap()
+                } else {
+                    None
                 },
                 ..Default::default()
-            };
+            });
             let target = resolve_target(
                 &frame,
                 &spec,
@@ -128,14 +125,11 @@ fn phrase_boundaries_negation_and_selected_scope_share_the_prepared_query() {
         (Some(vec!["first".into()]), vec![1]),
         (Some(vec!["hidden".into()]), vec![4]),
     ] {
-        let spec = QuerySpec {
-            filters: QueryFilters {
-                condition: Some(unscoped(Op::Contains, "failed login", false)),
-                search_columns: scope,
-                ..Default::default()
-            },
+        let spec = common::filtered(QueryFilters {
+            condition: Some(unscoped(Op::Contains, "failed login", false)),
+            search_columns: scope,
             ..Default::default()
-        };
+        });
         let target = resolve_target(
             &frame,
             &spec,
@@ -146,14 +140,11 @@ fn phrase_boundaries_negation_and_selected_scope_share_the_prepared_query() {
         .unwrap();
         assert_eq!(target.filtered, expected, "{spec:?}");
     }
-    let explicit = QuerySpec {
-        filters: QueryFilters {
-            search: Some("second:\"failed login\"".into()),
-            search_columns: Some(vec!["first".into()]),
-            ..Default::default()
-        },
+    let explicit = common::filtered(QueryFilters {
+        search: Some("second:\"failed login\"".into()),
+        search_columns: Some(vec!["first".into()]),
         ..Default::default()
-    };
+    });
     assert_eq!(
         resolve_target(
             &frame,
@@ -166,13 +157,10 @@ fn phrase_boundaries_negation_and_selected_scope_share_the_prepared_query() {
         .filtered,
         [2]
     );
-    let joined_regex = QuerySpec {
-        filters: QueryFilters {
-            condition: Some(unscoped(Op::Regex, "^failed login", false)),
-            ..Default::default()
-        },
+    let joined_regex = common::filtered(QueryFilters {
+        condition: Some(unscoped(Op::Regex, "^failed login", false)),
         ..Default::default()
-    };
+    });
     assert_eq!(
         resolve_target(
             &frame,

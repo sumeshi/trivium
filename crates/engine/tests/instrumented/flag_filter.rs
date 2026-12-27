@@ -13,7 +13,6 @@ use trivium_engine::{
     ops::{
         bulk::{bulk_preview, bulk_update, BulkAnnotatePayload},
         export::{export_project, ExportProjectPayload},
-        flags::{update_annotation, UpdateAnnotationPayload},
         histogram::{histogram, HistogramPayload},
         rows::{
             locate_project_row, query_project_rows, reset_resolve_count, resolve_count,
@@ -49,16 +48,14 @@ impl Fixture {
         let store = ProjectsStore::new(root.path().to_owned()).unwrap();
         let project = common::import(&store, &source);
         for row in 0..24 {
-            update_annotation(
+            common::annotate(
                 &store,
-                UpdateAnnotationPayload {
-                    project_id: project,
-                    row_index: row,
-                    patch: AnnotationPatch {
-                        flag: Some(["safe", "suspicious", "critical", ""][row % 4].into()),
-                        bookmarked: Some(row < 8),
-                        ..Default::default()
-                    },
+                project,
+                row,
+                AnnotationPatch {
+                    flag: Some(["safe", "suspicious", "critical", ""][row % 4].into()),
+                    bookmarked: Some(row < 8),
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -246,13 +243,10 @@ fn malformed_filters_are_rejected_before_query_export_analysis_or_bulk_can_expan
         "none|safe",
         " critical | none | critical ",
     ] {
-        let spec = QuerySpec {
-            filters: QueryFilters {
-                flag_filter: Some(filter.into()),
-                ..Default::default()
-            },
+        let spec = common::filtered(QueryFilters {
+            flag_filter: Some(filter.into()),
             ..Default::default()
-        };
+        });
         let errors = [
             query_project_rows(
                 &fixture.store,
@@ -360,13 +354,10 @@ fn selecting_every_flag_keeps_the_source_order_page_and_lookup_fast_paths() {
     for filter in ["all", "safe|suspicious|critical|none"] {
         reset_project_read_counters();
         reset_resolve_count();
-        let spec = QuerySpec {
-            filters: QueryFilters {
-                flag_filter: Some(filter.into()),
-                ..Default::default()
-            },
+        let spec = common::filtered(QueryFilters {
+            flag_filter: Some(filter.into()),
             ..Default::default()
-        };
+        });
         let page = common::page(&fixture.store, fixture.project, spec.clone(), 18, 3);
         assert_eq!(
             page.rows

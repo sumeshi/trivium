@@ -7,7 +7,6 @@ use trivium_engine::{
     ioc::{load_ioc_entries, read_ioc_csv},
     models::{ExpectedIocs, IocCellMatch, IocEntry},
     ops::{
-        flags::{update_annotation, UpdateAnnotationPayload},
         iocs::{
             export_iocs, import_iocs, save_iocs, ExportIocsPayload, ImportIocsPayload,
             SaveIocsPayload,
@@ -72,18 +71,16 @@ impl Fixture {
             .unwrap()
             .id
             .clone();
-        update_annotation(
+        crate::common::annotate(
             &store,
-            UpdateAnnotationPayload {
-                project_id: meta.id,
-                row_index: 2,
-                patch: AnnotationPatch {
-                    flag: Some("safe".into()),
-                    memo: Some(Some("manual note".into())),
-                    tags: Some(vec!["human".into()]),
-                    bookmarked: Some(true),
-                    ..Default::default()
-                },
+            meta.id,
+            2,
+            AnnotationPatch {
+                flag: Some("safe".into()),
+                memo: Some(Some("manual note".into())),
+                tags: Some(vec!["human".into()]),
+                bookmarked: Some(true),
+                ..Default::default()
             },
         )
         .unwrap();

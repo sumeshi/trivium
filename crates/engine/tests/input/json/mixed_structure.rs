@@ -10,7 +10,6 @@ use trivium_engine::{
     ops::{
         cell::{get_cell, GetCellPayload},
         export::{export_project, ExportProjectPayload},
-        flags::{update_annotation, UpdateAnnotationPayload},
         projects::{create_project, load_project, ProjectRequest},
         rows::QuerySpec,
     },
@@ -48,18 +47,16 @@ fn existing_case_reads_preserve_storage_original_records_and_saved_annotations()
         .unwrap();
     common::rewrite_case_data(&store, meta.id, &frame);
     let original_bytes = fs::read(&path).unwrap();
-    update_annotation(
+    common::annotate(
         &store,
-        UpdateAnnotationPayload {
-            project_id: meta.id,
-            row_index: 0,
-            patch: AnnotationPatch {
-                flag: Some("critical".into()),
-                memo: Some(Some("Saved investigation".into())),
-                tags: Some(vec!["review".into()]),
-                bookmarked: Some(true),
-                ..Default::default()
-            },
+        meta.id,
+        0,
+        AnnotationPatch {
+            flag: Some("critical".into()),
+            memo: Some(Some("Saved investigation".into())),
+            tags: Some(vec!["review".into()]),
+            bookmarked: Some(true),
+            ..Default::default()
         },
     )
     .unwrap();
@@ -243,13 +240,10 @@ fn mixed_parent_objects_and_arrays_match_in_pages_cells_search_export_and_reopen
             "missing"
         );
         for (needle, ids) in [("foo", vec![0]), ("baz", vec![6]), ("array-host", vec![5])] {
-            let filtered = query(QuerySpec {
-                filters: QueryFilters {
-                    search: Some(format!("{parent}:{needle}")),
-                    ..Default::default()
-                },
+            let filtered = query(common::filtered(QueryFilters {
+                search: Some(format!("{parent}:{needle}")),
                 ..Default::default()
-            });
+            }));
             assert_eq!(
                 filtered
                     .rows

@@ -10,13 +10,12 @@ use trivium_engine::{
     ops::{
         bulk::{bulk_preview, bulk_update, BulkAnnotatePayload},
         export::{export_project, ExportProjectPayload},
-        flags::{update_annotation, UpdateAnnotationPayload},
         iocs::{
             export_iocs, import_iocs, save_iocs, ExportIocsPayload, ImportIocsPayload,
             SaveIocsPayload,
         },
         projects::{load_project, ProjectRequest},
-        rows::{query_project_rows, QueryRowsPayload, QuerySpec},
+        rows::{query_project_rows, QueryRowsPayload},
     },
     search::validate_search_query,
     storage::{load_flags, load_setting_bytes, project_revision, save_setting_bytes},
@@ -43,18 +42,16 @@ impl Fixture {
         fs::write(&source, contents).unwrap();
         let store = ProjectsStore::new(root.path().to_owned()).unwrap();
         let id = common::import(&store, &source);
-        update_annotation(
+        common::annotate(
             &store,
-            UpdateAnnotationPayload {
-                project_id: id,
-                row_index: 1,
-                patch: AnnotationPatch {
-                    flag: Some("safe".into()),
-                    memo: Some(Some("Sender: <alice@example.org>".into())),
-                    tags: Some(vec!["existing".into()]),
-                    bookmarked: Some(true),
-                    ..Default::default()
-                },
+            id,
+            1,
+            AnnotationPatch {
+                flag: Some("safe".into()),
+                memo: Some(Some("Sender: <alice@example.org>".into())),
+                tags: Some(vec!["existing".into()]),
+                bookmarked: Some(true),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -67,13 +64,10 @@ impl Fixture {
             project_id: self.id,
             target: "filtered".into(),
             row_indices: None,
-            spec: QuerySpec {
-                filters: QueryFilters {
-                    search: Some(query.into()),
-                    ..Default::default()
-                },
+            spec: common::filtered(QueryFilters {
+                search: Some(query.into()),
                 ..Default::default()
-            },
+            }),
             patch: AnnotationPatch {
                 flag: Some("critical".into()),
                 add_tags: vec!["ioc".into()],
@@ -378,13 +372,10 @@ fn persisted_queries_and_exports_reject_nonempty_empty_filters_while_blank_searc
         let response = common::query(
             &f.store,
             f.id,
-            QuerySpec {
-                filters: QueryFilters {
-                    search: search.map(str::to_string),
-                    ..Default::default()
-                },
+            common::filtered(QueryFilters {
+                search: search.map(str::to_string),
                 ..Default::default()
-            },
+            }),
         );
         assert_eq!(response.total_filtered_rows, 3);
     }
@@ -397,13 +388,10 @@ fn persisted_queries_and_exports_reject_nonempty_empty_filters_while_blank_searc
         let response = common::query(
             &f.store,
             f.id,
-            QuerySpec {
-                filters: QueryFilters {
-                    search: Some(query.into()),
-                    ..Default::default()
-                },
+            common::filtered(QueryFilters {
+                search: Some(query.into()),
                 ..Default::default()
-            },
+            }),
         );
         assert_eq!(
             response
@@ -416,13 +404,10 @@ fn persisted_queries_and_exports_reject_nonempty_empty_filters_while_blank_searc
         );
     }
     for query in ["|", "||", "\"\""] {
-        let spec = QuerySpec {
-            filters: QueryFilters {
-                search: Some(query.into()),
-                ..Default::default()
-            },
+        let spec = common::filtered(QueryFilters {
+            search: Some(query.into()),
             ..Default::default()
-        };
+        });
         let error = query_project_rows(
             &f.store,
             QueryRowsPayload {

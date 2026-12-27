@@ -14,7 +14,6 @@ use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::condition::{Condition, Node, Op};
 use trivium_engine::ops::bulk::{bulk_preview, bulk_update, BulkAnnotatePayload};
 use trivium_engine::ops::export::{export_project, ExportProjectPayload};
-use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::rows::{
     locate_project_row, query_project_rows, LocateRowPayload, QueryRowsPayload, QuerySpec,
 };
@@ -51,16 +50,14 @@ fn setup() -> (
         (12, "safe", true),
         (18, "", false),
     ] {
-        update_annotation(
+        common::annotate(
             &store,
-            UpdateAnnotationPayload {
-                project_id: id,
-                row_index: row,
-                patch: AnnotationPatch {
-                    flag: Some(flag.to_string()),
-                    bookmarked: Some(bookmarked),
-                    ..Default::default()
-                },
+            id,
+            row,
+            AnnotationPatch {
+                flag: Some(flag.to_string()),
+                bookmarked: Some(bookmarked),
+                ..Default::default()
             },
         )
         .expect("failed to annotate row");
@@ -319,14 +316,11 @@ fn bulk_update_requires_the_preview_token_and_applies_only_that_target() {
 #[test]
 fn bulk_preview_token_detects_annotation_changes_in_the_target() {
     let (_root, store, id, ids) = setup();
-    let open_spec = QuerySpec {
-        filters: QueryFilters {
-            search: Some("needle".to_string()),
-            search_columns: Some(vec![common::id(&ids, "hidden")]),
-            ..Default::default()
-        },
+    let open_spec = common::filtered(QueryFilters {
+        search: Some("needle".to_string()),
+        search_columns: Some(vec![common::id(&ids, "hidden")]),
         ..Default::default()
-    };
+    });
 
     let preview =
         bulk_preview(&store, bulk_payload(id, open_spec.clone())).expect("preview failed");
@@ -334,15 +328,13 @@ fn bulk_preview_token_detects_annotation_changes_in_the_target() {
 
     // Clearing row 12's flag does not remove it from this target, but it does
     // change the annotated count in the target.
-    update_annotation(
+    common::annotate(
         &store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index: 12,
-            patch: AnnotationPatch {
-                flag: Some(String::new()),
-                ..Default::default()
-            },
+        id,
+        12,
+        AnnotationPatch {
+            flag: Some(String::new()),
+            ..Default::default()
         },
     )
     .expect("failed to clear flag");
@@ -424,15 +416,13 @@ fn filtered_sort_ties_keep_source_order_across_targets_and_annotation_revisions(
 
     // A shared cached result must not outlive a membership-changing bookmark
     // edit, even though the search, sort key, and tie values stay unchanged.
-    update_annotation(
+    common::annotate(
         &store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index: 6,
-            patch: AnnotationPatch {
-                bookmarked: Some(false),
-                ..Default::default()
-            },
+        id,
+        6,
+        AnnotationPatch {
+            bookmarked: Some(false),
+            ..Default::default()
         },
     )
     .expect("bookmark update failed");

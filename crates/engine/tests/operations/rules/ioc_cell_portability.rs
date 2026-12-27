@@ -14,14 +14,12 @@ use trivium_engine::{
     models::{IocCellMatch, IocEntry, ProjectMeta},
     ops::{
         export::{export_project, ExportProjectPayload, ExportResult},
-        flags::{update_annotation, UpdateAnnotationPayload},
         group::open_group_csv,
         iocs::{
             export_iocs, import_iocs, save_iocs, ExportIocsPayload, ImportIocsPayload,
             SaveIocsPayload,
         },
         projects::{create_project, CreateProjectPayload},
-        rows::QuerySpec,
     },
     storage::{load_flags, load_setting_bytes, project_revision},
     store::ProjectsStore,
@@ -59,18 +57,16 @@ impl Fixture {
             },
         )
         .unwrap();
-        update_annotation(
+        common::annotate(
             &self.store,
-            UpdateAnnotationPayload {
-                project_id: meta.id,
-                row_index: 0,
-                patch: AnnotationPatch {
-                    flag: Some("safe".into()),
-                    memo: Some(Some("manual note".into())),
-                    tags: Some(vec!["manual".into()]),
-                    bookmarked: Some(true),
-                    ..Default::default()
-                },
+            meta.id,
+            0,
+            AnnotationPatch {
+                flag: Some("safe".into()),
+                memo: Some(Some("manual note".into())),
+                tags: Some(vec!["manual".into()]),
+                bookmarked: Some(true),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -614,13 +610,10 @@ fn query_ioc_csv_keeps_the_original_column_across_reordered_sources() {
         let page = common::query(
             &fixture.store,
             project_id,
-            QuerySpec {
-                filters: QueryFilters {
-                    search: Some(query),
-                    ..Default::default()
-                },
+            common::filtered(QueryFilters {
+                search: Some(query),
                 ..Default::default()
-            },
+            }),
         );
         assert_eq!(
             page.rows
@@ -744,13 +737,10 @@ fn quoted_generated_labels_do_not_make_unnamed_columns_portable() {
         common::query(
             &fixture.store,
             project_id,
-            QuerySpec {
-                filters: QueryFilters {
-                    search: Some(search.into()),
-                    ..Default::default()
-                },
+            common::filtered(QueryFilters {
+                search: Some(search.into()),
                 ..Default::default()
-            },
+            }),
         )
         .rows
         .into_iter()
@@ -864,13 +854,10 @@ fn query_ioc_csv_exports_json_display_names_as_source_pointers() {
         common::query(
             &fixture.store,
             project_id,
-            QuerySpec {
-                filters: QueryFilters {
-                    search: Some(search.into()),
-                    ..Default::default()
-                },
+            common::filtered(QueryFilters {
+                search: Some(search.into()),
                 ..Default::default()
-            },
+            }),
         )
         .rows
         .into_iter()

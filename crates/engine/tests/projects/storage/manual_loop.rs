@@ -15,7 +15,6 @@ use trivium_engine::jobs::JobContext;
 use trivium_engine::ops;
 use trivium_engine::ops::bulk::{bulk_preview, bulk_update, BulkAnnotatePayload};
 use trivium_engine::ops::export::{export_project, ExportProjectPayload};
-use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::rows::{
     query_project_rows_with_projection, QueryRowsPayload, QueryRowsResponse, QuerySpec,
 };
@@ -267,29 +266,23 @@ fn hidden_column_condition_and_search_match_without_returning_the_column() {
         .unwrap()
     };
 
-    let by_condition = visible_page(QuerySpec {
-        filters: QueryFilters {
-            condition: Some(Node::Condition(Condition {
-                column: comma.clone(),
-                op: Op::Eq,
-                values: vec!["a,b".to_string()],
-                negated: false,
-            })),
-            ..Default::default()
-        },
+    let by_condition = visible_page(common::filtered(QueryFilters {
+        condition: Some(Node::Condition(Condition {
+            column: comma.clone(),
+            op: Op::Eq,
+            values: vec!["a,b".to_string()],
+            negated: false,
+        })),
         ..Default::default()
-    });
+    }));
     assert_eq!(by_condition.total_filtered_rows, 1);
     assert_eq!(row_ids(&by_condition), vec![0]);
 
-    let by_search = visible_page(QuerySpec {
-        filters: QueryFilters {
-            search: Some("p,q".to_string()),
-            search_columns: Some(vec![comma.clone()]),
-            ..Default::default()
-        },
+    let by_search = visible_page(common::filtered(QueryFilters {
+        search: Some("p,q".to_string()),
+        search_columns: Some(vec![comma.clone()]),
         ..Default::default()
-    });
+    }));
     assert_eq!(by_search.total_filtered_rows, 1);
     assert_eq!(row_ids(&by_search), vec![2]);
 
@@ -403,29 +396,24 @@ fn annotations_survive_reopen_and_bookmark_only_is_empty_at_zero() {
     let empty = query_all(
         &store,
         id,
-        QuerySpec {
-            filters: QueryFilters {
-                bookmarked_only: Some(true),
-                ..Default::default()
-            },
+        common::filtered(QueryFilters {
+            bookmarked_only: Some(true),
             ..Default::default()
-        },
+        }),
     );
     assert_eq!(empty.total_filtered_rows, 0);
     assert!(empty.rows.is_empty());
 
-    update_annotation(
+    common::annotate(
         &store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index: 2,
-            patch: AnnotationPatch {
-                flag: Some("suspicious".to_string()),
-                memo: Some(Some("line1\nline2".to_string())),
-                tags: Some(vec!["pc".to_string(), "triage".to_string()]),
-                bookmarked: Some(true),
-                ..Default::default()
-            },
+        id,
+        2,
+        AnnotationPatch {
+            flag: Some("suspicious".to_string()),
+            memo: Some(Some("line1\nline2".to_string())),
+            tags: Some(vec!["pc".to_string(), "triage".to_string()]),
+            bookmarked: Some(true),
+            ..Default::default()
         },
     )
     .expect("annotation failed");
@@ -448,40 +436,32 @@ fn annotations_survive_reopen_and_bookmark_only_is_empty_at_zero() {
     let bookmarked = query_all(
         &reopened,
         id,
-        QuerySpec {
-            filters: QueryFilters {
-                bookmarked_only: Some(true),
-                ..Default::default()
-            },
+        common::filtered(QueryFilters {
+            bookmarked_only: Some(true),
             ..Default::default()
-        },
+        }),
     );
     assert_eq!(bookmarked.total_filtered_rows, 1);
     assert_eq!(row_ids(&bookmarked), vec![2]);
 
     // Clearing only the bookmark must keep the other annotation fields.
-    update_annotation(
+    common::annotate(
         &reopened,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index: 2,
-            patch: AnnotationPatch {
-                bookmarked: Some(false),
-                ..Default::default()
-            },
+        id,
+        2,
+        AnnotationPatch {
+            bookmarked: Some(false),
+            ..Default::default()
         },
     )
     .expect("bookmark clear failed");
     let cleared = query_all(
         &reopened,
         id,
-        QuerySpec {
-            filters: QueryFilters {
-                bookmarked_only: Some(true),
-                ..Default::default()
-            },
+        common::filtered(QueryFilters {
+            bookmarked_only: Some(true),
             ..Default::default()
-        },
+        }),
     );
     assert_eq!(cleared.total_filtered_rows, 0);
     assert!(cleared.rows.is_empty());

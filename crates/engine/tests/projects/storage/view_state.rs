@@ -9,8 +9,6 @@ use serde_json::json;
 use uuid::Uuid;
 
 use trivium_engine::models::ViewState;
-use trivium_engine::ops;
-use trivium_engine::ops::flags::UpdateAnnotationPayload;
 use trivium_engine::ops::projects::{self, ProjectRequest};
 use trivium_engine::ops::view::{
     load_view_state, save_view_state, SaveViewStatePayload, ViewStateRequest,
@@ -277,17 +275,15 @@ fn minimal_view_payload_saves_without_a_flag_filter_or_rules() {
 #[test]
 fn broken_view_state_does_not_block_project_or_annotations() {
     let (_root, store, id, _) = setup();
-    let flags = ops::flags::update_annotation(
+    let flags = common::annotate(
         &store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index: 0,
-            patch: AnnotationPatch {
-                flag: Some("safe".to_string()),
-                memo: Some(Some("keep me".to_string())),
-                bookmarked: Some(true),
-                ..Default::default()
-            },
+        id,
+        0,
+        AnnotationPatch {
+            flag: Some("safe".to_string()),
+            memo: Some(Some("keep me".to_string())),
+            bookmarked: Some(true),
+            ..Default::default()
         },
     )
     .expect("failed to annotate row");

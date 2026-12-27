@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use polars::prelude::*;
 use trivium_engine::{
     jobs::JobContext,
-    ops::rows::{resolve_target, QueryFilters, QuerySpec},
+    ops::rows::{resolve_target, QueryFilters},
     search::{tokenize_search_query, SearchToken},
 };
 
@@ -125,20 +125,14 @@ fn mixed_or_scopes_find_expected_rows_in_search_and_converted_conditions() {
         ),
     ] {
         for spec in [
-            QuerySpec {
-                filters: QueryFilters {
-                    search: Some(query.into()),
-                    ..Default::default()
-                },
+            crate::common::filtered(QueryFilters {
+                search: Some(query.into()),
                 ..Default::default()
-            },
-            QuerySpec {
-                filters: QueryFilters {
-                    condition: Some(search_to_node(query).unwrap().expect("condition tree")),
-                    ..Default::default()
-                },
+            }),
+            crate::common::filtered(QueryFilters {
+                condition: Some(search_to_node(query).unwrap().expect("condition tree")),
                 ..Default::default()
-            },
+            }),
         ] {
             let actual = resolve_target(
                 &frame,
@@ -172,16 +166,13 @@ fn unscoped_conditions_use_the_selected_search_columns() {
         (Some(vec!["host".to_owned()]), vec![0, 1]),
     ] {
         for converted in [false, true] {
-            let spec = QuerySpec {
-                filters: QueryFilters {
-                    search: (!converted).then(|| query.into()),
-                    search_columns: scope.clone(),
-                    condition: converted
-                        .then(|| search_to_node(query).unwrap().expect("condition tree")),
-                    ..Default::default()
-                },
+            let spec = crate::common::filtered(QueryFilters {
+                search: (!converted).then(|| query.into()),
+                search_columns: scope.clone(),
+                condition: converted
+                    .then(|| search_to_node(query).unwrap().expect("condition tree")),
                 ..Default::default()
-            };
+            });
             let actual = resolve_target(
                 &frame,
                 &spec,
@@ -196,15 +187,12 @@ fn unscoped_conditions_use_the_selected_search_columns() {
 
     // A scoped search must not prevent an unscoped structured condition from
     // requesting the same joined text as an unscoped search-bar term.
-    let spec = QuerySpec {
-        filters: QueryFilters {
-            search: Some("user:bob".into()),
-            search_columns: Some(vec!["command".into()]),
-            condition: search_to_node("powershell").unwrap(),
-            ..Default::default()
-        },
+    let spec = crate::common::filtered(QueryFilters {
+        search: Some("user:bob".into()),
+        search_columns: Some(vec!["command".into()]),
+        condition: search_to_node("powershell").unwrap(),
         ..Default::default()
-    };
+    });
     let actual = resolve_target(
         &frame,
         &spec,

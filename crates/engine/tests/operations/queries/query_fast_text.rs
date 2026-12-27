@@ -103,16 +103,13 @@ fn simple_and_or_matches_general_evaluation_with_scopes_and_null_chunks() {
                 let query = |condition| {
                     resolve_target(
                         &frame,
-                        &QuerySpec {
-                            filters: QueryFilters {
-                                condition: Some(condition),
-                                search_columns: scope.clone(),
-                                flag_filter: flag_filter.map(ToString::to_string),
-                                bookmarked_only,
-                                ..Default::default()
-                            },
+                        &crate::common::filtered(QueryFilters {
+                            condition: Some(condition),
+                            search_columns: scope.clone(),
+                            flag_filter: flag_filter.map(ToString::to_string),
+                            bookmarked_only,
                             ..Default::default()
-                        },
+                        }),
                         &columns(&frame),
                         &flags,
                         &JobContext::none(),
@@ -128,16 +125,13 @@ fn simple_and_or_matches_general_evaluation_with_scopes_and_null_chunks() {
                 } else {
                     let result = resolve_target(
                         &frame,
-                        &QuerySpec {
-                            filters: QueryFilters {
-                                search: Some(search.into()),
-                                search_columns: scope.clone(),
-                                flag_filter: flag_filter.map(ToString::to_string),
-                                bookmarked_only,
-                                ..Default::default()
-                            },
+                        &crate::common::filtered(QueryFilters {
+                            search: Some(search.into()),
+                            search_columns: scope.clone(),
+                            flag_filter: flag_filter.map(ToString::to_string),
+                            bookmarked_only,
                             ..Default::default()
-                        },
+                        }),
                         &columns(&frame),
                         &flags,
                         &JobContext::none(),
@@ -156,13 +150,10 @@ fn simple_and_or_matches_general_evaluation_with_scopes_and_null_chunks() {
         let query = |condition| {
             resolve_target(
                 &frame,
-                &QuerySpec {
-                    filters: QueryFilters {
-                        condition: Some(condition),
-                        ..Default::default()
-                    },
+                &crate::common::filtered(QueryFilters {
+                    condition: Some(condition),
                     ..Default::default()
-                },
+                }),
                 &columns(&frame),
                 &flags,
                 &JobContext::none(),
@@ -190,13 +181,10 @@ fn typed_columns_keep_the_general_text_adapter() {
         let query = |condition| {
             resolve_target(
                 &frame,
-                &QuerySpec {
-                    filters: QueryFilters {
-                        condition: Some(condition),
-                        ..Default::default()
-                    },
+                &crate::common::filtered(QueryFilters {
+                    condition: Some(condition),
                     ..Default::default()
-                },
+                }),
                 &columns(&frame),
                 &HashMap::new(),
                 &JobContext::none(),
@@ -252,14 +240,11 @@ fn no_eligible_rows_still_validate_conditions_and_observe_cancellation() {
     request_cancel(guard.info().id);
     let result = resolve_target(
         &frame,
-        &QuerySpec {
-            filters: QueryFilters {
-                search: Some("-missing event".into()),
-                flag_filter: Some("critical".into()),
-                ..Default::default()
-            },
+        &crate::common::filtered(QueryFilters {
+            search: Some("-missing event".into()),
+            flag_filter: Some("critical".into()),
             ..Default::default()
-        },
+        }),
         &columns(&frame),
         &HashMap::new(),
         &JobContext::with_job(guard, None),
@@ -269,10 +254,7 @@ fn no_eligible_rows_still_validate_conditions_and_observe_cancellation() {
 
 #[test]
 fn annotation_prefilter_keeps_source_ids_and_tags_across_reader_batches() {
-    use trivium_engine::{
-        ops::flags::{update_annotation, UpdateAnnotationPayload},
-        store::ProjectsStore,
-    };
+    use trivium_engine::store::ProjectsStore;
 
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("input.csv");
@@ -281,17 +263,15 @@ fn annotation_prefilter_keeps_source_ids_and_tags_across_reader_batches() {
     let id = crate::common::import(&store, &path);
     let expected = vec![8191, 8192, 16_384];
     for index in &expected {
-        update_annotation(
+        crate::common::annotate(
             &store,
-            UpdateAnnotationPayload {
-                project_id: id,
-                row_index: *index,
-                patch: AnnotationPatch {
-                    flag: Some("critical".into()),
-                    tags: Some(vec!["review".into()]),
-                    bookmarked: Some(true),
-                    ..Default::default()
-                },
+            id,
+            *index,
+            AnnotationPatch {
+                flag: Some("critical".into()),
+                tags: Some(vec!["review".into()]),
+                bookmarked: Some(true),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -306,15 +286,12 @@ fn annotation_prefilter_keeps_source_ids_and_tags_across_reader_batches() {
             let result = crate::common::page(
                 &store,
                 id,
-                QuerySpec {
-                    filters: QueryFilters {
-                        search: search.map(ToString::to_string),
-                        flag_filter: flag_filter.map(ToString::to_string),
-                        bookmarked_only,
-                        ..Default::default()
-                    },
+                crate::common::filtered(QueryFilters {
+                    search: search.map(ToString::to_string),
+                    flag_filter: flag_filter.map(ToString::to_string),
+                    bookmarked_only,
                     ..Default::default()
-                },
+                }),
                 0,
                 10,
             );

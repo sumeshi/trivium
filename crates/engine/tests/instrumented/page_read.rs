@@ -253,14 +253,11 @@ fn scoped_search_resolves_with_only_the_search_columns() {
     let response = common::page(
         &store,
         id,
-        QuerySpec {
-            filters: QueryFilters {
-                search: Some("needle".to_string()),
-                search_columns: Some(vec![note_column.clone()]),
-                ..Default::default()
-            },
+        common::filtered(QueryFilters {
+            search: Some("needle".to_string()),
+            search_columns: Some(vec![note_column.clone()]),
             ..Default::default()
-        },
+        }),
         0,
         PAGE,
     );
@@ -388,11 +385,7 @@ fn analysis_pages_reuse_only_the_row_ids_across_annotation_edits() {
     use serde_json::{from_value, json};
     use trivium_engine::{
         annotation::AnnotationPatch,
-        ops::{
-            dupes::duplicate_rows_page,
-            flags::{update_annotation, UpdateAnnotationPayload},
-            surround::surrounding_rows_page,
-        },
+        ops::{dupes::duplicate_rows_page, surround::surrounding_rows_page},
         project_io::project_read_stats,
     };
 
@@ -424,15 +417,13 @@ fn analysis_pages_reuse_only_the_row_ids_across_annotation_edits() {
     assert_eq!(dupes(0, "duplicates").rows[0].row_index, 0);
     assert_eq!(nearby(0, 1).rows[0].row_index, 1);
     for row_index in [0, 1] {
-        update_annotation(
+        common::annotate(
             &store,
-            UpdateAnnotationPayload {
-                project_id,
-                row_index,
-                patch: AnnotationPatch {
-                    memo: Some(Some(format!("note {row_index}"))),
-                    ..Default::default()
-                },
+            project_id,
+            row_index,
+            AnnotationPatch {
+                memo: Some(Some(format!("note {row_index}"))),
+                ..Default::default()
             },
         )
         .unwrap();

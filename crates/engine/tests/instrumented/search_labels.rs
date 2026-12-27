@@ -75,13 +75,10 @@ impl Fixture {
     }
 
     fn search(&self, search: &str) -> Vec<usize> {
-        self.query(QuerySpec {
-            filters: QueryFilters {
-                search: Some(search.into()),
-                ..Default::default()
-            },
+        self.query(common::filtered(QueryFilters {
+            search: Some(search.into()),
             ..Default::default()
-        })
+        }))
     }
 
     fn payload<T: DeserializeOwned>(&self, value: serde_json::Value) -> T {
@@ -281,21 +278,18 @@ fn negated_phrases_filter_imported_rows_and_preserve_literal_minus_and_scopes() 
         ),
     ] {
         for converted in [false, true] {
-            let spec = QuerySpec {
-                filters: QueryFilters {
-                    search: (!converted).then(|| query.into()),
-                    condition: converted.then(|| {
-                        let scoped = query
-                            .replace("command:", &format!("{}:", fixture.columns["command"]))
-                            .replace("detail:", &format!("{}:", fixture.columns["detail"]));
-                        trivium_engine::condition::parse_resolved_search_node(&scoped)
-                            .unwrap()
-                            .expect("condition tree")
-                    }),
-                    ..Default::default()
-                },
+            let spec = common::filtered(QueryFilters {
+                search: (!converted).then(|| query.into()),
+                condition: converted.then(|| {
+                    let scoped = query
+                        .replace("command:", &format!("{}:", fixture.columns["command"]))
+                        .replace("detail:", &format!("{}:", fixture.columns["detail"]));
+                    trivium_engine::condition::parse_resolved_search_node(&scoped)
+                        .unwrap()
+                        .expect("condition tree")
+                }),
                 ..Default::default()
-            };
+            });
             assert_eq!(
                 fixture.query(spec),
                 expected,
@@ -350,13 +344,10 @@ fn duplicate_display_labels_fail_explicitly_while_internal_ids_remain_usable() {
         &fixture.store,
         QueryRowsPayload {
             project_id: fixture.id,
-            spec: QuerySpec {
-                filters: QueryFilters {
-                    search: Some("duplicate:left".into()),
-                    ..Default::default()
-                },
+            spec: common::filtered(QueryFilters {
+                search: Some("duplicate:left".into()),
                 ..Default::default()
-            },
+            }),
             offset: None,
             limit: None,
         },
@@ -391,13 +382,10 @@ fn label_and_id_queries_share_projected_resolution_cache_and_navigation() {
         LocateRowPayload {
             project_id: fixture.id,
             row_index: 5,
-            spec: QuerySpec {
-                filters: QueryFilters {
-                    search: Some("cohort:keep".into()),
-                    ..Default::default()
-                },
+            spec: common::filtered(QueryFilters {
+                search: Some("cohort:keep".into()),
                 ..Default::default()
-            },
+            }),
         },
     )
     .unwrap();

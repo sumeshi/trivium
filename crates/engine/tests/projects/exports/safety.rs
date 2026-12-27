@@ -32,15 +32,13 @@ fn spreadsheet_formula_candidates_keep_source_values_and_notes_on_csv_roundtrip(
     let project =
         ops::projects::create_project(&store, crate::common::import_payload(&source)).unwrap();
     for (row_index, value) in values.iter().enumerate() {
-        ops::flags::update_annotation(
+        common::annotate(
             &store,
-            ops::flags::UpdateAnnotationPayload {
-                project_id: project.meta.id,
-                row_index,
-                patch: AnnotationPatch {
-                    memo: Some(Some((*value).into())),
-                    ..Default::default()
-                },
+            project.meta.id,
+            row_index,
+            AnnotationPatch {
+                memo: Some(Some((*value).into())),
+                ..Default::default()
             },
         )
         .unwrap();

@@ -10,7 +10,6 @@ use trivium_engine::{
     ops::{
         self,
         bulk::{bulk_preview, bulk_update, BulkAnnotatePayload},
-        flags::{update_annotation, UpdateAnnotationPayload},
         rows::{resolve_project_target, QuerySpec},
     },
     project_io::{
@@ -27,16 +26,14 @@ fn annotation_only_and_constant_group_queries_need_no_source_value_reads() {
     let source = root.path().join("values.csv");
     fs::write(&source, "value\n5\n8\n13\n").unwrap();
     let id = common::import(&store, &source);
-    update_annotation(
+    common::annotate(
         &store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index: 1,
-            patch: AnnotationPatch {
-                flag: Some("critical".into()),
-                bookmarked: Some(true),
-                ..Default::default()
-            },
+        id,
+        1,
+        AnnotationPatch {
+            flag: Some("critical".into()),
+            bookmarked: Some(true),
+            ..Default::default()
         },
     )
     .unwrap();
@@ -44,14 +41,11 @@ fn annotation_only_and_constant_group_queries_need_no_source_value_reads() {
     let target = resolve_project_target(
         &store,
         id,
-        &QuerySpec {
-            filters: QueryFilters {
-                flag_filter: Some("critical".into()),
-                bookmarked_only: Some(true),
-                ..Default::default()
-            },
+        &common::filtered(QueryFilters {
+            flag_filter: Some("critical".into()),
+            bookmarked_only: Some(true),
             ..Default::default()
-        },
+        }),
         &JobContext::none(),
     )
     .unwrap();
@@ -61,16 +55,13 @@ fn annotation_only_and_constant_group_queries_need_no_source_value_reads() {
         0,
         "annotation-only query decoded source values"
     );
-    let constant = QuerySpec {
-        filters: QueryFilters {
-            condition: Some(Node::Group(trivium_engine::condition::Group {
-                kind: trivium_engine::condition::GroupKind::And,
-                children: vec![],
-            })),
-            ..Default::default()
-        },
+    let constant = common::filtered(QueryFilters {
+        condition: Some(Node::Group(trivium_engine::condition::Group {
+            kind: trivium_engine::condition::GroupKind::And,
+            children: vec![],
+        })),
         ..Default::default()
-    };
+    });
     let target = resolve_project_target(&store, id, &constant, &JobContext::none()).unwrap();
     assert_eq!(
         &*target.ids,
@@ -95,18 +86,16 @@ fn an_empty_bookmark_page_projection_keeps_source_ids_and_notes_without_reading_
     .meta
     .id;
     for (row_index, memo) in [(0, "First"), (2, "確認\nSecond line")] {
-        update_annotation(
+        common::annotate(
             &store,
-            UpdateAnnotationPayload {
-                project_id: id,
-                row_index,
-                patch: AnnotationPatch {
-                    flag: Some("critical".into()),
-                    memo: Some(Some(memo.into())),
-                    tags: Some(vec!["triage".into()]),
-                    bookmarked: Some(true),
-                    ..Default::default()
-                },
+            id,
+            row_index,
+            AnnotationPatch {
+                flag: Some("critical".into()),
+                memo: Some(Some(memo.into())),
+                tags: Some(vec!["triage".into()]),
+                bookmarked: Some(true),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -118,13 +107,10 @@ fn an_empty_bookmark_page_projection_keeps_source_ids_and_notes_without_reading_
             &store,
             ops::rows::QueryRowsPayload {
                 project_id: id,
-                spec: QuerySpec {
-                    filters: QueryFilters {
-                        bookmarked_only: Some(true),
-                        ..Default::default()
-                    },
+                spec: common::filtered(QueryFilters {
+                    bookmarked_only: Some(true),
                     ..Default::default()
-                },
+                }),
                 offset: Some(offset),
                 limit: Some(1),
             },
@@ -150,18 +136,15 @@ fn an_empty_bookmark_page_projection_keeps_source_ids_and_notes_without_reading_
 }
 
 fn condition(column: String, op: Op, value: &str) -> QuerySpec {
-    QuerySpec {
-        filters: QueryFilters {
-            condition: Some(Node::Condition(Condition {
-                column,
-                op,
-                values: vec![value.into()],
-                negated: false,
-            })),
-            ..Default::default()
-        },
+    common::filtered(QueryFilters {
+        condition: Some(Node::Condition(Condition {
+            column,
+            op,
+            values: vec![value.into()],
+            negated: false,
+        })),
         ..Default::default()
-    }
+    })
 }
 
 #[test]
@@ -201,15 +184,11 @@ fn csv_and_jsonl_preserve_raw_values_and_share_cached_ids_without_mixing_annotat
         // This result is still among the two cached entries from the loop.
         let before = resolve_project_target(&store, id, &scoped, &job).unwrap();
         assert_eq!(before.annotated_filtered, 0);
-        update_annotation(&store, UpdateAnnotationPayload {
-            project_id: id,
-            row_index: 1,
-            patch: AnnotationPatch {
+        common::annotate(&store, id, 1, AnnotationPatch {
                 flag: Some("critical".into()),
                 bookmarked: Some(true),
                 ..Default::default()
-            },
-        }).unwrap();
+            }).unwrap();
         let after = resolve_project_target(&store, id, &scoped, &job).unwrap();
         assert!(Arc::ptr_eq(&before.ids, &after.ids), "data-only query reran after annotation edit");
         assert!(before.flags.is_empty(), "an old snapshot changed underneath its caller");
@@ -218,24 +197,17 @@ fn csv_and_jsonl_preserve_raw_values_and_share_cached_ids_without_mixing_annotat
         assert!(after.annotation_version.revision > before.annotation_version.revision);
 
         reset_project_read_counters();
-        let flagged = QuerySpec {
-            filters: QueryFilters {
+        let flagged = common::filtered(QueryFilters {
                 flag_filter: Some("critical".into()),
                 ..Default::default()
-            },
-            ..Default::default()
-        };
+            });
         let target = resolve_project_target(&store, id, &flagged, &job).unwrap();
         assert_eq!(&*target.ids, &[1]);
         assert!(!last_column_read_projection().contains(&common::id(&columns, if extension == "csv" { "big" } else { "/big" })), "annotation-only membership decoded an unrelated column");
-        update_annotation(&store, UpdateAnnotationPayload {
-            project_id: id,
-            row_index: 1,
-            patch: AnnotationPatch {
+        common::annotate(&store, id, 1, AnnotationPatch {
                 flag: Some("safe".into()),
                 ..Default::default()
-            },
-        }).unwrap();
+            }).unwrap();
         let changed = resolve_project_target(&store, id, &flagged, &job).unwrap();
         assert!(changed.ids.is_empty(), "annotation-dependent IDs were reused after an edit");
         assert_eq!(target.flags.get(&1).unwrap().flag, "critical");
@@ -257,17 +229,15 @@ fn single_and_selected_bulk_annotations_never_decode_source_cells() {
         (2, None, None, Some(true)),
     ] {
         reset_project_read_counters();
-        let result = update_annotation(
+        let result = common::annotate(
             &store,
-            UpdateAnnotationPayload {
-                project_id: id,
-                row_index,
-                patch: AnnotationPatch {
-                    flag: flag.map(str::to_string),
-                    memo: memo.map(|value| Some(value.to_string())),
-                    bookmarked,
-                    ..Default::default()
-                },
+            id,
+            row_index,
+            AnnotationPatch {
+                flag: flag.map(str::to_string),
+                memo: memo.map(|value| Some(value.to_string())),
+                bookmarked,
+                ..Default::default()
             },
         )
         .unwrap();

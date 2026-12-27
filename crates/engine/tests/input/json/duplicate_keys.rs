@@ -6,7 +6,6 @@ use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::import::jsonl::{BatchLimits, JsonImporter, RecordFormat};
 use trivium_engine::jobs::JobContext;
 use trivium_engine::ops::cell::{get_cell, GetCellPayload};
-use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::projects::create_project;
 use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QuerySpec};
 use trivium_engine::project_io::{read_original_records, read_project_dataframe};
@@ -135,18 +134,16 @@ fn failed_duplicate_import_preserves_existing_case_and_removes_staging() {
     fs::write(&existing_source, r#"{"user":"existing"}"#).expect("existing source");
     let existing = create_project(&store, crate::common::import_payload(&existing_source))
         .expect("existing project");
-    update_annotation(
+    crate::common::annotate(
         &store,
-        UpdateAnnotationPayload {
-            project_id: existing.meta.id,
-            row_index: 0,
-            patch: AnnotationPatch {
-                flag: Some("critical".to_owned()),
-                memo: Some(Some("Existing investigation note".to_owned())),
-                tags: Some(vec!["review".to_owned()]),
-                bookmarked: Some(true),
-                ..Default::default()
-            },
+        existing.meta.id,
+        0,
+        AnnotationPatch {
+            flag: Some("critical".to_owned()),
+            memo: Some(Some("Existing investigation note".to_owned())),
+            tags: Some(vec!["review".to_owned()]),
+            bookmarked: Some(true),
+            ..Default::default()
         },
     )
     .expect("annotate existing case");

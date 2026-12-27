@@ -93,18 +93,15 @@ fn flexible_dates_share_sort_filter_analysis_bulk_and_export_instants() {
             project_id: id,
             offset: None,
             limit: None,
-            spec: QuerySpec {
-                filters: QueryFilters {
-                    condition: Some(Node::Condition(Condition {
-                        column: column.clone(),
-                        op: Op::Eq,
-                        values: vec![values[1].into()],
-                        negated: false,
-                    })),
-                    ..Default::default()
-                },
+            spec: common::filtered(QueryFilters {
+                condition: Some(Node::Condition(Condition {
+                    column: column.clone(),
+                    op: Op::Eq,
+                    values: vec![values[1].into()],
+                    negated: false,
+                })),
                 ..Default::default()
-            },
+            }),
         },
     )
     .unwrap();

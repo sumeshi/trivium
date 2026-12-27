@@ -386,7 +386,6 @@ fn recovered_case_persists_diagnostics_and_roundtrips_annotations_through_csv() 
     use trivium_engine::{
         ops::{
             export::{export_project, ExportProjectPayload},
-            flags::{update_annotation, UpdateAnnotationPayload},
             projects::{create_project, load_project, CreateProjectPayload, ProjectRequest},
         },
         store::ProjectsStore,
@@ -437,18 +436,16 @@ fn recovered_case_persists_diagnostics_and_roundtrips_annotations_through_csv() 
         serde_json::json!({"text": "�,invalid", "truncated": false})
     );
     let note = "Sender: <alice@example.test>\n<CommandLine>whoami</CommandLine>";
-    update_annotation(
+    common::annotate(
         &store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index: 1,
-            patch: AnnotationPatch {
-                flag: Some("critical".into()),
-                memo: Some(Some(note.into())),
-                tags: Some(vec!["review,comma".into(), "日本語".into()]),
-                bookmarked: Some(true),
-                ..Default::default()
-            },
+        id,
+        1,
+        AnnotationPatch {
+            flag: Some("critical".into()),
+            memo: Some(Some(note.into())),
+            tags: Some(vec!["review,comma".into(), "日本語".into()]),
+            bookmarked: Some(true),
+            ..Default::default()
         },
     )
     .unwrap();

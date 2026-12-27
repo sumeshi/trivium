@@ -10,7 +10,6 @@ use trivium_engine::ops::rows::QueryFilters;
 use uuid::Uuid;
 
 use trivium_engine::ops;
-use trivium_engine::ops::flags::UpdateAnnotationPayload;
 use trivium_engine::ops::rows::{QueryRowsPayload, QuerySpec};
 use trivium_engine::store::ProjectsStore;
 
@@ -43,15 +42,13 @@ fn setup_project() -> (
 }
 
 fn annotate(store: &ProjectsStore, id: Uuid, row_index: usize, flag: &str) {
-    ops::flags::update_annotation(
+    common::annotate(
         store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index,
-            patch: AnnotationPatch {
-                flag: Some(flag.to_string()),
-                ..Default::default()
-            },
+        id,
+        row_index,
+        AnnotationPatch {
+            flag: Some(flag.to_string()),
+            ..Default::default()
         },
     )
     .expect("failed to annotate row");

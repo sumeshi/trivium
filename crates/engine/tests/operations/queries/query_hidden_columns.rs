@@ -6,7 +6,6 @@ use trivium_engine::ops::rows::QueryFilters;
 use trivium_engine::{
     jobs::JobContext,
     ops::{
-        flags::{update_annotation, UpdateAnnotationPayload},
         projects::create_project,
         rows::{query_project_rows_with_projection, QueryRowsPayload, QuerySpec},
     },
@@ -15,32 +14,27 @@ use trivium_engine::{
 use uuid::Uuid;
 
 fn verify_all_hidden(store: &ProjectsStore, id: Uuid, message: &str, value: &str) {
-    update_annotation(
+    crate::common::annotate(
         store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index: 1,
-            patch: AnnotationPatch {
-                flag: Some("critical".into()),
-                memo: Some(Some("investigation note".into())),
-                tags: Some(vec!["review".into()]),
-                bookmarked: Some(true),
-                ..Default::default()
-            },
+        id,
+        1,
+        AnnotationPatch {
+            flag: Some("critical".into()),
+            memo: Some(Some("investigation note".into())),
+            tags: Some(vec!["review".into()]),
+            bookmarked: Some(true),
+            ..Default::default()
         },
     )
     .unwrap();
     for (spec, expected) in [
         (QuerySpec::default(), vec![0, 1, 2]),
         (
-            QuerySpec {
-                filters: QueryFilters {
-                    search: Some("needle".into()),
-                    search_columns: Some(vec![message.into()]),
-                    ..Default::default()
-                },
+            crate::common::filtered(QueryFilters {
+                search: Some("needle".into()),
+                search_columns: Some(vec![message.into()]),
                 ..Default::default()
-            },
+            }),
             vec![1],
         ),
         (
@@ -52,13 +46,10 @@ fn verify_all_hidden(store: &ProjectsStore, id: Uuid, message: &str, value: &str
             vec![2, 1, 0],
         ),
         (
-            QuerySpec {
-                filters: QueryFilters {
-                    flag_filter: Some("critical".into()),
-                    ..Default::default()
-                },
+            crate::common::filtered(QueryFilters {
+                flag_filter: Some("critical".into()),
                 ..Default::default()
-            },
+            }),
             vec![1],
         ),
     ] {
