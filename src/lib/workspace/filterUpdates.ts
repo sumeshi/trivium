@@ -23,7 +23,8 @@ export function createFilterUpdates(workspace: WorkspaceController, queries: Wor
   const { appliedFilters, filterInputs, ruleHistoryKey, conditionTree, pendingFilters, recordAppliedCondition } = workspace;
   let previous: Identity;
   let previousRules: string;
-  let lastSort: number;
+  let lastSortKey: string | null;
+  let lastSortDirection: "asc" | "desc";
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const annotations = createWorkspaceAnnotationObserver(workspace, () => {
@@ -58,7 +59,8 @@ export function createFilterUpdates(workspace: WorkspaceController, queries: Wor
     const filters = get(filterInputs);
     previous = filterIdentity(filters);
     previousRules = get(ruleHistoryKey);
-    lastSort = get(workspace.sortRevision);
+    lastSortKey = get(workspace.sortKey);
+    lastSortDirection = get(workspace.sortDirection);
     if (history) workspace.restoreHistory(history);
     else {
       workspace.resetHistory(get(conditionTree), row);
@@ -83,7 +85,9 @@ export function createFilterUpdates(workspace: WorkspaceController, queries: Wor
   }
 
   // Observe a single Svelte update, including presets that change both filters and sort.
-  function observe(filters: QueryFilters, rules: string, sort: number, restore: HistoryRestore | null) {
+  function observe(
+    filters: QueryFilters, rules: string, sortKey: string | null, sortDirection: "asc" | "desc", restore: HistoryRestore | null,
+  ) {
     if (restore) {
       workspace.historyRestore.set(null);
       if (restore.projectId === get(workspace.currentProjectId)) {
@@ -102,11 +106,12 @@ export function createFilterUpdates(workspace: WorkspaceController, queries: Wor
 
     const scopeChanged = next.scope !== previous.scope
       && usesSearchScope(next.search, filters.condition, next.search === get(workspace.qualifiedSearch));
-    const sortChanged = sort !== lastSort;
+    const sortChanged = sortKey !== lastSortKey || sortDirection !== lastSortDirection;
     const changed = restore !== null || reset || next.search !== previous.search || scopeChanged;
     previous = next;
     previousRules = rules;
-    lastSort = sort;
+    lastSortKey = sortKey;
+    lastSortDirection = sortDirection;
     if (!changed && !sortChanged) return;
 
     options.cancelNavigation();

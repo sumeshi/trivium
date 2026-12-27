@@ -56,7 +56,7 @@ function setup(api: Partial<Backend> = {}, id = "a", total = 5199,
   return { workspace, queries, backend, cancelled, errors, createNavigation };
 }
 
-test("investigation instances isolate conditions, sort events, history, selection and page payloads", () => {
+test("investigation instances isolate conditions, sorting, history, selection and page payloads", () => {
   const a = setup({}, "a"), b = setup({}, "b");
   a.workspace.search.set("evidence A");
   a.workspace.filterByValue("c1", "first");
@@ -67,7 +67,7 @@ test("investigation instances isolate conditions, sort events, history, selectio
   assert.equal(get(b.workspace.search), "");
   assert.equal(get(b.workspace.conditionTree).children.length, 0);
   assert.equal(get(b.workspace.canGoBack), false);
-  assert.equal(get(b.workspace.sortRevision), 0);
+  assert.equal(get(b.workspace.sortKey), null);
   assert.equal(get(b.workspace.selectedCount), 0);
   assert.equal(get(b.workspace.rowsCache).size, 0);
   a.workspace.goBack();
@@ -159,7 +159,7 @@ test("disposing a workspace settles queued reads, cancels active jobs, and canno
   gates.forEach((gate) => gate.resolve(response()));
   await settle();
   assert.equal(get(workspace.rowsCache).size, 0);
-  assert.equal(get(workspace.pendingPages).size, 0);
+  assert.equal(get(workspace.pendingPageCount), 0);
 });
 
 test("a current query failure ends loading without losing the evidence row count", async () => {
@@ -168,7 +168,7 @@ test("a current query failure ends loading without losing the evidence row count
   assert.equal(get(workspace.totalRows), 5199);
   assert.equal(get(workspace.totalFilteredRows), 0);
   assert.equal(get(workspace.appliedResultStatus), "unavailable");
-  assert.equal(get(workspace.pendingPages).size, 0);
+  assert.equal(get(workspace.pendingPageCount), 0);
   assert.deepEqual(errors, ["disk read failed"]);
   workspace.dispose();
 });
@@ -205,7 +205,7 @@ test("real navigation controller resolves original IDs after sorting and never r
     assert.equal(navigation.rowOffset(), 0);
     navigation.jumpToLastRow();
     assert.equal(virtualWindow(get(workspace.scrollTop), total, 777, 8).end, total);
-    assert.ok([...get(workspace.pendingPages)].length <= 3);
+    assert.ok(get(workspace.pendingPageCount) <= 3);
     await settle();
     assert.ok([...get(workspace.loadedPages)].every((page) => Number.isInteger(page) && page * PAGE_SIZE < total));
     workspace.dispose();

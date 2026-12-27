@@ -65,6 +65,8 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   let slots = 2;
   const waiters: SlotWaiter[] = [];
   const pageRequests = new Map<string, PageRequest>();
+  const pageKey = (generation: number, page: number) => `${generation}:${pageEpoch}:${page}`;
+  const publishPending = () => workspace.pendingPageCount.set(pageRequests.size);
   let wantedPages = new Set<number>();
   let deferredPrefetch: { page: number; viewport?: PrefetchViewport } | null = null;
   let previousStart: number | null = null;
@@ -110,10 +112,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   const forgetPageRequest = (request: PageRequest) => {
     if (pageRequests.get(request.key) !== request) return;
     pageRequests.delete(request.key);
-    workspace.pendingPages.update((pending) => {
-      if (!pending.has(request.key)) return pending;
-      const next = new Set(pending); next.delete(request.key); return next;
-    });
+    publishPending();
   };
   const clearPages = (keepRows = false) => {
     workspace.resetPageCache(keepRows);
@@ -155,7 +154,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     }
     discardStaleWaiters();
     pageRequests.clear();
-    workspace.pendingPages.set(new Set());
+    publishPending();
     wantedPages.clear();
     deferredPrefetch = null;
     previousStart = null;
@@ -217,7 +216,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     const projectId = detail.project.meta.id;
     const generation = get(workspace.viewGeneration);
     const requestEpoch = pageEpoch;
-    const key = workspace.pendingPageKey(generation, requestEpoch, page);
+    const key = pageKey(generation, page);
     const isCurrent = () => !disposed && pageEpoch === requestEpoch &&
       generation === get(workspace.viewGeneration) && projectId === get(workspace.currentProjectId);
     const existing = pageRequests.get(key);
@@ -239,7 +238,6 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     const limit = get(workspace.pageSize);
     const offset = page * limit;
     const timing = beginPageTiming(offset, limit);
-    pageRequests.set(key, request);
     const initialCurrent = initial && beginPageRead(projectId);
     const filters = get(workspace.appliedFilters);
     const payload = {
@@ -371,7 +369,8 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
         forgetPageRequest(request);
       }
     })();
-    workspace.pendingPages.update((pending) => new Set([...pending, key]));
+    pageRequests.set(key, request);
+    publishPending();
     return request.promise;
   };
   const requestPage = (pageIndex: number, force = false) => loadPage(pageIndex, { force });
@@ -443,7 +442,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     const generation = get(workspace.viewGeneration);
     const large = get(workspace.largePages), loaded = get(workspace.loadedPages);
     for (const page of [...visible, ...prefetch]) {
-      const key = workspace.pendingPageKey(generation, pageEpoch, page);
+      const key = pageKey(generation, page);
       const priority = visible.includes(page) ? 1 : 2 + prefetch.indexOf(page);
       const pending = pageRequests.get(key);
       if (pending) {
@@ -475,10 +474,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       // Leave both slots available for the viewport until it has been published
       // and the browser has had a chance to paint. A newer range can load its
       // own visible pages immediately while this prefetch is waiting.
-      const viewportRequests = visible.map(page => {
-        const key = workspace.pendingPageKey(generation, pageEpoch, page);
-        return pageRequests.get(key)?.promise;
-      });
+      const viewportRequests = visible.map(page => pageRequests.get(pageKey(generation, page))?.promise);
       void Promise.all(viewportRequests).then(() => {
         if (!isCurrent()) return;
         if (typeof requestAnimationFrame === "function") {

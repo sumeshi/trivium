@@ -97,7 +97,7 @@
     totalRows, totalFilteredRows, resultStatus, queryError, flaggedCount,
     expandedCell, memoEditor, scrollLeft, pendingJump,
     bodyScrollEl, currentProjectId,
-    viewGeneration, invalidateViewRequests, rowSelection, selectedCount, appliedFilters, sortRevision,
+    viewGeneration, invalidateViewRequests, rowSelection, selectedCount, appliedFilters, sortKey, sortDirection,
     ruleHistoryKey, filterInputs, pendingFilters,
   } = workspace;
 
@@ -359,7 +359,7 @@
     }
   }
 
-  $: if (initialized) filterUpdates.observe($filterInputs, $ruleHistoryKey, $sortRevision, $historyRestore);
+  $: if (initialized) filterUpdates.observe($filterInputs, $ruleHistoryKey, $sortKey, $sortDirection, $historyRestore);
 
   const closeCell = () => expandedCell.set(null);
 

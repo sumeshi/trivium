@@ -3,7 +3,7 @@
   import Icon from '../Icon.svelte';
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import { get } from 'svelte/store';
-  import { tableColumnLayout, visibleTableColumns } from '../../columns/columnWindow';
+  import { tableColumnLayout, tableColumnStyle, visibleTableColumns } from '../../columns/columnWindow';
   import type { TableColumn } from '../../columns/columnWindow';
   import { createTableViewport } from '../../table/tableViewport';
   import { buildVirtualRows, recycleSlots } from '../../table/renderSlots';
@@ -46,7 +46,7 @@
   import { tableTextSize } from '../../appearance/tableTextSize';
   const workspace = useWorkspace();
   const {
-    rowsCache, pendingPages, totalRows, totalFilteredRows, filteredFlaggedCount, visibleColumns,
+    rowsCache, pendingPageCount, totalRows, totalFilteredRows, filteredFlaggedCount, visibleColumns,
     orderedColumns, columnOrder, columnKinds, columnFormats, setColumnFormat, columnWidths, columnWindow, pageColumns,
     sortKey, sortDirection, bodyScrollEl, headerScrollEl, viewportHeight, scrollTop, scrollLeft, rowHeight,
     tableWidth, projectDetail, columnLabels, toggleSort,
@@ -139,12 +139,13 @@
   $: viewportWidth = $tableWidth > 0 ? `${$tableWidth}px` : undefined;
   $: horizontalMaximum = Math.max(0, effectiveTableWidth - $tableWidth);
   $: viewport.syncFooter(horizontalScrollEl, $scrollLeft);
+  $: dataTracks = columnLayout.gridTracks(renderedColumns);
   $: gridTemplate = [
     `${SELECT_COL_WIDTH}px`,
     `${INDEX_COL_WIDTH}px`,
     `${FLAG_COL_WIDTH}px`,
     `${annotationLayout.noteWidth}px`,
-    ...columnLayout.columns.map(({ width }) => `${width}px`)
+    dataTracks
   ].join(' ');
 
   // Set CSS variables to specify sticky column positions
@@ -180,7 +181,7 @@
   }
   $: if (!$resizingRows) viewport.reconcile(
     $bodyScrollEl, $scrollTop, maxScrollTop(effectiveTotalRows, $viewportHeight, $rowHeight),
-    queryCountKnown && !$pendingPages.size,
+    queryCountKnown && !$pendingPageCount,
   );
   $: projectId = $projectDetail?.project.meta.id ?? '';
   $: if (columnDrag && (columnDrag.projectId !== projectId || columnDrag.generation !== $viewGeneration)) columnDrag.cancel();
@@ -756,7 +757,7 @@
             class:dragging={draggedColumnId === column.id}
             class:dropBefore={dropTarget?.id === column.id && !dropTarget.after}
             class:dropAfter={dropTarget?.id === column.id && dropTarget.after}
-            style={`grid-column: ${column.index + 5};${column.frozen ? ` --sticky-data-left: ${column.left - frozenViewport.pan}px;` : ''}`}
+            style={tableColumnStyle(column, frozenViewport.pan)}
             class:sorted={!!direction}
           >
             <button type="button" class="column-sort"
@@ -828,7 +829,7 @@
               {@const item = entry.value}
               {@const page = Math.floor(item.position / $pageSize)}
               {@const largePage = !item.row && ($largePages.has(page)
-                || (!$queryError && !$pendingPages.size && $overflowPages.has(page)))}
+                || (!$queryError && !$pendingPageCount && $overflowPages.has(page)))}
               <TableRow
                 row={item.row} position={item.position} {projectId}
                 jumpTarget={rowLocation !== null && item.row?.row_index === rowLocation.rowIndex && (!rowLocation.bookmark || item.row.bookmarked === true)}
@@ -845,7 +846,7 @@
           </div>
         </div>
       </div>
-      {#if queryCountKnown && !$queryError && effectiveTotalRows === 0 && $pendingPages.size === 0}
+      {#if queryCountKnown && !$queryError && effectiveTotalRows === 0 && $pendingPageCount === 0}
         <div class="empty-rows" role="status">
           <Icon name="search" size={22} />
           <p>No rows match your filters.</p>

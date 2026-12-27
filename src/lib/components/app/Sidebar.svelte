@@ -50,10 +50,6 @@
   $: reviewPath = pendingFilePaths.includes(selectedFile) ? selectedFile : pendingFilePaths[0] ?? '';
   $: reviewDelimiter = pendingDelimiters.get(reviewPath) ?? '';
   $: csvSettingsRelevant = pendingFilePaths.some(isCsvSource);
-  const handleDescriptionInput = (event: Event) => {
-    const nextValue = (event.target as HTMLInputElement | null)?.value ?? '';
-    dispatch('descriptionChange', nextValue);
-  };
 
   const changeDelimiter = (delimiter: string) => {
     if (isCsvSource(reviewPath)) dispatch('delimiterChange', { path: reviewPath, delimiter });
@@ -156,8 +152,7 @@
             <input
               type="text"
               placeholder="Optional"
-              value={pendingDescription}
-              on:input={handleDescriptionInput}
+              bind:value={pendingDescription}
               disabled={creating}
             />
           </label>

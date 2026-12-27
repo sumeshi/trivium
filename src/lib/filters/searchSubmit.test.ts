@@ -206,7 +206,6 @@ assert.equal(pendingSearch().length,1);assert.equal(requests.length,initial,'typ
 workspace.search.set('powershell');workspace.searchColumns.set(['c2']);
 workspace.flagFilter.set('critical');workspace.bookmarkedOnly.set(true);
 workspace.addFilterCondition('c1','eq','confirmed');
-workspace.sortKey.set('c2');workspace.sortDirection.set('desc');
 const {markBulkAnnotationsChanged}=await import('./src/lib/annotations/annotationVersions.ts');
 markBulkAnnotationsChanged(detail.project.meta.id);
 enter();enter();await settle();
@@ -216,7 +215,6 @@ const submitted=requests.at(-1);
 assert.equal(submitted.search,'powershell');assert.deepEqual(submitted.searchColumns,['c2']);
 assert.equal(submitted.flagFilter,'critical');assert.equal(submitted.bookmarkedOnly,true);
 assert.deepEqual(submitted.condition,get(workspace.conditionPayload));
-assert.equal(submitted.sortKey,'c2');assert.equal(submitted.sortDirection,'desc');
 assert.equal(workspace.snapshotHistory().entries.length,2,'the rule edit records one history entry');
 expireSearch(50);expireSearch();await settle();
 assert.equal(requests.length,initial+1,'a queued annotation refresh must not repeat the submitted query');
@@ -605,20 +603,28 @@ const preset=await mountHeadless(await compileHeadless('filters/PresetControls')
 const list=await mountHeadless(await compileHeadless('analysis/ValueCountList'),{column:'c1'});
 const state=()=>project.$capture_state();
 for(const component of [preset,list])component.$on('submit',state().submitSearch);
-for(const [search,sortKey] of [['alpha','c2'],['beta','c2']]){
+requests.length=0;
+workspace.sortKey.set('c1');workspace.sortDirection.set('desc');await settle();
+assert.deepEqual(requests.map(r=>[r.sortKey,r.sortDirection]),[['c1','desc']]);
+for(const [search,sortKey,sortDirection,changed] of [
+ ['alpha','c2','asc',true],['beta','c2','asc',true],['beta','c2','desc',true],['beta','c2','desc',false],
+]){
  backend.loadPreset=async()=>({filters:{search,searchColumns:[],flagFilter:'all',bookmarkedOnly:false},
-   condition:null,unknown_columns:[],hiddenColumns:[],sortKey,sortDirection:'asc'});
+   condition:null,unknown_columns:[],hiddenColumns:[],sortKey,sortDirection});
  requests.length=0;
  await preset.$capture_state().loadPreset();await settle();
  assert.equal(requests.length,0,'previewing does not submit a search');
  preset.$capture_state().applyPreset();await settle();
  assert.equal(preset.$capture_state().notice,'Preset applied.');
  assert.equal(pendingSearch().length,0);
- assert.deepEqual(requests.map(r=>[r.search,r.sortKey]),[[search,sortKey]]);
+ assert.deepEqual(requests.map(r=>[r.search,r.sortKey,r.sortDirection]),changed?[[search,sortKey,sortDirection]]:[]);
  state().openExportDialog();await tick();
  assert.equal(state().exportSnapshot.query.search,search);
  project.$inject_state({exportSnapshot:null});
 }
+requests.length=0;
+workspace.toggleSort('c2');await settle();
+assert.deepEqual(requests.map(r=>[r.sortKey,r.sortDirection]),[[null,'asc']]);
 requests.length=0;
 for(let i=0;i<2;i++){
  list.$capture_state().selectValue({value:'alpha',valueKind:'string',count:1});await settle();

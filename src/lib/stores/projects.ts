@@ -52,7 +52,6 @@ export interface ProjectsState {
   creating: boolean;
   cancellingImport: boolean;
   projectsLoaded: boolean;
-  pendingDescription: string;
   pendingFilePaths: string[];
   pendingDelimiters: ReadonlyMap<string, string>;
   pendingColumns: ReadonlyMap<string, ImportColumns>;
@@ -114,11 +113,12 @@ export function createProjectController(backend: Backend, {
   let pendingListEdits: ListEdits | null = null;
   let importRequestId: string | null = null;
   let refreshDuringImport: (() => void) | null = null;
+  const pendingDescription = writable("");
   const importProgress = writable<{ index: number; total: number; fileName: string } | null>(null);
   const state = writable<ProjectsState>({
     projects: [], openProjectIds: [], selectedProjectId: null, projectDetail: null,
     isLoadingProjects: false, deletingProjectIds: new Set(), projectWarnings: [], isLoadingDetail: false, creating: false, cancellingImport: false,
-    projectsLoaded: false, detailError: "", reloadView: false, pendingDescription: "", pendingFilePaths: [],
+    projectsLoaded: false, detailError: "", reloadView: false, pendingFilePaths: [],
     pendingDelimiters: new Map(), pendingColumns: new Map(), pendingRestoreAnnotations: false,
     pendingImportOptions: defaultImportOptions(),
     importFailures: [],
@@ -133,10 +133,6 @@ export function createProjectController(backend: Backend, {
     return "";
   });
   const canCreateProject = derived(importBlocker, message => !message);
-
-  function setPendingDescription(pendingDescription: string) {
-    state.update((value) => ({ ...value, pendingDescription }));
-  }
 
   function setPendingDelimiter(path: string, delimiter: string) {
     const current = get(state);
@@ -241,10 +237,11 @@ export function createProjectController(backend: Backend, {
   }
 
   function resetPending() {
+    pendingDescription.set("");
     columnReads.cancelAll();
     preview.reset();
     state.update((value) => ({
-      ...value, pendingDescription: "", pendingFilePaths: [],
+      ...value, pendingFilePaths: [],
       pendingDelimiters: new Map(), pendingColumns: new Map(), pendingRestoreAnnotations: false, importFailures: [],
       pendingImportOptions: defaultImportOptions(),
     }));
@@ -477,6 +474,7 @@ export function createProjectController(backend: Backend, {
     const blocker = get(importBlocker);
     if (blocker) throw new Error(blocker);
     const current = get(state);
+    const description = get(pendingDescription) || null;
     const canActivate = navigationGuard();
     let indexedTabs = current.openProjectIds;
     let hashes = openHashes(current);
@@ -523,7 +521,7 @@ export function createProjectController(backend: Backend, {
           const columns = current.pendingColumns.get(path);
           const previewToken = preview.sourceToken(path);
           const summary = await backend.createProject({
-            path, requestId, description: current.pendingDescription || null,
+            path, requestId, description,
             ...(previewToken ? { previewToken } : {}),
             delimiter: current.pendingDelimiters.get(path) ?? "",
             restoreAnnotations: current.pendingRestoreAnnotations && csv && importOptions.hasHeaders,
@@ -753,7 +751,7 @@ export function createProjectController(backend: Backend, {
     state: { subscribe: state.subscribe }, canCreateProject, loadProjects, updateIocs, saveDateTimeFormat,
     claimNavigation, navigationGuard, selectProject, closeProject, refreshSelected, createProjects, cancelImport,
     deleteProject, deleteProjects, adoptTemporaryProject,
-    setPendingDescription, setPendingDelimiter, setPendingColumns, applyMatchingColumns, setPendingFiles, setPendingRestoreAnnotations, setPendingImportOptions,
+    pendingDescription, setPendingDelimiter, setPendingColumns, applyMatchingColumns, setPendingFiles, setPendingRestoreAnnotations, setPendingImportOptions,
     resetPending, updateSummary,
   };
 }

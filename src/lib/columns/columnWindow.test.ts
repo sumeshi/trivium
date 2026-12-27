@@ -6,14 +6,15 @@ import { frozenColumnViewport, horizontalScrollForColumn } from "./frozenColumns
 const annotations = 450;
 const annotationViewport = { edge: annotations, pan: 0, pinnedWidth: annotations };
 
-test("120-column windows preserve every uncovered cell and bound offscreen DOM at both ends", () => {
-  const columns = Array.from({ length: 120 }, (_, index) => `c${index}`);
+test("160 columns keep a stable grid with bounded offscreen DOM at both ends", () => {
+  const columns = Array.from({ length: 160 }, (_, index) => `c${index}`);
   const widths = columns.map(() => 100);
   const layout = tableColumnLayout(columns, columns, widths, "c0", annotations);
   const viewport = { ...annotationViewport, edge: annotations + 100 };
-  for (const left of [0, 51, 99, 200, 5000, 11000, 11450]) {
+  for (const left of [0, 51, 99, 200, 5000, 15000, 15450]) {
     const rendered = visibleTableColumns(layout, left, 1000, viewport);
     assert.ok(rendered.length <= 11, `Only fixed, intersecting and nearby columns are mounted at ${left}`);
+    assert.equal(layout.gridTracks(rendered), widths.map(width => `${width}px`).join(" "));
     assert.equal(rendered[0].id, "c0");
     const visible = layout.columns.filter((column) => !column.frozen && column.left + column.width > left + viewport.edge && column.left < left + 1000);
     for (const column of visible) assert.ok(rendered.includes(column), `Column ${column.id} cannot leave a viewport hole`);
@@ -22,10 +23,11 @@ test("120-column windows preserve every uncovered cell and bound offscreen DOM a
   }
 });
 
-test("small movement reuses a row's column props until its mounted window changes", () => {
-  const columns = Array.from({ length: 120 }, (_, index) => `c${index}`);
+test("161 columns window the grid and reuse a row's column props on small movements", () => {
+  const columns = Array.from({ length: 161 }, (_, index) => `c${index}`);
   const layout = tableColumnLayout(columns, columns, columns.map(() => 100), "", annotations);
   const first = visibleTableColumns(layout, 500, 1000, annotationViewport);
+  assert.ok(layout.gridTracks(first).split(" ").length < columns.length);
   assert.equal(visibleTableColumns(layout, 510, 1000, annotationViewport, first), first);
   const next = visibleTableColumns(layout, 601, 1000, annotationViewport, first);
   assert.notEqual(next, first);
@@ -139,4 +141,16 @@ test("panning retains remote columns once and fetches only their ordered blocks"
   assert.equal(next, first);
   assert.deepEqual(pageColumnWindow(ids, next), [...ids.slice(0, 32), ...ids.slice(992, 1024), "c2048"]);
   assert.equal(next.filter(column => column.id === "c2048").length, 1);
+  const tracks = layout.gridTracks(next).split(" ");
+  assert.equal(tracks.length, 2 * next.length + 2, "each offscreen run occupies one gap");
+  let left = annotations, mounted = 0;
+  for (const token of tracks) {
+    if (token.startsWith("[")) {
+      const column = next[mounted++];
+      assert.equal(token, `[${column.gridLine}]`);
+      assert.equal(left, column.left);
+    } else left += Number.parseFloat(token);
+  }
+  assert.equal(mounted, next.length);
+  assert.equal(left, layout.width);
 });

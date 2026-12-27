@@ -11,7 +11,6 @@ export function createWorkspacePages(viewport: () => { visibleStart: number; vis
   const pageAt = (position: number) => Math.floor(position / get(pageSize));
   const currentVisiblePage = () => pageAt(viewport().visibleStart);
   const rowsCache = writable<Map<number, CachedRow>>(new Map()); // Keyed by row_index
-  const pendingPages = writable<Set<string>>(new Set());
   const loadedPages = writable<Set<number>>(new Set());
   /**
    * Pages that were too large to retain under the byte bound. They are evicted
@@ -209,7 +208,7 @@ export function createWorkspacePages(viewport: () => { visibleStart: number; vis
   }
 
   return {
-    rowsCache, positionToRowIndex, pendingPages, loadedPages, largePages, overflowPages, updateCachedRow,
+    rowsCache, positionToRowIndex, loadedPages, largePages, overflowPages, updateCachedRow,
     pageSize, pageAt, currentVisiblePage, touchPage, registerLoadedPage, resetPageCache,
   };
 }

@@ -36,20 +36,17 @@ function setup() {
   return workspace;
 }
 
-test("a partial preset keeps unspecified filters and emits a per-case sort revision", () => {
-  const a = setup(), b = setup();
+test("a partial preset changes the sort and keeps unspecified filters", () => {
+  const workspace = setup();
   const condition = { column: "c2", op: "eq" as const, values: ["exact,value"], negated: false };
   const preset = { condition, hiddenColumns: ["c3"], sortKey: "c2", sortDirection: "asc" as const, unknown_columns: [] };
-  applyPresetView(a, preset);
-  assert.deepEqual(get(a.conditionPayload), condition);
-  assert.deepEqual([...get(a.hiddenColumns)], ["c3"]);
-  assert.equal(get(a.sortKey), "c2"); assert.equal(get(a.sortDirection), "asc");
-  assert.equal(get(a.sortRevision), 1); assert.equal(get(b.sortRevision), 0);
-  assert.equal(get(a.search), "keep current search"); assert.equal(get(a.flagFilter), "critical");
-  assert.equal(get(a.bookmarkedOnly), true);
-  applyPresetView(a, preset);
-  assert.equal(get(a.sortRevision), 1, "an unchanged sort does not force a duplicate query");
-  a.dispose(); b.dispose();
+  applyPresetView(workspace, preset);
+  assert.deepEqual(get(workspace.conditionPayload), condition);
+  assert.deepEqual([...get(workspace.hiddenColumns)], ["c3"]);
+  assert.equal(get(workspace.sortKey), "c2"); assert.equal(get(workspace.sortDirection), "asc");
+  assert.equal(get(workspace.search), "keep current search"); assert.equal(get(workspace.flagFilter), "critical");
+  assert.equal(get(workspace.bookmarkedOnly), true);
+  workspace.dispose();
 });
 
 test("a filter snapshot restores search scope, flags and bookmarks, including explicit resets", () => {

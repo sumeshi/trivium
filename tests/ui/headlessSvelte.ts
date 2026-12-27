@@ -4,12 +4,13 @@ import { once } from 'node:events';
 import { threadId, Worker } from 'node:worker_threads';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import fs from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, extname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-// Compiler/runtime internals have no public TS contract; keep that boundary local.
+// Runtime internals have no public TS contract. Keep that boundary local.
 const runtimeModule = (name: string) => import(name);
 
 function ensureEventTarget(target: any) {
@@ -98,7 +99,8 @@ export async function compileHeadless(name: string) {
 }
 
 async function compileComponent(name: string) {
-  const { compile, parse } = await runtimeModule('svelte/compiler');
+  // The require export loads the compiler as a single bundle on a cache miss.
+  const { compile, parse }: typeof import('svelte/compiler') = createRequire(import.meta.url)('svelte/compiler');
   const filename = resolve(root, 'src/lib/components', `${name}.svelte`);
   let source = await fs.readFile(filename, 'utf8');
   source = source.replace(/import \{ useWorkspace \} from [^;]+;/, 'const useWorkspace=()=>globalThis.__workspace;')
@@ -177,7 +179,7 @@ async function compileComponent(name: string) {
       ${mutableNames.map(name => `if (Object.hasOwn(values, ${JSON.stringify(name)})) ${name} = values[${JSON.stringify(name)}];`).join('\n')}
     }
   </script>`;
-  let code: string = compile(injected, { filename, generate: 'client', dev: true, accessors: true, css: 'external' }).js.code;
+  let code = compile(injected, { filename, generate: 'client', dev: true, accessors: true, css: 'external' }).js.code;
   // This entry point initializes browser node operations, unused without a template.
   code = code.replace(/^import ['"]svelte\/internal\/init-operations['"];\s*/m, '');
   // Rewrite import specifiers only; source text and regex literals stay intact.

@@ -54,7 +54,7 @@ function setup(columns = ["c1"]) {
     for (const call of calls) call.resolve();
     await settle();
     assert.equal(active, 0);
-    assert.equal(get(workspace.pendingPages).size, 0);
+    assert.equal(get(workspace.pendingPageCount), 0);
     assert.ok(maximumActive <= 2, `Native page concurrency exceeded two: ${maximumActive}`);
     assert.deepEqual(notices, []);
   };
@@ -419,7 +419,7 @@ test("rapid jumps discard queued offscreen pages without resetting cached rows o
   show(20);
   show(30);
   await settle();
-  assert.equal(get(workspace.pendingPages).size, 5, "Only two running reads and three current viewport pages remain");
+  assert.equal(get(workspace.pendingPageCount), 5, "Only two running reads and three current viewport pages remain");
   calls[0].resolve();
   await settle();
   assert.deepEqual(pages(), [5, 6, 30]);
@@ -533,7 +533,7 @@ test("cancelling a queued lookup settles it while both native slots are still bl
   await finish();
 });
 
-test("returning immediately to a dropped page cannot let its old completion clear the new pending key", async () => {
+test("returning immediately to a dropped page keeps the replacement request until it completes", async () => {
   const { workspace, queries, show, calls, pages, finish } = setup();
   void queries.requestPage(0);
   void queries.requestPage(1);
@@ -542,12 +542,16 @@ test("returning immediately to a dropped page cannot let its old completion clea
   show(20);
   show(5);
   await settle();
-  const key = workspace.pendingPageKey(get(workspace.viewGeneration), queries.revision, 5);
-  assert.ok(get(workspace.pendingPages).has(key));
+  assert.equal(get(workspace.pendingPageCount), 5);
   calls[0].resolve();
   await settle();
   assert.deepEqual(pages(), [0, 1, 5]);
-  assert.ok(get(workspace.pendingPages).has(key), "The replacement request stays pending until its own response");
+  assert.equal(get(workspace.pendingPageCount), 4, "Only the completed read has left the queue");
+  const replacement = queries.requestPage(5);
+  calls[2].resolve();
+  await replacement;
+  assert.equal(pages().filter(page => page === 5).length, 1);
+  assert.ok(get(workspace.loadedPages).has(5));
   await finish();
 });
 
@@ -828,7 +832,7 @@ for (const action of ["cancel", "dispose"]) {
     if (action === "cancel") {
       queries.cancelResult();
       assert.equal(get(workspace.appliedResultStatus), "unavailable");
-      assert.equal(get(workspace.pendingPages).size, 0);
+      assert.equal(get(workspace.pendingPageCount), 0);
     } else {
       workspace.dispose();
     }
@@ -876,7 +880,7 @@ test("Cancel retires the current search, keeps its scope and makes an explicit r
   queries.cancelResult();
   assert.deepEqual(cancelled, [calls[0].args.requestId]);
   assert.equal(get(workspace.appliedResultStatus), "unavailable");
-  assert.equal(get(workspace.pendingPages).size, 0);
+  assert.equal(get(workspace.pendingPageCount), 0);
   assert.deepEqual(get(workspace.queryError), { page: 4, message: "Search canceled.", cancelled: true });
   assert.equal(get(workspace.appliedFilters).search, "event");
 
@@ -1119,7 +1123,7 @@ test("an empty visible projection stays explicit and disposed tabs ignore projec
   calls[2].resolve(); calls[1].reject("Old tab projection failed");
   await hidden; await settle();
   assert.equal(get(workspace.rowsCache).size, 0);
-  assert.equal(get(workspace.pendingPages).size, 0);
+  assert.equal(get(workspace.pendingPageCount), 0);
   assert.deepEqual(notices, []);
 });
 

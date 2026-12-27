@@ -77,6 +77,8 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -
             requested = {column for entry in web.trace(after=opened) if entry["name"] == "get_row_cells"
                          for column in entry["request"]["columnIds"]}
             assert columns["very_long"] not in requested, "An offscreen truncated field waits until it is revealed"
+            assert not web.script("return !!document.querySelector('.row-detail-dialog [aria-label=\"Copy very_long\"]');"), \
+                "Unloaded fields do not mount disabled actions"
             assert clicked not in requested, "The clicked complete cell reuses its exact cached value"
             before = _geometry(web, columns["last_field"])
             _wheel(web, 900)
@@ -94,6 +96,7 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -
                     # Its full text can increase height and move the last row.
                     wait_for(lambda: web.script("return document.querySelector(arguments[0])?.querySelector('.row-field-value')?.textContent;", f'.row-detail-field[data-column-id="{columns["very_long"]}"]'),
                         lambda value: value == long_value, "scrolling reveals and loads the full long field")
+                    assert web.script("return !!document.querySelector('.row-detail-dialog [aria-label=\"Copy very_long\"]:enabled');")
                     _settle(web)
                     if _geometry(web, columns["last_field"])["last"]["visible"]:
                         break

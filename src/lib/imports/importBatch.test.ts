@@ -118,6 +118,7 @@ test("batch imports run in selection order, isolate a middle failure, and retain
     if (path === "c.ndjson") await last.promise;
   });
   f.controller.setPendingFiles(["a.csv", "bad.json", "c.ndjson"]);
+  f.controller.pendingDescription.set("Incident");
   const importing = f.controller.createProjects();
   assert.deepEqual(f.calls.map((a) => a.path), ["a.csv"]);
   await assert.rejects(f.controller.createProjects(), /already being imported/);
@@ -140,6 +141,7 @@ test("batch imports run in selection order, isolate a middle failure, and retain
   rejectMiddle = false;
   await f.controller.createProjects();
   assert.deepEqual(f.calls.map((a) => a.path), ["a.csv", "bad.json", "c.ndjson", "bad.json"]);
+  assert.equal(f.calls.at(-1)?.description, "Incident");
   assert.deepEqual(get(f.controller.state).pendingFilePaths, []);
   assert.deepEqual(get(f.controller.state).importFailures, []);
   f.controller.dispose();
@@ -186,7 +188,7 @@ test("matching belongs to the import draft across preview closure and blocks ear
   await turn();
   const applying = controller.applyMatchingColumns();
   controller.preview.configure(null);
-  controller.setPendingDescription("Batch");
+  controller.pendingDescription.set("Batch");
   assert.equal(get(controller.canCreateProject), false);
   await assert.rejects(controller.createProjects(), /column check/);
   held.resolve();
@@ -223,14 +225,18 @@ test("one import snapshot keeps per-file delimiters and limits CSV options to CS
   const held = Promise.withResolvers<void>();
   const f = fixture(async ({ path }) => { if (path?.endsWith("json")) await held.promise; });
   f.controller.setPendingFiles(["input.json", "C:\\export.CSV", "input.jsonl", "other.csv", "input.ndjson", "C:\\export.CSV"]);
-  f.controller.setPendingDescription("Shared description");
+  let notifications = 0;
+  const stop = f.controller.state.subscribe(() => notifications++);
+  f.controller.pendingDescription.set("Shared description");
+  stop();
+  assert.equal(notifications, 1, "only the initial subscription publishes project state");
   f.controller.setPendingDelimiter("C:\\export.CSV", "\t");
   f.controller.setPendingDelimiter("other.csv", ";");
   f.controller.setPendingDelimiter("input.json", "|");
   f.controller.setPendingRestoreAnnotations(true);
   const importing = f.controller.createProjects();
   f.controller.setPendingDelimiter("C:\\export.CSV", "|");
-  f.controller.setPendingDescription("Changed while busy");
+  f.controller.pendingDescription.set("Changed while busy");
   held.resolve(); await importing;
   assert.deepEqual(f.calls.map((a) => [a.path, a.delimiter, a.restoreAnnotations, a.description]), [
     ["input.json", "", false, "Shared description"],
@@ -239,6 +245,7 @@ test("one import snapshot keeps per-file delimiters and limits CSV options to CS
     ["other.csv", ";", true, "Shared description"],
     ["input.ndjson", "", false, "Shared description"],
   ]);
+  assert.equal(get(f.controller.pendingDescription), "");
   assert.equal(get(f.controller.state).pendingRestoreAnnotations, false);
   f.controller.dispose();
 });

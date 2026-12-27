@@ -107,17 +107,9 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     JSON.stringify([filterIdentity(scopedFilters(filters)), key, direction]);
 
   const isExporting = writable(false);
-  const sortRevision = writable(0);
 
   /** Current screen generation. Bumped on project changes and on unmount. */
   const viewGeneration = writable(0);
-  function pendingPageKey(
-    generation: number,
-    searchGeneration: number,
-    page: number
-  ): string {
-    return `${generation}:${searchGeneration}:${page}`;
-  }
 
   function invalidateViewRequests(): void {
     viewGeneration.update((value) => value + 1);
@@ -153,11 +145,12 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   const flaggedCount = writable(0);
   /** Annotated rows inside the current result set. */
   const filteredFlaggedCount = writable(0);
+  const pendingPageCount = writable(0);
   const pages = createWorkspacePages(() => virtualWindow(
     get(scrollTop), get(totalFilteredRows), get(viewportHeight), 0, get(tableRowHeight),
   ));
   const {
-    rowsCache, positionToRowIndex, pendingPages, loadedPages, largePages, updateCachedRow,
+    rowsCache, positionToRowIndex, loadedPages, largePages, updateCachedRow,
     pageSize, pageAt, currentVisiblePage, touchPage, registerLoadedPage: registerPage, resetPageCache,
   } = pages;
 
@@ -481,19 +474,13 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   const headerScrollEl = writable<HTMLDivElement | null>(null);
 
   const toggleSort = (column: string) => {
-    if (get(sortKey) === column) {
-      if (get(sortDirection) === "asc") {
-        sortDirection.set("desc");
-      } else {
-        sortKey.set(null);
-        sortDirection.set("asc");
-      }
+    const current = get(sortKey) === column;
+    if (current && get(sortDirection) === "asc") {
+      sortDirection.set("desc");
     } else {
-      sortKey.set(column);
+      sortKey.set(current ? null : column);
       sortDirection.set("asc");
     }
-
-    sortRevision.update((revision) => revision + 1);
   };
 
   const setFlag = async (row: CachedRow, flag: FlagSymbol) => {
@@ -565,7 +552,6 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     if (disposed) return;
     disposed = true;
     invalidateViewRequests();
-    pendingPages.set(new Set());
     resetPageCache();
     clearSelection();
     selectionNeedsValidation.set(false);
@@ -599,11 +585,10 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     isExporting,
     rowsCache,
     viewGeneration,
-    pendingPages,
+    pendingPageCount,
     loadedPages,
     largePages,
     overflowPages: pages.overflowPages,
-    pendingPageKey,
     invalidateViewRequests,
     totalRows,
     totalFilteredRows,
@@ -672,7 +657,6 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     editMemo,
     openCell,
     handleCellKeydown,
-    sortRevision,
     dispose
   };
 }

@@ -159,7 +159,7 @@ test('horizontal paging preserves all visible rows and retries viewport overflow
  const state=()=>table.$capture_state();
  const check=async()=>{
    await settle();
-   assert.equal(get(workspace.pendingPages).size,0);
+   assert.equal(get(workspace.pendingPageCount),0);
    assert.ok(estimatePageBytes([...get(workspace.rowsCache).values()])<=PAGE_CACHE_MAX_BYTES);
    assert.ok(state().virtualRows.length>=20);
    for(const {row,position} of state().virtualRows){

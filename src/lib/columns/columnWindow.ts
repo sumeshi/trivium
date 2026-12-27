@@ -1,7 +1,11 @@
+const COLUMN_BLOCK = 32;
+const FULL_COLUMN_LIMIT = 5 * COLUMN_BLOCK;
+
 /** Stable source-column geometry shared by the table header and virtual rows. */
 export interface TableColumn {
   id: string;
   index: number;
+  gridLine: number | string;
   left: number;
   width: number;
   frozen: boolean;
@@ -18,21 +22,41 @@ export function tableColumnLayout(
   const boundary = frozenThrough === undefined ? visible[0] : frozenThrough || undefined;
   const boundaryIndex = boundary === undefined ? -1 : ordered.indexOf(boundary);
   const frozenIds = new Set(ordered.slice(0, boundaryIndex + 1));
+  const windowed = visible.length > FULL_COLUMN_LIMIT;
   let left = dataStart;
   let frozenCount = 0;
   const columns = visible.map((id, index): TableColumn => {
     const width = Number.isFinite(widths[index]) ? Math.max(0, widths[index]) : 0;
     const frozen = frozenIds.has(id);
-    const column = { id, index, left, width, frozen };
+    const column = { id, index, gridLine: windowed ? `col${index}` : index + 5, left, width, frozen };
     if (frozen) frozenCount += 1;
     left += width;
     return column;
   });
   const byId = new Map(columns.map(column => [column.id, column]));
-  return { columns, byId, width: left, frozenCount };
+  const fullTracks = windowed ? null : columns.map(column => `${column.width}px`).join(" ");
+  const gridTracks = (rendered: readonly TableColumn[]) => fullTracks ?? windowTracks(rendered, dataStart, left);
+  return { columns, byId, width: left, frozenCount, gridTracks };
 }
 
 export type TableColumnLayout = ReturnType<typeof tableColumnLayout>;
+
+// Collapse unmounted runs into single gaps. Named lines keep pinned and focused cells in place.
+function windowTracks(columns: readonly TableColumn[], start: number, end: number): string {
+  const tracks: string[] = [];
+  for (const { left, gridLine, width } of columns) {
+    if (left > start) tracks.push(`${left - start}px`);
+    tracks.push(`[${gridLine}] ${width}px`);
+    start = left + width;
+  }
+  if (end > start) tracks.push(`${end - start}px`);
+  return tracks.join(" ");
+}
+
+export function tableColumnStyle(column: TableColumn, pan: number): string {
+  const sticky = column.frozen ? ` --sticky-data-left: ${column.left - pan}px;` : "";
+  return `grid-column: ${column.gridLine};${sticky}`;
+}
 
 function columnRange(
   layout: readonly TableColumn[], from: number, to: number, left: number, right: number, buffer: number,
@@ -83,10 +107,8 @@ export function visibleTableColumns(
 
 // Read neighboring columns together so horizontal scrolling within a block
 // doesn't request another page. The window includes pinned and focused cells.
-const COLUMN_BLOCK = 32;
-
 export function pageColumnWindow(visible: string[], rendered: readonly TableColumn[]): string[] {
-  if (visible.length <= 5 * COLUMN_BLOCK) return visible;
+  if (visible.length <= FULL_COLUMN_LIMIT) return visible;
   if (!rendered.length) return visible.slice(0, COLUMN_BLOCK);
   const blocks = new Set(rendered.map(column => Math.floor(column.index / COLUMN_BLOCK)));
   return [...blocks].sort((a, b) => a - b).flatMap(block =>

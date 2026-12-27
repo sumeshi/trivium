@@ -5,7 +5,7 @@
   import { beforeUpdate } from 'svelte';
   import type { CachedRow } from '../../table/state';
   import { FLAG_OPTIONS, normalizeFlag } from '../../table/state';
-  import type { TableColumn } from '../../columns/columnWindow';
+  import { tableColumnStyle, type TableColumn } from '../../columns/columnWindow';
   import { isTabKey } from '../../utils/keyboard';
   import { protectRecycledActivation } from '../../table/recycledActivation';
   import { formatColumnCell } from '../../columns/columnDisplay';
@@ -234,7 +234,7 @@
         class:datetime-error={Boolean(formatted?.error)}
         data-column-id={column.id}
         data-frozen={column.frozen}
-        style={`grid-column: ${column.index + 5};${column.frozen ? ` --sticky-data-left: ${column.left - frozenPan}px;` : ''}`}
+        style={tableColumnStyle(column, frozenPan)}
         on:focus={() => focusColumn(column.index)}
         on:mousedown={(event) => {
           // A right-click must not pan a partly visible column;

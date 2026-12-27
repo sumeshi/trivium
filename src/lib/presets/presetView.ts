@@ -1,4 +1,3 @@
-import { get } from "svelte/store";
 import type { PresetData } from "../types";
 import type { WorkspaceController } from "../workspace/controller";
 import { columnLabelList } from "../columns/columnLabelFilter.ts";
@@ -50,7 +49,7 @@ export function presetPreview(preset: PresetData, labels: ReadonlyMap<string, st
 }
 
 type PresetWorkspace = Pick<WorkspaceController,
-  "conditionTree" | "hiddenColumns" | "sortKey" | "sortDirection" | "sortRevision" | "columnOrder" | "columnWidths"
+  "conditionTree" | "hiddenColumns" | "sortKey" | "sortDirection" | "columnOrder" | "columnWidths"
   | "search" | "searchColumns" | "flagFilter" | "bookmarkedOnly">;
 
 /** Apply exactly the view fields saved by the preset, in this case only. */
@@ -65,10 +64,6 @@ export function applyPresetView(workspace: PresetWorkspace, preset: Omit<PresetD
   workspace.hiddenColumns.set(new Set(preset.hiddenColumns));
   if (preset.columnWidths !== undefined) workspace.columnWidths.apply(preset.columnWidths);
   if (preset.columnOrder !== undefined) workspace.columnOrder.set([...preset.columnOrder]);
-  const nextDirection = preset.sortDirection === "desc" ? "desc" : "asc";
-  const nextKey = preset.sortKey ?? null;
-  const sortChanged = get(workspace.sortKey) !== nextKey || get(workspace.sortDirection) !== nextDirection;
-  workspace.sortKey.set(nextKey);
-  workspace.sortDirection.set(nextDirection);
-  if (sortChanged) workspace.sortRevision.update((revision) => revision + 1);
+  workspace.sortKey.set(preset.sortKey ?? null);
+  workspace.sortDirection.set(preset.sortDirection === "desc" ? "desc" : "asc");
 }

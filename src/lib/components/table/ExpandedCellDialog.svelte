@@ -279,14 +279,12 @@
     return field?.state === 'loaded' ? field.value : undefined;
   };
   const labelFor = (column: string) => $columnLabels.get(column) ?? column;
-  const filterTip = (value: GetCellResult | undefined) => {
-    if (!value) return 'Wait for the full field value.';
+  const filterTip = (value: GetCellResult) => {
     if (value.kind === 'null') return 'Null cannot be used as an exact text filter.';
     if (value.kind === 'missing') return 'This field is missing; it has no filter value.';
     return 'Filter by the original value.';
   };
-  const copyTip = (value: GetCellResult | undefined) => {
-    if (!value) return 'Wait for the full field value.';
+  const copyTip = (value: GetCellResult) => {
     if (value.kind === 'missing') return 'This field is missing; there is no value to copy.';
     return value.kind === 'null' ? 'Copy null as the text null.' : 'Copy the original value.';
   };
@@ -451,30 +449,30 @@
                   <span class="row-field-empty">Loading full value…</span>
                 {/if}
               </dd>
-              <dd class="row-field-actions">
-                <button type="button" class="ghost" aria-label={`Copy ${label}`} title={copyTip(value)}
-                  disabled={copyingTarget === $expandedCell || detailCopyValue(value) === null} on:click={() => copyField(column)}>
-                  <Icon name="copy" size={13} />
-                </button>
-                <button type="button" class="ghost" aria-label={`Filter in ${label}`} title={filterTip(value)}
-                  disabled={detailFilterValue(value) === null} on:click={() => filterField(column)}>
-                  <Icon name="filter" size={13} />
-                </button>
-                <button type="button" class="ghost" aria-label={`Create IOC rule for ${label}`}
-                  title="Create a Critical IOC rule from this exact value."
-                  disabled={detailFilterValue(value) === null} on:click={() => createIocField(column)}>
-                  <Icon name="flag" size={13} />
-                </button>
-                <button type="button" class="ghost" title="First / Last Seen"
-                  aria-label={column === $expandedCell.columnId ? 'First / Last Seen' : `First / Last Seen for ${label}`}
-                  aria-expanded={observationColumn === column} disabled={!navigationScope || detailFilterValue(value) === null}
-                  on:click={() => observationColumn = observationColumn === column ? null : column}>
-                  <Icon name="clock" size={13} />
-                </button>
-              </dd>
-              {#if column === observationColumn && navigationScope}
+              {#if value}
                 {@const text = detailFilterValue(value)}
-                {#if text !== null}
+                <dd class="row-field-actions">
+                  <button type="button" class="ghost" aria-label={`Copy ${label}`} title={copyTip(value)}
+                    disabled={copyingTarget === $expandedCell || detailCopyValue(value) === null} on:click={() => copyField(column)}>
+                    <Icon name="copy" size={13} />
+                  </button>
+                  <button type="button" class="ghost" aria-label={`Filter in ${label}`} title={filterTip(value)}
+                    disabled={text === null} on:click={() => filterField(column)}>
+                    <Icon name="filter" size={13} />
+                  </button>
+                  <button type="button" class="ghost" aria-label={`Create IOC rule for ${label}`}
+                    title="Create a Critical IOC rule from this exact value."
+                    disabled={text === null} on:click={() => createIocField(column)}>
+                    <Icon name="flag" size={13} />
+                  </button>
+                  <button type="button" class="ghost" title="First / Last Seen"
+                    aria-label={column === $expandedCell.columnId ? 'First / Last Seen' : `First / Last Seen for ${label}`}
+                    aria-expanded={observationColumn === column} disabled={!navigationScope || text === null}
+                    on:click={() => observationColumn = observationColumn === column ? null : column}>
+                    <Icon name="clock" size={13} />
+                  </button>
+                </dd>
+                {#if column === observationColumn && navigationScope && text !== null}
                   <dd class="observations">
                     <CellObservations projectId={$expandedCell.projectId} {column} value={text} kind={exactKind(value)}
                       resultKey={navigationScope.key}
