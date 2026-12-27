@@ -2,7 +2,7 @@
 use std::{collections::BTreeMap, io::Write};
 
 use anyhow::Context;
-use polars::prelude::DataFrame;
+use polars::prelude::Column;
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -137,10 +137,14 @@ pub(super) fn open_source_rows(
                 output,
                 &[INTERNAL_ORIGINAL.to_owned()],
                 |writer, batch, ranks| {
+                    let originals = batch
+                        .frame
+                        .column(INTERNAL_ORIGINAL)
+                        .context("failed to read nearby original records")?;
                     for &rank in ranks {
                         job.check_cancelled()?;
                         let id = rows[rank];
-                        write_json_record(writer, &key, &batch.frame, id - batch.offset, id)?;
+                        write_json_record(writer, &key, originals, id - batch.offset, id)?;
                     }
                     Ok(())
                 },
@@ -197,13 +201,11 @@ fn json_columns(source: &ProjectMeta, trace: &str) -> Vec<ColumnMeta> {
 fn write_json_record(
     output: &mut dyn Write,
     key: &str,
-    frame: &DataFrame,
+    originals: &Column,
     index: usize,
     original: usize,
 ) -> Result<(), AppError> {
-    let value = frame
-        .column(INTERNAL_ORIGINAL)
-        .context("failed to read nearby original records")?
+    let value = originals
         .get(index)
         .context("failed to read nearby original record")?;
     let text = anyvalue_text(&value);
@@ -254,6 +256,17 @@ impl SourceRows<'_> {
         });
         let mut record = crate::export::CsvRecord::default();
         self.write(output, &columns, |writer, batch, ranks| {
+            let fields = source
+                .columns
+                .iter()
+                .map(|field| {
+                    let column = batch
+                        .frame
+                        .column(&field.id)
+                        .context("failed to read nearby output column")?;
+                    Ok((column, field.group_missing_label()))
+                })
+                .collect::<anyhow::Result<Vec<_>>>()?;
             let mut csv = builder.from_writer(writer);
             for &rank in ranks {
                 self.job.check_cancelled()?;
@@ -267,14 +280,16 @@ impl SourceRows<'_> {
                         source.columns.len(),
                     )?);
                 }
-                write_csv_record(
-                    &mut csv,
-                    &batch.frame,
-                    &source.columns,
-                    index,
-                    original,
-                    &mut record,
-                )?;
+                record.clear();
+                record.push(Some(&(original + 1).to_string()));
+                for &(column, missing) in &fields {
+                    let value = column
+                        .get(index)
+                        .context("failed to read nearby output value")?;
+                    record.push(anyvalue_text(&value).as_deref().or(missing));
+                }
+                csv.write_record(record.finish())
+                    .context("failed to write nearby CSV row")?;
             }
             csv.flush().context("failed to flush nearby CSV rows")?;
             Ok(())
@@ -351,28 +366,4 @@ impl SourceRows<'_> {
         drop(reader);
         sorter.finish(job)?.write_in_order(output, rows.len(), job)
     }
-}
-
-fn write_csv_record(
-    csv: &mut csv::Writer<impl Write>,
-    frame: &DataFrame,
-    columns: &[ColumnMeta],
-    index: usize,
-    original: usize,
-    record: &mut crate::export::CsvRecord,
-) -> Result<(), AppError> {
-    record.clear();
-    record.push(Some(&(original + 1).to_string()));
-    for column in columns {
-        let value = frame
-            .column(&column.id)
-            .context("failed to read nearby output column")?
-            .get(index)
-            .context("failed to read nearby output value")?;
-        let text = anyvalue_text(&value);
-        record.push(text.as_deref().or_else(|| column.group_missing_label()));
-    }
-    csv.write_record(record.finish())
-        .context("failed to write nearby CSV row")?;
-    Ok(())
 }
