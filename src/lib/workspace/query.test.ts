@@ -5,6 +5,7 @@ import { get, type Readable } from "svelte/store";
 import type { Backend, LocateProjectRowResponse, QueryProjectRowsArgs, QueryProjectRowsResponse } from "../backend.ts";
 import type { LoadProjectResponse } from "../types.ts";
 import { PAGE_SIZE } from "../table/state.ts";
+import { tableColumnLayout } from "../columns/columnWindow.ts";
 import { createWorkspaceController } from "./controller.ts";
 import { createWorkspaceQuery } from "./query.ts";
 import { createWorkspaceNavigation } from "./navigation.ts";
@@ -278,21 +279,24 @@ test("pages share one applied search snapshot independent of editor and display 
     searchColumns: ["a", "z"],
     condition: { column: "", op: "regex" as const, values: ["^one two$"], negated: false },
   };
+  const expected = structuredClone(filters);
   const pending = queries.applyFilters(filters, true, false);
-  await settle();
-  assert.deepEqual(calls[0].args.searchColumns, ["z", "a"]);
-  calls[0].resolve();
-  await pending;
-  await queries.applyFilters({ ...filters, searchColumns: ["z", "a"] }, true, false);
-  assert.equal(calls.length, 1);
   filters.searchColumns.length = 0;
   filters.condition.values[0] = "edited";
+  await settle();
+  assert.equal(queries.signature, workspace.querySignature(expected));
+  assert.deepEqual(calls[0].args.searchColumns, ["z", "a"]);
+  assert.deepEqual(calls[0].args.condition, expected.condition);
+  calls[0].resolve();
+  await pending;
+  await queries.applyFilters({ ...expected, searchColumns: ["z", "a"] }, true, false);
+  assert.equal(calls.length, 1);
   const next = queries.requestPage(1);
   await settle();
   assert.equal(calls[1].args.searchColumns, calls[0].args.searchColumns);
   assert.equal(calls[1].args.condition, calls[0].args.condition);
   assert.deepEqual(calls[1].args.searchColumns, ["z", "a"]);
-  assert.deepEqual(calls[1].args.condition, { ...filters.condition, values: ["^one two$"] });
+  assert.deepEqual(calls[1].args.condition, expected.condition);
   calls[1].resolve();
   await next;
   await finish();
@@ -1120,6 +1124,32 @@ test("visibility refreshes every cached page and retires old responses while pre
   assert.equal(get(workspace.queryError), null);
   assert.deepEqual(notices, []);
   workspace.dispose();
+});
+
+test("narrowing a column window reuses settled pages but recovers unfinished or failed reads", async () => {
+  const ids = Array.from({ length: 256 }, (_, i) => "c" + i);
+  const { columns } = tableColumnLayout(ids, ids, [], undefined, 0);
+  for (const state of ["ready", "pending", "failed"]) {
+    const { workspace, queries, calls } = queryStateSetup(ids);
+    const first = queries.requestPage(0);
+    await settle(); calls[0].resolve(); await first;
+    workspace.viewportHeight.set(160);
+    workspace.scrollTop.set(PAGE_SIZE * get(workspace.rowHeight));
+    workspace.columnWindow.set([columns[0], columns[59], columns[70]]);
+    await settle();
+    if (state === "ready") calls[1].resolve();
+    if (state === "failed") calls[1].reject("Read failed");
+    await settle();
+    workspace.columnWindow.set([columns[0], columns[70]]);
+    await settle();
+    assert.equal(calls.length, state === "ready" ? 2 : 3, state);
+    if (state === "pending") calls[1].reject("Retired");
+    calls[2]?.resolve();
+    await settle();
+    assert.equal(get(workspace.rowsCache).get(PAGE_SIZE)?.displayCache.c70, "c70 source");
+    assert.equal(get(workspace.queryError), null);
+    workspace.dispose();
+  }
 });
 
 test("an empty visible projection stays explicit and disposed tabs ignore projection responses", async () => {

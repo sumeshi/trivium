@@ -167,23 +167,26 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     retirePageReads();
     for (const waiter of waiters.splice(0)) waiter.resolve(false);
   };
-  const initialize = (filters: QueryFilters, cancelledSearchPage?: number, position?: ResultPosition) => {
+  const startQuery = (next: ReturnType<typeof workspace.prepareQuery>, cancelledSearchPage?: number, position?: ResultPosition) => {
+    const filters = structuredClone(next.filters);
     cancel();
     const previousProject = projectionProject;
     projectionProject = get(workspace.currentProjectId);
     projectedColumns = new Set(get(workspace.pageColumns));
     workspace.pageSize.set(sizeForProjection());
-    const applied = normalize(filters);
-    signature = workspace.querySignature(applied);
+    signature = next.signature;
     cancelledPage = cancelledSearchPage ?? null;
     pendingPosition = position;
     resetCache();
-    workspace.appliedFilters.set(applied, changed => {
-      if (previousProject !== projectionProject || changed) workspace.clearSelection();
-    });
+    if (previousProject !== projectionProject || workspace.appliedFilters.identity.signature !== next.identity.signature) {
+      workspace.clearSelection();
+    }
+    workspace.appliedFilters.publish({ filters, identity: next.identity });
     workspace.selectionNeedsValidation.set(get(workspace.selectedCount) > 0);
     return !pageReadsPaused();
   };
+  const initialize = (filters: QueryFilters, cancelledSearchPage?: number, position?: ResultPosition) =>
+    startQuery(workspace.prepareQuery(filters), cancelledSearchPage, position);
 
   const invalidateSelection = () => {
     selectionRevision += 1;
@@ -267,10 +270,11 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                 workspace.observeAnnotations(snapshot);
                 if (response.qualified_search && get(workspace.qualifiedSearch) !== filters.search) {
                   workspace.qualifiedSearch.set(filters.search);
-                  const effective = workspace.scopedFilters(filters);
-                  if (effective.searchColumns.length !== filters.searchColumns.length) {
-                    signature = workspace.querySignature(effective, payload.sortKey, payload.sortDirection);
-                    workspace.appliedFilters.set(effective);
+                  const effective = workspace.prepareQuery(filters, payload.sortKey, payload.sortDirection,
+                    workspace.appliedFilters.identity.condition);
+                  if (effective.filters.searchColumns.length !== filters.searchColumns.length) {
+                    signature = effective.signature;
+                    workspace.appliedFilters.publish(effective);
                   }
                 }
                 workspace.recordTagUsage(get(workspace.appliedFilters), !!response.reads_tags);
@@ -499,8 +503,8 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   const applyFilters = (filters: QueryFilters, resetScroll: boolean, force: boolean, restoredRow?: number,
     context?: ContextPage): Promise<void> => {
     if (disposed || !get(workspace.projectDetail)) return Promise.resolve();
-    const sameScope = workspace.querySignature(filters) === signature;
-    if (!force && sameScope) {
+    const next = workspace.prepareQuery(filters);
+    if (!force && next.signature === signature) {
       // History can revisit the same rows at a different position, even during a read.
       if (restoredRow === undefined) return Promise.resolve();
       const position = nextPosition(false, restoredRow);
@@ -511,7 +515,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       const owner = revision;
       return options.restoreViewport(get(workspace.totalFilteredRows), () => !disposed && revision === owner, position);
     }
-    initialize(filters, undefined, nextPosition(resetScroll, restoredRow));
+    startQuery(next, undefined, nextPosition(resetScroll, restoredRow));
     if (resetScroll) {
       workspace.scrollTop.set(0);
       const body = get(workspace.bodyScrollEl);
@@ -540,12 +544,13 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     if (disposed || !projectId || projectId !== projectionProject) return;
     // Display order does not change which cells a page contains.
     const previous = projectedColumns;
-    if (columns.length === previous.size && columns.every(column => previous.has(column))) return;
+    const subset = columns.every(column => previous.has(column));
+    if (subset && columns.length === previous.size) return;
     projectedColumns = new Set(columns);
     if (!options.isReady() || pageReadsPaused()) return;
-    // Hiding columns, or revealing cells retained from an earlier projection,
-    // does not change any delivered evidence. Future pages capture the new set.
-    const cachedComplete = [...get(workspace.rowsCache).values()]
+    // Retained rows from earlier windows may lack cells even when all loaded pages have them.
+    const settledSubset = subset && hasResult() && !pageRequests.size && !failedPages.size;
+    const cachedComplete = settledSubset || [...get(workspace.rowsCache).values()]
       .every(row => columns.every(column => Object.hasOwn(row.cells, column)));
     const pendingComplete = [...pageRequests.values()]
       .every(request => columns.every(column => request.pageColumns.includes(column)));

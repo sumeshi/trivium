@@ -25,27 +25,23 @@ export interface AnnotationSaveOptions {
   isAttached?: () => boolean;
 }
 
-// The condition is already encoded. Keep it outside the JSON prefix to avoid re-escaping it on every keystroke.
-function filterSignature({ condition, ...fields }: ReturnType<typeof filterIdentity>) {
-  return JSON.stringify(fields) + condition;
+function identifyFilters(filters: QueryFilters, conditionKey?: string) {
+  const { condition, ...fields } = filterIdentity(filters, conditionKey);
+  // The condition is already encoded. Keep it outside the JSON prefix to avoid re-escaping it on every keystroke.
+  return { filters, identity: { ...fields, condition, signature: JSON.stringify(fields) + condition } };
 }
 
 // Publish the comparison keys with their filters, even during a nested store update.
 function createAppliedFilters() {
   const values = writable(emptyFilters());
-  const snapshot = (filters: QueryFilters) => {
-    const identity = filterIdentity(filters);
-    return { ...identity, signature: filterSignature(identity) };
-  };
-  let identity = snapshot(get(values));
-  function set(filters: QueryFilters, beforePublish?: (changed: boolean) => void) {
-    const next = snapshot(filters);
-    beforePublish?.(identity.signature !== next.signature);
-    identity = next;
-    values.set(filters);
+  let identity = identifyFilters(get(values)).identity;
+  function publish(next: ReturnType<typeof identifyFilters>) {
+    identity = next.identity;
+    values.set(next.filters);
   }
+  const set = (filters: QueryFilters) => publish(identifyFilters(filters));
   return {
-    subscribe: values.subscribe, set,
+    subscribe: values.subscribe, set, publish,
     update: (change: Updater<QueryFilters>) => set(change(get(values))),
     get identity() { return identity; },
   };
@@ -129,8 +125,11 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
       filters.search === get(qualifiedSearch));
     return queryFilters({ ...filters, searchColumns: columns.length ? searchColumnOrder(columns) : [] });
   };
-  const querySignature = (filters: QueryFilters, key = get(sortKey), direction = get(sortDirection), condition?: string) =>
-    JSON.stringify([key, direction]) + filterSignature(filterIdentity(scopedFilters(filters), condition));
+  const prepareQuery = (filters: QueryFilters, key = get(sortKey), direction = get(sortDirection), condition?: string) => {
+    const next = identifyFilters(scopedFilters(filters), condition);
+    return { ...next, signature: JSON.stringify([key, direction]) + next.identity.signature };
+  };
+  const querySignature = (...args: Parameters<typeof prepareQuery>) => prepareQuery(...args).signature;
 
   const isExporting = writable(false);
 
@@ -604,6 +603,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     appliedFilterKey: derived(appliedFilters, () => appliedFilters.identity.signature),
     analysisQuery,
     scopedFilters,
+    prepareQuery,
     querySignature,
     sortKey,
     sortDirection,

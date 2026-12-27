@@ -82,7 +82,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     if (saved?.noteColumnWidth !== undefined) workspace.columnWidths.note.set(saved.noteColumnWidth);
   }
 
-  const buildViewState = (logicalRow = viewportSnapshot().logicalRow): ViewState => {
+  const projectView = (logicalRow = viewportSnapshot().logicalRow, condition = get(workspace.conditionTree)): ViewState => {
     const panel = options.groupPanel?.();
     const groupPanel = panel && {
       ...panel,
@@ -93,7 +93,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     return {
       search: get(workspace.search),
       ...workspace.searchColumns.snapshot(),
-      condition: cloneTree(get(workspace.conditionTree)) as unknown as Record<string, unknown>,
+      condition: condition as unknown as Record<string, unknown>,
       flagFilter: get(workspace.flagFilter),
       bookmarkedOnly: get(workspace.bookmarkedOnly),
       sortKey: get(workspace.sortKey),
@@ -108,6 +108,8 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       logicalRow,
     };
   };
+  // Tab snapshots own their Rules. The write queue takes its own copy at admission.
+  const buildViewState = (logicalRow?: number) => projectView(logicalRow, cloneTree(get(workspace.conditionTree)));
   const snapshotSession = (): WorkspaceSession | null => {
     const projectId = get(workspace.currentProjectId);
     if (disposed || !options.isReady() || !projectId) return null;
@@ -128,13 +130,13 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
   let latest: { signature: string; saving: Promise<void>; feedback: ViewSaveFeedback } | undefined;
   const markRestored = (session: WorkspaceSession | null) => {
     if (!session || writer.baseline === JSON.stringify(session.view)) {
-      writer.baseline = JSON.stringify(buildViewState());
+      writer.baseline = JSON.stringify(projectView());
     }
   };
   const markRestoredRow = (requested: number, actual: number) => {
     if (requested === actual || latest) return;
     // Only absorb automatic clamping, never edits made while the page loaded.
-    const state = buildViewState(requested);
+    const state = projectView(requested);
     if (writer.baseline === JSON.stringify(state)) {
       writer.baseline = JSON.stringify({ ...state, logicalRow: actual });
     }
@@ -142,7 +144,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
   const flushPersist = async (projectId: string | null, mode: "idle" | "close" | "switch" = "idle", snapshot?: ViewState) => {
     if (!canFlush(projectId)) return;
     const notifyOnError = mode !== "close";
-    const state = snapshot ?? buildViewState();
+    const state = snapshot ?? projectView();
     const signature = JSON.stringify(state);
     // The write owns its notification even when autosave and teardown await it together.
     if (!latest && (writer.baseline === signature || writer.rejected === signature)) return;

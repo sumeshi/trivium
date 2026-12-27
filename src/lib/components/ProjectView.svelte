@@ -316,7 +316,7 @@
     groupSettings = saved?.groupPanel;
     groupRestore = saved?.groupPanel ?? null;
     const filters = filterUpdates.initialize(savedRow, tabSession?.history);
-    const savedResult = tabSession?.selectionSignature === workspace.querySignature(filters) ? tabSession : null;
+    const savedResult = tabSession && tabSession.selectionSignature === get(workspace.inputScope) ? tabSession : null;
     const savedLeft = tabSession?.scrollLeft ?? 0;
     const canLoadRows = queries.initialize(filters, savedResult?.cancelledSearchPage,
       { logicalRow: savedRow, viewport: savedResult?.viewport, scrollLeft: savedLeft });

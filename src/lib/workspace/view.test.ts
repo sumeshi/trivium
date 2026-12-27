@@ -168,9 +168,12 @@ test("closed-tab group settings and exact ownership round-trip with the saved vi
   const ownership = source.workspace.snapshotGroupFilter()!;
   const grouped = get(source.workspace.conditionPayload);
   const session = source.view.snapshotSession()!;
-  await source.view.flushPersist("group-view");
+  const saving = source.view.flushPersist("group-view");
+  get(source.workspace.conditionTree).children.length = 0;
+  await saving;
   source.workspace.dispose();
   const wire: ViewState = JSON.parse(JSON.stringify(source.writes[0]));
+  assert.deepEqual(session.view.condition, wire.condition);
   assert.deepEqual(wire.groupPanel, { open: true, columns: ["c1"], granularities: {},
     sortBy: "name", sortDirection: "asc", filter: { ids: ownership.ids, selection: ownership.selection } });
   assert.deepEqual(session.view.groupPanel, wire.groupPanel);
