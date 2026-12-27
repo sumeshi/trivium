@@ -327,7 +327,7 @@ fn merge_passes_match_standard_sort_and_observe_cancellation() {
     expected.sort_by(|a, b| compare(*a, *b));
     assert_eq!(
         cancellable_order(len, compare, || Ok(())).unwrap(),
-        expected
+        Some(expected)
     );
 
     let mut checks = 0;
@@ -346,13 +346,15 @@ fn merge_passes_match_standard_sort_and_observe_cancellation() {
 }
 
 #[test]
-fn reverse_monotonic_values_keep_equal_rows_in_source_order() {
+fn monotonic_values_skip_identity_permutations_and_preserve_ties() {
     let len = 20_003;
+    let ascending = |a: usize, b: usize| (a / 7).cmp(&(b / 7));
+    assert_eq!(cancellable_order(len, ascending, || Ok(())).unwrap(), None);
     let compare = |a: usize, b: usize| (b / 7).cmp(&(a / 7));
     let mut expected: Vec<_> = (0..len).collect();
     expected.sort_by(|a, b| compare(*a, *b));
     assert_eq!(
         cancellable_order(len, compare, || Ok(())).unwrap(),
-        expected
+        Some(expected)
     );
 }

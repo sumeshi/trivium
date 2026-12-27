@@ -36,26 +36,22 @@ pub(super) fn retain_endpoints(
     job: &JobContext,
 ) -> Result<(), AppError> {
     let mut kept = 0;
-    let mut ordered = true;
     for index in 0..events.len() {
         if index.is_multiple_of(1024) {
             job.check_cancelled()?;
         }
         let event = events[index];
         if needed(event.nanos) {
-            ordered &= kept == 0 || events[kept - 1].row < event.row;
             events[kept] = event;
             kept += 1;
         }
     }
     events.truncate(kept);
-    if !ordered {
-        let order = cancellable_order(
-            kept,
-            |a, b| events[a].row.cmp(&events[b].row),
-            || job.check_cancelled(),
-        )?;
-        apply_order(events, order);
-    }
+    let order = cancellable_order(
+        kept,
+        |a, b| events[a].row.cmp(&events[b].row),
+        || job.check_cancelled(),
+    )?;
+    apply_order(events, order);
     Ok(())
 }

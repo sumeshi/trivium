@@ -204,11 +204,14 @@ pub(super) fn surrounding_indices(
     matches.rotate_left(wrap);
     matches.extend(before.into_iter().map(|Reverse(key)| key));
     matches.extend(after);
-    let mut order = cancellable_order(
+    let Some(mut order) = cancellable_order(
         matches.len(),
         |a, b| matches[a].cmp(&matches[b]),
         || job.check_cancelled(),
-    )?;
+    )?
+    else {
+        return Ok(matches.into_iter().map(|(_, row)| row).collect());
+    };
     for i in &mut order {
         *i = matches[*i].1;
     }

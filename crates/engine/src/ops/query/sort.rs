@@ -203,15 +203,11 @@ pub(in crate::ops) fn source_order(
     indices: &[usize],
     job: &JobContext,
 ) -> Result<Vec<usize>, AppError> {
-    let order = cancellable_order(
-        indices.len(),
+    sorted_ids(
+        Cow::Borrowed(indices),
         |a, b| indices[a].cmp(&indices[b]),
-        || job.check_cancelled(),
-    )?;
-    Ok(order
-        .into_iter()
-        .map(|position| indices[position])
-        .collect())
+        job,
+    )
 }
 
 /// Sort only the selected original row ids, retaining source order for ties.
@@ -262,24 +258,32 @@ fn sort_by_keys(
             order
         }
     };
-    let order = cancellable_order(indices.len(), compare, || job.check_cancelled())?;
+    sorted_ids(Cow::Owned(indices), compare, job)
+}
+
+fn sorted_ids(
+    indices: Cow<'_, [usize]>,
+    compare: impl Fn(usize, usize) -> Ordering,
+    job: &JobContext,
+) -> Result<Vec<usize>, AppError> {
+    let Some(order) = cancellable_order(indices.len(), compare, || job.check_cancelled())? else {
+        return Ok(indices.into_owned());
+    };
     Ok(order
         .into_iter()
         .map(|position| indices[position])
         .collect())
 }
 
+/// Return no permutation when the input is already in the requested order.
 /// The standard sort cannot return a cancellation error from its comparator.
 /// Bound that work to small runs, then merge with cooperative checkpoints.
 pub(crate) fn cancellable_order(
     len: usize,
     compare: impl Fn(usize, usize) -> Ordering,
     mut checkpoint: impl FnMut() -> Result<(), AppError>,
-) -> Result<Vec<usize>, AppError> {
+) -> Result<Option<Vec<usize>>, AppError> {
     checkpoint()?;
-    let mut order: Vec<usize> = (0..len).collect();
-    // Common source-ordered columns should keep the standard sort's O(n)
-    // best case rather than doing a sequence of unnecessary merge passes.
     let mut sorted = true;
     let mut reversed = true;
     for index in 1..len {
@@ -297,8 +301,9 @@ pub(crate) fn cancellable_order(
     }
     if sorted {
         checkpoint()?;
-        return Ok(order);
+        return Ok(None);
     }
+    let mut order: Vec<usize> = (0..len).collect();
     if reversed {
         order.reverse();
         // Reverse the value order without reversing rows that share a key.
@@ -313,7 +318,7 @@ pub(crate) fn cancellable_order(
             }
         }
         checkpoint()?;
-        return Ok(order);
+        return Ok(Some(order));
     }
     for run in order.chunks_mut(SORT_RUN_ROWS) {
         checkpoint()?;
@@ -322,7 +327,7 @@ pub(crate) fn cancellable_order(
     let mut width = SORT_RUN_ROWS;
     if width >= len {
         checkpoint()?;
-        return Ok(order);
+        return Ok(Some(order));
     }
     let mut merged = vec![0; len];
     while width < len {
@@ -348,11 +353,12 @@ pub(crate) fn cancellable_order(
         width = width.saturating_mul(2);
     }
     checkpoint()?;
-    Ok(order)
+    Ok(Some(order))
 }
 
 /// Applies the sorted position order returned by [`cancellable_order`] in place.
-pub(crate) fn apply_order<T>(items: &mut [T], mut order: Vec<usize>) {
+pub(crate) fn apply_order<T>(items: &mut [T], order: Option<Vec<usize>>) {
+    let Some(mut order) = order else { return };
     debug_assert_eq!(items.len(), order.len());
     let done = usize::MAX;
     for start in 0..order.len() {
