@@ -74,8 +74,11 @@ export function createWorkspaceNavigation(
     }
     const projectId = get(workspace.currentProjectId);
     if (!projectId) return;
+    let liveScope = "";
+    const unsubscribe = inputScope.subscribe(value => { liveScope = value; });
+    let signature = liveScope;
     const query = {
-      ...queries.normalize(get(workspace.filterInputs)),
+      ...queries.lookupFilters(signature),
       sortKey: get(workspace.sortKey), sortDirection: get(workspace.sortDirection),
     };
     const rowIndex = number - 1;
@@ -84,9 +87,6 @@ export function createWorkspaceNavigation(
     const contextSignature = showContext ? workspace.querySignature(contextQuery) : "";
     const linkedRow = !!source || !!signal;
     const readsAnnotations = !!showContext || workspace.resultDependsOnAnnotations();
-    let liveScope = "";
-    const unsubscribe = inputScope.subscribe(value => { liveScope = value; });
-    let signature = liveScope;
     const generation = get(workspace.viewGeneration);
     let revision = queries.revision;
     interruptJump();

@@ -348,6 +348,14 @@ for (const kind of ['and','or']) {
  assert.deepEqual(order(),['alpha','beta']);
  workspace.goForward();await submit();
  assert.deepEqual(order(),['beta','alpha']);
+ let lookup;
+ backend.locateProjectRow=async args=>{
+   lookup=args;
+   return {position:null,total_rows:100,total_filtered_rows:100,annotation_revision:0};
+ };
+ project.$capture_state().jumpToEnteredRow(1);await settle();
+ assert.deepEqual(lookup.condition,requests.at(-1).condition,'row lookup reuses the applied order');
+ assert.deepEqual(order(),['beta','alpha']);
  assert.equal(requests.length,reads);
  assert.equal(get(workspace.selectedCount),99);
  assert.equal(project.snapshotSession().view.logicalRow,23);

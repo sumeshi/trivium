@@ -143,7 +143,10 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     request.cancelBackoff = finish;
     timer = setTimeout(finish, delay);
   });
-  const normalize = (filters: QueryFilters) => structuredClone(workspace.scopedFilters(filters));
+  // A reordered rule tree can still describe the same result. Reuse its cached execution order.
+  const lookupFilters = (scope: string) => scope === signature
+    ? get(workspace.appliedFilters)
+    : structuredClone(workspace.scopedFilters(get(workspace.filterInputs)));
   const retirePageReads = () => {
     pageEpoch += 1;
     for (const request of pageRequests.values()) {
@@ -593,7 +596,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     get revision() { return revision; },
     get signature() { return signature; },
     get pendingPosition() { return pendingPosition; },
-    normalize, initialize, invalidateSelection, requestPage, requestViewportPage, readRowAtPosition, ensureRangeLoaded, applyFilters,
+    lookupFilters, initialize, invalidateSelection, requestPage, requestViewportPage, readRowAtPosition, ensureRangeLoaded, applyFilters,
     retryFailedPage: () => {
       const error = get(workspace.queryError);
       if (error?.cancelled) cancelledPage = null;
