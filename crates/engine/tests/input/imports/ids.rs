@@ -79,7 +79,7 @@ fn export(
         .collect()
 }
 
-const CSV_BODY: &str = "msg,msg,,__rowid,trivium-memo,trivium-critical,zip,comma,quote,multiline,spaced,bigint\n\
+const CSV_BODY: &str = "msg,msg,,__trivium_source_record,trivium-memo,trivium-critical,zip,comma,quote,multiline,spaced,bigint\n\
 first,second,,row-zero,memo one,1,00123,\"a,b\",\"say \"\"hi\"\"\",\"line1\nline2\",\"  padded  \",9007199254740993\n\
 alpha,beta,,row-one,,0,00000,plain,quote,single line,space,9223372036854775807\n";
 
@@ -221,7 +221,7 @@ fn csv_duplicate_and_empty_headers_get_positional_ids() {
             "msg",
             "msg",
             "",
-            "__rowid",
+            "__trivium_source_record",
             "trivium-memo",
             "trivium-critical",
             "zip",
@@ -253,7 +253,7 @@ fn csv_duplicate_and_empty_headers_get_positional_ids() {
             "msg (column 1)",
             "msg (column 2)",
             "column 3",
-            "__rowid",
+            "__trivium_source_record",
             "trivium-memo",
             "trivium-critical",
             "zip",
@@ -265,8 +265,7 @@ fn csv_duplicate_and_empty_headers_get_positional_ids() {
         ],
         "an empty header gets an auxiliary label while keeping its empty source"
     );
-    assert!(!loaded.columns.iter().any(|id| id == "__original"));
-    assert!(!loaded_rows[0].cells.contains_key("__original"));
+    assert!(!loaded_rows[0].cells.contains_key(INTERNAL_SOURCE_RECORD));
 }
 
 #[test]
@@ -277,26 +276,16 @@ fn csv_original_cells_and_duplicate_columns_keep_their_values() {
     let summary = create(&store, &path, Some(false));
     let id = summary.meta.id;
 
-    let records = read_original_records(&store.project_dir(&id)).expect("original records failed");
-    assert_eq!(
-        records[0],
-        json!([
-            "first",
-            "second",
-            "",
-            "row-zero",
-            "memo one",
-            "1",
-            "00123",
-            "a,b",
-            "say \"hi\"",
-            "line1\nline2",
-            "  padded  ",
-            "9007199254740993"
-        ])
-    );
-    assert_eq!(records[1][0], json!("alpha"));
-    assert_eq!(records[1][6], json!("00000"));
+    let rows = common::rows(&store, id);
+    let mut source = csv::Reader::from_path(&path).unwrap();
+    let expected = source.records().collect::<Result<Vec<_>, _>>().unwrap();
+    assert_eq!(rows.len(), expected.len());
+    for (row, values) in rows.iter().zip(expected) {
+        assert_eq!(summary.meta.columns.len(), values.len());
+        for (column, value) in summary.meta.columns.iter().zip(values.iter()) {
+            assert_eq!(common::cell_text(row, &column.id), Some(value));
+        }
+    }
 
     let first_msg = "c000001".to_string();
     let second_msg = "c000002".to_string();
@@ -374,7 +363,7 @@ fn csv_original_cells_and_duplicate_columns_keep_their_values() {
             "msg",
             "msg",
             "",
-            "__rowid",
+            "__trivium_source_record",
             "trivium-memo",
             "trivium-critical",
             "zip",
@@ -385,10 +374,6 @@ fn csv_original_cells_and_duplicate_columns_keep_their_values() {
             "bigint"
         ],
         "the unnamed and duplicate source headers survive, and colliding annotation headers are aliased"
-    );
-    assert!(
-        !rows[0].iter().any(|header| header == "__original"),
-        "the internal original record column must not be exported"
     );
     assert_eq!(rows[1][6], "first");
     assert_eq!(rows[1][7], "second");
@@ -492,7 +477,7 @@ fn restore_annotations_is_explicit_and_keeps_the_columns() {
 fn write_jsonl(root: &Path) -> PathBuf {
     let path = root.join("pointers.jsonl");
     let lines = [
-        r#"{"a.b":1,"a":{"b":2},"__rowid":"source-row","trivium-memo":"source memo","only_later":null,"arr":[1,{"x":2}],"empty":""}"#,
+        r#"{"a.b":1,"a":{"b":2},"__trivium_source_record":"source-row","trivium-memo":"source memo","only_later":null,"arr":[1,{"x":2}],"empty":""}"#,
         r#"{}"#,
         r#"{"a.b":3,"a":{"b":4},"only_later":"late","arr":[]}"#,
     ];
@@ -522,7 +507,7 @@ fn jsonl_pointer_paths_keep_collisions_apart() {
         vec![
             "/a.b",
             "/a/b",
-            "/__rowid",
+            "/__trivium_source_record",
             "/trivium-memo",
             "/only_later",
             "/arr",
@@ -541,7 +526,7 @@ fn jsonl_pointer_paths_keep_collisions_apart() {
         vec![
             "a.b",
             "a/b",
-            "__rowid",
+            "__trivium_source_record",
             "trivium-memo",
             "only_later",
             "arr",
@@ -600,7 +585,10 @@ fn jsonl_pointer_paths_keep_collisions_apart() {
         first.get("a").and_then(|value| value.get("b")),
         Some(&json!(2))
     );
-    assert_eq!(first.get("__rowid"), Some(&json!("source-row")));
+    assert_eq!(
+        first.get("__trivium_source_record"),
+        Some(&json!("source-row"))
+    );
     assert_eq!(first.get("trivium-memo"), Some(&json!("source memo")));
     assert_eq!(first.get("only_later"), Some(&Value::Null));
     assert_eq!(first.get("arr"), Some(&json!([1, {"x": 2}])));

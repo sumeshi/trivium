@@ -95,14 +95,6 @@ fn long_cell_page_is_a_preview_and_get_cell_returns_the_full_value() {
     );
     let projection = last_page_projection();
     assert_eq!(projection.as_slice(), std::slice::from_ref(&payload_id));
-    assert!(
-        !projection.contains(&id_id),
-        "get_cell must project only the requested column"
-    );
-    assert!(
-        !projection.contains(&"__rowid".to_string()),
-        "get_cell does not need the row-id anchor"
-    );
 
     reset_project_read_counters();
     let first = get_cell(&store, cell_payload(id, 0, &payload_id)).expect("first cell");
@@ -278,12 +270,7 @@ fn get_cell_rejects_internal_unknown_and_out_of_range_rows() {
     let payload_id = common::id(&ids, "payload");
 
     reset_project_read_counters();
-    for internal in [
-        "__rowid",
-        "__original",
-        "__trivium_source_record",
-        INTERNAL_JSON_TYPES,
-    ] {
+    for internal in ["__original", "__trivium_source_record", INTERNAL_JSON_TYPES] {
         assert!(
             get_cell(&store, cell_payload(id, 0, internal)).is_err(),
             "{internal} must be rejected"

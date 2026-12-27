@@ -82,7 +82,7 @@ fn analysis_pages_preserve_source_ids_annotations_and_projected_json_kinds() {
         .as_str()
         .unwrap()
         .contains("Duplicate page column"));
-    surround["pageColumns"] = json!(["__rowid"]);
+    surround["pageColumns"] = json!(["__trivium_source_record"]);
     assert!(cli.request("surround", surround)["error"]["message"]
         .as_str()
         .unwrap()

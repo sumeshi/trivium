@@ -103,7 +103,7 @@ fn csv_display_and_export_keep_the_t00_source_strings() {
     let expected = [
         (0usize, "flag", Some("old-user-note")),
         (0, "memo", Some("original memo")),
-        (0, "__rowid", Some("7")),
+        (0, "__trivium_source_record", Some("7")),
         (0, "trivium-memo", Some("old trivium memo")),
         (0, "zip", Some("00123")),
         (0, "comma", Some("a,b")),
@@ -143,7 +143,7 @@ fn csv_display_and_export_keep_the_t00_source_strings() {
         for source in [
             "flag",
             "memo",
-            "__rowid",
+            "__trivium_source_record",
             "trivium-memo",
             "zip",
             "comma",

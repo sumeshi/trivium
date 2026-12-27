@@ -12,7 +12,7 @@ use trivium_engine::{
         projects::{create_project, list_projects, CreateProjectPayload},
         rows::QuerySpec,
     },
-    project_io::read_original_records,
+    project_io::{read_original_records, read_project_dataframe, INTERNAL_SOURCE_RECORD},
     store::ProjectsStore,
 };
 
@@ -101,10 +101,17 @@ fn preview_and_import_project_csv_by_source_position_before_storage() {
     assert_eq!(report.excluded_column_count, Some(22));
     assert_eq!(report.generated_columns, 0);
     assert_eq!(report.issue_count, 0);
+    let frame = read_project_dataframe(&store.project_dir(&meta.id).join("data.parquet")).unwrap();
     assert_eq!(
-        read_original_records(&store.project_dir(&meta.id)).unwrap(),
-        [json!(["value2", "value23"])]
+        frame.get_column_names(),
+        ["c000001", "c000002", INTERNAL_SOURCE_RECORD]
     );
+    for (column, expected) in meta.columns.iter().zip(["value2", "value23"]) {
+        assert_eq!(
+            frame.column(&column.id).unwrap().str().unwrap().get(0),
+            Some(expected)
+        );
+    }
 
     let reopened = store.try_find(&meta.id).unwrap().unwrap();
     assert_eq!(reopened.columns, meta.columns);

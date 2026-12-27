@@ -660,7 +660,7 @@ fn changed_data_rejects_both_exact_and_refinement_results_without_reassigning_ro
             Series::new(f.col("command").into(), ["powershell"; 8]).into(),
         )
         .unwrap();
-    common::rewrite_case_data(&f.store, f.id, &frame);
+    common::rewrite_case_data(&f.store, f.id, frame);
     fs::OpenOptions::new()
         .write(true)
         .open(&path)

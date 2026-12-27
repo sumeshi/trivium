@@ -158,18 +158,7 @@ pub fn rows(store: &ProjectsStore, project_id: Uuid) -> Vec<ProjectRow> {
     read_page(store, project_id, QuerySpec::default(), Some(0), None).rows
 }
 
-pub fn rewrite_case_data(store: &ProjectsStore, id: Uuid, frame: &polars::prelude::DataFrame) {
-    let meta = store.try_find(&id).unwrap().unwrap();
+pub fn rewrite_case_data(store: &ProjectsStore, id: Uuid, mut frame: polars::prelude::DataFrame) {
     let path = store.project_dir(&id).join("data.parquet");
-    let mut writer = trivium_engine::project_io::BatchDataWriter::create(
-        &path,
-        &meta.columns,
-        id,
-        frame
-            .column(trivium_engine::project_io::INTERNAL_JSON_TYPES)
-            .is_ok(),
-    )
-    .unwrap();
-    writer.write_batch(frame).unwrap();
-    writer.finish().unwrap();
+    trivium_engine::project_io::write_project_dataframe(&path, id, &mut frame).unwrap();
 }

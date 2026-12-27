@@ -10,7 +10,7 @@ use trivium_engine::{
         text_encoding::prepare_source,
     },
     jobs::JobContext,
-    project_io::{INTERNAL_ORIGINAL, INTERNAL_ROW_ID, INTERNAL_SOURCE_RECORD},
+    project_io::INTERNAL_SOURCE_RECORD,
 };
 
 fn read(
@@ -156,21 +156,11 @@ fn unequal_records_require_recovery_and_missing_is_distinct_from_empty() {
         frame.column("c000003").unwrap().str().unwrap().get(2),
         Some("tail")
     );
-    let originals = frame.column(INTERNAL_ORIGINAL).unwrap().str().unwrap();
     assert_eq!(
-        serde_json::from_str::<Vec<String>>(originals.get(1).unwrap()).unwrap(),
-        vec!["bob"]
+        frame.column("c000001").unwrap().str().unwrap().get(1),
+        Some("bob")
     );
-    assert_eq!(
-        frame
-            .column(INTERNAL_ROW_ID)
-            .unwrap()
-            .i64()
-            .unwrap()
-            .no_null_iter()
-            .collect::<Vec<_>>(),
-        vec![0, 1, 2]
-    );
+    assert_eq!(frame.column("c000003").unwrap().str().unwrap().get(1), None);
     assert_eq!(
         frame
             .column(INTERNAL_SOURCE_RECORD)
@@ -210,16 +200,13 @@ fn invalid_utf8_is_skipped_at_a_complete_csv_record_boundary_only() {
             .collect::<Vec<_>>(),
         vec![2, 5]
     );
-    assert_eq!(
-        frame
-            .column(INTERNAL_ROW_ID)
-            .unwrap()
-            .i64()
-            .unwrap()
-            .no_null_iter()
-            .collect::<Vec<_>>(),
-        vec![0, 1]
-    );
+    assert!(frame
+        .column("c000001")
+        .unwrap()
+        .str()
+        .unwrap()
+        .no_null_iter()
+        .eq(["first", "last"]));
     assert_eq!(summary.report.issues[0].source_record, Some(3));
     assert_eq!(summary.report.issues[0].action, ImportIssueAction::Skipped);
     assert_eq!(fs::read(&path).unwrap(), source);

@@ -8,7 +8,7 @@ use trivium_engine::{
     import::jsonl::{BatchLimits, JsonImporter, RecordFormat, MAX_JSON_COLUMNS},
     jobs::{queue_job, request_cancel, JobContext, JobKind},
     ops::projects::create_project,
-    project_io::{INTERNAL_ORIGINAL, INTERNAL_ROW_ID, INTERNAL_SOURCE_RECORD},
+    project_io::{INTERNAL_ORIGINAL, INTERNAL_SOURCE_RECORD},
     store::ProjectsStore,
 };
 
@@ -26,7 +26,7 @@ fn sparse_records(count: usize) -> Vec<Value> {
 }
 
 #[test]
-fn sparse_batches_bound_missing_cells_and_preserve_values_ids_and_originals() {
+fn sparse_batches_bound_missing_cells_and_preserve_values_positions_and_originals() {
     const RECORDS: usize = 800;
     const BUDGET: usize = 512 * 1024;
     let fixture = tempfile::tempdir().unwrap();
@@ -65,10 +65,6 @@ fn sparse_batches_bound_missing_cells_and_preserve_values_ids_and_originals() {
                 assert!(frame.height() * RECORDS * std::mem::size_of::<Option<String>>() <= BUDGET);
                 for local in 0..frame.height() {
                     let row = position + local;
-                    assert_eq!(
-                        frame.column(INTERNAL_ROW_ID).unwrap().get(local).unwrap(),
-                        AnyValue::Int64(row as i64)
-                    );
                     assert_eq!(
                         frame
                             .column(INTERNAL_SOURCE_RECORD)

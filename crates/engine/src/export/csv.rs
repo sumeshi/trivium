@@ -18,7 +18,7 @@ use crate::{
         query::{scope_rows, QuerySpec, ResultRequest},
         row_set::SelectionMode,
     },
-    project_io::INTERNAL_ROW_ID,
+    project_io::INTERNAL_SOURCE_RECORD,
     store::ProjectsStore,
     value_utils::{anyvalue_text, json_kind},
 };
@@ -199,7 +199,7 @@ fn write_source(
         ))
     })?;
     let mut projection = if columns.is_empty() {
-        vec![INTERNAL_ROW_ID.to_owned()]
+        vec![INTERNAL_SOURCE_RECORD.to_owned()]
     } else {
         columns.clone()
     };

@@ -183,20 +183,11 @@ fn calendarless_time_and_out_of_range_native_values_are_invalid_without_formatti
 fn saved_case(store: &ProjectsStore, mut series: Series) -> Uuid {
     series.rename("c000001".into());
     let rows = series.len();
-    let originals = (0..rows)
-        .map(|row| {
-            let value = series.get(row).unwrap();
-            json!({"Timestamp": trivium_engine::value_utils::anyvalue_to_search_string(&value)})
-                .to_string()
-        })
-        .collect::<Vec<_>>();
     let id = Uuid::new_v4();
     let directory = store.project_dir(&id);
     fs::create_dir_all(&directory).unwrap();
     let mut frame = DataFrame::new_infer_height(vec![
         series.into(),
-        Series::new("__original".into(), originals).into(),
-        Series::new("__rowid".into(), (0..rows as i64).collect::<Vec<_>>()).into(),
         Series::new(
             "__trivium_source_record".into(),
             (1..=rows as i64).collect::<Vec<_>>(),
@@ -215,7 +206,7 @@ fn saved_case(store: &ProjectsStore, mut series: Series) -> Uuid {
             flagged_records: 0,
             source_sha256: None,
             source_file_name: None,
-            source_format: None,
+            source_format: Some("csv".into()),
             source_size: None,
             source_path: None,
             source_identity: None,

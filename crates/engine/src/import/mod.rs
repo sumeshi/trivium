@@ -1,3 +1,4 @@
+mod batch_budget;
 pub(crate) mod columns;
 pub mod csv;
 pub mod diagnostics;

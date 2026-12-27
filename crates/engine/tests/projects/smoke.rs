@@ -395,7 +395,7 @@ fn column_stats_match_expected_counts() {
         &store,
         ColumnStatsPayload {
             project_id: id,
-            column: "__rowid".to_string(),
+            column: "__trivium_source_record".to_string(),
             rare_max: 1,
             spec: QuerySpec::default(),
         },

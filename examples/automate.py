@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 
-CLIENT_VERSION = "0.8.0"
+CLIENT_VERSION = "0.9.0"
 RELEASE = re.compile(re.escape(CLIENT_VERSION.rsplit(".", 1)[0]) + r"\.(?:0|[1-9][0-9]*)")
 
 

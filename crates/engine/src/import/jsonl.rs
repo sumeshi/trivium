@@ -348,7 +348,6 @@ impl JsonImporter {
                     cells,
                     types,
                     original: value.to_string(),
-                    row_id: rows_read as i64,
                     // Physical JSONL line or 1-based JSON array element.
                     source_record: record_no as i64,
                 };

@@ -1,13 +1,13 @@
 //! Keep one decoded batch, matching source IDs and any required sort keys.
 use std::path::Path;
 
-use polars::prelude::{DataFrame, DataType, Series};
+use polars::prelude::DataFrame;
 
 use crate::{
     error::AppError,
     jobs::JobContext,
     ops::row_set::{RowSet, SelectedRows},
-    project_io::{ProjectBatchReader, INTERNAL_ROW_ID, PROJECT_BATCH_ROWS},
+    project_io::{ProjectBatchReader, PROJECT_BATCH_ROWS},
 };
 
 use super::{sort::BatchSort, target::RowMatcher};
@@ -62,21 +62,14 @@ pub(super) fn resolve_batches(
     let mut filtered = Vec::new();
     let mut annotated_filtered = 0;
     if columns.is_empty() {
-        // Tag/flag/bookmark-only membership needs no Parquet data. Bound the
-        // synthetic row-count anchor for empty projections too.
+        // Tag/flag/bookmark-only membership needs no Parquet data.
         for offset in (0..total_rows).step_by(PROJECT_BATCH_ROWS) {
             job.check_cancelled()?;
             let height = PROJECT_BATCH_ROWS.min(total_rows - offset);
             let selected = batch_candidates(candidates, offset, height);
             if !selected.is_some_and(<[usize]>::is_empty) {
                 let eligible = candidate_mask(selected, excluded, offset, height);
-                let frame = DataFrame::new_infer_height(vec![Series::full_null(
-                    INTERNAL_ROW_ID.into(),
-                    height,
-                    &DataType::Null,
-                )
-                .into()])
-                .map_err(|error| AppError::from(anyhow::Error::from(error)))?;
+                let frame = DataFrame::empty_with_height(height);
                 annotated_filtered += matcher.append_matching_rows(
                     &frame,
                     offset,

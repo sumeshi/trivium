@@ -22,7 +22,7 @@ Keep the process open. Write one UTF-8 JSON object per line to stdin, flush, and
 
 ```jsonl
 {"id":1,"method":"hello","params":{}}
-{"version":"0.8.0","id":2,"method":"list","params":{}}
+{"version":"0.9.0","id":2,"method":"list","params":{}}
 ```
 
 - Start with `hello`. Check `result.engineVersion` and use only the methods in `result.methods`. All other requests require your client’s `version`. Major and minor versions must match.
@@ -35,8 +35,8 @@ Keep the process open. Write one UTF-8 JSON object per line to stdin, flush, and
 Choose the intended project from `list` using `result[].meta.id`. For a new file, [import it](#import) and use `result.meta.id`. Replace `PROJECT_UUID` with that ID.
 
 ```jsonl
-{"version":"0.8.0","id":3,"method":"load","params":{"projectId":"PROJECT_UUID"}}
-{"version":"0.8.0","id":4,"method":"query","params":{"projectId":"PROJECT_UUID","search":"\"failed login\"","limit":20}}
+{"version":"0.9.0","id":3,"method":"load","params":{"projectId":"PROJECT_UUID"}}
+{"version":"0.9.0","id":4,"method":"query","params":{"projectId":"PROJECT_UUID","search":"\"failed login\"","limit":20}}
 ```
 
 1. Map columns from `load` → `result.project.meta.columns`. Labels may repeat. Resolve IDs such as `c000002` separately for each project.
@@ -46,7 +46,7 @@ Choose the intended project from `list` using `result[].meta.id`. For a new file
 This request reads the full value of `c000002` for `row_index` 7.
 
 ```jsonl
-{"version":"0.8.0","id":5,"method":"cell","params":{"projectId":"PROJECT_UUID","rowIndex":7,"columnId":"c000002"}}
+{"version":"0.9.0","id":5,"method":"cell","params":{"projectId":"PROJECT_UUID","rowIndex":7,"columnId":"c000002"}}
 ```
 
 ## Method reference
@@ -123,7 +123,7 @@ A format matches any listed column. Supply at least one column ID. Omit `equals`
 Use absolute paths. Each import creates a new project. If you reviewed a sample with `preview_import`, repeat its settings and pass its `previewToken` to `import`. Preview again if the source changes.
 
 ```jsonl
-{"version":"0.8.0","id":6,"method":"import","params":{"path":"/data/events.csv","delimiter":",","importOptions":{"encoding":"auto","hasHeaders":true,"recover":false}}}
+{"version":"0.9.0","id":6,"method":"import","params":{"path":"/data/events.csv","delimiter":",","importOptions":{"encoding":"auto","hasHeaders":true,"recover":false}}}
 ```
 
 - CSV defaults to a comma. Set `delimiter` explicitly for other separators. Automatic encoding uses the BOM or falls back to UTF-8. Other choices include `windows-1252` and `shift-jis`.
@@ -189,7 +189,7 @@ Repeat the reviewed filters and sort. If the result includes `result_token`, pas
 This exports every match for the earlier search. Add `expectedResultToken` if returned.
 
 ```jsonl
-{"version":"0.8.0","id":7,"method":"export","params":{"projectId":"PROJECT_UUID","search":"\"failed login\"","scope":"filtered","destination":"/data/failed-logins.csv","includeAnnotations":false}}
+{"version":"0.9.0","id":7,"method":"export","params":{"projectId":"PROJECT_UUID","search":"\"failed login\"","scope":"filtered","destination":"/data/failed-logins.csv","includeAnnotations":false}}
 ```
 
 Choose a new destination. Set `allowOverwrite:true` only for authorized replacement. Source files and managed storage remain protected.
@@ -213,8 +213,8 @@ For a single edit, `update_flag` takes `row_index`. When writing a note, pass it
 For a bulk edit, preview first. Check `count`, then repeat the same parameters with the returned `previewToken`. Changes to the target or patch require a new preview.
 
 ```jsonl
-{"version":"0.8.0","id":8,"method":"bulk_preview","params":{"projectId":"PROJECT_UUID","target":"selection","rowIndices":[0,2],"add_tags":["review"]}}
-{"version":"0.8.0","id":9,"method":"bulk_apply","params":{"projectId":"PROJECT_UUID","target":"selection","rowIndices":[0,2],"add_tags":["review"],"previewToken":"TOKEN_FROM_PREVIEW"}}
+{"version":"0.9.0","id":8,"method":"bulk_preview","params":{"projectId":"PROJECT_UUID","target":"selection","rowIndices":[0,2],"add_tags":["review"]}}
+{"version":"0.9.0","id":9,"method":"bulk_apply","params":{"projectId":"PROJECT_UUID","target":"selection","rowIndices":[0,2],"add_tags":["review"],"previewToken":"TOKEN_FROM_PREVIEW"}}
 ```
 
 `updated` counts actual changes. `bulk_undo` reverses the last bulk edit that changed rows, which can be an earlier edit if `updated` was zero.

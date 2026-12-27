@@ -13,10 +13,7 @@ use trivium_engine::{
         export::{export_project, ExportProjectPayload},
         projects::{create_project, CreateProjectPayload},
     },
-    project_io::{
-        read_original_records, read_project_dataframe, INTERNAL_ORIGINAL, INTERNAL_ROW_ID,
-        INTERNAL_SOURCE_RECORD,
-    },
+    project_io::{read_project_dataframe, INTERNAL_SOURCE_RECORD},
     storage::load_flags,
     store::ProjectsStore,
 };
@@ -287,12 +284,19 @@ fn maximum_width_repeated_annotated_exports_open_normally_and_restore_annotation
         let imported = create_project(&store, payload(&repeated, restore)).unwrap();
         let source = imported.meta.columns.iter().map(|column| &column.source);
         assert!(source.eq(&headers));
-        let records = read_original_records(&store.project_dir(&imported.meta.id)).unwrap();
-        let data = records[0].as_array().unwrap();
-        assert!(data[6..]
-            .iter()
-            .map(|cell| cell.as_str().unwrap())
-            .eq(first_export_row.iter()));
+        let frame =
+            read_project_dataframe(&store.project_dir(&imported.meta.id).join("data.parquet"))
+                .unwrap();
+        let data = imported.meta.columns[6..].iter().map(|column| {
+            frame
+                .column(&column.id)
+                .unwrap()
+                .str()
+                .unwrap()
+                .get(0)
+                .unwrap()
+        });
+        assert!(data.eq(first_export_row.iter()));
         let flags = load_flags(&store.database_path(&imported.meta.id)).unwrap();
         if restore {
             assert_eq!(flags[&0].flag, "safe");
@@ -318,7 +322,7 @@ fn maximum_width_repeated_annotated_exports_open_normally_and_restore_annotation
 }
 
 #[test]
-fn wide_empty_batches_count_cell_slots_and_preserve_originals_and_row_positions() {
+fn wide_empty_batches_count_cell_slots_and_preserve_values_and_row_positions() {
     const COLUMNS: usize = 1_000;
     const ROWS: usize = 80;
     const BUDGET: usize = 128 * 1024;
@@ -351,18 +355,9 @@ fn wide_empty_batches_count_cell_slots_and_preserve_originals_and_row_positions(
     let mut batches = 0;
     while let Some(frame) = reader.next_batch(&JobContext::none()).unwrap() {
         batches += 1;
-        assert!(frame.height() * COLUMNS * std::mem::size_of::<String>() <= BUDGET);
+        assert!(frame.height() * COLUMNS * std::mem::size_of::<Option<String>>() <= BUDGET);
         for local in 0..frame.height() {
             let row = position + local;
-            assert_eq!(
-                frame
-                    .column(INTERNAL_ROW_ID)
-                    .unwrap()
-                    .i64()
-                    .unwrap()
-                    .get(local),
-                Some(row as i64)
-            );
             assert_eq!(
                 frame
                     .column(INTERNAL_SOURCE_RECORD)
@@ -372,26 +367,10 @@ fn wide_empty_batches_count_cell_slots_and_preserve_originals_and_row_positions(
                     .get(local),
                 Some(row as i64 + 2)
             );
-            let original = frame
-                .column(INTERNAL_ORIGINAL)
-                .unwrap()
-                .str()
-                .unwrap()
-                .get(local)
-                .unwrap();
-            assert_eq!(
-                serde_json::from_str::<Vec<String>>(original).unwrap(),
-                rows[row]
-            );
-            for index in [0, COLUMNS - 1] {
+            for (column, expected) in columns.iter().zip(&rows[row]) {
                 assert_eq!(
-                    frame
-                        .column(&columns[index].id)
-                        .unwrap()
-                        .str()
-                        .unwrap()
-                        .get(local),
-                    Some(rows[row][index].as_str())
+                    frame.column(&column.id).unwrap().str().unwrap().get(local),
+                    Some(expected.as_str())
                 );
             }
         }
@@ -399,7 +378,7 @@ fn wide_empty_batches_count_cell_slots_and_preserve_originals_and_row_positions(
     }
     assert_eq!(position, ROWS);
     assert!(
-        batches > 20,
+        batches >= ROWS.div_ceil(BUDGET / (COLUMNS * std::mem::size_of::<Option<String>>())),
         "cell slots must bound the batch before payload alone would"
     );
     assert_eq!(reader.into_summary().rows, ROWS);
@@ -446,10 +425,6 @@ fn preflush_keeps_multiline_annotation_records_and_the_oversized_row_contract() 
     for (index, physical_line) in [2, 4].into_iter().enumerate() {
         let frame = reader.next_batch(&JobContext::none()).unwrap().unwrap();
         assert_eq!(frame.height(), 1, "one oversized row is still readable");
-        assert_eq!(
-            frame.column(INTERNAL_ROW_ID).unwrap().i64().unwrap().get(0),
-            Some(index as i64)
-        );
         assert_eq!(
             frame
                 .column(INTERNAL_SOURCE_RECORD)

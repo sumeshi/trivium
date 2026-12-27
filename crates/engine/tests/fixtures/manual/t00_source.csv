@@ -1,4 +1,4 @@
-flag,memo,__rowid,trivium-memo,zip,comma,quote,multiline,bigint,spaced
+flag,memo,__trivium_source_record,trivium-memo,zip,comma,quote,multiline,bigint,spaced
 old-user-note,original memo,7,old trivium memo,00123,"a,b","say ""hi""","line1
 line2",9007199254740993,"  padded  "
 ,,8,,00000,"x,y","q""q","l1

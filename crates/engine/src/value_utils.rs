@@ -363,8 +363,7 @@ fn anyvalue_kind(value: &AnyValue) -> CellKind {
     }
 }
 
-/// Parses the `__original` value for one row. Standalone DataFrames and CSV
-/// page projections can omit this internal column.
+/// Parse a JSON record when the projection includes the original.
 pub(crate) fn original_record_at(series: Option<&Series>, row_idx: usize) -> Option<Value> {
     let value = series?.get(row_idx).ok()?;
     anyvalue_text(&value).and_then(|text| crate::import::parse_json_value(text.as_bytes()).ok())

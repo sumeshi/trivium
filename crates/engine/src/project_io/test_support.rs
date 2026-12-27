@@ -18,11 +18,7 @@ pub fn write_project_dataframe(path: &Path, id: uuid::Uuid, df: &mut DataFrame) 
     Ok(())
 }
 
-/// Reads and parses the `__original` column, one JSON value per row.
-///
-/// CSV projects store a string array of the original cells; JSON projects
-/// store the original object. JSON numbers are parsed by `serde_json` without
-/// rounding, and a missing key stays missing while an explicit null stays null.
+/// Read the original JSON objects, preserving exact numbers and missing keys.
 pub fn read_original_records(project_dir: &Path) -> Result<Vec<Value>> {
     let df = read_project_dataframe(&project_dir.join("data.parquet"))?;
     let series = df.column(INTERNAL_ORIGINAL).with_context(|| {

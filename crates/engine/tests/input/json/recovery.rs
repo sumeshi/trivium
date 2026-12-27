@@ -13,7 +13,7 @@ use trivium_engine::jobs::{
 };
 use trivium_engine::ops::import_preview::{preview_import, PreviewImportPayload};
 use trivium_engine::ops::projects::{create_project, CreateProjectPayload};
-use trivium_engine::project_io::{INTERNAL_ORIGINAL, INTERNAL_ROW_ID, INTERNAL_SOURCE_RECORD};
+use trivium_engine::project_io::{INTERNAL_ORIGINAL, INTERNAL_SOURCE_RECORD};
 use trivium_engine::store::ProjectsStore;
 
 fn recover() -> ImportOptions {
@@ -53,15 +53,22 @@ fn payload(path: &Path, options: Option<ImportOptions>) -> CreateProjectPayload 
     }
 }
 
-fn ids(frames: &[DataFrame], column: &str) -> Vec<i64> {
+fn source_records(frames: &[DataFrame]) -> Vec<i64> {
     frames
         .iter()
-        .flat_map(|frame| frame.column(column).unwrap().i64().unwrap().no_null_iter())
+        .flat_map(|frame| {
+            frame
+                .column(INTERNAL_SOURCE_RECORD)
+                .unwrap()
+                .i64()
+                .unwrap()
+                .no_null_iter()
+        })
         .collect()
 }
 
 #[test]
-fn jsonl_recovery_skips_only_bad_physical_lines_and_keeps_dense_ids() {
+fn jsonl_recovery_skips_only_bad_physical_lines_and_keeps_source_positions() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("damaged.jsonl");
     let mut bytes = br#"{"ok":"first"}
@@ -84,8 +91,7 @@ fn jsonl_recovery_skips_only_bad_physical_lines_and_keeps_dense_ids() {
     assert_eq!(summary.report.imported_records, 2);
     assert_eq!(summary.report.skipped_records, 5);
     assert!(!summary.report.unreadable_tail);
-    assert_eq!(ids(&frames, INTERNAL_ROW_ID), [0, 1]);
-    assert_eq!(ids(&frames, INTERNAL_SOURCE_RECORD), [1, 8]);
+    assert_eq!(source_records(&frames), [1, 8]);
     assert_eq!(
         summary
             .columns
@@ -151,7 +157,7 @@ fn strict_import_preview_and_recovery_agree_on_jsonl_whitespace() {
     );
     let (summary, frames) = read(&path, RecordFormat::JsonLines);
     assert_eq!(summary.report.skipped_records, 3);
-    assert_eq!(ids(&frames, INTERNAL_SOURCE_RECORD), [1, 6]);
+    assert_eq!(source_records(&frames), [1, 6]);
     let preview = preview_import(PreviewImportPayload {
         path: path.to_string_lossy().into_owned(),
         delimiter: None,
@@ -177,8 +183,7 @@ fn array_recovery_skips_complete_nonobjects_and_duplicate_keys_without_guessing(
     assert_eq!(summary.report.source_records, 5);
     assert_eq!(summary.report.skipped_records, 3);
     assert!(!summary.report.unreadable_tail);
-    assert_eq!(ids(&frames, INTERNAL_SOURCE_RECORD), [1, 5]);
-    assert_eq!(ids(&frames, INTERNAL_ROW_ID), [0, 1]);
+    assert_eq!(source_records(&frames), [1, 5]);
     assert!(summary.report.issues[1]
         .reason
         .contains("Duplicate JSON key"));
@@ -236,7 +241,7 @@ fn malformed_array_tail_recovers_only_the_complete_prefix_and_reports_unknown_re
             summary.report.issues[0].action,
             ImportIssueAction::UnreadableTail
         );
-        assert_eq!(ids(&frames, INTERNAL_SOURCE_RECORD), [1]);
+        assert_eq!(source_records(&frames), [1]);
         assert!(JsonImporter::open(
             &path,
             RecordFormat::Json,

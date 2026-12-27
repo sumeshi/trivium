@@ -17,7 +17,7 @@ use crate::{
     jobs::JobContext,
     models::ColumnMeta,
     ops::derived_csv::{CsvOptions, Field, GeneratedColumns},
-    project_io::{BatchDataWriter, INTERNAL_JSON_TYPES},
+    project_io::{BatchDataWriter, ProjectLayout, INTERNAL_JSON_TYPES},
 };
 
 pub(super) struct ImportedSource {
@@ -69,9 +69,13 @@ pub(super) fn import_batches(
         config.diagnostics,
         json_columns,
     )?;
-    let mut writer =
-        BatchDataWriter::create(parquet_path, importer.columns(), config.project_id, true)
-            .map_err(AppError::from)?;
+    let mut writer = BatchDataWriter::create(
+        parquet_path,
+        importer.columns(),
+        config.project_id,
+        ProjectLayout::Json,
+    )
+    .map_err(AppError::from)?;
     let mut kinds = KindAccumulator::for_import(importer.columns(), generated);
     let summary = importer.write_batches(job, |batch, columns| {
         kinds.observe(batch, columns, job)?;
@@ -136,7 +140,7 @@ fn import_csv(
         parquet_path,
         importer.columns(),
         config.project_id,
-        has_json_types,
+        ProjectLayout::csv(has_json_types),
     )
     .map_err(AppError::from)?;
     let mut kinds = KindAccumulator::for_import(importer.columns(), generated);

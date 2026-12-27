@@ -150,7 +150,10 @@ fn cached_decode(bytes: Buffer<u8>, entries: &Mutex<Vec<Entry>>, budget: usize) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{models::ColumnMeta, project_io::BatchDataWriter};
+    use crate::{
+        models::ColumnMeta,
+        project_io::{BatchDataWriter, ProjectLayout},
+    };
     use polars::prelude::{df, ParquetCompression, ParquetWriter, StatisticsOptions};
     use std::fs::File;
     use uuid::Uuid;
@@ -229,7 +232,7 @@ mod tests {
                 alias: None,
                 order: 0,
             };
-            BatchDataWriter::create(&path, &[column], id, false)?.finish()
+            BatchDataWriter::create(&path, &[column], id, ProjectLayout::Csv)?.finish()
         };
         let original = Uuid::new_v4();
         write(original, "a")?;

@@ -4,7 +4,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use polars::prelude::AnyValue;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -113,32 +112,16 @@ fn successful_import_records_source_metadata_and_zero_based_row_ids() {
         "a successful import must remove its staging directory"
     );
 
-    // `__rowid` stays zero-based and contiguous; `__trivium_source_record` points at
-    // the physical source line (header is line 1, first data record line 2).
-    let df = read_project_dataframe(&project_dir.join("data.parquet"))
-        .expect("failed to read project data");
-    let row_ids: Vec<i64> = (0..df.height())
-        .map(
-            |index| match df.column("__rowid").expect("__rowid").get(index) {
-                Ok(AnyValue::Int64(value)) => value,
-                other => panic!("unexpected row id value: {:?}", other),
-            },
-        )
-        .collect();
-    assert_eq!(row_ids, vec![0, 1, 2]);
-    let source_records: Vec<i64> = (0..df.height())
-        .map(|index| {
-            match df
-                .column("__trivium_source_record")
-                .expect("__trivium_source_record")
-                .get(index)
-            {
-                Ok(AnyValue::Int64(value)) => value,
-                other => panic!("unexpected source record value: {:?}", other),
-            }
-        })
-        .collect();
-    assert_eq!(source_records, vec![2, 3, 4]);
+    let rows = crate::common::rows(&store, meta.id);
+    assert!(rows.iter().map(|row| row.row_index).eq(0..3));
+    let frame = read_project_dataframe(&project_dir.join("data.parquet")).unwrap();
+    assert!(frame
+        .column("__trivium_source_record")
+        .unwrap()
+        .i64()
+        .unwrap()
+        .no_null_iter()
+        .eq([2, 3, 4]));
 }
 
 #[test]

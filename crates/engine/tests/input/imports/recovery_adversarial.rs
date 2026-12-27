@@ -4,7 +4,7 @@ use std::{fs, path::Path};
 use trivium_engine::{
     import::options::{ImportIssueAction, ImportOptions},
     ops::projects::{create_project, load_project, CreateProjectPayload, ProjectRequest},
-    project_io::{read_project_dataframe, INTERNAL_ROW_ID, INTERNAL_SOURCE_RECORD},
+    project_io::{read_project_dataframe, INTERNAL_SOURCE_RECORD},
     store::ProjectsStore,
 };
 
@@ -59,10 +59,7 @@ fn invalid_utf8_fields_cannot_combine_into_a_valid_schema_discovery_record() {
     );
     let frame =
         read_project_dataframe(&store.project_dir(&summary.meta.id).join("data.parquet")).unwrap();
-    assert_eq!(
-        frame.column(INTERNAL_ROW_ID).unwrap().i64().unwrap().get(0),
-        Some(0)
-    );
+    assert_eq!(loaded_rows[0].row_index, 0);
     assert_eq!(
         frame
             .column(INTERNAL_SOURCE_RECORD)

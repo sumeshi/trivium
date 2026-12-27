@@ -5,15 +5,15 @@ use polars::prelude::*;
 
 use crate::{
     error::AppError,
+    import::batch_budget::{bytes, reserve_next, retained_bytes},
     models::ColumnMeta,
-    project_io::{INTERNAL_JSON_TYPES, INTERNAL_ORIGINAL, INTERNAL_ROW_ID, INTERNAL_SOURCE_RECORD},
+    project_io::{INTERNAL_JSON_TYPES, INTERNAL_ORIGINAL, INTERNAL_SOURCE_RECORD},
 };
 
 pub(super) struct Record {
     pub cells: Vec<(usize, Option<String>)>,
     pub original: String,
     pub types: Vec<u8>,
-    pub row_id: i64,
     pub source_record: i64,
 }
 
@@ -30,26 +30,8 @@ pub(super) struct Batch {
     cells: Vec<Vec<Option<String>>>,
     originals: Vec<String>,
     types: Vec<Vec<u8>>,
-    row_ids: Vec<i64>,
     source_records: Vec<i64>,
     text_bytes: usize,
-}
-
-fn next_capacity(len: usize, capacity: usize) -> usize {
-    if len < capacity {
-        capacity
-    } else {
-        capacity.saturating_mul(2).max(1)
-    }
-}
-
-fn reserve_next<T>(values: &mut Vec<T>) -> Result<(), AppError> {
-    if values.len() == values.capacity() {
-        values
-            .try_reserve_exact(next_capacity(values.len(), values.capacity()) - values.len())
-            .map_err(|_| AppError::Message("Could not allocate a JSON import batch.".into()))?;
-    }
-    Ok(())
 }
 
 impl Batch {
@@ -58,59 +40,25 @@ impl Batch {
             cells: vec![Vec::new(); columns],
             originals: Vec::new(),
             types: Vec::new(),
-            row_ids: Vec::new(),
             source_records: Vec::new(),
             text_bytes: 0,
         }
     }
 
     pub fn len(&self) -> usize {
-        self.row_ids.len()
+        self.source_records.len()
     }
 
     fn buffer_bytes(&self, grow: bool) -> usize {
-        let capacity = |len, current| {
-            if grow {
-                next_capacity(len, current)
-            } else {
-                current
-            }
-        };
-        let mut bytes = size_of::<Self>().saturating_add(
-            self.cells
-                .capacity()
-                .saturating_mul(size_of::<Vec<Option<String>>>()),
-        );
-        for cells in &self.cells {
-            bytes = bytes.saturating_add(
-                capacity(cells.len(), cells.capacity()).saturating_mul(size_of::<Option<String>>()),
-            );
-        }
-        for (len, reserved, item_size) in [
-            (
-                self.types.len(),
-                self.types.capacity(),
-                size_of::<Vec<u8>>(),
-            ),
-            (
-                self.originals.len(),
-                self.originals.capacity(),
-                size_of::<String>(),
-            ),
-            (
-                self.row_ids.len(),
-                self.row_ids.capacity(),
-                size_of::<i64>(),
-            ),
-            (
-                self.source_records.len(),
-                self.source_records.capacity(),
-                size_of::<i64>(),
-            ),
-        ] {
-            bytes = bytes.saturating_add(capacity(len, reserved).saturating_mul(item_size));
-        }
-        bytes.saturating_add(self.text_bytes)
+        size_of::<Self>()
+            .saturating_add(retained_bytes(
+                &self.cells,
+                &self.source_records,
+                self.text_bytes,
+                grow,
+            ))
+            .saturating_add(bytes(&self.originals, grow))
+            .saturating_add(bytes(&self.types, grow))
     }
 
     /// Count missing-cell slots and reserved capacity before extending any
@@ -135,17 +83,15 @@ impl Batch {
         }
         reserve_next(&mut self.types)?;
         reserve_next(&mut self.originals)?;
-        reserve_next(&mut self.row_ids)?;
         reserve_next(&mut self.source_records)?;
         self.types.push(record.types);
         self.originals.push(record.original);
-        self.row_ids.push(record.row_id);
         self.source_records.push(record.source_record);
         Ok(())
     }
 
     pub fn take_frame(&mut self, columns: &[ColumnMeta]) -> Result<DataFrame, AppError> {
-        let mut series = Vec::with_capacity(columns.len() + 4);
+        let mut series = Vec::with_capacity(columns.len() + 3);
         for (column, cells) in columns.iter().zip(&mut self.cells) {
             series.push(Series::new(column.id.as_str().into(), take(cells)));
         }
@@ -153,7 +99,6 @@ impl Batch {
             INTERNAL_ORIGINAL.into(),
             take(&mut self.originals),
         ));
-        series.push(Series::new(INTERNAL_ROW_ID.into(), take(&mut self.row_ids)));
         series.push(Series::new(
             INTERNAL_SOURCE_RECORD.into(),
             take(&mut self.source_records),
@@ -179,7 +124,6 @@ mod tests {
             cells: vec![(0, Some(text))],
             original: "{}".into(),
             types: vec![0; 800],
-            row_id: row,
             source_record: row + 1,
         }
     }
@@ -211,7 +155,7 @@ mod tests {
             + batch.types.iter().map(Vec::capacity).sum::<usize>()
             + batch.originals.capacity() * size_of::<String>()
             + batch.originals.iter().map(String::capacity).sum::<usize>()
-            + (batch.row_ids.capacity() + batch.source_records.capacity()) * size_of::<i64>();
+            + batch.source_records.capacity() * size_of::<i64>();
         assert_eq!(batch.allocated_bytes(), actual);
     }
 }

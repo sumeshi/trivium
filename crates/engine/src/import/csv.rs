@@ -4,14 +4,14 @@ use std::io::Read;
 use polars::prelude::*;
 
 use crate::error::AppError;
+use crate::import::batch_budget;
 use crate::import::diagnostics::{self, IssueSink};
 use crate::import::options::{ImportIssueAction, ImportReport};
 use crate::jobs::JobContext;
 use crate::models::{ColumnMeta, FlagEntry};
-use crate::project_io::{INTERNAL_ORIGINAL, INTERNAL_ROW_ID, INTERNAL_SOURCE_RECORD};
+use crate::project_io::INTERNAL_SOURCE_RECORD;
 
 mod annotations;
-mod batch_budget;
 mod open;
 mod reader;
 pub(crate) use annotations::{check_annotation_headers, flag_entry};
@@ -150,7 +150,7 @@ impl CsvImporter {
         // Cancel is observed at the batch boundary, including a request made
         // from the previous batch's progress callback.
         job.check_cancelled()?;
-        self.flags.clear();
+        self.flags = Vec::new();
         if self.finished {
             return Ok(None);
         }
@@ -178,11 +178,8 @@ impl CsvImporter {
         } = self;
 
         let mut cells: Vec<Vec<Option<String>>> = vec![Vec::new(); column_meta.len()];
-        let mut originals: Vec<String> = Vec::new();
-        let mut row_ids: Vec<i64> = Vec::new();
         let mut source_records: Vec<i64> = Vec::new();
         let mut text_bytes = 0usize;
-        let mut batch_rows = 0usize;
         let mut exhausted = false;
 
         {
@@ -280,69 +277,51 @@ impl CsvImporter {
                         "Failed to parse the CSV data: unequal record length.".into(),
                     ));
                 }
-                let original_cells: Vec<&str> = source_indices
+                let cell_bytes = source_indices
                     .iter()
-                    .map_while(|&index| record.get(index))
-                    .collect();
-                let original = serde_json::to_string(&original_cells).map_err(|_| {
-                    AppError::Message("Failed to store the original CSV record.".into())
-                })?;
-                let incoming_bytes = original_cells
-                    .iter()
-                    .fold(original.capacity(), |bytes, value| {
-                        bytes.saturating_add(value.len())
-                    });
-                let incoming_bytes =
-                    incoming_bytes.saturating_add(annotation.as_ref().map_or(0, |entry| {
-                        std::mem::size_of::<(usize, FlagEntry)>()
-                            + entry.flag.capacity()
-                            + entry.memo.as_ref().map_or(0, String::capacity)
-                            + entry.tags.capacity() * std::mem::size_of::<String>()
-                            + entry.tags.iter().map(String::capacity).sum::<usize>()
-                    }));
-                if batch_rows > 0
-                    && batch_budget::retained_bytes(
-                        &cells,
-                        &originals,
-                        &row_ids,
-                        &source_records,
-                        text_bytes.saturating_add(incoming_bytes),
-                        true,
-                    ) > limits.max_bytes
-                {
+                    .filter_map(|&index| record.get(index))
+                    .fold(0usize, |bytes, value| bytes.saturating_add(value.len()));
+                let annotation_bytes = annotation.as_ref().map_or(0, |entry| {
+                    entry.flag.capacity()
+                        + entry.memo.as_ref().map_or(0, String::capacity)
+                        + batch_budget::bytes(&entry.tags, false)
+                        + entry.tags.iter().map(String::capacity).sum::<usize>()
+                });
+                let next_text_bytes = text_bytes
+                    .saturating_add(cell_bytes)
+                    .saturating_add(annotation_bytes);
+                let next_bytes =
+                    batch_budget::retained_bytes(&cells, &source_records, next_text_bytes, true)
+                        .saturating_add(batch_budget::bytes(flags, annotation.is_some()));
+                if !source_records.is_empty() && next_bytes > limits.max_bytes {
                     *pending = Some(record);
                     break;
                 }
 
-                // The initial table layout only needs a leading sample. The
-                // full input is never scanned just to size the columns.
-                if row_index < *sample_rows {
-                    for (order, cell) in original_cells.iter().enumerate() {
-                        let length = cell.chars().count();
-                        if let Some(current) = column_max_chars.get_mut(&column_meta[order].id) {
-                            if length > *current {
-                                *current = length;
-                            }
+                for ((column, meta), &index) in cells
+                    .iter_mut()
+                    .zip(column_meta.iter())
+                    .zip(source_indices.iter())
+                {
+                    let value = record.get(index);
+                    if row_index < *sample_rows {
+                        if let (Some(text), Some(width)) =
+                            (value, column_max_chars.get_mut(&meta.id))
+                        {
+                            *width = (*width).max(text.chars().count());
                         }
                     }
-                }
-
-                let mut values = original_cells.into_iter().map(str::to_owned);
-                for column in &mut cells {
                     batch_budget::reserve_next(column)?;
-                    column.push(values.next());
+                    column.push(value.map(str::to_owned));
                 }
-                batch_budget::reserve_next(&mut originals)?;
-                batch_budget::reserve_next(&mut row_ids)?;
                 batch_budget::reserve_next(&mut source_records)?;
-                text_bytes = text_bytes.saturating_add(incoming_bytes);
-                originals.push(original);
-                row_ids.push(row_index as i64);
+                text_bytes = next_text_bytes;
                 // Physical line of the record's first field. The csv reader
                 // accounts for quotes and embedded newlines.
                 source_records.push(source_line as i64);
 
                 if let Some(entry) = annotation {
+                    batch_budget::reserve_next(flags)?;
                     flags.push((row_index, entry));
                 }
 
@@ -354,8 +333,7 @@ impl CsvImporter {
                         format!("Record has {} fields; {} missing trailing fields were retained as null.", record.len(), *source_width - record.len()));
                 }
                 *rows_read += 1;
-                batch_rows += 1;
-                if batch_rows >= limits.max_rows {
+                if source_records.len() >= limits.max_rows {
                     break;
                 }
             }
@@ -369,11 +347,11 @@ impl CsvImporter {
                 ));
             }
         }
-        if batch_rows == 0 {
+        if source_records.is_empty() {
             return Ok(None);
         }
 
-        let mut series: Vec<Series> = Vec::with_capacity(column_meta.len() + 3);
+        let mut series: Vec<Series> = Vec::with_capacity(column_meta.len() + 1);
         for (column, mut values) in column_meta.iter().zip(cells) {
             // Only generated columns reserve a collision-free marker in their CSV.
             if let Some(marker) = column.group_missing_label() {
@@ -385,8 +363,6 @@ impl CsvImporter {
             }
             series.push(Series::new(column.id.as_str().into(), values));
         }
-        series.push(Series::new(INTERNAL_ORIGINAL.into(), originals));
-        series.push(Series::new(INTERNAL_ROW_ID.into(), row_ids));
         series.push(Series::new(INTERNAL_SOURCE_RECORD.into(), source_records));
         let frame = DataFrame::new_infer_height(series.into_iter().map(Into::into).collect())
             .map_err(|_| AppError::Message("Failed to build the dataset.".into()))?;

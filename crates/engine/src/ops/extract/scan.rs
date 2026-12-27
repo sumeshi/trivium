@@ -60,11 +60,6 @@ pub(super) fn build(
             "Choose each extraction column only once.".into(),
         ));
     }
-    if !source.meta.is_json() && source.meta.source_format.as_deref() != Some("csv") {
-        return Err(AppError::Message(
-            "Extraction requires a supported source format. Reimport this project.".into(),
-        ));
-    }
     let history = AnnotationHistory::selected(&source.meta, |id| unique.contains(id));
     let input = FormatInput::prepare(&source.meta, &mut columns)?;
     let extra = FormatRows::column(&source.meta);

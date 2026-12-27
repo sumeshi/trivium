@@ -144,16 +144,10 @@ fn missing_profile_is_built_once_then_invalidated_by_data_signature() {
     let values = ["changed", "text", "rows"];
     let replacement = DataFrame::new_infer_height(vec![
         Series::new(meta.columns[0].id.as_str().into(), values).into(),
-        Series::new(
-            "__original".into(),
-            values.map(|value| serde_json::json!([value]).to_string()),
-        )
-        .into(),
-        Series::new("__rowid".into(), [0_i64, 1, 2]).into(),
         Series::new("__trivium_source_record".into(), [2_i64, 3, 4]).into(),
     ])
     .unwrap();
-    common::rewrite_case_data(&store, meta.id, &replacement);
+    common::rewrite_case_data(&store, meta.id, replacement);
     reset_project_read_counters();
     let changed = load_project_with_job(
         &store,
@@ -401,14 +395,8 @@ fn same_size_same_mtime_replacement_invalidates_profile_and_query() {
     assert_eq!(search(), 1);
     let replacement_path = dir.join("replacement.parquet");
     let values = ["a", "b", "c"];
-    let originals: Vec<String> = values
-        .iter()
-        .map(|value| serde_json::json!([value]).to_string())
-        .collect();
     let replacement = DataFrame::new_infer_height(vec![
         Series::new(column.as_str().into(), values).into(),
-        Series::new("__original".into(), originals).into(),
-        Series::new("__rowid".into(), [0_i64, 1, 2]).into(),
         Series::new("__trivium_source_record".into(), [2_i64, 3, 4]).into(),
     ])
     .unwrap();
@@ -416,7 +404,7 @@ fn same_size_same_mtime_replacement_invalidates_profile_and_query() {
         &replacement_path,
         &meta.columns,
         meta.id,
-        false,
+        trivium_engine::project_io::ProjectLayout::Csv,
     )
     .unwrap();
     writer.write_batch(&replacement).unwrap();

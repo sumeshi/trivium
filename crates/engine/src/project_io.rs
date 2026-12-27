@@ -4,7 +4,7 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use polars::io::parquet::write::{BatchedWriter, KeyValueMetadata};
-use polars::prelude::{DataFrame, DataType, Field, ParquetWriter, Schema};
+use polars::prelude::{CompatLevel, DataFrame, DataType, Field, ParquetWriter, Schema};
 
 use crate::models::{ColumnMeta, ProjectMeta};
 use crate::source_file::open_data_file;
@@ -28,8 +28,6 @@ pub use page::{
 pub use read_stats::*;
 pub use reader::{ProjectBatch, ProjectBatchReader, PROJECT_BATCH_ROWS};
 
-/// Internal row id column.
-pub const INTERNAL_ROW_ID: &str = "__rowid";
 /// Original record JSON column.
 pub const INTERNAL_ORIGINAL: &str = "__original";
 /// One byte per source field, aligned with the flattened columns.
@@ -39,6 +37,33 @@ pub const INTERNAL_JSON_TYPES: &str = "__trivium_json_types";
 /// later review can point back to the original record even when blank lines or
 /// embedded newlines make the row id differ from the source location.
 pub const INTERNAL_SOURCE_RECORD: &str = "__trivium_source_record";
+
+#[derive(Clone, Copy)]
+pub enum ProjectLayout {
+    Csv,
+    TypedCsv,
+    Json,
+}
+
+impl ProjectLayout {
+    pub(crate) fn csv(has_json_types: bool) -> Self {
+        if has_json_types {
+            Self::TypedCsv
+        } else {
+            Self::Csv
+        }
+    }
+
+    fn internal_fields(self) -> impl Iterator<Item = (&'static str, DataType)> {
+        [
+            matches!(self, Self::Json).then_some((INTERNAL_ORIGINAL, DataType::String)),
+            Some((INTERNAL_SOURCE_RECORD, DataType::Int64)),
+            (!matches!(self, Self::Csv)).then_some((INTERNAL_JSON_TYPES, DataType::Binary)),
+        ]
+        .into_iter()
+        .flatten()
+    }
+}
 
 const PROJECT_ID_KEY: &str = "trivium.project_id";
 
@@ -53,7 +78,7 @@ pub(crate) fn validate_project_storage(meta: &ProjectMeta) -> Result<()> {
 pub fn is_internal_column(name: &str) -> bool {
     matches!(
         name,
-        INTERNAL_ROW_ID | INTERNAL_ORIGINAL | INTERNAL_SOURCE_RECORD | INTERNAL_JSON_TYPES
+        INTERNAL_ORIGINAL | INTERNAL_SOURCE_RECORD | INTERNAL_JSON_TYPES
     )
 }
 
@@ -103,18 +128,31 @@ pub(crate) fn project_data_schema(
         bail!("Project data row count does not match project.sqlite.");
     }
     let schema = &footer.schema;
-    let columns = schema.iter().filter(|name| !is_internal_column(name));
-    if !columns.eq(meta.columns.iter().map(|col| &col.id))
+    let layout = if meta.is_json() {
+        ProjectLayout::Json
+    } else if meta.source_format.as_deref() == Some("csv") {
+        ProjectLayout::csv(meta.has_json_types)
+    } else {
+        bail!("Missing or unsupported project source format. Reimport this project.");
+    };
+    let columns = meta.columns.iter().map(|col| col.id.as_str());
+    let internal = layout.internal_fields().map(|(name, _)| name);
+    if !schema
+        .iter()
+        .map(String::as_str)
+        .eq(columns.chain(internal))
         || meta
             .columns
             .iter()
             .enumerate()
-            .any(|(i, col)| col.order != i)
-        || !schema.iter().any(|field| field == INTERNAL_ORIGINAL)
-        || !schema.iter().any(|field| field == INTERNAL_ROW_ID)
-        || meta.has_json_types != schema.iter().any(|field| field == INTERNAL_JSON_TYPES)
+            .any(|(i, col)| col.order != i || is_internal_column(&col.id))
         || (!meta.has_json_types && (meta.is_json() || meta.json_parents.is_some()))
-        || !schema.iter().any(|field| field == INTERNAL_SOURCE_RECORD)
+        || layout.internal_fields().any(|(name, dtype)| {
+            footer
+                .fields
+                .get(name)
+                .is_none_or(|field| field.dtype != dtype.to_arrow(CompatLevel::newest()))
+        })
     {
         bail!("Project data columns do not match project.sqlite.");
     }
@@ -126,12 +164,6 @@ fn project_identity(id: uuid::Uuid) -> KeyValueMetadata {
 }
 
 /// Writes project Parquet one bounded batch at a time.
-///
-/// [`ParquetWriter::batched`] writes every
-/// [`write_batch`](Self::write_batch) call as its own row group and only
-/// writes the footer on [`finish`](Self::finish). The schema is fixed from the
-/// CSV header so every batch has the same columns: the imported data columns,
-/// followed by internal record and optional JSON type columns.
 pub struct BatchDataWriter {
     inner: BatchedWriter<BufWriter<File>>,
 }
@@ -141,19 +173,17 @@ impl BatchDataWriter {
         path: &Path,
         columns: &[ColumnMeta],
         project_id: uuid::Uuid,
-        json_types: bool,
+        layout: ProjectLayout,
     ) -> Result<Self> {
-        let fields: Vec<Field> = columns
+        let schema: Schema = columns
             .iter()
             .map(|column| Field::new(column.id.clone().into(), DataType::String))
-            .chain([
-                Field::new(INTERNAL_ORIGINAL.into(), DataType::String),
-                Field::new(INTERNAL_ROW_ID.into(), DataType::Int64),
-                Field::new(INTERNAL_SOURCE_RECORD.into(), DataType::Int64),
-            ])
-            .chain(json_types.then(|| Field::new(INTERNAL_JSON_TYPES.into(), DataType::Binary)))
+            .chain(
+                layout
+                    .internal_fields()
+                    .map(|(name, dtype)| Field::new(name.into(), dtype)),
+            )
             .collect();
-        let schema: Schema = fields.into_iter().collect();
         let file = File::create(path)
             .with_context(|| format!("failed to create parquet file {:?}", path))?;
         let inner = ParquetWriter::new(BufWriter::new(file))

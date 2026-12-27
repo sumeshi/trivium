@@ -45,7 +45,7 @@ fn existing_case_reads_preserve_storage_original_records_and_saved_annotations()
             Series::new(parent.as_str().into(), [None, Some("bar")]).into(),
         )
         .unwrap();
-    common::rewrite_case_data(&store, meta.id, &frame);
+    common::rewrite_case_data(&store, meta.id, frame);
     let original_bytes = fs::read(&path).unwrap();
     common::annotate(
         &store,

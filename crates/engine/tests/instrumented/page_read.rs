@@ -156,13 +156,9 @@ fn unconditional_page_moves_read_pages_not_the_whole_frame() {
 
     let projection = last_page_projection();
     assert!(projection.iter().any(|column| column == &id_column));
-    // CSV cells are source strings and have no null/missing distinction, so
-    // the page does not read the full `__original` copy.
-    assert!(
-        !projection.iter().any(|column| column == "__original"),
-        "a CSV page must not carry the full original record: {projection:?}"
-    );
-    assert!(!projection.iter().any(|column| column == "__rowid"));
+    assert!(projection
+        .iter()
+        .all(|name| !trivium_engine::project_io::is_internal_column(name)));
 }
 
 #[test]
