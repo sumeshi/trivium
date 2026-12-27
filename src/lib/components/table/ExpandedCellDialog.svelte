@@ -40,6 +40,7 @@
   let closeButton: HTMLButtonElement | undefined;
   let dialogEl: HTMLDivElement | null = null;
   let scrollEl: HTMLDivElement | null = null;
+  let nearbyFields = new Set<string>();
   let fieldObserver: IntersectionObserver | null = null;
   let anchor: { field: HTMLElement; top: number } | null = null;
   let navigationState: DetailNavigationState = { busy: false, position: null, total: 0, error: '' };
@@ -180,14 +181,19 @@
     return keepDialogFocus(field);
   }
 
+  function setVisible(columns: Set<string>) {
+    nearbyFields = columns;
+    details.setVisible([...columns]);
+  }
   const visibleFields = () => {
     if (!scrollEl) return;
     const box = scrollEl.getBoundingClientRect();
-    details.setVisible([...(scrollEl.querySelectorAll<HTMLElement>('[data-column-id]'))]
-      .filter((field) => {
-        const bounds = field.getBoundingClientRect();
-        return bounds.bottom >= box.top - 48 && bounds.top <= box.bottom + 48;
-      }).map((field) => field.dataset.columnId!));
+    const visible = new Set<string>();
+    for (const field of scrollEl.querySelectorAll<HTMLElement>('[data-column-id]')) {
+      const bounds = field.getBoundingClientRect();
+      if (bounds.bottom >= box.top - 48 && bounds.top <= box.bottom + 48) visible.add(field.dataset.columnId!);
+    }
+    setVisible(visible);
   };
   // Late field values can move a jump target. Stop following it as soon as the user scrolls.
   function keepFocusVisible() {
@@ -220,7 +226,7 @@
           if (entry.isIntersecting) visible.add(column);
           else visible.delete(column);
         }
-        details.setVisible([...visible]);
+        setVisible(visible);
       }, { root: scrollEl, rootMargin: '48px 0px' });
       for (const item of scrollEl.querySelectorAll<HTMLElement>('[data-column-id]')) fieldObserver.observe(item);
     }
@@ -415,69 +421,69 @@
         <dl class="row-fields">
           {#each shownColumns as column (column)}
             {@const field = fields.get(column)}
-            {@const value = field?.state === 'loaded' ? field.value : undefined}
             {@const label = labelFor(column)}
             {@const hidden = $hiddenColumns.has(column)}
             <div class="row-detail-field" class:is-focus={column === $expandedCell.columnId} data-column-id={column}>
-              <dt title={hidden ? 'Hidden column' : undefined}>
-                <span class="row-field-label" class:muted={hidden}>{label}</span>
-              </dt>
-              <dd class="row-field-body">
-                {#if field?.state === 'error'}
-                  <p class="memo-error">Failed to load the full field value: {field.error}</p>
-                  <button type="button" class="ghost compact-action" aria-label={`Retry ${label}`} on:click={event => retryField(column, event.currentTarget.parentElement)}>Retry</button>
-                {:else if value}
-                  {#if value.kind === 'missing'}
-                    <span class="row-field-value row-field-empty" data-value-kind="missing">Missing field</span>
-                  {:else if value.kind === 'null'}
-                    <span class="row-field-value row-field-empty" data-value-kind="null">null</span>
-                  {:else if value.text === ''}
-                    <span class="row-field-value row-field-empty" data-value-kind="empty">Empty string</span>
-                  {:else}
-                    {@const format = $columnFormats[column]}
-                    {@const decoded = isDecodeFormat(format) ? formatColumnCell(value, format).decoded : undefined}
-                    {@const original = displayText(value, "detail").replace(/\r\n?/g, '\n')}
-                    <pre class="row-field-value">{decoded ?? original}</pre>
-                    {#if decoded !== undefined}
-                      <details>
-                        <summary>Original value</summary>
-                        <pre class="row-field-value">{original}</pre>
-                      </details>
+              <dt class="row-field-label" class:muted={hidden} title={hidden ? 'Hidden column' : undefined}>{label}</dt>
+              {#if field || column === $expandedCell.columnId || nearbyFields.has(column)}
+                {@const value = field?.state === 'loaded' ? field.value : undefined}
+                <dd class="row-field-body">
+                  {#if field?.state === 'error'}
+                    <p class="memo-error">Failed to load the full field value: {field.error}</p>
+                    <button type="button" class="ghost compact-action" aria-label={`Retry ${label}`} on:click={event => retryField(column, event.currentTarget.parentElement)}>Retry</button>
+                  {:else if value}
+                    {#if value.kind === 'missing'}
+                      <span class="row-field-value row-field-empty" data-value-kind="missing">Missing field</span>
+                    {:else if value.kind === 'null'}
+                      <span class="row-field-value row-field-empty" data-value-kind="null">null</span>
+                    {:else if value.text === ''}
+                      <span class="row-field-value row-field-empty" data-value-kind="empty">Empty string</span>
+                    {:else}
+                      {@const format = $columnFormats[column]}
+                      {@const decoded = isDecodeFormat(format) ? formatColumnCell(value, format).decoded : undefined}
+                      {@const original = displayText(value, "detail").replace(/\r\n?/g, '\n')}
+                      <pre class="row-field-value">{decoded ?? original}</pre>
+                      {#if decoded !== undefined}
+                        <details>
+                          <summary>Original value</summary>
+                          <pre class="row-field-value">{original}</pre>
+                        </details>
+                      {/if}
                     {/if}
+                  {:else}
+                    <span class="row-field-empty">Loading full value…</span>
                   {/if}
-                {:else}
-                  <span class="row-field-empty">Loading full value…</span>
-                {/if}
-              </dd>
-              {#if value}
-                {@const text = detailFilterValue(value)}
-                <dd class="row-field-actions">
-                  <button type="button" class="ghost" aria-label={`Copy ${label}`} title={copyTip(value)}
-                    disabled={copyingTarget === $expandedCell || detailCopyValue(value) === null} on:click={() => copyField(column)}>
-                    <Icon name="copy" size={13} />
-                  </button>
-                  <button type="button" class="ghost" aria-label={`Filter in ${label}`} title={filterTip(value)}
-                    disabled={text === null} on:click={() => filterField(column)}>
-                    <Icon name="filter" size={13} />
-                  </button>
-                  <button type="button" class="ghost" aria-label={`Create IOC rule for ${label}`}
-                    title="Create a Critical IOC rule from this exact value."
-                    disabled={text === null} on:click={() => createIocField(column)}>
-                    <Icon name="flag" size={13} />
-                  </button>
-                  <button type="button" class="ghost" title="First / Last Seen"
-                    aria-label={column === $expandedCell.columnId ? 'First / Last Seen' : `First / Last Seen for ${label}`}
-                    aria-expanded={observationColumn === column} disabled={!navigationScope || text === null}
-                    on:click={() => observationColumn = observationColumn === column ? null : column}>
-                    <Icon name="clock" size={13} />
-                  </button>
                 </dd>
-                {#if column === observationColumn && navigationScope && text !== null}
-                  <dd class="observations">
-                    <CellObservations projectId={$expandedCell.projectId} {column} value={text} kind={exactKind(value)}
-                      resultKey={navigationScope.key}
-                      on:select={event => { scrollEl?.focus({ preventScroll: true }); void navigation.move({ ...event.detail, columnId: column }); }} />
+                {#if value}
+                  {@const text = detailFilterValue(value)}
+                  <dd class="row-field-actions">
+                    <button type="button" class="ghost" aria-label={`Copy ${label}`} title={copyTip(value)}
+                      disabled={copyingTarget === $expandedCell || detailCopyValue(value) === null} on:click={() => copyField(column)}>
+                      <Icon name="copy" size={13} />
+                    </button>
+                    <button type="button" class="ghost" aria-label={`Filter in ${label}`} title={filterTip(value)}
+                      disabled={text === null} on:click={() => filterField(column)}>
+                      <Icon name="filter" size={13} />
+                    </button>
+                    <button type="button" class="ghost" aria-label={`Create IOC rule for ${label}`}
+                      title="Create a Critical IOC rule from this exact value."
+                      disabled={text === null} on:click={() => createIocField(column)}>
+                      <Icon name="flag" size={13} />
+                    </button>
+                    <button type="button" class="ghost" title="First / Last Seen"
+                      aria-label={column === $expandedCell.columnId ? 'First / Last Seen' : `First / Last Seen for ${label}`}
+                      aria-expanded={observationColumn === column} disabled={!navigationScope || text === null}
+                      on:click={() => observationColumn = observationColumn === column ? null : column}>
+                      <Icon name="clock" size={13} />
+                    </button>
                   </dd>
+                  {#if column === observationColumn && navigationScope && text !== null}
+                    <dd class="observations">
+                      <CellObservations projectId={$expandedCell.projectId} {column} value={text} kind={exactKind(value)}
+                        resultKey={navigationScope.key}
+                        on:select={event => { scrollEl?.focus({ preventScroll: true }); void navigation.move({ ...event.detail, columnId: column }); }} />
+                    </dd>
+                  {/if}
                 {/if}
               {/if}
             </div>
@@ -524,7 +530,7 @@
   }
   @media (max-width: 620px) {
     .cell-dialog-header .row-detail-title { flex-basis: 100%; }
-    .row-detail-field { grid-template-columns: minmax(0, 1fr) 99px; }
+    .row-detail-field { grid-template-columns: minmax(0, 1fr) 99px; grid-template-rows: auto minmax(23px, auto); }
     .row-field-actions { grid-area: 1 / 2; }
     .row-field-body { grid-column: 1 / -1; padding-top: 0; }
     .row-fields { --field-label: 95px; }

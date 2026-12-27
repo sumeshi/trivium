@@ -77,8 +77,8 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -
             requested = {column for entry in web.trace(after=opened) if entry["name"] == "get_row_cells"
                          for column in entry["request"]["columnIds"]}
             assert columns["very_long"] not in requested, "An offscreen truncated field waits until it is revealed"
-            assert not web.script("return !!document.querySelector('.row-detail-dialog [aria-label=\"Copy very_long\"]');"), \
-                "Unloaded fields do not mount disabled actions"
+            assert not web.script("return !!document.querySelector('.row-detail-field[data-column-id=\"'+arguments[0]+'\"] dd');",
+                                  columns["very_long"]), "Offscreen unread fields keep only their labels"
             assert clicked not in requested, "The clicked complete cell reuses its exact cached value"
             before = _geometry(web, columns["last_field"])
             _wheel(web, 900)
