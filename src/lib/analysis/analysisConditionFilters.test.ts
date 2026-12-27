@@ -91,8 +91,10 @@ test("adjusting a timeline range updates only its own group after other drilldow
     ruleId = added.ruleId;
     return added.tree;
   });
+  const untouched = rangeGroup(state, 1);
   state.patchCondition(ruleId, { value: "powershell" });
   state.patchCondition(hostId, { value: "WS02" });
+  assert.equal(rangeGroup(state, 1), untouched, "editing a sibling leaves the timeline group intact");
   state.filterByRange("Timestamp", "start-2", "end-2");
   assert.deepEqual(get(state.conditionPayload), { kind: "and", children: [
     { ...host, values: ["WS02"] }, range("Timestamp", "start-2", "end-2"), match("EventID", "4624"),
@@ -105,10 +107,15 @@ test("timeline and time-analysis controls adjust separate owned ranges", () => {
   const state = createConditionState();
   state.filterByRange("Timestamp", "a", "b");
   state.filterByRange("OtherTime", "c", "d", "time-analysis");
+  const other = rangeGroup(state, 1);
   state.filterByRange("NewTimestamp", "e", "f");
   assert.deepEqual(get(state.conditionPayload), { kind: "and", children: [
     range("NewTimestamp", "e", "f"), range("OtherTime", "c", "d"),
   ] });
+  state.patchCondition(rangeGroup(state).children[0].id, { value: "manual" });
+  assert.equal(rangeGroup(state, 1), other, "retiring a period preserves unrelated branches");
+  state.removeNode(rangeGroup(state).id);
+  assert.equal(rangeGroup(state), other);
 });
 
 test("root OR with an owned timeline range keeps ownership after adding a condition", () => {
