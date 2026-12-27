@@ -91,14 +91,13 @@ export function createWorkspaceColumns(projectDetail: Readable<LoadProjectRespon
   const columnFormatPreferences = writable<Record<string, ColumnDisplayFormat>>({});
   const columnFormats = derived([columnKinds, columnFormatPreferences], ([kinds, formats]) =>
     Object.fromEntries(Object.entries(formats).filter(([id, format]) => isDecodeFormat(format) || kinds[id] === "datetime")));
-  let orderColumns: LoadProjectResponse["columns"] | undefined;
-  let previousOrder: string[] | undefined;
-  const orderedColumns = derived([projectDetail, columnOrder], ([detail, order], set) => {
-    if (detail?.columns === orderColumns && order === previousOrder) return;
-    orderColumns = detail?.columns;
-    previousOrder = order;
-    set(displayColumnOrder(detail?.columns ?? [], order));
+  let previousColumns: LoadProjectResponse["columns"] | undefined;
+  const sourceColumns = derived(projectDetail, (detail, set) => {
+    if (detail?.columns === previousColumns) return;
+    previousColumns = detail?.columns;
+    set(previousColumns ?? []);
   }, [] as string[]);
+  const orderedColumns = derived([sourceColumns, columnOrder], ([columns, order]) => displayColumnOrder(columns, order));
 
   function setColumnFormat({ columnId, format }: { columnId: string; format: "original" | ColumnDisplayFormat }) {
     if (!get(projectDetail)?.columns.includes(columnId)) return;
@@ -122,7 +121,7 @@ export function createWorkspaceColumns(projectDetail: Readable<LoadProjectRespon
   }, projection);
 
   return {
-    columnLabels, columnWidths, hiddenColumns, frozenThrough, columnOrder, columnKinds,
+    sourceColumns, columnLabels, columnWidths, hiddenColumns, frozenThrough, columnOrder, columnKinds,
     columnFormatPreferences, columnFormats, setColumnFormat, orderedColumns, visibleColumns, columnWindow, pageColumns,
   };
 }

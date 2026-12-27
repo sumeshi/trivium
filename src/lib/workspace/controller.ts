@@ -7,7 +7,7 @@ import { queueSaveError } from "../utils/toast.ts";
 import { createIocEditor } from "../annotations/iocEditor.ts";
 import { createBulkEditor } from "../annotations/bulkAnnotation.ts";
 import { hasPendingFilterWrites } from "../annotations/annotationWrites.ts";
-import { emptyFilters, queryFilters } from "../filters/searchScope.ts";
+import { conditionKey, emptyFilters, filterIdentity, queryFilters } from "../filters/searchScope.ts";
 import type { IocEntry } from "../types";
 import { emptySelection, type RowSnapshot } from "../table/selection.ts";
 
@@ -30,7 +30,7 @@ export function createWorkspaceController(
     },
   });
   const conditions = createConditionState({
-    columns: derived(state.projectDetail, detail => detail?.columns ?? []),
+    columns: state.sourceColumns,
     searchColumns: state.searchColumns,
   });
   const filterInputs = derived(
@@ -38,6 +38,8 @@ export function createWorkspaceController(
     ([search, flagFilter, bookmarkedOnly, searchColumns, condition]) =>
       queryFilters({ search, flagFilter, bookmarkedOnly, searchColumns, condition }),
   );
+  const inputConditionKey = derived(conditions.conditionPayload, conditionKey);
+  const inputIdentity = derived([filterInputs, inputConditionKey], ([filters, key]) => filterIdentity(filters, key));
   const history = createViewHistory(currentViewRow);
   const cleanups = new Set<() => void>();
   let disposed = false;
@@ -73,8 +75,9 @@ export function createWorkspaceController(
     ...state,
     ...conditions,
     ...history,
-    filterInputs,
-    inputScope: derived([filterInputs, state.sortKey, state.sortDirection, state.qualifiedSearch], ([filters]) => state.querySignature(filters)),
+    filterInputs, inputConditionKey, inputIdentity,
+    inputScope: derived([filterInputs, inputConditionKey, state.sortKey, state.sortDirection, state.qualifiedSearch],
+      ([filters, condition, key, direction]) => state.querySignature(filters, key, direction, condition)),
     captureRows,
     iocEditor,
     bulkEditor,

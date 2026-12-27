@@ -98,7 +98,7 @@
     expandedCell, memoEditor, scrollLeft, pendingJump,
     bodyScrollEl, currentProjectId,
     viewGeneration, invalidateViewRequests, rowSelection, selectedCount, appliedFilters, sortKey, sortDirection,
-    ruleHistoryKey, filterInputs, pendingFilters,
+    ruleHistoryKey, filterInputs, inputIdentity, pendingFilters,
   } = workspace;
 
   const dispatch = createEventDispatcher<{
@@ -359,7 +359,7 @@
     }
   }
 
-  $: if (initialized) filterUpdates.observe($filterInputs, $ruleHistoryKey, $sortKey, $sortDirection, $historyRestore);
+  $: if (initialized) filterUpdates.observe($inputIdentity, $ruleHistoryKey, $sortKey, $sortDirection, $historyRestore);
 
   const closeCell = () => expandedCell.set(null);
 

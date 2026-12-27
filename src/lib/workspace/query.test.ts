@@ -69,7 +69,13 @@ test("only a new filter or project clears a selection before validation", async 
   queries.initialize(filters);
   assert.equal(get(workspace.selectedCount), TOTAL);
   const changed = { ...filters, search: "other" };
-  queries.initialize(changed);
+  const observe = workspace.appliedFilters.subscribe(({ search }) => {
+    if (search) assert.equal(get(workspace.selectedCount), 0, "the new scope never publishes an old selection");
+  });
+  const stop = workspace.search.subscribe(search => { if (search) queries.initialize(changed); });
+  workspace.search.set(changed.search);
+  stop();
+  observe();
   assert.equal(get(workspace.selectedCount), 0);
   workspace.rowSelection.set({ ids: new Set([7]) });
   workspace.currentProjectId.set("another-project");

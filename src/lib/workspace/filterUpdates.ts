@@ -1,8 +1,7 @@
 import { get } from "svelte/store";
 import { clearFilterInputs } from "../filters/appliedFilterSummary.ts";
-import { filterIdentity, usesSearchScope } from "../filters/searchScope.ts";
+import { type filterIdentity, usesSearchScope } from "../filters/searchScope.ts";
 import type { HistoryRestore } from "../stores/viewHistory";
-import type { QueryFilters } from "../types";
 import { createWorkspaceAnnotationObserver } from "./annotations.ts";
 import type { WorkspaceController } from "./controller";
 import type { ContextPage, WorkspaceQuery } from "./query";
@@ -20,7 +19,7 @@ export function createFilterUpdates(workspace: WorkspaceController, queries: Wor
   cancelNavigation: () => void;
   isActive: () => boolean;
 }) {
-  const { appliedFilters, filterInputs, ruleHistoryKey, conditionTree, pendingFilters, recordAppliedCondition } = workspace;
+  const { appliedFilters, filterInputs, inputIdentity, ruleHistoryKey, conditionTree, pendingFilters, recordAppliedCondition } = workspace;
   let previous: Identity;
   let previousRules: string;
   let lastSortKey: string | null;
@@ -57,7 +56,7 @@ export function createFilterUpdates(workspace: WorkspaceController, queries: Wor
 
   function initialize(row: number, history?: History) {
     const filters = get(filterInputs);
-    previous = filterIdentity(filters);
+    previous = get(inputIdentity);
     previousRules = get(ruleHistoryKey);
     lastSortKey = get(workspace.sortKey);
     lastSortDirection = get(workspace.sortDirection);
@@ -86,18 +85,17 @@ export function createFilterUpdates(workspace: WorkspaceController, queries: Wor
 
   // Observe a single Svelte update, including presets that change both filters and sort.
   function observe(
-    filters: QueryFilters, rules: string, sortKey: string | null, sortDirection: "asc" | "desc", restore: HistoryRestore | null,
+    next: Identity, rules: string, sortKey: string | null, sortDirection: "asc" | "desc", restore: HistoryRestore | null,
   ) {
     if (restore) {
       workspace.historyRestore.set(null);
       if (restore.projectId === get(workspace.currentProjectId)) {
         workspace.restoreViewConditions(restore.tree);
         workspace.restoreGroupFilter(restore.groupFilter);
-        filters = get(filterInputs);
+        next = get(inputIdentity);
         rules = get(ruleHistoryKey);
       } else restore = null;
     }
-    const next = filterIdentity(filters);
     const reset = resetsViewport(next, previous);
     if (!restore && rules !== previousRules) {
       const row = options.currentViewRow();
@@ -105,7 +103,7 @@ export function createFilterUpdates(workspace: WorkspaceController, queries: Wor
     }
 
     const scopeChanged = next.scope !== previous.scope
-      && usesSearchScope(next.search, filters.condition, next.search === get(workspace.qualifiedSearch));
+      && usesSearchScope(next.search, get(filterInputs).condition, next.search === get(workspace.qualifiedSearch));
     const sortChanged = sortKey !== lastSortKey || sortDirection !== lastSortDirection;
     const changed = restore !== null || reset || next.search !== previous.search || scopeChanged;
     previous = next;
@@ -118,7 +116,7 @@ export function createFilterUpdates(workspace: WorkspaceController, queries: Wor
     const pending = get(pendingFilters);
     if (changed) {
       const restoredRow = restore?.offset ?? (reset ? undefined : pending?.restoredRow);
-      const resetScroll = restoredRow === undefined && resetsViewport(next, filterIdentity(get(appliedFilters)));
+      const resetScroll = restoredRow === undefined && resetsViewport(next, appliedFilters.identity);
       pendingFilters.set({ ...pending, resetScroll, restoredRow });
     }
     if (!options.isActive()) return;
@@ -131,7 +129,7 @@ export function createFilterUpdates(workspace: WorkspaceController, queries: Wor
     const offset = options.currentViewRow();
     const rules = get(ruleHistoryKey);
     clearFilterInputs(workspace);
-    previous = filterIdentity(get(filterInputs));
+    previous = get(inputIdentity);
     previousRules = get(ruleHistoryKey);
     if (rules !== previousRules) recordAppliedCondition(offset, get(conditionTree), 0);
     options.cancelNavigation();
@@ -139,7 +137,7 @@ export function createFilterUpdates(workspace: WorkspaceController, queries: Wor
   }
 
   function showBookmarkContext(top: number, context: ContextPage) {
-    previous.bookmarkedOnly = false;
+    previous = { ...previous, bookmarkedOnly: false };
     workspace.bookmarkedOnly.set(false);
     return queries.applyFilters({ ...get(appliedFilters), bookmarkedOnly: false }, false, false, top, context);
   }

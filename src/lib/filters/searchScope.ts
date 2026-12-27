@@ -14,12 +14,9 @@ export function conditionKey(node: ConditionNode | null): string {
   return `${node.kind}(${node.children.map(conditionKey).sort().join(",")})`;
 }
 
-export function filterIdentity({ search, searchColumns, flagFilter, bookmarkedOnly, condition }: QueryFilters) {
-  return { search, scope: JSON.stringify(searchColumns), flagFilter, bookmarkedOnly, condition: conditionKey(condition) };
-}
-
-export function filterSignature(filters: QueryFilters): string {
-  return JSON.stringify(filterIdentity(filters));
+export function filterIdentity(filters: QueryFilters, condition = conditionKey(filters.condition)) {
+  const { search, searchColumns, flagFilter, bookmarkedOnly } = filters;
+  return { search, scope: JSON.stringify(searchColumns), flagFilter, bookmarkedOnly, condition };
 }
 
 export const MAX_SEARCH_BYTES = 64 * 1024;

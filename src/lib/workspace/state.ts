@@ -1,4 +1,4 @@
-import { derived, get, writable } from "svelte/store";
+import { derived, get, writable, type Updater } from "svelte/store";
 import { createWorkspaceColumns } from "./columns.ts";
 import type { AnnotationPatch, Backend } from "../backend";
 import type { FlagEntry, FlagFilterValue, FlagSymbol, LoadProjectResponse, ProjectRow, QueryFilters, ViewState } from "../types";
@@ -13,7 +13,7 @@ import {
   sameSnapshot, type AnnotationSnapshot, type RowChange,
 } from "../annotations/annotationVersions.ts";
 import {
-  emptyFilters, effectiveSearchColumns, filterIdentity, filterSignature, orderSearchColumns, queryFilters, sameColumnOrder,
+  emptyFilters, effectiveSearchColumns, filterIdentity, orderSearchColumns, queryFilters, sameColumnOrder,
 } from "../filters/searchScope.ts";
 import { flagCountDelta, normalizeFlag, normalizeRow, applyAnnotationEntry } from "../table/state.ts";
 import type { CachedRow, MemoEditorTarget } from "../table/state";
@@ -23,6 +23,32 @@ export interface AnnotationSaveOptions {
   detachedFailure?: string | ((error: unknown, source: string) => string);
   /** False once the initiating dialog or row target has changed. */
   isAttached?: () => boolean;
+}
+
+// The condition is already encoded. Keep it outside the JSON prefix to avoid re-escaping it on every keystroke.
+function filterSignature({ condition, ...fields }: ReturnType<typeof filterIdentity>) {
+  return JSON.stringify(fields) + condition;
+}
+
+// Publish the comparison keys with their filters, even during a nested store update.
+function createAppliedFilters() {
+  const values = writable(emptyFilters());
+  const snapshot = (filters: QueryFilters) => {
+    const identity = filterIdentity(filters);
+    return { ...identity, signature: filterSignature(identity) };
+  };
+  let identity = snapshot(get(values));
+  function set(filters: QueryFilters, beforePublish?: (changed: boolean) => void) {
+    const next = snapshot(filters);
+    beforePublish?.(identity.signature !== next.signature);
+    identity = next;
+    values.set(filters);
+  }
+  return {
+    subscribe: values.subscribe, set,
+    update: (change: Updater<QueryFilters>) => set(change(get(values))),
+    get identity() { return identity; },
+  };
 }
 
 /** Owns one active investigation's stores, bounded pages and row mutations. */
@@ -76,7 +102,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
    * and export read this snapshot instead of the live inputs, which may still be
    * waiting for the debounce.
    */
-  const appliedFilters = writable<QueryFilters>(emptyFilters());
+  const appliedFilters = createAppliedFilters();
   const resultAnnotationVersion = writable(0);
   const externalAnnotationRevision = writable(0);
 
@@ -103,8 +129,8 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
       filters.search === get(qualifiedSearch));
     return queryFilters({ ...filters, searchColumns: columns.length ? searchColumnOrder(columns) : [] });
   };
-  const querySignature = (filters: QueryFilters, key = get(sortKey), direction = get(sortDirection)) =>
-    JSON.stringify([filterIdentity(scopedFilters(filters)), key, direction]);
+  const querySignature = (filters: QueryFilters, key = get(sortKey), direction = get(sortDirection), condition?: string) =>
+    JSON.stringify([key, direction]) + filterSignature(filterIdentity(scopedFilters(filters), condition));
 
   const isExporting = writable(false);
 
@@ -237,8 +263,6 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   let needsAnnotationRefresh = false;
   const annotationBlockedPages = new Set<number>();
 
-  const annotationScopeKey = () => filterSignature(get(appliedFilters));
-
   function annotationEntry(row: CachedRow): FlagEntry {
     return { flag: normalizeFlag(row.flag), memo: row.memo,
       tags: [...(row.tags ?? [])], bookmarked: row.bookmarked ?? false };
@@ -269,7 +293,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     pending.snapshot = lastSnapshot;
     const entry = pendingEntry(pending);
     if (inResult) {
-      pending.scopeKey = annotationScopeKey();
+      pending.scopeKey = appliedFilters.identity.signature;
       pending.displayedFlag = normalizeFlag(entry.flag);
     }
     return applyAnnotationEntry(row, entry);
@@ -278,9 +302,8 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   function pendingFlagDelta(filtered = false, snapshot?: AnnotationSnapshot): number {
     if (!pendingAnnotations.size) return 0;
     let delta = 0;
-    const scopeKey = filtered ? annotationScopeKey() : null;
     for (const state of pendingAnnotations.values()) {
-      if (filtered && state.scopeKey !== scopeKey) continue;
+      if (filtered && state.scopeKey !== appliedFilters.identity.signature) continue;
       const change = flagCountDelta(state.confirmed.flag, state.displayedFlag);
       if (!change) continue;
       // A newer page can count a committed edit without returning its row.
@@ -370,7 +393,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     }
     if (delta !== 0) {
       flaggedCount.update((value) => Math.max(0, value + delta));
-      if (state.scopeKey === annotationScopeKey()) {
+      if (state.scopeKey === appliedFilters.identity.signature) {
         filteredFlaggedCount.update((value) => Math.max(0, value + delta));
       }
     }
@@ -392,7 +415,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
         confirmed: annotationEntry(baseline),
         patches: new Map(), displayedFlag: normalizeFlag(baseline.flag),
         snapshot: open?.annotationSnapshot ?? lastSnapshot,
-        scopeKey: annotationScopeKey(),
+        scopeKey: appliedFilters.identity.signature,
       };
       pendingAnnotations.set(rowIndex, state);
     }
@@ -436,7 +459,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
       }
       // A changed result may contain this row outside its loaded pages. Let the
       // existing query path recount it instead of guessing result membership.
-      if (state.scopeKey !== annotationScopeKey() || !current) needsAnnotationRefresh = true;
+      if (state.scopeKey !== appliedFilters.identity.signature || !current) needsAnnotationRefresh = true;
       return true;
     } catch (error) {
       if (isCurrent()) {

@@ -2,16 +2,15 @@
   import { createEventDispatcher } from 'svelte';
   import { temporaryHint } from '../../analysis/logs';
   import { describeAppliedFilters } from '../../filters/appliedFilterSummary';
-  import { conditionKey } from '../../filters/searchScope';
   import { isUnrestrictedFlagFilter } from '../../filters/flagFilters';
   import { useWorkspace } from '../../workspace/context';
-  const { appliedFilters, qualifiedSearch, resultStatus, queryError, columnLabels, search, searchColumns,
-    flagFilter, bookmarkedOnly, conditionTree, conditionPayload } = useWorkspace();
+  const { appliedFilters, inputConditionKey, qualifiedSearch, resultStatus, queryError, columnLabels,
+    search, searchColumns, flagFilter, bookmarkedOnly, conditionTree, conditionPayload } = useWorkspace();
   const dispatch = createEventDispatcher<{ clear: void }>();
   export let height = 26;
   export let temporary = false;
   let expanded = false;
-  $: displayed = conditionKey($conditionPayload) === conditionKey($appliedFilters.condition)
+  $: displayed = $inputConditionKey === appliedFilters.identity.condition
     ? { ...$appliedFilters, condition: $conditionPayload } : $appliedFilters;
   $: description = describeAppliedFilters(displayed, $columnLabels, displayed.search === $qualifiedSearch);
   $: canClear = description.active || $search !== '' || $searchColumns.length > 0 ||

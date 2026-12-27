@@ -2,7 +2,6 @@ import { get } from "svelte/store";
 import type { Backend, QueryProjectRowsResponse } from "../backend";
 import { confirmAnnotationPage, readSnapshot, type AnnotationSnapshot } from "../annotations/annotationVersions.ts";
 import type { QueryFilters, QuerySpec } from "../types";
-import { filterSignature } from "../filters/searchScope.ts";
 import { fittedPageSize, projectedPageSize } from "../table/pageCache.ts";
 import { PREFETCH_PAGES, normalizeRow } from "../table/state.ts";
 import { errorMessage, isJobLimitError } from "../errors.ts";
@@ -179,10 +178,9 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     cancelledPage = cancelledSearchPage ?? null;
     pendingPosition = position;
     resetCache();
-    if (previousProject !== projectionProject || filterSignature(get(workspace.appliedFilters)) !== filterSignature(applied)) {
-      workspace.clearSelection();
-    }
-    workspace.appliedFilters.set(applied);
+    workspace.appliedFilters.set(applied, changed => {
+      if (previousProject !== projectionProject || changed) workspace.clearSelection();
+    });
     workspace.selectionNeedsValidation.set(get(workspace.selectedCount) > 0);
     return !pageReadsPaused();
   };
