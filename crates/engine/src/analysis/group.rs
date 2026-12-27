@@ -1,20 +1,28 @@
 use std::collections::{hash_map::Entry, HashMap};
 
-use crate::models::CellKind;
+use crate::{models::CellKind, value_utils::json_kind};
 use serde_json::Value;
 
-use super::group_time::GroupTimeRange;
+use super::group_time::{GroupTimeRange, UtcBucket};
 
 #[derive(Debug)]
-pub(crate) struct GroupValue {
-    pub label: String,
-    pub value: Value,
-    pub range: Option<GroupTimeRange>,
-    pub kind: CellKind,
-    pub tag: u8,
+pub(crate) enum GroupValue {
+    Exact {
+        label: String,
+        value: Value,
+        kind: CellKind,
+        tag: u8,
+    },
+    Time(UtcBucket),
 }
 
-type Children = HashMap<(String, CellKind), PartialNode>;
+#[derive(Debug, PartialEq, Eq, Hash)]
+enum GroupKey {
+    Exact(String, CellKind),
+    Time(UtcBucket),
+}
+
+type Children = HashMap<GroupKey, PartialNode>;
 
 pub const MAX_GROUP_LEVELS: usize = 8;
 pub const MAX_GROUP_NODES: usize = super::MAX_PANEL_ITEMS;
@@ -100,19 +108,28 @@ impl GroupTreeBuilder {
             ));
         }
         let mut node = &mut self.root;
-        for GroupValue {
-            label,
-            kind,
-            tag,
-            value,
-            range,
-        } in levels.drain(..)
-        {
-            let bytes = label.len();
-            let key = (label, kind);
+        for level in levels.drain(..) {
+            let (key, mut value, tag) = match level {
+                GroupValue::Exact {
+                    label,
+                    kind,
+                    value,
+                    tag,
+                } => (GroupKey::Exact(label, kind), value, tag),
+                GroupValue::Time(time) => (GroupKey::Time(time), Value::Null, json_kind::CSV),
+            };
             let child = match node.children.entry(key) {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => {
+                    let (bytes, range) = match entry.key() {
+                        GroupKey::Exact(label, _) => (label.len(), None),
+                        GroupKey::Time(time) => {
+                            let bucket = time.render();
+                            let bytes = bucket.label.len();
+                            value = Value::String(bucket.label);
+                            (bytes, Some(bucket.range))
+                        }
+                    };
                     if self.nodes >= max_nodes || bytes > max_bytes.saturating_sub(self.label_bytes)
                     {
                         return Err(format!("Too many group values (limit of {max_nodes} groups and {} MiB of labels). Add a filter or remove a grouping level.", max_bytes >> 20));
@@ -148,27 +165,36 @@ impl GroupTreeBuilder {
 }
 
 fn finalize(children: Children) -> Vec<GroupNode> {
-    let mut children: Vec<_> = children.into_iter().collect();
-    children.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
-    children
+    let mut nodes: Vec<_> = children
         .into_iter()
-        .map(|((label, kind), child)| GroupNode {
-            value: child.value,
-            label,
-            count: child.count,
-            children: finalize(child.children),
-            range: child.range,
-            observed: child.observed,
-            tag: child.tag,
-            kind,
+        .map(|(key, child)| {
+            let (label, kind) = match key {
+                GroupKey::Exact(label, kind) => (label, kind),
+                GroupKey::Time(_) => (
+                    child.value.as_str().expect("time label").to_owned(),
+                    CellKind::String,
+                ),
+            };
+            GroupNode {
+                value: child.value,
+                label,
+                count: child.count,
+                children: finalize(child.children),
+                range: child.range,
+                observed: child.observed,
+                tag: child.tag,
+                kind,
+            }
         })
-        .collect()
+        .collect();
+    nodes.sort_unstable_by(|a, b| (&a.label, a.kind).cmp(&(&b.label, b.kind)));
+    nodes
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value_utils::json_kind;
+    use crate::analysis::group_time::{bucket_with, GroupGranularity};
     use serde_json::json;
 
     impl GroupTreeBuilder {
@@ -186,7 +212,7 @@ mod tests {
             let mut levels = labels
                 .iter()
                 .zip(values)
-                .map(|(label, value)| GroupValue {
+                .map(|(label, value)| GroupValue::Exact {
                     label: label.clone(),
                     value: value.clone(),
                     kind: if value.is_null() {
@@ -194,7 +220,6 @@ mod tests {
                     } else {
                         CellKind::String
                     },
-                    range: None,
                     tag: json_kind::CSV,
                 })
                 .collect();
@@ -249,40 +274,40 @@ mod tests {
     }
 
     #[test]
-    fn occupied_nodes_retain_the_first_value_and_range_at_exact_limits() {
+    fn occupied_nodes_retain_the_first_value_at_exact_limits() {
         let mut tree = GroupTreeBuilder::default();
-        let first_range = GroupTimeRange {
-            start: "2026-11-14T00:00:00Z".into(),
-            end: "2026-11-15T00:00:00Z".into(),
-        };
-        let later_range = GroupTimeRange {
-            start: "2026-11-15T00:00:00Z".into(),
-            end: "2026-11-16T00:00:00Z".into(),
-        };
-        for (value, range) in [
-            (json!("first"), first_range.clone()),
-            (json!("later"), later_range),
-        ] {
-            tree.insert(
-                &mut vec![GroupValue {
-                    label: "slot".into(),
-                    value,
-                    range: Some(range),
-                    kind: CellKind::String,
-                    tag: json_kind::CSV,
-                }],
-                None,
-                1,
-                4,
-            )
-            .unwrap();
+        for value in ["first", "later"] {
+            tree.add_with_limits(&["slot".into()], &[json!(value)], 1, 4)
+                .unwrap();
         }
         assert_eq!((tree.nodes, tree.label_bytes), (1, 4));
         let nodes = tree.finish();
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0].count, 2);
         assert_eq!(nodes[0].value, json!("first"));
-        assert_eq!(nodes[0].range, Some(first_range));
+    }
+
+    #[test]
+    fn calendar_groups_charge_each_rendered_label_once() {
+        let mut tree = GroupTreeBuilder::default();
+        let day = |nanos| {
+            GroupValue::Time(
+                bucket_with(GroupGranularity::Day, || Some(nanos))
+                    .unwrap()
+                    .unwrap(),
+            )
+        };
+        for instant in [0, 86_400_000_000_000, 1] {
+            tree.insert(&mut vec![day(instant)], None, 3, 20).unwrap();
+        }
+        assert!(tree.insert(&mut vec![day(-1)], None, 3, 20).is_err());
+        assert_eq!((tree.nodes, tree.label_bytes), (2, 20));
+        let nodes = tree.finish();
+        assert_eq!(nodes[0].count, 2);
+        assert_eq!(nodes[0].label, "1970-01-01");
+        assert_eq!(nodes[0].value, json!("1970-01-01"));
+        assert_eq!(nodes[0].range.as_ref().unwrap().end, "1970-01-02T00:00:00Z");
+        assert_eq!(nodes[1].label, "1970-01-02");
     }
 
     #[test]

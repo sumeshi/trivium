@@ -3,7 +3,6 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, SecondsFormat, Utc};
 use polars::prelude::Series;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use uuid::Uuid;
 
 use crate::analysis::group::{
@@ -16,7 +15,7 @@ use crate::jobs::JobContext;
 use crate::models::{CellKind, ProjectMeta};
 use crate::source_identity::DataRevision;
 use crate::store::ProjectsStore;
-use crate::value_utils::{analysis_value, anyvalue_to_search_string, json_kind};
+use crate::value_utils::{analysis_value, anyvalue_text, json_kind};
 
 use super::analysis_data::{AnalysisSource, MatchScope};
 use super::query::{QuerySpec, ResultRequest};
@@ -246,11 +245,10 @@ fn build_tree(
                 group_series.iter().zip(&levels).enumerate()
             {
                 let value = series.get(row_idx).map_err(anyhow::Error::from)?;
-                let label = anyvalue_to_search_string(&value).unwrap_or_default();
-                let original = analysis_value(&value, &label);
+                let label = anyvalue_text(&value).unwrap_or_default();
                 // Keep missing, empty and whitespace-only values distinct;
                 // their exact drill-down remains useful even for a time level.
-                let time = if original.is_null() || label.trim().is_empty() {
+                let time = if label.trim().is_empty() {
                     None
                 } else {
                     bucket_with(*granularity, || {
@@ -264,24 +262,18 @@ fn build_tree(
                     })?
                 };
                 path.push(if let Some(time) = time {
-                    GroupValue {
-                        value: Value::String(time.label.clone()),
-                        label: time.label,
-                        range: Some(time.range),
-                        kind: CellKind::String,
-                        tag: json_kind::CSV,
-                    }
+                    GroupValue::Time(time)
                 } else {
+                    let original = analysis_value(&value, &label);
                     let tag = if original.is_null() {
                         json_kind::CSV
                     } else {
                         types.get(field)
                     };
                     let kind = group_cell_kind(json_kind::cell_kind(tag, &value)?);
-                    GroupValue {
-                        label,
+                    GroupValue::Exact {
+                        label: label.into_owned(),
                         value: original,
-                        range: None,
                         kind,
                         tag,
                     }

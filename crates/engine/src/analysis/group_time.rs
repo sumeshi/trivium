@@ -1,4 +1,4 @@
-use chrono::{Datelike, Duration, SecondsFormat, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Datelike, Duration, SecondsFormat, TimeZone, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::datetime::parse_datetime_nanos;
@@ -29,6 +29,33 @@ pub struct GroupBucket {
     pub range: GroupTimeRange,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct UtcBucket {
+    granularity: GroupGranularity,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+}
+
+impl UtcBucket {
+    pub(crate) fn render(self) -> GroupBucket {
+        let format = match self.granularity {
+            GroupGranularity::Year => "%Y",
+            GroupGranularity::Month => "%Y-%m",
+            GroupGranularity::Day => "%Y-%m-%d",
+            GroupGranularity::Hour => "%Y-%m-%dT%H:00Z",
+            GroupGranularity::Minute => "%Y-%m-%dT%H:%MZ",
+            GroupGranularity::Exact => unreachable!(),
+        };
+        GroupBucket {
+            label: self.start.format(format).to_string(),
+            range: GroupTimeRange {
+                start: self.start.to_rfc3339_opts(SecondsFormat::Secs, true),
+                end: self.end.to_rfc3339_opts(SecondsFormat::Secs, true),
+            },
+        }
+    }
+}
+
 const INVALID: &str = "Datetime grouping requires a recognized datetime.";
 const RANGE: &str = "Datetime grouping range is outside the supported nanosecond timestamp range.";
 
@@ -37,13 +64,13 @@ pub fn bucket(
     text: &str,
     granularity: GroupGranularity,
 ) -> Result<Option<GroupBucket>, &'static str> {
-    bucket_with(granularity, || parse_datetime_nanos(text.trim()))
+    Ok(bucket_with(granularity, || parse_datetime_nanos(text.trim()))?.map(UtcBucket::render))
 }
 
 pub(crate) fn bucket_with(
     granularity: GroupGranularity,
     datetime_nanos: impl FnOnce() -> Option<i64>,
-) -> Result<Option<GroupBucket>, &'static str> {
+) -> Result<Option<UtcBucket>, &'static str> {
     if granularity == GroupGranularity::Exact {
         return Ok(None);
     }
@@ -85,20 +112,10 @@ pub(crate) fn bucket_with(
     if start.timestamp_nanos_opt().is_none() || end.timestamp_nanos_opt().is_none() {
         return Err(RANGE);
     }
-    let label = match granularity {
-        GroupGranularity::Year => start.format("%Y").to_string(),
-        GroupGranularity::Month => start.format("%Y-%m").to_string(),
-        GroupGranularity::Day => start.format("%Y-%m-%d").to_string(),
-        GroupGranularity::Hour => start.format("%Y-%m-%dT%H:00Z").to_string(),
-        GroupGranularity::Minute => start.format("%Y-%m-%dT%H:%MZ").to_string(),
-        GroupGranularity::Exact => unreachable!(),
-    };
-    Ok(Some(GroupBucket {
-        label,
-        range: GroupTimeRange {
-            start: start.to_rfc3339_opts(SecondsFormat::Secs, true),
-            end: end.to_rfc3339_opts(SecondsFormat::Secs, true),
-        },
+    Ok(Some(UtcBucket {
+        granularity,
+        start,
+        end,
     }))
 }
 
