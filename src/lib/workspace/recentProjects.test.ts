@@ -29,7 +29,7 @@ test('recent project cards use valid phrasing content inside the action button',
       created_at: '2026-01-01T00:00:00Z', description: 'Network capture',
     } }],
     recentLabels: new Map(), selectedProjectId: null, deleteErrors: new Map(),
-    deletingProjectIds: [], isLoadingProjects: false, projectsError: '',
+    deletingProjectIds: new Set(), isLoadingProjects: false, projectsError: '',
   } }).body;
   const button = html.match(/<button[^>]*class="project-card[^"]*"[^>]*>([\s\S]*?)<\/button>/)?.[1];
   assert.ok(button, 'a project card button is rendered');

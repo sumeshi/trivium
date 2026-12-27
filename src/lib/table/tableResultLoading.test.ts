@@ -344,7 +344,6 @@ assert.deepEqual(writes,[]);
 `));
 
 test('an unchanged view preserves newer external settings across tab switches and close', () => runSvelteTest(projectFixture + String.raw`
-const {tabViewSaves}=await import('./src/lib/workspace/session.ts');
 for(const mode of ['missing','restored','clamped']){
 const detail={project:{meta:{id:'external-view-'+mode,total_records:50}},columns:['c1','c2'],
  column_kinds:{},column_max_chars:{},iocs:[]};
@@ -359,9 +358,7 @@ const backend={loadViewState:async()=>({status:disk?'ok':'missing',state:disk}),
  queryProjectRows:async()=>{await ready;return {rows:[],offset:0,total_rows:50,total_filtered_rows:50,
   annotated_total:0,annotated_filtered:0,annotation_revision:0};}};
 let session;
-const project=await mountHeadless(Project,{projectDetail:detail,backend,onSessionSnapshot:(snapshot,saving)=>{
- session=snapshot;tabViewSaves.set(snapshot,saving);
-}});
+const project=await mountHeadless(Project,{projectDetail:detail,backend,onSessionSnapshot:snapshot=>{session=snapshot;}});
 await settle();
 const {workspace,flushPersist}=project.$capture_state();
 workspace.viewportHeight.set(10*get(workspace.rowHeight));

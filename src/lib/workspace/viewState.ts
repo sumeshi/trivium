@@ -5,14 +5,14 @@ import type { GroupFilterSnapshot } from "../analysis/grouping";
 import { formatDefinitionKey } from "../patterns/formats.ts";
 
 export interface HistoryEntry {
-  condition: EditorGroup;
-  offset: number;
-  groupFilter?: GroupFilterSnapshot;
+  readonly condition: EditorGroup;
+  readonly offset: number;
+  readonly groupFilter?: GroupFilterSnapshot;
 }
 
 export interface History {
-  entries: HistoryEntry[];
-  index: number;
+  readonly entries: readonly HistoryEntry[];
+  readonly index: number;
 }
 
 export interface SavedView extends Omit<ViewState, "condition" | "columnFormats"> {

@@ -2,11 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
 import { createProjectController } from "../stores/projects.ts";
-import { copyWorkspaceSession, saveWorkspaceView, waitForWorkspaceSave } from "./session.ts";
-import type { WorkspaceSession } from "./session.ts";
+import { saveWorkspaceView, waitForWorkspaceSave } from "./session.ts";
 import type { Backend } from "../backend.ts";
 import type { LoadProjectResponse, ProjectListing, ProjectSummary, ViewState } from "../types.ts";
-import { initialAnalysisInputs } from "../analysis/analysisInputs.ts";
 
 function summary(id: string): ProjectSummary {
   return { meta: { description: null, source_sha256: null, source_format: null, source_size: null, source_path: null, created_with_version: "0.8.0", has_json_types: false, columns: [], id, name: id, source_file_name: `${id}.csv`, created_at: "2026-11-11",
@@ -91,10 +89,10 @@ test("Recent appends unique tabs, checks duplicates within the batch and loads o
   const loaded: string[] = [], prompts: string[][] = [];
   const { backend, projects } = fixture({ loadProject: async id => { loaded.push(id); return detail(id); } });
   projects[0].meta.source_sha256 = projects[1].meta.source_sha256 = "a".repeat(64);
-  const controller = createProjectController(backend, mode => mode === "explicit", async (...names) => {
+  const controller = createProjectController(backend, { canNavigate: mode => mode === "explicit", confirmDuplicate: async (...names) => {
     prompts.push(names);
     return prompts.length > 1;
-  });
+  } });
   await controller.loadProjects();
   await controller.selectProject("c");
   await controller.adoptTemporaryProject(summary("temporary"), false);
@@ -116,10 +114,10 @@ test("duplicate prompts distinguish matching filenames by path, then by project"
     meta.source_path = meta.id === "b" ? "/b/access.csv" : "/a/access.csv";
   }
   const prompts: string[][] = [];
-  const controller = createProjectController(backend, undefined, async (...names) => {
+  const controller = createProjectController(backend, { confirmDuplicate: async (...names) => {
     prompts.push(names);
     return false;
-  });
+  } });
   await controller.loadProjects();
   await controller.selectProject(["a", "b", "c"]);
   assert.deepEqual(prompts, [["/b/access.csv", "/a/access.csv"], ["/a/access.csv [c]", "/a/access.csv [a]"]]);
@@ -130,7 +128,7 @@ test("late duplicate confirmation cannot take over a newer selection or add part
   const { backend, projects } = fixture();
   projects[0].meta.source_sha256 = projects[1].meta.source_sha256 = "a".repeat(64);
   const held = Promise.withResolvers<boolean>();
-  const controller = createProjectController(backend, undefined, () => held.promise);
+  const controller = createProjectController(backend, { confirmDuplicate: () => held.promise });
   await controller.loadProjects();
   const opening = controller.selectProject(["a", "b"]);
   await controller.selectProject("c");
@@ -230,6 +228,29 @@ test("late case-load failures cannot replace a newer error and closing the faile
   assert.equal(get(f.controller.state).detailError, "");
   f.controller.dispose();
   assert.equal(get(f.controller.state).detailError, "");
+});
+
+test("closing a tab and refreshing Recent publish the replacement with its own read", async () => {
+  for (const action of ["close", "refresh"]) {
+    const { controller, backend } = fixture();
+    await controller.loadProjects();
+    await controller.selectProject("a");
+    await controller.selectProject("b");
+    const pending = Promise.withResolvers<LoadProjectResponse>();
+    backend.loadProject = () => pending.promise;
+    backend.listProjects = async () => ({ projects: [summary("a")], warnings: [] });
+    const selections: Promise<boolean>[] = [];
+    const stop = controller.state.subscribe(state => {
+      if (state.selectedProjectId === "a" && state.isLoadingDetail) selections.push(controller.selectProject("a"));
+    });
+    const switching = action === "close" ? controller.closeProject("b") : controller.loadProjects(true);
+    await Promise.resolve();
+    pending.reject(new Error("Read failed"));
+    await assert.rejects(switching, /Read failed/);
+    assert.deepEqual(await Promise.all(selections), [false], action);
+    stop();
+    controller.dispose();
+  }
 });
 
 test("closing a loading tab invalidates both its late success and late failure", async () => {
@@ -332,45 +353,6 @@ function view(search = "keep"): ViewState {
     sortKey: "c1", sortDirection: "desc", hiddenColumns: ["c2"], columnWidths: { c1: 200 }, logicalRow: 299 };
 }
 
-test("tab snapshots isolate controls, history and original-ID selections without retaining row payloads", () => {
-  const snapshot: WorkspaceSession = {
-    projectId: "a", view: view(), rowSelection: { ids: new Set([5, 89]), all: { total: 100, token: "saved" } }, selectionSignature: "query-a", scrollLeft: 180,
-    history: { index: 0, entries: [{ condition: { type: "group", id: "root", kind: "and", collapsed: false, children: [] }, offset: 299 }] },
-    writable: false,
-    extractPanel: { open: true, selectedColumns: ['c1'], scope: 'all' },
-    analysisInputs: {
-      ...initialAnalysisInputs(),
-      time: { column: 'c1', gapSeconds: 5, sessionMinutes: 0, burstWindowSeconds: 10, burstMin: 2 },
-      stats: { column: 'c1', histogramMode: 'auto', rareMax: 2, bucketCount: 3 },
-      timeline: { column: 'c1', view: 'tags', viewport: { scope: 'query-a', range: { min: '2025-01-01', max: '2025-01-02' } } },
-    },
-  };
-  const copied = copyWorkspaceSession({ ...snapshot, rowsCache: new Map([[5, { huge: "unused" }]]) } as WorkspaceSession);
-  snapshot.view.search = "edited";
-  snapshot.view.columnWidths.c1 = 900;
-  snapshot.rowSelection.ids = new Set([999]);
-  snapshot.rowSelection.all!.total = 200;
-  snapshot.history.entries[0].offset = 0;
-  snapshot.extractPanel!.selectedColumns!.push('c2');
-  snapshot.analysisInputs!.time.gapSeconds = 60;
-  snapshot.analysisInputs!.stats.bucketCount = 50;
-  snapshot.analysisInputs!.timeline.column = 'c2';
-  snapshot.analysisInputs!.timeline.viewport!.range!.min = '2025-01-02';
-  assert.equal(copied.view.search, "keep");
-  assert.deepEqual(copied.view.columnWidths, { c1: 200 });
-  assert.deepEqual(copied.rowSelection, { ids: new Set([5, 89]), all: { total: 100, token: "saved" } });
-  assert.equal(copied.history.entries[0].offset, 299);
-  assert.equal(copied.scrollLeft, 180);
-  assert.equal(copied.writable, false);
-  assert.deepEqual(copied.extractPanel, { open: true, selectedColumns: ['c1'], scope: 'all' });
-  assert.deepEqual(copied.analysisInputs, {
-    time: { column: 'c1', gapSeconds: 5, sessionMinutes: 0, burstWindowSeconds: 10, burstMin: 2 },
-    stats: { column: 'c1', histogramMode: 'auto', rareMax: 2, bucketCount: 3 },
-    timeline: { column: 'c1', view: 'tags', viewport: { scope: 'query-a', range: { min: '2025-01-01', max: '2025-01-02' } } },
-  });
-  assert.ok(!("rowsCache" in copied));
-});
-
 test("view saves stay ordered across tab instances and reopening waits for the final write", async () => {
   const oldWrite = Promise.withResolvers<void>();
   const calls: string[] = [];
@@ -460,7 +442,7 @@ test("a failed deletion restores its open tab, view and selection without deleti
   assert.equal(get(f.controller.state).selectedProjectId, "a");
   assert.equal(get(f.controller.state).projectDetail?.project.meta.id, "a");
   assert.equal(get(f.controller.state).projects.length, 3);
-  assert.deepEqual(get(f.controller.state).deletingProjectIds, []);
+  assert.deepEqual(get(f.controller.state).deletingProjectIds, new Set());
   await f.controller.selectProject("a"); // Deletion admission was released after failure.
   f.controller.dispose();
 });
@@ -477,12 +459,12 @@ test("Recent retains pending deletions and removes only the acknowledged case wi
   const deleting = f.controller.deleteProject("a");
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(get(f.controller.state).projects.map(project => project.meta.id), ["a", "b", "c"]);
-  assert.deepEqual(get(f.controller.state).deletingProjectIds, ["a"]);
+  assert.deepEqual(get(f.controller.state).deletingProjectIds, new Set(["a"]));
   assert.equal(get(f.controller.state).isLoadingProjects, false);
   deletion.resolve();
   await deleting;
   assert.deepEqual(get(f.controller.state).projects.map(project => project.meta.id), ["b", "c"]);
-  assert.deepEqual(get(f.controller.state).deletingProjectIds, []);
+  assert.deepEqual(get(f.controller.state).deletingProjectIds, new Set());
   assert.equal(lists, 1, "A confirmed deletion updates its known ID without replacing the entire Recent list");
   f.controller.dispose();
 });
@@ -513,7 +495,7 @@ test("a delayed Recent refresh keeps new flag counts without reviving a deleted 
   assert.equal(lists, 2);
   assert.equal(get(f.controller.state).selectedProjectId, "b");
   assert.deepEqual(get(f.controller.state).openProjectIds, ["b"]);
-  assert.deepEqual(get(f.controller.state).deletingProjectIds, []);
+  assert.deepEqual(get(f.controller.state).deletingProjectIds, new Set());
   assert.equal(get(f.controller.state).isLoadingProjects, false);
   f.controller.dispose();
 });
@@ -560,11 +542,11 @@ test("discovery keeps an in-flight deletion in place even if storage has already
   await new Promise(resolve => setImmediate(resolve));
   await f.controller.loadProjects(true);
   assert.deepEqual(get(f.controller.state).projects.map(project => project.meta.id), ["a", "b", "c"]);
-  assert.deepEqual(get(f.controller.state).deletingProjectIds, ["a"]);
+  assert.deepEqual(get(f.controller.state).deletingProjectIds, new Set(["a"]));
   deletion.resolve();
   await deleting;
   assert.deepEqual(get(f.controller.state).projects.map(project => project.meta.id), ["b", "c"]);
-  assert.deepEqual(get(f.controller.state).deletingProjectIds, []);
+  assert.deepEqual(get(f.controller.state).deletingProjectIds, new Set());
   f.controller.dispose();
 });
 
@@ -576,10 +558,14 @@ for (const active of [false, true]) {
     await f.controller.selectProject("a");
     await f.controller.selectProject("b");
     if (active) await f.controller.selectProject("a");
+    const stop = f.controller.state.subscribe(state => {
+      if (active && state.selectedProjectId === "b" && state.isLoadingDetail) void f.controller.selectProject("c");
+    });
     const deleting = f.controller.deleteProject("a");
     const checked = assert.rejects(deleting, /delete failed/);
     await new Promise(resolve => setImmediate(resolve));
-    await f.controller.selectProject("c");
+    if (!active) await f.controller.selectProject("c");
+    stop();
     deletion.reject(new Error("delete failed")); await checked;
     assert.deepEqual(get(f.controller.state).openProjectIds, ["a", "b", "c"]);
     assert.equal(get(f.controller.state).selectedProjectId, "c");
@@ -587,6 +573,21 @@ for (const active of [false, true]) {
     f.controller.dispose();
   });
 }
+
+test("a failed view capture preserves the active tab during deletion and discovery", async () => {
+  const { backend, deleted } = fixture();
+  const controller = createProjectController(backend, { beforeLeave: () => { throw new Error("Capture failed"); } });
+  await controller.loadProjects();
+  await controller.selectProject(["a", "b"]);
+  await assert.rejects(controller.deleteProject("a"), /Capture failed/);
+  assert.equal(deleted(), 0);
+  backend.listProjects = async () => ({ projects: [summary("b")], warnings: [] });
+  await assert.rejects(controller.loadProjects(true), /Capture failed/);
+  assert.equal(get(controller.state).isLoadingProjects, false);
+  assert.deepEqual(get(controller.state).openProjectIds, ["a", "b"]);
+  assert.equal(get(controller.state).projectDetail?.project.meta.id, "a");
+  controller.dispose();
+});
 
 test("failed teardown aborts deletion and restores the saved case's tab", async () => {
   const f = fixture();
@@ -678,7 +679,7 @@ test("bulk deletion publishes the remaining tabs together and keeps every failed
   assert.deepEqual(lists, [["a", "b", "c"], ["a", "c"]]);
   assert.deepEqual(get(controller.state).openProjectIds, ["a", "c"]);
   assert.equal(get(controller.state).selectedProjectId, "a");
-  assert.deepEqual(get(controller.state).deletingProjectIds, []);
+  assert.deepEqual(get(controller.state).deletingProjectIds, new Set());
   unsubscribe();
   controller.dispose();
 });

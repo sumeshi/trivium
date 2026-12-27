@@ -9,7 +9,7 @@
   export let recentLabels: ReadonlyMap<string, string>;
   export let selectedProjectId: string | null;
   export let deleteErrors: ReadonlyMap<string, string>;
-  export let deletingProjectIds: string[];
+  export let deletingProjectIds: ReadonlySet<string>;
   export let isLoadingProjects: boolean;
   export let projectsError: string;
 
@@ -17,8 +17,7 @@
   const interact = () => dispatch('recentInteraction');
   let selected = new Set<string>();
   let selectAll: HTMLInputElement;
-  $: pending = new Set(deletingProjectIds);
-  $: available = projects.map(project => project.meta.id).filter(id => !pending.has(id));
+  $: available = projects.map(project => project.meta.id).filter(id => !deletingProjectIds.has(id));
   $: checked = available.filter(id => selected.has(id));
   $: if (selectAll) selectAll.indeterminate = checked.length > 0 && checked.length < available.length;
 
@@ -79,7 +78,7 @@
     <ul class="project-list">
       {#each projects as project (project.meta.id)}
         {@const label = recentLabels.get(project.meta.id) ?? project.meta.name}
-        {@const deleting = pending.has(project.meta.id)}
+        {@const deleting = deletingProjectIds.has(project.meta.id)}
         <li class="project-row" aria-busy={deleting}>
           <input type="checkbox" aria-label={'Select ' + label} disabled={deleting}
             checked={!deleting && selected.has(project.meta.id)} on:change={event => toggle(project.meta.id, event.currentTarget.checked)} />

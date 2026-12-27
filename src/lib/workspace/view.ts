@@ -86,6 +86,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     const panel = options.groupPanel?.();
     const groupPanel = panel && {
       ...panel,
+      columns: [...panel.columns],
       granularities: pruneGroupGranularities(panel.columns, panel.granularities),
       filter: panel.filter ? { ids: panel.filter.ids, selection: panel.filter.selection } : null,
     };
@@ -115,13 +116,13 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     const view = buildViewState(viewport.logicalRow);
     workspace.rememberOffset(viewport.logicalRow);
     return {
-      projectId, view, rowSelection: structuredClone(get(workspace.rowSelection)),
+      projectId, view, rowSelection: get(workspace.rowSelection),
       selectionSignature: viewport.signature, history: workspace.snapshotHistory(),
       qualifiedSearch: get(workspace.qualifiedSearch),
       ...(queryError?.cancelled ? { cancelledSearchPage: queryError.page } : {}),
       scrollLeft: viewport.scrollLeft, writable: canSave(), writer,
       canReload: persistent && !latest && writer.revision !== null && writer.baseline === JSON.stringify(view),
-      ...(viewport.viewport ? { viewport: viewport.viewport } : {}),
+      ...(viewport.viewport ? { viewport: { ...viewport.viewport } } : {}),
     };
   };
   let latest: { signature: string; saving: Promise<void>; feedback: ViewSaveFeedback } | undefined;
@@ -138,9 +139,10 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       writer.baseline = JSON.stringify({ ...state, logicalRow: actual });
     }
   };
-  const flushPersist = async (projectId: string | null, notifyOnError = true, strict = false) => {
+  const flushPersist = async (projectId: string | null, mode: "idle" | "close" | "switch" = "idle", snapshot?: ViewState) => {
     if (!canFlush(projectId)) return;
-    const state = buildViewState();
+    const notifyOnError = mode !== "close";
+    const state = snapshot ?? buildViewState();
     const signature = JSON.stringify(state);
     // The write owns its notification even when autosave and teardown await it together.
     if (!latest && (writer.baseline === signature || writer.rejected === signature)) return;
@@ -154,7 +156,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       // An explicit close joining an autosave owns the retry warning.
       latest.feedback.notifyOnError = false;
     }
-    if (strict) return latest.saving;
+    if (mode !== "idle") return latest.saving;
     await latest.saving.catch(error => console.error("[view] failed to save view state:", error));
   };
   const schedulePersist = () => {
@@ -193,7 +195,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     cancelScheduled();
     latest = undefined;
     const projectId = detail.project.meta.id;
-    await waitForWorkspaceSave(projectId);
+    await waitForWorkspaceSave(projectId, session);
     if (disposed || !isCurrent()) return undefined;
     writer = session?.writer ? { ...session.writer } : { revision: "missing" };
     const readDisk = persistent && (!session || (reload && session.canReload && writer.revision !== null));
@@ -237,6 +239,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     suspended = value;
     if (value) cancelScheduled();
   };
-  return { restoreControls, buildViewState, snapshotSession, canFlush, flushPersist, schedulePersist, watch, cancelScheduled,
+  const captureViewport = () => { viewportSnapshot(); };
+  return { restoreControls, buildViewState, captureViewport, snapshotSession, canFlush, flushPersist, schedulePersist, watch, cancelScheduled,
     suspendPersistence, loadSavedView, markRestored, markRestoredRow };
 }

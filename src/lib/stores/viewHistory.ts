@@ -2,6 +2,7 @@ import { writable } from "svelte/store";
 import { rootGroup, type EditorGroup } from "./condition.ts";
 import type { GroupFilterSnapshot } from "../analysis/grouping";
 import {
+  cloneTree,
   emptyHistory,
   goBack as stepBack,
   goForward as stepForward,
@@ -44,12 +45,13 @@ export function createViewHistory(currentViewRow?: () => number) {
     publish();
   }
 
+  // History is replaced on edit. Only the entry returned to the editor needs a mutable copy.
   function snapshotHistory(): History {
-    return structuredClone(history);
+    return history;
   }
 
   function restoreHistory(snapshot: History): void {
-    history = structuredClone(snapshot);
+    history = snapshot;
     historyRestore.set(null);
     publish();
   }
@@ -80,7 +82,7 @@ export function createViewHistory(currentViewRow?: () => number) {
     const entry = history.entries[history.index];
     historyRestore.set({
       projectId: historyProjectId,
-      tree: entry.condition,
+      tree: cloneTree(entry.condition),
       offset: entry.offset,
       ...(entry.groupFilter ? { groupFilter: structuredClone(entry.groupFilter) } : {}),
     });

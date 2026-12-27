@@ -37,7 +37,7 @@
   import { createProjectController, type NavigationMode } from './lib/stores/projects';
   import { formatCount } from './lib/utils/formatCount';
   import { errorMessage } from './lib/errors';
-  import { copyWorkspaceSession, saveWorkspaceView, tabViewSaves } from './lib/workspace/session';
+  import { saveWorkspaceView } from './lib/workspace/session';
   import type { ViewSaveNotice, WorkspaceSession } from './lib/workspace/session';
 
   // The window's native close guard is installed before any editable UI opens.
@@ -48,12 +48,15 @@
     const editor = bulkEditors.get(id);
     return editor && get(editor);
   }
-  const projectController = createProjectController(backend, mode => !tabCloseBusy && canLeaveView(mode), (name, existing) =>
-    confirm(`“${name}” has the same SHA-256 as “${existing}”. Open it in a separate tab?
+  const projectController = createProjectController(backend, {
+    canNavigate: mode => !tabCloseBusy && canLeaveView(mode),
+    beforeLeave: () => activeView?.captureViewport(),
+    hasDraft: id => !!bulkEdit(id)?.draft,
+    confirmDuplicate: (name, existing) => confirm(`“${name}” has the same SHA-256 as “${existing}”. Open it in a separate tab?
 
 The project stays in Recent either way.`,
       { title: 'Matching log', okLabel: 'Open anyway', cancelLabel: 'Keep closed' }),
-    id => !!bulkEdit(id)?.draft);
+  });
   const projectState = projectController.state;
   const { canCreateProject, importProgress } = projectController;
   const projectExports = createProjectExports(backend, queueToast, showToast);
@@ -257,17 +260,10 @@ The project stays in Recent either way.`,
       ?? bulkDraftMessage($projectState.openProjectIds, canWait);
   }
 
-  const retainSession = (session: WorkspaceSession) => {
-    if (retainedTabs.has(session.projectId)) {
-      const snapshot = copyWorkspaceSession(session);
-      sessions.set(session.projectId, snapshot);
-      return snapshot;
-    }
-  };
-
   const retainUnmountedSession = (session: WorkspaceSession, saving?: Promise<void>) => {
-    const snapshot = retainSession(session);
-    if (snapshot && saving) tabViewSaves.set(snapshot, saving);
+    if (!appDestroyed && retainedTabs.has(session.projectId)) {
+      sessions.set(session.projectId, saving ? { ...session, saving } : session);
+    }
     void saving?.catch(() => {});
   };
 
@@ -287,11 +283,6 @@ The project stays in Recent either way.`,
     queueSaveError(viewSaveMessage(message, projectId), warning ? { projectId, message: warning } : undefined);
   };
 
-  const captureActive = () => {
-    const session = activeView?.snapshotSession();
-    if (session) retainSession(session);
-  };
-
   const handleNotify = (event: CustomEvent<{ message: string; tone: 'success' | 'error' }>) => {
     showToast(event.detail.message, event.detail.tone);
   };
@@ -305,7 +296,6 @@ The project stays in Recent either way.`,
       closing: () => appDestroyed || !closeReady || close.isBlocked(),
       canActivate: () => !$projectState.creating && !$projectState.isLoadingDetail
         && !tabCloseBusy && !activeView?.unsavedDraftMessage() && canLeaveView('automatic'),
-      captureActive,
       readProject: (read, fallback) => readProject(read, fallback),
     });
   const extractState = extractions.state;
@@ -363,7 +353,6 @@ The project stays in Recent either way.`,
     const owner = beginNavigation('import');
     try {
       await acceptSave(async () => {
-        captureActive();
         const result = await projectController.createProjects();
         if (result.failures.length) {
           const failure = result.failures[0];
@@ -398,7 +387,7 @@ The project stays in Recent either way.`,
     if (editsBlocked() || deleteCandidates) return;
     const selected = new Set(ids);
     const targets = $projectState.projects
-      .filter(({ meta, temporary }) => !temporary && selected.has(meta.id) && !$projectState.deletingProjectIds.includes(meta.id))
+      .filter(({ meta, temporary }) => !temporary && selected.has(meta.id) && !$projectState.deletingProjectIds.has(meta.id))
       .map(({ meta }) => ({ id: meta.id, name: recentLabels.get(meta.id) || meta.source_file_name || meta.name }));
     if (!targets.length || !canRetireTabs(targets.map(item => item.id))) return;
     deleteCandidates = targets;
@@ -413,14 +402,10 @@ The project stays in Recent either way.`,
     if (targets.length > 1) tabCloseBusy = true;
     try {
       await acceptSave(async () => {
-        captureActive();
         if ($extractState.pending && ids.includes($extractState.pending.request.projectId)) extractions.cancel();
         cancelAnalysisTab(ids);
-        const { failures, adjacentLoadFailed } = await projectController.deleteProjects(ids, tick, () => {
-          if (close.isBlocked() || deleteCandidates || activeView?.unsavedDraftMessage() || !canLeaveView('automatic')) return false;
-          captureActive();
-          return true;
-        });
+        const { failures, adjacentLoadFailed } = await projectController.deleteProjects(ids, tick, () =>
+          !close.isBlocked() && !deleteCandidates && !activeView?.unsavedDraftMessage() && canLeaveView('automatic'));
         for (const id of ids) deleteErrors.delete(id);
         deleteErrors = new Map([...deleteErrors, ...failures]);
         const count = targets.length - failures.size;
@@ -471,7 +456,6 @@ The project stays in Recent either way.`,
     if (editsBlocked() || !canLeaveProject()) return;
     try {
       await acceptSave(async () => {
-        captureActive();
         await readProject(projectController.refreshSelected, 'Failed to refresh project data.');
         await tick();
       });
@@ -506,7 +490,6 @@ The project stays in Recent either way.`,
     const owner = beginNavigation('open');
     try {
       return await acceptSave(async () => {
-        captureActive();
         const ready = await readProject(() => projectController.selectProject(selection, onActivate), 'Failed to load project data.');
         if (ready && owner !== null) closeSidebar(owner);
         await tick();
@@ -521,7 +504,7 @@ The project stays in Recent either way.`,
   const canOpenTimelineFor = (projectId: string) => {
     if (workspaceBlocked || sidebarOpen || analysisBusy) return false;
     if (!$projectState.openProjectIds.includes(projectId)
-      || $projectState.deletingProjectIds.includes(projectId)) return false;
+      || $projectState.deletingProjectIds.has(projectId)) return false;
     if (!activeView) return false;
     return projectId === $projectState.selectedProjectId
       ? activeView.canOpenTimeline()
@@ -542,11 +525,10 @@ The project stays in Recent either way.`,
 
   const saveRetainedView = async (session: WorkspaceSession) => {
     if (!session.writable) return;
-    const previous = tabViewSaves.get(session);
-    if (previous && await previous.then(() => true, () => false)) return;
-    const saving = saveWorkspaceView(backend, session.projectId, session.view, session.writer, { notify: notifyViewSave });
-    tabViewSaves.set(session, saving);
-    await saving;
+    const write = () => saveWorkspaceView(backend, session.projectId, session.view, session.writer, { notify: notifyViewSave });
+    // A concurrent restore must wait for the retry before taking over the revision.
+    session.saving = session.saving ? session.saving.catch(write) : write();
+    await session.saving;
   };
 
   const retryRetainedViews = async (activeProjectId: string | null) => {
@@ -554,7 +536,7 @@ The project stays in Recent either way.`,
     for (const id of $projectState.openProjectIds) {
       if (id === activeProjectId || projectsById.get(id)?.temporary) continue;
       const session = sessions.get(id);
-      if (session && tabViewSaves.has(session)) saves.push(saveRetainedView(session));
+      if (session?.saving) saves.push(saveRetainedView(session));
     }
     await Promise.all(saves);
   };
@@ -622,7 +604,6 @@ The project stays in Recent either way.`,
         if (warnings.length) return;
         cancelAnalysisTab(targets);
         if (batch && (!keepProjectId || ids.has($extractState.pending?.request.projectId ?? ''))) extractions.cancel();
-        captureActive();
         // Finish every targeted save before switching or removing any tab.
         const active = $projectState.selectedProjectId;
         targets.sort((a, b) => Number(b === active) - Number(a === active));

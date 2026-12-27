@@ -22,7 +22,7 @@
   export let selectedProjectId: string | null;
   export let isLoadingProjects: boolean;
   export let deleteErrors: ReadonlyMap<string, string> = new Map();
-  export let deletingProjectIds: string[] = [];
+  export let deletingProjectIds: ReadonlySet<string> = new Set();
   export let projectsError = '';
   export let creating: boolean;
   export let cancellingImport = false;

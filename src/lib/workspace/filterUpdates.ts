@@ -6,7 +6,7 @@ import type { QueryFilters } from "../types";
 import { createWorkspaceAnnotationObserver } from "./annotations.ts";
 import type { WorkspaceController } from "./controller";
 import type { ContextPage, WorkspaceQuery } from "./query";
-import { cloneTree, type History } from "./viewState.ts";
+import type { History } from "./viewState.ts";
 
 type Identity = ReturnType<typeof filterIdentity>;
 
@@ -87,7 +87,7 @@ export function createFilterUpdates(workspace: WorkspaceController, queries: Wor
     if (restore) {
       workspace.historyRestore.set(null);
       if (restore.projectId === get(workspace.currentProjectId)) {
-        workspace.restoreViewConditions(cloneTree(restore.tree));
+        workspace.restoreViewConditions(restore.tree);
         workspace.restoreGroupFilter(restore.groupFilter);
         filters = get(filterInputs);
         rules = get(ruleHistoryKey);

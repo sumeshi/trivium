@@ -22,7 +22,6 @@ interface Navigation {
   editsBlocked(): boolean;
   closing(): boolean;
   canActivate(): boolean;
-  captureActive(): void;
   readProject(read: () => Promise<boolean>, fallback: string): Promise<boolean>;
 }
 
@@ -63,7 +62,6 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
     const selected = get(projects.state).selectedProjectId;
     const activate = source ? selected === source.projectId && source.canActivate() : !selected && nav.canActivate();
     if (activate) {
-      if (source) nav.captureActive();
       const failure = source ? `Could not open ${source.label}.` : 'Failed to open the extracted CSV.';
       if (!await nav.readProject(() => projects.selectProject(id), failure)) return;
     } else if (source) {

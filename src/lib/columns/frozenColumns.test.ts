@@ -7,7 +7,6 @@ import type { TableColumn } from "./columnWindow.ts";
 import { restoreView } from "../workspace/viewStateMapping.ts";
 import { createWorkspaceController } from "../workspace/controller.ts";
 import { createWorkspaceView } from "../workspace/view.ts";
-import { copyWorkspaceSession } from "../workspace/session.ts";
 import { applyPresetView } from "../presets/presetView.ts";
 import type { Backend } from "../backend.ts";
 import type { LoadProjectResponse, LoadViewStateResult, ViewState } from "../types.ts";
@@ -125,7 +124,7 @@ test("per-case pin state survives save/reload and tab copies without changing fi
       scrollLeft: () => 200, signature: () => "same-query", notify: () => {} });
   const view = createView(workspace);
   await view.flushPersist("pin-case");
-  const snapshot = copyWorkspaceSession(view.snapshotSession()!);
+  const snapshot = view.snapshotSession()!;
   assert.equal(snapshot.view.frozenThrough, "TimeCreated");
   workspace.frozenThrough.set("");
   assert.equal(snapshot.view.frozenThrough, "TimeCreated", "inactive snapshots are immutable");

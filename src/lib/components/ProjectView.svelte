@@ -190,6 +190,7 @@
   });
   const { flushPersist, schedulePersist } = view;
   export const canFlushView = view.canFlush;
+  export const captureViewport = view.captureViewport;
   view.watch();
 
   export function snapshotSession(): WorkspaceSession | null {
@@ -245,13 +246,13 @@
     if (message) throw new Error(message);
     closePrepared = true;
     view.suspendPersistence(true);
-    await flushPersist(projectDetail.project.meta.id, false, true);
+    await flushPersist(projectDetail.project.meta.id, 'close');
   }
 
   export async function saveBeforeTabClose(): Promise<void> {
     window.dispatchEvent(new Event('trivium-pause-gestures'));
     view.cancelScheduled();
-    await flushPersist(projectDetail.project.meta.id, false, true);
+    await flushPersist(projectDetail.project.meta.id, 'close');
   }
 
   export function markTabViewSaved(): void {
@@ -484,9 +485,10 @@
 
   onDestroy(() => {
     const snapshot = snapshotSession();
-    // Snapshot the owned stores before disposal releases the row cache.
-    const saving = closePrepared || temporary ? undefined : flushPersist(projectDetail.project.meta.id, true, true);
-    if (snapshot) onSessionSnapshot(snapshot, saving);
+    if (snapshot) {
+      const saving = closePrepared || temporary ? undefined : flushPersist(snapshot.projectId, 'switch', snapshot.view);
+      onSessionSnapshot(snapshot, saving);
+    }
     destroyed = true;
     workspace.dispose();
   });

@@ -9,11 +9,6 @@ import { createProjectController } from "../stores/projects.ts";
 import type { LoadProjectResponse, ProjectListing, ProjectSummary } from "../types.ts";
 
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
-function deferred<T = void>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((yes) => { resolve = yes; });
-  return { promise, resolve };
-}
 function summary(id: string): ProjectSummary {
   return { meta: { description: null, source_sha256: null, source_format: null, source_size: null, source_path: null, created_with_version: "0.8.0", has_json_types: false, columns: [], id, name: id, source_file_name: id, created_at: "2026-11-15",
     total_records: 2, flagged_records: 0 } };
@@ -35,7 +30,7 @@ function fixture(create: (args: CreateProjectArgs) => Promise<void> = async () =
     listProjects: async (): Promise<ProjectListing> => { lists += 1; return { projects: [...projects], warnings: [] }; },
     loadProject: async (id: string) => { loaded.push(id); return detail(projects.find((p) => p.meta.id === id) ?? summary(id)); },
   } as Backend;
-  return { controller: createProjectController(backend, canAutoNavigate), backend, projects, calls, loaded, lists: () => lists };
+  return { controller: createProjectController(backend, { canNavigate: canAutoNavigate }), backend, projects, calls, loaded, lists: () => lists };
 }
 
 afterEach(async () => {
@@ -56,7 +51,7 @@ test("import progress and failures identify files using the desktop's path separ
       ["\\", "\\\\server\\share\\activity.csv", "activity.csv"],
     ]) {
       host.__TAURI_INTERNALS__.plugins.path.sep = sep;
-      const pending = deferred();
+      const pending = Promise.withResolvers<void>();
       const f = fixture(async () => { await pending.promise; throw "Malformed data"; });
       f.controller.setPendingFiles([path]);
       const importing = f.controller.createProjects();
@@ -81,8 +76,8 @@ test("a rejected source keeps its diagnostic without blocking close, while a wri
   const controller = createProjectController(createBackend());
   try {
     for (const rejection of [{ sourceError: "Failed to parse JSONL line 2" }, "Import storage write failed."]) {
-      const ready = deferred();
-      const release = deferred();
+      const ready = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
       mockIPC(async (command, args) => {
         assert.equal(command, "create_project");
         assert.equal((args as { payload: { path: string } }).payload.path, "/input/example.jsonl");
@@ -115,7 +110,7 @@ test("a rejected source keeps its diagnostic without blocking close, while a wri
 });
 
 test("batch imports run in selection order, isolate a middle failure, and retain only failed files for retry", async () => {
-  const first = deferred(), last = deferred();
+  const first = Promise.withResolvers<void>(), last = Promise.withResolvers<void>();
   let rejectMiddle = true;
   const f = fixture(async ({ path }) => {
     if (path === "a.csv") await first.promise;
@@ -175,7 +170,7 @@ test("column selections survive retries and block imports until a changed schema
 
 test("matching belongs to the import draft across preview closure and blocks early imports", async () => {
   const { controller, backend, calls } = fixture();
-  const held = deferred();
+  const held = Promise.withResolvers<void>();
   backend.previewImport = async ({ path }) => {
     if (path === "b.csv") await held.promise;
     return {
@@ -225,7 +220,7 @@ test("a changed header blocks import even when excluded names still match, and r
 });
 
 test("one import snapshot keeps per-file delimiters and limits CSV options to CSV files", async () => {
-  const held = deferred();
+  const held = Promise.withResolvers<void>();
   const f = fixture(async ({ path }) => { if (path?.endsWith("json")) await held.promise; });
   f.controller.setPendingFiles(["input.json", "C:\\export.CSV", "input.jsonl", "other.csv", "input.ndjson", "C:\\export.CSV"]);
   f.controller.setPendingDescription("Shared description");
@@ -271,7 +266,7 @@ test("reselecting a file preserves its delimiter and a failed CSV retries with t
 
 for (const committed of [false, true]) {
   test(`cancel stops a batch and ${committed ? "keeps a file that already committed" : "retains the interrupted file for retry"}`, async () => {
-    const hold = deferred();
+    const hold = Promise.withResolvers<void>();
     let cancelling = false;
     const f = fixture(async ({ path }) => {
       if (path === "active.csv") {
@@ -310,7 +305,7 @@ for (const committed of [false, true]) {
 }
 
 test("a rejected cancel can be retried on the same import operation", async () => {
-  const held = deferred();
+  const held = Promise.withResolvers<void>();
   const f = fixture(async () => { await held.promise; throw "Cancelled."; });
   const attempts: string[] = [];
   f.backend.cancelOperation = async (requestId) => {
@@ -332,7 +327,7 @@ test("a rejected cancel can be retried on the same import operation", async () =
 });
 
 test("an old cancel rejection cannot change the cancelling state of a newer import", async () => {
-  const first = deferred(), second = deferred();
+  const first = Promise.withResolvers<void>(), second = Promise.withResolvers<void>();
   const f = fixture(async ({ path }) => {
     if (path === "first.csv") await first.promise;
     else {
@@ -363,7 +358,7 @@ test("an old cancel rejection cannot change the cancelling state of a newer impo
 });
 
 test("a user tab selection during a batch wins over every later imported file", async () => {
-  const held = deferred();
+  const held = Promise.withResolvers<void>();
   const f = fixture(async ({ path }) => { if (path === "a.csv") await held.promise; });
   f.projects.push(summary("existing"));
   await f.controller.loadProjects();
@@ -379,7 +374,7 @@ test("a user tab selection during a batch wins over every later imported file", 
 
 test("reselecting a ready or loading case during import keeps the original detail read", async () => {
   for (const ready of [true, false]) {
-    const holdImport = deferred(), holdLoad = deferred();
+    const holdImport = Promise.withResolvers<void>(), holdLoad = Promise.withResolvers<void>();
     const f = fixture(() => holdImport.promise);
     f.projects.push(summary("existing"));
     const load = f.backend.loadProject;
@@ -403,7 +398,7 @@ test("reselecting a ready or loading case during import keeps the original detai
 });
 
 test("a failed final import does not reopen a completed tab the user already closed", async () => {
-  const last = deferred();
+  const last = Promise.withResolvers<void>();
   const f = fixture(async ({ path }) => {
     if (path === "bad.json") {
       await last.promise;
@@ -429,7 +424,7 @@ test("a failed final import does not reopen a completed tab the user already clo
 });
 
 for (const saving of [false, true]) test(`a ${saving ? "saving" : "draft"} note keeps its case when an import finishes`, async () => {
-  const held = deferred();
+  const held = Promise.withResolvers<void>();
   let unsavedNote = "";
   let pendingSave = false;
   const f = fixture(async () => held.promise, () => !pendingSave && !unsavedNote);
@@ -457,7 +452,7 @@ for (const saving of [false, true]) test(`a ${saving ? "saving" : "draft"} note 
 });
 
 test("a project-list response started before import cannot erase the newly opened tabs", async () => {
-  const stale = deferred<ProjectListing>();
+  const stale = Promise.withResolvers<ProjectListing>();
   const f = fixture();
   const originalList = f.backend.listProjects;
   let first = true;
@@ -486,7 +481,7 @@ test("a project-open failure never makes a successful source import eligible for
 });
 
 test("disposal prevents a completed native import from reviving state or starting the next file", async () => {
-  const held = deferred();
+  const held = Promise.withResolvers<void>();
   const f = fixture(async () => held.promise);
   f.controller.setPendingFiles(["a.csv", "b.json"]);
   const importing = f.controller.createProjects();
@@ -498,7 +493,7 @@ test("disposal prevents a completed native import from reviving state or startin
 });
 
 test("normal close drains the whole accepted batch through the actual native backend IPC wrapper", async () => {
-  const first = deferred(), second = deferred();
+  const first = Promise.withResolvers<void>(), second = Promise.withResolvers<void>();
   const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
   Object.defineProperty(globalThis, "window", { value: {}, configurable: true, writable: true });
   const calls: string[] = [], projects: ProjectSummary[] = [];
@@ -536,10 +531,10 @@ test("normal close drains the whole accepted batch through the actual native bac
 test("identical source bytes can open as independent projects without prompting on tab switches", async () => {
   const { backend, projects } = fixture();
   const prompts: string[][] = [];
-  const controller = createProjectController(backend, undefined, async (...names) => {
+  const controller = createProjectController(backend, { confirmDuplicate: async (...names) => {
     prompts.push(names);
     return prompts.length > 1;
-  });
+  } });
   const create = backend.createProject;
   backend.createProject = async args => {
     const project = await create(args);
@@ -580,11 +575,11 @@ test("import progress is per file while tab and Recent updates are batched", asy
 
 test("refresh during import publishes committed tabs once and respects later closes and deletions", async () => {
   const { backend, projects } = fixture();
-  const fourth = deferred();
+  const fourth = Promise.withResolvers<void>();
   backend.deleteProject = async id => { projects.splice(projects.findIndex(p => p.meta.id === id), 1); };
   const create = backend.createProject;
   const prompts: string[] = [];
-  const controller = createProjectController(backend, undefined, async (_, name) => { prompts.push(name); return false; });
+  const controller = createProjectController(backend, { confirmDuplicate: async (_, name) => { prompts.push(name); return false; } });
   backend.createProject = async args => {
     const project = await create(args);
     if (args.path === "third" || args.path === "fourth") project.meta.source_sha256 = "a".repeat(64);
@@ -612,10 +607,10 @@ test("refresh during import publishes committed tabs once and respects later clo
 test("an import batch only checks duplicates against tabs that are still open", async () => {
   const { backend } = fixture();
   const prompts: string[] = [];
-  const controller = createProjectController(backend, undefined, async (_, existing) => {
+  const controller = createProjectController(backend, { confirmDuplicate: async (_, existing) => {
     prompts.push(existing);
     return false;
-  });
+  } });
   const create = backend.createProject;
   backend.createProject = async args => {
     if (args.path === "second.csv") await controller.closeProject("first.csv");
@@ -666,7 +661,7 @@ test("preview tokens belong to the current selection and survive failed imports 
 
 test("recovery refreshes selected source widths without losing exclusions or overriding a newer choice", async () => {
   const { controller, backend } = fixture();
-  const held = deferred<void>();
+  const held = Promise.withResolvers<void>();
   const files = ["a.csv", "b.csv"];
   backend.previewImport = async args => {
     assert.equal(args.columnsOnly, true);

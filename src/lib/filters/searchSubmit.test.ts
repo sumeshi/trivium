@@ -28,14 +28,13 @@ globalThis.__workspace=workspace;
 `;
 
 test('a tab switched before the search delay supplies its latest filters to the unified timeline', () => runSvelteTest(projectFixture + String.raw`
-const {copyWorkspaceSession}=await import('./src/lib/workspace/session.ts');
 workspace.search.set('allowed');
 workspace.searchColumns.set(['c2']);
 workspace.addFilterCondition('c1','eq','vpn');
 await settle();
 assert.equal(pendingSearch().length,1);
 assert.equal(get(workspace.appliedFilters).search,'');
-const snapshot=copyWorkspaceSession(project.snapshotSession());
+const snapshot=project.snapshotSession();
 const {configureLog}=await import('./src/lib/analysis/logs.ts');
 const log=await configureLog(backend,{id:snapshot.projectId,view:snapshot.view,
   columnsMeta:detail.columns.map(id=>({id,label:id}))},detail.column_kinds);
@@ -161,7 +160,6 @@ restored.$destroy();
 `));
 
 test('qualified terms ignore the picker until unscoped text or a rule needs it', () => runSvelteTest(projectFixture + String.raw`
-const {copyWorkspaceSession}=await import('./src/lib/workspace/session.ts');
 const read=backend.queryProjectRows;
 backend.queryProjectRows=async args=>({...await read(args),qualified_search:args.search==='User:alice|bob',
   matching_selected_row_ids:args.selectedRowIds});
@@ -176,7 +174,7 @@ workspace.searchColumns.set(['c2']);await submit();
 assert.equal(requests.length,reads);
 assert.equal(get(workspace.selectedCount),1);
 assert.equal(status.$capture_state().description.text,'Search: User:alice|bob');
-const session=copyWorkspaceSession(project.snapshotSession());
+const session=project.snapshotSession();
 assert.deepEqual(session.view.searchColumns,['c2']);
 const restored=await mountHeadless(Project,{projectDetail:detail,backend,session});
 await settle();

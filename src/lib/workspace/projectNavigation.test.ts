@@ -353,7 +353,7 @@ mockIPC((command,args)=>{
 await state.projectController.loadProjects(true);
 await state.handleSelectProject('a');
 app.$inject_state({activeView:{
- unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,snapshotSession:()=>null,
+ unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,captureViewport(){},
  jumpFromLog:(id,index,current)=>jumps.push([id,index,current()]),
 }});
 const link=state.jumpToSource({projectId:'b',rowIndex:4});
@@ -420,7 +420,8 @@ await state.handleSelectProject('a');
 await state.handleSelectProject('b');
 const active=get(state.projectState).projectDetail;
 let dirty=false,finish;
-app.$inject_state({activeView:{canAutoNavigate:()=>!dirty}});
+const leaving=[];
+app.$inject_state({activeView:{canAutoNavigate:()=>!dirty,captureViewport(){leaving.push(get(state.projectState).selectedProjectId);}}});
 const listing=new Promise(resolve=>{finish=resolve;});
 mockIPC((command,args)=>{
  if(command==='list_projects') return listing;
@@ -438,9 +439,11 @@ await loading;
 assert.deepEqual(get(state.projectState).openProjectIds,['a','b']);
 assert.equal(get(state.projectState).selectedProjectId,'b');
 assert.equal(get(state.projectState).projectDetail,active);
+assert.deepEqual(leaving,[]);
 assert.deepEqual(loaded,['a','b']);
 dirty=false;
 await state.refreshRecent();
+assert.deepEqual(leaving,['b']);
 assert.deepEqual(get(state.projectState).openProjectIds,['a']);
 assert.equal(get(state.projectState).selectedProjectId,'a');
 assert.equal(get(state.projectState).projectDetail.project.meta.id,'a');
@@ -474,7 +477,7 @@ clearMocks();
 test('explicit reload retries a failed view read and keeps the fallback if project metadata reload fails', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
 const fallback=tabSession('a',{search:'session-only'},false);
-app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,snapshotSession:()=>fallback}});
+app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,captureViewport(){}}});
 let fail=true;
 mockIPC((command,args)=>{
  if(command==='load_project') {
@@ -503,7 +506,7 @@ test('switching back before a superseded reload uses the retained view', () => r
 await state.handleSelectProject('b');
 await state.handleSelectProject('a');
 const fallback=tabSession('a',{search:'session-only'},false);
-app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,snapshotSession:()=>fallback}});
+app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,captureViewport(){}}});
 let reloadStarted,finishReload;
 const started=new Promise(resolve=>{reloadStarted=resolve;});
 const pending=new Promise(resolve=>{finishReload=resolve;});
@@ -561,8 +564,7 @@ test('tab close holds the live view and its filters until the final save succeed
 await state.handleSelectProject('a');
 const {toast}=await import('./src/lib/utils/toast.ts');
 let rejectSave,marks=0;
-const live=tabSession('a',{search:'latest filters'});
-app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,snapshotSession:()=>live,
+app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,captureViewport(){},
  canFlushView:()=>true,saveBeforeTabClose:()=>new Promise((_resolve,reject)=>{rejectSave=reject;}),markTabViewSaved(){marks++;}}});
 const initial=state.handleCloseTab('a');
 assert.equal(app.$capture_state().tabCloseBusy,true);
@@ -584,10 +586,10 @@ rejectSave(Error('Temporary storage error'));await retry;
 await assert.rejects(flushAllSaves(),/save or export failed/);
 assert.deepEqual(get(state.projectState).openProjectIds,['a']);
 assert.equal(get(state.projectState).selectedProjectId,'a');
-assert.equal(state.sessions.get('a').view.search,'latest filters');
+assert.equal(state.sessions.has('a'),false,'a failed close leaves ownership with the mounted view');
 assert.equal(marks,0);
 assert.match(get(toast)?.message,/Temporary storage error.*retry/);
-app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,snapshotSession:()=>live,
+app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,captureViewport(){},
  canFlushView:()=>true,saveBeforeTabClose:async()=>{},markTabViewSaved(){marks++;}}});
 await state.handleCloseTab('a');
 assert.deepEqual(get(state.projectState).openProjectIds,[]);
@@ -596,25 +598,28 @@ app.$destroy();clearMocks();
 assert.equal(get(toast),null);
 `));
 
-test('closing a tab during restore waits for its teardown save and retains failed edits for retry', () => runSvelteTest(appFixture + String.raw`
+const restoringTab = appFixture + String.raw`
 const Project=await compileHeadless('ProjectView');
 const first=Promise.withResolvers(),writes=[];
 const backend=state.backend;
 backend.loadViewState=async()=>({status:'missing',revision:'missing'});
 backend.queryProjectRows=async()=>({rows:[],offset:0,total_rows:1,total_filtered_rows:1,
  annotated_total:0,annotated_filtered:0,annotation_revision:0});
-backend.saveViewState=async({state})=>{
- writes.push(state.search);
- if(writes.length===1)return first.promise;
- if(writes.length===2)throw Error('Storage offline');
- return 'saved';
-};
 const open=async()=>{
  await state.handleSelectProject('a');
  const view=await mountHeadless(Project,{projectDetail:detail('a'),backend,
   session:state.sessions.get('a'),onSessionSnapshot:state.retainUnmountedSession,notifyViewSave:state.notifyViewSave});
  app.$inject_state({activeView:view});await nextTurn();
  return view;
+};
+`;
+
+test('closing a tab during restore waits for its teardown save and retains failed edits for retry', () => runSvelteTest(restoringTab + String.raw`
+backend.saveViewState=async({state})=>{
+ writes.push(state.search);
+ if(writes.length===1)return first.promise;
+ if(writes.length===2)throw Error('Storage offline');
+ return 'saved';
 };
 const original=await open();
 original.$capture_state().workspace.search.set('latest');await tick();
@@ -631,6 +636,32 @@ assert.ok(get(state.projectState).openProjectIds.includes('a'));
 await state.handleCloseTab('a');
 assert.deepEqual(writes,['latest','latest','latest']);
 assert.deepEqual(get(state.projectState).openProjectIds,['b']);
+restored.$destroy();app.$destroy();clearMocks();
+`));
+
+test('a restored tab inherits the successful retry even when another tab prevents Close all', () => runSvelteTest(restoringTab + String.raw`
+let revision='missing';
+backend.saveViewState=async({projectId,state,expectedRevision})=>{
+ writes.push([projectId,state.search,expectedRevision]);
+ if(projectId==='b')throw Error('Storage offline');
+ if(writes.length===1)return first.promise;
+ if(expectedRevision!==revision)return null;
+ return revision='new-'+writes.length;
+};
+const original=await open();
+original.$capture_state().workspace.search.set('latest');await tick();
+await state.handleSelectProject('b');
+original.$destroy();app.$inject_state({activeView:null});
+state.retainUnmountedSession(tabSession('b',{search:'failed b'}),Promise.reject(Error('Previous failure')));
+const restored=await open();
+const closing=state.handleCloseTabs(null);await nextTurn();
+first.reject(Error('Failed while switching tabs'));
+await closing;await nextTurn();
+assert.deepEqual(get(state.projectState).openProjectIds,['a','b']);
+restored.$capture_state().workspace.search.set('later');await tick();
+await restored.saveBeforeTabClose();
+assert.deepEqual(writes.at(-1),['a','later','new-2']);
+assert.equal(restored.snapshotSession().writer.revision,revision);
 restored.$destroy();app.$destroy();clearMocks();
 `));
 
@@ -1012,7 +1043,7 @@ test('a single tab close retires a timeline before the view save completes', () 
 await state.handleSelectProject('a');
 let release;
 const save=new Promise(resolve=>{release=resolve;});
-app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,snapshotSession:()=>null,
+app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,captureViewport(){},
  canFlushView:()=>true,saveBeforeTabClose:()=>save,markTabViewSaved:()=>{}}});
 const opening=state.openLogResults({projectId:'a',logs:[{projectId:'a'}]});
 await nextTurn();
@@ -1558,7 +1589,7 @@ await state.handleSelectProject('a');
 const events=[];
 let available=true;
 app.$inject_state({activeView:{
- unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,canOpenTimeline:()=>available,snapshotSession:()=>null,
+ unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,canOpenTimeline:()=>available,captureViewport(){},
  openTimeline(){events.push(get(state.projectState).selectedProjectId);return true;},
 }});
 assert.equal(state.canOpenTimelineFor('b'),true);
@@ -1574,7 +1605,7 @@ assert.equal(get(state.projectState).selectedProjectId,'b','a blocked active tim
 assert.deepEqual(events,['b']);
 available=true;
 app.$inject_state({activeView:{unsavedDraftMessage:()=> 'Save your note.',canAutoNavigate:()=>false,
- canOpenTimeline:()=>false,snapshotSession:()=>null,openTimeline(){events.push('blocked');return true;}}});
+ canOpenTimeline:()=>false,captureViewport(){},openTimeline(){events.push('blocked');return true;}}});
 assert.equal(state.canOpenTimelineFor('b'),false);
 assert.equal(state.canOpenTimelineFor('a'),false);
 await state.handleOpenTimeline('a');
@@ -1587,7 +1618,7 @@ test('delayed timeline and source links yield to newer workspace input and dialo
 await state.handleSelectProject(['a','b']);
 const events=[];
 app.$inject_state({activeView:{
- unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,canOpenTimeline:()=>true,snapshotSession:()=>null,
+ unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,canOpenTimeline:()=>true,captureViewport(){},
  openTimeline:()=>events.push('timeline'),jumpFromLog:()=>events.push('row'),
 }});
 for (const id of ['b','a']) {
@@ -1670,7 +1701,7 @@ test('Close all checks drafts before any tab changes, while Close others can kee
 await state.handleSelectProject('a');await state.handleSelectProject('b');
 let focused=0;
 app.$inject_state({activeView:{unsavedDraftMessage:()=> 'Save your note.',canAutoNavigate:()=>false,
- focusUnsavedDraft(){focused++;},snapshotSession:()=>null}});
+ focusUnsavedDraft(){focused++;},captureViewport(){}}});
 await state.handleCloseTabs(null);
 await state.handleCloseTabs('a');
 assert.deepEqual(get(state.projectState).openProjectIds,['a','b']);
@@ -1688,7 +1719,7 @@ await state.handleSelectProject(['b','a']);
 let dirty=true,focused=0;
 app.$inject_state({activeView:{
  unsavedDraftMessage:()=>dirty ? 'Unsaved note' : null,canAutoNavigate:()=>!dirty,
- focusUnsavedDraft(){focused++;},snapshotSession:()=>null,
+ focusUnsavedDraft(){focused++;},captureViewport(){},
 }});
 state.requestDeleteProjects(['a']);
 assert.equal(app.$capture_state().deleteCandidates[0].id,'a','an inactive target does not own the active draft');
@@ -1754,7 +1785,7 @@ assert.equal(get(state.projectState).selectedProjectId,'b');
 let snapshots=0;
 app.$inject_state({activeView:{
  unsavedDraftMessage:()=>null,
- canAutoNavigate:protectTools=>!protectTools, snapshotSession:()=>{snapshots++;return null;},
+ canAutoNavigate:protectTools=>!protectTools, captureViewport(){snapshots++;},
 }});
 rejectDelete({deleteError:'could not remove A'});
 await deleting;

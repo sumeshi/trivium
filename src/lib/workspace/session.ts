@@ -39,33 +39,12 @@ export interface WorkspaceSession {
   viewport?: WorkspaceViewport;
   writable: boolean;
   writer?: ViewWriter;
+  saving?: Promise<void>;
   canReload?: boolean;
   extractPanel?: ExtractPanelState;
   analysisInputs?: AnalysisInputs;
 }
 
-/** Explicit projection prevents a future caller from retaining page payloads. */
-export function copyWorkspaceSession(session: WorkspaceSession): WorkspaceSession {
-  return {
-    projectId: session.projectId,
-    view: structuredClone(session.view),
-    rowSelection: structuredClone(session.rowSelection),
-    selectionSignature: session.selectionSignature,
-    ...(session.qualifiedSearch ? { qualifiedSearch: session.qualifiedSearch } : {}),
-    ...(session.cancelledSearchPage !== undefined ? { cancelledSearchPage: session.cancelledSearchPage } : {}),
-    history: structuredClone(session.history),
-    scrollLeft: session.scrollLeft,
-    writable: session.writable,
-    // A teardown write may finish after this tab snapshot is copied.
-    ...(session.writer ? { writer: session.writer } : {}),
-    ...(session.canReload ? { canReload: true } : {}),
-    ...(session.viewport ? { viewport: { ...session.viewport } } : {}),
-    ...(session.extractPanel ? { extractPanel: structuredClone(session.extractPanel) } : {}),
-    ...(session.analysisInputs ? { analysisInputs: structuredClone(session.analysisInputs) } : {}),
-  };
-}
-
-export const tabViewSaves = new WeakMap<WorkspaceSession, Promise<void>>();
 const pendingSaves = new Map<string, Promise<void>>();
 
 /** Serialize writes across old/new component instances for the same project. */
@@ -105,12 +84,14 @@ export function saveWorkspaceView(
 }
 
 /** A just-closed tab must not reload a file before its last save completes. */
-export async function waitForWorkspaceSave(projectId: string): Promise<void> {
-  let pending = pendingSaves.get(projectId);
-  while (pending) {
-    await pending.catch(() => {});
-    const latest = pendingSaves.get(projectId);
-    if (latest === pending) return;
-    pending = latest;
+export async function waitForWorkspaceSave(projectId: string, session?: WorkspaceSession | null): Promise<void> {
+  let queued = pendingSaves.get(projectId);
+  let saving = session?.saving;
+  while (queued || saving) {
+    await Promise.allSettled([queued, saving]);
+    const next = pendingSaves.get(projectId);
+    if (queued === next && saving === session?.saving) break;
+    queued = next;
+    saving = session?.saving;
   }
 }

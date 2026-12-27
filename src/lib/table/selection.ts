@@ -2,8 +2,8 @@ import type { AnalysisQuery } from "../backend";
 
 /** Original row IDs are inclusions for manual selection and exclusions for a whole result. */
 export type RowSelection = {
-  ids: ReadonlySet<number>;
-  all?: { total: number; token?: string };
+  readonly ids: ReadonlySet<number>;
+  readonly all?: { readonly total: number; readonly token?: string };
 };
 
 export interface RowSnapshot {
