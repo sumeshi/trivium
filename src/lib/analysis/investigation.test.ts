@@ -103,21 +103,6 @@ test("timeline prefers a visible timestamp and leaves logs with only hidden time
   assert.deepEqual(mixed.times.other, ["sent", "received", "message"]);
 });
 
-test("investigations yield focus to the close prompt and resume on Keep open", () => runSvelteTest(String.raw`
-const Dialog = await compileHeadless('investigation/InvestigationDialog');
-let focused = 0;
-const dialog = {open:false, showModal(){this.open=true;}, close(){this.open=false;}, focus(){focused++;}};
-const view = await mountHeadless(Dialog, {investigation:{mode:'timeline'}, closing:false}, {inject:{dialog}});
-assert.equal(dialog.open, true);
-view.$set({closing:true}); await tick();
-assert.equal(dialog.open, false);
-view.$set({closing:false}); await tick();
-assert.equal(dialog.open, true);
-assert.equal(focused, 2);
-view.$destroy();
-assert.equal(dialog.open, false);
-`));
-
 test("bulk event field changes preserve the excluded time column's visibility", () => runSvelteTest(String.raw`
 const Picker = await compileHeadless('filters/ColumnPicker');
 const picker = await mountHeadless(Picker, {

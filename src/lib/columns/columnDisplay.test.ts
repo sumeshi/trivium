@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatDateTimeInColumn, formatColumnCell, isColumnDisplayFormat, UTC_OFFSETS } from './columnDisplay.ts';
+import { columnUtcOffset, formatDateTimeInColumn, formatColumnCell, isColumnDisplayFormat, UTC_OFFSETS } from './columnDisplay.ts';
 import { parseTimelineNanos } from '../analysis/timelineRange.ts';
 import { copyText } from '../ipcValues.ts';
 import type { Cell } from '../types';
@@ -87,10 +87,15 @@ test('fixed offsets preserve the exact instant across dates and display format c
     assert.deepEqual(formatColumnCell(value, format), { text });
     assert.equal(formatColumnCell(value, format), formatColumnCell(value, format));
     assert.equal(formatDateTimeInColumn('1969-12-31T23:59:59.999999999', format), text);
+    assert.equal(columnUtcOffset(format), format === 'iso' ? null : format);
     assert.equal(parseTimelineNanos(text), -1n);
     assert.equal(copyText(value), source);
   }
-  assert.equal(formatDateTimeInColumn(source), source);
+  for (const format of [undefined, 'percent', 'base64', 'base64-parts'] as const) {
+    assert.equal(columnUtcOffset(format), null);
+    assert.equal(formatDateTimeInColumn(source, format), source);
+  }
+  assert.equal(columnUtcOffset('original'), null);
   assert.equal(formatDateTimeInColumn('N/A', '+05:45'), 'N/A');
 });
 

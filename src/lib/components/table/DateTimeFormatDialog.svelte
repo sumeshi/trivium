@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { closeModal, dismissOnBackdrop, syncModal } from '../../utils/dialogBackdrop';
+  import { closeModal, modal } from '../../utils/dialogBackdrop';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { get } from 'svelte/store';
   import type { DateTimeFormatPreview, SaveDateTimeFormat } from '../../backend';
@@ -148,8 +148,6 @@
   onMount(() => { active = true; });
   onDestroy(closeDialog);
 
-  $: if (active && dialog) syncModal(dialog, closing);
-
   const dismiss = () => {
     closeDialog();
     dispatch('close');
@@ -173,10 +171,8 @@
   };
 </script>
 
-<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <dialog class="column-format-dialog datetime-format-dialog" bind:this={dialog} aria-labelledby="datetime-format-title"
-  use:dismissOnBackdrop={cancel}
-  on:cancel|preventDefault={cancel} on:keydown|stopPropagation>
+  use:modal={{ closing, dismiss: cancel }}>
   <form aria-busy={saving} on:submit|preventDefault={submit}>
     <header>
       <h2 id="datetime-format-title">Parse date/time</h2>

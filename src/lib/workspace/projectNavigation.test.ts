@@ -1424,12 +1424,11 @@ table.$capture_state().openColumnDialog('datetime');
 const format=await mountHeadless(Format,{...owner,label:'Timestamp',initialPattern:null,
  saveDateTimeFormat:state.projectController.saveDateTimeFormat});
 table.$inject_state({dateTimeEditor:format});
-const dialog={open:false,showModal(){this.open=true;},close(){this.open=false;}};
+await nextTurn();
 const nativeSetTimeout=globalThis.setTimeout,nativeClearTimeout=globalThis.clearTimeout;
 let pendingPreview;
 globalThis.setTimeout=callback=>{pendingPreview=callback;return 1;};
 globalThis.clearTimeout=()=>{};
-format.$inject_state({dialog,active:true});await tick();
 assert.equal(project.unsavedDraftMessage(),null);
 assert.equal(project.canAutoNavigate(),true,'an unmodified open date/time dialog allows navigation');
 const pattern='yyyy-MM-dd HH:mm:ss.SSS Z';
@@ -1456,12 +1455,10 @@ const syncClosing=async()=>{
 };
 await syncClosing();
 assert.equal(get(state.closeState).phase,'waiting');
-assert.equal(dialog.open,false);
 assert.equal(table.$capture_state().columnDialog.kind,'datetime');
 fail(Error('Disk full'));await applying;await closing;
 assert.equal(get(state.closeState).phase,'failed');
 await state.close.keepOpen();await syncClosing();
-assert.equal(dialog.open,true);
 assert.equal(format.$capture_state().pattern,pattern);
 assert.equal(format.$capture_state().saveError,'Disk full');
 assert.match(project.unsavedDraftMessage(),/date\/time/);

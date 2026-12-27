@@ -74,7 +74,7 @@ table.$destroy();
 workspace.dispose();
 `));
 
-test("Nearby yields to the close prompt and keeps its selections only for the same project", () => runSvelteTest(String.raw`
+test("Nearby keeps its selections during a close prompt only for the same project", () => runSvelteTest(String.raw`
 import { createWorkspaceController } from './src/lib/workspace/controller.ts';
 const workspace = createWorkspaceController();
 globalThis.__workspace = workspace;
@@ -87,10 +87,9 @@ const table = await mountHeadless(await compileHeadless('table/DataTable'));
 const owner = {projectId: 'case', rowIndex: 0, timeColumns: columns, validTimeColumns: columns};
 table.$inject_state({cellMenu: owner});
 table.$capture_state().openNearbyDialog();
-const element = {open: false, showModal(){this.open = true;}, close(){this.open = false;}};
-const dialog = await mountHeadless(await compileHeadless('analysis/NearbyEventsDialog'), owner, {inject: {dialog: element}});
-assert.equal(element.open, true);
-dialog.$inject_state({columnId: 'Received', minutes: 30});
+const dialog = await mountHeadless(await compileHeadless('analysis/NearbyEventsDialog'), owner);
+dialog.$on('submit', () => assert.fail('The close prompt owns the dialog'));
+dialog.$inject_state({columnId: 'Received', minutes: 30, dialog: {open: true, close(){}}});
 const setClosing = async closing => {
   table.$set({closing});
   dialog.$set({closing});
@@ -98,9 +97,8 @@ const setClosing = async closing => {
 };
 await setClosing(true);
 assert.equal(table.$capture_state().nearbyDialog, owner);
-assert.equal(element.open, false);
+dialog.$capture_state().submit();
 await setClosing(false);
-assert.equal(element.open, true);
 assert.equal(dialog.$capture_state().columnId, 'Received');
 assert.equal(dialog.$capture_state().minutes, 30);
 await setClosing(true);

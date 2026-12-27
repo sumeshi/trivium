@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { closeModal, dismissOnBackdrop, syncModal } from '../../utils/dialogBackdrop';
+  import { closeModal, modal } from '../../utils/dialogBackdrop';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { get } from 'svelte/store';
   import { NEARBY_DURATIONS } from '../../analysis/nearbyEvents';
@@ -25,7 +25,6 @@
   let reads: ReturnType<typeof createReadScope> | undefined;
 
   $: choices = timeColumns.filter(column => availableColumns.has(column));
-  $: if (active && dialog) syncModal(dialog, closing);
 
   const resolveTimeColumn = async () => {
     const api = get(backend);
@@ -76,11 +75,8 @@
   };
 </script>
 
-<!-- The native dialog keeps keyboard focus and pointer input inside the modal. -->
-<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <dialog class="nearby-events-dialog" bind:this={dialog} aria-labelledby="nearby-events-title"
-  use:dismissOnBackdrop={cancel}
-  on:cancel|preventDefault={cancel} on:keydown|stopPropagation>
+  use:modal={{ closing, dismiss: cancel }}>
   <form aria-busy={checking} on:submit|preventDefault={submit}>
     <h2 id="nearby-events-title">Show nearby events</h2>
     <label>

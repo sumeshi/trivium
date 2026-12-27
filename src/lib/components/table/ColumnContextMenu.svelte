@@ -4,7 +4,7 @@
   import type { ColumnKind } from '../../types';
   import { columnKindLabel } from '../../columns/columnTypes';
   import { isDecodeFormat } from '../../columns/decode';
-  import { UTC_OFFSETS, type ColumnDisplayFormat, type UtcOffset } from '../../columns/columnDisplay';
+  import { columnUtcOffset, UTC_OFFSETS, type ColumnDisplayFormat, type UtcOffset } from '../../columns/columnDisplay';
 
   export let columnId: string;
   export let label: string;
@@ -33,8 +33,7 @@
   let showingOffsets = false;
   let closed = false;
   const offsetGridColumns = 4;
-  $: displayedOffset = displayFormat === 'original' || displayFormat === 'iso' || isDecodeFormat(displayFormat)
-    ? null : displayFormat;
+  $: displayedOffset = columnUtcOffset(displayFormat);
   $: offsets = displayedOffset && !UTC_OFFSETS.includes(displayedOffset)
     ? [...UTC_OFFSETS, displayedOffset] : UTC_OFFSETS;
   const close = (restoreFocus = false) => {

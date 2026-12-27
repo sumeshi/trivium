@@ -13,6 +13,10 @@ export const decodeLabels: Record<DecodeFormat, string> = {
   percent: 'Percent encoding',
 };
 
+export function columnUtcOffset(format?: ColumnDisplayFormat | 'original'): UtcOffset | null {
+  return !format || format === 'original' || format === 'iso' || isDecodeFormat(format) ? null : format;
+}
+
 export function columnBadge(format?: ColumnDisplayFormat) {
   if (!format || format === 'iso') return;
   return isDecodeFormat(format)

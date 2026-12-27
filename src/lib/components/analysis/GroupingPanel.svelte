@@ -7,7 +7,7 @@
   import { createEventDispatcher, onDestroy, tick } from "svelte";
   import { get } from "svelte/store";
   import { datetimeAnalysisColumns } from "../../analysis/analysisColumns";
-  import { formatDateTimeInColumn } from "../../columns/columnDisplay";
+  import { columnUtcOffset, formatDateTimeInColumn } from "../../columns/columnDisplay";
   import { showToast } from "../../utils/toast";
   import { GROUP_GRANULARITIES, GROUP_PAGE_SIZE, groupDisplayValue, groupRowsPage, isMissingGroup, MAX_GROUP_LEVELS, pruneGroupGranularities, selectedGroupGranularities, visibleGroups } from "../../analysis/grouping";
   import type { GroupGranularity, GroupSortDirection, GroupSortKey } from "../../analysis/grouping";
@@ -345,6 +345,7 @@
   {#if resultReady && loading}
     <p class="group-summary" role="status">Grouping current results…</p>
   {:else if treeReady && tree}
+    {@const timeFormat = treeScope?.timeColumn ? $columnFormats[treeScope.timeColumn] : undefined}
     <div class="group-summary">
       <span><strong class="section-label">Values</strong> ({formatCount(tree.total, 'row')} in {formatCount(tree.nodes.length, 'group')})</span>
       <div class="group-sort">
@@ -360,8 +361,7 @@
       </div>
     </div>
     {#if treeScope?.timeColumn && tree.nodes.length}
-      {@const timeFormat = $columnFormats[treeScope.timeColumn]}
-      <p class="group-time-scope">First and last observed in current results (UTC{timeFormat && timeFormat !== "iso" ? timeFormat : ""})</p>
+      <p class="group-time-scope">First and last observed in current results (UTC{columnUtcOffset(timeFormat) ?? ""})</p>
     {/if}
     {#if tree.nodes.length === 0}<p class="group-summary">No groups in the current result.</p>{/if}
     <div class="group-tree" class:with-time={Boolean(treeScope?.timeColumn)} aria-label="Group results">
@@ -386,7 +386,6 @@
           </button>
           <span class="group-count">{row.node.count.toLocaleString()}</span>
           {#if treeScope?.timeColumn}
-            {@const timeFormat = $columnFormats[treeScope.timeColumn]}
             <div class="group-occurrences">
               {#each [{ kind: "first", label: "First", occurrence: row.node.first }, { kind: "last", label: "Last", occurrence: row.node.last }] as { kind, label, occurrence }}
                 {#if occurrence}

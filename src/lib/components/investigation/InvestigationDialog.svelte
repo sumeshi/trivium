@@ -1,7 +1,7 @@
 <script lang="ts">
   import PanelHeader from '../PanelHeader.svelte';
-  import { closeModal, dismissOnBackdrop, syncModal } from '../../utils/dialogBackdrop';
-  import { createEventDispatcher, onDestroy } from 'svelte';
+  import { closeModal, modal } from '../../utils/dialogBackdrop';
+  import { createEventDispatcher } from 'svelte';
   import type { Backend } from '../../backend';
   import type { OpenLogsPayload } from '../../generated/engine';
   import type { LoadProjectResponse } from '../../types';
@@ -20,7 +20,6 @@
   let matches: OpenLog[] | null = null;
   $: timeline = investigation.mode === 'timeline' || !!matches;
   const comparing = investigation.mode === 'compare';
-  $: if (dialog) syncModal(dialog, closing, dialog);
   const dismiss = () => {
     closeModal(dialog);
     dispatch('close');
@@ -29,13 +28,10 @@
     dismiss();
     dispatch('submit', event.detail);
   };
-  onDestroy(() => closeModal(dialog));
 </script>
 
-<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <dialog class="investigation" class:comparing aria-labelledby="investigation-title" bind:this={dialog}
-  use:dismissOnBackdrop={dismiss}
-  on:cancel|preventDefault={dismiss} on:keydown|stopPropagation>
+  use:modal={{ closing, dismiss, initialFocus: dialog }}>
   <PanelHeader id="investigation-title" title={comparing ? 'Compare rows' : timeline ? 'Unified timeline' : 'Search across logs'}
     on:click={dismiss} />
   {#if investigation.mode === 'compare'}
