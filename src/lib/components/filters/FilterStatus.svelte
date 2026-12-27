@@ -10,8 +10,11 @@
   export let height = 26;
   export let temporary = false;
   let expanded = false;
-  $: displayed = $inputConditionKey === appliedFilters.identity.condition
-    ? { ...$appliedFilters, condition: $conditionPayload } : $appliedFilters;
+  $: displayed = $appliedFilters;
+  // Keep the last equivalent rule order while a new edit is pending.
+  $: if ($appliedFilters.condition && $inputConditionKey === appliedFilters.identity.condition) {
+    displayed = { ...$appliedFilters, condition: $conditionPayload };
+  }
   $: description = describeAppliedFilters(displayed, $columnLabels, displayed.search === $qualifiedSearch);
   $: canClear = description.active || $search !== '' || $searchColumns.length > 0 ||
     !isUnrestrictedFlagFilter($flagFilter) || $bookmarkedOnly || $conditionTree.children.length > 0 || ($conditionTree.snippets?.length ?? 0) > 0;

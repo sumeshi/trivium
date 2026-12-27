@@ -352,15 +352,24 @@ for (const kind of ['and','or']) {
  assert.equal(get(workspace.selectedCount),99);
  assert.equal(project.snapshotSession().view.logicalRow,23);
 
- workspace.patchCondition(tree().children[0].children[0].id,{value:'changed'});
+ const edited=tree().children[0].children[0].id;
+ const applied=status.$capture_state().description;
+ assert.match(applied.text,/beta.*alpha.*gamma/);
+ workspace.patchCondition(edited,{value:'chang'});
  await settle();
- assert.doesNotMatch(summary(),/changed/);
+ assert.equal(status.$capture_state().description,applied);
+ workspace.patchCondition(edited,{value:'changed'});
+ await settle();
+ assert.equal(status.$capture_state().description,applied,'typing reuses the applied summary until submission');
  await submit();
  assert.match(summary(),/changed.*alpha/);
  assert.equal(requests.length,reads+1);
  assert.equal(get(workspace.selectedCount),0);
  assert.equal(requests.at(-1).condition.children[0].children[0].values[0],'changed');
 }
+project.$set({projectDetail:{...detail,project:{meta:{...detail.project.meta,id:'another'}}}});
+await settle();
+assert.equal(status.$capture_state().description.active,false);
 status.$destroy();
 project.$destroy();
 `));
