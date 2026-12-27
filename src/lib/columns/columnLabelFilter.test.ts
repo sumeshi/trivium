@@ -49,17 +49,24 @@ test("column pickers distinguish repeated source headers by their original posit
   assert.deepEqual(filterColumnLabels(columns, pickerLabels, "(column 4096)"), ["c4096"]);
 });
 
-test("wide rule and group selectors keep the current column until first use", () => runSvelteTest(String.raw`
+test("column selectors defer wide option lists without losing the current selection", () => runSvelteTest(String.raw`
+const {FULL_COLUMN_LIMIT} = await import("./src/lib/columns/columnWindow.ts");
 const Select = await compileHeadless("filters/ColumnSelect");
-const columns = Array.from({length: 161}, (_, i) => "c"+i);
-const select = await mountHeadless(Select, { columns, labels: new Map(), value: "c160", choose() {} });
+const columns = Array.from({length: FULL_COLUMN_LIMIT + 1}, (_, i) => "c"+i);
+const select = await mountHeadless(Select, { columns, labels: new Map(), value: columns.at(-1), choose() {} });
 const options = () => select.$capture_state().choices;
-assert.deepEqual(options(), ["c160"]);
+assert.deepEqual(options(), [columns.at(-1)]);
+select.$set({value: "unavailable"}); await tick();
+assert.deepEqual(options(), [], "the IOC editor supplies its own unavailable column");
 select.$set({value: ""}); await tick();
-assert.deepEqual(options(), [], "Search in has its own option");
+assert.deepEqual(options(), [], "empty choices are supplied by the caller");
+select.$set({columns: columns.slice(1)}); await tick();
+assert.deepEqual(options(), columns.slice(1));
+select.$set({columns, value: "c3"}); await tick();
+assert.deepEqual(options(), ["c3"]);
 select.$capture_state().expand(); await tick();
 assert.deepEqual(options(), columns);
-select.$set({value: "c3"}); await tick();
+select.$set({value: "c4"}); await tick();
 assert.deepEqual(options(), columns);
 select.$destroy();
 `));

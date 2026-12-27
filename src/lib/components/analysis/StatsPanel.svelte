@@ -8,6 +8,7 @@
   import PanelError from "./PanelError.svelte";
   import { shortTimelineLabel } from "../../analysis/timelineRange";
   import ValueCountList from "./ValueCountList.svelte";
+  import ColumnSelect from "../filters/ColumnSelect.svelte";
   import { useWorkspace } from "../../workspace/context";
   const workspace = useWorkspace();
   const { analysisQuery, resultAnnotationVersion, backend, columnLabels, projectDetail } = workspace;
@@ -98,11 +99,8 @@
 <div class="stats-panel">
   <div class="stats-controls">
     <label for="stats-column">Column</label>
-    <select id="stats-column" bind:value={column} aria-label="Stats column">
-      {#each columns as name}
-        <option value={name}>{$columnLabels.get(name) ?? name}</option>
-      {/each}
-    </select>
+    <ColumnSelect id="stats-column" aria-label="Stats column" {columns} labels={$columnLabels}
+      value={column} choose={next => column = next} />
     <label for="stats-histogram-mode">Histogram as</label>
     <select id="stats-histogram-mode" bind:value={histogramMode} aria-label="Histogram interpretation" title="Datetime analyzes original values without changing the column. Unparseable values are counted and skipped.">
       <option value="auto">Auto</option>
@@ -162,7 +160,7 @@
 <style>
   .stats-panel { gap: 12px; min-width: 0; }
   .stats-controls { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
-  .stats-controls select { width: 100%; min-width: 0; }
+  .stats-controls :global(select) { width: 100%; min-width: 0; }
   .stat-section { display: grid; gap: 7px; }
   h3 { font-size: 11px; font-weight: 600; color: var(--fg); margin: 0; }
   .rare-section { border-top: 1px solid var(--border); padding-top: 9px; }

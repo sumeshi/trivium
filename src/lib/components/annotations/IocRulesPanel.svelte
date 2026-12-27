@@ -1,5 +1,6 @@
 <script lang="ts">
   import PanelAction from '../PanelAction.svelte';
+  import ColumnSelect from '../filters/ColumnSelect.svelte';
   import { focusIfLost } from '../../utils/keyboard';
   import { chooseSaveDestination, forgetSaveDestination } from '../../saveDestination';
   import { onDestroy, tick } from 'svelte';
@@ -217,11 +218,10 @@
         {#if entry.cell}
           {@const cell = entry.cell}
           <div class="ioc-cell-label"><span>Cell equals</span>
-            <select aria-label={`Rule column ${activeIndex + 1}`} disabled={busy} value={cell.column}
-              on:change={event => iocEditor.updateCell(id, { column: event.currentTarget.value })}>
+            <ColumnSelect aria-label={`Rule column ${activeIndex + 1}`} disabled={busy} value={cell.column}
+              {columns} labels={$columnLabels} choose={column => iocEditor.updateCell(id, { column })}>
               {#if !columnIds.has(cell.column)}<option value={cell.column}>{cell.column} (unavailable)</option>{/if}
-              {#each columns as column}<option value={column}>{$columnLabels.get(column) ?? column}</option>{/each}
-            </select>
+            </ColumnSelect>
             <select aria-label="Cell type" disabled={busy} value={cell.kind ?? ''}
               on:change={event => iocEditor.updateCell(id, { kind: IOC_CELL_TYPES.find(type => type === event.currentTarget.value) })}>
               <option value="">Any type</option>
@@ -336,8 +336,8 @@
   .ioc-list-flag.flag-suspicious { color: var(--flag-suspicious-text); }
   .ioc-list-flag.flag-critical, .ioc-list-flag:not(.flag-safe):not(.flag-suspicious) { color: var(--flag-critical-text); }
   .ioc-cell-label { display: grid; grid-template-columns: auto minmax(0, 1fr) 82px; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 11px; }
-  .ioc-editor textarea, .ioc-editor select { box-sizing: border-box; min-width: 0; max-width: 100%; width: 100%; padding: 4px 6px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface); color: var(--fg); font-size: 11px; }
-  .ioc-editor textarea:focus-visible, .ioc-editor select:focus-visible, .ioc-select:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+  .ioc-editor textarea, .ioc-editor :global(select) { box-sizing: border-box; min-width: 0; max-width: 100%; width: 100%; padding: 4px 6px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface); color: var(--fg); font-size: 11px; }
+  .ioc-editor textarea:focus-visible, .ioc-editor :global(select:focus-visible), .ioc-select:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
   .ioc-query { display: flex; align-items: flex-start; flex: 1; min-width: 0; }
   .ioc-labels textarea, .ioc-query textarea { font-family: inherit; line-height: 14px; resize: none; scrollbar-width: none; }
   .ioc-cell-value { flex: 1; min-height: 40px; resize: none; font-family: var(--font-mono); }

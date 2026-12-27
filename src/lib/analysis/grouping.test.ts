@@ -789,7 +789,7 @@ try {
 } finally { panel.$destroy(); }
 `));
 
-test('keyboard removal hands focus to the adjacent level or the add-level selector', () => runSvelteTest(String.raw`
+test('keyboard grouping keeps focus when the level selectors change', () => runSvelteTest(String.raw`
 const columns=['first','middle','last'];
 globalThis.document={body:{},activeElement:null};
 globalThis.__annotations=writable({});
@@ -810,8 +810,7 @@ const cases=[
 for(const item of cases){
  const component=await mountHeadless(Panel,{groupColumns:item.levels});
  const changes=[];
- component.$inject_state({panel:{isConnected:true,querySelector:selector=>({focus:()=>changes.push(selector)})},
-  nextLevelSelect:{focus:()=>changes.push('#group-next-column')}});
+ component.$inject_state({panel:{isConnected:true,querySelector:selector=>({focus:()=>changes.push(selector)})}});
  const trigger={};
  document.activeElement=trigger;
  const event={detail:item.detail??0,currentTarget:trigger};
@@ -823,4 +822,15 @@ for(const item of cases){
  assert.deepEqual(changes,item.focus===null?[]:[item.focus]);
  component.$destroy();
 }
+const component=await mountHeadless(Panel,{groupColumns:[]});
+const option=document.activeElement={};
+const select={isConnected:true,contains:node=>node===option};
+let focused;
+component.$inject_state({panel:{isConnected:true,querySelector:selector=>select.isConnected
+ ? select : {focus:()=>focused=selector}}});
+const adding=component.$capture_state().addLevel('first');
+select.isConnected=false;
+await adding;
+assert.equal(focused,'#group-next-column','a native picker may focus its selected option');
+component.$destroy();
 `));

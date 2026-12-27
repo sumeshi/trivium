@@ -9,13 +9,15 @@
   // Native pickers can blur the select while their menu is still open.
   let expanded = false;
   const expand = () => { expanded = true; };
-  $: choices = expanded || columns.length <= FULL_COLUMN_LIMIT ? columns : columns.filter(id => id === value);
+  $: choices = expanded || columns.length <= FULL_COLUMN_LIMIT ? columns : columns.includes(value) ? [value] : [];
 </script>
 
 <select {...$$restProps} {value} on:pointerdown={expand} on:focus={expand}
   on:change={event => choose(event.currentTarget.value)}>
   <slot />
-  {#each choices as column}
-    <option value={column}>{labels.get(column) ?? column}</option>
-  {/each}
+  <slot name="options" {choices} {labels}>
+    {#each choices as column}
+      <option value={column}>{labels.get(column) ?? column}</option>
+    {/each}
+  </slot>
 </select>

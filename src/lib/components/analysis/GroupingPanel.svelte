@@ -32,7 +32,6 @@
   export let resultReady = true;
   let panel: HTMLElement | null = null;
   let pageControls: HTMLElement;
-  let nextLevelSelect: HTMLSelectElement | undefined;
   let tree: GroupTreeResponse | null = null;
   let treeScope: GroupTreeArgs | null = null;
   let expanded = new Set<GroupTreeNode>();
@@ -49,7 +48,6 @@
   onDestroy(() => { links.invalidate(); treeRead.dispose(); });
 
   $: columns = $projectDetail?.columns ?? [];
-  $: timeChoices = datetimeAnalysisColumns(columns, $projectDetail?.column_kinds);
   $: effectiveTimeColumn = columns.includes(timeColumn) ? timeColumn : "";
   $: projectId = $projectDetail?.project.meta.id ?? "";
   $: availableColumns = columns.filter((name) => !groupColumns.includes(name));
@@ -102,6 +100,9 @@
     await tick();
   }
 
+  const levelSelect = (index = -1) =>
+    panel?.querySelector<HTMLSelectElement>(index < 0 ? "#group-next-column" : `#group-level-${index}`);
+
   async function restoreGroupingFocus(event: MouseEvent | undefined, index: number, keepTrigger = false) {
     if (event?.detail !== 0) return;
     const trigger = event.currentTarget as HTMLButtonElement;
@@ -109,8 +110,7 @@
     await tick();
     const active = document.activeElement;
     if (!panel?.isConnected || (active && active !== trigger && active !== document.body)) return;
-    const level = index < 0 ? nextLevelSelect : panel.querySelector<HTMLElement>(`#group-level-${index}`);
-    const target = keepTrigger && trigger.isConnected && !trigger.disabled ? trigger : level;
+    const target = keepTrigger && trigger.isConnected && !trigger.disabled ? trigger : levelSelect(index);
     target?.focus();
   }
 
@@ -127,17 +127,16 @@
     if (groupColumns[index] === column || !columns.includes(column) || groupColumns.some((name, position) => position !== index && name === column)) return;
     setLevels(groupColumns.map((name, position) => position === index ? column : name));
     await tick();
-    if (panel?.isConnected) panel.querySelector<HTMLElement>(`#group-level-${index}`)?.focus({ preventScroll: true });
+    if (panel?.isConnected) levelSelect(index)?.focus({ preventScroll: true });
   }
 
-  async function addLevel(event: Event) {
-    const select = event.currentTarget as HTMLSelectElement;
-    const hadFocus = document.activeElement === select;
-    await groupByColumn(select.value);
-    if (!hadFocus || select.isConnected || !nextLevelSelect) return;
-    const nextFocus = nextLevelSelect.disabled
-      ? panel?.querySelector<HTMLElement>(`#group-level-${groupColumns.length - 1}`)
-      : nextLevelSelect;
+  async function addLevel(column: string) {
+    const select = levelSelect();
+    const hadFocus = select?.contains(document.activeElement);
+    await groupByColumn(column);
+    if (!hadFocus || select?.isConnected || !panel?.isConnected) return;
+    const next = levelSelect();
+    const nextFocus = next?.disabled ? levelSelect(groupColumns.length - 1) : next;
     nextFocus?.focus({ preventScroll: true });
   }
 
@@ -307,21 +306,21 @@
   <div class="add-level">
     <!-- WebKit can suppress a second change at the same option index after an addition. -->
     {#key groupColumns.length}
-      <select id="group-next-column" bind:this={nextLevelSelect} value="" aria-label="Group column"
-        on:change={addLevel} disabled={availableColumns.length === 0 || groupColumns.length >= MAX_GROUP_LEVELS}>
+      <ColumnSelect id="group-next-column" value="" aria-label="Group column"
+        columns={availableColumns} labels={$columnLabels} choose={addLevel}
+        disabled={availableColumns.length === 0 || groupColumns.length >= MAX_GROUP_LEVELS}>
         <option value="" disabled>Add level…</option>
-        {#each availableColumns as name (name)}
-          <option value={name}>{$columnLabels.get(name) ?? name}</option>
-        {/each}
-      </select>
+      </ColumnSelect>
     {/key}
   </div>
   {#if groupColumns.length > 0}
     <label class="group-time-column" title="Missing and invalid timestamps are excluded from the first and last times. All matching rows count.">
       Time column
-      <select aria-label="Group time column" bind:value={timeColumn}>
-        <TimeColumnOptions choices={timeChoices} labels={$columnLabels} empty="No time range" />
-      </select>
+      <ColumnSelect {columns} labels={$columnLabels} value={effectiveTimeColumn} aria-label="Group time column"
+        choose={column => timeColumn = column}>
+        <TimeColumnOptions slot="options" let:choices let:labels {labels} empty="No time range"
+          choices={datetimeAnalysisColumns(choices, $projectDetail?.column_kinds)} />
+      </ColumnSelect>
     </label>
   {/if}
   {#if $groupSelection}
@@ -422,9 +421,9 @@
   .group-path-actions { flex-wrap: wrap; }
   .group-result-actions, .level-actions { margin-inline-start: auto; }
   .section-label { font-weight: 600; color: var(--fg); font-size: 10px; }
-  .add-level select { width: 100%; min-width: 0; }
+  .add-level :global(select) { width: 100%; min-width: 0; }
   .group-time-column { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--muted); font-size: 11px; }
-  .group-time-column select { flex: 1; min-width: 0; }
+  .group-time-column :global(select) { flex: 1; min-width: 0; }
   .icon-button { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 24px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 3px; background: transparent; color: var(--muted); }
   .icon-button:hover:not(:disabled, [aria-disabled="true"]), .text-button:hover:not(:disabled) { color: var(--fg); background: var(--accent-soft); }
   .icon-button[aria-disabled="true"]:not(:disabled) { opacity: .45; cursor: default; }
