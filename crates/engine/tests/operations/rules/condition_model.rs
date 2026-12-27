@@ -108,7 +108,7 @@ fn tag_wire_shape_is_disjoint_from_source_and_group_predicates() {
         serde_json::json!({"tag":" * | 日本語 ","negated":true})
     );
     assert_roundtrip(&node);
-    assert!(node.columns().is_empty());
+    node.visit_columns(&mut |_| panic!("a tag has no source columns"));
     for input in [
         r#"{"tag":"review","column":"tag","op":"eq"}"#,
         r#"{"tag":"review","kind":"and","children":[]}"#,

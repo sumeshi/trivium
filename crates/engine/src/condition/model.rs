@@ -88,13 +88,6 @@ impl Node {
         }
     }
 
-    /// Column names referenced by this tree, in traversal order.
-    pub fn columns(&self) -> Vec<&str> {
-        let mut columns = Vec::new();
-        self.visit_columns(&mut |column| columns.push(column));
-        columns
-    }
-
     pub(crate) fn reads_tags(&self) -> bool {
         match self {
             Self::Tag(_) => true,

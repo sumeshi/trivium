@@ -121,15 +121,6 @@ pub struct PresetData {
     pub unknown_columns: Vec<String>,
 }
 
-/// Collects explicit column references. An unscoped rule uses Search in at runtime.
-pub fn extract_columns(node: &Node) -> Vec<String> {
-    node.columns()
-        .into_iter()
-        .filter(|column| !column.is_empty())
-        .map(str::to_string)
-        .collect()
-}
-
 /// Writes the current view as a portable preset file.
 pub fn save_preset(store: &ProjectsStore, payload: SavePresetPayload) -> Result<(), AppError> {
     let (meta, _) = store.project_data(&payload.project_id)?;
@@ -215,87 +206,56 @@ fn resolve_columns(
     if let Some(filters) = &preset.filters {
         validate_qualified_search(&filters.search, target, Some(&preset.columns))?;
     }
-    let mut references = preset
-        .condition
-        .as_ref()
-        .map(extract_columns)
-        .unwrap_or_default();
-    references.extend(preset.hidden_columns.iter().cloned());
-    references.extend(
-        preset
-            .filters
-            .iter()
-            .flat_map(|filters| filters.search_columns.iter())
-            .cloned(),
-    );
-    references.extend(preset.sort_key.iter().cloned());
-    references.extend(preset.column_order.iter().flatten().cloned());
-    references.extend(
-        preset
-            .column_widths
-            .iter()
-            .flat_map(|widths| widths.keys())
-            .cloned(),
-    );
-    let mut ids = HashMap::new();
+    let mut ids = HashMap::with_capacity(preset.columns.len());
     for (index, column) in preset.columns.iter().enumerate() {
-        if ids.insert(column.id.to_lowercase(), index).is_some() {
+        let destination = if same_sources {
+            Some(&target[index])
+        } else {
+            targets.get(&column.source_key()).copied().flatten()
+        };
+        if ids
+            .insert(column.id.to_lowercase(), (column, destination))
+            .is_some()
+        {
             return Err(AppError::Message("Invalid preset column mapping.".into()));
         }
     }
-    let mut mapping = HashMap::new();
     let mut missing = Vec::new();
-    for reference in references {
-        let Some(&index) = ids.get(&reference.to_lowercase()) else {
-            missing.push(reference);
-            continue;
-        };
-        let column = if same_sources {
-            &target[index]
-        } else {
-            let source = &preset.columns[index].source;
-            targets
-                .get(&preset.columns[index].source_key())
-                .copied()
-                .flatten()
-                .ok_or_else(|| {
-                    AppError::Message(format!("Preset column is missing or ambiguous: {source}"))
-                })?
-        };
-        mapping.insert(reference, column.id.clone());
-    }
-    let remap = |column: &mut String| {
-        if let Some(id) = mapping.get(column.as_str()) {
-            column.clone_from(id);
+    let mut remap = |id: &mut String| {
+        match ids.get(id.as_str()).or_else(|| ids.get(&id.to_lowercase())) {
+            Some((_, Some(column))) => id.clone_from(&column.id),
+            Some((column, None)) => {
+                return Err(AppError::Message(format!(
+                    "Preset column is missing or ambiguous: {}",
+                    column.source
+                )));
+            }
+            None => missing.push(id.clone()),
         }
+        Ok(())
     };
     if let Some(condition) = &mut preset.condition {
-        remap_condition(condition, &remap);
+        remap_condition(condition, &mut remap)?;
     }
-    for column in &mut preset.hidden_columns {
-        remap(column);
-    }
+    preset.hidden_columns.iter_mut().try_for_each(&mut remap)?;
     if let Some(filters) = &mut preset.filters {
         if let Some(columns) = joined_scope {
             filters.search_columns = columns;
         } else {
-            filters.search_columns.iter_mut().for_each(&remap);
+            filters.search_columns.iter_mut().try_for_each(&mut remap)?;
         }
     }
     if let Some(column) = &mut preset.sort_key {
-        remap(column);
+        remap(column)?;
     }
     if let Some(order) = &mut preset.column_order {
-        order.iter_mut().for_each(&remap);
+        order.iter_mut().try_for_each(&mut remap)?;
     }
     if let Some(widths) = &mut preset.column_widths {
-        *widths = std::mem::take(widths)
-            .into_iter()
-            .map(|(mut column, width)| {
-                remap(&mut column);
-                (column, width)
-            })
-            .collect();
+        for (mut column, width) in std::mem::take(widths) {
+            remap(&mut column)?;
+            widths.insert(column, width);
+        }
     }
     missing.sort();
     missing.dedup();
@@ -355,12 +315,12 @@ fn joins_source(node: &Node) -> bool {
 }
 
 fn validate_preset(preset: &PresetFile) -> Result<(), AppError> {
-    let unique_columns = |columns: Vec<&str>| {
+    fn unique_columns<'a>(columns: impl IntoIterator<Item = &'a String>) -> bool {
         let mut seen = HashSet::new();
         columns
             .into_iter()
             .all(|column| !column.trim().is_empty() && seen.insert(column.to_lowercase()))
-    };
+    }
     let filters = preset.filters.as_ref();
     QuerySpec {
         sort_direction: preset.sort_direction.clone(),
@@ -378,7 +338,7 @@ fn validate_preset(preset: &PresetFile) -> Result<(), AppError> {
         &preset.patterns,
     )?;
     if let Some(filters) = filters {
-        if !unique_columns(filters.search_columns.iter().map(String::as_str).collect()) {
+        if !unique_columns(&filters.search_columns) {
             return Err(AppError::InvalidInput(
                 "Invalid preset search columns.".into(),
             ));
@@ -386,14 +346,14 @@ fn validate_preset(preset: &PresetFile) -> Result<(), AppError> {
         validate_qualified_search(&filters.search, &preset.columns, None)?;
     }
     if let Some(order) = &preset.column_order {
-        if !unique_columns(order.iter().map(String::as_str).collect()) {
+        if !unique_columns(order) {
             return Err(AppError::InvalidInput(
                 "Invalid preset column order.".into(),
             ));
         }
     }
     if let Some(widths) = &preset.column_widths {
-        if !unique_columns(widths.keys().map(String::as_str).collect())
+        if !unique_columns(widths.keys())
             || widths
                 .values()
                 .any(|width| !width.is_finite() || *width <= 0.0)
@@ -406,15 +366,17 @@ fn validate_preset(preset: &PresetFile) -> Result<(), AppError> {
     Ok(())
 }
 
-fn remap_condition(node: &mut Node, remap: &impl Fn(&mut String)) {
+fn remap_condition(
+    node: &mut Node,
+    remap: &mut impl FnMut(&mut String) -> Result<(), AppError>,
+) -> Result<(), AppError> {
     match node {
-        Node::Condition(condition) => remap(&mut condition.column),
-        Node::Format(condition) => condition.columns.iter_mut().for_each(remap),
-        Node::Tag(_) => {}
-        Node::Group(group) => {
-            for child in &mut group.children {
-                remap_condition(child, remap);
-            }
-        }
+        Node::Condition(condition) if !condition.column.is_empty() => remap(&mut condition.column),
+        Node::Format(condition) => condition.columns.iter_mut().try_for_each(remap),
+        Node::Tag(_) | Node::Condition(_) => Ok(()),
+        Node::Group(group) => group
+            .children
+            .iter_mut()
+            .try_for_each(|child| remap_condition(child, remap)),
     }
 }

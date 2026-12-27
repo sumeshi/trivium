@@ -281,8 +281,8 @@ fn preset_reports_unknown_columns_case_insensitively() {
             project_id: id_a,
             name: None,
             condition: Some(condition),
-            hidden_columns: Vec::new(),
-            sort_key: None,
+            hidden_columns: vec!["absent".into()],
+            sort_key: Some("absent".into()),
             sort_direction: None,
             column_order: None,
             column_widths: None,
@@ -292,7 +292,7 @@ fn preset_reports_unknown_columns_case_insensitively() {
     .expect("save failed");
 
     let loaded = load_preset(&store, load_payload(Some(id_b), &destination)).expect("load failed");
-    assert_eq!(loaded.unknown_columns, vec!["orwell".to_string()]);
+    assert_eq!(loaded.unknown_columns, ["absent", "orwell"]);
 }
 
 #[test]
