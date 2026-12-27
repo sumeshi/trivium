@@ -308,14 +308,17 @@ impl AnalysisSource {
             (RowSet::Ids { ids, .. }, _) if ids.len() >= total => {
                 ProjectBatchReader::open(path, &projection)
             }
-            (RowSet::Ids { ids, .. }, Some((selected, job))) if ids.len() > total / 2 => {
-                ProjectBatchReader::for_dense_rows(
-                    path,
-                    &projection,
+            (
+                RowSet::Ids {
                     ids,
-                    |id| selected.contains(id),
-                    job,
-                )
+                    source_order: true,
+                },
+                _,
+            ) => ProjectBatchReader::for_sorted_rows(path, &projection, ids),
+            (RowSet::Ids { ids, .. }, Some((selected, job)))
+                if SelectedRows::prefer_bitmap(total, ids.len()) =>
+            {
+                ProjectBatchReader::for_bitmap(path, &projection, |rows| selected.spans(rows), job)
             }
             (RowSet::Ids { ids, .. }, _) => ProjectBatchReader::for_rows(path, &projection, ids),
         };

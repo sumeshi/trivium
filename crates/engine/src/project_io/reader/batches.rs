@@ -46,27 +46,25 @@ impl Batches {
         Self::Selected(batches)
     }
 
-    pub(super) fn for_bitmap(
+    pub(super) fn for_bitmap<I: DoubleEndedIterator<Item = Range<usize>>>(
         mut group: Range<usize>,
-        contains: &impl Fn(usize) -> bool,
+        spans: &impl Fn(Range<usize>) -> I,
         job: &JobContext,
     ) -> Result<Self> {
         let mut batches = Vec::new();
+        let batch_end = |start: usize| start.saturating_add(PROJECT_BATCH_ROWS).min(group.end);
         while !group.is_empty() {
             job.check_cancelled()?;
-            let Some(start) = group
-                .by_ref()
-                .take(PROJECT_BATCH_ROWS)
-                .find(|&id| contains(id))
-            else {
+            let limit = batch_end(group.start);
+            let Some(first) = spans(group.start..limit).next() else {
+                group.start = limit;
                 continue;
             };
-            let end = start.saturating_add(PROJECT_BATCH_ROWS).min(group.end);
-            let last = (group.start..end)
-                .rfind(|&id| contains(id))
-                .unwrap_or(start);
-            batches.push(start..last + 1);
-            group.start = end;
+            group.start = batch_end(first.start);
+            let end = spans(first.end..group.start)
+                .next_back()
+                .map_or(first.end, |last| last.end);
+            batches.push(first.start..end);
         }
         Ok(Self::Selected(batches))
     }

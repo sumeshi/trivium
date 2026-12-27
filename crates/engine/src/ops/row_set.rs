@@ -372,6 +372,28 @@ impl SelectedRows {
         Ok(words)
     }
 
+    pub(super) fn prefer_bitmap(total: usize, count: usize) -> bool {
+        count >= total.div_ceil(64)
+    }
+
+    /// First through last hit in each nonempty word, clipped to the requested rows.
+    pub(super) fn spans(
+        &self,
+        rows: Range<usize>,
+    ) -> impl DoubleEndedIterator<Item = Range<usize>> + '_ {
+        let end = rows.end.min(self.total);
+        let start = rows.start.min(end);
+        (start / 64..end.div_ceil(64)).filter_map(move |i| {
+            let base = i * 64;
+            let mut word = self.words.as_ref().map_or(u64::MAX, |words| words[i]);
+            word &= u64::MAX << start.saturating_sub(base);
+            word &= u64::MAX >> (64 - (end - base).min(64));
+            (word != 0).then(|| {
+                base + word.trailing_zeros() as usize..base + (64 - word.leading_zeros() as usize)
+            })
+        })
+    }
+
     /// Enumerate unique source IDs or their complement, whichever the caller needs.
     pub(super) fn ordered_ids(
         total: usize,
@@ -380,7 +402,7 @@ impl SelectedRows {
         job: &JobContext,
     ) -> Result<Vec<usize>, AppError> {
         // Keep the smaller sort buffer for sparse results.
-        if !complement && ids.len() < total.div_ceil(64) {
+        if !complement && !Self::prefer_bitmap(total, ids.len()) {
             return super::query::source_order(ids, job);
         }
         let words = Self::bitmap(total, ids, complement, job)?;
@@ -411,6 +433,16 @@ impl SelectedRows {
                 .as_ref()
                 .is_none_or(|words| words[id / 64] & (1 << (id % 64)) != 0)
     }
+}
+
+#[test]
+fn bitmap_spans_skip_empty_words_and_clip_both_edges() {
+    let rows =
+        SelectedRows::from_ids(201, &[0, 3, 63, 128, 191, 195, 200], &JobContext::none()).unwrap();
+    assert!(rows.spans(1..200).eq([3..64, 128..192, 195..196]));
+    assert!(rows.spans(64..128).next().is_none());
+    assert!(rows.spans(63..63).next().is_none());
+    assert_eq!(rows.spans(129..usize::MAX).next_back(), Some(195..201));
 }
 
 #[test]

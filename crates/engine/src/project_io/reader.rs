@@ -127,23 +127,19 @@ impl ProjectBatchReader {
         Ok((reader, sorted))
     }
 
-    fn for_sorted_rows(path: &Path, columns: &[String], rows: &[usize]) -> Result<Self> {
+    pub(crate) fn for_sorted_rows(path: &Path, columns: &[String], rows: &[usize]) -> Result<Self> {
         Self::select(path, columns, |group| Ok(Batches::for_rows(group, rows)))
     }
 
-    /// Preserve the original order without copying a dense, unordered selection.
-    pub(crate) fn for_dense_rows(
+    /// Plan reads in source order without copying or sorting the displayed IDs.
+    pub(crate) fn for_bitmap<I: DoubleEndedIterator<Item = Range<usize>>>(
         path: &Path,
         columns: &[String],
-        rows: &[usize],
-        contains: impl Fn(usize) -> bool,
+        spans: impl Fn(Range<usize>) -> I,
         job: &JobContext,
     ) -> Result<Self> {
-        if rows.is_sorted() {
-            return Self::for_sorted_rows(path, columns, rows);
-        }
         Self::select(path, columns, |group| {
-            Batches::for_bitmap(group, &contains, job)
+            Batches::for_bitmap(group, &spans, job)
         })
     }
 
