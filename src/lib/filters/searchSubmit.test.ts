@@ -202,6 +202,26 @@ assert.equal(get(workspace.selectedCount),0);
 status.$destroy();project.$destroy();
 `));
 
+test('checking or clearing every flag preserves the current result and saves the picker state', () => runSvelteTest(projectFixture + String.raw`
+const select=async flags=>{workspace.flagFilter.set(flags);await tick();expireSearch();await settle();};
+workspace.scrollTop.set(23*get(workspace.rowHeight));
+workspace.toggleRowSelection(7);
+const reads=requests.length;
+for(const flags of ['safe|suspicious|critical|none','all']){
+ await select(flags);
+ const {view,rowSelection}=project.snapshotSession();
+ assert.equal(view.flagFilter,flags);
+ assert.equal(view.logicalRow,23);
+ assert.deepEqual([...rowSelection.ids],[7]);
+ assert.equal(requests.length,reads);
+}
+await select('safe');
+assert.equal(requests.length,reads+1);
+assert.equal(get(workspace.selectedCount),0);
+assert.equal(get(workspace.scrollTop),0);
+project.$destroy();
+`));
+
 test('Enter flushes one pending search with the latest scope and rules without restarting unchanged results', () => runSvelteTest(projectFixture + String.raw`
 const Search=await compileHeadless('filters/SearchControls');
 const search=await mountHeadless(Search);

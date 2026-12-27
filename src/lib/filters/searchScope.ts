@@ -1,4 +1,5 @@
 import type { ConditionNode, QueryFilters } from "../types.ts";
+import { isUnrestrictedFlagFilter } from "./flagFilters.ts";
 
 export function emptyFilters(): QueryFilters {
   return { search: "", flagFilter: "all", bookmarkedOnly: false, searchColumns: [], condition: null };
@@ -16,7 +17,8 @@ export function conditionKey(node: ConditionNode | null): string {
 
 export function filterIdentity(filters: QueryFilters, condition = conditionKey(filters.condition)) {
   const { search, searchColumns, flagFilter, bookmarkedOnly } = filters;
-  return { search, scope: JSON.stringify(searchColumns), flagFilter, bookmarkedOnly, condition };
+  return { search, scope: JSON.stringify(searchColumns),
+    flagFilter: isUnrestrictedFlagFilter(flagFilter) ? "all" : flagFilter, bookmarkedOnly, condition };
 }
 
 export const MAX_SEARCH_BYTES = 64 * 1024;
