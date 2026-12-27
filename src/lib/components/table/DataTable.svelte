@@ -117,8 +117,9 @@
 
   $: annotationLayout = annotationColumnLayout($noteColumnWidth, $tableWidth, $visibleColumns.length > 0);
   $: stickyWidth = annotationLayout.pinnedWidth;
+  $: dataStart = annotationLayout.dataStart;
   $: columnLayout = tableColumnLayout($orderedColumns, $visibleColumns,
-    $visibleColumns.map(column => $columnWidths.get(column) ?? MIN_DATA_WIDTH), $frozenThrough, annotationLayout.dataStart);
+    $visibleColumns.map(column => $columnWidths.get(column) ?? MIN_DATA_WIDTH), $frozenThrough, dataStart);
   $: lastFrozen = columnLayout.columns[columnLayout.frozenCount - 1]?.id ?? null;
   $: focusedColumn = focusedColumnId ? columnLayout.byId.get(focusedColumnId) : undefined;
   $: frozenViewport = {
