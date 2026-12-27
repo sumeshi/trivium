@@ -77,21 +77,18 @@ export type CellCaches = {
   cellBytes: number;
 };
 
-/**
- * Builds the display cache from the backend cell DTOs.
- *
- * A truncated display value gets a trailing "…" so the table never presents a
- * preview as a complete value. The source cells retain the raw prefix for the
- * dialog's initial hint; copying and filtering fetch the full value on demand.
- */
+export function previewText(cell: Cell): string {
+  const text = displayText(cell);
+  return cell.truncated ? `${text}…` : text;
+}
+
 export function buildCellCaches(
   cells: Record<string, Cell> | null | undefined
 ): CellCaches {
   const displayCache: Record<string, string> = Object.create(null);
   let cellBytes = 0;
   for (const [column, cell] of Object.entries(cells ?? {})) {
-    const text = displayText(cell);
-    const display = cell.truncated ? `${text}…` : text;
+    const display = previewText(cell);
     const preview = copyText(cell);
     displayCache[column] = display;
     cellBytes += display.length + preview.length + (cell.datetime_nanos?.length ?? 0);

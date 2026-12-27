@@ -1,6 +1,6 @@
 import { isDecodeFormat, decodeText, type DecodeFormat } from './decode.ts';
 import type { Cell } from '../types';
-import { displayText } from '../ipcValues.ts';
+import { previewText } from '../ipcValues.ts';
 import { formatTimelineNanos, parseTimelineNanos } from '../analysis/timelineRange.ts';
 
 export type UtcOffset = `${'+' | '-'}${string}`;
@@ -77,14 +77,14 @@ export function formatColumnCell(cell: Cell | null | undefined, format: ColumnDi
   if (!cell) return { text: '' };
   const previous = cache.get(cell);
   if (previous?.format === format) return previous.result;
-  const original = displayText(cell);
+  const original = previewText(cell);
   let result: FormattedCell;
   if (cell.kind === 'null' || cell.kind === 'missing') {
     result = { text: original };
   } else if (isDecodeFormat(format)) {
     const decoded = cell.kind === 'string' ? decodeText(cell.text ?? '', format, cell.truncated) : null;
-    const text = decoded === null ? original : displayText({ ...cell, text: decoded });
-    result = { text: cell.truncated ? text + '…' : text, decoded: decoded ?? undefined };
+    const text = decoded === null ? original : previewText({ ...cell, text: decoded });
+    result = { text, decoded: decoded ?? undefined };
   } else if (cell.datetime_nanos != null) {
     try {
       const precision = cell.datetime_fraction_digits ?? fractionalDigits(original);
@@ -96,7 +96,7 @@ export function formatColumnCell(cell: Cell | null | undefined, format: ColumnDi
       result = { text: original, error: 'Timestamp is outside the display range.' };
     }
   } else if (cell.truncated) {
-    result = { text: `${original}…`, error: 'Timestamp preview is truncated.' };
+    result = { text: original, error: 'Timestamp preview is truncated.' };
   } else if (/^\p{White_Space}*$/u.test(cell.text ?? '')) {
     result = { text: cell.text ?? '' };
   } else {

@@ -1,7 +1,7 @@
 import { columnBadge, formatColumnCell, type ColumnDisplayFormat } from './columnDisplay.ts';
 import { projectedPageSize } from '../table/pageCache.ts';
 import { clampDataWidth, MAX_DATA_WIDTH, type CachedRow } from '../table/state.ts';
-import { buildCellCaches } from '../ipcValues.ts';
+import { previewText } from '../ipcValues.ts';
 import type { ProjectRow } from '../types';
 
 const pixels = (value: string) => Number.parseFloat(value) || 0;
@@ -134,13 +134,20 @@ export async function visibleColumnWidths({ viewport, header, columns, labels, f
   const samples = rows.map(row => ({
     position: Number(row.dataset.position), index: Number(row.dataset.rowIndex),
   })).sort((a, b) => a.position - b.position);
-  const include = (id: string, row: Pick<CachedRow, 'cells' | 'displayCache'>) => {
+  // Measurements depend on the current font and are valid only for this fit.
+  const measured = new Map<string, number>();
+  const include = (id: string, row: ProjectRow, cached?: string) => {
     const width = widths.get(id)!;
     if (width >= MAX_DATA_WIDTH) return;
-    if (!Object.hasOwn(row.displayCache, id)) throw new Error('Some column previews are unavailable. Try auto-fit again.');
+    if (!Object.hasOwn(row.cells, id)) throw new Error('Some column previews are unavailable. Try auto-fit again.');
     const format = formats[id];
-    const text = format ? formatColumnCell(row.cells[id], format).text : row.displayCache[id];
-    widths.set(id, Math.max(width, clampDataWidth(fitted(cellWidth(text) + padding))));
+    const text = format ? formatColumnCell(row.cells[id], format).text : cached ?? previewText(row.cells[id]);
+    let size = measured.get(text);
+    if (size === undefined) {
+      size = clampDataWidth(fitted(cellWidth(text) + padding));
+      if (text.length <= 128 && measured.size < 512) measured.set(text, size);
+    }
+    widths.set(id, Math.max(width, size));
   };
 
   const deferred: string[] = [];
@@ -156,7 +163,7 @@ export async function visibleColumnWidths({ viewport, header, columns, labels, f
         deferred.push(id);
         break;
       }
-      include(id, row);
+      include(id, row, row.displayCache[id]);
     }
   }
   if (!deferred.length) return widths;
@@ -176,10 +183,7 @@ export async function visibleColumnWidths({ viewport, header, columns, labels, f
       if (page.length !== end - start || page.some((row, i) => row.row_index !== samples[start + i].index)) {
         throw new Error('The visible rows changed. Try auto-fit again.');
       }
-      for (const row of page) {
-        const sample = { cells: row.cells, ...buildCellCaches(row.cells) };
-        for (const id of batch) include(id, sample);
-      }
+      for (const row of page) for (const id of batch) include(id, row);
       start = end;
     }
   }

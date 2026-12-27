@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
   import type { Cell } from '../../types';
-  import { displayText } from '../../ipcValues';
+  import { previewText } from '../../ipcValues';
   import { isDecodeFormat, type DecodeFormat } from '../../columns/decode';
   import { decodeLabels, formatColumnCell, type ColumnDisplayFormat } from '../../columns/columnDisplay';
   import { modal } from '../../utils/dialogBackdrop';
@@ -41,7 +41,7 @@
         <tbody>
           {#each preview as { cell, display }}
             <tr>
-              <td><code>{displayText(cell)}{cell.truncated ? '…' : ''}</code></td>
+              <td><code>{previewText(cell)}</code></td>
               <td><code>{display.text}</code></td>
             </tr>
           {/each}

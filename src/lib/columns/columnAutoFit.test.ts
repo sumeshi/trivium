@@ -11,7 +11,10 @@ document.createRange = () => ({
   selectNodeContents(element) { this.width = element.width; },
   getBoundingClientRect() { return { width: this.width }; },
 });
-document.createElement = () => ({ getContext: () => ({ measureText: value => ({ width: value.length * 8 }) }) });
+const measurements = [];
+document.createElement = () => ({ getContext: () => ({
+  measureText(value) { measurements.push(value); return { width: value.length * 8 }; },
+}) });
 const element = (children = {}, style = {}) => ({
   ownerDocument: document, style, querySelector: selector => children[selector] ?? null,
 });
@@ -133,7 +136,8 @@ workspace.backend.set({ cancelRequest: async () => 0, queryProjectRows: async ar
   calls.push(args);
   if (delay) await delay.promise;
   return { offset: args.offset, result_token: 'snapshot', rows: [9, 2, changed ? 1 : 8].map(row_index => ({
-    row_index, cells: Object.fromEntries(args.pageColumns.map(id => [id, text(row_index === 8 ? 'twelve chars' : 'x')]))
+    row_index, cells: Object.fromEntries(args.pageColumns.map(id => [id,
+      { ...text(row_index === 8 ? 'twelve chars' : 'x'), truncated: id === 'field198' }]))
   })) };
 } });
 const { table, errors, fit } = await open(workspace);
@@ -143,6 +147,8 @@ const { offset, limit, sortKey, search, pageColumns } = calls[0];
 assert.deepEqual([offset, limit, sortKey, search], [1, 3, 'b', 'needle']);
 assert.deepEqual(pageColumns, ['a', ...columns.slice(3)]);
 const measured = get(workspace.columnWidths);
+assert.equal(measurements.filter(value => value === 'twelve chars').length, 1);
+assert.equal(measured.get('field198'), 130, 'the preview includes its truncation marker');
 assert.equal(measured.get('field199'), 122);
 changed = true;
 await fit();
