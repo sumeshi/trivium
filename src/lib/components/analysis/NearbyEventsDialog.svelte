@@ -35,14 +35,11 @@
     }
     reads = createReadScope();
     try {
-      const cells = await reads.run('nearby-time-column', api, requestId => api.getRowCells({
+      const valid = await reads.run('nearby-time-column', api, requestId => api.getRowTimeColumns({
         projectId, rowIndex, columnIds: unloadedTimeColumns, requestId,
       }));
       if (!active || get(projectDetail)?.project.meta.id !== projectId) return;
-      availableColumns = new Set([
-        ...availableColumns,
-        ...unloadedTimeColumns.filter(column => cells[column]?.datetime_nanos != null),
-      ]);
+      availableColumns = new Set([...availableColumns, ...valid]);
       columnId ||= timeColumns.find(column => availableColumns.has(column)) ?? '';
     } catch {
       if (active) lookupUnavailable = true;

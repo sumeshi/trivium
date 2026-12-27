@@ -123,6 +123,24 @@ fn custom_datetime_keys_match_in_page_and_full_cells_without_rewriting_values() 
         (None, "null", None, None),
         (None, "missing", None, None),
     ];
+    let time_columns = |row_index, column_ids| {
+        ops::cell::get_row_time_columns(
+            &store,
+            ops::cell::GetRowCellsPayload {
+                project_id: meta.id,
+                row_index,
+                column_ids: Some(column_ids),
+            },
+            &trivium_engine::jobs::JobContext::none(),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        time_columns(0, vec![id("label"), timestamp.clone()]),
+        [timestamp.clone()]
+    );
+    assert_eq!(time_columns(0, vec![auto.clone()]), [auto.clone()]);
+    assert!(time_columns(1, vec![timestamp.clone()]).is_empty());
     for search in [None, Some("label:event"), Some("label:event")] {
         let page = ops::rows::query_project_rows(
             &store,

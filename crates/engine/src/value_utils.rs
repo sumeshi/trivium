@@ -193,6 +193,17 @@ impl<'a> CellColumns<'a> {
         Ok(result)
     }
 
+    pub(crate) fn row_time_columns(&self, row_idx: usize) -> Result<Vec<String>, AppError> {
+        let mut ids = Vec::new();
+        self.visit_row(row_idx, |column, value, _, _| {
+            if datetime_value_nanos(value, column.datetime_format.as_ref()).is_some() {
+                ids.push(column.meta.id.clone());
+            }
+            Ok(())
+        })?;
+        Ok(ids)
+    }
+
     pub(crate) fn row_kinds(
         &self,
         row: usize,

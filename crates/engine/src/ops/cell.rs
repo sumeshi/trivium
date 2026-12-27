@@ -1,4 +1,4 @@
-//! On-demand full-cell and row fetches.
+//! On-demand cell, row and timestamp lookups.
 //!
 //! List pages carry truncated previews. The detail dialog and Copy call this
 //! operation with a project id and original row id to obtain untruncated
@@ -67,18 +67,10 @@ pub fn get_cell_with_job(
 ) -> Result<GetCellResponse, AppError> {
     job.check_cancelled()?;
     let meta = project_meta(store, payload.project_id)?;
-    get_cell_with_meta(store, &meta, payload.row_index, &payload.column_id, job)
-}
-
-pub(super) fn get_cell_with_meta(
-    store: &ProjectsStore,
-    meta: &ProjectMeta,
-    row_index: usize,
-    column_id: &str,
-    job: &JobContext,
-) -> Result<GetCellResponse, AppError> {
-    let column = meta.require_column(column_id)?;
-    let mut cells = read_cell_row(store, meta, row_index, &[column], job)?;
+    let column = meta.require_column(&payload.column_id)?;
+    let mut cells = read_cell_row(store, &meta, payload.row_index, &[column], job, |row| {
+        row.row_cells(0, None)
+    })?;
     cells
         .remove(&column.id)
         .ok_or_else(|| AppError::NotFound("Column not found.".into()))
@@ -97,6 +89,23 @@ pub fn get_row_cells_with_job(
     payload: GetRowCellsPayload,
     job: &JobContext,
 ) -> Result<GetRowCellsResponse, AppError> {
+    read_requested_row(store, payload, job, |row| row.row_cells(0, None))
+}
+
+pub fn get_row_time_columns(
+    store: &ProjectsStore,
+    payload: GetRowCellsPayload,
+    job: &JobContext,
+) -> Result<Vec<String>, AppError> {
+    read_requested_row(store, payload, job, |row| row.row_time_columns(0))
+}
+
+fn read_requested_row<T>(
+    store: &ProjectsStore,
+    payload: GetRowCellsPayload,
+    job: &JobContext,
+    read: impl FnOnce(&CellColumns<'_>) -> Result<T, AppError>,
+) -> Result<T, AppError> {
     job.check_cancelled()?;
     let meta = project_meta(store, payload.project_id)?;
     let requested = payload
@@ -120,7 +129,7 @@ pub fn get_row_cells_with_job(
             "Choose valid data columns for the row.".into(),
         ));
     }
-    read_cell_row(store, &meta, payload.row_index, &columns, job)
+    read_cell_row(store, &meta, payload.row_index, &columns, job, read)
 }
 
 #[derive(Debug, Deserialize)]
@@ -314,13 +323,14 @@ fn project_meta(store: &ProjectsStore, project_id: Uuid) -> Result<ProjectMeta, 
     Ok(store.project_data(&project_id)?.0)
 }
 
-fn read_cell_row(
+fn read_cell_row<T>(
     store: &ProjectsStore,
     meta: &ProjectMeta,
     row_index: usize,
     columns: &[&ColumnMeta],
     job: &JobContext,
-) -> Result<GetRowCellsResponse, AppError> {
+    read: impl FnOnce(&CellColumns<'_>) -> Result<T, AppError>,
+) -> Result<T, AppError> {
     let parquet_path = store.project_dir(&meta.id).join("data.parquet");
     if row_index >= meta.total_records {
         return Err(AppError::NotFound("Row not found.".into()));
@@ -331,8 +341,8 @@ fn read_cell_row(
     if row.height() != 1 {
         return Err(AppError::NotFound("Row not found.".into()));
     }
-    let cells =
-        CellColumns::for_project(&row, columns.iter().copied(), meta)?.row_cells(0, None)?;
+    let cells = CellColumns::for_project(&row, columns.iter().copied(), meta)?;
+    let result = read(&cells)?;
     job.check_cancelled()?;
-    Ok(cells)
+    Ok(result)
 }

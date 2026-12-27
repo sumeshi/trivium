@@ -91,6 +91,7 @@ fn main() {
             locate_project_row,
             get_cell,
             get_row_cells,
+            get_row_time_columns,
             get_comparison_rows,
             cancel_request_jobs,
             cancel_operation_request,

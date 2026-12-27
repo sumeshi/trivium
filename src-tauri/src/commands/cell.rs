@@ -42,6 +42,21 @@ pub async fn get_row_cells(
 }
 
 #[tauri::command]
+pub async fn get_row_time_columns(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    payload: GetRowCellsPayload,
+    request_id: Option<String>,
+) -> Result<Vec<String>, String> {
+    let store = state.projects.clone();
+    let project_id = Some(payload.project_id);
+    run_job_with_request(app, JobKind::Query, project_id, request_id, move |job| {
+        ops::cell::get_row_time_columns(&store, payload, &job)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn get_comparison_rows(
     app: tauri::AppHandle,
     state: State<'_, AppState>,

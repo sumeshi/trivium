@@ -510,6 +510,10 @@ class NativeBackend {
     return invokePayload("get_row_cells", args);
   }
 
+  getRowTimeColumns(args: GetRowCellsArgs): Promise<string[]> {
+    return invokePayload("get_row_time_columns", args);
+  }
+
   groupTree(args: GroupTreeArgs): Promise<GroupTreeResponse> {
     return invokePayload("group_tree", args);
   }

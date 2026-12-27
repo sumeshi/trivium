@@ -119,7 +119,7 @@ globalThis.__workspace = workspace;
 const calls = [], cancelled = [];
 let resolve;
 workspace.backend.set({
-  getRowCells: args => { calls.push(args); return new Promise(done => { resolve = done; }); },
+  getRowTimeColumns: args => { calls.push(args); return new Promise(done => { resolve = done; }); },
   cancelRequest: async owner => { cancelled.push(owner); return 1; },
 });
 workspace.projectDetail.set({project: {meta: {id: 'case', total_records: 2}},
@@ -145,21 +145,21 @@ for (const [cancel, loadedValid] of [[false, false], [true, false], [false, true
   dialog.$inject_state({dialog: {open: true, close(){this.open = false;}}});
   const intents = [];
   dialog.$on('submit', event => intents.push(event.detail));
-  const pending = dialog.$capture_state().resolveTimeColumn();
-  const {requestId, ...request} = calls.at(-1);
+  assert.equal(calls.length, 1);
+  const {requestId, ...request} = calls.shift();
   assert.ok(requestId);
   assert.deepEqual(request, {projectId: 'case', rowIndex: 1, columnIds: ['Sent', 'Received']});
   dialog.$capture_state().submit();
   assert.deepEqual(intents, [], 'a lookup in progress cannot dispatch an intent');
   if (cancel) dialog.$capture_state().cancel();
-  resolve({Sent: blank, Received: valid});
-  await pending;
+  resolve(loadedValid ? ['Received', 'Sent'] : ['Received']);
+  await new Promise(resolve => setImmediate(resolve));
   if (cancel) {
     assert.equal(dialog.$capture_state().columnId, '');
     assert.deepEqual(cancelled, [requestId]);
   } else {
     await tick();
-    assert.deepEqual(dialog.$capture_state().choices, loadedValid ? ['Created', 'Received'] : ['Received']);
+    assert.deepEqual(dialog.$capture_state().choices, loadedValid ? timeColumns : ['Received']);
     if (loadedValid) {
       assert.equal(dialog.$capture_state().columnId, 'Created');
       dialog.$inject_state({columnId: 'Received'});
@@ -189,9 +189,9 @@ workspace.hiddenColumns.set(new Set(['c199']));
 workspace.currentProjectId.set('case');
 const blank = {kind:'string',text:'blank',length:5,truncated:false};
 const calls = [];
-workspace.backend.set({getRowCells:async args=>{
+workspace.backend.set({getRowTimeColumns:async args=>{
   calls.push(args.columnIds);
-  return {c195:blank, c198:{...blank,datetime_nanos:'0'}};
+  return ['c198'];
 }});
 const table = await mountHeadless(await compileHeadless('table/DataTable'));
 assert.ok(table.$capture_state().hasDatetimeColumn);
@@ -210,8 +210,7 @@ dialog.$destroy(); table.$destroy(); workspace.dispose();
 
 test("Nearby with no valid timestamp stays open without submitting", () => runSvelteTest(String.raw`
 const projectDetail = writable({project: {meta: {id: 'case'}}, columns: ['Created', 'Received']});
-const blank = {kind: 'string', text: '', length: 0, truncated: false};
-const api = {getRowCells: async () => ({Received: blank})};
+const api = {getRowTimeColumns: async () => []};
 globalThis.__workspace = {projectDetail, backend: writable(api), columnLabels: writable(new Map()),
   createReadScope: () => ({run: (_key, _api, work) => work('request'), dispose(){}})};
 const dialog = await mountHeadless(await compileHeadless('analysis/NearbyEventsDialog'), {
