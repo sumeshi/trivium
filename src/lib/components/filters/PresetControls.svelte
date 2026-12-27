@@ -54,7 +54,7 @@
     }
     const service = $backend, meta = $projectDetail.project.meta;
     const projectId = meta.id, sourceName = meta.source_file_name || meta.name;
-    const layout = changedPresetLayout($projectDetail.columns, get(columnOrder), get(columnWidths), columnWidths.defaults);
+    const layout = changedPresetLayout($projectDetail.columns, get(columnOrder), columnWidths.snapshot());
     const snapshot = structuredClone({
       ...get(editableCondition),
       hiddenColumns: Array.from(get(hiddenColumns)),

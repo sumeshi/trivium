@@ -9,18 +9,12 @@ import { clampDataWidth } from "../table/state.ts";
 
 /** Omitted layout fields leave the destination case's presentation alone. */
 export function changedPresetLayout(
-  columns: readonly string[], order: readonly string[], widths: ReadonlyMap<string, number>,
-  defaultWidths: ReadonlyMap<string, number>,
+  columns: readonly string[], order: readonly string[], widths: Record<string, number>,
 ): Pick<PresetData, "columnOrder" | "columnWidths"> {
   const layout: Pick<PresetData, "columnOrder" | "columnWidths"> = {};
   const displayed = displayColumnOrder(columns, order);
   if (displayed.some((column, index) => column !== columns[index])) layout.columnOrder = displayed;
-  const changed: Record<string, number> = Object.create(null);
-  for (const column of columns) {
-    const width = widths.get(column);
-    if (width !== undefined && Number.isFinite(width) && width > 0 && width !== defaultWidths.get(column)) changed[column] = width;
-  }
-  if (Object.keys(changed).length) layout.columnWidths = changed;
+  if (Object.keys(widths).length) layout.columnWidths = widths;
   return layout;
 }
 

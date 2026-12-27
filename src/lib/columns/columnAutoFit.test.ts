@@ -70,7 +70,7 @@ test('auto-fit persists one layout using visible rows, headers and formatted vir
   runSvelteTest(fixture + String.raw`
 const columns = ['a', 'hidden', 'b', 'time', 'wide', 'tiny', 'label'];
 const saved = { search: '', searchColumns: [], flagFilter: 'all', bookmarkedOnly: false,
-  sortKey: 'b', sortDirection: 'asc', hiddenColumns: ['hidden'], columnWidths: { hidden: 470 }, logicalRow: 0,
+  sortKey: 'b', sortDirection: 'asc', hiddenColumns: ['hidden'], columnWidths: { hidden: 470, tiny: 300 }, logicalRow: 0,
   noteColumnWidth: 199, columnFormats: { time: 'iso' },
   condition: { type: 'group', id: 'root', kind: 'and', collapsed: false, children: [] } };
 const metadata = columns.map((id, order) => ({ id, order, source: id, label: id === 'label' ? 'long header' : id }));
@@ -96,7 +96,8 @@ await fit();
 assert.deepEqual(errors, []);
 assert.equal(document.activeElement, trigger);
 assert.equal(table.$capture_state().columnMenu, null);
-const measured = { a: 175, b: 168, time: 186, wide: MAX_DATA_WIDTH, tiny: 80, label: 121 };
+const measured = { a: 175, b: 168, time: 186, wide: MAX_DATA_WIDTH, label: 121 };
+assert.equal(get(workspace.columnWidths).get('tiny'), 80, 'fitting back to the default removes the saved override');
 assert.equal(reads.length, 1, 'the original page already included every preview');
 await project.saveBeforeTabClose();
 assert.deepEqual(writes.at(-1).columnWidths, { ...measured, hidden: 470 });

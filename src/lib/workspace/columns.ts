@@ -17,11 +17,12 @@ function createColumnWidths(labels: Readable<ReadonlyMap<string, string>>) {
   const widths = writable<ReadonlyMap<string, number>>(defaults);
   const note = writable(MEMO_COL_WIDTH);
 
-  function initialize(detail: LoadProjectResponse) {
+  function initialize(detail: Pick<LoadProjectResponse, "columns" | "column_max_chars">) {
     const names = get(labels);
     defaults = new Map();
     for (const id of detail.columns) {
-      const chars = Math.max((names.get(id) ?? id).length, detail.column_max_chars?.[id] ?? 0);
+      const maxChars = detail.column_max_chars?.[id];
+      const chars = Math.max((names.get(id) ?? id).length, typeof maxChars === "number" ? maxChars : 0);
       defaults.set(id, clampDataWidth(chars * CHAR_PIXEL + COLUMN_PADDING));
     }
     widths.set(defaults);
@@ -43,7 +44,15 @@ function createColumnWidths(labels: Readable<ReadonlyMap<string, string>>) {
 
   return {
     subscribe: widths.subscribe, initialize, resize,
-    get defaults(): ReadonlyMap<string, number> { return defaults; },
+    snapshot(): Record<string, number> {
+      const current = get(widths);
+      if (current === defaults) return {};
+      const changed: [string, number][] = [];
+      for (const [id, width] of current) {
+        if (width !== defaults.get(id)) changed.push([id, width]);
+      }
+      return Object.fromEntries(changed);
+    },
     apply(values: Record<string, number>) {
       const entries = Object.entries(values);
       if (entries.length) resize(entries);

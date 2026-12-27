@@ -84,18 +84,22 @@ test("loading an empty-rule preset clears old rules and restores source-order so
 
 test("preset saving includes only changed known column layout with owned snapshots", () => {
   const columns = ["c1", "c2", "c3"];
-  const baseline = new Map([["c1", 100], ["c2", 200], ["c3", 300]]);
-  assert.deepEqual(changedPresetLayout(columns, [], baseline, baseline), {});
+  const workspace = setup(), widths = workspace.columnWidths;
+  widths.initialize({ columns, column_max_chars: {} });
+  assert.deepEqual(changedPresetLayout(columns, [], widths.snapshot()), {});
   const order = ["c3", "c1", "c1", "removed"];
-  const widths = new Map([["c1", 100], ["c2", 347], ["removed", 600], ["c3", NaN]]);
-  const saved = changedPresetLayout(columns, order, widths, baseline);
+  widths.resize([["c2", 347], ["removed", 600], ["c3", NaN]]);
+  const saved = changedPresetLayout(columns, order, widths.snapshot());
   assert.deepEqual(saved.columnOrder, ["c3", "c1", "c2"]);
   assert.deepEqual(Object.entries(saved.columnWidths!), [["c2", 347]]);
-  widths.set("c2", 600); order.reverse();
+  widths.resize([["c2", 600]]); order.reverse();
   assert.deepEqual(saved.columnOrder, ["c3", "c1", "c2"]);
   assert.equal(saved.columnWidths!.c2, 347);
-  const unusual = changedPresetLayout(["__proto__"], [], new Map([["__proto__", 347]]), new Map([["__proto__", 100]]));
+  widths.initialize({ columns: ["__proto__"], column_max_chars: {} });
+  widths.resize([["__proto__", 347]]);
+  const unusual = changedPresetLayout(["__proto__"], [], widths.snapshot());
   assert.equal(Object.getOwnPropertyDescriptor(unusual.columnWidths, "__proto__")?.value, 347);
+  workspace.dispose();
 });
 
 test("presets restore only present column order fields and can explicitly reset order", () => {

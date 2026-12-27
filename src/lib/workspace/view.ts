@@ -100,7 +100,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       sortDirection: get(workspace.sortDirection),
       hiddenColumns: Array.from(get(workspace.hiddenColumns)),
       ...(get(workspace.frozenThrough) !== undefined ? { frozenThrough: get(workspace.frozenThrough) } : {}),
-      columnWidths: Object.fromEntries(get(workspace.columnWidths)),
+      columnWidths: workspace.columnWidths.snapshot(),
       noteColumnWidth: get(workspace.columnWidths.note),
       columnOrder: [...get(workspace.columnOrder)],
       columnFormats: { ...get(workspace.columnFormatPreferences) },

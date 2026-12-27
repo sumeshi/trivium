@@ -5,6 +5,7 @@ import type { Backend } from "../backend.ts";
 import type { LoadProjectResponse, LoadViewStateResult, ViewState } from "../types.ts";
 import { createWorkspaceController } from "./controller.ts";
 import { createWorkspaceView } from "./view.ts";
+import { restoreView } from "./viewStateMapping.ts";
 import { normalizeRow } from "../table/state.ts";
 import { ERROR_MESSAGES } from "../errors.ts";
 import { flushAllSaves } from "./saveDrain.ts";
@@ -82,6 +83,25 @@ test("workspace snapshots capture owned controls/history/IDs and flush a stable 
   });
   assert.equal((writes[0].condition!.children as unknown[]).length, 1);
   assert.equal(view.snapshotSession(), null);
+});
+
+test("saved views restore only edited widths over the project's defaults", () => {
+  const { workspace, view } = setup();
+  const widths = workspace.columnWidths;
+  const project = { columns: ["c1", "c2"], column_max_chars: { c1: 20, c2: 30 } };
+  widths.initialize(project);
+  const defaults = get(widths);
+  assert.deepEqual(view.buildViewState().columnWidths, {});
+  widths.resize([["c2", 420]]);
+  const state = view.buildViewState();
+  assert.deepEqual(state.columnWidths, { c2: 420 });
+  widths.initialize(project);
+  view.restoreControls(restoreView(state, project.columns));
+  assert.equal(get(widths).get("c1"), defaults.get("c1"));
+  assert.equal(get(widths).get("c2"), 420);
+  widths.resize([["c2", defaults.get("c2")!]]);
+  assert.deepEqual(view.buildViewState().columnWidths, {});
+  workspace.dispose();
 });
 
 test("tab and disk views keep the preset join order when a search column is unchecked", async () => {
