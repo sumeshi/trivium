@@ -11,6 +11,7 @@ const MAX_DISTINCT_TAGS: usize = 16_384;
 struct TagRank {
     rows: u64,
     last_position: Option<usize>,
+    counts: Vec<u64>,
 }
 
 pub(super) struct TagCounts<'a> {
@@ -36,9 +37,20 @@ impl<'a> TagCounts<'a> {
             self.untagged[bucket] += 1;
         }
         for tag in tags {
-            let rank = self.ranks.entry(tag).or_default();
+            let track = self.ranks.len() < VISIBLE_TAGS;
+            let rank = self.ranks.entry(tag).or_insert_with(|| TagRank {
+                counts: if track {
+                    vec![0; self.untagged.len()]
+                } else {
+                    Vec::new()
+                },
+                ..TagRank::default()
+            });
             if rank.last_position != Some(position) {
                 rank.rows += 1;
+                if let Some(count) = rank.counts.get_mut(bucket) {
+                    *count += 1;
+                }
                 rank.last_position = Some(position);
             }
             if self.ranks.len() > MAX_DISTINCT_TAGS {
@@ -65,19 +77,20 @@ impl<'a> TagCounts<'a> {
         });
         let omitted_tags = ranked.len().saturating_sub(VISIBLE_TAGS);
         ranked.truncate(VISIBLE_TAGS);
-        let lookup: HashMap<_, _> = ranked
-            .iter()
-            .enumerate()
-            .map(|(index, (name, _))| (*name, index))
-            .collect();
-        let mut series: Vec<_> = ranked
-            .iter()
-            .map(|(name, _)| HistogramTagSeries {
-                tag: (*name).to_owned(),
-                counts: vec![0; self.untagged.len()],
-            })
-            .collect();
-        if !series.is_empty() {
+        let mut series = Vec::with_capacity(ranked.len());
+        let mut lookup = HashMap::new();
+        for (tag, rank) in ranked {
+            let mut counts = rank.counts;
+            if counts.is_empty() {
+                lookup.insert(tag, series.len());
+                counts.resize(self.untagged.len(), 0);
+            }
+            series.push(HistogramTagSeries {
+                tag: tag.to_owned(),
+                counts,
+            });
+        }
+        if !lookup.is_empty() {
             scan(&mut |bucket, tags| {
                 let mut seen = [false; VISIBLE_TAGS];
                 for tag in tags {
@@ -102,42 +115,35 @@ impl<'a> TagCounts<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::FlagEntry;
+
+    #[test]
+    fn visible_tags_need_no_replay_and_count_each_row_once() {
+        let tags = ["a", "b", "c", "d", "e", "f", "f"].map(str::to_owned);
+        let mut counts = TagCounts::new(2);
+        counts.record(0, 0, &tags).unwrap();
+        counts.record(1, 1, &tags[5..]).unwrap();
+        let result = counts
+            .finish(|_| panic!("unexpected replay"), &JobContext::none())
+            .unwrap();
+        assert_eq!(result.series[0].tag, "f");
+        assert_eq!(result.series[0].counts, [1, 1]);
+    }
 
     #[test]
     fn limited_ranking_breaks_ties_by_exact_tag_name() {
-        let mut flags = HashMap::new();
-        let rows = [0, 1];
-        flags.insert(
-            0,
-            FlagEntry {
-                flag: "".into(),
-                memo: None,
-                tags: [
-                    "beta", "alpha", "epsilon", "zeta", "gamma", "Alpha", "eta", "theta",
-                ]
-                .map(str::to_owned)
-                .to_vec(),
-                bookmarked: false,
-            },
-        );
-        flags.insert(
-            1,
-            FlagEntry {
-                tags: vec!["zeta".into()],
-                ..flags[&0].clone()
-            },
-        );
+        let first = [
+            "beta", "alpha", "epsilon", "eta", "gamma", "Alpha", "zeta", "theta",
+        ]
+        .map(str::to_owned);
+        let second = ["zeta", "zeta"].map(str::to_owned);
         let mut counts = TagCounts::new(2);
-        for index in rows {
-            counts.record(index, index, &flags[&index].tags).unwrap();
-        }
+        counts.record(0, 0, &first).unwrap();
+        counts.record(1, 1, &second).unwrap();
         let result = counts
             .finish(
                 |record| {
-                    for row in rows {
-                        record(row, &flags[&row].tags);
-                    }
+                    record(0, &first);
+                    record(1, &second);
                     Ok(())
                 },
                 &JobContext::none(),
