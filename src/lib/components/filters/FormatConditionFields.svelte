@@ -2,7 +2,7 @@
   import type { EditorFormatCondition } from '../../stores/condition';
   import { useWorkspace } from '../../workspace/context';
   import { formats, ensureFormatsLoaded } from '../../patterns/patternCatalog';
-  import { formatDefinitionKey, matchesFormatDefinition } from '../../patterns/formats';
+  import { sameFormatDefinition } from '../../patterns/formats';
   import { filterText } from '../../utils/textareaText';
   import ColumnPicker from './ColumnPicker.svelte';
   export let node: EditorFormatCondition;
@@ -10,9 +10,7 @@
   const { backend, patchFormatCondition, columnLabels } = useWorkspace();
   const setValue = (equals: string) => patchFormatCondition(node.id, { equals });
   $: if ($backend) void ensureFormatsLoaded($backend).catch(() => {});
-  $: formatId = node.format.id;
-  $: snapshot = formatDefinitionKey(node.format);
-  $: selected = $formats.some(entry => matchesFormatDefinition(entry.definition, formatId, snapshot)) ? formatId : '__saved';
+  $: selected = $formats.some(entry => sameFormatDefinition(entry.definition, node.format)) ? node.format.id : '__saved';
   const choose = (id: string) => {
     const entry = $formats.find(entry => entry.definition.id === id);
     if (entry) patchFormatCondition(node.id, { format: entry.definition, equals: undefined });

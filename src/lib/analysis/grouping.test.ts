@@ -543,6 +543,13 @@ test("selected group metadata keeps exact context without retaining result branc
   assert.deepEqual(selected.path[0].range, range);
   assert.notEqual(selected.path[0].range, range);
   assert.equal(groupDisplayValue(selected.path[1]), "(missing / null)");
+  const missing = get(state.conditionTree).children[2];
+  assert.equal(missing.type, "condition");
+  assert.equal(Reflect.set(missing, "value", "edited"), false);
+  assert.equal(Reflect.set(missing.sourceValues!, 0, "string"), false);
+  state.addCondition("root", "other");
+  state.patchCondition(get(state.conditionTree).children[3].id, { value: "manual" });
+  assert.equal(get(state.groupSelection), selected);
   state.patchCondition(get(state.conditionTree).children[0].id, { value: "manual edit" });
   assert.equal(get(state.groupSelection), null, "manual edits retire the managed breadcrumb");
 });
@@ -561,6 +568,9 @@ test("a tab can restore verified group ownership without changing or reclaiming 
   assert.equal(get(source.groupSelection)?.path[0].label, "alpha");
   const verified = source.snapshotGroupFilter()!;
   const restored = createConditionState();
+  restored.conditionTree.set({ ...savedTree, children: [...savedTree.children, savedTree.children[1]] });
+  restored.restoreGroupFilter(verified);
+  assert.equal(get(restored.groupSelection), null, "a duplicated ID cannot prove ownership");
   restored.conditionTree.set(structuredClone(savedTree));
   const before = get(restored.conditionTree);
   restored.restoreGroupFilter(verified);

@@ -17,21 +17,33 @@ const VALIDATIONS = {
   "hex": true,
 } satisfies Record<FormatValidation, true>;
 
+function cloneExamples(examples: Wire.FormatExample[]) {
+  return examples.map(({ text, values }) => ({ text, values: [...values] }));
+}
+
+/** Editor copies preserve empty examples and share only immutable strings. */
+export function cloneFormat(definition: FormatDefinition): FormatDefinition {
+  const copy = { ...definition };
+  if (definition.examples) copy.examples = cloneExamples(definition.examples);
+  return copy;
+}
+
 /** Presets and saved views can return the same definition in different field orders. */
 export function formatSnapshot({ id, name, pattern, valueGroup, validation, examples }: FormatDefinition): FormatDefinition {
   const snapshot: FormatDefinition = { id, name, pattern };
   if (valueGroup !== undefined) snapshot.valueGroup = valueGroup;
   if (validation !== undefined) snapshot.validation = validation;
-  if (examples?.length) snapshot.examples = examples.map(({ text, values }) => ({ text, values: [...values] }));
+  if (examples?.length) snapshot.examples = cloneExamples(examples);
   return snapshot;
 }
 
-export function formatDefinitionKey(value: FormatDefinition): string {
-  return JSON.stringify(formatSnapshot(value));
-}
-
-export function matchesFormatDefinition(candidate: FormatDefinition, id: string, key: string): boolean {
-  return candidate.id === id && formatDefinitionKey(candidate) === key;
+export function sameFormatDefinition(a: FormatDefinition, b: FormatDefinition): boolean {
+  if (a.id !== b.id || a.name !== b.name || a.pattern !== b.pattern
+    || a.validation !== b.validation || a.valueGroup !== b.valueGroup) return false;
+  const left = a.examples ?? [], right = b.examples ?? [];
+  return left.length === right.length && left.every(({ text, values }, i) =>
+    text === right[i].text && values.length === right[i].values.length
+      && values.every((value, j) => value === right[i].values[j]));
 }
 
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -53,7 +65,7 @@ export function isFormatDefinition(value: unknown): value is FormatDefinition {
 
 export function parseFormatDefinition(value: unknown): FormatDefinition {
   if (!isFormatDefinition(value)) throw new Error("Invalid pattern definition.");
-  return structuredClone(value);
+  return cloneFormat(value);
 }
 
 export function formatFileName(definition: FormatDefinition): string {

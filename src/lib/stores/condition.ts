@@ -5,7 +5,7 @@ import type { CellKind, CompareOp, ConditionNode, GroupTreeNode } from "../types
 import { cloneGroupFilter, groupPathConditions, MAX_GROUP_LEVELS } from "../analysis/grouping.ts";
 import type { GroupFilterSnapshot, GroupSelection, SavedGroupFilter } from "../analysis/grouping.ts";
 import type { FormatDefinition } from "../patterns/formats";
-import { isFormatDefinition, formatDefinitionKey, formatSnapshot, matchesFormatDefinition } from "../patterns/formats.ts";
+import { cloneFormat, formatSnapshot, isFormatDefinition, sameFormatDefinition } from "../patterns/formats.ts";
 import {
   appendConditionsAnd, literalRules,
   type FilterConditionOp,
@@ -207,7 +207,7 @@ export function buildCondition(
 }
 
 function patternSnippet(format: FormatDefinition): FormatSnippet {
-  return { id: crypto.randomUUID(), format: structuredClone(format) };
+  return { id: crypto.randomUUID(), format: cloneFormat(format) };
 }
 
 /** One editor tree per active investigation. */
@@ -219,11 +219,25 @@ export function createConditionState(scope: {
   const groupFilter = writable<GroupFilterSnapshot | null>(null);
   const groupSelection = derived(groupFilter, filter => filter?.selection ?? null);
   const groupRuleIds = derived(groupFilter, (filter): readonly string[] => filter?.ids ?? []);
-  const groupSignature = (root: EditorGroup, ids: string[]) => {
+
+  function groupRules(root: EditorGroup, ids: string[]) {
     if (root.kind !== "and") return null;
-    const nodes = ids.map(id => root.children.find(node => node.id === id));
-    return nodes.every(Boolean) ? JSON.stringify(nodes) : null;
-  };
+    const nodes = new Map<string, EditorCondition>();
+    for (const node of root.children) {
+      if (!ids.includes(node.id)) continue;
+      if (nodes.has(node.id) || node.type !== "condition" || node.exact !== true) return null;
+      nodes.set(node.id, node);
+    }
+    return nodes.size === ids.length ? ids.map(id => nodes.get(id)!) : null;
+  }
+
+  function protectGroupRules(nodes: EditorCondition[]) {
+    for (const node of nodes) {
+      if (node.sourceValues) Object.freeze(node.sourceValues);
+      Object.freeze(node);
+    }
+  }
+
   const keyOf = (node: EditorNode) => {
     const rule = toNode(node);
     return JSON.stringify(rule && queryNode(rule));
@@ -276,6 +290,18 @@ export function createConditionState(scope: {
   const groupPathPresent = (root: EditorGroup, expected: EditorCondition[]) =>
     root.kind === "and" && missingConditions(root, expected).length === 0;
 
+  function retainsGroup(previous: EditorCondition[] | null, root: EditorGroup, filter: GroupFilterSnapshot) {
+    const nodes = groupRules(root, filter.ids);
+    if (!nodes) return false;
+    const expected = groupPathConditions(filter.selection.columns, filter.selection.path, () => "");
+    // Only a fully owned path is independent of edits to ordinary rules.
+    if (nodes.length === expected.length && nodes.every((node, i) =>
+      node === previous?.[i] && Object.isFrozen(node) && Object.isFrozen(node.sourceValues))) return true;
+    if (JSON.stringify(nodes) !== filter.signature || !groupPathPresent(root, expected)) return false;
+    protectGroupRules(nodes);
+    return true;
+  }
+
   function setTree(root: EditorGroup, keepOwners: boolean): void {
     groupFilter.set(null);
     tree.set(normalizePeriods(root, keepOwners));
@@ -287,14 +313,13 @@ export function createConditionState(scope: {
     set: (root: EditorGroup) => setTree(root, false),
     update(update: (root: EditorGroup) => EditorGroup): void {
       const root = get(tree);
+      const before = get(groupFilter);
+      const previous = before && groupRules(root, before.ids);
       const next = update(root);
       if (next === root) return;
       const normalized = normalizePeriods(next, true);
       const current = get(groupFilter);
-      if (current && (groupSignature(normalized, current.ids) !== current.signature
-        || !groupPathPresent(normalized, groupPathConditions(current.selection.columns, current.selection.path, () => "")))) {
-        groupFilter.set(null);
-      }
+      if (current && !retainsGroup(previous, normalized, current)) groupFilter.set(null);
       tree.set(normalized);
     },
   };
@@ -379,13 +404,13 @@ export function createConditionState(scope: {
     expected: EditorCondition[]): GroupFilterSnapshot | null {
     if (!groupPathPresent(root, expected)) return null;
     const path = groupPathSignature(expected);
-    const signature = groupSignature(root, snapshot.ids);
-    if (signature === null || ("signature" in snapshot && (snapshot.signature !== signature || snapshot.path !== path))) return null;
+    const nodes = groupRules(root, snapshot.ids);
+    if (!nodes) return null;
+    const signature = JSON.stringify(nodes);
+    if ("signature" in snapshot && (snapshot.signature !== signature || snapshot.path !== path)) return null;
     const allowed = new Set(expected.map(node => JSON.stringify(toNode(node))));
-    const owned = new Set(snapshot.ids);
-    const nodes = root.children.filter(node => owned.has(node.id));
-    if (owned.size !== snapshot.ids.length || nodes.length !== owned.size
-      || !nodes.every(node => node.type === "condition" && node.exact === true && allowed.delete(JSON.stringify(toNode(node))))) return null;
+    if (!nodes.every(node => allowed.delete(JSON.stringify(toNode(node))))) return null;
+    protectGroupRules(nodes);
     return cloneGroupFilter({ ...snapshot, path, signature });
   }
 
@@ -452,7 +477,7 @@ export function createConditionState(scope: {
   function filterByFormat(columns: readonly string[], format: FormatDefinition, equals?: string): boolean {
     if (!columns.length) return false;
     const child: EditorFormatCondition = { type: "format", id: crypto.randomUUID(),
-      columns: [...columns], format: structuredClone(format), negated: false,
+      columns: [...columns], format: cloneFormat(format), negated: false,
       ...(equals === undefined ? {} : { equals }) };
     return narrow([child]);
   }
@@ -465,7 +490,13 @@ export function createConditionState(scope: {
   });
 
   function patchFormatCondition(id: string, patch: Partial<Pick<EditorFormatCondition, "columns" | "format" | "equals" | "negated">>): void {
-    edit(node => node.type === "format" && node.id === id ? { ...node, ...structuredClone(patch) } : node);
+    edit(node => {
+      if (node.type !== "format" || node.id !== id) return node;
+      const next = { ...node, ...patch };
+      if (patch.columns) next.columns = [...patch.columns];
+      if (patch.format) next.format = cloneFormat(patch.format);
+      return next;
+    });
   }
 
   function patchTagCondition(id: string, patch: Partial<Pick<EditorTagCondition, "negated">>): void {
@@ -473,8 +504,7 @@ export function createConditionState(scope: {
   }
 
   function addPatternSnippet(format: FormatDefinition): void {
-    const key = formatDefinitionKey(format);
-    conditionTree.update(root => root.snippets?.some(snippet => matchesFormatDefinition(snippet.format, format.id, key))
+    conditionTree.update(root => root.snippets?.some(snippet => sameFormatDefinition(snippet.format, format))
       ? root : { ...root, snippets: [...(root.snippets ?? []), patternSnippet(format)] });
   }
 
@@ -610,7 +640,7 @@ function fromNode(value: unknown): EditorNode | null {
     && value.columns.every(column => typeof column === "string")
     && (value.equals === undefined || typeof value.equals === "string")) {
     return { type: "format", id: crypto.randomUUID(), columns: [...value.columns],
-      format: structuredClone(value.format), negated: value.negated === true,
+      format: cloneFormat(value.format), negated: value.negated === true,
       ...(value.equals === undefined ? {} : { equals: value.equals }) };
   }
   if (typeof value.tag === "string") {

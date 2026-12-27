@@ -42,17 +42,27 @@ test("history reset and tab restore discard offsets from the previous history", 
 test("replacing a saved format definition keeps the previous matcher in history", () => {
   const conditions = createConditionState();
   const history = createViewHistory();
-  const oldFormat = { id: "local-pattern", name: "Local pattern", pattern: "old" };
+  const oldFormat = { id: "local-pattern", name: "Local pattern", pattern: "old",
+    examples: [{ text: "old", values: ["old"] }] };
   conditions.filterByFormat(["c1"], oldFormat, "old");
+  conditions.addPatternSnippet({ ...oldFormat, examples: [] });
   const previous = structuredClone(get(conditions.conditionTree));
   history.resetHistory(previous, 19);
+  oldFormat.examples[0].values[0] = "changed";
+  assert.deepEqual(get(conditions.conditionTree), previous);
   const id = previous.children[0].id;
   // The catalog can update a definition without changing its stable ID.
   conditions.patchFormatCondition(id, { format: { ...oldFormat, pattern: "new" }, equals: undefined });
   history.recordAppliedCondition(19, get(conditions.conditionTree), 0);
   assert.equal(get(history.canGoBack), true);
   history.goBack();
-  assert.deepEqual(get(history.historyRestore)?.tree, previous);
+  const restored = get(history.historyRestore)!.tree;
+  assert.deepEqual(restored, previous);
+  const rule = restored.children[0];
+  assert.equal(rule.type, "format");
+  rule.format.examples![0].values.pop();
+  restored.snippets![0].format.examples!.push({ text: "other", values: [] });
+  assert.deepEqual(history.snapshotHistory().entries[0].condition, previous);
   assert.equal(get(history.historyRestore)?.offset, 19);
 });
 

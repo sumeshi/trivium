@@ -3,7 +3,7 @@ import type { ViewState } from "../types";
 import type { ColumnDisplayFormat } from "../columns/columnDisplay";
 import { cloneGroupFilter, type GroupFilterSnapshot } from "../analysis/grouping.ts";
 import { sameColumnOrder } from "../filters/searchScope.ts";
-import { formatDefinitionKey } from "../patterns/formats.ts";
+import { cloneFormat, sameFormatDefinition } from "../patterns/formats.ts";
 
 export interface HistoryEntry {
   readonly condition: EditorGroup;
@@ -31,14 +31,14 @@ export function cloneTree(tree: EditorGroup, previous?: EditorGroup): EditorGrou
     if (node.type === "format") {
       const columns = prior?.type === "format" && sameColumnOrder(node.columns, prior.columns)
         ? prior.columns : [...node.columns];
-      return { ...node, columns, format: structuredClone(node.format) };
+      return { ...node, columns, format: cloneFormat(node.format) };
     }
     if (node.type === "condition" && node.sourceValues) return { ...node, sourceValues: [...node.sourceValues] };
     return { ...node };
   });
   const copy = { ...tree, children };
   if (tree.period) copy.period = { ...tree.period };
-  if (tree.snippets) copy.snippets = structuredClone(tree.snippets);
+  if (tree.snippets) copy.snippets = tree.snippets.map(({ id, format }) => ({ id, format: cloneFormat(format) }));
   return copy;
 }
 
@@ -50,7 +50,7 @@ function sameControls(node: EditorNode, prior: EditorNode): boolean {
       && node.op === prior.op && node.negated === prior.negated;
     case "format": return prior.type === "format" && node.columns === prior.columns && node.negated === prior.negated
       && (node.equals === undefined) === (prior.equals === undefined)
-      && formatDefinitionKey(node.format) === formatDefinitionKey(prior.format);
+      && sameFormatDefinition(node.format, prior.format);
     case "tag": return prior.type === "tag" && node.tag === prior.tag && node.negated === prior.negated;
     case "group": {
       if (prior.type !== "group") return false;
@@ -60,7 +60,7 @@ function sameControls(node: EditorNode, prior: EditorNode): boolean {
         && node.children.length === prior.children.length
         && node.children.every((child, i) => sameControls(child, prior.children[i]))
         && snippets.length === previous.length
-        && snippets.every(({ format }, i) => formatDefinitionKey(format) === formatDefinitionKey(previous[i].format));
+        && snippets.every(({ format }, i) => sameFormatDefinition(format, previous[i].format));
     }
   }
 }

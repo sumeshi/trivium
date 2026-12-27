@@ -1,7 +1,7 @@
 import { derived, get, writable } from "svelte/store";
 import type { Backend } from "../backend";
 import type { FormatCatalogEntry, FormatDefinition } from "./formats";
-import { formatDefinitionKey } from "./formats.ts";
+import { cloneFormat, sameFormatDefinition } from "./formats.ts";
 import { acceptSavePreparation } from "../workspace/saveDrain.ts";
 import { errorMessage } from "../errors.ts";
 
@@ -32,7 +32,7 @@ export function ensureFormatsLoaded(backend: FormatCatalogBackend, force = false
     try {
       const { entries, warnings } = await backend.listFormats();
       if (activeBackend !== backend || revision !== generation) return;
-      formats.set(entries.map(entry => ({ ...entry, definition: structuredClone(entry.definition) })));
+      formats.set(entries.map(entry => ({ ...entry, definition: cloneFormat(entry.definition) })));
       formatCatalogWarnings.set(warnings);
       formatCatalogError.set(null);
       formatCatalogLoaded.set(true);
@@ -63,15 +63,14 @@ export function saveCustomFormat(
   backend: FormatCatalogBackend, definition: FormatDefinition, original: FormatDefinition | null,
   confirmReplace: (name: string) => Promise<boolean> = async () => false,
 ): Promise<FormatCatalogEntry | null> {
-  const snapshot = structuredClone(definition);
-  const originalKey = original && formatDefinitionKey(original);
+  const snapshot = cloneFormat(definition);
+  const previous = original && cloneFormat(original);
   const editing = original?.id === snapshot.id;
   return enqueue(async () => {
     await ensureFormatsLoaded(backend);
     const existing = get(formats).find(entry => entry.definition.id === snapshot.id);
     if (existing && !existing.builtin) {
-      const existingKey = formatDefinitionKey(existing.definition);
-      if (existingKey !== formatDefinitionKey(snapshot) && existingKey !== originalKey
+      if (!sameFormatDefinition(existing.definition, snapshot) && !(previous && sameFormatDefinition(existing.definition, previous))
         && !await confirmReplace(existing.definition.name)) return null;
     }
     if (!existing && editing) throw new Error("This pattern was deleted. Save a copy with another ID.");
@@ -82,7 +81,7 @@ export function saveCustomFormat(
       formatCatalogError.set(null);
       formats.update(current => {
         const next = current.filter(known => known.definition.id !== entry.definition.id);
-        return [...next, { ...entry, definition: structuredClone(entry.definition) }]
+        return [...next, { ...entry, definition: cloneFormat(entry.definition) }]
           .sort((a, b) => Number(b.builtin) - Number(a.builtin) || a.definition.name.localeCompare(b.definition.name));
       });
     }
@@ -91,7 +90,7 @@ export function saveCustomFormat(
 }
 
 export function deleteCustomFormat(backend: FormatCatalogBackend, definition: FormatDefinition): Promise<void> {
-  const expected = structuredClone(definition);
+  const expected = cloneFormat(definition);
   return enqueue(async () => {
     await ensureFormatsLoaded(backend);
     await backend.deleteFormat(expected);

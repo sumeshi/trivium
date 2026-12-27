@@ -8,7 +8,7 @@ import { emptyHistory, pushApplied, goBack } from "../workspace/viewState.ts";
 import { restoreView } from "../workspace/viewStateMapping.ts";
 import { describeCondition, clearFilterInputs } from "../filters/appliedFilterSummary.ts";
 import type { FormatDefinition } from "./formats.ts";
-import { formatDefinitionKey, isFormatDefinition, parseFormatDefinition } from "./formats.ts";
+import { isFormatDefinition, parseFormatDefinition, sameFormatDefinition } from "./formats.ts";
 import { createWorkspaceController } from "../workspace/controller.ts";
 import type { LoadProjectResponse } from "../types.ts";
 
@@ -249,9 +249,9 @@ const ordinary = { column: "host", op: "eq" as const, values: ["WS01"], negated:
 
 test("pattern identity and saved snapshots include their optional validation", () => {
   const checked: FormatDefinition = { ...ipv4, validation: "ipv4-cidr" };
-  assert.notEqual(formatDefinitionKey(checked), formatDefinitionKey(ipv4));
+  assert.ok(!sameFormatDefinition(checked, ipv4));
   assert.deepEqual(parseFormatDefinition(JSON.parse(JSON.stringify(checked))), checked);
-  assert.equal(formatDefinitionKey(checked), formatDefinitionKey({ validation: "ipv4-cidr", ...ipv4 }));
+  assert.ok(sameFormatDefinition(checked, { validation: "ipv4-cidr", ...ipv4 }));
   assert.throws(() => parseFormatDefinition({ ...ipv4, validation: "execute-code" }), /Invalid pattern/);
   const { state } = fixture();
   state.addPatternSnippet(ipv4);
@@ -381,7 +381,10 @@ test("definition parsing validates structure while retaining literal expressions
   const expression = '(?P<value><alice@example.org>)';
   const parsed = parseFormatDefinition({ ...ipv4, pattern: expression });
   assert.equal(parsed.pattern, expression);
-  assert.equal(formatDefinitionKey(parsed), formatDefinitionKey(JSON.parse(JSON.stringify(parsed))));
+  assert.ok(sameFormatDefinition(parsed, { ...parsed, examples: [] }));
+  const first = { text: "ab", values: ["a", "b"] };
+  assert.ok(!sameFormatDefinition({ ...parsed, examples: [first] },
+    { ...parsed, examples: [{ ...first, values: ["b", "a"] }] }));
   assert.throws(() => parseFormatDefinition({ ...ipv4, valueGroup: 42 }), /Invalid pattern/);
   assert.throws(() => parseFormatDefinition({ ...ipv4, examples: [{ text: "test", values: [42] }] }), /Invalid pattern/);
 });

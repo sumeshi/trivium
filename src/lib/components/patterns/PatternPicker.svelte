@@ -6,7 +6,7 @@
   import { confirm } from '@tauri-apps/plugin-dialog';
   import { useWorkspace } from '../../workspace/context';
   import { formats, formatCatalogError, ensureFormatsLoaded, saveCustomFormat, deleteCustomFormat } from '../../patterns/patternCatalog';
-  import { formatFileName, parseFormatDefinition } from '../../patterns/formats';
+  import { cloneFormat, formatFileName, parseFormatDefinition } from '../../patterns/formats';
   import type { FormatCatalogEntry, FormatDefinition } from '../../patterns/formats';
   import { acceptSavePreparation } from '../../workspace/saveDrain';
   import { errorMessage } from '../../errors';
@@ -75,7 +75,7 @@
     const source = focusedButton(event);
     editTriggerId = entry.definition.id;
     original = entry.builtin ? null : entry.definition;
-    const definition = structuredClone(entry.definition);
+    const definition = cloneFormat(entry.definition);
     if (entry.builtin) { definition.id = `user-${crypto.randomUUID()}`; definition.name += ' copy'; }
     json = JSON.stringify(definition, null, 2); error = ''; editing = 'json';
     void focusPatternControl(source, () => definitionEditor);
@@ -170,7 +170,7 @@
   async function exportPattern(definition: FormatDefinition, event: MouseEvent) {
     if (busy) return;
     const source = focusedButton(event);
-    const snapshot = structuredClone(definition);
+    const snapshot = cloneFormat(definition);
     busy = true; error = '';
     try {
       await acceptSavePreparation(async () => {
@@ -219,7 +219,7 @@
         <div class="pattern-row">
           <button type="button" class="pattern-select" aria-label={`Use pattern ${entry.definition.name}`} title={entry.definition.pattern} disabled={busy}
             aria-describedby={`search-pattern-${entry.definition.id}`}
-            on:click={() => dispatch('choose', structuredClone(entry.definition))}>
+            on:click={() => dispatch('choose', entry.definition)}>
             <PatternLabel {entry} descriptionId={`search-pattern-${entry.definition.id}`} /><span class="pattern-expression">{entry.definition.pattern}</span>
           </button>
           <PanelAction icon={entry.builtin ? 'copy' : 'edit'} data-edit-pattern={entry.definition.id} label={`${entry.builtin ? 'Copy' : 'Edit'} ${entry.definition.name}`} title={entry.builtin ? 'Copy definition' : 'Edit definition'} on:click={(event) => edit(entry, event)} disabled={busy} />
