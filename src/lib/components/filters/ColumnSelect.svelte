@@ -1,3 +1,10 @@
+<script module lang="ts">
+  import { writable } from "svelte/store";
+
+  // Native menus can blur their select before closing. Collapse it when another select opens.
+  const active = writable<symbol>();
+</script>
+
 <script lang="ts">
   import { columnOptions } from "../../columns/columnLabelFilter";
   import { FULL_COLUMN_LIMIT } from "../../columns/columnWindow";
@@ -7,9 +14,9 @@
   export let value: string;
   export let choose: (column: string) => void;
 
-  // Native pickers can blur the select while their menu is still open.
-  let expanded = false;
-  const expand = () => { expanded = true; };
+  const id = Symbol();
+  const expand = () => active.set(id);
+  $: expanded = $active === id;
   $: choices = columnOptions(columns, value, expanded || columns.length <= FULL_COLUMN_LIMIT);
 </script>
 
