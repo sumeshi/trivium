@@ -76,18 +76,21 @@ export async function configureLog(api: Pick<Backend, "loadViewState">, log: Ope
   const hidden = new Set(view?.hiddenColumns);
   const times = datetimeAnalysisColumns(columns, kinds);
   const visibleTime = times.inferred.find(id => !hidden.has(id));
+  let events: { time: string; columns: string[] } | undefined;
   return {
-    ...log, filters, columns, labels, hidden, times, time: visibleTime ?? times.inferred[0] ?? "",
+    ...log, filters, labels, hidden, times, time: visibleTime ?? times.inferred[0] ?? "",
+    eventColumns(): string[] {
+      if (events?.time !== this.time) {
+        events = { time: this.time, columns: columns.filter(id => id !== this.time) };
+      }
+      return events.columns;
+    },
     enabled: !!visibleTime && isSourceLog(log),
     filterSummary: describeAppliedFilters(filters, labels),
   };
 }
 
 export type LogSource = Awaited<ReturnType<typeof configureLog>>;
-
-export function eventColumns(log: LogSource) {
-  return log.columns.filter(id => id !== log.time);
-}
 
 export async function countLog(api: Backend, log: OpenLog, literal: LogLiteral, requestId: string,
   filters = emptyFilters(), time?: string): Promise<LogInput> {

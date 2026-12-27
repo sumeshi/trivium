@@ -6,7 +6,7 @@
   import type { Backend } from '../../backend';
   import type { LoadProjectResponse } from '../../types';
   import type { LogInput, LogLiteral, OpenLogsPayload } from '../../generated/engine';
-  import { configureLog, countLog, eventColumns, logResults, scanLogs, type LogSource, type OpenLog } from '../../analysis/logs';
+  import { configureLog, countLog, logResults, scanLogs, type LogSource, type OpenLog } from '../../analysis/logs';
   import { describeAppliedFilters } from '../../filters/appliedFilterSummary';
   import { createLatestRequest } from '../../utils/latestRequest';
   import Icon from '../Icon.svelte';
@@ -109,7 +109,7 @@
       const row = preview.get(log.id);
       const input = row && get(row).input;
       if (!input) return [];
-      const fields = input.expectedCount ? eventColumns(log).filter(id => !log.hidden.has(id)) : [];
+      const fields = input.expectedCount ? log.eventColumns().filter(id => !log.hidden.has(id)) : [];
       return [{ ...input, fields }];
     });
     dispatch('submit', { projectId: projectDetail.project.meta.id, logs: inputs });
@@ -162,7 +162,7 @@
               {#if log.time}
                 <ColumnPicker compact id={`event-columns-${log.id}`} heading={log.name}
                   title={'Event fields for ' + log.name} closeLabel="Close event fields"
-                  columns={eventColumns(log)} labels={log.labels} selection={log.hidden} inverted
+                  columns={log.eventColumns()} labels={log.labels} selection={log.hidden} inverted
                   on:change={event => log.hidden = event.detail} />
               {/if}
             </td>

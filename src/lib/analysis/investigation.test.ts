@@ -46,7 +46,7 @@ test("unvisited tabs use saved filters and visibility without silently widening 
   let status: LoadViewStateResult["status"] = "ok";
   const api = { loadViewState: async () => ({ status, revision: "1", state: status === "ok" ? savedView : null }) };
   const log = await configureLog(api, tab, kinds);
-  assert.deepEqual(log.columns, savedView.columnOrder);
+  assert.deepEqual(log.eventColumns(), ["user", "ip"]);
   assert.deepEqual([...log.hidden], ["ip"]);
   assert.deepEqual(log.filters, { search: "alice", searchColumns: ["user"], flagFilter: "critical", bookmarkedOnly: true, condition: null });
   status = "missing";
@@ -91,7 +91,12 @@ test("timeline prefers a visible timestamp and leaves logs with only hidden time
   assert.equal(log.time, "received");
   assert.equal(log.enabled, true);
   assert.deepEqual(log.times, { inferred: ["sent", "received"], other: ["message"] });
+  const fields = log.eventColumns();
+  assert.deepEqual(fields, ["sent", "message"]);
   log.hidden.clear();
+  assert.equal(log.eventColumns(), fields);
+  log.time = "sent";
+  assert.deepEqual(log.eventColumns(), ["received", "message"]);
   assert.deepEqual(tab.view.hiddenColumns, ["sent"]);
   tab.view.hiddenColumns.push("received");
   const hidden = await configureLog(api, tab, kinds);
