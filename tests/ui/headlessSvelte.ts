@@ -98,15 +98,20 @@ export async function compileHeadless(name: string) {
   return (await import(pathToFileURL(file).href)).default;
 }
 
-async function compileComponent(name: string) {
-  // The require export loads the compiler as a single bundle on a cache miss.
-  const { compile, parse }: typeof import('svelte/compiler') = createRequire(import.meta.url)('svelte/compiler');
+async function componentSource(name: string) {
   const filename = resolve(root, 'src/lib/components', `${name}.svelte`);
-  let source = await fs.readFile(filename, 'utf8');
-  source = source.replace(/import \{ useWorkspace \} from [^;]+;/, 'const useWorkspace=()=>globalThis.__workspace;')
+  const source = await fs.readFile(filename, 'utf8');
+  // The require export loads the compiler as a single bundle on a cache miss.
+  const compiler: typeof import('svelte/compiler') = createRequire(import.meta.url)('svelte/compiler');
+  return { filename, source, compiler };
+}
+
+async function compileComponent(name: string) {
+  const { filename, source: original, compiler } = await componentSource(name);
+  const source = original.replace(/import \{ useWorkspace \} from [^;]+;/, 'const useWorkspace=()=>globalThis.__workspace;')
     .replace(/import \{ annotationVersions \} from [^;]+;/, 'const annotationVersions=globalThis.__annotations;')
     .replace(/import (\w+) from ['"][^'"]+\.svelte['"];?/g, 'const $1=class {};');
-  const ast = parse(source);
+  const ast = compiler.parse(source);
   const names = new Set<string>();
   const mutable = new Set<string>();
   const bindings = (node: any, target: Set<string>) => {
@@ -179,17 +184,32 @@ async function compileComponent(name: string) {
       ${mutableNames.map(name => `if (Object.hasOwn(values, ${JSON.stringify(name)})) ${name} = values[${JSON.stringify(name)}];`).join('\n')}
     }
   </script>`;
-  let code = compile(injected, { filename, generate: 'client', dev: true, accessors: true, css: 'external' }).js.code;
+  let code = compiler.compile(injected, { filename, generate: 'client', dev: true, accessors: true, css: 'external' }).js.code;
   // This entry point initializes browser node operations, unused without a template.
   code = code.replace(/^import ['"]svelte\/internal\/init-operations['"];\s*/m, '');
+  return resolveImports(code, filename, 'client');
+}
+
+export async function renderTemplate(name: string, prepare = (source: string) => source) {
+  const { filename, source, compiler } = await componentSource(name);
+  const { render } = await import('svelte/server');
+  const { js } = compiler.compile(prepare(source), { filename, generate: 'server', css: 'external' });
+  const code = resolveImports(js.code, filename, 'server');
+  const { default: Component } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
+  return (props: Record<string, unknown>) => render(Component, { props }).body;
+}
+
+function resolveImports(code: string, filename: string, target: 'client' | 'server') {
   // Rewrite import specifiers only; source text and regex literals stay intact.
-  code = code.replace(/((?:^|\n)import(?:\s+[^;]+?\s+from)?\s*)(['"])([^'"]+)\2/g, (_all, prefix, _quote, specifier: string) => {
+  return code.replace(/((?:^|\n)import(?:\s+[^;]+?\s+from)?\s*)(['"])([^'"]+)\2/g, (_all, prefix, _quote, specifier: string) => {
+    if (target === 'server' && specifier === 'svelte') {
+      return prefix + JSON.stringify(new URL('./src/index-server.js', import.meta.resolve('svelte/package.json')).href);
+    }
     const url = specifier.startsWith('.')
       ? pathToFileURL(resolve(dirname(filename), specifier + (extname(specifier) ? '' : '.ts'))).href
       : import.meta.resolve(specifier);
     return prefix + JSON.stringify(url);
   });
-  return code;
 }
 
 export async function mountHeadless(
@@ -233,7 +253,7 @@ export async function runSvelteTest(scenario: string) {
     import assert from 'node:assert/strict';
     import { writable } from 'svelte/store';
     import { tick } from 'svelte';
-    import { compileHeadless, ensureMinimalDom, mountHeadless } from ${JSON.stringify(import.meta.url)};
+    import { compileHeadless, ensureMinimalDom, mountHeadless, renderTemplate } from ${JSON.stringify(import.meta.url)};
     ensureMinimalDom();
     ${scenario}
     // Let rejected mount callbacks reach the worker before reporting success.
