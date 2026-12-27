@@ -36,9 +36,7 @@ use crate::{
     error::AppError,
     jobs::JobContext,
     models::ProjectRow,
-    project_io::{
-        is_internal_column, read_page_dataframe_with_job, read_page_rows_dataframe_with_job,
-    },
+    project_io::{read_page_dataframe_with_job, read_page_rows_dataframe_with_job},
     storage::count_matching_flags_on,
     store::{ProjectData, ProjectsStore},
 };
@@ -202,17 +200,12 @@ fn query_rows(
     job.report_progress(0, Some(3), Some("Reading project metadata".into()));
     let ProjectData {
         meta,
-        schema: schema_columns,
         revision,
         mut db,
+        ..
     } = store.open_project_data(&payload.project_id)?;
     let qualified_search = payload.spec.resolve_search_labels(&meta.columns)?;
     let total_rows = meta.total_records;
-    let columns: Vec<String> = schema_columns
-        .iter()
-        .filter(|name| !is_internal_column(name))
-        .cloned()
-        .collect();
     let page = RowPage::new(&meta, page_columns, payload.offset, payload.limit, mode)?;
     let offset = page.offset;
 
@@ -268,7 +261,6 @@ fn query_rows(
                     store,
                     &meta,
                     QueryPlan::Table(&payload.spec, key.as_ref()),
-                    &columns,
                     QueryScope {
                         revision: &revision,
                         annotations: None,

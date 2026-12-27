@@ -4,6 +4,7 @@ use std::{
     io::{Cursor, Read, Seek, SeekFrom},
     ops::Range,
     path::Path,
+    sync::Arc,
 };
 
 use anyhow::{anyhow, Context, Result};
@@ -11,8 +12,7 @@ use polars::prelude::{ArrowSchema, DataFrame, DataType, IntoSeries, Series, Stri
 use polars_buffer::Buffer;
 use polars_parquet::parquet::read::PageMetaData;
 use polars_parquet::read::{
-    column_iter_to_arrays, infer_schema, read_metadata, BasicDecompressor, Filter, PageReader,
-    RowGroupMetadata,
+    column_iter_to_arrays, BasicDecompressor, Filter, PageReader, RowGroupMetadata,
 };
 
 use crate::jobs::JobContext;
@@ -50,7 +50,7 @@ struct SelectedGroup {
     start: usize,
     end: usize,
     batches: Batches,
-    metadata: RowGroupMetadata,
+    metadata: Arc<RowGroupMetadata>,
 }
 
 // Keep full scans lazy, even when a footer claims a very large row count.
@@ -188,24 +188,26 @@ impl ProjectBatchReader {
         mut plan: impl FnMut(Range<usize>) -> Batches,
     ) -> Result<Self> {
         let mut file = TrackedFile(super::open_data_file(path)?);
-        let metadata = read_metadata(&mut file).context("failed to read Parquet footer")?;
-        let full_schema = infer_schema(&metadata).context("failed to infer Parquet schema")?;
+        let entry = super::footer::load(&mut file).context("failed to read Parquet footer")?;
         let schema = columns
             .iter()
             .map(|name| {
-                full_schema
+                entry
+                    .header
+                    .fields
                     .get(name)
                     .cloned()
                     .map(|field| (field.name.clone(), field))
                     .ok_or_else(|| anyhow!("Column not found: {name}"))
             })
             .collect::<Result<ArrowSchema>>()?;
+        let total_rows = entry.header.num_rows;
         let mut groups = Vec::new();
         let mut offset = 0usize;
-        for group in metadata.row_groups {
+        for group in entry.groups()?.iter() {
             let end = offset
                 .checked_add(group.num_rows())
-                .filter(|&end| end <= metadata.num_rows)
+                .filter(|&end| end <= total_rows)
                 .context("Parquet row groups exceed the file row count")?;
             let batches = plan(offset..end);
             if !schema.is_empty() && batches.len() > 0 {
@@ -213,19 +215,19 @@ impl ProjectBatchReader {
                     start: offset,
                     end,
                     batches,
-                    metadata: group,
+                    metadata: Arc::clone(group),
                 });
             }
             offset = end;
         }
-        anyhow::ensure!(offset == metadata.num_rows, "Incomplete Parquet row groups");
+        anyhow::ensure!(offset == total_rows, "Incomplete Parquet row groups");
         Ok(Self {
             file,
             schema,
             groups,
             group_index: 0,
             active: None,
-            total_rows: metadata.num_rows,
+            total_rows,
             finished: false,
         })
     }

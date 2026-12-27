@@ -132,15 +132,13 @@ impl AnalysisSource {
         } else {
             extra
         };
-        let columns = std::cell::OnceCell::new();
         let filter_scope = |within| QueryScope {
             revision: &revision,
             annotations: None,
             within,
         };
         let filter = |stage: QuerySpec, within| {
-            let ids: &Vec<String> = columns.get_or_init(|| meta.column_ids());
-            query::resolve_population(store, &meta, &stage, ids, filter_scope(within), job)
+            query::resolve_population(store, &meta, &stage, filter_scope(within), job)
                 .map(|(_, result)| result)
         };
         let matches = match scope {
@@ -151,7 +149,6 @@ impl AnalysisSource {
                     store,
                     &meta,
                     query::QueryPlan::LogValue(text),
-                    columns.get_or_init(|| meta.column_ids()),
                     filter_scope(None),
                     job,
                 )?),

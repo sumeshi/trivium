@@ -66,7 +66,6 @@ pub fn resolve_project_target(
     job.check_cancelled()?;
     let mut spec = spec.clone();
     spec.resolve_search_labels(&meta.columns)?;
-    let columns = meta.column_ids();
     job.check_cancelled()?;
     let (flags, version) = storage::load_flag_snapshot(&store.database_path(&meta.id))?;
     let total_rows = meta.total_records;
@@ -76,7 +75,6 @@ pub fn resolve_project_target(
         store,
         &meta,
         &spec,
-        &columns,
         QueryScope {
             revision: &revision,
             annotations: Some((&flags, version)),
@@ -143,8 +141,7 @@ pub(in crate::ops) fn ordered_rows(
         annotations: flags.as_ref().map(|flags| (flags, version)),
         within,
     };
-    let columns = meta.column_ids();
-    resolve_population(store, meta, spec, &columns, scope, job)
+    resolve_population(store, meta, spec, scope, job)
 }
 
 fn population_key(
@@ -168,7 +165,6 @@ pub(in crate::ops) fn resolve_population(
     store: &ProjectsStore,
     meta: &ProjectMeta,
     spec: &QuerySpec,
-    columns: &[String],
     scope: QueryScope<'_>,
     job: &JobContext,
 ) -> Result<(Option<result_cache::QueryCacheKey>, CachedResult), AppError> {
@@ -191,7 +187,6 @@ pub(in crate::ops) fn resolve_population(
         store,
         meta,
         QueryPlan::Table(spec, key.as_ref()),
-        columns,
         scope,
         job,
     )?;
@@ -207,7 +202,6 @@ pub(in crate::ops) fn resolve_ordered(
     store: &ProjectsStore,
     meta: &ProjectMeta,
     plan: QueryPlan<'_>,
-    columns: &[String],
     scope: QueryScope<'_>,
     job: &JobContext,
 ) -> Result<CachedResult, AppError> {
@@ -230,6 +224,7 @@ pub(in crate::ops) fn resolve_ordered(
     let version = scope.annotations.map(|(_, version)| version);
     debug_assert!(scope.annotations.is_some() || !result_cache::spec_depends_on_annotations(spec));
     singleflight::resolve_once(key.cloned(), job, || {
+        let columns = &meta.column_ids();
         let mut prepared = if let Some(literal) = value {
             PreparedQuery::log_value(columns, literal)
         } else {

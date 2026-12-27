@@ -4,9 +4,7 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use polars::io::parquet::write::{BatchedWriter, KeyValueMetadata};
-use polars::prelude::{
-    DataFrame, DataType, Field, ParquetReader, ParquetWriter, Schema, SerReader,
-};
+use polars::prelude::{DataFrame, DataType, Field, ParquetWriter, Schema};
 
 use crate::models::{ColumnMeta, ProjectMeta};
 use crate::source_file::open_data_file;
@@ -68,17 +66,15 @@ pub fn read_project_schema_columns(path: &Path) -> Result<Vec<String>> {
 
 /// Schema names and row count from one cached Parquet footer.
 pub fn read_project_schema_and_row_count(path: &Path) -> Result<(Vec<String>, usize)> {
-    let mut reader = ParquetReader::new(open_data_file(path)?);
-    let columns = reader
-        .schema()
-        .context("failed to read parquet schema")?
-        .iter_names()
-        .map(ToString::to_string)
-        .collect();
-    let rows = reader
-        .num_rows()
-        .context("failed to read parquet row count")?;
-    Ok((columns, rows))
+    let footer = footer::read(&mut open_data_file(path)?)?;
+    Ok((
+        footer
+            .fields
+            .iter_names()
+            .map(ToString::to_string)
+            .collect(),
+        footer.num_rows,
+    ))
 }
 
 /// Check the immutable evidence against its SQLite registration before using row IDs.

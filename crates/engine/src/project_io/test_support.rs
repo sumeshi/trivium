@@ -1,6 +1,6 @@
 use super::*;
 use crate::value_utils::anyvalue_to_search_string;
-use polars::prelude::AnyValue;
+use polars::prelude::{AnyValue, ParquetReader, SerReader};
 use serde_json::Value;
 
 pub fn read_project_dataframe(path: &Path) -> Result<DataFrame> {
