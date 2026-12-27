@@ -10,7 +10,7 @@ use trivium_engine::{
     ops::{
         import_preview::{preview_import, PreviewImportPayload},
         projects::{create_project, list_projects, CreateProjectPayload},
-        rows::{query_project_rows, QueryRowsPayload, QuerySpec},
+        rows::QuerySpec,
     },
     project_io::read_original_records,
     store::ProjectsStore,
@@ -29,17 +29,7 @@ fn text(
     column: usize,
     row: usize,
 ) -> Option<String> {
-    let rows = query_project_rows(
-        store,
-        QueryRowsPayload {
-            project_id: project.meta.id,
-            spec: QuerySpec::default(),
-            offset: None,
-            limit: None,
-        },
-    )
-    .unwrap()
-    .rows;
+    let rows = common::query(store, project.meta.id, QuerySpec::default()).rows;
     rows[row].cells[&project.meta.columns[column].id]
         .text
         .clone()
@@ -395,17 +385,7 @@ fn recovered_report_survives_reopen_and_ids_remain_dense() {
     let store = ProjectsStore::new(cases).unwrap();
     let saved = list_projects(&store).unwrap().projects.remove(0);
     assert_eq!(saved.meta.import_report, Some(report));
-    let rows = query_project_rows(
-        &store,
-        QueryRowsPayload {
-            project_id: saved.meta.id,
-            spec: QuerySpec::default(),
-            offset: None,
-            limit: None,
-        },
-    )
-    .unwrap()
-    .rows;
+    let rows = common::query(&store, saved.meta.id, QuerySpec::default()).rows;
     assert_eq!(
         rows.iter().map(|row| row.row_index).collect::<Vec<_>>(),
         vec![0, 1]

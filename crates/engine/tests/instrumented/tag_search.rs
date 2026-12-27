@@ -96,16 +96,7 @@ impl Fixture {
     }
 
     fn query_spec(&self, spec: QuerySpec) -> QueryRowsResponse {
-        ops::rows::query_project_rows(
-            &self.store,
-            QueryRowsPayload {
-                project_id: self.id,
-                spec,
-                offset: Some(0),
-                limit: Some(50),
-            },
-        )
-        .unwrap()
+        common::page(&self.store, self.id, spec, 0, 50)
     }
 
     fn ids(&self, search: &str) -> Vec<usize> {

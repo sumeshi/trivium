@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use trivium_engine::ops;
 use trivium_engine::ops::flags::UpdateAnnotationPayload;
-use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QuerySpec};
+use trivium_engine::ops::rows::{QueryRowsPayload, QuerySpec};
 use trivium_engine::store::ProjectsStore;
 
 use crate::common;
@@ -63,24 +63,19 @@ fn query(
     search: Option<&str>,
     search_columns: Option<Vec<String>>,
 ) -> ops::rows::QueryRowsResponse {
-    query_project_rows(
+    common::query(
         store,
-        QueryRowsPayload {
-            project_id: id,
-            spec: QuerySpec {
-                filters: QueryFilters {
-                    search: search.map(str::to_string),
-                    search_columns,
-                    ..Default::default()
-                },
-                sort_key: None,
-                sort_direction: None,
+        id,
+        QuerySpec {
+            filters: QueryFilters {
+                search: search.map(str::to_string),
+                search_columns,
+                ..Default::default()
             },
-            offset: None,
-            limit: None,
+            sort_key: None,
+            sort_direction: None,
         },
     )
-    .expect("query failed")
 }
 
 #[test]

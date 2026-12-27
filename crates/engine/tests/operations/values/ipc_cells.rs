@@ -9,22 +9,13 @@ use std::fs;
 use serde_json::json;
 use uuid::Uuid;
 
-use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QuerySpec};
+use trivium_engine::ops::rows::QuerySpec;
 use trivium_engine::store::ProjectsStore;
 
 use crate::common;
 
 fn query_json(store: &ProjectsStore, id: Uuid) -> serde_json::Value {
-    let response = query_project_rows(
-        store,
-        QueryRowsPayload {
-            project_id: id,
-            spec: QuerySpec::default(),
-            offset: None,
-            limit: None,
-        },
-    )
-    .expect("query failed");
+    let response = common::query(store, id, QuerySpec::default());
     serde_json::to_value(&response).expect("serialize response")
 }
 

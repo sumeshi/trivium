@@ -16,9 +16,7 @@ use trivium_engine::jobs::{
 use trivium_engine::models::ProjectSummary;
 use trivium_engine::ops;
 use trivium_engine::ops::projects::{create_project_with_job, load_project, ProjectRequest};
-use trivium_engine::ops::rows::{
-    query_project_rows, QueryRowsPayload, QueryRowsResponse, QuerySpec,
-};
+use trivium_engine::ops::rows::{QueryRowsResponse, QuerySpec};
 use trivium_engine::project_io::read_original_records;
 use trivium_engine::store::ProjectsStore;
 
@@ -39,16 +37,7 @@ fn query_page(
     offset: usize,
     limit: usize,
 ) -> QueryRowsResponse {
-    query_project_rows(
-        store,
-        QueryRowsPayload {
-            project_id: summary.meta.id,
-            spec: QuerySpec::default(),
-            offset: Some(offset),
-            limit: Some(limit),
-        },
-    )
-    .expect("query failed")
+    common::page(store, summary.meta.id, QuerySpec::default(), offset, limit)
 }
 
 fn source_ids(summary: &ProjectSummary) -> std::collections::HashMap<String, String> {

@@ -14,8 +14,8 @@ use trivium_engine::{
         export::ExportProjectPayload,
         flags::UpdateAnnotationPayload,
         rows::{
-            clear_result_cache, locate_project_row, query_project_rows, resolve_count,
-            resolve_project_target, resolve_target, LocateRowPayload, QueryRowsPayload, QuerySpec,
+            clear_result_cache, locate_project_row, resolve_count, resolve_project_target,
+            resolve_target, LocateRowPayload, QuerySpec,
         },
     },
     project_io::{
@@ -52,20 +52,11 @@ impl Fixture {
         }
     }
     fn query(&self, spec: QuerySpec, offset: usize, limit: usize) -> Vec<usize> {
-        query_project_rows(
-            &self.store,
-            QueryRowsPayload {
-                project_id: self.id,
-                spec,
-                offset: Some(offset),
-                limit: Some(limit),
-            },
-        )
-        .unwrap()
-        .rows
-        .into_iter()
-        .map(|row| row.row_index)
-        .collect()
+        common::page(&self.store, self.id, spec, offset, limit)
+            .rows
+            .into_iter()
+            .map(|row| row.row_index)
+            .collect()
     }
 }
 
@@ -569,18 +560,7 @@ fn cancellation_after_decoding_never_publishes_a_partial_streamed_result() {
 fn page_responses_report_the_annotation_snapshot_revision_on_all_query_paths() {
     let _guard = common::serial();
     let fixture = Fixture::new("csv", "id,message\nr0,keep\nr1,drop\nr2,keep\n");
-    let query = |spec: QuerySpec| {
-        query_project_rows(
-            &fixture.store,
-            QueryRowsPayload {
-                project_id: fixture.id,
-                spec,
-                offset: Some(0),
-                limit: Some(20),
-            },
-        )
-        .unwrap()
-    };
+    let query = |spec: QuerySpec| common::page(&fixture.store, fixture.id, spec, 0, 20);
     let update = |row_index: usize, flag: &str, memo: &str| {
         ops::flags::update_annotation(
             &fixture.store,

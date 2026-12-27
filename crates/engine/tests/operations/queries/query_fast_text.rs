@@ -270,10 +270,7 @@ fn no_eligible_rows_still_validate_conditions_and_observe_cancellation() {
 #[test]
 fn annotation_prefilter_keeps_source_ids_and_tags_across_reader_batches() {
     use trivium_engine::{
-        ops::{
-            flags::{update_annotation, UpdateAnnotationPayload},
-            rows::{query_project_rows, QueryRowsPayload},
-        },
+        ops::flags::{update_annotation, UpdateAnnotationPayload},
         store::ProjectsStore,
     };
 
@@ -306,24 +303,21 @@ fn annotation_prefilter_keeps_source_ids_and_tags_across_reader_batches() {
         Some("-missing|-absent"),
     ] {
         for (flag_filter, bookmarked_only) in [(Some("critical"), None), (None, Some(true))] {
-            let result = query_project_rows(
+            let result = crate::common::page(
                 &store,
-                QueryRowsPayload {
-                    project_id: id,
-                    spec: QuerySpec {
-                        filters: QueryFilters {
-                            search: search.map(ToString::to_string),
-                            flag_filter: flag_filter.map(ToString::to_string),
-                            bookmarked_only,
-                            ..Default::default()
-                        },
+                id,
+                QuerySpec {
+                    filters: QueryFilters {
+                        search: search.map(ToString::to_string),
+                        flag_filter: flag_filter.map(ToString::to_string),
+                        bookmarked_only,
                         ..Default::default()
                     },
-                    offset: Some(0),
-                    limit: Some(10),
+                    ..Default::default()
                 },
-            )
-            .unwrap();
+                0,
+                10,
+            );
             assert_eq!(result.total_filtered_rows, 3);
             assert_eq!(result.annotated_filtered, 3);
             assert_eq!(result.annotated_total, 3);

@@ -6,7 +6,6 @@ use trivium_engine::ops::rows::QueryFilters;
 
 use polars::prelude::{AnyValue, TimeUnit};
 
-use trivium_engine::ops::export::ExportProjectPayload;
 use trivium_engine::ops::rows::{QueryRowsPayload, QuerySpec};
 use trivium_engine::ops::{export, rows};
 use trivium_engine::value_utils::anyvalue_to_search_string;
@@ -85,24 +84,8 @@ fn sort_search_and_export_keep_i64_max_precision() {
     );
 
     let destination = root.path().join("export.csv");
-    export::export_project(
-        &store,
-        ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: destination.to_string_lossy().to_string(),
-            scope: None,
-            spec: QuerySpec {
-                filters: QueryFilters::default(),
-                sort_key: None,
-                sort_direction: None,
-            },
-            columns: None,
-            row_indices: None,
-            include_annotations: None,
-        },
-    )
-    .expect("export failed");
+    export::export_project(&store, common::export_payload(id, &destination))
+        .expect("export failed");
     let exported = fs::read_to_string(&destination).expect("failed to read export");
     assert!(
         exported.contains("9223372036854775807"),

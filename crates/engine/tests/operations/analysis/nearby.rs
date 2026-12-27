@@ -11,7 +11,6 @@ use trivium_engine::{
         iocs::{export_iocs, import_iocs, ExportIocsPayload, ImportIocsPayload},
         nearby::{open_nearby_csv, OpenNearbyCsvPayload},
         projects::{create_project, is_temporary_project, list_projects, CreateProjectPayload},
-        rows::QuerySpec,
         surround::{surrounding_rows, SurroundMode, SurroundingRowsPayload},
     },
     storage::{load_flags, save_flags},
@@ -351,14 +350,9 @@ fn nearby_csv_keeps_exact_time_order_source_values_annotations_and_normal_export
     let exported = export_project(
         &case.store,
         ExportProjectPayload {
-            project_id: result.meta.id,
-            destination: destination.to_string_lossy().into(),
-            allow_overwrite: false,
             scope: Some("all".into()),
-            spec: QuerySpec::default(),
-            columns: None,
-            row_indices: None,
             include_annotations: Some(true),
+            ..common::export_payload(result.meta.id, &destination)
         },
     )
     .unwrap();
@@ -464,14 +458,9 @@ fn nearby_json_keeps_original_types_missing_columns_and_collision_free_provenanc
         let exported = export_project(
             &store,
             ExportProjectPayload {
-                project_id: result.meta.id,
-                destination: destination.to_string_lossy().into_owned(),
-                allow_overwrite: false,
                 scope: Some("all".into()),
-                spec: QuerySpec::default(),
-                columns: None,
-                row_indices: None,
                 include_annotations: Some(false),
+                ..common::export_payload(result.meta.id, &destination)
             },
         )
         .unwrap();
@@ -552,14 +541,9 @@ fn nearby_preserves_source_columns_at_the_derived_limit_and_exports_reimportable
         let exported = export_project(
             &store,
             ExportProjectPayload {
-                project_id: result.meta.id,
-                destination: destination.to_string_lossy().into_owned(),
-                allow_overwrite: false,
                 scope: Some("all".into()),
-                spec: QuerySpec::default(),
-                columns: None,
-                row_indices: None,
                 include_annotations: Some(include_annotations),
+                ..common::export_payload(result.meta.id, &destination)
             },
         )
         .unwrap();

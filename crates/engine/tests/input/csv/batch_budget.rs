@@ -13,7 +13,6 @@ use trivium_engine::{
         export::{export_project, ExportProjectPayload},
         flags::{update_annotation, UpdateAnnotationPayload},
         projects::{create_project, CreateProjectPayload},
-        rows::QuerySpec,
     },
     project_io::{
         read_original_records, read_project_dataframe, INTERNAL_ORIGINAL, INTERNAL_ROW_ID,
@@ -220,14 +219,9 @@ fn maximum_width_repeated_annotated_exports_open_normally_and_restore_annotation
         export_project(
             &store,
             ExportProjectPayload {
-                project_id,
-                destination: destination.to_string_lossy().into(),
-                allow_overwrite: false,
                 scope: Some("all".into()),
-                spec: QuerySpec::default(),
-                columns: None,
-                row_indices: None,
                 include_annotations: Some(true),
+                ..common::export_payload(project_id, destination)
             },
         )
         .unwrap()

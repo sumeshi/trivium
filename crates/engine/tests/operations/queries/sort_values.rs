@@ -211,16 +211,7 @@ fn internal_sort_ids_ignore_case_across_pages_location_and_export() {
             expected,
             "{direction}: uppercase internal ID must retain the requested sort"
         );
-        let middle = query_project_rows(
-            &store,
-            QueryRowsPayload {
-                project_id: project,
-                spec: spec.clone(),
-                offset: Some(1),
-                limit: Some(1),
-            },
-        )
-        .unwrap();
+        let middle = common::page(&store, project, spec.clone(), 1, 1);
         assert_eq!(middle.rows.len(), 1);
         assert_eq!(middle.rows[0].row_index, expected[1]);
         let location = locate_project_row(

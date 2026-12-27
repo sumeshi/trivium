@@ -14,9 +14,8 @@ use trivium_engine::{
     ops::{
         flags::{update_annotation, UpdateAnnotationPayload},
         rows::{
-            locate_project_row, locate_project_row_with_job, query_project_rows,
-            reset_resolve_count, resolve_count, LocateRowPayload, QueryRowsPayload,
-            QueryRowsResponse, QuerySpec,
+            locate_project_row, locate_project_row_with_job, reset_resolve_count, resolve_count,
+            LocateRowPayload, QueryRowsResponse, QuerySpec,
         },
     },
     project_io::{read_page_rows_dataframe, read_page_rows_dataframe_with_job},
@@ -44,16 +43,7 @@ impl Fixture {
     }
 
     fn query(&self, spec: QuerySpec) -> QueryRowsResponse {
-        query_project_rows(
-            &self.store,
-            QueryRowsPayload {
-                project_id: self.id,
-                spec,
-                offset: Some(0),
-                limit: Some(10),
-            },
-        )
-        .unwrap()
+        common::page(&self.store, self.id, spec, 0, 10)
     }
 
     fn annotate(
@@ -166,16 +156,7 @@ fn data_only_cached_pages_keep_current_annotations_and_distinct_counts() {
         "annotation recount reuses data-only membership"
     );
     let reopened = ProjectsStore::new(fixture.root.path().to_owned()).unwrap();
-    let response = query_project_rows(
-        &reopened,
-        QueryRowsPayload {
-            project_id: fixture.id,
-            spec,
-            offset: Some(0),
-            limit: Some(1),
-        },
-    )
-    .unwrap();
+    let response = common::page(&reopened, fixture.id, spec, 0, 1);
     assert_eq!(response.annotation_revision, outside.revision);
     assert_eq!(response.rows[0].memo.as_deref(), Some("Note <row-0>"));
 }

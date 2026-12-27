@@ -11,7 +11,11 @@ use std::path::Path;
 use uuid::Uuid;
 
 use trivium_engine::models::ProjectRow;
+use trivium_engine::ops::export::ExportProjectPayload;
 use trivium_engine::ops::projects::{self, CreateProjectPayload, ProjectRequest};
+use trivium_engine::ops::rows::{
+    query_project_rows, QueryRowsPayload, QueryRowsResponse, QuerySpec,
+};
 use trivium_engine::store::ProjectsStore;
 
 // Each test binary has its own lock for process-wide counters or scheduler state.
@@ -44,6 +48,19 @@ pub fn import(store: &ProjectsStore, path: &Path) -> Uuid {
         .id
 }
 
+pub fn export_payload(project_id: Uuid, path: &Path) -> ExportProjectPayload {
+    ExportProjectPayload {
+        project_id,
+        destination: path.to_string_lossy().into_owned(),
+        allow_overwrite: false,
+        scope: None,
+        spec: QuerySpec::default(),
+        columns: None,
+        row_indices: None,
+        include_annotations: None,
+    }
+}
+
 /// Maps original source name (CSV header / JSON Pointer) to internal column id.
 pub fn column_ids(store: &ProjectsStore, project_id: Uuid) -> HashMap<String, String> {
     let loaded = projects::load_project(store, ProjectRequest { project_id })
@@ -74,19 +91,45 @@ pub fn cell_text<'a>(row: &'a ProjectRow, column: &str) -> Option<&'a str> {
     row.cells.get(column).and_then(|cell| cell.text.as_deref())
 }
 
-/// Read the first table page through the row-query API.
-pub fn rows(store: &ProjectsStore, project_id: Uuid) -> Vec<ProjectRow> {
-    trivium_engine::ops::rows::query_project_rows(
+#[track_caller]
+fn read_page(
+    store: &ProjectsStore,
+    project_id: Uuid,
+    spec: QuerySpec,
+    offset: Option<usize>,
+    limit: Option<usize>,
+) -> QueryRowsResponse {
+    query_project_rows(
         store,
-        trivium_engine::ops::rows::QueryRowsPayload {
+        QueryRowsPayload {
             project_id,
-            spec: trivium_engine::ops::rows::QuerySpec::default(),
-            offset: Some(0),
-            limit: None,
+            spec,
+            offset,
+            limit,
         },
     )
     .expect("failed to query project rows")
-    .rows
+}
+
+#[track_caller]
+pub fn query(store: &ProjectsStore, project_id: Uuid, spec: QuerySpec) -> QueryRowsResponse {
+    read_page(store, project_id, spec, None, None)
+}
+
+#[track_caller]
+pub fn page(
+    store: &ProjectsStore,
+    project_id: Uuid,
+    spec: QuerySpec,
+    offset: usize,
+    limit: usize,
+) -> QueryRowsResponse {
+    read_page(store, project_id, spec, Some(offset), Some(limit))
+}
+
+#[track_caller]
+pub fn rows(store: &ProjectsStore, project_id: Uuid) -> Vec<ProjectRow> {
+    read_page(store, project_id, QuerySpec::default(), Some(0), None).rows
 }
 
 pub fn rewrite_case_data(store: &ProjectsStore, id: Uuid, frame: &polars::prelude::DataFrame) {

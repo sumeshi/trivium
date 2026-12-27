@@ -12,7 +12,7 @@ use trivium_engine::{
         export::{export_project, ExportProjectPayload},
         flags::{update_annotation, UpdateAnnotationPayload},
         projects::{create_project, load_project, ProjectRequest},
-        rows::{query_project_rows, QueryRowsPayload, QuerySpec},
+        rows::QuerySpec,
     },
     project_io::{read_original_records, read_project_dataframe},
     store::ProjectsStore,
@@ -63,16 +63,7 @@ fn existing_case_reads_preserve_storage_original_records_and_saved_annotations()
         },
     )
     .unwrap();
-    let page = query_project_rows(
-        &store,
-        QueryRowsPayload {
-            project_id: meta.id,
-            spec: QuerySpec::default(),
-            offset: None,
-            limit: None,
-        },
-    )
-    .unwrap();
+    let page = common::query(&store, meta.id, QuerySpec::default());
     // Viewing a saved mixed-shape record must not rewrite its stored evidence.
     get_cell(
         &store,
@@ -139,16 +130,7 @@ fn exact_large_numbers_keep_their_spelling_and_kind_through_import_page_and_full
         let meta = create_project(&store, common::import_payload(&source))
             .unwrap()
             .meta;
-        let page = query_project_rows(
-            &store,
-            QueryRowsPayload {
-                project_id: meta.id,
-                spec: QuerySpec::default(),
-                offset: None,
-                limit: None,
-            },
-        )
-        .unwrap();
+        let page = common::query(&store, meta.id, QuerySpec::default());
         for (source, text, kind) in [
             ("/wide", "18446744073709551616", "int"),
             (
@@ -218,18 +200,7 @@ fn mixed_parent_objects_and_arrays_match_in_pages_cells_search_export_and_reopen
         let parent = &columns["/context"];
         // Ordinary parent objects still do not introduce their own columns.
         assert!(!columns.contains_key("/context/child"));
-        let query = |spec| {
-            query_project_rows(
-                &store,
-                QueryRowsPayload {
-                    project_id: meta.id,
-                    spec,
-                    offset: None,
-                    limit: None,
-                },
-            )
-            .unwrap()
-        };
+        let query = |spec| common::query(&store, meta.id, spec);
         let page = query(QuerySpec::default());
         let expected = [
             (Some(records[0]["context"].to_string()), "object"),

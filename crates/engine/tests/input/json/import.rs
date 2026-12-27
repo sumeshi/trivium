@@ -30,17 +30,7 @@ fn import(store: &ProjectsStore, path: &Path) -> Result<ProjectSummary, AppError
 }
 
 fn load_rows(store: &ProjectsStore, summary: &ProjectSummary) -> Vec<ProjectRow> {
-    ops::rows::query_project_rows(
-        store,
-        ops::rows::QueryRowsPayload {
-            project_id: summary.meta.id,
-            spec: ops::rows::QuerySpec::default(),
-            offset: None,
-            limit: None,
-        },
-    )
-    .expect("query failed")
-    .rows
+    common::query(store, summary.meta.id, ops::rows::QuerySpec::default()).rows
 }
 
 fn source_ids(summary: &ProjectSummary) -> HashMap<String, String> {

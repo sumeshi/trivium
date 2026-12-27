@@ -67,20 +67,11 @@ impl Fixture {
     }
 
     fn query(&self, spec: QuerySpec) -> Vec<usize> {
-        query_project_rows(
-            &self.store,
-            QueryRowsPayload {
-                project_id: self.id,
-                spec,
-                offset: Some(0),
-                limit: Some(100),
-            },
-        )
-        .unwrap()
-        .rows
-        .into_iter()
-        .map(|row| row.row_index)
-        .collect()
+        common::page(&self.store, self.id, spec, 0, 100)
+            .rows
+            .into_iter()
+            .map(|row| row.row_index)
+            .collect()
     }
 
     fn search(&self, search: &str) -> Vec<usize> {

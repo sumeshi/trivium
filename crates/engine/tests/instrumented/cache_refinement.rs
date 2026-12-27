@@ -100,16 +100,7 @@ impl Fixture {
     }
 
     fn query(&self, spec: &QuerySpec) -> QueryRowsResponse {
-        query_project_rows(
-            &self.store,
-            QueryRowsPayload {
-                project_id: self.id,
-                spec: spec.clone(),
-                offset: Some(0),
-                limit: Some(100),
-            },
-        )
-        .unwrap()
+        common::page(&self.store, self.id, spec.clone(), 0, 100)
     }
 
     fn annotate(&self, row_index: usize, tag: &str, bookmarked: bool) {

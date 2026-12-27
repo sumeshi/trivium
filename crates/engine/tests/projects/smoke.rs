@@ -16,7 +16,6 @@ use trivium_engine::condition::{Condition, Group, GroupKind, Node, Op};
 use trivium_engine::models::{IocEntry, ViewState};
 use trivium_engine::ops;
 use trivium_engine::ops::dupes::{DupeMode, DupesPayload};
-use trivium_engine::ops::export::ExportProjectPayload;
 use trivium_engine::ops::flags::UpdateAnnotationPayload;
 use trivium_engine::ops::group::GroupTreePayload;
 use trivium_engine::ops::histogram::{HistogramPayload, HistogramRange};
@@ -94,23 +93,6 @@ fn setup_project() -> (
     (root, store, summary.meta.id, ids)
 }
 
-fn query(store: &ProjectsStore, id: uuid::Uuid) -> ops::rows::QueryRowsResponse {
-    ops::rows::query_project_rows(
-        store,
-        QueryRowsPayload {
-            project_id: id,
-            spec: QuerySpec {
-                filters: QueryFilters::default(),
-                sort_key: None,
-                sort_direction: None,
-            },
-            offset: None,
-            limit: None,
-        },
-    )
-    .expect("query failed")
-}
-
 #[test]
 fn create_and_load_project() {
     let (_root, store, id, ids) = setup_project();
@@ -171,24 +153,19 @@ fn search_scoping_and_operators() {
     let (_root, store, id, ids) = setup_project();
 
     let base = |search: Option<String>, search_columns: Option<Vec<String>>| {
-        ops::rows::query_project_rows(
+        common::query(
             &store,
-            QueryRowsPayload {
-                project_id: id,
-                spec: QuerySpec {
-                    filters: QueryFilters {
-                        search,
-                        search_columns,
-                        ..Default::default()
-                    },
-                    sort_key: None,
-                    sort_direction: None,
+            id,
+            QuerySpec {
+                filters: QueryFilters {
+                    search,
+                    search_columns,
+                    ..Default::default()
                 },
-                offset: None,
-                limit: None,
+                sort_key: None,
+                sort_direction: None,
             },
         )
-        .expect("query failed")
     };
 
     // Plain term across all columns.
@@ -271,23 +248,18 @@ fn nested_condition_matches_either_group() {
             ]),
         ],
     });
-    let response = ops::rows::query_project_rows(
+    let response = common::query(
         &store,
-        QueryRowsPayload {
-            project_id: id,
-            spec: QuerySpec {
-                filters: QueryFilters {
-                    condition: Some(condition),
-                    ..Default::default()
-                },
-                sort_key: None,
-                sort_direction: None,
+        id,
+        QuerySpec {
+            filters: QueryFilters {
+                condition: Some(condition),
+                ..Default::default()
             },
-            offset: None,
-            limit: None,
+            sort_key: None,
+            sort_direction: None,
         },
-    )
-    .expect("query failed");
+    );
     assert_eq!(response.total_filtered_rows, 11);
     assert!(response.rows.iter().all(|row| {
         let user = common::cell_text(row, &user_id);
@@ -324,23 +296,18 @@ fn nanosecond_integer_is_not_rounded() {
     );
 
     let exact = "1700000000123456789";
-    let response = ops::rows::query_project_rows(
+    let response = common::query(
         &store,
-        QueryRowsPayload {
-            project_id: id,
-            spec: QuerySpec {
-                filters: QueryFilters {
-                    condition: Some(eq_condition(&n_id, exact)),
-                    ..Default::default()
-                },
-                sort_key: None,
-                sort_direction: None,
+        id,
+        QuerySpec {
+            filters: QueryFilters {
+                condition: Some(eq_condition(&n_id, exact)),
+                ..Default::default()
             },
-            offset: None,
-            limit: None,
+            sort_key: None,
+            sort_direction: None,
         },
-    )
-    .expect("query failed");
+    );
     assert_eq!(response.total_filtered_rows, 1);
     let cell = common::cell_text(&response.rows[0], &n_id).expect("n");
     assert_eq!(cell, exact, "value was rounded");
@@ -973,20 +940,17 @@ fn sort_and_pagination() {
         assert_eq!(common::cell_text(row, &event_id), Some("4688"));
     }
 
-    let r2 = ops::rows::query_project_rows(
+    let r2 = common::page(
         &store,
-        QueryRowsPayload {
-            project_id: id,
-            spec: QuerySpec {
-                filters: QueryFilters::default(),
-                sort_key: Some(event_id.clone()),
-                sort_direction: Some("desc".to_string()),
-            },
-            offset: Some(5),
-            limit: Some(5),
+        id,
+        QuerySpec {
+            filters: QueryFilters::default(),
+            sort_key: Some(event_id.clone()),
+            sort_direction: Some("desc".to_string()),
         },
-    )
-    .expect("query failed");
+        5,
+        5,
+    );
     assert_eq!(r2.offset, 5);
     assert_ne!(r2.rows[0].row_index, r.rows[0].row_index);
 }
@@ -1010,27 +974,22 @@ fn flag_update_and_flag_filter() {
     .expect("update failed");
     assert_eq!(updated.entry.expect("entry missing").flag, "suspicious");
 
-    let r = query(&store, id);
+    let r = common::query(&store, id, QuerySpec::default());
     assert_eq!(r.annotated_total, 1);
     assert_eq!(r.total_rows, 20);
 
-    let r = ops::rows::query_project_rows(
+    let r = common::query(
         &store,
-        QueryRowsPayload {
-            project_id: id,
-            spec: QuerySpec {
-                filters: QueryFilters {
-                    flag_filter: Some("suspicious".to_string()),
-                    ..Default::default()
-                },
-                sort_key: None,
-                sort_direction: None,
+        id,
+        QuerySpec {
+            filters: QueryFilters {
+                flag_filter: Some("suspicious".to_string()),
+                ..Default::default()
             },
-            offset: None,
-            limit: None,
+            sort_key: None,
+            sort_direction: None,
         },
-    )
-    .expect("query failed");
+    );
     assert_eq!(r.total_filtered_rows, 1);
     assert_eq!(r.rows.len(), 1);
     assert_eq!(r.rows[0].row_index, 0);
@@ -1083,7 +1042,7 @@ fn saving_iocs_does_not_flag_rows() {
     )
     .expect("save iocs failed");
 
-    let r = query(&store, id);
+    let r = common::query(&store, id, QuerySpec::default());
     assert_eq!(r.annotated_total, 2); // two user safe flags
 
     let flagged: Vec<&trivium_engine::models::ProjectRow> =
@@ -1140,24 +1099,8 @@ fn export_and_reimport_roundtrip() {
     .expect("save iocs failed");
 
     let destination = root.path().join("exported.csv");
-    ops::export::export_project(
-        &store,
-        ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: destination.to_string_lossy().to_string(),
-            scope: None,
-            spec: QuerySpec {
-                filters: QueryFilters::default(),
-                sort_key: None,
-                sort_direction: None,
-            },
-            columns: None,
-            row_indices: None,
-            include_annotations: None,
-        },
-    )
-    .expect("export failed");
+    ops::export::export_project(&store, common::export_payload(id, &destination))
+        .expect("export failed");
 
     let exported = fs::read_to_string(&destination).expect("failed to read export");
     let lines: Vec<&str> = exported.lines().collect();
@@ -1183,7 +1126,7 @@ fn export_and_reimport_roundtrip() {
     assert_eq!(reimported.meta.total_records, 20);
     assert_eq!(reimported.meta.flagged_records, 1); // 1 manual suspicious
 
-    let r = query(&store, reimported.meta.id);
+    let r = common::query(&store, reimported.meta.id, QuerySpec::default());
     let suspicious: Vec<&trivium_engine::models::ProjectRow> = r
         .rows
         .iter()
@@ -1349,7 +1292,7 @@ fn grouping_counts_match_the_query_path() {
         },
     )
     .expect("grouping failed");
-    let queried = query(&store, id);
+    let queried = common::query(&store, id, QuerySpec::default());
 
     assert_eq!(grouped.total, queried.total_filtered_rows);
     assert_eq!(

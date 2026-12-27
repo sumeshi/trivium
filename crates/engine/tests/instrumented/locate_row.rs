@@ -143,16 +143,7 @@ fn filtered_descending_lookup_matches_actual_pages_and_reuses_their_ids() {
     assert!(projection.contains(&key) && projection.contains(&group));
     assert!(!projection.contains(&note));
 
-    let page = query_project_rows(
-        &store,
-        QueryRowsPayload {
-            project_id: id,
-            spec: spec.clone(),
-            offset: Some(0),
-            limit: Some(2000),
-        },
-    )
-    .unwrap();
+    let page = common::page(&store, id, spec.clone(), 0, 2000);
     assert!(first.result_token.is_some());
     assert_eq!(first.result_token, page.result_token);
     let ordered: Vec<usize> = page.rows.iter().map(|row| row.row_index).collect();

@@ -16,9 +16,7 @@ use trivium_engine::ops::flags::UpdateAnnotationPayload;
 use trivium_engine::ops::group::GroupTreePayload;
 use trivium_engine::ops::histogram::HistogramPayload;
 use trivium_engine::ops::projects::CreateProjectPayload;
-use trivium_engine::ops::rows::{
-    query_project_rows, QueryRowsPayload, QueryRowsResponse, QuerySpec,
-};
+use trivium_engine::ops::rows::{QueryRowsResponse, QuerySpec};
 use trivium_engine::ops::time::TimeAnalysisPayload;
 use trivium_engine::store::ProjectsStore;
 
@@ -58,23 +56,18 @@ fn setup() -> (
 }
 
 fn query(store: &ProjectsStore, id: Uuid, bookmarked_only: Option<bool>) -> QueryRowsResponse {
-    query_project_rows(
+    common::query(
         store,
-        QueryRowsPayload {
-            project_id: id,
-            spec: QuerySpec {
-                filters: QueryFilters {
-                    bookmarked_only,
-                    ..Default::default()
-                },
-                sort_key: None,
-                sort_direction: None,
+        id,
+        QuerySpec {
+            filters: QueryFilters {
+                bookmarked_only,
+                ..Default::default()
             },
-            offset: None,
-            limit: None,
+            sort_key: None,
+            sort_direction: None,
         },
     )
-    .expect("query failed")
 }
 
 fn update(
@@ -313,24 +306,8 @@ fn export_writes_user_tags_as_a_separate_column_and_reimport_restores_them() {
     );
 
     let destination = root.path().join("exported.csv");
-    ops::export::export_project(
-        &store,
-        ops::export::ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: destination.to_string_lossy().to_string(),
-            scope: None,
-            spec: QuerySpec {
-                filters: QueryFilters::default(),
-                sort_key: None,
-                sort_direction: None,
-            },
-            columns: None,
-            row_indices: None,
-            include_annotations: None,
-        },
-    )
-    .expect("export failed");
+    ops::export::export_project(&store, common::export_payload(id, &destination))
+        .expect("export failed");
 
     let exported = fs::read_to_string(&destination).expect("failed to read export");
     let mut reader = csv::ReaderBuilder::new()

@@ -8,7 +8,7 @@ use trivium_engine::{
     ops::{
         bulk::{bulk_preview, bulk_undo, bulk_update, BulkAnnotatePayload, BulkUndoPayload},
         flags::{update_annotation, UpdateAnnotationPayload},
-        rows::{query_project_rows, QueryRowsPayload, QuerySpec},
+        rows::QuerySpec,
     },
     storage::{load_flag_snapshot, load_flags, upsert_flag},
     store::ProjectsStore,
@@ -181,16 +181,7 @@ fn updating_a_note_preserves_an_unknown_stored_flag_without_accepting_new_unknow
     let entries = load_flags(&fixture.store.database_path(&fixture.project)).unwrap();
     assert_eq!(entries[&0].flag, "unknown-custom");
     assert_eq!(entries[&0].memo.as_deref(), Some("saved note"));
-    let page = query_project_rows(
-        &fixture.store,
-        QueryRowsPayload {
-            project_id: fixture.project,
-            spec: QuerySpec::default(),
-            offset: None,
-            limit: None,
-        },
-    )
-    .unwrap();
+    let page = crate::common::query(&fixture.store, fixture.project, QuerySpec::default());
     assert_eq!(page.rows[0].flag, "");
     assert_eq!(page.annotated_total, 0);
 }

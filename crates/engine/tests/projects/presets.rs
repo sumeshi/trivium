@@ -160,23 +160,18 @@ fn unscoped_rule_uses_the_restored_search_columns_after_reordering() {
         loaded.unknown_columns
     );
     assert_eq!(loaded.condition, Some(condition));
-    let page = ops::rows::query_project_rows(
+    let page = common::query(
         &store,
-        ops::rows::QueryRowsPayload {
-            project_id: target,
-            spec: ops::rows::QuerySpec {
-                filters: QueryFilters {
-                    condition: loaded.condition,
-                    search_columns: Some(loaded.filters.unwrap().search_columns),
-                    ..Default::default()
-                },
+        target,
+        ops::rows::QuerySpec {
+            filters: QueryFilters {
+                condition: loaded.condition,
+                search_columns: Some(loaded.filters.unwrap().search_columns),
                 ..Default::default()
             },
-            offset: None,
-            limit: None,
+            ..Default::default()
         },
-    )
-    .unwrap();
+    );
     assert_eq!(page.total_filtered_rows, 1);
     assert_eq!(page.rows[0].row_index, 1);
 }
@@ -233,23 +228,18 @@ fn joined_preset_keeps_explicit_and_all_column_order_after_reordering() {
             expected.push(target_ids["extra"].clone());
         }
         assert_eq!(scope, expected);
-        let page = ops::rows::query_project_rows(
+        let page = common::query(
             &store,
-            ops::rows::QueryRowsPayload {
-                project_id: target,
-                spec: ops::rows::QuerySpec {
-                    filters: QueryFilters {
-                        condition: loaded.condition,
-                        search_columns: Some(scope),
-                        ..Default::default()
-                    },
+            target,
+            ops::rows::QuerySpec {
+                filters: QueryFilters {
+                    condition: loaded.condition,
+                    search_columns: Some(scope),
                     ..Default::default()
                 },
-                offset: None,
-                limit: None,
+                ..Default::default()
             },
-        )
-        .unwrap();
+        );
         assert_eq!(page.total_filtered_rows, 1);
         assert_eq!(page.rows[0].row_index, 0);
     }
@@ -811,26 +801,23 @@ fn filter_snapshot_survives_disk_reopen_and_reordered_source_query() {
     assert_eq!(restored.flag_filter, "safe|critical");
     assert!(restored.bookmarked_only);
     assert!(loaded.unknown_columns.is_empty());
-    let page = ops::rows::query_project_rows(
+    let page = common::page(
         &reopened,
-        ops::rows::QueryRowsPayload {
-            project_id: target,
-            spec: ops::rows::QuerySpec {
-                filters: QueryFilters {
-                    search: Some(restored.search),
-                    search_columns: Some(restored.search_columns),
-                    flag_filter: Some(restored.flag_filter),
-                    bookmarked_only: Some(restored.bookmarked_only),
-                    condition: loaded.condition,
-                },
-                sort_key: loaded.sort_key,
-                sort_direction: loaded.sort_direction,
+        target,
+        ops::rows::QuerySpec {
+            filters: QueryFilters {
+                search: Some(restored.search),
+                search_columns: Some(restored.search_columns),
+                flag_filter: Some(restored.flag_filter),
+                bookmarked_only: Some(restored.bookmarked_only),
+                condition: loaded.condition,
             },
-            offset: Some(0),
-            limit: Some(20),
+            sort_key: loaded.sort_key,
+            sort_direction: loaded.sort_direction,
         },
-    )
-    .unwrap();
+        0,
+        20,
+    );
     assert_eq!(page.total_filtered_rows, 2);
     assert_eq!(
         page.rows
@@ -1195,22 +1182,19 @@ fn qualified_source_labels_keep_their_text_and_result_after_schema_reordering() 
         filters.search, search,
         "preflight must not rewrite entered text"
     );
-    let page = ops::rows::query_project_rows(
+    let page = common::page(
         &store,
-        ops::rows::QueryRowsPayload {
-            project_id: target,
-            spec: ops::rows::QuerySpec {
-                filters: QueryFilters {
-                    search: Some(filters.search),
-                    ..Default::default()
-                },
+        target,
+        ops::rows::QuerySpec {
+            filters: QueryFilters {
+                search: Some(filters.search),
                 ..Default::default()
             },
-            offset: Some(0),
-            limit: Some(10),
+            ..Default::default()
         },
-    )
-    .unwrap();
+        0,
+        10,
+    );
     assert_eq!(page.total_filtered_rows, 1);
     assert_eq!(page.rows[0].row_index, 0);
 }
@@ -1246,22 +1230,19 @@ fn qualified_unicode_labels_keep_their_text_and_result_after_schema_reordering()
         .filters
         .unwrap();
     assert_eq!(filters.search, search);
-    let page = ops::rows::query_project_rows(
+    let page = common::page(
         &store,
-        ops::rows::QueryRowsPayload {
-            project_id: target,
-            spec: ops::rows::QuerySpec {
-                filters: QueryFilters {
-                    search: Some(filters.search),
-                    ..Default::default()
-                },
+        target,
+        ops::rows::QuerySpec {
+            filters: QueryFilters {
+                search: Some(filters.search),
                 ..Default::default()
             },
-            offset: Some(0),
-            limit: Some(10),
+            ..Default::default()
         },
-    )
-    .unwrap();
+        0,
+        10,
+    );
     assert_eq!(page.total_filtered_rows, 1);
     assert_eq!(page.rows[0].row_index, 0);
 }
@@ -1435,22 +1416,17 @@ fn preset_search_rejects_display_aliases_that_rebind_to_other_sources() {
         let source = common::import(&store, &source);
         let target = common::import(&store, &target);
         let matched = |project_id, search: &str| {
-            let page = ops::rows::query_project_rows(
+            let page = common::query(
                 &store,
-                ops::rows::QueryRowsPayload {
-                    project_id,
-                    spec: ops::rows::QuerySpec {
-                        filters: QueryFilters {
-                            search: Some(search.into()),
-                            ..Default::default()
-                        },
+                project_id,
+                ops::rows::QuerySpec {
+                    filters: QueryFilters {
+                        search: Some(search.into()),
                         ..Default::default()
                     },
-                    offset: None,
-                    limit: None,
+                    ..Default::default()
                 },
-            )
-            .unwrap();
+            );
             assert_eq!(page.total_filtered_rows, 1);
             page.rows[0].row_index
         };
@@ -1524,22 +1500,17 @@ fn named_preset_search_preserves_matching_csv_and_json_fields() {
             .filters
             .unwrap();
         assert_eq!(filters.search, search);
-        let page = ops::rows::query_project_rows(
+        let page = common::query(
             &store,
-            ops::rows::QueryRowsPayload {
-                project_id: target,
-                spec: ops::rows::QuerySpec {
-                    filters: QueryFilters {
-                        search: Some(filters.search),
-                        ..Default::default()
-                    },
+            target,
+            ops::rows::QuerySpec {
+                filters: QueryFilters {
+                    search: Some(filters.search),
                     ..Default::default()
                 },
-                offset: None,
-                limit: None,
+                ..Default::default()
             },
-        )
-        .unwrap();
+        );
         assert_eq!(page.total_filtered_rows, 1);
         assert_eq!(page.rows[0].row_index, 0);
     }

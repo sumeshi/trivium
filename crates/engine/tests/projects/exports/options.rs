@@ -8,9 +8,9 @@ use trivium_engine::ops::rows::QueryFilters;
 use trivium_engine::import::csv::MAX_CSV_COLUMNS;
 use trivium_engine::ops::export::{export_project, ExportProjectPayload};
 use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
+use trivium_engine::ops::projects;
 use trivium_engine::ops::projects::CreateProjectPayload;
-use trivium_engine::ops::rows::{QueryRowsPayload, QuerySpec};
-use trivium_engine::ops::{projects, rows};
+use trivium_engine::ops::rows::QuerySpec;
 use trivium_engine::store::ProjectsStore;
 
 use crate::common;
@@ -171,23 +171,18 @@ fn filtered_scope_row_count_matches_query_total() {
     let root = directory.path();
     let id = create(&store, root);
 
-    let query = rows::query_project_rows(
+    let query = common::query(
         &store,
-        QueryRowsPayload {
-            project_id: id,
-            spec: QuerySpec {
-                filters: QueryFilters {
-                    search: Some("max row".to_string()),
-                    ..Default::default()
-                },
-                sort_key: None,
-                sort_direction: None,
+        id,
+        QuerySpec {
+            filters: QueryFilters {
+                search: Some("max row".to_string()),
+                ..Default::default()
             },
-            offset: None,
-            limit: None,
+            sort_key: None,
+            sort_direction: None,
         },
-    )
-    .expect("query failed");
+    );
 
     let exported = run_export(
         &store,

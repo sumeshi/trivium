@@ -8,7 +8,6 @@ use std::sync::{
 };
 use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::export::set_export_after_write_hook;
-use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
 
@@ -18,8 +17,7 @@ use trivium_engine::ops::export::{
 };
 use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::projects::{self, CreateProjectPayload};
-use trivium_engine::ops::rows;
-use trivium_engine::ops::rows::{QueryRowsPayload, QuerySpec};
+use trivium_engine::ops::rows::{QueryFilters, QuerySpec};
 use trivium_engine::store::ProjectsStore;
 
 use crate::common;
@@ -117,16 +115,7 @@ fn selected_scope_uses_query_order_and_drops_duplicates() {
     let ids = common::column_ids(&store, id);
     let id_column = common::id(&ids, "id");
 
-    let query = rows::query_project_rows(
-        &store,
-        QueryRowsPayload {
-            project_id: id,
-            spec: search_spec(id_column.clone()),
-            offset: None,
-            limit: None,
-        },
-    )
-    .expect("query failed");
+    let query = common::query(&store, id, search_spec(id_column.clone()));
     let result_order: Vec<usize> = query.rows.iter().map(|row| row.row_index).collect();
     assert_eq!(result_order, vec![4, 2, 0]);
 
@@ -175,14 +164,8 @@ fn sorted_export_keeps_large_notes_aligned_across_annotation_batches() {
     export_rows(
         &store,
         ExportProjectPayload {
-            project_id: id,
-            destination: destination.to_string_lossy().into_owned(),
-            allow_overwrite: false,
-            scope: None,
             spec: search_spec(common::id(&ids, "id")),
-            columns: None,
-            row_indices: None,
-            include_annotations: None,
+            ..common::export_payload(id, &destination)
         },
     );
     let (headers, rows) = read_csv(&destination);
@@ -339,14 +322,9 @@ fn empty_selection_is_an_error_and_never_falls_back() {
         let error = export_project(
             &store,
             ExportProjectPayload {
-                allow_overwrite: false,
-                project_id: id,
-                destination: destination.to_string_lossy().to_string(),
                 scope: Some("selected".to_string()),
-                spec: QuerySpec::default(),
-                columns: None,
                 row_indices,
-                include_annotations: None,
+                ..common::export_payload(id, &destination)
             },
         )
         .expect_err("empty selection must not export all rows");
@@ -369,16 +347,7 @@ fn filtered_scope_matches_query_row_ids_order_and_count() {
     let ids = common::column_ids(&store, id);
     let id_column = common::id(&ids, "id");
 
-    let query = rows::query_project_rows(
-        &store,
-        QueryRowsPayload {
-            project_id: id,
-            spec: search_spec(id_column.clone()),
-            offset: None,
-            limit: None,
-        },
-    )
-    .expect("query failed");
+    let query = common::query(&store, id, search_spec(id_column.clone()));
     let expected: Vec<String> = query
         .rows
         .iter()
@@ -432,14 +401,9 @@ fn annotation_columns_are_independent_and_optional() {
     export_rows(
         &store,
         ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: without.to_string_lossy().to_string(),
             scope: Some("all".to_string()),
-            spec: QuerySpec::default(),
-            columns: None,
-            row_indices: None,
             include_annotations: Some(false),
+            ..common::export_payload(id, &without)
         },
     );
     let (headers, _) = read_csv(&without);
@@ -452,14 +416,9 @@ fn annotation_columns_are_independent_and_optional() {
     export_rows(
         &store,
         ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: with.to_string_lossy().to_string(),
             scope: Some("all".to_string()),
-            spec: QuerySpec::default(),
-            columns: None,
-            row_indices: None,
             include_annotations: Some(true),
+            ..common::export_payload(id, &with)
         },
     );
     let (headers, exported) = read_csv(&with);
@@ -503,14 +462,9 @@ fn data_column_with_trivium_name_renames_the_annotation_column() {
     let result = export_rows(
         &store,
         ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: destination.to_string_lossy().to_string(),
             scope: Some("all".to_string()),
-            spec: QuerySpec::default(),
-            columns: None,
-            row_indices: None,
             include_annotations: Some(true),
+            ..common::export_payload(id, &destination)
         },
     );
     let (headers, exported) = read_csv(&destination);
@@ -597,14 +551,8 @@ fn failed_finalize_keeps_the_existing_destination_and_removes_the_export_workspa
     let error = export_project(
         &store,
         ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: destination.to_string_lossy().to_string(),
             scope: Some("all".to_string()),
-            spec: QuerySpec::default(),
-            columns: None,
-            row_indices: None,
-            include_annotations: None,
+            ..common::export_payload(id, &destination)
         },
     )
     .expect_err("a destination created during writing requires confirmation");
@@ -754,14 +702,9 @@ fn export_then_restore_roundtrips_tags_bookmark_and_memo() {
     export_rows(
         &store,
         ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: destination.to_string_lossy().to_string(),
             scope: Some("all".to_string()),
-            spec: QuerySpec::default(),
-            columns: None,
-            row_indices: None,
             include_annotations: Some(true),
+            ..common::export_payload(id, &destination)
         },
     );
 
@@ -773,20 +716,11 @@ fn export_then_restore_roundtrips_tags_bookmark_and_memo() {
         },
     )
     .expect("reimport failed");
-    let row = rows::query_project_rows(
-        &store,
-        QueryRowsPayload {
-            project_id: reimported.meta.id,
-            spec: QuerySpec::default(),
-            offset: None,
-            limit: None,
-        },
-    )
-    .expect("query failed")
-    .rows
-    .into_iter()
-    .find(|row| row.row_index == 1)
-    .expect("row missing");
+    let row = common::query(&store, reimported.meta.id, QuerySpec::default())
+        .rows
+        .into_iter()
+        .find(|row| row.row_index == 1)
+        .expect("row missing");
     assert_eq!(row.flag, "critical");
     assert_eq!(row.memo.as_deref(), Some("triage"));
     assert_eq!(row.tags, vec!["host".to_string(), "triage".to_string()]);

@@ -13,7 +13,7 @@ use trivium_engine::{
             create_project,
             datetime_format::{save_datetime_format, DateTimeFormatRequest},
         },
-        rows::{query_project_rows, QueryFilters, QueryRowsPayload, QuerySpec},
+        rows::{query_project_rows, QueryFilters, QuerySpec},
     },
     store::ProjectsStore,
 };
@@ -68,16 +68,7 @@ fn empty_text_matches_only_present_cells_even_when_joining_columns() {
             },
             ..Default::default()
         };
-        let page = query_project_rows(
-            &store,
-            QueryRowsPayload {
-                project_id,
-                spec: spec.clone(),
-                offset: None,
-                limit: None,
-            },
-        )
-        .unwrap();
+        let page = common::query(&store, project_id, spec.clone());
         assert_eq!(
             page.rows
                 .iter()
@@ -196,16 +187,7 @@ fn unscoped_exact_and_regex_conditions_preserve_case_across_query_export_and_bul
             },
             ..Default::default()
         };
-        let query = query_project_rows(
-            &store,
-            QueryRowsPayload {
-                project_id: project,
-                spec: spec.clone(),
-                offset: None,
-                limit: None,
-            },
-        )
-        .unwrap();
+        let query = common::query(&store, project, spec.clone());
         assert_eq!(
             query
                 .rows
@@ -283,28 +265,23 @@ fn joined_unicode_text_keeps_case_and_empty_cells_keep_existing_boundaries() {
         (Op::StartsWith, "ÄLPHA", vec![0, 1, 2]),
         (Op::EndsWith, "ω", vec![0, 1, 2, 3]),
     ] {
-        let query = query_project_rows(
+        let query = common::query(
             &store,
-            QueryRowsPayload {
-                project_id: project,
-                spec: QuerySpec {
-                    filters: QueryFilters {
-                        search_columns: Some(scope.clone()),
-                        condition: Some(Node::Condition(Condition {
-                            column: String::new(),
-                            op,
-                            values: vec![text.into()],
-                            negated: false,
-                        })),
-                        ..Default::default()
-                    },
+            project,
+            QuerySpec {
+                filters: QueryFilters {
+                    search_columns: Some(scope.clone()),
+                    condition: Some(Node::Condition(Condition {
+                        column: String::new(),
+                        op,
+                        values: vec![text.into()],
+                        negated: false,
+                    })),
                     ..Default::default()
                 },
-                offset: None,
-                limit: None,
+                ..Default::default()
             },
-        )
-        .unwrap();
+        );
         assert_eq!(
             query
                 .rows

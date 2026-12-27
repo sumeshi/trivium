@@ -10,7 +10,7 @@ use trivium_engine::ops::{
     export::{export_project, ExportProjectPayload},
     flags::{update_annotation, UpdateAnnotationPayload},
     projects::{create_project, CreateProjectPayload},
-    rows::{query_project_rows, QueryRowsPayload, QuerySpec},
+    rows::QuerySpec,
 };
 use trivium_engine::storage::load_flags;
 use trivium_engine::store::ProjectsStore;
@@ -83,14 +83,9 @@ fn special_tag_names_survive_export_restore_and_exact_tag_search() {
     export_project(
         &store,
         ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: destination.to_string_lossy().into(),
             scope: Some("all".into()),
-            spec: QuerySpec::default(),
-            columns: None,
-            row_indices: None,
             include_annotations: Some(true),
+            ..common::export_payload(id, &destination)
         },
     )
     .unwrap();
@@ -118,22 +113,17 @@ fn special_tag_names_survive_export_restore_and_exact_tag_search() {
     assert!(!annotations.contains_key(&1));
 
     for (search, expected) in [(r#"@tag:"host;admin""#, 1), ("@tag:host", 0)] {
-        let results = query_project_rows(
+        let results = common::query(
             &store,
-            QueryRowsPayload {
-                project_id: restored,
-                spec: QuerySpec {
-                    filters: QueryFilters {
-                        search: Some(search.into()),
-                        ..Default::default()
-                    },
+            restored,
+            QuerySpec {
+                filters: QueryFilters {
+                    search: Some(search.into()),
                     ..Default::default()
                 },
-                offset: None,
-                limit: None,
+                ..Default::default()
             },
-        )
-        .unwrap();
+        );
         assert_eq!(results.total_filtered_rows, expected, "{search}");
     }
 }
@@ -151,16 +141,7 @@ fn only_json_tag_columns_restore_annotations_and_other_source_columns_remain_dat
     let id = import(&store, &legacy, true).unwrap();
     let entries = load_flags(&store.database_path(&id)).unwrap();
     assert!(entries.is_empty());
-    let rows = query_project_rows(
-        &store,
-        QueryRowsPayload {
-            project_id: id,
-            spec: QuerySpec::default(),
-            offset: None,
-            limit: None,
-        },
-    )
-    .unwrap();
+    let rows = common::query(&store, id, QuerySpec::default());
     let tag_column = rows.rows[0]
         .cells
         .iter()
@@ -275,14 +256,9 @@ fn repeated_exports_restore_latest_annotations_despite_canonical_and_suffixed_so
             export_project(
                 &store,
                 ExportProjectPayload {
-                    project_id: current,
-                    destination: destination.to_string_lossy().into(),
-                    allow_overwrite: false,
                     scope: Some("all".into()),
-                    spec: QuerySpec::default(),
-                    columns: None,
-                    row_indices: None,
                     include_annotations: Some(true),
+                    ..common::export_payload(current, &destination)
                 },
             )
             .unwrap();

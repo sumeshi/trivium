@@ -21,7 +21,7 @@ use trivium_engine::{
             SaveIocsPayload,
         },
         projects::{create_project, CreateProjectPayload},
-        rows::{query_project_rows, QueryRowsPayload, QuerySpec},
+        rows::QuerySpec,
     },
     storage::{load_flags, load_setting_bytes, project_revision},
     store::ProjectsStore,
@@ -110,14 +110,9 @@ impl Fixture {
         let result = export_project(
             &self.store,
             ExportProjectPayload {
-                project_id,
-                destination: destination.to_string_lossy().into_owned(),
-                allow_overwrite: false,
-                scope: None,
-                spec: Default::default(),
                 columns,
-                row_indices: None,
                 include_annotations: Some(annotated),
+                ..common::export_payload(project_id, &destination)
             },
         )
         .unwrap();
@@ -616,22 +611,17 @@ fn query_ioc_csv_keeps_the_original_column_across_reordered_sources() {
         r#"host:"alpha beta"|gamma -message:"blocked phrase""#
     );
     for (project_id, query) in [(first.id, rule.query), (next.id, imported[0].query.clone())] {
-        let page = query_project_rows(
+        let page = common::query(
             &fixture.store,
-            QueryRowsPayload {
-                project_id,
-                spec: QuerySpec {
-                    filters: QueryFilters {
-                        search: Some(query),
-                        ..Default::default()
-                    },
+            project_id,
+            QuerySpec {
+                filters: QueryFilters {
+                    search: Some(query),
                     ..Default::default()
                 },
-                offset: None,
-                limit: None,
+                ..Default::default()
             },
-        )
-        .unwrap();
+        );
         assert_eq!(
             page.rows
                 .iter()
@@ -751,22 +741,17 @@ fn quoted_generated_labels_do_not_make_unnamed_columns_portable() {
     )
     .unwrap();
     let matching_rows = |project_id, search: &str| {
-        query_project_rows(
+        common::query(
             &fixture.store,
-            QueryRowsPayload {
-                project_id,
-                spec: QuerySpec {
-                    filters: QueryFilters {
-                        search: Some(search.into()),
-                        ..Default::default()
-                    },
+            project_id,
+            QuerySpec {
+                filters: QueryFilters {
+                    search: Some(search.into()),
                     ..Default::default()
                 },
-                offset: None,
-                limit: None,
+                ..Default::default()
             },
         )
-        .unwrap()
         .rows
         .into_iter()
         .map(|row| row.row_index)
@@ -876,22 +861,17 @@ fn query_ioc_csv_exports_json_display_names_as_source_pointers() {
         expected
     );
     let matches = |project_id, search: &str| {
-        query_project_rows(
+        common::query(
             &fixture.store,
-            QueryRowsPayload {
-                project_id,
-                spec: QuerySpec {
-                    filters: QueryFilters {
-                        search: Some(search.into()),
-                        ..Default::default()
-                    },
+            project_id,
+            QuerySpec {
+                filters: QueryFilters {
+                    search: Some(search.into()),
                     ..Default::default()
                 },
-                offset: None,
-                limit: None,
+                ..Default::default()
             },
         )
-        .unwrap()
         .rows
         .into_iter()
         .map(|row| row.row_index)

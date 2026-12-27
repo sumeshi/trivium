@@ -10,7 +10,7 @@ use trivium_engine::{
         cell::{get_cell, GetCellPayload},
         export::{export_project, ExportProjectPayload},
         projects::{create_project, load_project, CreateProjectPayload, ProjectRequest},
-        rows::{query_project_rows, QueryRowsPayload, QuerySpec},
+        rows::QuerySpec,
     },
     project_io::read_original_records,
     store::ProjectsStore,
@@ -64,16 +64,7 @@ fn nested_empty_objects_survive_import_query_full_cell_reopen_and_csv_export() {
             );
         }
         let context = ids["/context"];
-        let all = query_project_rows(
-            &store,
-            QueryRowsPayload {
-                project_id: meta.id,
-                spec: QuerySpec::default(),
-                offset: None,
-                limit: None,
-            },
-        )
-        .unwrap();
+        let all = common::query(&store, meta.id, QuerySpec::default());
         let expected = [
             (Some("{}"), "object"),
             (None, "null"),
@@ -103,22 +94,17 @@ fn nested_empty_objects_survive_import_query_full_cell_reopen_and_csv_export() {
             all.rows[0].cells[ids["/a~1b~0"]].text.as_deref(),
             Some("{}")
         );
-        let matches = query_project_rows(
+        let matches = common::query(
             &store,
-            QueryRowsPayload {
-                project_id: meta.id,
-                spec: QuerySpec {
-                    filters: QueryFilters {
-                        search: Some(format!("{context}:{{}}")),
-                        ..Default::default()
-                    },
+            meta.id,
+            QuerySpec {
+                filters: QueryFilters {
+                    search: Some(format!("{context}:{{}}")),
                     ..Default::default()
                 },
-                offset: None,
-                limit: None,
+                ..Default::default()
             },
-        )
-        .unwrap();
+        );
         assert_eq!(
             matches
                 .rows
@@ -136,14 +122,9 @@ fn nested_empty_objects_survive_import_query_full_cell_reopen_and_csv_export() {
         export_project(
             &store,
             ExportProjectPayload {
-                allow_overwrite: false,
-                project_id: meta.id,
-                destination: destination.to_string_lossy().into(),
                 scope: Some("all".into()),
-                spec: QuerySpec::default(),
-                columns: None,
-                row_indices: None,
                 include_annotations: Some(false),
+                ..common::export_payload(meta.id, &destination)
             },
         )
         .unwrap();

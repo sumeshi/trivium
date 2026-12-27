@@ -45,16 +45,7 @@ fn flexible_dates_share_sort_filter_analysis_bulk_and_export_instants() {
         sort_direction: Some("asc".into()),
         ..Default::default()
     };
-    let page = ops::rows::query_project_rows(
-        &store,
-        QueryRowsPayload {
-            project_id: id,
-            spec: spec.clone(),
-            offset: None,
-            limit: None,
-        },
-    )
-    .unwrap();
+    let page = common::query(&store, id, spec.clone());
     assert_eq!(
         page.rows
             .iter()
@@ -76,16 +67,7 @@ fn flexible_dates_share_sort_filter_analysis_bulk_and_export_instants() {
         },
         ..spec
     };
-    let matched = ops::rows::query_project_rows(
-        &store,
-        QueryRowsPayload {
-            project_id: id,
-            spec: filtered.clone(),
-            offset: None,
-            limit: None,
-        },
-    )
-    .unwrap();
+    let matched = common::query(&store, id, filtered.clone());
     let indices = [1, 2, 5, 0];
     assert_eq!(
         matched

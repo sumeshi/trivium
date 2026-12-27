@@ -17,9 +17,7 @@ use trivium_engine::ops::bulk::{
 };
 use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::iocs::SaveIocsPayload;
-use trivium_engine::ops::rows::{
-    query_project_rows, QueryRowsPayload, QueryRowsResponse, QuerySpec,
-};
+use trivium_engine::ops::rows::{QueryRowsResponse, QuerySpec};
 use trivium_engine::storage::load_flags;
 use trivium_engine::store::ProjectsStore;
 
@@ -115,23 +113,18 @@ fn previewed(store: &ProjectsStore, payload: BulkAnnotatePayload) -> BulkApplyPa
 }
 
 fn query(store: &ProjectsStore, id: Uuid, search: Option<&str>) -> QueryRowsResponse {
-    query_project_rows(
+    common::query(
         store,
-        QueryRowsPayload {
-            project_id: id,
-            spec: QuerySpec {
-                filters: QueryFilters {
-                    search: search.map(|value| value.to_string()),
-                    ..Default::default()
-                },
-                sort_key: None,
-                sort_direction: None,
+        id,
+        QuerySpec {
+            filters: QueryFilters {
+                search: search.map(|value| value.to_string()),
+                ..Default::default()
             },
-            offset: None,
-            limit: None,
+            sort_key: None,
+            sort_direction: None,
         },
     )
-    .expect("query failed")
 }
 
 /// Per-row (flag, memo), indexed by row_index.

@@ -15,7 +15,7 @@ use trivium_engine::ops::export::{export_project, ExportProjectPayload};
 use trivium_engine::ops::projects::{
     create_project, load_project, CreateProjectPayload, ProjectRequest,
 };
-use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QuerySpec};
+use trivium_engine::ops::rows::QuerySpec;
 use trivium_engine::project_io::{
     read_original_records, read_project_dataframe, INTERNAL_SOURCE_RECORD,
 };
@@ -39,23 +39,6 @@ fn create(
     .expect("failed to create project")
 }
 
-fn query(
-    store: &ProjectsStore,
-    id: Uuid,
-    spec: QuerySpec,
-) -> trivium_engine::ops::rows::QueryRowsResponse {
-    query_project_rows(
-        store,
-        QueryRowsPayload {
-            project_id: id,
-            spec,
-            offset: None,
-            limit: None,
-        },
-    )
-    .expect("query failed")
-}
-
 fn condition(column: &str, value: &str) -> Node {
     Node::Condition(Condition {
         column: column.to_string(),
@@ -74,14 +57,8 @@ fn export(
     export_project(
         store,
         ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: destination.to_string_lossy().to_string(),
-            scope: None,
-            spec: QuerySpec::default(),
             columns,
-            row_indices: None,
-            include_annotations: None,
+            ..common::export_payload(id, destination)
         },
     )
     .expect("export failed");
@@ -130,7 +107,7 @@ fn displayed_labels_search_the_same_column_even_when_a_literal_header_collides()
         meta.columns
     );
     for column in &meta.columns {
-        let page = query(
+        let page = common::query(
             &store,
             meta.id,
             QuerySpec {
@@ -194,7 +171,7 @@ fn visually_identical_headings_keep_distinct_search_names_and_exported_sources()
             let spec =
                 serde_json::from_value(json!({"search": format!(r#""{name}":{value}"#)})).unwrap();
             assert_eq!(
-                query(&store, meta.id, spec).total_filtered_rows,
+                common::query(&store, meta.id, spec).total_filtered_rows,
                 1,
                 "{file} {name:?}"
             );
@@ -327,7 +304,7 @@ fn csv_original_cells_and_duplicate_columns_keep_their_values() {
     let first_msg = "c000001".to_string();
     let second_msg = "c000002".to_string();
 
-    let second_condition = query(
+    let second_condition = common::query(
         &store,
         id,
         QuerySpec {
@@ -348,7 +325,7 @@ fn csv_original_cells_and_duplicate_columns_keep_their_values() {
         Some("alpha")
     );
 
-    let first_scoped = query(
+    let first_scoped = common::query(
         &store,
         id,
         QuerySpec {
@@ -364,7 +341,7 @@ fn csv_original_cells_and_duplicate_columns_keep_their_values() {
         first_scoped.total_filtered_rows, 0,
         "a search scoped to the first duplicate must not read the second"
     );
-    let second_scoped = query(
+    let second_scoped = common::query(
         &store,
         id,
         QuerySpec {
@@ -378,7 +355,7 @@ fn csv_original_cells_and_duplicate_columns_keep_their_values() {
     );
     assert_eq!(second_scoped.total_filtered_rows, 1);
 
-    let sorted = query(
+    let sorted = common::query(
         &store,
         id,
         QuerySpec {
@@ -599,7 +576,7 @@ fn jsonl_pointer_paths_keep_collisions_apart() {
     assert_eq!(common::cell_text(&loaded_rows[2], &literal), Some("3"));
     assert_eq!(common::cell_text(&loaded_rows[2], &nested), Some("4"));
 
-    let collision = query(
+    let collision = common::query(
         &store,
         id,
         QuerySpec {
@@ -614,7 +591,7 @@ fn jsonl_pointer_paths_keep_collisions_apart() {
     assert_eq!(collision.rows[0].row_index, 2);
     assert_eq!(common::cell_text(&collision.rows[0], &nested), Some("4"));
 
-    let sorted = query(
+    let sorted = common::query(
         &store,
         id,
         QuerySpec {
@@ -718,7 +695,7 @@ fn displayed_names_are_unambiguous_query_scopes_even_when_headers_are_reserved()
             .zip(["outer", "inner", "third", "a", "b"])
         {
             let search = format!(r#""{}":{value}"#, column.label);
-            let result = query(
+            let result = common::query(
                 &store,
                 meta.id,
                 serde_json::from_value(json!({"search": search})).unwrap(),

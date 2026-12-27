@@ -93,16 +93,7 @@ impl Fixture {
 
     fn assert_population(&self, filter: &str, expected: &[usize]) {
         let spec = self.spec(filter);
-        let response = query_project_rows(
-            &self.store,
-            QueryRowsPayload {
-                project_id: self.project,
-                spec: spec.clone(),
-                offset: Some(0),
-                limit: Some(100),
-            },
-        )
-        .unwrap();
+        let response = common::page(&self.store, self.project, spec.clone(), 0, 100);
         let ids: Vec<usize> = response.rows.iter().map(|row| row.row_index).collect();
         assert_eq!(ids, expected, "query population for {filter}");
         assert_eq!(response.total_rows, 24);
@@ -376,16 +367,7 @@ fn selecting_every_flag_keeps_the_source_order_page_and_lookup_fast_paths() {
             },
             ..Default::default()
         };
-        let page = query_project_rows(
-            &fixture.store,
-            QueryRowsPayload {
-                project_id: fixture.project,
-                spec: spec.clone(),
-                offset: Some(18),
-                limit: Some(3),
-            },
-        )
-        .unwrap();
+        let page = common::page(&fixture.store, fixture.project, spec.clone(), 18, 3);
         assert_eq!(
             page.rows
                 .iter()

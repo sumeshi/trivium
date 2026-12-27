@@ -44,25 +44,6 @@ fn setup_project() -> (
     (root, store, id, ids)
 }
 
-fn query(
-    store: &ProjectsStore,
-    id: Uuid,
-    spec: QuerySpec,
-    offset: usize,
-    limit: usize,
-) -> QueryRowsResponse {
-    query_project_rows(
-        store,
-        QueryRowsPayload {
-            project_id: id,
-            spec,
-            offset: Some(offset),
-            limit: Some(limit),
-        },
-    )
-    .expect("query failed")
-}
-
 fn row_ids(response: &QueryRowsResponse) -> Vec<usize> {
     response.rows.iter().map(|row| row.row_index).collect()
 }
@@ -89,7 +70,7 @@ fn filtered_pages_clamp_large_offsets_and_limits_on_misses_and_hits() {
         clear_result_cache();
         reset_resolve_count();
         for _ in 0..2 {
-            let result = query(&store, id, spec.clone(), offset, limit);
+            let result = common::page(&store, id, spec.clone(), offset, limit);
             assert_eq!(row_ids(&result), expected, "offset={offset}, limit={limit}");
             assert_eq!(result.offset, offset);
             assert_eq!(result.total_filtered_rows, 3);
@@ -142,7 +123,7 @@ fn unconditional_page_moves_read_pages_not_the_whole_frame() {
     reset_project_read_counters();
     let mut seen = Vec::new();
     for offset in [0, PAGE, PAGE * 2] {
-        let response = query(&store, id, QuerySpec::default(), offset, PAGE);
+        let response = common::page(&store, id, QuerySpec::default(), offset, PAGE);
         assert_eq!(response.total_rows, ROWS);
         assert_eq!(response.total_filtered_rows, ROWS);
         assert_eq!(response.rows.len(), PAGE);
@@ -199,7 +180,7 @@ fn json_page_reads_type_tags_without_the_full_record() {
     let ids = common::column_ids(&store, id);
 
     reset_project_read_counters();
-    let response = query(&store, id, QuerySpec::default(), 0, PAGE);
+    let response = common::page(&store, id, QuerySpec::default(), 0, PAGE);
     assert_eq!(response.rows.len(), 2);
     let projection = last_page_projection();
     assert!(
@@ -269,7 +250,7 @@ fn scoped_search_resolves_with_only_the_search_columns() {
     let note_column = common::id(&ids, "note");
 
     reset_project_read_counters();
-    let response = query(
+    let response = common::page(
         &store,
         id,
         QuerySpec {
@@ -322,8 +303,8 @@ fn sorted_pages_keep_the_requested_order_without_a_full_frame() {
     };
 
     reset_project_read_counters();
-    let first = query(&store, id, spec.clone(), 0, PAGE);
-    let second = query(&store, id, spec, 30, PAGE);
+    let first = common::page(&store, id, spec.clone(), 0, PAGE);
+    let second = common::page(&store, id, spec, 30, PAGE);
 
     assert_eq!(
         row_ids(&first),

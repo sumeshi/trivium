@@ -375,22 +375,17 @@ fn corrupt_queries_remain_editable_without_applying_or_blocking_case_load() {
 fn persisted_queries_and_exports_reject_nonempty_empty_filters_while_blank_search_keeps_all_rows() {
     let f = Fixture::new();
     for search in [None, Some(""), Some(" \t ")] {
-        let response = query_project_rows(
+        let response = common::query(
             &f.store,
-            QueryRowsPayload {
-                project_id: f.id,
-                spec: QuerySpec {
-                    filters: QueryFilters {
-                        search: search.map(str::to_string),
-                        ..Default::default()
-                    },
+            f.id,
+            QuerySpec {
+                filters: QueryFilters {
+                    search: search.map(str::to_string),
                     ..Default::default()
                 },
-                offset: None,
-                limit: None,
+                ..Default::default()
             },
-        )
-        .unwrap();
+        );
         assert_eq!(response.total_filtered_rows, 3);
     }
     for (query, expected) in [
@@ -399,22 +394,17 @@ fn persisted_queries_and_exports_reject_nonempty_empty_filters_while_blank_searc
         ("\"|\"", vec![]),
         ("\"||\"", vec![]),
     ] {
-        let response = query_project_rows(
+        let response = common::query(
             &f.store,
-            QueryRowsPayload {
-                project_id: f.id,
-                spec: QuerySpec {
-                    filters: QueryFilters {
-                        search: Some(query.into()),
-                        ..Default::default()
-                    },
+            f.id,
+            QuerySpec {
+                filters: QueryFilters {
+                    search: Some(query.into()),
                     ..Default::default()
                 },
-                offset: None,
-                limit: None,
+                ..Default::default()
             },
-        )
-        .unwrap();
+        );
         assert_eq!(
             response
                 .rows

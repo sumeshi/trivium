@@ -41,22 +41,19 @@ impl Fixture {
         }
     }
     fn query(&self, node: Node) -> Vec<usize> {
-        ops::rows::query_project_rows(
+        common::page(
             &self.store,
-            QueryRowsPayload {
-                project_id: self.id,
-                spec: QuerySpec {
-                    filters: QueryFilters {
-                        condition: Some(node),
-                        ..Default::default()
-                    },
+            self.id,
+            QuerySpec {
+                filters: QueryFilters {
+                    condition: Some(node),
                     ..Default::default()
                 },
-                offset: Some(0),
-                limit: Some(20),
+                ..Default::default()
             },
+            0,
+            20,
         )
-        .unwrap()
         .rows
         .into_iter()
         .map(|row| row.row_index)
@@ -192,16 +189,7 @@ fn validated_patterns_have_the_same_raw_values_in_persisted_search_and_extracted
         )
         .unwrap();
         let columns = common::column_ids(&fixture.store, result.meta.id);
-        let page = ops::rows::query_project_rows(
-            &fixture.store,
-            QueryRowsPayload {
-                project_id: result.meta.id,
-                spec: QuerySpec::default(),
-                offset: Some(0),
-                limit: Some(10),
-            },
-        )
-        .unwrap();
+        let page = common::page(&fixture.store, result.meta.id, QuerySpec::default(), 0, 10);
         let row = page
             .rows
             .iter()
@@ -222,16 +210,7 @@ fn validated_patterns_have_the_same_raw_values_in_persisted_search_and_extracted
         let exported = fixture.root.path().join("extracted.csv");
         ops::export::export_project(
             &fixture.store,
-            ExportProjectPayload {
-                project_id: result.meta.id,
-                destination: exported.to_string_lossy().into(),
-                scope: Some("all".into()),
-                spec: QuerySpec::default(),
-                columns: None,
-                row_indices: None,
-                include_annotations: Some(false),
-                allow_overwrite: false,
-            },
+            ExportProjectPayload { scope: Some("all".into()), include_annotations: Some(false), ..common::export_payload(result.meta.id, &exported) },
         )
         .unwrap();
         let mut csv = csv::Reader::from_path(exported).unwrap();

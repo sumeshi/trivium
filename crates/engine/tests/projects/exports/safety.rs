@@ -52,14 +52,8 @@ fn spreadsheet_formula_candidates_keep_source_values_and_notes_on_csv_roundtrip(
         ops::export::export_project(
             &store,
             ExportProjectPayload {
-                allow_overwrite: false,
-                project_id: project.meta.id,
-                destination: destination.to_string_lossy().into(),
-                scope: None,
-                spec: QuerySpec::default(),
-                columns: None,
-                row_indices: None,
                 include_annotations: Some(include_annotations),
+                ..common::export_payload(project.meta.id, &destination)
             },
         )
         .unwrap();
@@ -94,16 +88,7 @@ fn spreadsheet_formula_candidates_keep_source_values_and_notes_on_csv_roundtrip(
             .find(|column| column.source == "=source header")
             .unwrap()
             .id;
-        let page = ops::rows::query_project_rows(
-            &store,
-            ops::rows::QueryRowsPayload {
-                project_id: restored.meta.id,
-                spec: QuerySpec::default(),
-                offset: None,
-                limit: None,
-            },
-        )
-        .unwrap();
+        let page = common::query(&store, restored.meta.id, QuerySpec::default());
         assert_eq!(page.rows.len(), values.len());
         for (row, expected) in page.rows.iter().zip(values) {
             assert_eq!(row.cells[source_column].text.as_deref(), Some(expected));
@@ -125,14 +110,9 @@ fn export_preserves_managed_files_and_aliases_and_supports_annotation_only_outpu
     let first = create();
     let other = create();
     let payload = |destination: PathBuf, columns: Option<Vec<String>>| ExportProjectPayload {
-        allow_overwrite: false,
-        project_id: first,
-        destination: destination.to_string_lossy().into(),
-        scope: None,
-        spec: QuerySpec::default(),
         columns,
-        row_indices: None,
         include_annotations: Some(true),
+        ..common::export_payload(first, &destination)
     };
     let other_data = store.project_dir(&other).join("data.parquet");
     let data_before = fs::read(&other_data).unwrap();

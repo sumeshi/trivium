@@ -9,7 +9,7 @@ use trivium_engine::{
         export::ExportProjectPayload,
         flags::{update_annotation, UpdateAnnotationPayload},
         histogram::HistogramPayload,
-        rows::{QueryFilters, QueryRowsPayload, QuerySpec, ResultRequest},
+        rows::{QueryFilters, QuerySpec, ResultRequest},
         stats::ColumnStatsPayload,
     },
     project_io::{
@@ -76,16 +76,7 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
         sort_key: Some(common::id(&ids, "rank")),
         sort_direction: Some("desc".into()),
     };
-    let query = ops::rows::query_project_rows(
-        &store,
-        QueryRowsPayload {
-            project_id: id,
-            spec: spec.clone(),
-            offset: Some(0),
-            limit: Some(10),
-        },
-    )
-    .unwrap();
+    let query = common::page(&store, id, spec.clone(), 0, 10);
     assert_eq!(query.total_filtered_rows, 6667);
     let focused = |spec, expected_result_token| {
         ops::histogram::histogram_with_job(
@@ -150,14 +141,9 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
     let result = ops::export::export_project_with_job(
         &store,
         ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: destination.to_string_lossy().into(),
-            scope: None,
             spec: spec.clone(),
             columns: Some(vec![common::id(&ids, "id"), common::id(&ids, "rank")]),
-            row_indices: None,
-            include_annotations: None,
+            ..common::export_payload(id, &destination)
         },
         &JobContext::none(),
     )

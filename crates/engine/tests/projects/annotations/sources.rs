@@ -47,14 +47,9 @@ fn export_without_history(
     let result = export_project(
         store,
         ExportProjectPayload {
-            project_id: detail.project.meta.id,
-            destination: path.to_string_lossy().into_owned(),
-            allow_overwrite: false,
-            scope: None,
-            spec: Default::default(),
             columns: Some(columns),
-            row_indices: None,
             include_annotations: Some(false),
+            ..common::export_payload(detail.project.meta.id, path)
         },
     )
     .unwrap();

@@ -145,14 +145,9 @@ fn data_only_export_warns_about_original_notes_and_can_omit_them_by_source_id() 
         export_project(
             &store,
             ExportProjectPayload {
-                project_id,
-                destination: path.to_string_lossy().into_owned(),
-                allow_overwrite: false,
-                scope: None,
-                spec: Default::default(),
                 columns,
-                row_indices: None,
                 include_annotations: Some(false),
+                ..common::export_payload(project_id, path)
             },
         )
         .unwrap()
@@ -492,14 +487,8 @@ fn reordering_a_colliding_trivium_export_cannot_turn_source_data_into_a_flag() {
     export_project(
         &store,
         ExportProjectPayload {
-            project_id: source.meta.id,
-            destination: exported.to_string_lossy().into_owned(),
-            allow_overwrite: false,
-            scope: None,
-            spec: Default::default(),
-            columns: None,
-            row_indices: None,
             include_annotations: Some(true),
+            ..common::export_payload(source.meta.id, &exported)
         },
     )
     .unwrap();

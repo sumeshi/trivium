@@ -11,7 +11,6 @@ use trivium_engine::{
     jobs::JobContext,
     ops::export::{export_project, ExportProjectPayload},
     ops::projects::{create_project, load_project, CreateProjectPayload, ProjectRequest},
-    ops::rows::QuerySpec,
     store::ProjectsStore,
 };
 
@@ -79,14 +78,9 @@ fn ascii_control_delimiters_preserve_values_through_import_export_and_reimport()
         export_project(
             &store,
             ExportProjectPayload {
-                project_id: imported.meta.id,
-                destination: output.to_string_lossy().into(),
-                allow_overwrite: false,
                 scope: Some("all".into()),
-                spec: QuerySpec::default(),
-                columns: None,
-                row_indices: None,
                 include_annotations: Some(false),
+                ..common::export_payload(imported.meta.id, &output)
             },
         )
         .unwrap();

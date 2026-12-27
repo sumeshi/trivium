@@ -13,7 +13,7 @@ use trivium_engine::condition::{Condition, Node, Op};
 use trivium_engine::models::{ColumnMeta, ProjectMeta};
 use trivium_engine::ops::export::{export_project, ExportProjectPayload};
 use trivium_engine::ops::projects::{load_project, ProjectRequest};
-use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QuerySpec};
+use trivium_engine::ops::rows::QuerySpec;
 use trivium_engine::project_io::{
     is_internal_column, read_original_records, write_project_dataframe,
 };
@@ -120,23 +120,6 @@ fn condition(column: &str, value: &str) -> Node {
     })
 }
 
-fn query(
-    store: &ProjectsStore,
-    id: Uuid,
-    spec: QuerySpec,
-) -> trivium_engine::ops::rows::QueryRowsResponse {
-    query_project_rows(
-        store,
-        QueryRowsPayload {
-            project_id: id,
-            spec,
-            offset: None,
-            limit: None,
-        },
-    )
-    .expect("query failed")
-}
-
 #[test]
 fn load_returns_metadata_and_hides_internal_columns() {
     let directory = tempfile::tempdir().unwrap();
@@ -187,7 +170,7 @@ fn same_label_columns_are_addressed_by_id() {
     let root = directory.path();
     let (store, id) = create_project_fixture(root);
 
-    let first = query(
+    let first = common::query(
         &store,
         id,
         QuerySpec {
@@ -202,7 +185,7 @@ fn same_label_columns_are_addressed_by_id() {
     assert_eq!(common::cell_text(&first.rows[0], "c000001"), Some("beta"));
     assert_eq!(common::cell_text(&first.rows[0], "c000002"), Some("y"));
 
-    let second = query(
+    let second = common::query(
         &store,
         id,
         QuerySpec {
@@ -217,7 +200,7 @@ fn same_label_columns_are_addressed_by_id() {
     assert_eq!(common::cell_text(&second.rows[0], "c000001"), Some("alpha"));
     assert_eq!(common::cell_text(&second.rows[0], "c000002"), Some("x"));
 
-    let scoped = query(
+    let scoped = common::query(
         &store,
         id,
         QuerySpec {
@@ -232,7 +215,7 @@ fn same_label_columns_are_addressed_by_id() {
     assert_eq!(scoped.total_filtered_rows, 1);
     assert_eq!(common::cell_text(&scoped.rows[0], "c000001"), Some("gamma"));
 
-    let reserved_name = query(
+    let reserved_name = common::query(
         &store,
         id,
         QuerySpec {
@@ -250,7 +233,7 @@ fn same_label_columns_are_addressed_by_id() {
     );
 
     // The original record column is not part of the default search scope.
-    let original_only = query(
+    let original_only = common::query(
         &store,
         id,
         QuerySpec {
@@ -306,14 +289,9 @@ fn export_uses_labels_and_excludes_ids_and_internal_columns() {
     export_project(
         &store,
         ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: destination.to_string_lossy().to_string(),
             scope: Some("all".to_string()),
-            spec: QuerySpec::default(),
             columns: Some(vec!["c000002".to_string(), "c000001".to_string()]),
-            row_indices: None,
-            include_annotations: None,
+            ..common::export_payload(id, &destination)
         },
     )
     .expect("export failed");

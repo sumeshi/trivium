@@ -8,7 +8,7 @@ use trivium_engine::ops::rows::QueryFilters;
 use uuid::Uuid;
 
 use trivium_engine::ops::group::{group_tree, GroupTreeNode, GroupTreePayload, GroupTreeResponse};
-use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QuerySpec};
+use trivium_engine::ops::rows::QuerySpec;
 use trivium_engine::store::ProjectsStore;
 
 use crate::common;
@@ -90,23 +90,18 @@ fn find<'a>(nodes: &'a [GroupTreeNode], label: &str) -> &'a GroupTreeNode {
 }
 
 fn query_total(store: &ProjectsStore, id: Uuid, search: Option<&str>) -> usize {
-    query_project_rows(
+    common::query(
         store,
-        QueryRowsPayload {
-            project_id: id,
-            spec: QuerySpec {
-                filters: QueryFilters {
-                    search: search.map(|value| value.to_string()),
-                    ..Default::default()
-                },
-                sort_key: None,
-                sort_direction: None,
+        id,
+        QuerySpec {
+            filters: QueryFilters {
+                search: search.map(|value| value.to_string()),
+                ..Default::default()
             },
-            offset: None,
-            limit: None,
+            sort_key: None,
+            sort_direction: None,
         },
     )
-    .expect("query failed")
     .total_filtered_rows
 }
 

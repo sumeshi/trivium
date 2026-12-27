@@ -11,7 +11,7 @@ use trivium_engine::{
     },
     ops::{
         projects::{create_project, CreateProjectPayload},
-        rows::{query_project_rows, QueryRowsPayload, QuerySpec},
+        rows::QuerySpec,
     },
     project_io::{read_project_dataframe, INTERNAL_ORIGINAL, INTERNAL_SOURCE_RECORD},
     store::ProjectsStore,
@@ -117,17 +117,7 @@ fn unicode_jsonl_recovers_an_invalid_middle_line_without_shifting_source_positio
             issue["preview"],
             serde_json::json!({"text":"{\"bad\":\"", "truncated":true})
         );
-        let rows = query_project_rows(
-            &store,
-            QueryRowsPayload {
-                project_id: project.meta.id,
-                spec: QuerySpec::default(),
-                offset: None,
-                limit: None,
-            },
-        )
-        .unwrap()
-        .rows;
+        let rows = common::query(&store, project.meta.id, QuerySpec::default()).rows;
         let message = &project.meta.columns[0].id;
         let id = &project.meta.columns[1].id;
         assert_eq!(
@@ -184,17 +174,7 @@ fn bomless_selected_shift_jis_uses_independent_strict_line_decoders() {
     assert!(!report.bom);
     assert_eq!(report.skipped_records, 1);
     assert_eq!(report.issues[0].source_record, Some(2));
-    let rows = query_project_rows(
-        &store,
-        QueryRowsPayload {
-            project_id: project.meta.id,
-            spec: QuerySpec::default(),
-            offset: None,
-            limit: None,
-        },
-    )
-    .unwrap()
-    .rows;
+    let rows = common::query(&store, project.meta.id, QuerySpec::default()).rows;
     assert_eq!(rows.len(), 2);
     let column = &project.meta.columns[0].id;
     assert_eq!(rows[0].cells[column].text.as_deref(), Some("日本"));

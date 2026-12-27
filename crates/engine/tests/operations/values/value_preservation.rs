@@ -5,33 +5,14 @@ use std::fs;
 use trivium_engine::ops::rows::QueryFilters;
 
 use serde_json::json;
-use uuid::Uuid;
 
 use trivium_engine::condition::{Condition, Group, GroupKind, Node, Op};
 use trivium_engine::ops::export::{export_project, ExportProjectPayload};
 use trivium_engine::ops::import_preview::{preview_import, PreviewImportPayload};
 use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QuerySpec};
 use trivium_engine::project_io::read_original_records;
-use trivium_engine::store::ProjectsStore;
 
 use crate::common;
-
-fn query(
-    store: &ProjectsStore,
-    id: Uuid,
-    spec: QuerySpec,
-) -> trivium_engine::ops::rows::QueryRowsResponse {
-    query_project_rows(
-        store,
-        QueryRowsPayload {
-            project_id: id,
-            spec,
-            offset: None,
-            limit: None,
-        },
-    )
-    .expect("query failed")
-}
 
 fn condition(column: &str, op: Op, value: &str) -> Node {
     Node::Condition(Condition {
@@ -93,7 +74,7 @@ fn json_number_spelling_survives_preview_import_exact_search_and_csv_export() {
         let columns = common::column_ids(&store, id);
         let reading = &columns["/reading"];
         let array = &columns["/array"];
-        let rows = query(&store, id, QuerySpec::default());
+        let rows = common::query(&store, id, QuerySpec::default());
         let originals = read_original_records(&store.project_dir(&id)).unwrap();
         for (index, number) in expected.iter().enumerate() {
             assert_eq!(cell(&rows, index, reading), json!(number), "{name}");
@@ -103,7 +84,7 @@ fn json_number_spelling_survives_preview_import_exact_search_and_csv_export() {
                 "{name}"
             );
             assert_eq!(originals[index]["reading"].to_string(), *number, "{name}");
-            let matched = query(
+            let matched = common::query(
                 &store,
                 id,
                 QuerySpec {
@@ -122,14 +103,9 @@ fn json_number_spelling_survives_preview_import_exact_search_and_csv_export() {
         export_project(
             &store,
             ExportProjectPayload {
-                project_id: id,
-                destination: output.to_string_lossy().into_owned(),
-                allow_overwrite: false,
-                scope: None,
-                spec: QuerySpec::default(),
                 columns: Some(vec![reading.clone()]),
-                row_indices: None,
                 include_annotations: Some(false),
+                ..common::export_payload(id, &output)
             },
         )
         .unwrap();
@@ -160,7 +136,7 @@ fn csv_cell_text_is_stored_and_exported_verbatim() {
     let id = common::import(&store, &csv);
     let ids = common::column_ids(&store, id);
 
-    let response = query(&store, id, QuerySpec::default());
+    let response = common::query(&store, id, QuerySpec::default());
     assert_eq!(response.total_rows, 3);
 
     let id_column = ids.get("id").expect("id column");
@@ -182,20 +158,7 @@ fn csv_cell_text_is_stored_and_exported_verbatim() {
     assert_eq!(cell(&response, 2, note_column), json!("line1\nline2"));
 
     let destination = root.path().join("out.csv");
-    export_project(
-        &store,
-        ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: destination.to_string_lossy().to_string(),
-            scope: None,
-            spec: QuerySpec::default(),
-            columns: None,
-            row_indices: None,
-            include_annotations: None,
-        },
-    )
-    .expect("export");
+    export_project(&store, common::export_payload(id, &destination)).expect("export");
     let exported = fs::read_to_string(&destination).expect("read export");
     assert!(exported.contains("00123"), "leading zeros survive export");
     assert!(exported.contains("9007199254740993"));
@@ -278,7 +241,7 @@ fn json_scalars_keep_exact_text_and_null_stays_null() {
     .expect("write jsonl");
     let id = common::import(&store, &jsonl);
     let ids = common::column_ids(&store, id);
-    let response = query(&store, id, QuerySpec::default());
+    let response = common::query(&store, id, QuerySpec::default());
 
     let n = ids.get("/n").expect("n");
     let u = ids.get("/u").expect("u");
@@ -322,7 +285,7 @@ fn adjacent_long_integers_compare_without_rounding() {
     let ids = common::column_ids(&store, id);
     let n = ids.get("n").expect("n");
 
-    let hits = query(
+    let hits = common::query(
         &store,
         id,
         QuerySpec {
@@ -339,7 +302,7 @@ fn adjacent_long_integers_compare_without_rounding() {
         .iter()
         .all(|row| common::cell_text(row, n) != Some("9007199254740992")));
 
-    let sorted = query(
+    let sorted = common::query(
         &store,
         id,
         QuerySpec {
@@ -394,7 +357,7 @@ fn decimals_and_large_numeric_comparisons_preserve_exact_source_values() {
     }
 
     // Text equality still works without any numeric conversion.
-    let by_text = query(
+    let by_text = common::query(
         &store,
         id,
         QuerySpec {

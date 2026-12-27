@@ -372,9 +372,7 @@ fn saving_datetime_format_never_rebuilds_the_profile() {
 
 #[test]
 fn same_size_same_mtime_replacement_invalidates_profile_and_query() {
-    use trivium_engine::ops::rows::{
-        query_project_rows, QueryFilters, QueryRowsPayload, QuerySpec,
-    };
+    use trivium_engine::ops::rows::{QueryFilters, QuerySpec};
     let _guard = common::serial();
     let (fixture, store) = common::workspace();
     let path = fixture.path().join("replace.csv");
@@ -390,22 +388,17 @@ fn same_size_same_mtime_replacement_invalidates_profile_and_query() {
     let data_path = dir.join("data.parquet");
     let before = fs::metadata(&data_path).unwrap();
     let search = || {
-        query_project_rows(
+        common::query(
             &store,
-            QueryRowsPayload {
-                project_id: meta.id,
-                spec: QuerySpec {
-                    filters: QueryFilters {
-                        search: Some("1".into()),
-                        ..Default::default()
-                    },
+            meta.id,
+            QuerySpec {
+                filters: QueryFilters {
+                    search: Some("1".into()),
                     ..Default::default()
                 },
-                offset: None,
-                limit: None,
+                ..Default::default()
             },
         )
-        .unwrap()
         .total_filtered_rows
     };
     assert_eq!(search(), 1);

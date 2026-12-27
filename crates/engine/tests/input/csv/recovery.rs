@@ -388,7 +388,6 @@ fn recovered_case_persists_diagnostics_and_roundtrips_annotations_through_csv() 
             export::{export_project, ExportProjectPayload},
             flags::{update_annotation, UpdateAnnotationPayload},
             projects::{create_project, load_project, CreateProjectPayload, ProjectRequest},
-            rows::QuerySpec,
         },
         store::ProjectsStore,
     };
@@ -457,14 +456,8 @@ fn recovered_case_persists_diagnostics_and_roundtrips_annotations_through_csv() 
     export_project(
         &store,
         ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: exported.to_string_lossy().into(),
-            scope: None,
-            spec: QuerySpec::default(),
-            columns: None,
-            row_indices: None,
             include_annotations: Some(true),
+            ..common::export_payload(id, &exported)
         },
     )
     .unwrap();

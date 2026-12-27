@@ -17,8 +17,7 @@ use trivium_engine::ops::bulk::{bulk_preview, bulk_update, BulkAnnotatePayload};
 use trivium_engine::ops::export::{export_project, ExportProjectPayload};
 use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::rows::{
-    query_project_rows, query_project_rows_with_projection, QueryRowsPayload, QueryRowsResponse,
-    QuerySpec,
+    query_project_rows_with_projection, QueryRowsPayload, QueryRowsResponse, QuerySpec,
 };
 use trivium_engine::store::ProjectsStore;
 
@@ -37,27 +36,8 @@ fn import(store: &ProjectsStore, name: &str) -> (Uuid, HashMap<String, String>) 
     (id, common::column_ids(store, id))
 }
 
-fn query(
-    store: &ProjectsStore,
-    id: Uuid,
-    spec: QuerySpec,
-    offset: usize,
-    limit: usize,
-) -> QueryRowsResponse {
-    query_project_rows(
-        store,
-        QueryRowsPayload {
-            project_id: id,
-            spec,
-            offset: Some(offset),
-            limit: Some(limit),
-        },
-    )
-    .expect("query failed")
-}
-
 fn query_all(store: &ProjectsStore, id: Uuid, spec: QuerySpec) -> QueryRowsResponse {
-    query(store, id, spec, 0, 100)
+    common::page(store, id, spec, 0, 100)
 }
 
 fn row_ids(response: &QueryRowsResponse) -> Vec<usize> {
@@ -152,14 +132,9 @@ fn csv_display_and_export_keep_the_t00_source_strings() {
     let result = export_project(
         &store,
         ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: destination.to_string_lossy().to_string(),
             scope: Some("all".to_string()),
-            spec: QuerySpec::default(),
-            columns: None,
-            row_indices: None,
             include_annotations: Some(false),
+            ..common::export_payload(id, &destination)
         },
     )
     .expect("export failed");
@@ -347,8 +322,8 @@ fn sorted_pages_selection_bulk_and_selected_export_agree() {
         ..Default::default()
     };
 
-    let first_page = query(&store, id, sorted.clone(), 0, 2);
-    let second_page = query(&store, id, sorted.clone(), 2, 2);
+    let first_page = common::page(&store, id, sorted.clone(), 0, 2);
+    let second_page = common::page(&store, id, sorted.clone(), 2, 2);
     assert_eq!(row_ids(&first_page), vec![1, 2]);
     assert_eq!(row_ids(&second_page), vec![0]);
     assert_eq!(first_page.total_filtered_rows, 3);

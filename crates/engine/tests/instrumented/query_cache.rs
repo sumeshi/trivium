@@ -48,25 +48,6 @@ fn setup_project() -> (tempfile::TempDir, ProjectsStore, Uuid) {
     (root, store, id)
 }
 
-fn query(
-    store: &ProjectsStore,
-    id: Uuid,
-    spec: QuerySpec,
-    offset: usize,
-    limit: usize,
-) -> QueryRowsResponse {
-    query_project_rows(
-        store,
-        QueryRowsPayload {
-            project_id: id,
-            spec,
-            offset: Some(offset),
-            limit: Some(limit),
-        },
-    )
-    .expect("query failed")
-}
-
 fn row_ids(response: &QueryRowsResponse) -> Vec<usize> {
     response.rows.iter().map(|row| row.row_index).collect()
 }
@@ -108,7 +89,7 @@ fn page_moves_reuse_one_search_and_sort() {
 
     let mut seen = Vec::new();
     for offset in [0, PAGE, PAGE * 2] {
-        let response = query(&store, id, spec.clone(), offset, PAGE);
+        let response = common::page(&store, id, spec.clone(), offset, PAGE);
         assert_eq!(response.total_filtered_rows, ROWS);
         let page = row_ids(&response);
         assert_eq!(page.len(), PAGE);
@@ -128,7 +109,7 @@ fn changed_condition_returns_new_ids_without_mixing() {
     let _guard = cache_test_guard();
     let (_root, store, id) = setup_project();
 
-    let first = query(
+    let first = common::page(
         &store,
         id,
         QuerySpec {
@@ -143,7 +124,7 @@ fn changed_condition_returns_new_ids_without_mixing() {
     );
     assert_eq!(row_ids(&first), vec![3]);
 
-    let second = query(
+    let second = common::page(
         &store,
         id,
         QuerySpec {
@@ -159,7 +140,7 @@ fn changed_condition_returns_new_ids_without_mixing() {
     assert_eq!(row_ids(&second), vec![50]);
     assert_eq!(resolve_count(), 2);
 
-    let again = query(
+    let again = common::page(
         &store,
         id,
         QuerySpec {
@@ -187,7 +168,7 @@ fn edits_preserve_only_results_whose_annotation_predicates_still_match() {
         },
         ..Default::default()
     };
-    let read = |spec: &QuerySpec| query(&store, id, spec.clone(), 0, PAGE);
+    let read = |spec: &QuerySpec| common::page(&store, id, spec.clone(), 0, PAGE);
     let tag = |value: &str| {
         ops::flags::update_annotation(
             &store,
@@ -244,7 +225,7 @@ fn mixed_tag_alternatives_keep_matching_rows_but_recheck_unknown_source_terms() 
     let _guard = cache_test_guard();
     let (_root, store, id) = setup_project();
     let read = |search: &str| {
-        query(
+        common::page(
             &store,
             id,
             QuerySpec {
@@ -312,17 +293,17 @@ fn annotation_filters_miss_after_an_annotation_update() {
         },
         ..Default::default()
     };
-    let before = query(&store, id, priority.clone(), 0, PAGE);
+    let before = common::page(&store, id, priority.clone(), 0, PAGE);
     assert_eq!(before.total_filtered_rows, 0);
     assert_eq!(resolve_count(), 1);
 
     update(&store, id, 1, Some("critical"), None, None);
-    let after = query(&store, id, priority.clone(), 0, PAGE);
+    let after = common::page(&store, id, priority.clone(), 0, PAGE);
     assert_eq!(row_ids(&after), vec![1]);
     assert_eq!(resolve_count(), 2);
 
     update(&store, id, 1, Some("suspicious"), Some("kept"), None);
-    let kept = query(&store, id, priority, 0, PAGE);
+    let kept = common::page(&store, id, priority, 0, PAGE);
     assert_eq!(kept.rows[0].flag, "suspicious");
     assert_eq!(resolve_count(), 2);
 
@@ -333,12 +314,12 @@ fn annotation_filters_miss_after_an_annotation_update() {
         },
         ..Default::default()
     };
-    let before = query(&store, id, bookmarked.clone(), 0, PAGE);
+    let before = common::page(&store, id, bookmarked.clone(), 0, PAGE);
     assert_eq!(before.total_filtered_rows, 0);
     assert_eq!(resolve_count(), 3);
 
     update(&store, id, 2, None, None, Some(true));
-    let after = query(&store, id, bookmarked, 0, PAGE);
+    let after = common::page(&store, id, bookmarked, 0, PAGE);
     assert_eq!(row_ids(&after), vec![2]);
     assert_eq!(resolve_count(), 4);
 }
@@ -393,8 +374,8 @@ fn cold_and_cached_pages_reject_a_missing_annotation_generation() {
             .is_err_and(|e| e.to_string().contains("Missing annotation version")));
         assert!(load_setting_bytes(&dir, key).unwrap().is_none());
         save_setting_bytes(&dir, key, &generation).unwrap();
-        query(&store, id, spec.clone(), offset, PAGE);
-        query(&store, id, search.clone(), offset, PAGE);
+        common::page(&store, id, spec.clone(), offset, PAGE);
+        common::page(&store, id, search.clone(), offset, PAGE);
     }
     root.close().unwrap();
 }
@@ -412,17 +393,17 @@ fn memo_and_flag_updates_keep_a_data_only_result_cached() {
         ..Default::default()
     };
 
-    let first = query(&store, id, spec.clone(), 0, PAGE);
+    let first = common::page(&store, id, spec.clone(), 0, PAGE);
     assert_eq!(first.annotated_total, 0);
     assert_eq!(resolve_count(), 1);
 
     update(&store, id, 0, None, Some("reviewed"), None);
-    let second = query(&store, id, spec.clone(), 0, PAGE);
+    let second = common::page(&store, id, spec.clone(), 0, PAGE);
     assert_eq!(resolve_count(), 1, "a memo update must not re-resolve ids");
     assert_eq!(second.rows[0].memo.as_deref(), Some("reviewed"));
 
     update(&store, id, 5, Some("suspicious"), None, None);
-    let third = query(&store, id, spec, 0, PAGE);
+    let third = common::page(&store, id, spec, 0, PAGE);
     assert_eq!(
         resolve_count(),
         1,
@@ -445,7 +426,10 @@ fn each_project_keeps_eight_recent_searches_and_the_ninth_evicts_the_lru() {
         ..Default::default()
     };
     for row in 0..8 {
-        assert_eq!(row_ids(&query(&store, id, spec(row), 0, PAGE)), vec![row]);
+        assert_eq!(
+            row_ids(&common::page(&store, id, spec(row), 0, PAGE)),
+            vec![row]
+        );
     }
     let stats = result_cache_stats();
     assert_eq!(stats.entries, 8);
@@ -457,18 +441,30 @@ fn each_project_keeps_eight_recent_searches_and_the_ninth_evicts_the_lru() {
 
     // Walk investigation history backwards without rerunning its searches.
     for row in (0..8).rev() {
-        assert_eq!(row_ids(&query(&store, id, spec(row), 0, PAGE)), vec![row]);
+        assert_eq!(
+            row_ids(&common::page(&store, id, spec(row), 0, PAGE)),
+            vec![row]
+        );
     }
     assert_eq!(resolve_count(), 8);
     assert_eq!(result_cache_stats().hits, 8);
 
-    assert_eq!(row_ids(&query(&store, id, spec(8), 0, PAGE)), vec![8]);
+    assert_eq!(
+        row_ids(&common::page(&store, id, spec(8), 0, PAGE)),
+        vec![8]
+    );
     assert_eq!(result_cache_stats().evictions, 1);
     assert_eq!(resolve_count(), 9);
     // The reverse history walk made row 0 newest and row 7 least recent.
-    assert_eq!(row_ids(&query(&store, id, spec(0), 0, PAGE)), vec![0]);
+    assert_eq!(
+        row_ids(&common::page(&store, id, spec(0), 0, PAGE)),
+        vec![0]
+    );
     assert_eq!(resolve_count(), 9);
-    assert_eq!(row_ids(&query(&store, id, spec(7), 0, PAGE)), vec![7]);
+    assert_eq!(
+        row_ids(&common::page(&store, id, spec(7), 0, PAGE)),
+        vec![7]
+    );
     assert_eq!(
         resolve_count(),
         10,
@@ -492,13 +488,13 @@ fn filtered_data_only_hit_refreshes_the_result_internal_flagged_count() {
         },
         ..Default::default()
     };
-    let first = query(&store, id, spec.clone(), 0, PAGE);
+    let first = common::page(&store, id, spec.clone(), 0, PAGE);
     assert_eq!(first.total_filtered_rows, 1);
     assert_eq!(first.annotated_filtered, 0);
     assert_eq!(resolve_count(), 1);
 
     update(&store, id, 3, Some("critical"), None, None);
-    let second = query(&store, id, spec, 0, PAGE);
+    let second = common::page(&store, id, spec, 0, PAGE);
     assert_eq!(
         resolve_count(),
         1,
@@ -525,7 +521,7 @@ fn cold_and_cached_pages_only_decode_visible_annotations_after_edits() {
             sort_key: Some(common::id(&columns, "id")),
             sort_direction: Some("desc".into()),
         };
-        query(&store, id, spec, 0, 1)
+        common::page(&store, id, spec, 0, 1)
     };
     update(&store, id, 3, Some("critical"), None, None);
     update(&store, id, 4, Some("safe"), None, None);
@@ -593,7 +589,7 @@ fn undo_invalidates_a_flag_filtered_result() {
         },
         ..Default::default()
     };
-    let before = query(&store, id, priority.clone(), 0, PAGE);
+    let before = common::page(&store, id, priority.clone(), 0, PAGE);
     assert_eq!(before.total_filtered_rows, 0);
     assert_eq!(resolve_count(), 1);
 
@@ -611,13 +607,13 @@ fn undo_invalidates_a_flag_filtered_result() {
     let payload = payload.with_preview(preview.preview_token);
     bulk_update(&store, payload).expect("bulk update failed");
 
-    let flagged = query(&store, id, priority.clone(), 0, PAGE);
+    let flagged = common::page(&store, id, priority.clone(), 0, PAGE);
     assert_eq!(flagged.total_filtered_rows, ROWS);
     assert_eq!(resolve_count(), 2);
 
     bulk_undo(&store, BulkUndoPayload { project_id: id }).expect("undo failed");
 
-    let restored = query(&store, id, priority, 0, PAGE);
+    let restored = common::page(&store, id, priority, 0, PAGE);
     assert_eq!(
         restored.total_filtered_rows, 0,
         "undo must invalidate the flag-filtered cached result"
@@ -631,7 +627,7 @@ fn deleting_a_project_drops_its_cached_results() {
     let (_root, store, id) = setup_project();
     let ids = common::column_ids(&store, id);
 
-    query(
+    common::page(
         &store,
         id,
         QuerySpec {

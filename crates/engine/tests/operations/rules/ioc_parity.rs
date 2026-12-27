@@ -6,17 +6,15 @@
 use std::fs;
 use std::path::PathBuf;
 use trivium_engine::annotation::AnnotationPatch;
-use trivium_engine::ops::rows::QueryFilters;
 
 use csv::ReaderBuilder;
 
 use trivium_engine::models::IocEntry;
 use trivium_engine::ops;
-use trivium_engine::ops::export::ExportProjectPayload;
 use trivium_engine::ops::flags::UpdateAnnotationPayload;
 use trivium_engine::ops::iocs::SaveIocsPayload;
 use trivium_engine::ops::projects::ProjectRequest;
-use trivium_engine::ops::rows::{QueryRowsPayload, QuerySpec};
+use trivium_engine::ops::rows::QuerySpec;
 use trivium_engine::store::ProjectsStore;
 
 use crate::common;
@@ -92,20 +90,7 @@ fn setup() -> (tempfile::TempDir, ProjectsStore, uuid::Uuid) {
 }
 
 fn query_flags(store: &ProjectsStore, id: uuid::Uuid) -> Vec<(String, Option<String>)> {
-    let response = ops::rows::query_project_rows(
-        store,
-        QueryRowsPayload {
-            project_id: id,
-            spec: QuerySpec {
-                filters: QueryFilters::default(),
-                sort_key: None,
-                sort_direction: None,
-            },
-            offset: None,
-            limit: None,
-        },
-    )
-    .expect("query failed");
+    let response = common::query(store, id, QuerySpec::default());
     let mut by_index: Vec<(String, Option<String>)> =
         vec![(Default::default(), None); response.rows.len()];
     for row in &response.rows {
@@ -181,24 +166,8 @@ fn query_export_and_load_show_user_annotations_only() {
 
     // Export path.
     let destination = root.path().join("exported.csv");
-    ops::export::export_project(
-        &store,
-        ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: destination.to_string_lossy().to_string(),
-            scope: None,
-            spec: QuerySpec {
-                filters: QueryFilters::default(),
-                sort_key: None,
-                sort_direction: None,
-            },
-            columns: None,
-            row_indices: None,
-            include_annotations: None,
-        },
-    )
-    .expect("export failed");
+    ops::export::export_project(&store, common::export_payload(id, &destination))
+        .expect("export failed");
     let exported = export_flags(&destination);
 
     assert_eq!(query.len(), 10);
