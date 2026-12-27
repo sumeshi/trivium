@@ -156,17 +156,20 @@ try{
  // A pending Show all can replace a 2026 interval with a 1970 interval at the
  // same screen position while the mouse is still down.
  const before=get(workspace.conditionPayload);
- const heldReset=holdRequest();state().showAll();
- await flush();await runTimers();
- const releaseReset=await heldReset;
- assert.equal(state().histogram.buckets[0].start,start);
- state().inspectWithKeyboard({key:'Enter',preventDefault(){}});await flush();
- assert.deepEqual(get(workspace.conditionPayload),before,'the previous histogram cannot filter during refresh');
  panel.$inject_state({svgEl:{getScreenCTM:()=>({inverse:()=>({})}),
   createSVGPoint:()=>({x:0,y:0,matrixTransform(){return this;}})}});
  const pointer={button:0,clientX:1,clientY:20,preventDefault(){}};
  state().startDrag(pointer);await flush();
  assert.equal(state().dragStart,0);
+ const heldReset=holdRequest();state().showAll();
+ await flush();await runTimers();
+ const releaseReset=await heldReset;
+ assert.equal(state().histogram.buckets[0].start,start);
+ assert.equal(state().selection,null,'refresh retires a gesture on the old graph');
+ state().inspectWithKeyboard({key:'Enter',preventDefault(){}});await flush();
+ assert.deepEqual(get(workspace.conditionPayload),before,'the previous histogram cannot filter during refresh');
+ state().startDrag(pointer);await flush();
+ assert.equal(state().selection,null,'a graph still updating cannot preview an unusable selection');
  releaseReset();await settle();
  assert.equal(state().histogram.buckets[0].start,oldStart);
  state().endDrag();await flush();

@@ -44,19 +44,17 @@
 
   export let column: string | null = null;
   export let viewport: TimelineInputs["viewport"] = null;
-  let loadedHistogram: Histogram | null = null;
-  $: histogram = resultReady ? loadedHistogram : null;
+  let loaded: { data: Histogram; scope: string; flags: number; tags?: number } | null = null;
+  $: histogram = resultReady ? loaded?.data ?? null : null;
   let loading = false;
   let lastRequestKey = "";
-  let lastAnnotationVersion = 0;
   let requestTimer: ReturnType<typeof setTimeout> | null = null;
   let queued: Parameters<typeof loadHistogram> | null = null;
   let inFlight = false;
   let destroyed = false;
   let error = "";
-  const retryTimeline = () => { error = ""; loadedHistogram = null; lastRequestKey = ""; };
+  const retryTimeline = () => { error = ""; loaded = null; lastRequestKey = ""; };
   const requests = createPanelRequest((busy, message) => {
-    if (!busy) pauseGesture();
     loading = busy; error = message;
   }, requestAnnotationRefresh);
   let dragging = false;
@@ -110,8 +108,9 @@
     clearTimelineRange();
   };
 
+  $: canSelect = !!histogram && !loading && !error;
   const selectBuckets = (low: number, high: number) => {
-    if (!resultReady || loading || error) return;
+    if (!canSelect) return;
     const selected = timelineBucketSelection(buckets, low, high);
     if (!selected?.start || !selected.end || !column) return;
     const min = parseTimelineNanos(selected.start), rawEnd = parseTimelineNanos(selected.end);
@@ -139,7 +138,7 @@
   };
 
   const startDrag = (event: MouseEvent) => {
-    if (event.button !== 0) {
+    if (!canSelect || event.button !== 0) {
       return;
     }
     const index = bucketIndexAt(event);
@@ -215,8 +214,9 @@
     zoom(event.deltaY < 0 ? 0.8 : 1.2);
   };
 
-  const bucketTitle = (bucket: HistogramBucket, mode: typeof view, tags: ReturnType<typeof timelineTagCounts> | null = null) => {
+  const bucketTitle = (bucket: HistogramBucket, mode: typeof view | null, tags: ReturnType<typeof timelineTagCounts> | null = null) => {
     const total = `[${bucket.start}, ${bucket.end}${bucket.end_inclusive ? "]" : ")"}\nTotal: ${bucket.count}`;
+    if (!mode) return total;
     if (mode === "tags") return tags ? `${total}\n${tags.map(({ tag, count }) => `${timelineTagLabel(tag)}: ${count}`).join("\n")}` : total;
     return `${total}\nCritical: ${bucket.flags.critical}\nSuspicious: ${bucket.flags.suspicious}\nSafe: ${bucket.flags.safe}\nUnflagged: ${bucket.flags.unflagged}`;
   };
@@ -232,6 +232,8 @@
     focus: boolean,
     mode: typeof view
   ) => {
+    const scope = requestScope;
+    let versions = $annotationVersions[activeProjectId];
     const observe = beginPanelRead(activeProjectId, spec.expectedResultToken);
     await requests.run(
       current => requestTimelineHistogram(
@@ -249,10 +251,7 @@
         }))),
       next => {
         if (!next) return;
-        if (observe(next.annotation_snapshot)) {
-          // This histogram already includes the snapshot it just published.
-          lastAnnotationVersion = $annotationVersions[activeProjectId]?.[mode] ?? 0;
-        }
+        if (observe(next.annotation_snapshot)) versions = $annotationVersions[activeProjectId];
         if (activeRange && next.full_range && timelineRangeOutside(activeRange, next.full_range)) {
           viewport = null;
           return;
@@ -260,7 +259,8 @@
         const nextBuckets = timelinePlotBuckets(next.buckets);
         const inspected = inspectedIndex === null ? null : buckets[inspectedIndex];
         const replacement = inspectedIndex === null ? null : nextBuckets[inspectedIndex];
-        loadedHistogram = next;
+        // Tag histograms also count flags. A flag edit during that read can invalidate just those counts.
+        loaded = { data: next, scope, flags: versions?.flags ?? 0, tags: mode === "tags" ? versions?.tags ?? 0 : undefined };
         if (!inspected || !replacement || inspected.start !== replacement.start || inspected.end !== replacement.end) {
           const taggedIndex = next.tags?.series[0]?.counts.findIndex(count => count > 0) ?? -1;
           inspectedIndex = taggedIndex >= 0 && taggedIndex < nextBuckets.length ? taggedIndex : initialTimelineBucket(nextBuckets);
@@ -283,6 +283,7 @@
   };
 
   const scheduleHistogram = (...args: Parameters<typeof loadHistogram>) => {
+    pauseGesture();
     requests.invalidate();
     reads.cancelAll();
     if (requestTimer !== null) clearTimeout(requestTimer);
@@ -315,31 +316,36 @@
     lastResetKey = resetKey;
     lastResultToken = $analysisQuery.expectedResultToken;
     lastRequestKey = "";
-    loadedHistogram = null;
+    loaded = null;
     inspectedIndex = null;
     cancelHistogram();
     error = "";
     pauseGesture();
   }
 
-  $: requestKey = JSON.stringify([
+  $: requestScope = JSON.stringify([
     $analysisQuery.sortKey, $analysisQuery.sortDirection,
-    zoomRange, autoFocus, view, $resultAnnotationVersion,
+    zoomRange, autoFocus, $resultAnnotationVersion,
   ]);
   $: annotationVersion = $annotationVersions[projectId]?.[view] ?? 0;
+  $: requestKey = `${requestScope}:${view}:${annotationVersion}`;
   $: if (!resultReady) pauseGesture();
   $: if (!$backend || !projectId || !column || (!resultReady && loading)) {
     // Ignore any response that was already in flight.
     cancelHistogram();
-    loadedHistogram = null;
+    loaded = null;
     inspectedIndex = null;
     lastRequestKey = "";
     pauseGesture();
     error = "";
-  } else if (resultReady && (requestKey !== lastRequestKey || annotationVersion !== lastAnnotationVersion)) {
+  } else if (resultReady && requestKey !== lastRequestKey) {
     lastRequestKey = requestKey;
-    lastAnnotationVersion = annotationVersion;
-    scheduleHistogram($backend, projectId, column, zoomRange && { ...zoomRange }, $analysisQuery, autoFocus, view);
+    if (loaded?.scope === requestScope && loaded[view] === annotationVersion) {
+      if (loading) cancelHistogram();
+      error = "";
+    } else {
+      scheduleHistogram($backend, projectId, column, zoomRange && { ...zoomRange }, $analysisQuery, autoFocus, view);
+    }
   }
 
   $: buckets = timelinePlotBuckets(histogram?.buckets ?? []);
@@ -370,7 +376,8 @@
       : null;
   $: axisTicks = timelineAxisTicks(shownRange, viewWidth, buckets.length);
   $: inspectedBucket = selection ? timelineBucketSelection(buckets, selection.start, selection.end) : inspectedIndex === null ? null : buckets[inspectedIndex] ?? null;
-  $: tagBreakdown = view === "tags" ? histogram?.tags : undefined;
+  $: breakdown = loading ? null : view;
+  $: tagBreakdown = breakdown === "tags" ? histogram?.tags : undefined;
   $: inspectedTags = tagBreakdown && inspectedIndex !== null
     ? timelineTagCounts(tagBreakdown, selection?.start ?? inspectedIndex, selection?.end ?? inspectedIndex)
     : null;
@@ -415,7 +422,8 @@
           role="slider" tabindex="0" aria-label={`Timeline histogram for ${$columnLabels.get(column ?? "") ?? column ?? ""}`}
           aria-orientation="horizontal" aria-valuemin="1" aria-valuemax={buckets.length}
           aria-valuenow={(inspectedIndex ?? 0) + 1}
-          aria-valuetext={inspectedBucket ? `Interval ${(inspectedIndex ?? 0) + 1}. ${bucketTitle(inspectedBucket, view, inspectedTags)}` : ''}
+          aria-disabled={!canSelect}
+          aria-valuetext={inspectedBucket ? `Interval ${(inspectedIndex ?? 0) + 1}. ${bucketTitle(inspectedBucket, breakdown, inspectedTags)}` : ''}
           aria-describedby="timeline-inspection-help"
           on:mousedown={startDrag} on:mousemove={inspectBucket} on:keydown={inspectWithKeyboard} on:wheel|nonpassive={handleWheel}>
           <title>Point or use ← / → to inspect; drag to filter.</title>
@@ -427,10 +435,10 @@
             {@const barLeft = left + barInset}
             <g class="timeline-bucket" class:inspected={inspectedIndex === index} data-bucket-index={index} data-count={bucket.count} data-safe={bucket.flags.safe}
               data-suspicious={bucket.flags.suspicious} data-critical={bucket.flags.critical} data-unflagged={bucket.flags.unflagged}>
-              <title>{bucketTitle(bucket, view, tags)}</title>
+              <title>{bucketTitle(bucket, breakdown, tags)}</title>
               <rect aria-hidden="true" fill="transparent" pointer-events="all" x={left} y={PLOT_TOP}
                 width={slotWidth} height={PLOT_BOTTOM - PLOT_TOP} />
-              {#if view === 'flags'}
+              {#if breakdown === 'flags'}
                 {#each FLAG_STACK as flag, flagIndex}
                   {@const count = bucket.flags[flag]}
                   {@const lower = FLAG_STACK.slice(0, flagIndex).reduce((sum, key) => sum + bucket.flags[key], 0)}
@@ -485,7 +493,9 @@
           {/each}
         </svg>
         </div>
-        {#if view === 'flags'}
+        {#if loading}
+          <div class="timeline-legend" role="status">Updating timeline…</div>
+        {:else if breakdown === 'flags'}
           <div class="timeline-legend" aria-label="Timeline flag colors">
             <span class="flag-critical">Critical</span><span class="flag-suspicious">Suspicious</span>
             <span class="flag-safe">Safe</span><span class="flag-unflagged">Unflagged</span>
@@ -500,8 +510,6 @@
           {#if tagBreakdown.series.length}
             <p class="condition-count timeline-notice">Rows can have multiple tags.{#if tagBreakdown.omittedTags} Showing {tagBreakdown.series.length} of {(tagBreakdown.series.length + tagBreakdown.omittedTags).toLocaleString()} tags.{/if}</p>
           {/if}
-        {:else if loading}
-          <p class="condition-count" role="status">Loading tags…</p>
         {/if}
         {#if histogram.outside > 0 || histogram.missing > 0 || histogram.invalid > 0}
           <p class="condition-count timeline-notice" aria-label="Events outside the timeline">
@@ -518,7 +526,7 @@
               <dt>End {inspectedBucket.end_inclusive ? '≤' : '<'}</dt><dd><code class="timeline-bucket-end">{inspectedBucket.end}</code></dd>
             </dl>
             <div class="timeline-detail-counts">
-              {#if view === 'flags'}
+              {#if breakdown === 'flags'}
                 {#each DETAIL_FLAGS as flag}
                   <span class={`timeline-detail-count flag-${flag}`} data-flag={flag} data-count={inspectedBucket.flags[flag]}>
                     {flag === 'unflagged' ? 'Unflagged' : flag === 'safe' ? 'Safe' : flag === 'suspicious' ? 'Suspicious' : 'Critical'} {inspectedBucket.flags[flag].toLocaleString()}
@@ -539,7 +547,7 @@
           <summary class="condition-count">Time intervals ({buckets.length})</summary>
           <ol class="bucket-list">
             {#each buckets as bucket, index (`${index}:${bucket.start}`)}
-              <li><button type="button" class="analysis-row-action" title={bucketTitle(bucket, view, tagBreakdown ? timelineTagCounts(tagBreakdown, index) : null)} disabled={loading || bucket.count === 0}
+              <li><button type="button" class="analysis-row-action" title={bucketTitle(bucket, breakdown, tagBreakdown ? timelineTagCounts(tagBreakdown, index) : null)} disabled={!canSelect || bucket.count === 0}
                 on:focus={() => inspectedIndex = index} on:click={() => selectBuckets(index, index)}>
                 <span>{bucket.start}</span><span class="bucket-count">{bucket.count.toLocaleString()}</span>
               </button></li>
@@ -562,6 +570,7 @@
   .timeline-show-all { flex: 1 0 auto; white-space: nowrap; }
   .timeline-chart { width: 100%; min-width: 0; }
   .timeline-svg { width: 100%; height: 202px; background: var(--surface-weak); border: 1px solid var(--border); cursor: crosshair; touch-action: none; user-select: none; }
+  .timeline-svg[aria-disabled="true"] { cursor: progress; }
   .timeline-legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; margin: 6px 0; }
   .timeline-legend span::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 4px; background: currentColor; }
   .timeline-tag-legend span, .timeline-detail-count.tag-swatch { overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -587,7 +596,7 @@
   .timeline-exact-bounds dt { color: var(--muted); }
   .timeline-exact-bounds dd { margin: 0; overflow-wrap: anywhere; }
   .timeline-exact-bounds code { font: 10.5px var(--font-mono); }
-  .timeline-detail-counts { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; font-size: 10.5px; font-variant-numeric: tabular-nums; }
+  .timeline-detail-counts { display: flex; flex-wrap: wrap; gap: 4px 12px; min-height: 1lh; margin-top: 4px; font-size: 10.5px; font-variant-numeric: tabular-nums; }
   .bar { opacity: .85; }
   .timeline-bucket:hover .bar, .timeline-bucket.inspected .bar { opacity: 1; }
   .selection { fill: var(--accent); fill-opacity: .16; stroke: var(--accent); stroke-width: 1; pointer-events: none; }
