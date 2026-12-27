@@ -12,7 +12,7 @@ const node = (label: string, children: GroupTreeNode[] = [], value: unknown = la
 
 const ordered = (nodes: GroupTreeNode[], by: "name" | "count", dir: "asc" | "desc") => {
   const visible = createGroupOrder(nodes, by, dir);
-  return visible(new Set()).map(row => row.node);
+  return groupRowsPage(visible(new Set()), 0).rows.map(row => row.node);
 };
 
 test("group ordering sorts siblings by name or count without changing source values", () => {
@@ -139,6 +139,10 @@ test("group pages include expanded ancestors only and clamp after collapse", () 
   const page = groupRowsPage(open, 1);
   assert.equal(page.rows.length, 100);
   assert.equal(page.total, 207);
+  const last = groupRowsPage(open, 2);
+  assert.equal(last.rows.length, 7);
+  assert.equal(last.rows[5].node, children.at(-1));
+  assert.deepEqual(last.rows[6].path, [groups[1]]);
   assert.equal(page.rows[0].node.label, "child-99");
   assert.deepEqual(page.rows[0].path.map((part) => part.label), ["parent", "child-99"]);
   const collapsed = groupRowsPage(visible(new Set()), 2);

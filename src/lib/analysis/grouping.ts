@@ -39,8 +39,6 @@ export function selectedGroupGranularities(
   return columns.map((column) => Object.hasOwn(settings, column) ? settings[column] : "exact");
 }
 
-type VisibleGroup = { node: GroupTreeNode; parents: GroupTreeNode[] };
-
 // JSON cannot encode NaN/infinity: those keep their nonempty source labels.
 export const isMissingGroup = (node: GroupTreeNode): boolean => node.value === null && node.label === "";
 
@@ -72,27 +70,54 @@ export function createGroupOrder(nodes: readonly GroupTreeNode[], by: GroupSortK
     return result;
   }
 
-  return (expanded: ReadonlySet<GroupTreeNode>): VisibleGroup[] => {
-    const visible: VisibleGroup[] = [];
+  return (expanded: ReadonlySet<GroupTreeNode>) => {
+    let total = 0;
+    const runs: GroupRun[] = [];
+    // An expanded branch interrupts a contiguous run of sorted siblings.
     function visit(siblings: readonly GroupTreeNode[], parents: GroupTreeNode[]) {
-      for (const node of ordered(siblings)) {
-        visible.push({ node, parents });
-        if (expanded.has(node)) visit(node.children, [...parents, node]);
+      const nodes = ordered(siblings);
+      let from = 0;
+      function append(end: number) {
+        if (end > from) runs.push({ nodes, parents, from, start: total });
+        total += end - from;
+        from = end;
       }
+      if (expanded.size) {
+        for (let i = 0; i < nodes.length; i++) {
+          const node = nodes[i];
+          if (!expanded.has(node) || !node.children.length) continue;
+          append(i + 1);
+          visit(node.children, [...parents, node]);
+        }
+      }
+      append(nodes.length);
     }
     visit(nodes, []);
-    return visible;
+    return { total, runs };
   };
 }
 
-export function groupRowsPage(visible: readonly VisibleGroup[], requestedPage: number) {
-  const total = visible.length;
+type GroupRun = {
+  nodes: readonly GroupTreeNode[];
+  parents: GroupTreeNode[];
+  from: number;
+  start: number;
+};
+
+export function groupRowsPage({ total, runs }: { total: number; runs: GroupRun[] }, requestedPage: number) {
   const pages = Math.max(1, Math.ceil(total / GROUP_PAGE_SIZE));
   const page = Math.max(0, Math.min(requestedPage, pages - 1));
   const start = page * GROUP_PAGE_SIZE;
-  const rows = visible.slice(start, start + GROUP_PAGE_SIZE).map(({ node, parents }) => ({
-    node, depth: parents.length, path: [...parents, node],
-  }));
+  const end = start + GROUP_PAGE_SIZE;
+  const rows = [];
+  for (let i = 0; i < runs.length && runs[i].start < end; i++) {
+    const run = runs[i];
+    const stop = Math.min(end, runs[i + 1]?.start ?? total);
+    for (let pos = Math.max(start, run.start); pos < stop; pos++) {
+      const node = run.nodes[run.from + pos - run.start];
+      rows.push({ node, depth: run.parents.length, path: [...run.parents, node] });
+    }
+  }
   return { rows, total, page, pages };
 }
 
