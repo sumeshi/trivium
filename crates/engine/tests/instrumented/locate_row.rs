@@ -245,13 +245,11 @@ fn two_million_row_lookup_reaches_source_start_middle_and_end_without_full_reads
     fs::create_dir_all(&directory).unwrap();
     let mut frame = DataFrame::new_infer_height(vec![
         Series::new("c000001".into(), (0..2_000_000u64).collect::<Vec<_>>()).into(),
-        Series::new(
+        StringChunked::from_iter_values(
             "__original".into(),
-            (0..2_000_000u64)
-                .map(|row| serde_json::json!({"seq": row}).to_string())
-                .collect::<Vec<_>>(),
+            (0..2_000_000u64).map(|row| format!(r#"{{"seq":{row}}}"#)),
         )
-        .into(),
+        .into_column(),
         Series::new("__rowid".into(), (0..2_000_000i64).collect::<Vec<_>>()).into(),
         Series::new(
             "__trivium_source_record".into(),

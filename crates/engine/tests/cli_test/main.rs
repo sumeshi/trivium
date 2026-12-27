@@ -76,9 +76,9 @@ impl Session {
     }
 
     fn call(&mut self, method: &str, params: Value) -> Value {
-        let response = self.request(method, params);
+        let mut response = self.request(method, params);
         assert_eq!(response["ok"], true, "{response}");
-        response["result"].clone()
+        response["result"].take()
     }
 
     fn finish(mut self) {
