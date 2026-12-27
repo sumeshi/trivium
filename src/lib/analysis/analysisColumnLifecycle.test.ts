@@ -206,11 +206,11 @@ try {
  for(const value of [1,12,123,1234]){await edit(value);await runTimers(45);}
  assert.equal(reads.length,0,'intermediate numeric inputs must not start scans');
  assert.equal(time.$capture_state().analysis,null);
- assert.equal(stats.$capture_state().stats,null);
+ assert.ok(stats.$capture_state().stats,'frequency and bucket edits keep the loaded value counts');
  assert.equal(stats.$capture_state().histogram,null);
  await runTimers();
- assert.deepEqual(reads.map(({kind,args})=>[kind,args.gapSeconds??args.rareMax??args.buckets]).sort(),
-  [['histogram',1234],['stats',1234],['time',1234]]);
+ assert.deepEqual(reads.map(({kind,args})=>[kind,args.gapSeconds??args.buckets]).sort(),
+  [['histogram',1234],['time',1234]]);
  await edit(5);
  assert.ok(reads.every(({args})=>canceled.includes(args.requestId)));
  await finishReads();
@@ -219,7 +219,7 @@ try {
  assert.equal(reads.length,0,'retiring the result cancels queued scans');
  for(const panel of [time,stats])panel.$set({resultReady:true});
  await flush();
- assert.equal(reads.length,3,'a new scope starts immediately');
+ assert.equal(reads.length,2,'retired scans restart immediately');
  await finishReads();
  const unbookmark={...bookmark,bookmarked:false};
  markAnnotationsChanged('case',unbookmark, { revision: 7 });
@@ -290,9 +290,9 @@ for(const [selection,expected] of [[null,'timestamp'],['',''],['other','other'],
 test('column stats reloads a numeric histogram after visiting a text column', () => runSvelteTest(String.raw`
 const flush=async()=>{for(let i=0;i<5;i++){await Promise.resolve();await tick();}};
 for(const settled of [true,false]){
- const pending=[];const frequencies=[];let cancelled=0;
+ const pending=[];const columns=[];let cancelled=0;
  const api={
-  columnStats:async({column,rareMax})=>{frequencies.push(rareMax);return {column,kind:column==='amount'?'int':'string',top:[],rare:[]};},
+  columnStats:async({column})=>{columns.push(column);return {column,kind:column==='amount'?'int':'string',top:[],rare:[]};},
   histogram:({column,buckets})=>new Promise((resolve,reject)=>pending.push({column,buckets,resolve,reject})),
  };
  globalThis.__annotations=writable({});
@@ -309,7 +309,7 @@ for(const settled of [true,false]){
  await flush();
  assert.equal(pending.length,1);
  assert.equal(pending[0].buckets,3);
- assert.equal(frequencies.at(-1),2);
+ assert.deepEqual(columns,['amount']);
  if(settled){pending[0].resolve(result(1));await flush();assert.deepEqual(state().histogram,result(1));}
  const cancelledBefore=cancelled;
  panel.$set({column:'message'});await flush();
@@ -320,7 +320,7 @@ for(const settled of [true,false]){
  assert.equal(pending.length,2,'Returning to the numeric column must request a fresh histogram.');
  assert.equal(pending[1].column,'amount');
  assert.equal(pending[1].buckets,3);
- assert.equal(frequencies.at(-1),2);
+ assert.deepEqual(columns,['amount','message','amount']);
  if(!settled){
   pending[0].resolve(result(99));await flush();
   assert.equal(state().histogram,null,'A retired response must not populate the reselected column.');
@@ -328,9 +328,9 @@ for(const settled of [true,false]){
  }
  pending[1].reject(Error('Temporary failure'));await flush();
  assert.equal(state().histogramError,'Temporary failure');
- const statsCalls=frequencies.length;
+ const statsCalls=columns.length;
  state().histogramRead.retry();await flush();
- assert.equal(frequencies.length,statsCalls,'Retrying a histogram must not repeat column stats.');
+ assert.equal(columns.length,statsCalls,'Retrying a histogram must not repeat column stats.');
  assert.equal(pending.length,3);
  pending[2].resolve(result(2));await flush();
  assert.deepEqual(state().histogram,result(2));
@@ -402,14 +402,17 @@ try {
 test('column stats and histogram enforce the generated analysis boundaries', () => runSvelteTest(String.raw`
 const {MAX_HISTOGRAM_BUCKETS, MIN_HISTOGRAM_BUCKETS, MIN_RARE_MAX}=await import('./src/lib/generated/engine.ts');
 const flush=async()=>{for(let i=0;i<6;i++){await Promise.resolve();await tick();}};
+const {mock}=await import('node:test');
+mock.timers.enable({apis:['setTimeout']});
 const statsCalls=[],histogramCalls=[];
+const rare=[{value:'6',count:1},{value:'7',count:2},{value:'8',count:3}];
 const api={
- columnStats:async args=>{statsCalls.push(args);return {column:'amount',kind:'int',missing:0,unique:1,top:[],rare:[]};},
+ columnStats:async args=>{statsCalls.push(args);return {column:'amount',kind:'int',missing:0,unique:3,top:rare.toReversed(),...(args.rareMax<3?{rare:rare.slice(0,2),rareMoreAt:3}:{rare})};},
  histogram:async args=>{histogramCalls.push(args);return {column:'amount',kind:'int',buckets:[],missing:0,invalid:0,outside:0,full_range:null,auto_focused:false};},
 };
 globalThis.__annotations=writable({});
 globalThis.__workspace={backend:writable(api),
- projectDetail:writable({project:{meta:{id:'case'}},columns:['amount'],column_kinds:{amount:'string'}}),
+ projectDetail:writable({project:{meta:{id:'case',total_records:6}},columns:['amount'],column_kinds:{amount:'string'}}),
  columnLabels:writable(new Map()),
  analysisQuery:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
  beginPanelRead: () => () => false,
@@ -417,26 +420,47 @@ globalThis.__workspace={backend:writable(api),
 const panel=await mountHeadless(await compileHeadless('analysis/StatsPanel'),{
  resultReady:true,column:'amount',rareMax:MIN_RARE_MAX,bucketCount:MAX_HISTOGRAM_BUCKETS});
 await flush();
-assert.equal(statsCalls.at(-1).rareMax,0);
+const state=()=>panel.$capture_state();
+assert.deepEqual(state().visibleRare,[]);
+const top=state().stats.top;
 assert.equal(histogramCalls.at(-1).buckets,MAX_HISTOGRAM_BUCKETS);
-assert.equal(panel.$capture_state().error,'');
-assert.equal(panel.$capture_state().histogramError,'');
+assert.equal(state().error,'');
+assert.equal(state().histogramError,'');
 
 panel.$set({rareMax:2});await flush();
-assert.ok(panel.$capture_state().histogram,'the filtered numeric kind survives edits to the rare threshold');
+assert.deepEqual(state().visibleRare,rare.slice(0,2));
+assert.ok(state().histogram,'the filtered numeric kind survives edits to the rare threshold');
 panel.$set({rareMax:-1,bucketCount:MAX_HISTOGRAM_BUCKETS+1});
 await flush();
-assert.match(panel.$capture_state().error,/non-negative/);
-assert.match(panel.$capture_state().histogramError,new RegExp(String(MIN_HISTOGRAM_BUCKETS)+'.*'+String(MAX_HISTOGRAM_BUCKETS)));
+assert.equal(state().visibleRare,null);
+assert.equal(state().stats.top,top,'invalid thresholds only affect rare values');
+assert.match(state().histogramError,new RegExp(String(MIN_HISTOGRAM_BUCKETS)+'.*'+String(MAX_HISTOGRAM_BUCKETS)));
 const requested=histogramCalls.length;
 panel.$set({rareMax:1,bucketCount:MAX_HISTOGRAM_BUCKETS+1});
 await flush();
+assert.deepEqual(state().visibleRare,rare.slice(0,1));
+assert.equal(statsCalls.length,1,'rare thresholds filter the existing list without rescanning the column');
 assert.equal(histogramCalls.length,requested,'an over-limit bucket count must not request a histogram');
-assert.match(panel.$capture_state().histogramError,new RegExp(String(MAX_HISTOGRAM_BUCKETS)));
+assert.match(state().histogramError,new RegExp(String(MAX_HISTOGRAM_BUCKETS)));
 panel.$set({bucketCount:0});
 await flush();
 assert.equal(histogramCalls.length,requested,'an explicit zero bucket count must not request a histogram');
-assert.match(panel.$capture_state().histogramError,new RegExp(String(MIN_HISTOGRAM_BUCKETS)));
+assert.match(state().histogramError,new RegExp(String(MIN_HISTOGRAM_BUCKETS)));
+panel.$set({rareMax:3});await flush();
+assert.equal(state().visibleRare,null,'an incomplete list is never displayed');
+assert.equal(state().stats.top,top);
+panel.$set({rareMax:1});await flush();
+mock.timers.tick(200);await flush();
+assert.equal(statsCalls.length,1,'returning to a cached threshold cancels the pending scan');
+assert.deepEqual(state().visibleRare,rare.slice(0,1));
+panel.$set({rareMax:3});await flush();
+mock.timers.tick(200);await flush();
+assert.deepEqual(statsCalls.map(call=>call.rareMax),[0,3]);
+assert.deepEqual(state().visibleRare,rare);
+panel.$set({rareMax:10});await flush();
+mock.timers.tick(200);await flush();
+assert.equal(statsCalls.length,2,'a complete list covers higher thresholds');
+mock.timers.reset();
 panel.$destroy();
 `));
 

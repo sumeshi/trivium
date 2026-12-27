@@ -47,7 +47,7 @@ export function createAnalysisRead(
   }
 
   return {
-    update(api: Backend | null, ready: boolean, key: Key, load: Load | string) {
+    update(api: Backend | null, ready: boolean, key: Key, load: Load | string, reusable = false) {
       if (!api || !ready) {
         // A table refresh can reuse a finished scan if the result key stays the same.
         if (!active || (api && !pending)) return;
@@ -61,6 +61,7 @@ export function createAnalysisRead(
       if (sameScope && active?.key.numbers === key.numbers) return;
       active = { api, key, load };
       if (pending) cancel();
+      if (sameScope && reusable) return status(false, "");
       clear(sameScope);
       if (typeof load === "string") status(false, load);
       else if (sameScope) {

@@ -26,14 +26,11 @@
   let histogramError = "";
   let statsLoading = false;
   let histogramLoading = false;
-  $: stats = resultReady && !statsLoading && !error ? loadedStats : null;
+  $: stats = resultReady ? loadedStats : null;
   $: histogram = resultReady ? loadedHistogram : null;
   const statsRead = createAnalysisRead(workspace, (busy, message) => {
     statsLoading = busy; error = message;
-  }, sameScope => {
-    // A frequency edit changes the values list, but the filtered column keeps its inferred type.
-    if (!sameScope) loadedStats = null;
-  });
+  }, sameScope => { if (!sameScope) loadedStats = null; });
   const histogramRead = createAnalysisRead(workspace, (busy, message) => {
     histogramLoading = busy; histogramError = message;
   }, () => { loadedHistogram = null; });
@@ -55,23 +52,26 @@
   $: if (projectId && !columns.includes(column)) {
     column = columns[0] ?? "";
   }
-  const validRareMax = (value: number | null): value is number =>
-    value !== null && Number.isSafeInteger(value) && value >= MIN_RARE_MAX;
+  $: frequency = rareMax !== null && Number.isSafeInteger(rareMax) && rareMax >= MIN_RARE_MAX ? rareMax : null;
+  $: needsMore = stats?.rareMoreAt != null && frequency !== null && frequency >= stats.rareMoreAt;
+  $: visibleRare = frequency === null || needsMore ? null : stats?.rare.filter(item => item.count <= frequency!) ?? [];
   const validBuckets = (value: number | null): value is number =>
     value !== null && Number.isInteger(value) && value >= MIN_HISTOGRAM_BUCKETS && value <= MAX_HISTOGRAM_BUCKETS;
 
   $: api = projectId && column ? $backend : null;
-  $: statsKey = analysisKey($projectDetail, $appliedFilterKey, $analysisQuery, $resultAnnotationVersion, column, rareMax);
+  $: statsKey = analysisKey($projectDetail, $appliedFilterKey, $analysisQuery, $resultAnnotationVersion, column, frequency);
   $: histogramKey = analysisKey($projectDetail, $appliedFilterKey, $analysisQuery, $resultAnnotationVersion,
     [column, histogramMode], bucketCount);
 
+  function receiveStats(next: ColumnStats) { loadedStats = next; }
+
+  // Frequency changes only need a new scan if large values were left out of the prefetch.
   $: {
-    const max = rareMax;
-    statsRead.update(api, resultReady, statsKey,
-      !validRareMax(max) ? "Rare frequency must be a non-negative whole number." : (api, run) => run(
-        requestId => api.columnStats({ requestId, projectId, column, rareMax: max, ...$analysisQuery }),
-        next => { loadedStats = next; },
-      ));
+    const max = frequency ?? MIN_RARE_MAX;
+    statsRead.update(api, resultReady, statsKey, (api, run) => run(
+      requestId => api.columnStats({ requestId, projectId, column, rareMax: max, ...$analysisQuery }),
+      receiveStats,
+    ), !!stats && !needsMore);
   }
 
   $: {
@@ -109,8 +109,9 @@
     </select>
   </div>
   {#if resultReady && error}
-    <PanelError message={error} retry={validRareMax(rareMax) ? statsRead.retry : undefined} />
-  {:else if statsLoading}
+    <PanelError message={error} retry={statsRead.retry} />
+  {/if}
+  {#if statsLoading && !stats}
     <p class="condition-count" role="status">Loading column stats…</p>
   {:else if stats}
     <section class="stat-section" aria-label="Most frequent values">
@@ -124,7 +125,13 @@
         Maximum frequency
         <input type="number" min={MIN_RARE_MAX} step="1" bind:value={rareMax} aria-label="Rare maximum frequency" />
       </label>
-      {#if stats}<ValueCountList column={stats.column} items={stats.rare} on:submit />{/if}
+      {#if frequency === null}
+        <PanelError message="Rare frequency must be a non-negative whole number." />
+      {:else if needsMore && statsLoading}
+        <p class="condition-count" role="status">Loading rare values…</p>
+      {:else if stats && visibleRare}
+        <ValueCountList column={stats.column} items={visibleRare} on:submit />
+      {/if}
   </details>
   {#if numeric}
     <section class="stat-section histogram-section" aria-label="Column histogram">

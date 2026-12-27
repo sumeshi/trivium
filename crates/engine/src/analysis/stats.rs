@@ -41,6 +41,25 @@ pub struct ColumnStats {
     pub unique: u64,
     pub top: Vec<ValueCount>,
     pub rare: Vec<ValueCount>,
+    // First frequency omitted from a size-limited desktop prefetch.
+    #[serde(rename = "rareMoreAt", skip_serializing_if = "Option::is_none")]
+    #[ts(as = "Option<f64>", optional)]
+    pub rare_more_at: Option<u64>,
+}
+
+impl ColumnStats {
+    // Limit speculative text only. Never truncate a value or split a frequency tie.
+    pub(crate) fn limit_rare_prefetch(&mut self, requested: u64, mut bytes: usize) {
+        for item in self.rare.iter().filter(|item| item.count > requested) {
+            let Some(rest) = bytes.checked_sub(item.value.len()) else {
+                let cutoff = item.count;
+                self.rare_more_at = Some(cutoff);
+                self.rare.retain(|other| other.count < cutoff);
+                break;
+            };
+            bytes = rest;
+        }
+    }
 }
 
 /// One pass over `series`: missing count, distinct values, and the column kind.
@@ -236,6 +255,7 @@ impl StatsAccumulator {
             unique,
             top,
             rare,
+            rare_more_at: None,
         })
     }
 

@@ -49,6 +49,19 @@ pub fn column_stats_with_job(
     column_stats_with_limits(store, request, job, AGGREGATION_LIMITS)
 }
 
+/// Keep the least frequent values available for local threshold edits in the desktop panel.
+pub fn column_stats_for_panel(
+    store: &ProjectsStore,
+    mut request: ResultRequest<ColumnStatsPayload>,
+    job: &JobContext,
+) -> Result<ColumnStats, AppError> {
+    let requested = request.action.rare_max;
+    request.action.rare_max = u64::MAX;
+    let mut stats = column_stats_with_job(store, request, job)?;
+    stats.limit_rare_prefetch(requested, 1024 * 1024);
+    Ok(stats)
+}
+
 fn column_stats_with_limits(
     store: &ProjectsStore,
     request: impl Into<ResultRequest<ColumnStatsPayload>>,

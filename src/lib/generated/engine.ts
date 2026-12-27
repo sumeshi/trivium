@@ -506,7 +506,7 @@ export type ExportImportReportPayload = { projectId: string, destination: string
 export type PreviewSkippedRecordsPayload = { projectId: string, cursor?: number | null, };
 export type PreviewImportPayload = { path: string, delimiter?: string | null, importOptions?: ImportOptions | null, restore_annotations?: boolean | null, };
 export type ValueCount = { valueKind?: CellKind, quoted?: boolean, value: string, count: number, };
-export type ColumnStats = { column: string, kind: string, missing: number, unique: number, top: Array<ValueCount>, rare: Array<ValueCount>, };
+export type ColumnStats = { column: string, kind: string, missing: number, unique: number, top: Array<ValueCount>, rare: Array<ValueCount>, rareMoreAt?: number, };
 export type ColumnStatsPayload = { projectId: string, column: string, rareMax?: number, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
 export type HistogramPayload = { projectId: string, column: string,
 /**

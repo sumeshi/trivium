@@ -15,6 +15,18 @@ fn observe(stats: &mut StatsAccumulator, values: &[Option<&str>]) -> Result<(), 
 }
 
 #[test]
+fn panel_prefetch_keeps_complete_frequencies_and_never_limits_requested_values() {
+    let series = Series::new("v".into(), ["a", "b", "b", "cc", "cc"]);
+    let all = summarize_series("v", &series, u64::MAX).unwrap();
+    for (requested, bytes, count, more) in [(0, 2, 1, Some(2)), (1, 3, 3, None), (2, 0, 3, None)] {
+        let mut stats = all.clone();
+        stats.limit_rare_prefetch(requested, bytes);
+        assert_eq!(stats.rare, all.rare[..count]);
+        assert_eq!(stats.rare_more_at, more);
+    }
+}
+
+#[test]
 fn blank_text_is_present_but_does_not_override_nonblank_types() {
     for (values, kind, missing) in [
         ([None, None], "null", 2),

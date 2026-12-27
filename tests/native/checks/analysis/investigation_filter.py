@@ -125,7 +125,11 @@ def verify_investigation_filters(web, data: dict, root: Path, evidence: Path, re
                  "manual datetime stats histogram")
         assert not web.script("return !!document.querySelector('.stats-summary');"), "Column stats omit the redundant kind, missing and unique summary row"
         web.click(web.node('.rare-section summary'))
-        web.write('input[aria-label="Rare maximum frequency"]', "2")
+        frequency = 'input[aria-label="Rare maximum frequency"]'
+        web.write(frequency, "0")
+        wait_for(lambda: web.script("return !!document.querySelector('.rare-section .empty-values');"),
+                 bool, "a zero threshold hides all rare values")
+        web.write(frequency, "2")
         web.write('input[aria-label="Histogram buckets"]', "3")
         web.drawer("Time analysis")
         assert web.script("return document.querySelector('[aria-label=\"Time column\"]').value;") == timestamp
@@ -133,12 +137,14 @@ def verify_investigation_filters(web, data: dict, root: Path, evidence: Path, re
         web.drawer("Column stats")
         assert web.script("return document.querySelector('[aria-label=\"Stats column\"]').value;") == timestamp
         assert web.script("return document.querySelector('[aria-label=\"Histogram interpretation\"]').value;") == "datetime"
-        for name, key, value in [("column_stats", "rareMax", 2), ("histogram", "buckets", 3)]:
-            wait_for(lambda: next((entry for entry in web.trace(after=before)
-                     if entry["name"] == name and "result" in entry
-                     and entry["request"].get("column") == timestamp
-                     and entry["request"].get(key) == value), None),
-                     bool, f"remounted Column stats requests {key}={value}")
+        assert web.script("return document.querySelector(arguments[0]).value;", frequency) == "2"
+        wait_for(lambda: web.script("return !!document.querySelector('.rare-section .value-count-row');"),
+                 bool, "remounted Column stats shows rare values at the saved threshold")
+        wait_for(lambda: next((entry for entry in web.trace(after=before)
+                 if entry["name"] == "histogram" and "result" in entry
+                 and entry["request"].get("column") == timestamp
+                 and entry["request"].get("buckets") == 3), None),
+                 bool, "remounted Column stats requests 3 buckets")
 
         checked = []
         for kind in ("and", "or"):
