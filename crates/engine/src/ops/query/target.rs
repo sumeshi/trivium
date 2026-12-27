@@ -8,7 +8,6 @@ use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::models::FlagEntry;
 
-use super::page::{flag_population, FlagFilterMask};
 use super::search::PreparedQuery;
 
 /// Filter criteria shared by table queries and population analyses.
@@ -58,12 +57,19 @@ impl QueryFilters {
     }
 
     pub(super) fn filters_flags_or_bookmarks(&self) -> bool {
-        !super::page::is_unrestricted_flag_filter(self.flag_filter.as_deref())
+        !is_unrestricted_flag_filter(self.flag_filter.as_deref())
             || self.bookmarked_only == Some(true)
     }
 
+    pub(super) fn annotation_filter(&self) -> Result<AnnotationFilter, AppError> {
+        Ok(AnnotationFilter {
+            mask: flag_mask(self.flag_filter.as_deref())?,
+            bookmarks: self.bookmarked_only == Some(true),
+        })
+    }
+
     fn validate(&self) -> Result<(), AppError> {
-        FlagFilterMask::parse(self.flag_filter.as_deref())?;
+        self.annotation_filter()?;
         crate::search::validate_search_query(self.search.as_deref().unwrap_or_default())
             .map_err(AppError::InvalidInput)
     }
@@ -110,69 +116,149 @@ pub(super) fn count_flagged_rows(flags: &HashMap<usize, FlagEntry>, total_rows: 
         .count()
 }
 
-/// Shared membership evaluation for an in-memory frame or one decoded batch.
-/// Annotation IDs always refer to source rows, never positions within a batch.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn append_matching_rows(
-    frame: &DataFrame,
-    row_offset: usize,
-    spec: &QuerySpec,
-    prepared: &PreparedQuery,
-    flags: &HashMap<usize, FlagEntry>,
-    candidates: Option<&[bool]>,
-    output: &mut Vec<usize>,
-    job: &JobContext,
-) -> Result<usize, AppError> {
-    let flag_filter = FlagFilterMask::parse(spec.filters.flag_filter.as_deref())?;
-    // Unflagged selections commonly include most rows. Keep their late filter
-    // rather than adding an annotation lookup for every nonmatching text row.
-    let annotation_eligible = if prepared.has_predicate()
-        && (spec.filters.bookmarked_only == Some(true) || !flag_filter.matches_population(8))
-    {
-        let mut eligible = Vec::with_capacity(frame.height());
+const UNFLAGGED: u8 = 8;
+const ALL_FLAGS: u8 = 1 | 2 | 4 | UNFLAGGED;
+
+fn flag_population(flag: &str) -> Option<u8> {
+    match flag {
+        "safe" => Some(1),
+        "suspicious" => Some(2),
+        "critical" => Some(4),
+        _ => None,
+    }
+}
+
+pub(super) fn is_unrestricted_flag_filter(filter: Option<&str>) -> bool {
+    matches!(flag_mask(filter), Ok(ALL_FLAGS))
+}
+
+fn flag_mask(filter: Option<&str>) -> Result<u8, AppError> {
+    let filter = filter.unwrap_or("all");
+    match filter {
+        "all" => return Ok(ALL_FLAGS),
+        "empty" => return Ok(0),
+        _ => {}
+    }
+    let mut mask = 0;
+    let mut previous = 0;
+    for token in filter.split('|') {
+        let population = match token {
+            "none" => UNFLAGGED,
+            _ => flag_population(token).ok_or_else(|| {
+                AppError::InvalidInput(format!("Invalid flag filter value: {token:?}."))
+            })?,
+        };
+        if population <= previous {
+            return Err(AppError::InvalidInput(format!(
+                "Invalid flag filter value: {filter:?}. Select each flag once in canonical order."
+            )));
+        }
+        mask |= population;
+        previous = population;
+    }
+    Ok(mask)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct AnnotationFilter {
+    mask: u8,
+    bookmarks: bool,
+}
+
+impl AnnotationFilter {
+    pub(super) fn matches(self, flag: &str, bookmarked: bool) -> bool {
+        (!self.bookmarks || bookmarked)
+            && self.mask & flag_population(flag).unwrap_or(UNFLAGGED) != 0
+    }
+
+    fn accepts(self, entry: Option<&FlagEntry>) -> bool {
+        match entry {
+            Some(entry) => self.matches(&entry.flag, entry.bookmarked),
+            None => self.matches("", false),
+        }
+    }
+}
+
+pub(super) struct RowMatcher<'a> {
+    pub prepared: &'a PreparedQuery,
+    pub flags: &'a HashMap<usize, FlagEntry>,
+    pub filter: AnnotationFilter,
+}
+
+impl RowMatcher<'_> {
+    // With no other predicates, a missing annotation must rule out the whole row.
+    // Keep the linear scan for dense maps to bound the cost of restoring source order.
+    pub(super) fn sparse_annotations(
+        &self,
+        total: usize,
+        job: &JobContext,
+    ) -> Result<Option<(Vec<usize>, usize)>, AppError> {
+        if self.prepared.has_predicate()
+            || self.filter.accepts(None)
+            || self.flags.len() > total / 2
+        {
+            return Ok(None);
+        }
+        let mut ids = Vec::new();
+        let mut annotated = 0;
+        for (position, (&id, entry)) in self.flags.iter().enumerate() {
+            if position.is_multiple_of(1024) {
+                job.check_cancelled()?;
+            }
+            if id < total && self.filter.accepts(Some(entry)) {
+                ids.push(id);
+                annotated += usize::from(entry.is_flagged());
+            }
+        }
+        Ok(Some((super::source_order(&ids, job)?, annotated)))
+    }
+
+    pub(super) fn append_matching_rows(
+        &self,
+        frame: &DataFrame,
+        row_offset: usize,
+        candidates: Option<&[bool]>,
+        output: &mut Vec<usize>,
+        job: &JobContext,
+    ) -> Result<usize, AppError> {
+        // Only look up annotations before text matching when they can rule out unannotated rows.
+        let annotation_eligible = if self.prepared.has_predicate() && !self.filter.accepts(None) {
+            let mut eligible = Vec::with_capacity(frame.height());
+            for index in 0..frame.height() {
+                if index.is_multiple_of(1024) {
+                    job.check_cancelled()?;
+                }
+                eligible.push(
+                    candidates.is_none_or(|rows| rows[index])
+                        && self.filter.accepts(self.flags.get(&(row_offset + index))),
+                );
+            }
+            Some(eligible)
+        } else {
+            None
+        };
+        let eligible = annotation_eligible.as_deref().or(candidates);
+        let mask = self
+            .prepared
+            .evaluate(frame, self.flags, row_offset, eligible, job)?;
+        let mut annotated = 0;
         for index in 0..frame.height() {
             if index.is_multiple_of(1024) {
                 job.check_cancelled()?;
             }
-            if candidates.is_some_and(|candidates| !candidates[index]) {
-                eligible.push(false);
+            if eligible.is_some_and(|rows| !rows[index])
+                || mask.as_ref().is_some_and(|mask| !mask[index])
+            {
                 continue;
             }
-            let entry = flags.get(&(row_offset + index));
-            eligible.push(
-                flag_filter
-                    .matches_population(entry.map_or(8, |entry| flag_population(&entry.flag)))
-                    && (spec.filters.bookmarked_only != Some(true)
-                        || entry.is_some_and(|entry| entry.bookmarked)),
-            );
+            let row_id = row_offset + index;
+            let entry = self.flags.get(&row_id);
+            if annotation_eligible.is_none() && !self.filter.accepts(entry) {
+                continue;
+            }
+            output.push(row_id);
+            annotated += usize::from(entry.is_some_and(FlagEntry::is_flagged));
         }
-        Some(eligible)
-    } else {
-        None
-    };
-    let eligible = annotation_eligible.as_deref().or(candidates);
-    let mask = prepared.evaluate(frame, flags, row_offset, eligible, job)?;
-    let mut annotated = 0;
-    for index in 0..frame.height() {
-        if index.is_multiple_of(1024) {
-            job.check_cancelled()?;
-        }
-        if eligible.is_some_and(|eligible| !eligible[index])
-            || mask.as_ref().is_some_and(|mask| !mask[index])
-        {
-            continue;
-        }
-        let row_id = row_offset + index;
-        let entry = flags.get(&row_id);
-        let population = entry.map_or(8, |entry| flag_population(&entry.flag));
-        if !flag_filter.matches_population(population)
-            || (spec.filters.bookmarked_only == Some(true)
-                && !entry.is_some_and(|entry| entry.bookmarked))
-        {
-            continue;
-        }
-        output.push(row_id);
-        annotated += usize::from(population != 8);
+        Ok(annotated)
     }
-    Ok(annotated)
 }

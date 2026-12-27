@@ -17,10 +17,7 @@ use crate::{
 use parking_lot::Mutex;
 use uuid::Uuid;
 
-use super::{
-    page::{flag_population, is_unrestricted_flag_filter, FlagFilterMask},
-    target::QuerySpec,
-};
+use super::target::{is_unrestricted_flag_filter, AnnotationFilter, QuerySpec};
 
 mod refinement;
 pub(crate) use refinement::CachedRefinement;
@@ -36,8 +33,7 @@ const ENTRY_OVERHEAD_BYTES: usize =
 
 #[derive(Debug, Clone)]
 pub(super) struct Membership {
-    pub flags: FlagFilterMask,
-    pub bookmarks: bool,
+    pub filter: AnnotationFilter,
     pub tags: Option<std::sync::Arc<TagPredicate>>,
     pub source_order: bool,
 }
@@ -50,20 +46,17 @@ impl Membership {
         row_index: usize,
         ids: &RowSet,
     ) -> bool {
-        let matches = |flag, bookmarked| {
-            (!self.bookmarks || bookmarked) && self.flags.matches_population(flag_population(flag))
-        };
         let previous = || {
             Some(match ids {
                 RowSet::Ids(rows) if !self.source_order => rows.contains(&row_index),
                 _ => ids.source_position(row_index).is_some(),
             })
         };
-        let before = matches(
+        let before = self.filter.matches(
             &change.previous_flag,
             change.bookmarked ^ change.bookmark_changed,
         );
-        let after = matches(&change.flag, change.bookmarked);
+        let after = self.filter.matches(&change.flag, change.bookmarked);
         before != after
             || (after
                 && change.tags_changed

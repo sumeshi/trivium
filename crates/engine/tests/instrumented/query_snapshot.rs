@@ -24,32 +24,51 @@ fn annotation_only_and_constant_group_queries_need_no_source_value_reads() {
     let _guard = common::serial();
     let (root, store) = common::workspace();
     let source = root.path().join("values.csv");
-    fs::write(&source, "value\n5\n8\n13\n").unwrap();
+    fs::write(&source, "value\n5\n8\n13\n21\n34\n55\n").unwrap();
     let id = common::import(&store, &source);
-    common::annotate(
-        &store,
-        id,
-        1,
-        AnnotationPatch {
-            flag: Some("critical".into()),
-            bookmarked: Some(true),
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    for (row, flag, bookmarked) in [(5, "critical", true), (3, "critical", false), (1, "", true)] {
+        common::annotate(
+            &store,
+            id,
+            row,
+            AnnotationPatch {
+                flag: Some(flag.into()),
+                bookmarked: Some(bookmarked),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
     reset_project_read_counters();
-    let target = resolve_project_target(
-        &store,
-        id,
-        &common::filtered(QueryFilters {
-            flag_filter: Some("critical".into()),
-            bookmarked_only: Some(true),
-            ..Default::default()
-        }),
-        &JobContext::none(),
-    )
-    .unwrap();
-    assert_eq!(&*target.ids, &[1]);
+    for (filter, bookmarked, expected, count) in [
+        ("critical", false, &[3, 5][..], 2),
+        ("critical", true, &[5], 1),
+        ("all", true, &[1, 5], 1),
+        ("none", true, &[1], 0),
+        ("none", false, &[0, 1, 2, 4], 0),
+    ] {
+        let page = ops::rows::query_project_rows_with_projection(
+            &store,
+            ops::rows::QueryRowsPayload {
+                project_id: id,
+                spec: common::filtered(QueryFilters {
+                    flag_filter: Some(filter.into()),
+                    bookmarked_only: Some(bookmarked),
+                    ..Default::default()
+                }),
+                offset: None,
+                limit: None,
+            },
+            Some(&[]),
+            &JobContext::none(),
+        )
+        .unwrap();
+        assert_eq!(
+            page.rows.iter().map(|r| r.row_index).collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(page.annotated_filtered, count);
+    }
     assert_eq!(
         project_read_stats().decoded_rows,
         0,
@@ -65,7 +84,7 @@ fn annotation_only_and_constant_group_queries_need_no_source_value_reads() {
     let target = resolve_project_target(&store, id, &constant, &JobContext::none()).unwrap();
     assert_eq!(
         &*target.ids,
-        &[0, 1, 2],
+        &[0, 1, 2, 3, 4, 5],
         "constant query lost the source row count"
     );
     root.close().unwrap();

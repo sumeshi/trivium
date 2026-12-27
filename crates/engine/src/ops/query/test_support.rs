@@ -1,7 +1,7 @@
 use super::{
     search::PreparedQuery,
     sort::sort_row_indices,
-    target::{append_matching_rows, count_flagged_rows, QuerySpec},
+    target::{count_flagged_rows, QuerySpec, RowMatcher},
 };
 use crate::{error::AppError, jobs::JobContext, models::FlagEntry};
 use polars::prelude::DataFrame;
@@ -58,8 +58,12 @@ pub fn resolve_target(
     )?;
     record_resolution();
     let mut filtered = Vec::new();
-    let annotated_filtered =
-        append_matching_rows(df, 0, spec, &prepared, flags, None, &mut filtered, job)?;
+    let annotated_filtered = RowMatcher {
+        prepared: &prepared,
+        flags,
+        filter: spec.filters.annotation_filter()?,
+    }
+    .append_matching_rows(df, 0, None, &mut filtered, job)?;
     let filtered = sort_row_indices(
         df,
         filtered,

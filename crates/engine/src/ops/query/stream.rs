@@ -1,38 +1,44 @@
 //! Keep one decoded batch, matching source IDs and any required sort keys.
-use std::{collections::HashMap, path::Path};
+use std::path::Path;
 
 use polars::prelude::{DataFrame, DataType, Series};
 
 use crate::{
     error::AppError,
     jobs::JobContext,
-    models::FlagEntry,
     ops::row_set::{RowSet, SelectedRows},
     project_io::{ProjectBatchReader, INTERNAL_ROW_ID, PROJECT_BATCH_ROWS},
 };
 
-use super::{
-    search::PreparedQuery,
-    sort::BatchSort,
-    target::{append_matching_rows, QuerySpec},
-};
+use super::{sort::BatchSort, target::RowMatcher};
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_batches(
     path: &Path,
     total_rows: usize,
     columns: &[String],
-    spec: &QuerySpec,
-    prepared: &PreparedQuery,
-    flags: &HashMap<usize, FlagEntry>,
+    matcher: RowMatcher<'_>,
     cached_order: Option<&RowSet>,
-    mut sort: Option<BatchSort<'_>>,
+    mut sort: Option<(BatchSort<'_>, Option<&str>)>,
     job: &JobContext,
 ) -> Result<(Vec<usize>, usize), AppError> {
     #[cfg(feature = "test-support")]
     super::test_support::record_resolution();
     if cached_order.is_some_and(|rows| rows.len() == 0) {
         return Ok((Vec::new(), 0));
+    }
+    let evaluated = |done: usize| {
+        job.report_progress(
+            done as u64,
+            Some(total_rows as u64),
+            Some("Evaluating query rows".into()),
+        );
+        job.check_cancelled()
+    };
+    if columns.is_empty() && cached_order.is_none() && sort.is_none() {
+        if let Some(result) = matcher.sparse_annotations(total_rows, job)? {
+            evaluated(total_rows)?;
+            return Ok(result);
+        }
     }
     // Partitioning a batch needs source order, even for a sorted refinement.
     let source = cached_order
@@ -62,22 +68,15 @@ pub(super) fn resolve_batches(
                 )
                 .into()])
                 .map_err(|error| AppError::from(anyhow::Error::from(error)))?;
-                annotated_filtered += append_matching_rows(
+                annotated_filtered += matcher.append_matching_rows(
                     &frame,
                     offset,
-                    spec,
-                    prepared,
-                    flags,
                     eligible.as_deref(),
                     &mut filtered,
                     job,
                 )?;
             }
-            job.report_progress(
-                (offset + height) as u64,
-                Some(total_rows as u64),
-                Some("Evaluating query rows".into()),
-            );
+            evaluated(offset + height)?;
         }
     } else {
         let mut reader = match candidates {
@@ -100,30 +99,23 @@ pub(super) fn resolve_batches(
             };
             let eligible = candidate_mask(selected, excluded, batch.offset, batch.frame.height());
             let start = filtered.len();
-            annotated_filtered += append_matching_rows(
+            annotated_filtered += matcher.append_matching_rows(
                 &batch.frame,
                 batch.offset,
-                spec,
-                prepared,
-                flags,
                 eligible.as_deref(),
                 &mut filtered,
                 job,
             )?;
-            if let Some(sort) = &mut sort {
+            if let Some((sort, _)) = &mut sort {
                 sort.append(&batch.frame, batch.offset, &filtered[start..], job)?;
             }
-            job.report_progress(
-                (batch.offset + batch.frame.height()) as u64,
-                Some(total_rows as u64),
-                Some("Evaluating query rows".into()),
-            );
+            evaluated(batch.offset + batch.frame.height())?;
             // `batch` (and its mask/borrowed cells) is released here, before
             // the reader decodes the next batch. No vstack materialization.
         }
     }
-    if let Some(sort) = sort {
-        filtered = sort.finish(filtered, spec.sort_direction.as_deref(), job)?;
+    if let Some((sort, direction)) = sort {
+        filtered = sort.finish(filtered, direction, job)?;
     } else if let Some(order) =
         cached_order.filter(|order| filtered.len() > 1 && !order.is_sorted())
     {

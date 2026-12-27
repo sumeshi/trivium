@@ -8,13 +8,13 @@ use uuid::Uuid;
 
 use super::{
     labels::unknown_sort_column,
-    page::{is_unconditional_page, FlagFilterMask},
+    page::is_unconditional_page,
     result_cache::{self, CachedResult},
     search::PreparedQuery,
     singleflight,
     sort::BatchSort,
     stream::resolve_batches,
-    target::QuerySpec,
+    target::{QuerySpec, RowMatcher},
 };
 use crate::{
     error::AppError,
@@ -236,10 +236,10 @@ pub(in crate::ops) fn resolve_ordered(
             )?
         };
         // Refinement can remove predicates that still govern the final result.
+        let filter = spec.filters.annotation_filter()?;
         let membership = if result_cache::spec_depends_on_annotations(spec) {
             Some(result_cache::Membership {
-                flags: FlagFilterMask::parse(spec.filters.flag_filter.as_deref())?,
-                bookmarks: spec.filters.bookmarked_only == Some(true),
+                filter,
                 tags: prepared.tag_predicates(),
                 source_order: scope.within.is_none()
                     && spec.sort_key.as_deref().is_none_or(str::is_empty),
@@ -279,7 +279,10 @@ pub(in crate::ops) fn resolve_ordered(
             if !projection.contains(key) {
                 projection.push(key.clone());
             }
-            Some(BatchSort::new(key, meta.datetime_format(key)?))
+            Some((
+                BatchSort::new(key, meta.datetime_format(key)?),
+                spec.sort_direction.as_deref(),
+            ))
         } else {
             None
         };
@@ -290,9 +293,11 @@ pub(in crate::ops) fn resolve_ordered(
             &scope.revision.path,
             total_rows,
             &projection,
-            spec,
-            &prepared,
-            flags,
+            RowMatcher {
+                prepared: &prepared,
+                flags,
+                filter,
+            },
             candidates
                 .as_ref()
                 .or_else(|| scope.within.map(|base| &base.ids)),

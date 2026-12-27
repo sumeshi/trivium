@@ -11,65 +11,6 @@ use crate::search::trim_search_text;
 use crate::source_identity::DataRevision;
 use crate::value_utils::CellColumns;
 
-/// Parse once per query population, rather than splitting a combination for
-/// every row. Unknown options must never expand a filtered operation to all rows.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct FlagFilterMask(u8);
-
-impl FlagFilterMask {
-    const ALL: Self = Self(1 | 2 | 4 | 8);
-
-    pub(super) fn parse(filter: Option<&str>) -> Result<Self, AppError> {
-        let filter = filter.unwrap_or("all");
-        match filter {
-            "all" => return Ok(Self::ALL),
-            "empty" => return Ok(Self(0)),
-            _ => {}
-        }
-        let mut mask = 0;
-        let mut previous = 0;
-        for token in filter.split('|') {
-            let population = match token {
-                "safe" => 1,
-                "suspicious" => 2,
-                "critical" => 4,
-                "none" => 8,
-                invalid => {
-                    return Err(AppError::InvalidInput(format!(
-                        "Invalid flag filter value: {invalid:?}."
-                    )))
-                }
-            };
-            if population <= previous {
-                return Err(AppError::InvalidInput(format!(
-                    "Invalid flag filter value: {filter:?}. Select each flag once in canonical order."
-                )));
-            }
-            mask |= population;
-            previous = population;
-        }
-        Ok(Self(mask))
-    }
-
-    pub(super) fn matches_population(&self, population: u8) -> bool {
-        self.0 & population != 0
-    }
-
-    pub(super) fn is_unrestricted(&self) -> bool {
-        self.0 == Self::ALL.0
-    }
-}
-
-/// Match canonical persisted flags without allocating a String.
-pub(super) fn flag_population(flag: &str) -> u8 {
-    match flag {
-        "safe" => 1,
-        "suspicious" => 2,
-        "critical" => 4,
-        _ => 8,
-    }
-}
-
 pub(in crate::ops) fn is_unconditional_page(spec: &super::target::QuerySpec) -> bool {
     let filters = &spec.filters;
     filters
@@ -84,10 +25,6 @@ pub(in crate::ops) fn is_unconditional_page(spec: &super::target::QuerySpec) -> 
             .is_none_or(str::is_empty)
         && filters.condition.is_none()
         && !filters.filters_flags_or_bookmarks()
-}
-
-pub(super) fn is_unrestricted_flag_filter(filter: Option<&str>) -> bool {
-    FlagFilterMask::parse(filter).is_ok_and(|filter| filter.is_unrestricted())
 }
 
 pub(crate) fn page_projection(
