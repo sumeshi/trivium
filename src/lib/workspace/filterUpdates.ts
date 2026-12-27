@@ -74,10 +74,11 @@ export function createFilterUpdates(workspace: WorkspaceController, queries: Wor
     if (!options.isActive()) return;
     clearTimeout(timer);
     const pending = get(pendingFilters);
-    const force = reason === "clear" || reason === "formats" || reason === "sort"
-      || ((reason === "resume" || !!pending?.annotations) && !get(workspace.queryError)?.cancelled);
-    if (!pending && !force) return;
-    const resetScroll = reason === "clear" || !!pending?.resetScroll;
+    const error = get(workspace.queryError);
+    const refresh = reason === "resume" || !!pending?.annotations || (reason === "clear" && !!error);
+    const force = reason === "formats" || reason === "sort" || (refresh && !error?.cancelled);
+    const resetScroll = reason === "clear" ? get(workspace.inputScope) !== queries.signature : !!pending?.resetScroll;
+    if (!pending && !force && !resetScroll) return;
     void queries.applyFilters(get(filterInputs), resetScroll, force, resetScroll ? undefined : pending?.restoredRow);
     // Keep the old rows unavailable until the query has claimed the new result.
     pendingFilters.set(null);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pageColumnWindow, tableColumnLayout, visibleTableColumns } from "./columnWindow.ts";
+import { createPageColumnWindow, tableColumnLayout, visibleTableColumns } from "./columnWindow.ts";
 import { frozenColumnViewport, horizontalScrollForColumn } from "./frozenColumns.ts";
 
 const annotations = 450;
@@ -32,6 +32,21 @@ test("161 columns window the grid and reuse a row's column props on small moveme
   const next = visibleTableColumns(layout, 601, 1000, annotationViewport, first);
   assert.notEqual(next, first);
   assert.ok(next.every((column) => layout.columns[column.index] === column));
+});
+
+test("hiding columns keeps the original read window until a mounted cell needs a new neighbor", () => {
+  const ids = Array.from({ length: 256 }, (_, i) => `c${i}`);
+  const page = createPageColumnWindow();
+  const first = page(ids, []);
+  const visible = ids.slice(10);
+  const { columns } = tableColumnLayout(ids, visible, [], "c11", annotations);
+  const mounted = columns.slice(0, 8);
+  assert.deepEqual(page(visible, mounted), first.slice(10));
+  assert.deepEqual(page(ids, mounted), first, "visibility can change before the table publishes its new layout");
+  const focused = columns[visible.indexOf("c32")];
+  const extended = page(visible, [...mounted, focused]);
+  assert.ok(extended.includes(focused.id), "an offscreen focused column extends the window");
+  assert.ok(extended.every(id => visible.includes(id)));
 });
 
 test("arbitrary frozen prefixes, hidden widths and oversized panning share the same source indexes", () => {
@@ -139,6 +154,7 @@ test("panning retains remote columns once and fetches only their ordered blocks"
   const first = visibleTableColumns(layout, 100000, 1050, viewport, [], 2, retained);
   const next = visibleTableColumns(layout, 100100, 1050, viewport, first, 2, retained);
   assert.equal(next, first);
+  const pageColumnWindow = createPageColumnWindow();
   assert.deepEqual(pageColumnWindow(ids, next), [...ids.slice(0, 32), ...ids.slice(992, 1024), "c2048"]);
   assert.equal(next.filter(column => column.id === "c2048").length, 1);
   const tracks = layout.gridTracks(next).split(" ");

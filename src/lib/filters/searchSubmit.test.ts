@@ -202,9 +202,11 @@ assert.equal(get(workspace.selectedCount),0);
 status.$destroy();project.$destroy();
 `));
 
-test('checking or clearing every flag preserves the current result and saves the picker state', () => runSvelteTest(projectFixture + String.raw`
+test('equivalent flags and clearing inactive inputs preserve the current result and viewport', () => runSvelteTest(projectFixture + String.raw`
 const select=async flags=>{workspace.flagFilter.set(flags);await tick();expireSearch();await settle();};
-workspace.scrollTop.set(23*get(workspace.rowHeight));
+const {clearAllFilters}=project.$capture_state();
+const body={isConnected:true,scrollTop:23*get(workspace.rowHeight),scrollLeft:120,clientHeight:400,clientWidth:900};
+workspace.bodyScrollEl.set(body);
 workspace.toggleRowSelection(7);
 const reads=requests.length;
 for(const flags of ['safe|suspicious|critical|none','all']){
@@ -215,10 +217,23 @@ for(const flags of ['safe|suspicious|critical|none','all']){
  assert.deepEqual([...rowSelection.ids],[7]);
  assert.equal(requests.length,reads);
 }
+workspace.searchColumns.set(['c2']);
+workspace.addCondition('root','c1');
+workspace.search.set(' ');
+await settle();
+clearAllFilters();await settle();
+assert.equal(get(workspace.search),'');
+assert.deepEqual(get(workspace.searchColumns),[]);
+assert.equal(get(workspace.conditionTree).children.length,0);
+assert.equal(requests.length,reads);
+assert.equal(get(workspace.selectedCount),1);
+assert.equal(project.snapshotSession().view.logicalRow,23);
+assert.equal(body.scrollLeft,120);
 await select('safe');
 assert.equal(requests.length,reads+1);
 assert.equal(get(workspace.selectedCount),0);
-assert.equal(get(workspace.scrollTop),0);
+assert.equal(body.scrollTop,0);
+assert.equal(body.scrollLeft,0);
 project.$destroy();
 `));
 
@@ -648,21 +663,28 @@ const preset=await mountHeadless(await compileHeadless('filters/PresetControls')
 const list=await mountHeadless(await compileHeadless('analysis/ValueCountList'),{column:'c1'});
 const state=()=>project.$capture_state();
 for(const component of [preset,list])component.$on('submit',state().submitSearch);
+const read=backend.queryProjectRows;
+backend.queryProjectRows=async args=>{
+ const cells=Object.fromEntries(args.pageColumns.map(id=>[id,{kind:'string',text:id,truncated:false}]));
+ return {...await read(args),rows:[{...rowAt(0),cells}]};
+};
 requests.length=0;
 workspace.sortKey.set('c1');workspace.sortDirection.set('desc');await settle();
 assert.deepEqual(requests.map(r=>[r.sortKey,r.sortDirection]),[['c1','desc']]);
-for(const [search,sortKey,sortDirection,changed] of [
- ['alpha','c2','asc',true],['beta','c2','asc',true],['beta','c2','desc',true],['beta','c2','desc',false],
+for(const [search,sortDirection,hiddenColumns,changed] of [
+ ['alpha','asc',['c1'],true],['beta','asc',[],true],['beta','desc',['c1'],true],
+ ['beta','desc',[],true],['beta','desc',[],false],
 ]){
  backend.loadPreset=async()=>({filters:{search,searchColumns:[],flagFilter:'all',bookmarkedOnly:false},
-   condition:null,unknown_columns:[],hiddenColumns:[],sortKey,sortDirection});
+   condition:null,unknown_columns:[],hiddenColumns,sortKey:'c2',sortDirection});
  requests.length=0;
  await preset.$capture_state().loadPreset();await settle();
  assert.equal(requests.length,0,'previewing does not submit a search');
  preset.$capture_state().applyPreset();await settle();
  assert.equal(preset.$capture_state().notice,'Preset applied.');
  assert.equal(pendingSearch().length,0);
- assert.deepEqual(requests.map(r=>[r.search,r.sortKey,r.sortDirection]),changed?[[search,sortKey,sortDirection]]:[]);
+ assert.deepEqual(requests.map(r=>[r.search,r.sortKey,r.sortDirection,r.pageColumns]),
+  changed?[[search,'c2',sortDirection,hiddenColumns.length?['c2']:['c1','c2']]]:[]);
  state().openExportDialog();await tick();
  assert.equal(state().exportSnapshot.query.search,search);
  project.$inject_state({exportSnapshot:null});

@@ -359,16 +359,21 @@
     }
   }
 
-  $: if (initialized) filterUpdates.observe($inputIdentity, $ruleHistoryKey, $sortKey, $sortDirection, $historyRestore);
+  let submitFor: string | null = null;
+  $: if (initialized) {
+    filterUpdates.observe($inputIdentity, $ruleHistoryKey, $sortKey, $sortDirection, $historyRestore);
+    // Commit the new filters before page reads for a preset's newly visible columns start.
+    if (submitFor === $currentProjectId) filterUpdates.flush();
+  }
 
   const closeCell = () => expandedCell.set(null);
 
   const submitSearch = async (event?: CustomEvent<void>) => {
     const projectId = $currentProjectId;
-    // Let bound inputs and the filter observer publish their latest snapshot.
+    submitFor = projectId;
     await tick();
+    submitFor = null;
     if (!initialized || destroyed || closing || projectId !== $currentProjectId) return;
-    filterUpdates.flush();
     if (!get(queryError)?.cancelled && event?.type !== 'retry') return;
     const target = $rowLocation;
     const opener = document.activeElement;

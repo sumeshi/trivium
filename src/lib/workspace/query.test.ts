@@ -1113,9 +1113,10 @@ test("visibility refreshes every cached page and retires old responses while pre
   workspace.hiddenColumns.set(new Set(["c2"])); await settle();
   workspace.hiddenColumns.set(new Set()); await settle();
   assert.equal(calls.length, 5, "hide and reveal reuse cells already held by every cached page");
+  const omitted = queries.requestPage(3);
   workspace.hiddenColumns.set(new Set(["c2"]));
-  const omitted = queries.requestPage(3); await settle();
-  assert.deepEqual(calls[5].args.pageColumns, ["c1"]);
+  await settle();
+  assert.deepEqual(calls[5].args.pageColumns, ["c1"], "queued reads use the narrower projection at dispatch");
   workspace.hiddenColumns.set(new Set()); await settle();
   assert.deepEqual(calls[6].args.pageColumns, ["c2", "c1"]);
   calls[6].resolve(); await settle();

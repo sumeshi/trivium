@@ -105,12 +105,23 @@ export function visibleTableColumns(
   return next.length === previous.length && next.every((column, index) => column === previous[index]) ? previous : next;
 }
 
-// Read neighboring columns together so horizontal scrolling within a block
-// doesn't request another page. The window includes pinned and focused cells.
-export function pageColumnWindow(visible: string[], rendered: readonly TableColumn[]): string[] {
-  if (visible.length <= FULL_COLUMN_LIMIT) return visible;
-  if (!rendered.length) return visible.slice(0, COLUMN_BLOCK);
-  const blocks = new Set(rendered.map(column => Math.floor(column.index / COLUMN_BLOCK)));
-  return [...blocks].sort((a, b) => a - b).flatMap(block =>
-    visible.slice(block * COLUMN_BLOCK, (block + 1) * COLUMN_BLOCK));
+export function createPageColumnWindow() {
+  let prefetched = new Set<string>();
+  return (visible: string[], rendered: readonly TableColumn[]): string[] => {
+    if (visible.length <= FULL_COLUMN_LIMIT) {
+      prefetched.clear();
+      return visible;
+    }
+    const blocks = new Set(rendered.map(column => Math.floor(column.index / COLUMN_BLOCK)));
+    if (!blocks.size) blocks.add(0);
+    const next = [...blocks].sort((a, b) => a - b).flatMap(block =>
+      visible.slice(block * COLUMN_BLOCK, (block + 1) * COLUMN_BLOCK));
+
+    // Hiding a column need not pull in a new neighbor while all mounted cells are covered.
+    if (rendered.length && rendered.every(({ index }) => index >= visible.length || prefetched.has(visible[index]))) {
+      return next.filter(id => prefetched.has(id));
+    }
+    prefetched = new Set(next);
+    return next;
+  };
 }

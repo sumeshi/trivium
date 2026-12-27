@@ -5,7 +5,7 @@ import {
   MEMO_COL_WIDTH, MIN_MEMO_WIDTH, MAX_MEMO_WIDTH, CHAR_PIXEL, COLUMN_PADDING, clampDataWidth,
 } from "../table/state.ts";
 import type { ColumnMeta } from "../generated/engine";
-import { pageColumnWindow } from "../columns/columnWindow.ts";
+import { createPageColumnWindow } from "../columns/columnWindow.ts";
 import type { TableColumn } from "../columns/columnWindow";
 import { displayColumnOrder } from "../columns/columnLayoutActions.ts";
 import { columnPickerLabels } from "../columns/columnLabelFilter.ts";
@@ -112,6 +112,7 @@ export function createWorkspaceColumns(projectDetail: Readable<LoadProjectRespon
   const visibleColumns = derived([orderedColumns, hiddenColumns], ([ordered, hidden]) =>
     ordered.filter(column => !hidden.has(column)));
   const columnWindow = writable<readonly TableColumn[]>([]);
+  const pageColumnWindow = createPageColumnWindow();
   let projection: string[] = [];
   const pageColumns = derived([visibleColumns, columnWindow], ([visible, rendered], set) => {
     const next = pageColumnWindow(visible, rendered);

@@ -233,8 +233,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     failedPages.delete(page);
     publishError();
     if (!hasResult()) workspace.appliedResultStatus.set("pending");
-    const pageColumns = [...get(workspace.pageColumns)];
-    const request: PageRequest = { key, page, owner, running: false, cancelled: false, pageColumns,
+    const request: PageRequest = { key, page, owner, running: false, cancelled: false, pageColumns: get(workspace.pageColumns),
       priority: owner === "viewport" ? 1 : 0, promise: Promise.resolve() };
     if (observe) request.observers = [observe];
     const limit = get(workspace.pageSize);
@@ -245,7 +244,6 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     const payload = {
       projectId, ...filters, offset, limit,
       sortKey: get(workspace.sortKey), sortDirection: get(workspace.sortDirection),
-      pageColumns,
     };
     request.promise = (async () => {
       try {
@@ -259,12 +257,16 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                 const selectionToCheck = get(workspace.selectionNeedsValidation)
                   ? { revision: selectionRevision, selected: get(workspace.rowSelection) } : null;
                 timing?.mark("dispatched");
-                const response = initial && !attempt && !selectionToCheck && initialCurrent?.(readSnapshot(initial)) ? initial : await reads.runUntilCancelled(key, options.backend, (requestId) =>
-                  options.backend.queryProjectRows({
-                    ...payload, requestId,
-                    ...(selectionToCheck && !selectionToCheck.selected.all && selectionToCheck.selected.ids.size
-                      ? { selectedRowIds: [...selectionToCheck.selected.ids] } : {}),
-                  }));
+                const response = initial && !attempt && !selectionToCheck && initialCurrent?.(readSnapshot(initial))
+                  ? initial : await reads.runUntilCancelled(key, options.backend, (requestId) => {
+                    // The column window can narrow while waiting for a slot.
+                    request.pageColumns = get(workspace.pageColumns);
+                    return options.backend.queryProjectRows({
+                      ...payload, requestId, pageColumns: request.pageColumns,
+                      ...(selectionToCheck && !selectionToCheck.selected.all && selectionToCheck.selected.ids.size
+                        ? { selectedRowIds: [...selectionToCheck.selected.ids] } : {}),
+                    });
+                  });
                 if (!response || request.cancelled || !isCurrent()) return true;
                 timing?.mark("responded");
                 const snapshot = readSnapshot(response);
@@ -321,7 +323,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                 const currentColumns = get(workspace.pageColumns);
                 // A wider read may finish after columns were hidden. Cache its
                 // requested subset without a second IPC or charging hidden cells.
-                const rows = currentColumns.length < pageColumns.length
+                const rows = currentColumns.length < request.pageColumns.length
                   ? response.rows.map(row => normalizeRow({ ...row, cells: Object.fromEntries(
                       currentColumns.filter(column => Object.hasOwn(row.cells, column))
                         .map(column => [column, row.cells[column]]),
