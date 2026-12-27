@@ -223,7 +223,7 @@ pub(crate) fn analyze_series_with_job(
             endpoints.entry(interval.end.nanos).or_default().need_last = true;
         }
         // Replay the result order for endpoint labels without parsing every date twice.
-        retain_endpoints(&mut events, |nanos| endpoints.contains_key(&nanos), job)?;
+        retain_endpoints(&mut events, endpoints.keys().copied().collect(), job)?;
         input.visit_positions(
             job,
             &events,

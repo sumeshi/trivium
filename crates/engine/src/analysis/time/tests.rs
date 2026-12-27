@@ -58,6 +58,20 @@ fn many_events_with_few_intervals_remain_analyzable() {
 }
 
 #[test]
+fn adjacent_gaps_keep_both_labels_of_a_shared_instant() {
+    let first = "2026-01-01T00:02:00+00:00";
+    let last = "2026-01-01T00:02:00Z";
+    let values = [last, "2026-01-01T00:04:00Z", first, "2026-01-01T00:00:00Z"];
+    let series = Series::new("time".into(), values);
+    let time = analyze_series("time", &series, &[0, 1, 2, 3], 60, 1, 1, 1).unwrap();
+    assert_eq!(time.gaps[0].end, first);
+    assert_eq!(time.gaps[1].start, last);
+    assert_eq!(time.bursts[0].count, 2);
+    assert_eq!(time.bursts[0].start, first);
+    assert_eq!(time.bursts[0].end, last);
+}
+
+#[test]
 fn timestamp_labels_are_budgeted_before_cloning() {
     let mut budget = SpanBudget {
         count: 0,
