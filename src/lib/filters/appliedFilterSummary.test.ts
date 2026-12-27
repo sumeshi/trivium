@@ -30,6 +30,18 @@ test("summary preserves nested AND/OR, negation, label mappings and exact timest
   assert.match(summary.text, /123456789\+09:00/);
 });
 
+test("pattern summaries abbreviate only a complete source-ordered column list", () => {
+  const format = { id: "ipv4", name: "IPv4", pattern: "example" };
+  const rule = { format, columns: [...labels.keys()], negated: false };
+  assert.equal(describeCondition(rule, labels), "IPv4 (all data columns)");
+  assert.equal(describeCondition({ ...rule, negated: true, equals: "192.0.2.1" }, labels),
+    'NOT (IPv4 (all data columns) = "192.0.2.1")');
+  assert.equal(describeCondition({ ...rule, columns: [] }, new Map()), "No columns matches IPv4");
+  assert.equal(describeCondition({ ...rule, columns: ["c1"] }, labels), "Host matches IPv4");
+  assert.equal(describeCondition({ ...rule, columns: ["c2", "c1", "c3"] }, labels), "Timestamp, Host, Message matches IPv4");
+  assert.equal(describeCondition({ ...rule, columns: ["c1", "c2", "old"] }, labels), "Host, Timestamp, old matches IPv4");
+});
+
 test("all flag populations and a column scope without text do not falsely report filtered rows", () => {
   const scopeOnly = describeAppliedFilters({ ...base(), searchColumns: ["c1"] }, labels);
   assert.equal(scopeOnly.active, false);

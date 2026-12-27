@@ -4,7 +4,7 @@ import { columnLabelList } from "../columns/columnLabelFilter.ts";
 import type { ConditionNode, QueryFilters } from "../types";
 import type { WorkspaceController } from "../workspace/controller";
 import { FLAG_FILTER_VALUES, parseFlagFilter } from "./flagFilters.ts";
-import { normalizeSearchText, usesSearchScope } from "./searchScope.ts";
+import { normalizeSearchText, sameColumnOrder, usesSearchScope } from "./searchScope.ts";
 
 const operators: Record<string, string> = {
   eq: "=", kind: "type is", ne: "≠", gt: ">", lt: "<", ge: "≥", le: "≤",
@@ -27,9 +27,11 @@ export function describeCondition(
     return `(${children.join(` ${node.kind.toUpperCase()} `)})`;
   }
   if ("format" in node) {
-    const columns = columnLabelList(node.columns, labels);
-    const expression = `${columns || "No columns"} matches ${node.format.name}${
-      node.equals === undefined ? "" : ` = ${JSON.stringify(node.equals)}`}`;
+    const all = node.columns.length > 0 && node.columns.length === labels.size
+      && sameColumnOrder(node.columns, [...labels.keys()]);
+    const pattern = all ? `${node.format.name} (all data columns)`
+      : `${columnLabelList(node.columns, labels) || "No columns"} matches ${node.format.name}`;
+    const expression = node.equals === undefined ? pattern : `${pattern} = ${JSON.stringify(node.equals)}`;
     return node.negated ? `NOT (${expression})` : expression;
   }
   if ("tag" in node) {
