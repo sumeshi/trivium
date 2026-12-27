@@ -331,7 +331,10 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         assert all(row["depth"] == 0 for row in _rows(web)), "Collapsed child groups must leave the rendered tree"
         web.click(web.script("return arguments[0].querySelector('.expand-group');", _row(web, 0, "alpha")))
         web.click(web.script("return arguments[0].querySelector('.expand-group');", _row(web, 1, "x")))
-        web.click(web.script("return arguments[0].querySelector('.group-value');", _row(web, 2, "red")))
+        red = web.script("return arguments[0].querySelector('.group-value');", _row(web, 2, "red"))
+        assert web.script("arguments[0].focus(); return arguments[0].title;", red) == \
+            "Filter by level1: alpha / level2: x / level3: red (2 rows)"
+        web.click(red)
         expected = _condition(columns, (("level1", "alpha"), ("level2", "x"), ("level3", "red")))
         web.applied(projectId=project_id, condition=expected)
         web.results(2)

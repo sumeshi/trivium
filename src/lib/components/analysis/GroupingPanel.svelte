@@ -227,8 +227,18 @@
     void keepNavigationFocus(panel);
   }
 
-  const pathLabel = (labels: ReadonlyMap<string, string>, selectedColumns: string[], path: GroupTreeNode[]) => path.map((part, index) =>
-    `${labels.get(selectedColumns[index]) ?? selectedColumns[index]}: ${groupDisplayValue(part)}`).join(" / ");
+  function groupTitle(path: GroupTreeNode[], count: number) {
+    return ({ currentTarget: button }: Event & { currentTarget: HTMLButtonElement }) => {
+      if (!button.matches(":hover, :focus")) {
+        button.removeAttribute("title");
+      } else if (tree && !button.title) {
+        const columns = tree.columns;
+        const label = path.map((part, index) =>
+          `${$columnLabels.get(columns[index]) ?? columns[index]}: ${groupDisplayValue(part)}`).join(" / ");
+        button.title = `Filter by ${label} (${formatCount(count, 'row')})`;
+      }
+    };
+  }
 
   function navigatePath(depth: number) {
     void selectPath(depth);
@@ -371,6 +381,7 @@
         </div>
       {/if}
       {#each presentation.rows as row (row.node)}
+        {@const updateTitle = groupTitle(row.path, row.node.count)}
         <div class="group-row" data-depth={row.depth} data-group-label={row.node.label} data-group-missing={isMissingGroup(row.node)} style={`--group-depth: ${row.depth}`}>
           {#if row.node.children.length > 0}
             <button type="button" class="expand-group" on:click={() => toggle(row.node)}
@@ -380,7 +391,7 @@
             </button>
           {:else}<span class="leaf-mark" aria-hidden="true"></span>{/if}
           <button type="button" class="analysis-row-action group-value" on:click={() => applyPath(row.path)}
-            title={`Filter by ${pathLabel($columnLabels, tree.columns, row.path)} (${formatCount(row.node.count, 'row')})`}>
+            on:mouseenter={updateTitle} on:mouseleave={updateTitle} on:focus={updateTitle} on:blur={updateTitle}>
             <span class="group-value-column">{$columnLabels.get(tree.columns[row.depth]) ?? tree.columns[row.depth]}</span><span class="group-value-divider" aria-hidden="true"><Icon name="next" size={12} /></span><span class="group-value-label">{groupDisplayValue(row.node)}</span>
           </button>
           <span class="group-count">{row.node.count.toLocaleString()}</span>

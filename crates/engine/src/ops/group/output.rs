@@ -160,13 +160,33 @@ fn is_missing(node: &GroupTreeNode) -> bool {
     node.value.is_null() && node.label.is_empty()
 }
 
+fn compare_labels(left: &str, right: &str) -> Ordering {
+    const BLOCK: usize = 16;
+    let (left_blocks, _) = left.as_bytes().as_chunks::<BLOCK>();
+    let (right_blocks, _) = right.as_bytes().as_chunks::<BLOCK>();
+    let mut shared = 0;
+    for (a, b) in left_blocks.iter().zip(right_blocks) {
+        if a != b {
+            // A differing ASCII byte sorts before any non-ASCII character in both encodings.
+            if a.is_ascii() || b.is_ascii() {
+                return a.cmp(b);
+            }
+            break;
+        }
+        shared += BLOCK;
+    }
+    // Equal prefixes share character boundaries, even if a block splits a character.
+    let start = left.floor_char_boundary(shared);
+    left[start..]
+        .encode_utf16()
+        .cmp(right[start..].encode_utf16())
+}
+
 fn sort_tree(nodes: &mut [GroupTreeNode], key: GroupSortKey, direction: GroupSortDirection) {
     nodes.sort_by(|left, right| {
         // Match the display's UTF-16 label ordering and its missing-value tie break.
         let names = || {
-            left.label
-                .encode_utf16()
-                .cmp(right.label.encode_utf16())
+            compare_labels(&left.label, &right.label)
                 .then_with(|| is_missing(left).cmp(&is_missing(right)))
                 .then_with(|| left.value_kind.cmp(&right.value_kind))
         };
@@ -270,4 +290,19 @@ fn write_leaves<'a>(
         path.pop();
     }
     Ok(())
+}
+
+#[test]
+fn shared_prefixes_preserve_utf16_label_order_across_byte_boundaries() {
+    for size in 0..=32 {
+        let prefix = "x".repeat(size);
+        for (a, b) in [("😀", "\u{e000}"), ("😀", "😁"), ("a", "é"), ("x", "xx")] {
+            let left = format!("{prefix}{a}abcdefghijklmno");
+            let right = format!("{prefix}{b}abcdefghijklmno");
+            assert_eq!(
+                compare_labels(&left, &right),
+                left.encode_utf16().cmp(right.encode_utf16())
+            );
+        }
+    }
 }
