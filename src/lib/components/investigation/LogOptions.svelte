@@ -153,8 +153,7 @@
                   if (!next || !log.time) log.enabled = !!next;
                   log.time = next;
                 }}>
-                <TimeColumnOptions choices={log.times} labels={log.labels}
-                  showOther={choosingTime === log.id || (!!log.time && !log.times.inferred.includes(log.time))} />
+                <TimeColumnOptions choices={log.times} labels={log.labels} selected={log.time} expandOther={choosingTime === log.id} />
               </select>
             </td>
             {#if literal}<td class="count">{log.matchCount?.toLocaleString() ?? '—'}</td>{/if}

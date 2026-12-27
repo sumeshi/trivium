@@ -230,6 +230,12 @@ def verify_investigation(web, data, root, evidence):
     web.script("arguments[0].focus()", web.node(mixed))
     web.choose(mixed, vpn["columns"][2]["id"])
     count(6)
+    web.script("""
+      [...document.querySelectorAll('.investigation select')].find(s => s !== arguments[0]).focus()
+    """, web.node(mixed))
+    assert web.script("return Array.from(arguments[0].options, o => [o.value, o.selected])", web.node(mixed)) == [
+        ["", False], [vpn["columns"][2]["id"], True],
+    ], "Switching logs keeps the manual time column without retaining unrelated options"
     web.choose(mixed, "")
     count(5)
     web.tap(web.node(".investigation .controls label input"))

@@ -1,10 +1,14 @@
 <script lang="ts">
   import type { datetimeAnalysisColumns } from "../../analysis/analysisColumns";
+  import { columnOptions } from "../../columns/columnLabelFilter";
 
   export let empty = "Choose a datetime column";
-  export let showOther = true;
+  export let selected = "";
+  export let expandOther = true;
   export let choices: ReturnType<typeof datetimeAnalysisColumns>;
   export let labels: ReadonlyMap<string, string>;
+
+  $: other = columnOptions(choices.other, selected, expandOther);
 </script>
 
 <option value="">{empty}</option>
@@ -13,8 +17,8 @@
     {#each choices.inferred as name}<option value={name}>{labels.get(name) ?? name}</option>{/each}
   </optgroup>
 {/if}
-{#if showOther && choices.other.length > 0}
+{#if other.length > 0}
   <optgroup label="Other columns — interpret as datetime">
-    {#each choices.other as name}<option value={name}>{labels.get(name) ?? name}</option>{/each}
+    {#each other as name}<option value={name}>{labels.get(name) ?? name}</option>{/each}
   </optgroup>
 {/if}

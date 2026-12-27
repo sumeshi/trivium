@@ -13,6 +13,11 @@ export function columnPickerLabels(columns: readonly ColumnMeta[]) {
   return new Map(columns.map(({ id, label }) => [id, label]));
 }
 
+export function columnOptions(columns: readonly string[], value: string, expanded: boolean) {
+  if (expanded) return columns;
+  return value && columns.includes(value) ? [value] : [];
+}
+
 export function filterColumnLabels(
   columns: readonly string[],
   labels: ReadonlyMap<string, string>,

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { columnOptions } from "../../columns/columnLabelFilter";
   import { FULL_COLUMN_LIMIT } from "../../columns/columnWindow";
 
   export let columns: readonly string[];
@@ -9,7 +10,7 @@
   // Native pickers can blur the select while their menu is still open.
   let expanded = false;
   const expand = () => { expanded = true; };
-  $: choices = expanded || columns.length <= FULL_COLUMN_LIMIT ? columns : columns.includes(value) ? [value] : [];
+  $: choices = columnOptions(columns, value, expanded || columns.length <= FULL_COLUMN_LIMIT);
 </script>
 
 <select {...$$restProps} {value} on:pointerdown={expand} on:focus={expand}
