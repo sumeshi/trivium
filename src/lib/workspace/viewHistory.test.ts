@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
 import { createViewHistory } from "../stores/viewHistory.ts";
-import type { EditorGroup } from "../stores/condition.ts";
+import type { EditorFormatCondition, EditorGroup } from "../stores/condition.ts";
 import { createConditionState, presetCondition } from "../stores/condition.ts";
 
 const empty = (): EditorGroup => ({ type: "group", id: "root", kind: "and", collapsed: false, children: [] });
@@ -54,6 +54,37 @@ test("replacing a saved format definition keeps the previous matcher in history"
   history.goBack();
   assert.deepEqual(get(history.historyRestore)?.tree, previous);
   assert.equal(get(history.historyRestore)?.offset, 19);
+});
+
+test("nested rules share unchanged columns only inside history and keep reordered columns as a new step", () => {
+  const history = createViewHistory();
+  const rule: EditorFormatCondition = {
+    type: "format", id: "rule", format: { id: "local", name: "Local", pattern: "x" },
+    columns: ["a", "b"], negated: false,
+  };
+  const tree: EditorGroup = { ...empty(), children: [{ ...empty(), id: "nested", children: [rule] }] };
+  const columns = (root: EditorGroup) => {
+    const group = root.children[0];
+    assert.equal(group.type, "group");
+    const match = group.children[0];
+    assert.equal(match.type, "format");
+    return match.columns;
+  };
+  history.resetHistory(tree, 0);
+  rule.negated = true;
+  history.recordAppliedCondition(0, tree, 0);
+  const [first, second] = history.snapshotHistory().entries;
+  assert.equal(columns(first.condition), columns(second.condition));
+  rule.columns.reverse();
+  history.recordAppliedCondition(0, tree, 0);
+  assert.equal(history.snapshotHistory().index, 2);
+  history.goBack();
+  const restored = columns(get(history.historyRestore)!.tree);
+  assert.deepEqual(restored, ["a", "b"]);
+  restored.pop();
+  assert.deepEqual(columns(first.condition), ["a", "b"]);
+  history.goForward();
+  assert.deepEqual(columns(get(history.historyRestore)!.tree), ["b", "a"]);
 });
 
 test("format validation and exact-value mode changes are structural while value typing is coalesced", () => {

@@ -2,6 +2,7 @@ import type { EditorGroup, EditorNode } from "../stores/condition";
 import type { ViewState } from "../types";
 import type { ColumnDisplayFormat } from "../columns/columnDisplay";
 import type { GroupFilterSnapshot } from "../analysis/grouping";
+import { sameColumnOrder } from "../filters/searchScope.ts";
 import { formatDefinitionKey } from "../patterns/formats.ts";
 
 export interface HistoryEntry {
@@ -22,18 +23,45 @@ export interface SavedView extends Omit<ViewState, "condition" | "columnFormats"
 
 const HISTORY_LIMIT = 50;
 
-export function cloneTree(tree: EditorGroup): EditorGroup {
-  return JSON.parse(JSON.stringify(tree)) as EditorGroup;
+// Only history entries share unchanged column lists. The editor always gets its own copy.
+export function cloneTree(tree: EditorGroup, previous?: EditorGroup): EditorGroup {
+  const children = tree.children.map((node, index) => {
+    const prior = previous?.children[index];
+    if (node.type === "group") return cloneTree(node, prior?.type === "group" ? prior : undefined);
+    if (node.type === "format") {
+      const columns = prior?.type === "format" && sameColumnOrder(node.columns, prior.columns)
+        ? prior.columns : [...node.columns];
+      return { ...node, columns, format: structuredClone(node.format) };
+    }
+    if (node.type === "condition" && node.sourceValues) return { ...node, sourceValues: [...node.sourceValues] };
+    return { ...node };
+  });
+  const copy = { ...tree, children };
+  if (tree.period) copy.period = { ...tree.period };
+  if (tree.snippets) copy.snippets = structuredClone(tree.snippets);
+  return copy;
 }
 
 // Only coalesce typing within the same controls. A replacement or move changes their IDs or order.
-function editShape(node: EditorNode): unknown {
+function sameControls(node: EditorNode, prior: EditorNode): boolean {
+  if (node.id !== prior.id) return false;
   switch (node.type) {
-    case "condition": return [node.id, node.column, node.op, node.negated];
-    case "format": return [node.id, node.columns, formatDefinitionKey(node.format), node.equals !== undefined, node.negated];
-    case "tag": return [node.id, node.tag, node.negated];
-    case "group": return [node.id, node.kind, !!node.literalEmpty, node.children.map(editShape),
-      node.snippets?.map(snippet => formatDefinitionKey(snippet.format)) ?? []];
+    case "condition": return prior.type === "condition" && node.column === prior.column
+      && node.op === prior.op && node.negated === prior.negated;
+    case "format": return prior.type === "format" && node.columns === prior.columns && node.negated === prior.negated
+      && (node.equals === undefined) === (prior.equals === undefined)
+      && formatDefinitionKey(node.format) === formatDefinitionKey(prior.format);
+    case "tag": return prior.type === "tag" && node.tag === prior.tag && node.negated === prior.negated;
+    case "group": {
+      if (prior.type !== "group") return false;
+      const snippets = node.snippets ?? [];
+      const previous = prior.snippets ?? [];
+      return node.kind === prior.kind && !!node.literalEmpty === !!prior.literalEmpty
+        && node.children.length === prior.children.length
+        && node.children.every((child, i) => sameControls(child, prior.children[i]))
+        && snippets.length === previous.length
+        && snippets.every(({ format }, i) => formatDefinitionKey(format) === formatDefinitionKey(previous[i].format));
+    }
   }
 }
 
@@ -49,18 +77,15 @@ export function pushApplied(
   nextOffset: number,
   groupFilter: GroupFilterSnapshot | null = null,
 ): History {
-  const tree = cloneTree(condition);
-  const provenance = groupFilter ? { groupFilter: structuredClone(groupFilter) } : {};
   const current = history.entries[history.index];
-  if (current && JSON.stringify(editShape(current.condition)) === JSON.stringify(editShape(tree))) {
-    const entries = history.entries.slice(0, history.index + 1);
+  const tree = cloneTree(condition, current?.condition);
+  const provenance = groupFilter ? { groupFilter: structuredClone(groupFilter) } : {};
+  const entries = history.entries.slice(0, history.index + 1);
+  if (current && sameControls(tree, current.condition)) {
     entries[history.index] = { condition: tree, offset: current.offset, ...provenance };
     return { entries, index: history.index };
   }
-  const entries = history.entries.slice(0, history.index + 1);
-  if (entries[history.index]) {
-    entries[history.index] = { ...entries[history.index], offset: previousOffset };
-  }
+  if (current) entries[history.index] = { ...current, offset: previousOffset };
   entries.push({ condition: tree, offset: nextOffset, ...provenance });
   const overflow = entries.length - HISTORY_LIMIT;
   if (overflow > 0) {
