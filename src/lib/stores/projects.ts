@@ -30,7 +30,8 @@ function dateTimeKinds(detail: LoadProjectResponse, formats: MetadataPatch["date
 }
 
 function patchSummary(project: WorkspaceProject, patch?: MetadataPatch): WorkspaceProject {
-  return patch ? { ...project, meta: { ...project.meta, ...patch } } : project;
+  if (!patch || (Object.keys(patch) as (keyof MetadataPatch)[]).every(key => project.meta[key] === patch[key])) return project;
+  return { ...project, meta: { ...project.meta, ...patch } };
 }
 
 function remainingWarnings(warnings: ProjectListing["warnings"], removed: ReadonlySet<string>) {
@@ -695,19 +696,21 @@ export function createProjectController(backend: Backend, {
   }
 
   function patchActiveProject(projectId: string | undefined, patch: MetadataPatch) {
-    state.update((value) => {
-      const detail = value.projectDetail;
-      const id = value.selectedProjectId;
-      if (!detail || !id || (projectId && projectId !== id)) return value;
-      const project = patchSummary(detail.project, patch);
-      const patches = pendingListEdits?.patches;
-      patches?.set(id, { ...patches.get(id), ...patch });
-      return {
-        ...value,
-        projectDetail: { ...detail, project,
-          ...("datetime_formats" in patch && dateTimeKinds(detail, patch.datetime_formats)) },
-        projects: value.projects.map(item => item.meta.id === id ? patchSummary(item, patch) : item),
-      };
+    const value = get(state);
+    const { projectDetail: detail, selectedProjectId: id } = value;
+    if (!detail || !id || (projectId && projectId !== id)) return;
+    // Even an unchanged value may supersede an older listing still in flight.
+    const patches = pendingListEdits?.patches;
+    patches?.set(id, { ...patches.get(id), ...patch });
+    const project = patchSummary(detail.project, patch);
+    const listed = value.projects.find(item => item.meta.id === id);
+    const updated = listed && patchSummary(listed, patch);
+    if (project === detail.project && updated === listed) return;
+    state.set({
+      ...value,
+      projectDetail: project === detail.project ? detail : { ...detail, project,
+        ...("datetime_formats" in patch && dateTimeKinds(detail, patch.datetime_formats)) },
+      projects: updated && updated !== listed ? value.projects.map(item => item === listed ? updated : item) : value.projects,
     });
   }
 

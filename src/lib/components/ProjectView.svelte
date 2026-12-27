@@ -119,7 +119,6 @@
   let initialized = false;
   let filterStatusHeight = 26;
   let gotoRowInput: number | undefined;
-  let lastSummaryFlagged = -1;
   let appliedDateTimeFormats = 'null';
 
   let exportSnapshot: ExportSnapshot | null = null;
@@ -156,8 +155,9 @@
         setHorizontalPosition(workspace, savedLeft);
       }
     },
-    scopeChanged: () => { lastSummaryFlagged = -1; },
-    summary: (committedFlagged) => emitSummary(committedFlagged),
+    summary: flagged => {
+      if (initialized && !destroyed) dispatch('summary', { projectId: projectDetail.project.meta.id, flagged });
+    },
     notify: (message) => dispatch('notify', { message, tone: 'error' }),
   });
   const { ensureRangeLoaded } = queries;
@@ -492,16 +492,6 @@
     destroyed = true;
     workspace.dispose();
   });
-
-  const emitSummary = (committedFlagged: number) => {
-    if (destroyed || !initialized) return;
-    if (lastSummaryFlagged === committedFlagged) return;
-    lastSummaryFlagged = committedFlagged;
-    dispatch('summary', {
-      projectId: projectDetail.project.meta.id,
-      flagged: committedFlagged
-    });
-  };
 </script>
 
 <svelte:window on:keydown={handleKeydown} />

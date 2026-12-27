@@ -18,7 +18,6 @@ interface QueryOptions {
   backend: Backend;
   isReady: () => boolean;
   restoreViewport: (filteredRowCount: number, isCurrent: () => boolean, position: ResultPosition) => Promise<void>;
-  scopeChanged: () => void;
   summary: (committedFlagged: number) => void;
   notify: (message: string) => void;
 }
@@ -185,7 +184,6 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     }
     workspace.appliedFilters.set(applied);
     workspace.selectionNeedsValidation.set(get(workspace.selectedCount) > 0);
-    options.scopeChanged();
     return !pageReadsPaused();
   };
 
@@ -241,8 +239,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     const initialCurrent = initial && beginPageRead(projectId);
     const filters = get(workspace.appliedFilters);
     const payload = {
-      projectId, ...filters, searchColumns: [...filters.searchColumns],
-      condition: structuredClone(filters.condition), offset, limit,
+      projectId, ...filters, offset, limit,
       sortKey: get(workspace.sortKey), sortDirection: get(workspace.sortDirection),
       pageColumns,
     };
@@ -309,6 +306,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                   workspace.reconcileSelection(response.total_filtered_rows, response.result_token, response.matching_selected_row_ids);
                   workspace.selectionNeedsValidation.set(false);
                 }
+                const firstPage = !hasResult();
                 workspace.resultToken.set(response.result_token);
                 workspace.appliedResultStatus.set("ready");
                 failedPages.delete(page);
@@ -342,7 +340,10 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                 confirmAnnotationPage(projectId, snapshot);
                 request.observers?.forEach(observe => observe(response));
                 timing?.mark("published");
-                options.summary(response.annotated_total);
+                // The first page also reconciles a separately refreshed Recent list.
+                if (firstPage || response.annotated_total !== get(workspace.projectDetail)?.project.meta.flagged_records) {
+                  options.summary(response.annotated_total);
+                }
                 timing?.present(isCurrent);
                 return true;
               } finally {

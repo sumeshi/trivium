@@ -43,7 +43,7 @@ function setup(columns = ["c1"]) {
   workspace.projectDetail.set({ project: { meta: { id: "queue-test", total_records: TOTAL } },
     columns } as unknown as LoadProjectResponse);
   const queries = createWorkspaceQuery(workspace, { backend, isReady: () => true,
-    restoreViewport: async () => {}, scopeChanged: () => {}, summary: () => {},
+    restoreViewport: async () => {}, summary: () => {},
     notify: (message) => notices.push(message) });
   queries.initialize({ search: "", flagFilter: "all", bookmarkedOnly: false, searchColumns: [], condition: null });
   workspace.totalFilteredRows.set(TOTAL);
@@ -262,7 +262,7 @@ test("changing sort revalidates manual and whole-result selections", async () =>
   await finish();
 });
 
-test("Search in checkbox order and display order do not change the applied query", async () => {
+test("pages share one applied search snapshot independent of editor and display order", async () => {
   const { workspace, queries, calls, finish } = setup(["z", "a"]);
   workspace.columnOrder.set(["a", "z"]);
   workspace.searchColumns.set(["a", "z"]);
@@ -279,7 +279,16 @@ test("Search in checkbox order and display order do not change the applied query
   await pending;
   await queries.applyFilters({ ...filters, searchColumns: ["z", "a"] }, true, false);
   assert.equal(calls.length, 1);
-  assert.deepEqual(get(workspace.appliedFilters).searchColumns, ["z", "a"]);
+  filters.searchColumns.length = 0;
+  filters.condition.values[0] = "edited";
+  const next = queries.requestPage(1);
+  await settle();
+  assert.equal(calls[1].args.searchColumns, calls[0].args.searchColumns);
+  assert.equal(calls[1].args.condition, calls[0].args.condition);
+  assert.deepEqual(calls[1].args.searchColumns, ["z", "a"]);
+  assert.deepEqual(calls[1].args.condition, { ...filters.condition, values: ["^one two$"] });
+  calls[1].resolve();
+  await next;
   await finish();
 });
 
@@ -590,7 +599,7 @@ function queryStateSetup(columns = ["c1"], hiddenColumns: string[] = []) {
     } });
   }), cancelRequest: async (requestId: string) => { cancelled.push(requestId); return 1; } } as unknown as Backend;
   const queries = createWorkspaceQuery(workspace, { backend, isReady: () => true,
-    restoreViewport: async () => {}, scopeChanged: () => {}, summary: () => {}, notify: message => notices.push(message) });
+    restoreViewport: async () => {}, summary: () => {}, notify: message => notices.push(message) });
   const filters = (search = "") => ({ search, flagFilter: "all" as const, bookmarkedOnly: false, searchColumns: [], condition: null });
   queries.initialize(filters());
   return { workspace, queries, backend, calls, notices, cancelled, filters };

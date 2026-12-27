@@ -276,6 +276,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   }
 
   function pendingFlagDelta(filtered = false, snapshot?: AnnotationSnapshot): number {
+    if (!pendingAnnotations.size) return 0;
     let delta = 0;
     const scopeKey = filtered ? annotationScopeKey() : null;
     for (const state of pendingAnnotations.values()) {

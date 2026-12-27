@@ -283,11 +283,21 @@ test("an import finishing after a user switches tabs does not steal the active t
   assert.deepEqual(get(controller.state).openProjectIds, ["b", "c"]);
 });
 
-test("a stale summary cannot rewrite the new tab metadata", async () => {
+test("only changed summaries from the active tab publish project updates", async () => {
   const { controller } = fixture();
+  await controller.loadProjects();
   await controller.selectProject("b");
+  let publications = 0;
+  const unsubscribe = controller.state.subscribe(() => publications++);
   controller.updateSummary({ projectId: "a", flagged: 99 });
-  assert.equal(get(controller.state).projectDetail?.project.meta.flagged_records, 0);
+  controller.updateSummary({ projectId: "b", flagged: 0 });
+  assert.equal(publications, 1);
+  controller.updateSummary({ projectId: "b", flagged: 4 });
+  assert.equal(publications, 2);
+  assert.equal(get(controller.state).projectDetail?.project.meta.flagged_records, 4);
+  assert.equal(get(controller.state).projects[1].meta.flagged_records, 4);
+  unsubscribe();
+  controller.dispose();
 });
 
 test("saving one field preserves independently refreshed metadata in Recent", async () => {
@@ -307,6 +317,10 @@ test("saving one field preserves independently refreshed metadata in Recent", as
   controller.updateSummary({ projectId: "a", description: "Edited" });
   assert.equal(recent().flagged_records, 25);
   assert.deepEqual(recent().datetime_formats, datetimeFormats);
+  const before = get(controller.state).projectDetail;
+  controller.updateSummary({ projectId: "a", flagged: 0 });
+  assert.equal(recent().flagged_records, 0);
+  assert.equal(get(controller.state).projectDetail, before);
   controller.dispose();
 });
 
@@ -332,6 +346,7 @@ test("Recent keeps edits made during discovery and accepts later refreshes", asy
   const pending = Promise.withResolvers<ProjectListing>();
   const { controller, backend } = fixture({ listProjects: () => pending.promise });
   await controller.selectProject("a");
+  controller.updateSummary({ projectId: "a", flagged: 7 });
   const read = controller.loadProjects(true);
   controller.updateSummary({ projectId: "a", description: "Edited" });
   controller.updateSummary({ projectId: "a", flagged: 7 });

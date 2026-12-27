@@ -45,7 +45,7 @@ function setup(api: Partial<Backend> = {}, id = "a", total = 5199,
   workspace.viewportHeight.set(777);
   const errors: string[] = [];
   const queries = createWorkspaceQuery(workspace, {
-    backend, isReady: () => true, restoreViewport: async () => {}, scopeChanged: () => {}, summary: () => {},
+    backend, isReady: () => true, restoreViewport: async () => {}, summary: () => {},
     notify: (message) => errors.push(message), ...options,
   });
   queries.initialize(filters());
@@ -1048,6 +1048,7 @@ test("superseded and disposed queries never retry a late annotation-invalidated 
 for (const included of [true, false]) {
   test(`settling a pending flag after a new query recounts ${included ? "included offscreen" : "excluded"} rows`, async () => {
     const projectId = `annotation-unknown-membership-${included}`;
+    const summaries: number[] = [];
     const mutation = Promise.withResolvers<UpdateFlagResult>();
     let saved = false, requests = 0;
     const { workspace, queries } = setup({
@@ -1062,7 +1063,7 @@ for (const included of [true, false]) {
         return { ...response(args.offset ?? 0, [row(1000)], 1000),
           annotated_total: saved ? 1 : 0, annotated_filtered: saved && included ? 1 : 0, annotation_revision: saved ? 1 : 0 };
       },
-    }, projectId);
+    }, projectId, undefined, { summary: count => summaries.push(count) });
     workspace.observeAnnotations({ revision: 0 });
     workspace.registerLoadedPage(0, 0, [normalizeRow(row(2))]);
     const saving = workspace.setFlag(get(workspace.rowsCache).get(2)!, "critical");
@@ -1076,6 +1077,7 @@ for (const included of [true, false]) {
     assert.equal(requests, 2);
     assert.equal(get(workspace.flaggedCount), 1);
     assert.equal(get(workspace.filteredFlaggedCount), included ? 1 : 0);
+    assert.deepEqual(summaries, [0, 1], "only committed counts reach Recent");
     assert.equal(get(workspace.rowsCache).has(2), false, "recount cannot repopulate an offscreen row");
     workspace.dispose(); forgetAnnotationVersion(projectId);
   });
