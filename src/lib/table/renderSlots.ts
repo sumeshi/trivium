@@ -1,3 +1,5 @@
+import type { CachedRow, VirtualRow } from './state';
+
 /** DOM slots are reused; logical row/column identities remain in their values. */
 export interface RenderSlot<T> {
   slot: number;
@@ -30,4 +32,29 @@ export function recycleSlots<T, K>(
   });
   return next.length === previous.length && next.every((entry, index) => entry === previous[index])
     ? previous : next;
+}
+
+export function buildVirtualRows(
+  start: number,
+  end: number,
+  cache: Map<number, CachedRow>,
+  posMap: Map<number, number>,
+  previous: VirtualRow[],
+): VirtualRow[] {
+  if (end <= start) {
+    return previous.length ? [] : previous;
+  }
+  const previousStart = previous[0]?.position ?? start;
+  let result: VirtualRow[] | undefined;
+  // Backend result positions identify the original rows, including after sorting.
+  for (let position = start; position < end; position += 1) {
+    const rowIndex = posMap.get(position) ?? null;
+    const row = rowIndex !== null ? cache.get(rowIndex) ?? null : null;
+    const retained = previous[position - previousStart];
+    const item = retained?.position === position && retained.row === row ? retained : { position, row };
+    const index = position - start;
+    if (!result && item !== previous[index]) result = previous.slice(0, index);
+    result?.push(item);
+  }
+  return result ?? (previous.length === end - start ? previous : previous.slice(0, end - start));
 }

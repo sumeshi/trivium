@@ -8,7 +8,7 @@ workspace.projectDetail.set({project:{meta:{id:'source',name:'source',source_fil
  columns:['first','second'],column_kinds:{},column_max_chars:{},
  iocs:[]});
 workspace.hiddenColumns.set(new Set(['second']));
-workspace.queryCountKnown.set(true);
+workspace.appliedResultStatus.set('ready');
 globalThis.__workspace=workspace;
 globalThis.innerHeight=900;
 const Extract=await compileHeadless('patterns/ExtractPanel');
@@ -110,13 +110,13 @@ panel.$on('extract',event=>requests.push(event.detail.request));
 panel.$set({selectedColumns:['second'],scope:'filtered'});
 workspace.projectDetail.update(detail=>({...detail,
  project:{meta:{...detail.project.meta,datetime_formats:{first:'%d/%m/%Y'}}}}));
-workspace.queryCountKnown.set(false);
+workspace.appliedResultStatus.set('pending');
 await tick();
 panel.$capture_state().run(format);
 assert.deepEqual(requests,[],'filtered extraction waits for the refreshed query');
 const condition={column:'first',op:'ge',values:['2026-11-19T00:00:00Z'],negated:false};
 workspace.appliedFilters.update(filters=>({...filters,condition}));
-workspace.queryCountKnown.set(true);
+workspace.appliedResultStatus.set('ready');
 await tick();
 panel.$capture_state().run(format);
 assert.deepEqual(requests.map(({columns,scope,condition})=>({columns,scope,condition})),[

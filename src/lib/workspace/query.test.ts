@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
+import { setImmediate as settle } from "node:timers/promises";
 import { get, type Readable } from "svelte/store";
 import type { Backend, LocateProjectRowResponse, QueryProjectRowsArgs, QueryProjectRowsResponse } from "../backend.ts";
 import type { LoadProjectResponse } from "../types.ts";
@@ -12,7 +13,6 @@ import { annotationChanges, annotationVersions, captureAnnotationReview, markAnn
 import { applyPresetView } from "../presets/presetView.ts";
 
 const TOTAL = PAGE_SIZE * 100;
-async function settle() { for (let step = 0; step < 16; step += 1) await Promise.resolve(); }
 
 function setup(columns = ["c1"]) {
   const calls: Array<{ page: number; args: QueryProjectRowsArgs; resolve: (matching?: number[], token?: string, readsTags?: boolean) => void }> = [];
@@ -64,7 +64,7 @@ function setup(columns = ["c1"]) {
 test("only a new filter or project clears a selection before validation", async () => {
   const { workspace, queries, finish } = setup();
   const filters = get(workspace.appliedFilters);
-  workspace.queryCountKnown.set(true);
+  workspace.appliedResultStatus.set("ready");
   workspace.selectAllRows(true);
   queries.initialize(filters);
   assert.equal(get(workspace.selectedCount), TOTAL);
@@ -134,7 +134,7 @@ test("pages with changed membership restart the result before publishing a new t
   assert.deepEqual(pages(), [0, 1, 0]);
   assert.deepEqual(calls[2].args.selectedRowIds, [0]);
   assert.equal(get(workspace.resultToken), undefined);
-  assert.equal(get(workspace.queryCountKnown), false);
+  assert.equal(get(workspace.appliedResultStatus), "pending");
   assert.equal(get(workspace.rowsCache).size, 0);
   calls[2].resolve([], "different");
   await settle();
@@ -172,7 +172,7 @@ test("revealing a column rechecks selections when the result changed while the c
 
 test("annotation refresh keeps only current result selections, including other pages", async () => {
   const { workspace, queries, calls, finish } = setup();
-  workspace.queryCountKnown.set(true);
+  workspace.appliedResultStatus.set("ready");
   const retained = PAGE_SIZE + 2;
   workspace.toggleRowSelection(12);
   workspace.toggleRowSelection(retained);
@@ -390,7 +390,7 @@ test("a jump reads the new viewport immediately when a deferred neighbor becomes
 
 test("viewport page checks read each page-status store once", async () => {
   const { workspace, show, calls, finish } = setup();
-  workspace.queryCountKnown.set(true);
+  workspace.appliedResultStatus.set("ready");
   workspace.loadedPages.set(new Set([4, 5, 6]));
   const subscriptions = { viewGeneration: 0, largePages: 0, loadedPages: 0 };
   const track = <T>(store: Readable<T>, name: keyof typeof subscriptions) => {
@@ -411,7 +411,7 @@ test("viewport page checks read each page-status store once", async () => {
 
 test("rapid jumps discard queued offscreen pages without resetting cached rows or selection", async () => {
   const { workspace, queries, show, calls, pages, finish } = setup();
-  workspace.queryCountKnown.set(true);
+  workspace.appliedResultStatus.set("ready");
   const revision = queries.revision, signature = queries.signature;
   workspace.toggleRowSelection(7);
   show(5);
@@ -459,7 +459,7 @@ test("an explicit jump promotes an existing queued prefetch without duplicating 
 
 test("replacing a jump frees its slot without dropping a page shared with another reader", async () => {
   const { workspace, queries, calls, cancelled, finish } = setup();
-  workspace.queryCountKnown.set(true);
+  workspace.appliedResultStatus.set("ready");
   const old = queries.requestViewportPage(5);
   const shared = queries.requestViewportPage(10);
   const other = queries.requestPage(10);
@@ -483,7 +483,7 @@ test("replacing a jump frees its slot without dropping a page shared with anothe
 
 test("replacing a jump that reused a running prefetch releases its slot before the old reply", async () => {
   const { workspace, queries, show, calls, cancelled, pages, finish } = setup();
-  workspace.queryCountKnown.set(true);
+  workspace.appliedResultStatus.set("ready");
   show(5);
   await settle();
   const old = queries.requestViewportPage(6);
@@ -758,14 +758,12 @@ test("an initial query failure has an unknown result count and a persistent reas
   const { workspace, queries, calls, notices } = queryStateSetup();
   const initial = queries.requestPage(4);
   await settle();
-  assert.equal(get(workspace.queryCountKnown), false);
-  assert.equal(get(workspace.appliedResultLoading), true);
+  assert.equal(get(workspace.appliedResultStatus), "pending");
   assert.equal(get(workspace.queryError), null);
   calls[0].reject("Could not read project data.");
   await initial;
-  assert.equal(get(workspace.queryCountKnown), false, "a failed query is not a successful empty result");
+  assert.equal(get(workspace.appliedResultStatus), "unavailable", "a failed query is not a successful empty result");
   assert.equal(get(workspace.totalRows), TOTAL, "the source count remains available");
-  assert.equal(get(workspace.appliedResultLoading), false);
   assert.deepEqual(get(workspace.queryError), { message: "Could not read project data.", page: 4 });
   for (let attempt = 0; attempt < 3; attempt++) queries.ensureRangeLoaded(1000, 1040);
   await settle();
@@ -774,174 +772,99 @@ test("an initial query failure has an unknown result count and a persistent reas
   const retry = queries.retryFailedPage();
   await settle();
   assert.equal(get(workspace.queryError), null);
-  assert.equal(get(workspace.appliedResultLoading), true);
+  assert.equal(get(workspace.appliedResultStatus), "pending");
   assert.deepEqual(queryPayload(calls[1].args), queryPayload(calls[0].args));
   calls[1].resolve();
   await retry;
   assert.equal(queries.revision, revision, "retry keeps the query generation and requested page");
-  assert.equal(get(workspace.queryCountKnown), true);
+  assert.equal(get(workspace.appliedResultStatus), "ready");
   assert.equal(get(workspace.totalFilteredRows), TOTAL);
-  assert.equal(get(workspace.appliedResultLoading), false);
   assert.deepEqual(notices, ["Could not read project data."]);
   workspace.dispose();
 });
 
-test("a full operation queue retries the same page with the current engine message", async () => {
-  const { workspace, queries, calls, notices } = queryStateSetup();
-  const callbacks: Array<() => void> = [];
-  const originalSetTimeout = globalThis.setTimeout;
-  globalThis.setTimeout = ((callback: () => void) => {
-    callbacks.push(callback);
-    return 0;
-  }) as unknown as typeof setTimeout;
-  try {
-    const page = queries.requestPage(0);
-    await settle();
-    assert.equal(calls.length, 1);
-    calls[0].reject(ERROR_MESSAGES.operationQueueFull);
-    await settle();
-    assert.equal(callbacks.length, 1);
-    callbacks.shift()!();
-    await settle();
-    assert.equal(calls.length, 2);
-    calls[1].resolve(17);
-    await page;
-    assert.equal(get(workspace.totalFilteredRows), 17);
-    assert.equal(get(workspace.queryError), null);
-    assert.deepEqual(notices, []);
-  } finally {
-    globalThis.setTimeout = originalSetTimeout;
-    workspace.dispose();
-  }
+function backoffSetup(t: TestContext) {
+  const state = queryStateSetup();
+  t.after(() => state.workspace.dispose());
+  const timers = new Map<number, () => void>();
+  let id = 0;
+  t.mock.method(globalThis, "setTimeout", (callback: () => void) => {
+    timers.set(++id, callback);
+    return id;
+  });
+  t.mock.method(globalThis, "clearTimeout", (id: number) => timers.delete(id));
+  return { ...state, timers };
+}
+
+async function blockedPage(t: TestContext) {
+  const state = backoffSetup(t);
+  const page = state.queries.requestPage(0);
+  await settle();
+  assert.equal(state.calls.length, 1);
+  state.calls[0].reject(ERROR_MESSAGES.operationQueueFull);
+  await settle();
+  assert.equal(state.timers.size, 1);
+  return { ...state, page };
+}
+
+test("a full operation queue retries the same page with the current engine message", async t => {
+  const { workspace, calls, notices, timers, page } = await blockedPage(t);
+  const [retry] = timers.values();
+  retry();
+  await settle();
+  assert.equal(calls.length, 2);
+  calls[1].resolve(17);
+  await page;
+  assert.equal(get(workspace.totalFilteredRows), 17);
+  assert.equal(get(workspace.queryError), null);
+  assert.deepEqual(notices, []);
 });
 
-test("cancelling a search during a full-queue retry clears the backoff timer", async () => {
-  const { workspace, queries, calls, notices } = queryStateSetup();
-  const callbacks = new Map<number, () => void>();
-  const cleared: number[] = [];
-  let nextTimer = 0;
-  const originalSetTimeout = globalThis.setTimeout;
-  const originalClearTimeout = globalThis.clearTimeout;
-  globalThis.setTimeout = ((callback: () => void) => {
-    const id = ++nextTimer;
-    callbacks.set(id, callback);
-    return id;
-  }) as unknown as typeof setTimeout;
-  globalThis.clearTimeout = ((id: number) => {
-    cleared.push(id);
-    callbacks.delete(id);
-  }) as unknown as typeof clearTimeout;
-  try {
-    const page = queries.requestPage(0);
-    await settle();
-    calls[0].reject(ERROR_MESSAGES.operationQueueFull);
-    await settle();
-    assert.equal(callbacks.size, 1);
+for (const action of ["cancel", "dispose"]) {
+  test(`${action} clears the full-queue retry timer and settles the pending page`, async t => {
+    const { workspace, queries, calls, notices, timers, page } = await blockedPage(t);
     let settled = false;
     void page.then(() => { settled = true; });
-    queries.cancelResult();
-    assert.deepEqual(cleared, [1], "cancel clears the retry backoff timer");
-    assert.equal(callbacks.size, 0);
-    assert.equal(get(workspace.appliedResultLoading), false);
-    assert.equal(get(workspace.pendingPages).size, 0);
+    if (action === "cancel") {
+      queries.cancelResult();
+      assert.equal(get(workspace.appliedResultStatus), "unavailable");
+      assert.equal(get(workspace.pendingPages).size, 0);
+    } else {
+      workspace.dispose();
+    }
+    assert.equal(timers.size, 0);
     await settle();
-    assert.equal(settled, true, "the cancelled page settles without waiting for the old timer");
+    assert.equal(settled, true);
     assert.equal(calls.length, 1);
     assert.deepEqual(notices, []);
-  } finally {
-    globalThis.setTimeout = originalSetTimeout;
-    globalThis.clearTimeout = originalClearTimeout;
-    workspace.dispose();
-  }
-});
+  });
+}
 
-test("disposing a tab during a full-queue retry clears its backoff timer", async () => {
-  const { workspace, queries, calls } = queryStateSetup();
-  const callbacks = new Map<number, () => void>();
-  const cleared: number[] = [];
-  let nextTimer = 0;
-  const originalSetTimeout = globalThis.setTimeout;
-  const originalClearTimeout = globalThis.clearTimeout;
-  globalThis.setTimeout = ((callback: () => void) => {
-    const id = ++nextTimer;
-    callbacks.set(id, callback);
-    return id;
-  }) as unknown as typeof setTimeout;
-  globalThis.clearTimeout = ((id: number) => {
-    cleared.push(id);
-    callbacks.delete(id);
-  }) as unknown as typeof clearTimeout;
-  try {
-    const page = queries.requestPage(0);
+test("a viewport page waiting to retry a full queue is cancelled by a new visible range", async t => {
+  const { workspace, queries, calls, notices, timers } = backoffSetup(t);
+  workspace.appliedResultStatus.set("ready");
+  workspace.totalFilteredRows.set(TOTAL);
+  queries.ensureRangeLoaded(5 * PAGE_SIZE, 8 * PAGE_SIZE);
+  for (let index = 0; index < 3; index++) {
     await settle();
-    calls[0].reject(ERROR_MESSAGES.operationQueueFull);
-    await settle();
-    assert.equal(callbacks.size, 1);
-    let settled = false;
-    void page.then(() => { settled = true; });
-    workspace.dispose();
-    assert.deepEqual(cleared, [1], "disposal clears the retry backoff timer");
-    assert.equal(callbacks.size, 0);
-    await settle();
-    assert.equal(settled, true, "disposal settles the pending page without another read");
-    assert.equal(calls.length, 1);
-  } finally {
-    globalThis.setTimeout = originalSetTimeout;
-    globalThis.clearTimeout = originalClearTimeout;
-    workspace.dispose();
+    calls[index].reject(ERROR_MESSAGES.operationQueueFull);
   }
-});
-
-test("a viewport page waiting to retry a full queue is cancelled by a new visible range", async () => {
-  const { workspace, queries, calls, notices } = queryStateSetup();
-  const callbacks = new Map<number, () => void>();
-  const cleared: number[] = [];
-  let nextTimer = 0;
-  const originalSetTimeout = globalThis.setTimeout;
-  const originalClearTimeout = globalThis.clearTimeout;
-  globalThis.setTimeout = ((callback: () => void) => {
-    const id = ++nextTimer;
-    callbacks.set(id, callback);
-    return id;
-  }) as unknown as typeof setTimeout;
-  globalThis.clearTimeout = ((id: number) => {
-    cleared.push(id);
-    callbacks.delete(id);
-  }) as unknown as typeof clearTimeout;
-  try {
-    workspace.queryCountKnown.set(true);
-    workspace.totalFilteredRows.set(TOTAL);
-    queries.ensureRangeLoaded(5 * PAGE_SIZE, 8 * PAGE_SIZE);
-    const rejected = new Set<(typeof calls)[number]>();
-    for (let round = 0; round < 6; round += 1) {
-      await settle();
-      for (const call of calls.filter(call => !rejected.has(call))) {
-        rejected.add(call);
-        call.reject(ERROR_MESSAGES.operationQueueFull);
-      }
-    }
+  await settle();
+  assert.equal(calls.length, 3, "three visible pages entered backoff");
+  assert.equal(timers.size, 3);
+  const oldOffsets = new Set(calls.map(call => call.args.offset));
+  queries.ensureRangeLoaded(20 * PAGE_SIZE, 23 * PAGE_SIZE);
+  await settle();
+  assert.equal(timers.size, 0,
+    "the new range cancels old backoff timers because retrying pages are no longer running");
+  for (let index = 3; index < 6; index++) {
+    calls[index].resolve();
     await settle();
-    assert.equal(calls.length, 3, "three visible pages entered backoff");
-    assert.equal(callbacks.size, 3);
-    const backoffIds = [...callbacks.keys()];
-    const oldOffsets = new Set(calls.map(call => call.args.offset));
-    queries.ensureRangeLoaded(20 * PAGE_SIZE, 23 * PAGE_SIZE);
-    await settle();
-    assert.ok(backoffIds.every(id => !callbacks.has(id) && cleared.includes(id)),
-      "the new range cancels old backoff timers because retrying pages are no longer running");
-    for (let round = 0; round < 8; round += 1) {
-      for (const call of calls.slice(3)) call.resolve();
-      await settle();
-    }
-    assert.ok(calls.slice(3).every(call => !oldOffsets.has(call.args.offset)),
-      "cancelled pages never retry under the new viewport");
-    assert.equal(calls.slice(3).length, 3);
-    assert.deepEqual(notices, []);
-  } finally {
-    globalThis.setTimeout = originalSetTimeout;
-    globalThis.clearTimeout = originalClearTimeout;
-    workspace.dispose();
   }
+  assert.ok(calls.slice(3).every(call => !oldOffsets.has(call.args.offset)),
+    "cancelled pages never retry under the new viewport");
+  assert.equal(calls.slice(3).length, 3);
+  assert.deepEqual(notices, []);
 });
 
 test("Cancel retires the current search, keeps its scope and makes an explicit retry safe", async () => {
@@ -949,11 +872,10 @@ test("Cancel retires the current search, keeps its scope and makes an explicit r
   const offset = 4 * PAGE_SIZE;
   const original = queries.applyFilters(filters("event"), false, false, offset);
   await settle();
-  assert.equal(get(workspace.appliedResultLoading), true);
+  assert.equal(get(workspace.appliedResultStatus), "pending");
   queries.cancelResult();
   assert.deepEqual(cancelled, [calls[0].args.requestId]);
-  assert.equal(get(workspace.appliedResultLoading), false);
-  assert.equal(get(workspace.queryCountKnown), false);
+  assert.equal(get(workspace.appliedResultStatus), "unavailable");
   assert.equal(get(workspace.pendingPages).size, 0);
   assert.deepEqual(get(workspace.queryError), { page: 4, message: "Search canceled.", cancelled: true });
   assert.equal(get(workspace.appliedFilters).search, "event");
@@ -973,7 +895,7 @@ test("Cancel retires the current search, keeps its scope and makes an explicit r
   calls[0].resolve(TOTAL, 0, 10);
   await original;
   assert.equal(get(workspace.queryError), null);
-  assert.equal(get(workspace.queryCountKnown), true);
+  assert.equal(get(workspace.appliedResultStatus), "ready");
   assert.equal(get(workspace.positionToRowIndex).get(offset), offset + 1);
   assert.deepEqual(notices, []);
 
@@ -988,7 +910,7 @@ test("Cancel retires the current search, keeps its scope and makes an explicit r
   await edited;
   assert.equal(get(workspace.queryError), null);
   assert.equal(get(workspace.totalFilteredRows), 0);
-  assert.equal(get(workspace.queryCountKnown), true);
+  assert.equal(get(workspace.appliedResultStatus), "ready");
   workspace.dispose();
 });
 
@@ -996,16 +918,16 @@ test("a failed changed query clears old rows, then a successful empty retry is d
   const { workspace, queries, calls, filters } = queryStateSetup();
   const original = queries.requestPage(0);
   await settle(); calls[0].resolve(21); await original;
-  assert.equal(get(workspace.queryCountKnown), true);
+  assert.equal(get(workspace.appliedResultStatus), "ready");
   assert.equal(get(workspace.rowsCache).size, 1);
   const changed = queries.applyFilters(filters("missing | term"), true, false);
   await settle();
-  assert.equal(get(workspace.queryCountKnown), false);
+  assert.equal(get(workspace.appliedResultStatus), "pending");
   assert.equal(get(workspace.totalFilteredRows), 0, "a new scope drops the old count before the next result is known");
   assert.equal(get(workspace.rowsCache).size, 0, "previous-query evidence cannot appear under the new filter");
   calls[1].reject("Invalid search expression.");
   await changed;
-  assert.equal(get(workspace.queryCountKnown), false);
+  assert.equal(get(workspace.appliedResultStatus), "unavailable");
   assert.equal(get(workspace.totalFilteredRows), 0, "a failed new query cannot leave the old spacer count behind");
   assert.deepEqual(get(workspace.queryError), { message: "Invalid search expression.", page: 0 });
   assert.equal(get(workspace.appliedFilters).search, "missing | term");
@@ -1013,7 +935,7 @@ test("a failed changed query clears old rows, then a successful empty retry is d
   await settle();
   assert.equal(calls[2].args.search, "missing | term");
   calls[2].resolve(0); await retry;
-  assert.equal(get(workspace.queryCountKnown), true);
+  assert.equal(get(workspace.appliedResultStatus), "ready");
   assert.equal(get(workspace.totalFilteredRows), 0);
   assert.equal(get(workspace.rowsCache).size, 0);
   assert.equal(get(workspace.queryError), null, "a valid empty result has no failure reason");
@@ -1027,7 +949,7 @@ test("a failed page retains known counts and good cached rows; unrelated page su
   const originalRow = get(workspace.rowsCache).get(0);
   const page = queries.requestPage(1);
   await settle(); calls[1].reject("Page unavailable."); await page;
-  assert.equal(get(workspace.queryCountKnown), true);
+  assert.equal(get(workspace.appliedResultStatus), "ready");
   assert.equal(get(workspace.totalFilteredRows), TOTAL);
   assert.equal(get(workspace.rowsCache).get(0), originalRow);
   assert.deepEqual(get(workspace.queryError), { message: "Page unavailable.", page: 1 });
@@ -1056,7 +978,7 @@ test("failure while refreshing a known page preserves the previous result and re
   const oldRow = get(workspace.rowsCache).get(0);
   const refresh = queries.requestPage(0, true);
   await settle(); calls[1].reject("Refresh failed."); await refresh;
-  assert.equal(get(workspace.queryCountKnown), true);
+  assert.equal(get(workspace.appliedResultStatus), "ready");
   assert.equal(get(workspace.totalFilteredRows), 17);
   assert.equal(get(workspace.rowsCache).get(0), oldRow);
   const retry = queries.retryFailedPage();
@@ -1078,7 +1000,7 @@ for (const lateSuccess of [false, true]) {
     calls[1].reject("Current query failed."); await current;
     if (lateSuccess) calls[0].resolve(7); else calls[0].reject("Old query failed.");
     await old;
-    assert.equal(get(workspace.queryCountKnown), false);
+    assert.equal(get(workspace.appliedResultStatus), "unavailable");
     assert.equal(get(workspace.rowsCache).size, 0);
     assert.deepEqual(get(workspace.queryError), { message: "Current query failed.", page: 0 });
     assert.deepEqual(notices, ["Current query failed."]);
@@ -1093,10 +1015,9 @@ test("changing a failed query clears its error and establishes a fresh pending r
   const corrected = queries.applyFilters(filters("valid"), true, false);
   await settle();
   assert.equal(get(workspace.queryError), null);
-  assert.equal(get(workspace.queryCountKnown), false);
-  assert.equal(get(workspace.appliedResultLoading), true);
+  assert.equal(get(workspace.appliedResultStatus), "pending");
   calls[1].resolve(3); await corrected;
-  assert.equal(get(workspace.queryCountKnown), true);
+  assert.equal(get(workspace.appliedResultStatus), "ready");
   assert.equal(get(workspace.totalFilteredRows), 3);
   assert.equal(get(workspace.queryError), null);
   workspace.dispose();
@@ -1143,7 +1064,7 @@ test("visibility refreshes every cached page and retires old responses while pre
   assert.ok(cancelled.length > 0);
   assert.equal(queries.signature, signature);
   assert.equal(get(workspace.appliedFilters), applied);
-  assert.equal(get(workspace.queryCountKnown), true);
+  assert.equal(get(workspace.appliedResultStatus), "ready");
   assert.equal(get(workspace.totalFilteredRows), TOTAL);
   assert.deepEqual([...get(workspace.rowSelection).ids], [0]);
   assert.equal(get(workspace.scrollTop), top);
@@ -1213,7 +1134,7 @@ for (const failed of [false, true]) {
     workspace.hiddenColumns.set(new Set()); await settle();
     assert.equal(calls.length, 1, "a visibility edit cannot retry a failed query or rerun an empty result");
     assert.equal(get(workspace.queryError), error);
-    assert.equal(get(workspace.queryCountKnown), !failed);
+    assert.equal(get(workspace.appliedResultStatus), failed ? "unavailable" : "ready");
     const next = failed ? queries.retryFailedPage() : queries.requestPage(0, true);
     await settle();
     assert.deepEqual(calls[1].args.pageColumns, ["c1", "c2"]);
@@ -1234,7 +1155,7 @@ for (const queued of [false, true]) {
     const locating = new Promise<LocateProjectRowResponse>(resolve => { resolveLocate = resolve; });
     backend.locateProjectRow = args => { lookupId = args.requestId!; return locating; };
     const navigation = createWorkspaceNavigation(workspace, queries, {
-      backend, isReady: () => true, isFilterPending: () => false,
+      backend, isReady: () => true,
       notify: message => notices.push(message),
     });
     const blocked: Promise<void>[] = [];

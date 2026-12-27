@@ -11,7 +11,7 @@ const timers=new Map();let nextTimer=0;
 globalThis.setTimeout=(callback,delay)=>{const id=++nextTimer;timers.set(id,{callback,delay});return id;};
 globalThis.clearTimeout=id=>timers.delete(id);
 const pendingSearch=()=>[...timers.values()].filter(timer=>timer.delay===160);
-const expireSearch=()=>{for(const [id,timer] of [...timers])if(timer.delay===160){timers.delete(id);timer.callback();}};
+const expireSearch=(delay=160)=>{for(const [id,timer] of [...timers])if(timer.delay===delay){timers.delete(id);timer.callback();}};
 const requests=[],saves=[];
 const rowAt=index=>({row_index:index,cells:{},flag:'',memo:'',tags:[],bookmarked:false});
 const backend={loadViewState:async()=>({status:'missing'}),saveViewState:async args=>{saves.push(args);},cancelRequest:async()=>0,
@@ -209,6 +209,8 @@ workspace.search.set('powershell');workspace.searchColumns.set(['c2']);
 workspace.flagFilter.set('critical');workspace.bookmarkedOnly.set(true);
 workspace.addFilterCondition('c1','eq','confirmed');
 workspace.sortKey.set('c2');workspace.sortDirection.set('desc');
+const {markBulkAnnotationsChanged}=await import('./src/lib/annotations/annotationVersions.ts');
+markBulkAnnotationsChanged(detail.project.meta.id);
 enter();enter();await settle();
 assert.equal(prevented,2);assert.equal(requests.length,initial+1,'two Enters consume one pending update');
 assert.equal(pendingSearch().length,0,'the old debounce cannot submit again');
@@ -218,7 +220,8 @@ assert.equal(submitted.flagFilter,'critical');assert.equal(submitted.bookmarkedO
 assert.deepEqual(submitted.condition,get(workspace.conditionPayload));
 assert.equal(submitted.sortKey,'c2');assert.equal(submitted.sortDirection,'desc');
 assert.equal(workspace.snapshotHistory().entries.length,2,'the rule edit records one history entry');
-expireSearch();await settle();assert.equal(requests.length,initial+1);
+expireSearch(50);expireSearch();await settle();
+assert.equal(requests.length,initial+1,'a queued annotation refresh must not repeat the submitted query');
 
 workspace.scrollTop.set(900);workspace.rowSelection.set({ ids: new Set([7]) });
 const history=workspace.snapshotHistory();
@@ -490,14 +493,17 @@ project.$destroy();
 
 test('Forward during a pending Back keeps the destination row despite browser clamping', () => runSvelteTest(projectFixture + String.raw`
 const table=await mountHeadless(await compileHeadless('table/DataTable'));
-const {handleScroll,flushScroll}=table.$capture_state();
+const {handleScroll}=table.$capture_state();
+const frames=[];globalThis.requestAnimationFrame=callback=>frames.push(callback);
 const {submitSearch}=project.$capture_state();
 const height=get(workspace.rowHeight);
 const body={isConnected:true,scrollTop:0,scrollLeft:0,clientHeight:10*height,clientWidth:900};
 workspace.bodyScrollEl.set(body);await settle();
 const scroll=async row=>{
  body.scrollTop=row*height;
- handleScroll({currentTarget:body});flushScroll();await settle();
+ handleScroll({currentTarget:body});
+ for(const frame of frames.splice(0))frame();
+ await settle();
 };
 await scroll(62);
 workspace.addTagFilter('review');await submitSearch();await settle();
@@ -505,7 +511,7 @@ await scroll(35);
 const first=Promise.withResolvers(),read=backend.queryProjectRows;
 backend.queryProjectRows=()=>first.promise;
 workspace.goBack();await submitSearch();await settle();
-assert.equal(get(workspace.queryCountKnown),false);
+assert.equal(get(workspace.appliedResultStatus),'pending');
 await scroll(0); // The browser clamps the empty spacer before the new count arrives.
 backend.queryProjectRows=read;
 workspace.goForward();await submitSearch();await settle();
@@ -672,7 +678,7 @@ workspace.bulkEditor.edit({target:'filtered'});extract.$set({scope:'filtered'});
 const gate=Promise.withResolvers(),query=backend.queryProjectRows;
 backend.queryProjectRows=args=>gate.promise.then(()=>query(args));
 await project.$capture_state().submitSearch();await settle();
-assert.equal(get(workspace.appliedResultLoading),true);
+assert.equal(get(workspace.appliedResultStatus),'pending');
 await runBoth();
 assert.deepEqual([edits.length,scans.length],[1,1],'the new query is still loading');
 gate.resolve();await settle();

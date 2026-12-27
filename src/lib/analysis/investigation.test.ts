@@ -357,7 +357,7 @@ test('closing the comparison picker with the original fields keeps the current p
 const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
 const workspace=globalThis.__workspace=createWorkspaceController();
 const rows=Array.from({length:10},(_,index)=>({index,cells:{host:{kind:'string',text:'host'+index}}}));
-workspace.queryCountKnown.set(true);
+workspace.appliedResultStatus.set('ready');
 workspace.rowSelection.set({ids:new Set(rows.map(r=>r.index))});
 const view=await mountHeadless(await compileHeadless('investigation/RowComparison'),{
   projectDetail:{project:{meta:{id:'case',columns:[{id:'host',label:'Host'}]}},columns:['host']},
@@ -384,7 +384,7 @@ const settle=()=>new Promise(resolve=>setImmediate(resolve));
 const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
 const workspace=globalThis.__workspace=createWorkspaceController();
 workspace.resultToken.set('token');
-workspace.queryCountKnown.set(true);
+workspace.appliedResultStatus.set('ready');
 workspace.rowSelection.set({ids:new Set([0,1])});
 const snapshot=workspace.captureRows('selection');
 workspace.resultToken.set('later');
@@ -444,7 +444,7 @@ view.$destroy();workspace.dispose();
 test('restoring a comparison field during a masked read preserves differences in that field', () => runSvelteTest(String.raw`
 const {createWorkspaceController} = await import('./src/lib/workspace/controller.ts');
 const workspace = globalThis.__workspace = createWorkspaceController();
-workspace.queryCountKnown.set(true);
+workspace.appliedResultStatus.set('ready');
 workspace.rowSelection.set({ids:new Set([0, 1])});
 const columns = ['event', 'child', 'host'];
 const meta = {id:'case', columns:columns.map((id, order) => ({id, order, label:id, source:id})),

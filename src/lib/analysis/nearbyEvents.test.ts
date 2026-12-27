@@ -285,7 +285,7 @@ workspace.projectDetail.set({project: {meta: {id: 'wide', total_records: 8}}, co
 workspace.currentProjectId.set('wide');
 workspace.totalRows.set(8);
 workspace.totalFilteredRows.set(8);
-workspace.queryCountKnown.set(true);
+workspace.appliedResultStatus.set('ready');
 workspace.tableWidth.set(640);
 workspace.viewportHeight.set(320);
 workspace.scrollLeft.set(40);

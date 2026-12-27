@@ -1,15 +1,9 @@
 import { derived, get, writable } from "svelte/store";
-import type { ColumnMeta } from "../generated/engine";
+import { createWorkspaceColumns } from "./columns.ts";
 import type { AnnotationPatch, Backend } from "../backend";
 import type { FlagEntry, FlagFilterValue, FlagSymbol, LoadProjectResponse, ProjectRow, QueryFilters, ViewState } from "../types";
 import { createWorkspacePages } from "./pages.ts";
 import { emptySelection, selectionCount, toggleRowId } from "../table/selection.ts";
-import { pageColumnWindow } from "../columns/columnWindow.ts";
-import type { TableColumn } from "../columns/columnWindow";
-import { displayColumnOrder } from "../columns/columnLayoutActions.ts";
-import { columnPickerLabels } from "../columns/columnLabelFilter.ts";
-import { isDecodeFormat } from "../columns/decode.ts";
-import type { ColumnDisplayFormat } from "../columns/columnDisplay";
 import { virtualWindow } from "../table/virtualScroll.ts";
 import { tableRowHeight } from "../appearance/tableTextSize.ts";
 import { queueSaveError } from "../utils/toast.ts";
@@ -39,38 +33,8 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     tabName?.(meta.id) || meta.source_file_name || meta.name || meta.id;
   const backend = writable<Backend | null>(null);
 
-  let labelMetadata: ColumnMeta[] | undefined;
-  const columnLabels = derived(projectDetail, (detail, set) => {
-    const columns = detail?.project?.meta.columns;
-    if (columns === labelMetadata) return;
-    labelMetadata = columns;
-    set(columnPickerLabels(columns ?? []));
-  }, new Map<string, string>());
-
+  const columns = createWorkspaceColumns(projectDetail);
   const currentProjectId = writable<string | null>(null);
-  const hiddenColumns = writable(new Set<string>());
-  /** Missing keeps the first-visible default; empty explicitly unfreezes data. */
-  const frozenThrough = writable<string | undefined>(undefined);
-  const columnOrder = writable<string[]>([]);
-  let kindMetadata: LoadProjectResponse["column_kinds"] | undefined;
-  const columnKinds = derived(projectDetail, (detail, set) => {
-    if (detail?.column_kinds === kindMetadata) return;
-    kindMetadata = detail?.column_kinds;
-    set(kindMetadata ?? {});
-  }, {} as LoadProjectResponse["column_kinds"]);
-  // Auto can turn a manually parsed timestamp back into a mixed text column.
-  const columnFormatPreferences = writable<Record<string, ColumnDisplayFormat>>({});
-  const columnFormats = derived([columnKinds, columnFormatPreferences], ([kinds, formats]) =>
-    Object.fromEntries(Object.entries(formats).filter(([id, format]) => isDecodeFormat(format) || kinds[id] === "datetime")));
-  let orderColumns: LoadProjectResponse["columns"] | undefined;
-  let previousOrder: string[] | undefined;
-  const orderedColumns = derived([projectDetail, columnOrder], ([detail, order], set) => {
-    if (detail?.columns === orderColumns && order === previousOrder) return;
-    orderColumns = detail?.columns;
-    previousOrder = order;
-    set(displayColumnOrder(detail?.columns ?? [], order));
-  }, [] as string[]);
-
   const search = writable("");
   // Only the engine knows which terms inherit a column through OR.
   const qualifiedSearch = writable<string | undefined>();
@@ -168,14 +132,12 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   const totalRows = writable(0);
   /** Rows matching the applied QuerySpec. Sole source for the virtual row count. */
   const totalFilteredRows = writable(0);
-  /** True while the first page of a newly applied result is loading. */
-  const appliedResultLoading = writable(false);
-  /** A result count is available only after this query has returned successfully. */
-  const queryCountKnown = writable(false);
-  const pendingFilters = writable<{ filters: QueryFilters; resetScroll: boolean; restoredRow?: number } | null>(null);
+  // A new result has no count until its first page succeeds. Later page errors keep that count.
+  const appliedResultStatus = writable<"unavailable" | "pending" | "ready">("unavailable");
+  const pendingFilters = writable<{ resetScroll: boolean; restoredRow?: number; annotations?: boolean } | null>(null);
   const resultStatus = derived(
-    [pendingFilters, appliedResultLoading, queryCountKnown],
-    ([pending, loading, known]) => pending || loading ? "pending" : known ? "ready" : "unavailable",
+    [pendingFilters, appliedResultStatus],
+    ([pending, status]) => pending ? "pending" : status,
   );
   const resultToken = writable<string | undefined>();
   const analysisQuery = derived(
@@ -518,25 +480,6 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   const bodyScrollEl = writable<HTMLDivElement | null>(null);
   const headerScrollEl = writable<HTMLDivElement | null>(null);
 
-  const visibleColumns = derived(
-    [orderedColumns, hiddenColumns],
-    ([$orderedColumns, $hiddenColumns]) => {
-      return $orderedColumns.filter(
-        (column) => !$hiddenColumns.has(column)
-      );
-    }
-  );
-
-  const columnWindow = writable<readonly TableColumn[]>([]);
-  let projection: string[] = [];
-  const pageColumns = derived([visibleColumns, columnWindow], ([visible, rendered], set) => {
-    const next = pageColumnWindow(visible, rendered);
-    if (next === projection || (next.length === projection.length &&
-      next.every((id, index) => id === projection[index]))) return;
-    projection = next;
-    set(next);
-  }, projection);
-
   const toggleSort = (column: string) => {
     if (get(sortKey) === column) {
       if (get(sortDirection) === "asc") {
@@ -584,7 +527,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
 
   function prepareDetailRead(projectId: string, columnId: string, resolveColumn = (id: string) => id) {
     const isFresh = beginAnnotationRead(projectId);
-    const columns = get(pageColumns);
+    const projected = get(columns.pageColumns);
     const focus = resolveColumn(columnId);
     function accept(snapshot: AnnotationSnapshot, row?: ProjectRow) {
       if (disposed || get(currentProjectId) !== projectId || !isFresh(snapshot)) return;
@@ -592,7 +535,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
       return row && reconcileRow(normalizeRow(row), false);
     }
     return {
-      pageColumns: columns.includes(focus) ? columns : [...columns, focus],
+      pageColumns: projected.includes(focus) ? projected : [...projected, focus],
       refresh(snapshot: AnnotationSnapshot, row?: ProjectRow) {
         const current = accept(snapshot, row);
         if (current) updateDetailAnnotation(current.row_index, annotationEntry(current), snapshot);
@@ -640,9 +583,8 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     projectDetail,
     sourceName,
     backend,
-    columnLabels,
+    ...columns,
     currentProjectId,
-    hiddenColumns,
     search,
     qualifiedSearch,
     searchColumns,
@@ -665,8 +607,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     invalidateViewRequests,
     totalRows,
     totalFilteredRows,
-    appliedResultLoading,
-    queryCountKnown,
+    appliedResultStatus,
     pendingFilters,
     resultStatus,
     resultToken,
@@ -726,15 +667,6 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     touchPage,
     registerLoadedPage,
     resetPageCache,
-    visibleColumns,
-    columnWindow,
-    pageColumns,
-    frozenThrough,
-    columnOrder,
-    columnKinds,
-    columnFormatPreferences,
-    columnFormats,
-    orderedColumns,
     toggleSort,
     setFlag,
     editMemo,

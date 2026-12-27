@@ -1,20 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setImmediate as settle } from "node:timers/promises";
 import { get } from "svelte/store";
 import type { Backend, UpdateFlagArgs, UpdateFlagResult } from "../backend.ts";
 import type { FlagEntry, LoadProjectResponse, ProjectRow } from "../types.ts";
 import { queueAnnotationWrite } from "../annotations/annotationWrites.ts";
+import { errorMessage } from "../errors.ts";
 import { normalizeRow } from "../table/state.ts";
 import { createWorkspaceState } from "./state.ts";
-
-function deferred<T = void>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
-}
-async function settle() { for (let i = 0; i < 12; i++) await Promise.resolve(); }
-import { errorMessage } from "../errors.ts";
 
 const baseline: FlagEntry = { flag: "", memo: "Sender: <alice@example.org>", tags: ["review"], bookmarked: true };
 function row(id = 2, entry = baseline): ProjectRow {
@@ -26,10 +19,10 @@ function setup(id: string, entries = new Map([[2, { ...baseline }]]), tabName?: 
   const detail = { project: { meta: { id } } } as LoadProjectResponse;
   workspace.projectDetail.set(detail);
   workspace.currentProjectId.set(id);
-  const gates: ReturnType<typeof deferred<void>>[] = [];
+  const gates: PromiseWithResolvers<void>[] = [];
   let revision = 0;
   workspace.backend.set({ updateFlag: (args: UpdateFlagArgs) => {
-    const gate = deferred();
+    const gate = Promise.withResolvers<void>();
     gates.push(gate);
     return queueAnnotationWrite(id, async () => {
       await gate.promise;
@@ -112,7 +105,7 @@ test("a newer detail invalidates old table pages and refreshes once, including r
   workspace.observeAnnotations({ revision: 1 });
   workspace.applyAnnotationCounts(0, 0);
   workspace.appliedFilters.update(filters => ({ ...filters, bookmarkedOnly: true }));
-  workspace.queryCountKnown.set(true);
+  workspace.appliedResultStatus.set("ready");
   workspace.toggleRowSelection(2);
   const detail = workspace.prepareDetailRead("external", "c1");
   const external = row(2, { ...baseline, bookmarked: false, memo: "changed" });
@@ -400,7 +393,7 @@ for (const externalFlag of ["critical", ""]) {
 for (const externalFlag of ["critical", ""]) {
   test(`a delayed revision-1 save cannot replace a newer revision-2 ${externalFlag || "clear"} page baseline`, async () => {
     const state = setup(`flag-delayed-revision-${externalFlag || "clear"}`);
-    const oldReply = deferred<UpdateFlagResult>(), noteReply = deferred<UpdateFlagResult>();
+    const oldReply = Promise.withResolvers<UpdateFlagResult>(), noteReply = Promise.withResolvers<UpdateFlagResult>();
     let calls = 0;
     state.workspace.backend.set({ ...get(state.workspace.backend)!,
       updateFlag: () => (++calls === 1 ? oldReply.promise : noteReply.promise) });

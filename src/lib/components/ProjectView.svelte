@@ -14,9 +14,8 @@
   import FilterStatus from './filters/FilterStatus.svelte';
   import { isWorkspaceHistoryShortcut } from '../utils/keyboard';
   import { takePendingCloseWarnings } from '../utils/toast';
-  import { clearFilterInputs } from '../filters/appliedFilterSummary';
-  import { filterIdentity, usesSearchScope } from '../filters/searchScope';
-  import type { LoadProjectResponse, QueryFilters, ViewState } from '../types';
+  import { createFilterUpdates } from '../workspace/filterUpdates';
+  import type { LoadProjectResponse } from '../types';
   import type { Backend, ExportProjectArgs, OpenGroupCsvArgs, SaveDateTimeFormat } from '../backend';
   import type { ExtractIntent, ExtractPending } from '../patterns/extractTypes';
   import { errorMessage } from '../errors';
@@ -27,23 +26,16 @@
   import './dialogs.css';
   import './menus.css';
 
-  import { cloneTree } from '../workspace/viewState';
   import type { GroupPanelSettings, SavedGroupPanel } from '../analysis/grouping';
   import type { ViewSaveNotice, WorkspaceSession } from '../workspace/session';
-  import {
-    MEMO_COL_WIDTH, MIN_MEMO_WIDTH, MAX_MEMO_WIDTH,
-    WIDTH_LIMIT_CHARS, CHAR_PIXEL, COLUMN_PADDING, clampDataWidth,
-  } from '../table/state';
   import type { ExportOptions, ExportSnapshot } from '../table/state';
-  import { clampRow, logicalOffsetAt, scrollTopForLogicalOffset } from '../table/virtualScroll';
-  import { presetColumnWidths } from '../presets/presetView';
+  import { clampRow } from '../table/virtualScroll';
+  import { restoreViewportPosition, setHorizontalPosition } from '../table/tableViewport';
   import { createWorkspaceController } from "../workspace/controller";
   import { provideWorkspace } from "../workspace/context";
   import { createWorkspaceQuery } from "../workspace/query";
   import { createWorkspaceNavigation } from "../workspace/navigation";
   import { createWorkspaceView } from "../workspace/view";
-  import { createWorkspaceAnnotationObserver } from "../workspace/annotations";
-  import type { ColumnDisplayFormat } from "../columns/columnDisplay";
   import type { NearbyIntent } from '../analysis/nearbyEvents';
   import type { createBulkEditor } from '../annotations/bulkAnnotation';
 
@@ -94,22 +86,19 @@
 
   const workspace = createWorkspaceController(
     (projectId, entries) => dispatch('iocsSaved', { projectId, entries }),
-    () => annotationRefreshTimer !== null,
     bulkEditor,
     currentViewRow,
     tabName,
   );
   provideWorkspace(workspace);
   const {
-    goBack, goForward, historyRestore, recordAppliedCondition, resetHistory,
-    restoreHistory, setHistoryProject, projectDetail: projectDetailStore, backend: backendStore,
-    visibleColumns, hiddenColumns, frozenThrough, columnOrder, columnFormatPreferences, columnLabels, search, searchColumns, flagFilter,
-    bookmarkedOnly, sortKey, sortDirection, isExporting,
-    totalRows, totalFilteredRows, appliedResultLoading, resultStatus, queryError, flaggedCount,
+    goBack, goForward, historyRestore, setHistoryProject, projectDetail: projectDetailStore, backend: backendStore,
+    visibleColumns, columnLabels, isExporting,
+    totalRows, totalFilteredRows, resultStatus, queryError, flaggedCount,
     expandedCell, memoEditor, scrollLeft, pendingJump,
-    bodyScrollEl, headerScrollEl, currentProjectId,
+    bodyScrollEl, currentProjectId,
     viewGeneration, invalidateViewRequests, rowSelection, selectedCount, appliedFilters, sortRevision,
-    ruleHistoryKey, conditionTree, filterInputs, pendingFilters,
+    ruleHistoryKey, filterInputs, pendingFilters,
   } = workspace;
 
   const dispatch = createEventDispatcher<{
@@ -129,20 +118,10 @@
   let groupRestore: SavedGroupPanel | null = null;
   let initialized = false;
   let filterStatusHeight = 26;
-  let filterTimeout: ReturnType<typeof setTimeout> | null = null;
-  let lastSortRevision = 0;
-  let previousFilters: ReturnType<typeof filterState>;
-  let applyingHistory: number | null = null;
-  let appliedRestoreNonce = 0;
   let gotoRowInput: number | undefined;
-  let annotationRefreshTimer: ReturnType<typeof setTimeout> | null = null;
-  let applyingProjectId: string | null = null;
   let lastSummaryFlagged = -1;
   let appliedDateTimeFormats = 'null';
 
-  let columnWidths: Map<string, number> = new Map();
-  let noteColumnWidth = MEMO_COL_WIDTH;
-  let defaultColumnWidths: ReadonlyMap<string, number> = new Map();
   let exportSnapshot: ExportSnapshot | null = null;
   let exportStage: 'destination' | 'running' | null = null;
   $: isExporting.set(exportStage !== null || exportPending);
@@ -168,102 +147,23 @@
         workspace.tableWidth.set(body.clientWidth);
         await tick();
         if (!isCurrent() || destroyed || body !== get(bodyScrollEl)) return;
-        const { top, height, rowHeight, totalRows } = savedViewport;
-        const nextHeight = body.clientHeight;
-        const nextRowHeight = get(workspace.rowHeight);
-        workspace.viewportHeight.set(nextHeight);
-        body.scrollTop = height === nextHeight && rowHeight === nextRowHeight ? top
-          : scrollTopForLogicalOffset(logicalOffsetAt(top, totalRows, height, rowHeight) / rowHeight * nextRowHeight,
-            totalRows, nextHeight, nextRowHeight);
-        workspace.scrollTop.set(body.scrollTop);
+        restoreViewportPosition(workspace, body, savedViewport);
       } else {
         applyScrollOffset(row, filteredRowCount);
       }
-      if (savedLeft !== undefined) view.markRestoredRow(savedRow, rowOffset());
-      if (savedLeft !== undefined && $bodyScrollEl) {
-        $bodyScrollEl.scrollLeft = savedLeft;
-        scrollLeft.set($bodyScrollEl.scrollLeft);
-        if ($headerScrollEl) $headerScrollEl.scrollLeft = $bodyScrollEl.scrollLeft;
+      if (savedLeft !== undefined) {
+        view.markRestoredRow(savedRow, rowOffset());
+        setHorizontalPosition(workspace, savedLeft);
       }
     },
     scopeChanged: () => { lastSummaryFlagged = -1; },
     summary: (committedFlagged) => emitSummary(committedFlagged),
     notify: (message) => dispatch('notify', { message, tone: 'error' }),
   });
-  const { ensureRangeLoaded, applyFilters } = queries;
+  const { ensureRangeLoaded } = queries;
 
-  // Keep the case stores in sync when the parent replaces the project
-  // detail (for example after a refresh); the one-time assignment used to
-  // leave child components on the initial snapshot.
   $: projectDetailStore.set(projectDetail);
   $: backendStore.set(backend);
-
-  const initializeColumnWidths = (savedWidths?: Record<string, number>) => {
-    if (!projectDetail) {
-      columnWidths = new Map();
-      defaultColumnWidths = new Map();
-      return;
-    }
-    const defaults = new Map<string, number>();
-    const next = new Map<string, number>();
-    for (const column of projectDetail.columns) {
-      // Widths use the display label, while the column key stays the internal id.
-      const label = $columnLabels.get(column) ?? column;
-      const headerChars = Math.min(label.length, WIDTH_LIMIT_CHARS);
-      const dataChars = Math.min(projectDetail.column_max_chars[column] ?? headerChars, WIDTH_LIMIT_CHARS);
-      const maxChars = Math.max(headerChars, dataChars);
-      const width = clampDataWidth(maxChars * CHAR_PIXEL + COLUMN_PADDING);
-      defaults.set(column, width);
-      const saved = savedWidths?.[column];
-      next.set(column, typeof saved === 'number' && Number.isFinite(saved) && saved > 0
-        ? clampDataWidth(saved) : width);
-    }
-    defaultColumnWidths = defaults;
-    columnWidths = next;
-  };
-
-  const applyPresetColumnWidths = (widths: Record<string, number>) => {
-    const changes = presetColumnWidths(widths);
-    // An explicitly empty map resets all widths. Partial presets only change listed columns.
-    const next = new Map(changes.length ? columnWidths : defaultColumnWidths);
-    for (const [id, width] of changes) if (next.has(id)) next.set(id, width);
-    columnWidths = next;
-    schedulePersist();
-  };
-
-  const changeColumnWidths = (changes: Iterable<readonly [string, number]>) => {
-    let next: Map<string, number> | undefined;
-    for (const [id, width] of changes) {
-      if (!columnWidths.has(id) || !Number.isFinite(width)) continue;
-      const bounded = clampDataWidth(width);
-      if (columnWidths.get(id) === bounded) continue;
-      next ??= new Map(columnWidths);
-      next.set(id, bounded);
-    }
-    if (!next) return;
-    columnWidths = next;
-    schedulePersist();
-  };
-
-  const changeColumnWidth = ({ detail }: CustomEvent<{ columnId: string; width: number }>) =>
-    changeColumnWidths([[detail.columnId, detail.width]]);
-
-  const changeNoteWidth = (event: CustomEvent<{ width: number }>) => {
-    if (!Number.isFinite(event.detail.width)) return;
-    noteColumnWidth = Math.min(MAX_MEMO_WIDTH, Math.max(MIN_MEMO_WIDTH, Math.round(event.detail.width)));
-    schedulePersist();
-  };
-
-  const changeColumnFormat = (event: CustomEvent<{ columnId: string; format: 'original' | ColumnDisplayFormat }>) => {
-    const { columnId, format } = event.detail;
-    if (!projectDetail.columns.includes(columnId)) return;
-    const formats = get(columnFormatPreferences);
-    if ((formats[columnId] ?? 'original') === format) return;
-    const next = { ...formats };
-    if (format === 'original') delete next[columnId];
-    else next[columnId] = format;
-    columnFormatPreferences.set(next);
-  };
 
   // During the debounce the view and history already belong to the new filters,
   // even though the table still displays the outgoing result.
@@ -275,8 +175,6 @@
     backend,
     isReady: () => initialized && !destroyed,
     persist: !temporary,
-    columnWidths: () => columnWidths,
-    noteColumnWidth: () => noteColumnWidth,
     groupPanel: () => filterControls?.snapshotGrouping() ?? (groupSettings
       ? { ...groupSettings, filter: workspace.snapshotGroupFilter() } : undefined),
     logicalRow: currentViewRow,
@@ -297,9 +195,9 @@
   export function snapshotSession(): WorkspaceSession | null {
     const snapshot = view.snapshotSession();
     if (snapshot) {
-      snapshot.extractPanel = filterControls?.snapshotExtraction() ?? session?.extractPanel;
-      snapshot.analysisInputs = filterControls?.snapshotAnalysisInputs()
-        ?? (session?.projectId === snapshot.projectId ? session.analysisInputs : undefined);
+      const cached = session?.projectId === snapshot.projectId ? session : null;
+      snapshot.extractPanel = filterControls?.snapshotExtraction() ?? cached?.extractPanel;
+      snapshot.analysisInputs = filterControls?.snapshotAnalysisInputs() ?? cached?.analysisInputs;
     }
     return snapshot;
   }
@@ -339,11 +237,7 @@
     view.suspendPersistence(true);
     cancelNavigation();
     queries.cancel();
-    annotationObserver.suspend();
-    if (annotationRefreshTimer) clearTimeout(annotationRefreshTimer);
-    annotationRefreshTimer = null;
-    if (filterTimeout) clearTimeout(filterTimeout);
-    filterTimeout = null;
+    filterUpdates.pause();
   }
 
   export async function flushForClose(): Promise<void> {
@@ -364,69 +258,43 @@
     closePrepared = true;
   }
 
-  function resumeAfterClose(): void {
-    closePrepared = false;
-    view.suspendPersistence(false);
-    schedulePersist();
-  }
-
+  const isActive = () => initialized && !destroyed && !closing;
   const navigation = createWorkspaceNavigation(workspace, queries, {
     backend,
-    isReady: () => initialized && !destroyed && !closing,
-    isFilterPending: () => filterTimeout !== null || annotationRefreshTimer !== null,
+    isReady: isActive,
     notify: (message) => dispatch('notify', { message, tone: 'error' }),
   });
   const { location: rowLocation, rowOffset, applyScrollOffset, jumpToFirstRow, jumpToLastRow, queueJump, cancelNavigation } = navigation;
-  $: if (initialized && !closing && $resultStatus !== 'pending' && annotationRefreshTimer === null && $pendingJump) {
+  $: if (initialized && !closing && $resultStatus !== 'pending' && $pendingJump) {
     navigation.runQueuedJump();
   }
   const jumpToEnteredRow = (number: number | undefined) => queueJump(() => navigation.jumpToEnteredRow(number));
-  const jumpToBookmark = (event: CustomEvent<number>) => navigation.jumpToBookmark(event.detail, (top, context) => {
-    previousFilters.bookmarkedOnly = false;
-    bookmarkedOnly.set(false);
-    return applyFilters({ ...get(appliedFilters), bookmarkedOnly: false }, false, false, top, context);
-  });
-
-  const queueAnnotationRefresh = () => {
-    if (closing) return;
-    queries.invalidateSelection();
-    if (annotationRefreshTimer) clearTimeout(annotationRefreshTimer);
-    annotationRefreshTimer = setTimeout(() => {
-      annotationRefreshTimer = null;
-      if (!destroyed && initialized) void forceRefreshFilteredRows(false);
-    }, 50);
-  };
-
-  const annotationObserver = createWorkspaceAnnotationObserver(workspace, queueAnnotationRefresh);
+  const filterUpdates = createFilterUpdates(workspace, queries, { currentViewRow, cancelNavigation, isActive });
+  const { clearAllFilters } = filterUpdates;
+  const jumpToBookmark = (event: CustomEvent<number>) => navigation.jumpToBookmark(event.detail, filterUpdates.showBookmarkContext);
 
   $: if (closing !== persistenceWasClosing) {
     persistenceWasClosing = closing;
-    view.suspendPersistence(closing);
-    if (closing) {
-      pauseForClose();
-    } else if (initialized) {
-      resumeAfterClose();
-      annotationObserver.initialize();
-      void forceRefreshFilteredRows(false);
+    if (closing) pauseForClose();
+    else {
+      closePrepared = false;
+      view.suspendPersistence(false);
+      if (initialized) {
+        schedulePersist();
+        filterUpdates.resume();
+      }
     }
   }
 
   const applyProjectDetail = async (detail: LoadProjectResponse) => {
     appliedDateTimeFormats = JSON.stringify(detail.project.meta.datetime_formats ?? null);
     // Any response from the previous project or screen must be ignored from here on.
-    annotationObserver.suspend();
-    if (annotationRefreshTimer) clearTimeout(annotationRefreshTimer);
-    annotationRefreshTimer = null;
     invalidateViewRequests();
     const generation = get(viewGeneration);
     const projectId = detail.project.meta.id;
-    view.cancelScheduled();
-
-    // Requests from the previous project or screen must not keep the job
-    // slots while this project loads.
     queries.cancel();
     initialized = false;
-    applyingProjectId = projectId;
+    filterUpdates.reset();
     groupSettings = undefined;
     groupRestore = null;
     const cached = session?.projectId === projectId ? session : null;
@@ -434,64 +302,19 @@
     workspace.iocEditor.initialize(projectId, detail.iocs);
     setHistoryProject(projectId);
 
-    // Use this project's defaults while its saved view is loading.
-    const emptyTree = {
-      type: 'group' as const,
-      id: 'root',
-      kind: 'and' as const,
-      collapsed: false,
-      children: []
-    };
-    search.set('');
-    workspace.qualifiedSearch.set(undefined);
-    searchColumns.set([]);
-    flagFilter.set('all');
-    bookmarkedOnly.set(false);
-    sortKey.set(null);
-    sortDirection.set('asc');
-    conditionTree.set(emptyTree);
+    workspace.columnWidths.initialize(detail);
+    view.restoreControls(null);
     appliedFilters.set(get(filterInputs));
-    hiddenColumns.set(new Set());
-    frozenThrough.set(undefined);
-    columnOrder.set([]);
-    columnFormatPreferences.set({});
-    initializeColumnWidths();
 
     const restored = await view.loadSavedView(detail, cached, () =>
       !destroyed && generation === get(viewGeneration) && get(currentProjectId) === projectId, reloadView);
-    if (!restored) {
-      if (applyingProjectId === projectId) applyingProjectId = null;
-      return;
-    }
-
+    if (!restored) return;
     const { saved, session: tabSession } = restored;
-    workspace.qualifiedSearch.set(tabSession?.qualifiedSearch);
+    if (saved || tabSession) view.restoreControls(saved, tabSession);
     const savedRow = saved?.logicalRow ?? 0;
-    workspace.restoreViewConditions(saved ? cloneTree(saved.condition) : emptyTree);
-    workspace.restoreGroupFilter(saved?.groupPanel?.filter);
-    if (saved?.groupPanel?.filter && !get(workspace.groupSelection)) {
-      dispatch('notify', { message: 'Saved group selection no longer matches the filter. Review the restored Rules.', tone: 'error' });
-    }
     groupSettings = saved?.groupPanel;
     groupRestore = saved?.groupPanel ?? null;
-    search.set(saved?.search ?? '');
-    searchColumns.restore(saved ?? { searchColumns: [] });
-    flagFilter.set(saved?.flagFilter ?? 'all');
-    bookmarkedOnly.set(saved?.bookmarkedOnly ?? false);
-    hiddenColumns.set(new Set(saved?.hiddenColumns ?? []));
-    frozenThrough.set(saved?.frozenThrough);
-    columnOrder.set(saved?.columnOrder ?? []);
-    columnFormatPreferences.set(saved?.columnFormats ?? {});
-    sortKey.set(saved?.sortKey ?? null);
-    sortDirection.set(saved?.sortDirection ?? 'asc');
-    initializeColumnWidths(saved?.columnWidths);
-    noteColumnWidth = Math.min(MAX_MEMO_WIDTH, Math.max(MIN_MEMO_WIDTH, Math.round(saved?.noteColumnWidth ?? MEMO_COL_WIDTH)));
-    const filters = get(filterInputs);
-    if (filterTimeout) {
-      clearTimeout(filterTimeout);
-      filterTimeout = null;
-    }
-    $pendingFilters = null;
+    const filters = filterUpdates.initialize(savedRow, tabSession?.history);
     const savedResult = tabSession?.selectionSignature === workspace.querySignature(filters) ? tabSession : null;
     const savedLeft = tabSession?.scrollLeft ?? 0;
     const canLoadRows = queries.initialize(filters, savedResult?.cancelledSearchPage,
@@ -500,33 +323,15 @@
       rowSelection.set(savedResult.rowSelection);
       if (get(selectedCount) > 0) queries.invalidateSelection();
     }
-    previousFilters = filterState(filters);
-    // Dialog state belongs to the previous project and must not be applied here.
     expandedCell.set(null);
     memoEditor.set(null);
-    if (tabSession) restoreHistory(tabSession.history);
-    else {
-      resetHistory(get(conditionTree), savedRow);
-      const groupFilter = workspace.snapshotGroupFilter();
-      if (groupFilter) recordAppliedCondition(savedRow, get(conditionTree), savedRow, groupFilter);
-    }
-
-    totalRows.set(detail.project.meta.total_records);
-    totalFilteredRows.set(0);
-    appliedResultLoading.set(canLoadRows);
     flaggedCount.set(detail.project.meta.flagged_records);
     // The saved logical row is authoritative; the pixel offset derived from the
     // project total is only an estimate until the first page returns the
     // filtered count.
+    setHorizontalPosition(workspace, 0);
     scrollLeft.set(savedLeft);
     applyScrollOffset(savedRow, detail.project.meta.total_records);
-    if ($bodyScrollEl) {
-      $bodyScrollEl.scrollLeft = 0;
-    }
-    if ($headerScrollEl) {
-      $headerScrollEl.scrollLeft = 0;
-    }
-    annotationObserver.initialize();
     initialized = true;
     if (pendingTimeline?.() && canOpenTimeline()) investigation = { mode: 'timeline' };
     pendingTimeline = null;
@@ -535,23 +340,13 @@
     view.markRestored(tabSession);
     if (!tabSession && view.canFlush(projectId)) takePendingCloseWarnings(new Set([projectId]));
     schedulePersist();
-    applyingProjectId = null;
     if (!closing && canLoadRows) queries.requestViewportPage().catch((error) => {
       console.error('[debug] applyProjectDetail first page failed:', error);
     });
   };
 
-  $: if (projectDetail) {
-    const projectId = projectDetail.project.meta.id;
-    const projectChanged = projectId !== $currentProjectId;
-    if (!initialized || projectChanged) {
-      // A pending async load owns the stores until it finishes; a second call
-      // would reset the values that load is about to apply.
-      if (applyingProjectId !== projectId) {
-        applyingProjectId = projectId;
-        void applyProjectDetail(projectDetail);
-      }
-    }
+  $: if (projectDetail && projectDetail.project.meta.id !== $currentProjectId) {
+    void applyProjectDetail(projectDetail);
   }
 
   $: if (initialized && !closing && projectDetail.project.meta.id === $currentProjectId) {
@@ -559,91 +354,20 @@
     if (formats !== appliedDateTimeFormats) {
       appliedDateTimeFormats = formats;
       cancelNavigation();
-      void forceRefreshFilteredRows(false, true);
+      filterUpdates.flush('formats');
     }
   }
 
-  $: if ($historyRestore && initialized && $historyRestore.nonce !== appliedRestoreNonce) {
-    appliedRestoreNonce = $historyRestore.nonce;
-    // A restore recorded for another project must not rewrite this project's view.
-    if ($historyRestore.projectId === $currentProjectId) {
-      workspace.restoreViewConditions(cloneTree($historyRestore.tree));
-      workspace.restoreGroupFilter($historyRestore.groupFilter);
-      applyingHistory = $historyRestore.offset;
-    }
-  }
+  $: if (initialized) filterUpdates.observe($filterInputs, $ruleHistoryKey, $sortRevision, $historyRestore);
 
-  function filterState(filters: QueryFilters, rules = get(ruleHistoryKey)) {
-    return { ...filterIdentity(filters), rules };
-  }
-
-  function resetsViewport(next: ReturnType<typeof filterIdentity>, previous: ReturnType<typeof filterIdentity>) {
-    return next.flagFilter !== previous.flagFilter || next.bookmarkedOnly !== previous.bookmarkedOnly
-      || next.condition !== previous.condition;
-  }
-
-  function observeFilters(filters: QueryFilters, rules: string) {
-    const previous = previousFilters;
-    const next = filterState(filters, rules);
-    previousFilters = next;
-    const reset = resetsViewport(next, previous);
-    const restore = applyingHistory;
-    applyingHistory = null;
-    if (restore === null && next.rules !== previous.rules) {
-      const row = currentViewRow();
-      recordAppliedCondition(row, get(conditionTree), reset ? 0 : row, workspace.snapshotGroupFilter());
-    }
-
-    const scopeChanged = next.scope !== previous.scope
-      && usesSearchScope(next.search, filters.condition, next.search === get(workspace.qualifiedSearch));
-    if (restore !== null || reset || next.search !== previous.search || scopeChanged) {
-      const restoredRow = restore ?? (reset ? undefined : get(pendingFilters)?.restoredRow);
-      scheduleFilterRefresh(filters, next, restoredRow);
-    }
-  }
-
-  $: if (initialized) {
-    const filters = $filterInputs;
-    observeFilters(filters, $ruleHistoryKey);
-    if ($sortRevision !== lastSortRevision) {
-      cancelNavigation();
-      lastSortRevision = $sortRevision;
-      if ($pendingFilters) flushPendingFilters();
-      else void applyFilters(filters, false, true);
-    }
-  }
-
-  const closeCell = () => {
-    expandedCell.set(null);
-  };
-
-  const scheduleFilterRefresh = (filters: QueryFilters, next: ReturnType<typeof filterIdentity>, restoredRow?: number) => {
-    cancelNavigation();
-    const resetScroll = restoredRow === undefined && resetsViewport(next, filterIdentity(get(appliedFilters)));
-    $pendingFilters = { filters, resetScroll, restoredRow };
-    if (filterTimeout) {
-      clearTimeout(filterTimeout);
-    }
-    if (closing) return;
-    filterTimeout = setTimeout(flushPendingFilters, 160);
-  };
-
-  const flushPendingFilters = () => {
-    if (filterTimeout) clearTimeout(filterTimeout);
-    filterTimeout = null;
-    if (!initialized || destroyed || closing) return;
-    const scheduled = $pendingFilters;
-    $pendingFilters = null;
-    if (!scheduled) return;
-    void applyFilters(scheduled.filters, scheduled.resetScroll, false, scheduled.restoredRow);
-  };
+  const closeCell = () => expandedCell.set(null);
 
   const submitSearch = async (event?: CustomEvent<void>) => {
     const projectId = $currentProjectId;
     // Let bound inputs and the filter observer publish their latest snapshot.
     await tick();
     if (!initialized || destroyed || closing || projectId !== $currentProjectId) return;
-    flushPendingFilters();
+    filterUpdates.flush();
     if (!get(queryError)?.cancelled && event?.type !== 'retry') return;
     const target = $rowLocation;
     const opener = document.activeElement;
@@ -652,33 +376,6 @@
     if (!missing) return;
     await tick();
     if (!destroyed && !closing && $rowLocation === target) dataTable?.focusSourceRow(target.rowIndex, opener);
-  };
-
-  const forceRefreshFilteredRows = (resetScroll: boolean, retryCancelled = false) => {
-    if (!projectDetail || closing) return Promise.resolve();
-    if (!resetScroll && !retryCancelled && get(queryError)?.cancelled) return flushPendingFilters();
-    const restoredRow = $pendingFilters?.restoredRow;
-    resetScroll ||= $pendingFilters?.resetScroll === true;
-    if (filterTimeout) {
-      clearTimeout(filterTimeout);
-      filterTimeout = null;
-    }
-    $pendingFilters = null;
-    return applyFilters(get(filterInputs), resetScroll, true, restoredRow);
-  };
-
-  const clearAllFilters = () => {
-    if (!initialized || destroyed) return;
-    const previousOffset = currentViewRow();
-    const previous = filterState(get(filterInputs));
-    clearFilterInputs(workspace);
-    previousFilters = filterState(get(filterInputs));
-    if (previous.rules !== previousFilters.rules) {
-      recordAppliedCondition(previousOffset, get(conditionTree), 0);
-    }
-    applyingHistory = null;
-    cancelNavigation();
-    void forceRefreshFilteredRows(true);
   };
 
   const addCellIoc = async (event: CustomEvent<import('../ipcValues').CellLiteral>) => {
@@ -706,7 +403,7 @@
     if (!projectDetail || closing || exportStage !== null || get(isExporting)) {
       return;
     }
-    flushPendingFilters();
+    filterUpdates.flush();
     const rows = workspace.captureRows(get(selectedCount) ? 'selection' : 'filtered');
     if (typeof rows === 'string') {
       dispatch('notify', { message: rows, tone: 'error' });
@@ -786,18 +483,12 @@
   };
 
   onDestroy(() => {
-    if (annotationRefreshTimer) clearTimeout(annotationRefreshTimer);
     const snapshot = snapshotSession();
     // Snapshot the owned stores before disposal releases the row cache.
     const saving = closePrepared || temporary ? undefined : flushPersist(projectDetail.project.meta.id, true, true);
     if (snapshot) onSessionSnapshot(snapshot, saving);
     destroyed = true;
     workspace.dispose();
-    view.cancelScheduled();
-    if (filterTimeout) {
-      clearTimeout(filterTimeout);
-      filterTimeout = null;
-    }
   });
 
   const emitSummary = (committedFlagged: number) => {
@@ -815,18 +506,17 @@
 
 <section class="project-view" inert={!initialized} aria-busy={!initialized}
   style={`--filter-status-height: ${Math.max(26, filterStatusHeight)}px;`}>
-  <FilterControls bind:this={filterControls} {columnWidths} {defaultColumnWidths}
+  <FilterControls bind:this={filterControls}
     {extractPending} {extractError} {analysisBusy}
     extractSession={session?.projectId === projectDetail.project.meta.id ? session.extractPanel ?? null : null}
     analysisSession={session?.projectId === projectDetail.project.meta.id ? session.analysisInputs ?? null : null}
     groupSession={groupRestore}
     groupReady={initialized}
-    resultReady={initialized && $resultStatus === 'ready' && annotationRefreshTimer === null}
+    resultReady={initialized && $resultStatus === 'ready'}
     on:extract={(event) => dispatch('extract', event.detail)}
     on:openResults={(event) => dispatch('openGroupResults', event.detail)}
     jumpToGroupOccurrence={navigation.jumpToResultRow}
     on:jump={jumpToBookmark}
-    on:columnWidths={event => applyPresetColumnWidths(event.detail)}
     on:grouping={event => { groupSettings = event.detail; schedulePersist(); }}
     on:export={openExportDialog} on:submit={submitSearch}>
 
@@ -899,15 +589,12 @@
       on:submit={event => dispatch('openLogResults', event.detail)}
       on:jump={event => jumpToSource(event.detail)} />
   {/if}
-  <DataTable {analysisBusy} {canSearchLogs} bind:this={dataTable} on:investigate={event => investigation = event.detail} {closing} {columnWidths} {noteColumnWidth} {ensureRangeLoaded} {saveDateTimeFormat} rowLocation={$rowLocation}
+  <DataTable {analysisBusy} {canSearchLogs} bind:this={dataTable} on:investigate={event => investigation = event.detail} {closing} {ensureRangeLoaded} {saveDateTimeFormat} rowLocation={$rowLocation}
     on:nearby={(event) => dispatch('openNearbyResults', event.detail)}
     on:notify={(e) => dispatch('notify', e.detail)}
     on:iocRule={event => void addCellIoc(event)}
-    on:noteWidth={changeNoteWidth}
     on:retry={submitSearch}
     on:cancelSearch={queries.cancelResult}
-    on:columnWidth={changeColumnWidth} on:columnWidths={event => changeColumnWidths(event.detail)}
-    on:columnFormat={changeColumnFormat}
     on:columnRule={(event) => void filterControls?.openRuleForColumn(event.detail.columnId)}
     on:columnGroup={(event) => void filterControls?.openGroupingForColumn(event.detail.columnId, event.detail.keyboard)} />
   <FilterStatus bind:height={filterStatusHeight} {temporary} on:clear={clearAllFilters} />

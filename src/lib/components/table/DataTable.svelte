@@ -1,14 +1,15 @@
 <script lang="ts">
   import { formatCount } from '../../utils/formatCount';
   import Icon from '../Icon.svelte';
-  import { createEventDispatcher, onMount, tick } from 'svelte';
+  import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import { get } from 'svelte/store';
   import { tableColumnLayout, visibleTableColumns } from '../../columns/columnWindow';
   import type { TableColumn } from '../../columns/columnWindow';
-  import { recycleSlots } from '../../table/renderSlots';
+  import { createTableViewport } from '../../table/tableViewport';
+  import { buildVirtualRows, recycleSlots } from '../../table/renderSlots';
   import type { RenderSlot } from '../../table/renderSlots';
   import { trackColumnDrag, type ColumnDrop } from '../../columns/columnDrag';
-  import { focusIfLost, isHistoryShortcut, isTabKey } from '../../utils/keyboard';
+  import { focusIfLost, isTabKey } from '../../utils/keyboard';
   import type { CellLiteral } from '../../ipcValues';
   import { protectRecycledActivation } from '../../table/recycledActivation';
   import { moveDisplayColumn } from '../../columns/columnLayoutActions';
@@ -20,8 +21,8 @@
   import ColumnResizeHandle from './ColumnResizeHandle.svelte';
   import { annotationColumnLayout, frozenColumnViewport, horizontalScrollForColumn } from '../../columns/frozenColumns';
   import {
-    ROW_HEIGHT, SELECT_COL_WIDTH, INDEX_COL_WIDTH, FLAG_COL_WIDTH, MEMO_COL_WIDTH,
-    MIN_MEMO_WIDTH, MIN_DATA_WIDTH, MAX_DATA_WIDTH, clampDataWidth, BUFFER,
+    SELECT_COL_WIDTH, INDEX_COL_WIDTH, FLAG_COL_WIDTH,
+    MIN_MEMO_WIDTH, MIN_DATA_WIDTH, MAX_DATA_WIDTH, BUFFER,
   } from '../../table/state';
   import type { CachedRow, VirtualRow } from '../../table/state';
   import type { Cell } from '../../types';
@@ -37,30 +38,28 @@
   import WallpaperLayer from '../app/WallpaperLayer.svelte';
 
   import {
-    logicalRowAt,
     maxScrollTop,
-    scrollTopForRow,
     scrollTopToRevealRow,
     virtualWindow
   } from '../../table/virtualScroll';
   import { useWorkspace } from "../../workspace/context";
   import { tableTextSize } from '../../appearance/tableTextSize';
+  const workspace = useWorkspace();
   const {
     rowsCache, pendingPages, totalRows, totalFilteredRows, filteredFlaggedCount, visibleColumns,
-    orderedColumns, columnOrder, columnKinds, columnFormats, columnWindow, pageColumns,
+    orderedColumns, columnOrder, columnKinds, columnFormats, setColumnFormat, columnWidths, columnWindow, pageColumns,
     sortKey, sortDirection, bodyScrollEl, headerScrollEl, viewportHeight, scrollTop, scrollLeft, rowHeight,
     tableWidth, projectDetail, columnLabels, toggleSort,
     positionToRowIndex, largePages, overflowPages, pageSize, rowSelection, selectedCount, selectionReady, captureRows,
-    selectAllRows, pendingJump, interruptJump, searchColumns, hiddenColumns, frozenThrough, expandedCell,
-    appliedResultLoading, appliedFilters, viewGeneration, queryCountKnown, queryError,
+    selectAllRows, pendingJump, searchColumns, hiddenColumns, frozenThrough, expandedCell,
+    appliedResultStatus, viewGeneration, queryError,
     backend, createReadScope, analysisQuery, resultStatus,
-  } = useWorkspace();
+  } = workspace;
+  const noteColumnWidth = columnWidths.note;
 
   export let canSearchLogs = true;
   export let analysisBusy = false;
   export let closing = false;
-  export let columnWidths: Map<string, number> = new Map();
-  export let noteColumnWidth = MEMO_COL_WIDTH;
   export let rowLocation: import('../../workspace/navigation').RowLocation | null = null;
   export let ensureRangeLoaded: (start: number, end: number) => void = () => {};
   export let saveDateTimeFormat: SaveDateTimeFormat;
@@ -69,10 +68,6 @@
     notify: { message: string; tone: 'success' | 'error' };
     columnRule: { columnId: string };
     columnGroup: { columnId: string; keyboard: boolean };
-    columnWidth: { columnId: string; width: number };
-    columnWidths: Map<string, number>;
-    noteWidth: { width: number };
-    columnFormat: { columnId: string; format: 'original' | ColumnDisplayFormat };
     retry: void;
     cancelSearch: void;
     iocRule: CellLiteral;
@@ -102,63 +97,28 @@
   export function hasUnsavedDateTimeFormat(): boolean { return dateTimeEditor?.hasUnsavedChanges() ?? false; }
   export function focusDateTimeFormat(): void { dateTimeEditor?.focusDraft(); }
   let virtualRows: VirtualRow[] = [];
-  let resizeObserver: ResizeObserver | null = null;
-  let observedScrollEl: HTMLDivElement | null = null;
-  let resizeFrame: number | null = null;
   let horizontalScrollEl: HTMLDivElement | null = null;
   let selectAllEl: HTMLInputElement | null = null;
   let renderedColumns: readonly TableColumn[] = [];
   let rowSlots: readonly RenderSlot<VirtualRow>[] = [];
   let focusedColumnId: string | null = null;
   let resizingColumnId: string | null = null;
-  let scrollFrame: number | null = null;
-  let pendingScrollEl: HTMLDivElement | null = null;
   let draggedColumnId: string | null = null;
   let dropTarget: ColumnDrop | null = null;
   let columnDrag: { projectId: string; generation: number; columnId: string; cancel(): void } | null = null;
   let suppressSortClick = false;
-  let previousRowHeight = get(rowHeight);
-  let resizingRows = false;
-  let rowResizeRevision = 0;
   $: deferredTimes = deferredTimeColumns($visibleColumns, $pageColumns, $columnKinds);
   $: hasDatetimeColumn = Boolean(deferredTimes?.size) || Object.values($columnKinds).includes('datetime');
 
-  const resizeRows = async (height: number) => {
-    const previous = previousRowHeight;
-    previousRowHeight = height;
-    const ticket = ++rowResizeRevision;
-    const body = get(bodyScrollEl), total = get(totalFilteredRows);
-    if (!body?.isConnected || !total || get(appliedResultLoading)) {
-      resizingRows = false;
-      return;
-    }
-    const anchor = logicalRowAt(body.scrollTop, total, body.clientHeight, previous);
-    const top = get(scrollTop), filters = get(appliedFilters), generation = get(viewGeneration);
-    const sorting = [get(sortKey), get(sortDirection)].join(':');
-    syncHorizontal(body);
-    if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
-    scrollFrame = null;
-    pendingScrollEl = null;
-    resizingRows = true;
-    try {
-      // Commit the new spacer height before moving inside its scroll range.
-      await tick();
-      if (ticket !== rowResizeRevision || body !== get(bodyScrollEl) || !body.isConnected
-        || total !== get(totalFilteredRows) || get(appliedResultLoading)
-        || filters !== get(appliedFilters) || generation !== get(viewGeneration)
-        || sorting !== [get(sortKey), get(sortDirection)].join(':') || top !== get(scrollTop)) return;
-      body.scrollTop = scrollTopForRow(anchor, total, body.clientHeight, height);
-      scrollTop.set(body.scrollTop);
-    } finally {
-      if (ticket === rowResizeRevision) resizingRows = false;
-    }
-  };
-  $: if ($rowHeight !== previousRowHeight) void resizeRows($rowHeight);
+  const viewport = createTableViewport(workspace);
+  const { resizingRows, queueScroll, syncHorizontal, handleScroll, handleHorizontalScroll, forwardWheel } = viewport;
+  onMount(viewport.mount);
+  $: viewport.resizeRows($rowHeight);
 
-  $: annotationLayout = annotationColumnLayout(noteColumnWidth, $tableWidth, $visibleColumns.length > 0);
+  $: annotationLayout = annotationColumnLayout($noteColumnWidth, $tableWidth, $visibleColumns.length > 0);
   $: stickyWidth = annotationLayout.pinnedWidth;
   $: columnLayout = tableColumnLayout($orderedColumns, $visibleColumns,
-    $visibleColumns.map(column => clampDataWidth(columnWidths.get(column) ?? MIN_DATA_WIDTH)), $frozenThrough, annotationLayout.dataStart);
+    $visibleColumns.map(column => $columnWidths.get(column) ?? MIN_DATA_WIDTH), $frozenThrough, annotationLayout.dataStart);
   $: lastFrozen = columnLayout.columns[columnLayout.frozenCount - 1]?.id ?? null;
   $: focusedColumn = focusedColumnId ? columnLayout.byId.get(focusedColumnId) : undefined;
   $: frozenViewport = {
@@ -178,12 +138,7 @@
   // Both mirrors need the body's usable width, excluding any vertical scrollbar.
   $: viewportWidth = $tableWidth > 0 ? `${$tableWidth}px` : undefined;
   $: horizontalMaximum = Math.max(0, effectiveTableWidth - $tableWidth);
-  // Until rAF publishes the body's latest offset, the store is intentionally
-  // older. Feeding it through the external scrollbar would undo that gesture.
-  $: if (!pendingScrollEl && horizontalScrollEl && horizontalScrollEl.scrollLeft !== $scrollLeft) {
-    const footer = horizontalScrollEl;
-    footer.scrollLeft = $scrollLeft;
-  }
+  $: viewport.syncFooter(horizontalScrollEl, $scrollLeft);
   $: gridTemplate = [
     `${SELECT_COL_WIDTH}px`,
     `${INDEX_COL_WIDTH}px`,
@@ -214,7 +169,8 @@
   $: offsetY = windowGeometry.innerTop;
   $: totalHeight = windowGeometry.height;
   $: visiblePage = Math.floor(windowGeometry.visibleStart / $pageSize);
-  $: if (!resizingRows && $queryCountKnown) {
+  $: queryCountKnown = $appliedResultStatus === 'ready';
+  $: if (!$resizingRows && queryCountKnown) {
     // The explicit first query establishes the result count. Once known, a
     // settled edit can unblock an adjacent page without changing this range.
     $largePages;
@@ -222,26 +178,10 @@
     visiblePage;
     ensureRangeLoaded(startIndex, endIndex);
   }
-  $: if (!resizingRows && !pendingScrollEl && $bodyScrollEl
-    && maxScrollTop(effectiveTotalRows, $viewportHeight, $rowHeight) >= $scrollTop
-    && Math.abs($bodyScrollEl.scrollTop - $scrollTop) > 1) {
-    $bodyScrollEl.scrollTop = $scrollTop;
-  }
-  // A filter can shrink the result set while the viewport is near the old end.
-  // Pull both the store and the scroll element back inside the new physical
-  // range so the space below the last row is not left as a blank spacer. Wait
-  // until pending page requests settle: on project load the count is briefly 0
-  // while the saved scroll offset is being restored, and clamping then would
-  // lose it.
-  $: {
-    const maxScroll = maxScrollTop(effectiveTotalRows, $viewportHeight, $rowHeight);
-    if (!resizingRows && $queryCountKnown && !$appliedResultLoading && $pendingPages.size === 0 && $scrollTop > maxScroll) {
-      scrollTop.set(maxScroll);
-      if ($bodyScrollEl && $bodyScrollEl.scrollTop !== maxScroll) {
-        $bodyScrollEl.scrollTop = maxScroll;
-      }
-    }
-  }
+  $: if (!$resizingRows) viewport.reconcile(
+    $bodyScrollEl, $scrollTop, maxScrollTop(effectiveTotalRows, $viewportHeight, $rowHeight),
+    queryCountKnown && !$pendingPages.size,
+  );
   $: projectId = $projectDetail?.project.meta.id ?? '';
   $: if (columnDrag && (columnDrag.projectId !== projectId || columnDrag.generation !== $viewGeneration)) columnDrag.cancel();
   const headerActivationIdentity = (target: EventTarget | null) => ({
@@ -307,7 +247,7 @@
   }
 
   // A delayed annotation refresh can remove the focused cell after the dialog closes.
-  $: if (!$queryCountKnown && !$pendingJump && $bodyScrollEl && document.activeElement instanceof HTMLElement
+  $: if (!queryCountKnown && !$pendingJump && $bodyScrollEl && document.activeElement instanceof HTMLElement
     && $bodyScrollEl.contains(document.activeElement)) restoreTableFocus($bodyScrollEl);
 
   onMount(() => {
@@ -362,7 +302,7 @@
   };
 
   const openCellMenu = (event: MouseEvent | KeyboardEvent, row: CachedRow, column = '') => {
-    interruptJump();
+    workspace.interruptJump();
     event.preventDefault();
     event.stopPropagation();
     if (!projectId) return;
@@ -496,14 +436,14 @@
   };
   const fitColumn = (columnId: string | null) => {
     const body = get(bodyScrollEl), header = get(headerScrollEl);
-    if (!body?.isConnected || !header || !get(queryCountKnown)) return;
+    if (!body?.isConnected || !header || get(appliedResultStatus) !== 'ready') return;
     const heading = columnId === null ? header.querySelector<HTMLElement>('.note-heading')
       : columnElement(header, columnId);
     if (!heading) return;
     const width = visibleColumnWidth(body, heading, columnId,
       columnId === null ? MIN_MEMO_WIDTH : MIN_DATA_WIDTH, columnId === null ? annotationLayout.maxNoteWidth : MAX_DATA_WIDTH);
-    if (columnId === null) dispatch('noteWidth', { width });
-    else dispatch('columnWidth', { columnId, width });
+    if (columnId === null) noteColumnWidth.set(width);
+    else columnWidths.resize([[columnId, width]]);
   };
   const fitReads = createReadScope();
   let fittingColumns = false;
@@ -537,7 +477,7 @@
           return page.rows;
         },
       });
-      if (widths?.size && current()) dispatch('columnWidths', widths);
+      if (widths?.size && current()) columnWidths.resize(widths);
     } catch (error) {
       if (current()) dispatch('notify', { message: errorMessage(error, 'Could not fit columns.'), tone: 'error' });
     } finally {
@@ -582,35 +522,10 @@
     return `${label}${formatTitle ? ` (${formatTitle})` : ''}${direction ? `, sorted ${direction === 'asc' ? 'ascending' : 'descending'}` : ''}`;
   };
 
-  const buildVirtualRows = (
-    start: number,
-    end: number,
-    cache: Map<number, CachedRow>,
-    posMap: Map<number, number>,
-    previous: VirtualRow[],
-  ): VirtualRow[] => {
-    if (end <= start) {
-      return previous.length ? [] : previous;
-    }
-    const previousStart = previous[0]?.position ?? start;
-    let result: VirtualRow[] | undefined;
-    // Backend result positions identify the original rows, including after sorting.
-    for (let position = start; position < end; position += 1) {
-      const rowIndex = posMap.get(position) ?? null;
-      const row = rowIndex !== null ? cache.get(rowIndex) ?? null : null;
-      const retained = previous[position - previousStart];
-      const item = retained?.position === position && retained.row === row ? retained : { position, row };
-      const index = position - start;
-      if (!result && item !== previous[index]) result = previous.slice(0, index);
-      result?.push(item);
-    }
-    return result ?? (previous.length === end - start ? previous : previous.slice(0, end - start));
-  };
-
   // A first response updates spacer geometry before its rows are published.
   // Keep that loading state free of evidence controls; normal paging stays live.
   $: {
-    const next = $queryCountKnown
+    const next = queryCountKnown
       ? buildVirtualRows(startIndex, endIndex, $rowsCache, $positionToRowIndex, virtualRows)
       : virtualRows.length ? [] : virtualRows;
     if (next !== virtualRows) virtualRows = next;
@@ -633,75 +548,11 @@
     selectAllEl.indeterminate = $selectedCount > 0 && $selectedCount < $totalFilteredRows;
   }
 
-  const mirrorHorizontal = (left: number) => {
-    const header = get(headerScrollEl), footer = horizontalScrollEl;
-    if (header && header.scrollLeft !== left) header.scrollLeft = left;
-    if (footer && footer.scrollLeft !== left) footer.scrollLeft = left;
-  };
-
-  const syncHorizontal = (body: HTMLDivElement, requested?: number) => {
-    if (requested !== undefined) body.scrollLeft = requested;
-    const left = body.scrollLeft;
-    mirrorHorizontal(left);
-    if ($scrollLeft !== left) scrollLeft.set(left);
-  };
-
-  const flushScroll = () => {
-    scrollFrame = null;
-    const target = pendingScrollEl;
-    pendingScrollEl = null;
-    if (!target?.isConnected || target !== get(bodyScrollEl)) return;
-    const top = target.scrollTop;
-    if ($scrollTop !== top) scrollTop.set(top);
-    syncHorizontal(target);
-  };
-
-  const queueScroll = (target: HTMLDivElement) => {
-    if (!target.isConnected || target !== get(bodyScrollEl)) return;
-    mirrorHorizontal(target.scrollLeft);
-    if (pendingScrollEl !== target) pendingScrollEl = target;
-    if (scrollFrame === null) scrollFrame = requestAnimationFrame(flushScroll);
-  };
-
-  const handleScroll = (event: Event) => {
-    const target = event.currentTarget as HTMLDivElement;
-    // Native scrolling has already moved the viewport. Let Svelte update its
-    // rows in this event's microtask instead of waiting for another frame.
-    if (!resizingRows && target.isConnected && $scrollTop !== target.scrollTop) {
-      if ($pendingJump && $queryCountKnown && Math.abs($scrollTop - target.scrollTop) > 1) interruptJump();
-      scrollTop.set(target.scrollTop);
-    }
-    queueScroll(target);
-  };
-
-  // The body owns horizontal position. A delayed header event must never feed
-  // an older offset back into it; only the body and external scrollbar publish.
-  const handleHorizontalScroll = (event: Event) => {
-    const target = event.currentTarget as HTMLDivElement;
-    const body = get(bodyScrollEl);
-    if (!body || !target.isConnected) return;
-    body.scrollLeft = target.scrollLeft;
-    queueScroll(body);
-  };
-
-  const handleHorizontalKey = (event: KeyboardEvent) => {
-    if (!$bodyScrollEl || isHistoryShortcut(event)) return;
-    const previous = $bodyScrollEl.scrollLeft;
-    const next = event.key === 'ArrowLeft' ? previous - ROW_HEIGHT
-      : event.key === 'ArrowRight' ? previous + ROW_HEIGHT
-      : event.key === 'PageUp' ? previous - $bodyScrollEl.clientWidth
-      : event.key === 'PageDown' ? previous + $bodyScrollEl.clientWidth
-      : event.key === 'Home' ? 0 : event.key === 'End' ? horizontalMaximum : null;
-    if (next === null) return;
-    event.preventDefault();
-    syncHorizontal($bodyScrollEl, next);
-  };
-
   const focusColumn = (index: number) => {
     if (!$bodyScrollEl) return;
     focusedColumnId = $visibleColumns[index] ?? null;
     if (restoringTableFocus) return;
-    syncHorizontal($bodyScrollEl, horizontalScrollForColumn(index, columnLayout,
+    syncHorizontal(horizontalScrollForColumn(index, columnLayout,
       stickyWidth, $bodyScrollEl.scrollLeft, $bodyScrollEl.clientWidth));
   };
 
@@ -717,7 +568,7 @@
     const delta = rect.left < left ? Math.floor(rect.left - left)
       : rect.right > right ? Math.ceil(rect.right - right) : 0;
     // The browser can scroll the header independently when focusing its handle.
-    syncHorizontal(body, (frozen && delta ? frozenViewport.pan : header.scrollLeft) + delta);
+    syncHorizontal((frozen && delta ? frozenViewport.pan : header.scrollLeft) + delta);
   };
 
   const revealAfterResize = async (event: KeyboardEvent, columnId: string | null) => {
@@ -744,7 +595,7 @@
     const delta = rect.left < left ? Math.floor(rect.left - left)
       : rect.left + visibleWidth > right ? Math.ceil(rect.left + visibleWidth - right) : 0;
     if (delta === 0) return;
-    syncHorizontal(body, body.scrollLeft + delta);
+    syncHorizontal(body.scrollLeft + delta);
   };
 
   const clearTabFocus = () => { tabFocusPending = false; };
@@ -818,98 +669,10 @@
     void focusColumnControl(column, destination);
   };
 
-  const forwardWheel = (event: WheelEvent) => {
-    const body = get(bodyScrollEl);
-    if (!body) return;
-    const deltaX = event.deltaX || (event.shiftKey ? event.deltaY : 0);
-    const deltaY = event.shiftKey && !event.deltaX ? 0 : event.deltaY;
-    if ($pendingJump && deltaY) interruptJump();
-    if (event.currentTarget === body && !deltaX) return;
-    let handled = false;
-    if (deltaY !== 0) {
-      const previousTop = body.scrollTop;
-      body.scrollTop += deltaY;
-      handled = handled || body.scrollTop !== previousTop;
-    }
-    if (deltaX !== 0) {
-      const previousLeft = body.scrollLeft;
-      body.scrollLeft += deltaX;
-      handled = handled || body.scrollLeft !== previousLeft;
-      queueScroll(body);
-    }
-    if (handled) {
-      event.preventDefault();
-    }
-  };
-
-  const measureBody = (body: HTMLDivElement) => {
-    tableWidth.set(body.clientWidth);
-    viewportHeight.set(body.clientHeight);
-  };
-
-  const observeBody = (body: HTMLDivElement | null, observer: ResizeObserver | null) => {
-    if (!observer || body === observedScrollEl) return;
-    if (observedScrollEl) observer.unobserve(observedScrollEl);
-    observedScrollEl = body;
-    if (pendingScrollEl && pendingScrollEl !== body) {
-      if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
-      scrollFrame = null;
-      pendingScrollEl = null;
-    }
-    if (!body) return;
-    measureBody(body);
-    observer.observe(body);
-    const left = get(scrollLeft), initialLeft = body.scrollLeft, generation = get(viewGeneration);
-    void tick().then(() => {
-      if (observer !== resizeObserver || body !== get(bodyScrollEl) || !body.isConnected
-        || generation !== get(viewGeneration) || pendingScrollEl
-        || get(scrollLeft) !== left || body.scrollLeft !== initialLeft) return;
-      // The replacement grid must exist before the browser can clamp a saved
-      // horizontal position to its current columns and viewport width.
-      syncHorizontal(body, left);
-    });
-  };
-  $: observeBody($bodyScrollEl, resizeObserver);
-
-  onMount(() => {
-    const unsubscribeScroll = scrollTop.subscribe((top) => {
-      const target = $bodyScrollEl;
-      if (resizingRows || !target?.isConnected || top > maxScrollTop($totalFilteredRows, $viewportHeight, $rowHeight)
-        || Math.abs(target.scrollTop - top) <= 1) return;
-      // The queued frame reads this live element, so a Go/history move wins
-      // without discarding a horizontal gesture awaiting the same frame.
-      target.scrollTop = top;
-    });
-    resizeObserver = new ResizeObserver(() => {
-      if (resizeFrame !== null) return;
-      // Measuring the width can change the horizontal scrollbar and thus the
-      // observed height. Apply both measurements outside observer delivery.
-      resizeFrame = requestAnimationFrame(() => {
-        resizeFrame = null;
-        const body = observedScrollEl;
-        if (body?.isConnected && body === get(bodyScrollEl)) measureBody(body);
-      });
-    });
-
-    return () => {
-      columnDrag?.cancel();
-      fitReads.dispose();
-      rowResizeRevision += 1;
-      unsubscribeScroll();
-      if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
-      scrollFrame = null;
-      pendingScrollEl = null;
-      if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
-      resizeFrame = null;
-      if (resizeObserver && observedScrollEl) {
-        resizeObserver.unobserve(observedScrollEl);
-      }
-      resizeObserver?.disconnect();
-      resizeObserver = null;
-      observedScrollEl = null;
-    };
+  onDestroy(() => {
+    columnDrag?.cancel();
+    fitReads.dispose();
   });
-
 </script>
 
 <svelte:window on:keydown|capture={trackTabPress} on:pointerdown|capture={clearTabFocus} on:focusin={trackFocus} />
@@ -918,7 +681,7 @@
   data-frozen-max-pan={frozenViewport.maxPan} data-frozen-reserve={frozenViewport.reserve}>
   <div class="table-meta">
     <div class="table-meta-left">
-      {#if $queryCountKnown}
+      {#if queryCountKnown}
         <strong>{$totalFilteredRows.toLocaleString()}</strong>
         <span class="result-total">of {formatCount($totalRows, 'row')}</span>
       {:else}
@@ -938,9 +701,9 @@
       {/if}
       {#if fittingColumns}<span role="status">Fitting columns…</span>{/if}
     </div>
-    <span class="table-meta-right">Flagged {$queryCountKnown ? $filteredFlaggedCount.toLocaleString() : '—'}</span>
+    <span class="table-meta-right">Flagged {queryCountKnown ? $filteredFlaggedCount.toLocaleString() : '—'}</span>
   </div>
-  {#if $queryError && $queryCountKnown}
+  {#if $queryError && queryCountKnown}
     <div class="query-page-error" role="alert">
       <span>Some rows could not be loaded. {$queryError.message}</span>
       <button type="button" on:click={() => dispatch('retry')}>Retry</button>
@@ -977,7 +740,7 @@
           <span class="note-label">Note</span>
           <ColumnResizeHandle label="Note" width={annotationLayout.noteWidth} minWidth={MIN_MEMO_WIDTH} maxWidth={annotationLayout.maxNoteWidth}
             tabIndex={0} on:focusin={(event) => revealResizeHandle(event.target as HTMLElement, null)}
-            on:resize={(event) => dispatch('noteWidth', event.detail)}
+            on:resize={(event) => noteColumnWidth.set(event.detail.width)}
             on:fit={() => fitColumn(null)} on:keydown={noteResizeKeydown} />
         </div>
         {#each renderedColumns as column (column.id)}
@@ -1029,12 +792,12 @@
               on:keydown={(event) => resizeKeydown(event, column.id, column.index)}
               on:fit={() => fitColumn(column.id)}
               on:resizing={(event) => trackColumnResize(column.id, event.detail)}
-              on:resize={(event) => dispatch('columnWidth', { columnId: column.id, width: event.detail.width })} />
+              on:resize={(event) => columnWidths.resize([[column.id, event.detail.width]])} />
           </div>
         {/each}
       </div>
     </div>
-    {#if !$queryCountKnown}
+    {#if !queryCountKnown}
       <div class="table-query-state" role={$queryError && !$queryError.cancelled ? 'alert' : 'status'} aria-live="polite">
         {#if $queryError}
           <p>{$queryError.cancelled ? $queryError.message : 'Could not load rows.'}</p>
@@ -1042,7 +805,7 @@
         {:else}
           <p>Loading rows…</p>
         {/if}
-        {#if $queryError || $appliedResultLoading}
+        {#if $queryError || $appliedResultStatus === 'pending'}
           <button type="button" on:click={() => $queryError ? dispatch('retry') : dispatch('cancelSearch')}>
             {$queryError ? 'Retry' : 'Cancel search'}
           </button>
@@ -1082,7 +845,7 @@
           </div>
         </div>
       </div>
-      {#if $queryCountKnown && !$queryError && effectiveTotalRows === 0 && $pendingPages.size === 0}
+      {#if queryCountKnown && !$queryError && effectiveTotalRows === 0 && $pendingPages.size === 0}
         <div class="empty-rows" role="status">
           <Icon name="search" size={22} />
           <p>No rows match your filters.</p>
@@ -1105,7 +868,7 @@
         title="Scroll table horizontally (Shift+wheel or arrow keys)"
         tabindex="0"
         on:scroll={handleHorizontalScroll}
-        on:keydown={handleHorizontalKey}
+        on:keydown={event => viewport.handleHorizontalKey(event, horizontalMaximum)}
       >
         <div style={`width: ${effectiveTableWidth}px; height: 1px;`} aria-hidden="true"></div>
       </div>
@@ -1140,7 +903,7 @@
     initialFormat={$columnFormats[columnDialog.columnId]}
     samples={decodeSamples(columnDialog.columnId, virtualRows, windowGeometry.visibleStart, windowGeometry.visibleEnd)}
     on:close={closeColumnDialog}
-    on:format={event => { closeColumnDialog(); dispatch('columnFormat', event.detail); }} />
+    on:format={event => { closeColumnDialog(); setColumnFormat(event.detail); }} />
 {:else if columnDialog}
   <DateTimeFormatDialog bind:this={dateTimeEditor} {closing} projectId={columnDialog.projectId} columnId={columnDialog.columnId}
     label={$columnLabels.get(columnDialog.columnId) ?? columnDialog.columnId}
@@ -1164,7 +927,7 @@
       on:editFormat={event => openColumnDialog(event.detail)}
       on:format={(event) => {
         closeColumnMenu(true);
-        dispatch('columnFormat', event.detail);
+        setColumnFormat(event.detail);
       }}
       on:rule={(event) => { columnMenu = null; dispatch('columnRule', event.detail); }}
       on:group={(event) => { columnMenu = null; dispatch('columnGroup', event.detail); }}

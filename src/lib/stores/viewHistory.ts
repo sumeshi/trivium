@@ -1,5 +1,5 @@
 import { writable } from "svelte/store";
-import type { EditorGroup } from "./condition";
+import { rootGroup, type EditorGroup } from "./condition.ts";
 import type { GroupFilterSnapshot } from "../analysis/grouping";
 import {
   emptyHistory,
@@ -10,23 +10,19 @@ import {
   type History,
 } from "../workspace/viewState.ts";
 
+export interface HistoryRestore {
+  projectId: string | null;
+  tree: EditorGroup;
+  offset: number;
+  groupFilter?: GroupFilterSnapshot;
+}
+
 /** History has the same lifetime as its investigation. */
 export function createViewHistory(currentViewRow?: () => number) {
   const canGoBack = writable(false);
   const canGoForward = writable(false);
-  const historyRestore = writable<{
-    projectId: string | null;
-    tree: EditorGroup;
-    offset: number;
-    nonce: number;
-    groupFilter?: GroupFilterSnapshot;
-  } | null>(null);
-
-  let history: History = emptyHistory(
-    { type: "group", id: "root", kind: "and", collapsed: false, children: [] },
-    0
-  );
-  let nonce = 0;
+  const historyRestore = writable<HistoryRestore | null>(null);
+  let history: History = emptyHistory(rootGroup(), 0);
   let historyProjectId: string | null = null;
 
   /**
@@ -86,7 +82,6 @@ export function createViewHistory(currentViewRow?: () => number) {
       projectId: historyProjectId,
       tree: entry.condition,
       offset: entry.offset,
-      nonce: ++nonce,
       ...(entry.groupFilter ? { groupFilter: structuredClone(entry.groupFilter) } : {}),
     });
   }

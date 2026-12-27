@@ -6,6 +6,7 @@ import { filterSignature } from "../filters/searchScope.ts";
 import { fittedPageSize, projectedPageSize } from "../table/pageCache.ts";
 import { PREFETCH_PAGES, normalizeRow } from "../table/state.ts";
 import { errorMessage, isJobLimitError } from "../errors.ts";
+import { setHorizontalPosition } from "../table/tableViewport.ts";
 import { logicalRowAt } from "../table/virtualScroll.ts";
 import { beginPageTiming } from "../table/renderPerformance.ts";
 import type { WorkspaceController } from "./controller";
@@ -70,6 +71,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   let direction = 1;
   const failedPages = new Map<number, string>();
   let cancelledPage: number | null = null;
+  const hasResult = () => get(workspace.appliedResultStatus) === "ready";
   const pageReadsPaused = () => cancelledPage !== null;
   const publishError = () => {
     if (cancelledPage !== null) {
@@ -120,7 +122,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   };
   const clearResultCount = () => {
     // Synchronous subscribers must not see the loading placeholder as a confirmed result.
-    workspace.queryCountKnown.set(false);
+    workspace.appliedResultStatus.set(pageReadsPaused() ? "unavailable" : "pending");
     workspace.totalFilteredRows.set(0);
   };
   const resetCache = () => {
@@ -229,7 +231,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     if (owner === "viewport" && failedPages.has(page)) return;
     failedPages.delete(page);
     publishError();
-    if (!get(workspace.queryCountKnown)) workspace.appliedResultLoading.set(true);
+    if (!hasResult()) workspace.appliedResultStatus.set("pending");
     const pageColumns = [...get(workspace.pageColumns)];
     const request: PageRequest = { key, page, owner, running: false, cancelled: false, pageColumns,
       priority: owner === "viewport" ? 1 : 0, promise: Promise.resolve() };
@@ -279,13 +281,12 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                   }
                 }
                 workspace.recordTagUsage(get(workspace.appliedFilters), !!response.reads_tags);
-                if (get(workspace.resultToken) !== response.result_token && get(workspace.queryCountKnown)) {
+                if (get(workspace.resultToken) !== response.result_token && hasResult()) {
                   if (get(workspace.rowsCache).size > 0) {
                     void applyFilters(filters, false, true);
                     return true;
                   }
                   // The old result is no longer valid while we verify membership and restore the viewport.
-                  workspace.appliedResultLoading.set(true);
                   clearResultCount();
                   requireSelectionCheck();
                 }
@@ -311,8 +312,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                   workspace.selectionNeedsValidation.set(false);
                 }
                 workspace.resultToken.set(response.result_token);
-                workspace.queryCountKnown.set(true);
-                workspace.appliedResultLoading.set(false);
+                workspace.appliedResultStatus.set("ready");
                 failedPages.delete(page);
                 publishError();
                 timing?.rows(response.rows.length, Object.keys(response.rows[0]?.cells ?? {}).length);
@@ -364,7 +364,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
           const message = errorMessage(error, "Failed to load rows.");
           failedPages.set(page, message);
           publishError();
-          workspace.appliedResultLoading.set(false);
+          if (!hasResult()) workspace.appliedResultStatus.set("unavailable");
           options.notify(message);
         }
       } finally {
@@ -408,12 +408,12 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     // A new viewport outside the loaded or scheduled pages gets the slots
     // before speculative neighbors, both on open and after navigation.
     if (!wantedPages.has(page) && !get(workspace.loadedPages).has(page)) deferredPrefetch = { page };
-    return loadPage(page, { owner: get(workspace.queryCountKnown) ? "jump" : "explicit" });
+    return loadPage(page, { owner: hasResult() ? "jump" : "explicit" });
   };
 
   const ensureRangeLoaded = (start: number, end: number) => {
     if (disposed || !options.isReady() || end <= start || pageReadsPaused()
-      || (!get(workspace.queryCountKnown) && failedPages.size > 0)) return;
+      || (!hasResult() && failedPages.size > 0)) return;
     const maximum = workspace.pageAt(Math.max(get(workspace.totalFilteredRows) - 1, 0));
     const first = Math.min(maximum, Math.max(0, workspace.pageAt(start)));
     const last = Math.min(maximum, workspace.pageAt(Math.max(start, end - 1)));
@@ -516,14 +516,12 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       const owner = revision;
       return options.restoreViewport(get(workspace.totalFilteredRows), () => !disposed && revision === owner, position);
     }
-    const canLoadRows = initialize(filters, undefined, nextPosition(resetScroll, restoredRow));
-    workspace.appliedResultLoading.set(canLoadRows);
+    initialize(filters, undefined, nextPosition(resetScroll, restoredRow));
     if (resetScroll) {
       workspace.scrollTop.set(0);
-      workspace.scrollLeft.set(0);
-      const body = get(workspace.bodyScrollEl), header = get(workspace.headerScrollEl);
-      if (body) { body.scrollTop = 0; body.scrollLeft = 0; }
-      if (header) header.scrollLeft = 0;
+      const body = get(workspace.bodyScrollEl);
+      if (body) body.scrollTop = 0;
+      setHorizontalPosition(workspace, 0);
     }
     if (context && context.projectId === projectionProject && context.querySignature === signature) {
       const { page, position, resultToken } = context;
@@ -575,12 +573,11 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     void requestPage(viewportPage(), true);
   });
   const cancelResult = () => {
-    if (disposed || get(workspace.queryCountKnown) || !get(workspace.appliedResultLoading)) return;
+    if (disposed || get(workspace.appliedResultStatus) !== "pending") return;
     const first = [...pageRequests.values()].find(request => request.owner !== "viewport");
     cancelledPage = first?.page ?? viewportPage();
     cancel();
     resetCache();
-    workspace.appliedResultLoading.set(false);
   };
   const dispose = () => {
     if (disposed) return;

@@ -15,7 +15,6 @@ type ShowContext = (top: number, context: ContextPage) => Promise<void>;
 interface NavigationOptions {
   backend: Backend;
   isReady: () => boolean;
-  isFilterPending: () => boolean;
   notify: (message: string) => void;
 }
 
@@ -28,8 +27,8 @@ export function createWorkspaceNavigation(
   const { pendingJump, interruptJump } = workspace;
   const location = writable<RowLocation | null>(null);
   let disposed = false;
-  const resetLocationOnQuery = workspace.appliedResultLoading.subscribe(loading => {
-    if (loading) location.set(null);
+  const resetLocationOnQuery = workspace.appliedResultStatus.subscribe(status => {
+    if (status === "pending") location.set(null);
   });
 
   const rowOffset = () => {
@@ -65,7 +64,7 @@ export function createWorkspaceNavigation(
 
   const jumpToOriginalRow = async (number: number | undefined,
     { showContext, source, signal }: { showContext?: ShowContext; source?: () => boolean; signal?: AbortSignal } = {}) => {
-    if (disposed || signal?.aborted || !options.isReady() || options.isFilterPending() || (source && !source())) return;
+    if (disposed || signal?.aborted || !options.isReady() || (source && !source())) return;
     const status = get(workspace.resultStatus);
     if (status === "pending" || (status === "unavailable" && !source)) return;
     const total = get(workspace.totalRows);
@@ -97,7 +96,7 @@ export function createWorkspaceNavigation(
     signal?.addEventListener("abort", cancel);
     const isCurrent = () => get(pendingJump) === ticket && options.isReady() && (!source || source()) &&
       generation === get(workspace.viewGeneration) && revision === queries.revision &&
-      !options.isFilterPending() && get(workspace.resultStatus) === status &&
+      get(workspace.resultStatus) === status &&
       projectId === get(workspace.currentProjectId) && signature === liveScope;
     const readOriginal = (pageColumns: string[]) => queries.runLookup(isCurrent, requestId =>
       options.backend.queryProjectRows({
@@ -143,7 +142,7 @@ export function createWorkspaceNavigation(
           revision = queries.revision;
           signature = liveScope;
           await reload;
-          if (!isCurrent() || !get(workspace.queryCountKnown) || get(workspace.queryError)) return;
+          if (!isCurrent() || get(workspace.appliedResultStatus) !== "ready" || get(workspace.queryError)) return;
           if (result.result_token !== get(workspace.resultToken)) continue;
         }
         if (!result || position === null) {

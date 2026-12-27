@@ -12,7 +12,7 @@ globalThis.__workspace=workspace;
 workspace.projectDetail.set({project:{meta:{id:'restored-csv',total_records:5}},columns:['message','pending','blank'],column_max_chars:{},column_kinds:{message:'string'},iocs:[],});
 workspace.currentProjectId.set('restored-csv');
 workspace.totalRows.set(5);workspace.totalFilteredRows.set(5);workspace.viewportHeight.set(160);
-workspace.queryCountKnown.set(false);workspace.appliedResultLoading.set(true);
+workspace.appliedResultStatus.set('pending');
 const Table=await compileHeadless('table/DataTable');
 const table=await mountHeadless(Table);await tick();
 let state=table.$capture_state();
@@ -25,7 +25,7 @@ workspace.registerLoadedPage(0,0,[normalizeRow({row_index:0,cells:{
  flag:'critical',memo,tags:['restored'],bookmarked:true})]);
 await tick();
 assert.deepEqual(table.$capture_state().virtualRows,[],'a received cache stays hidden until the result is ready');
-workspace.queryCountKnown.set(true);workspace.appliedResultLoading.set(false);await tick();
+workspace.appliedResultStatus.set('ready');await tick();
 state=table.$capture_state();
 assert.equal(state.virtualRows.length,5);
 assert.equal(state.virtualRows[0].row.memo,memo);assert.equal(state.virtualRows[0].row.flag,'critical');
@@ -34,7 +34,7 @@ assert.ok(state.virtualRows.slice(1).every(item=>item.row===null),'known results
 const comparisons=[];
 table.$on('investigate',event=>comparisons.push(event.detail.mode));
 workspace.selectAllRows(true);
-workspace.pendingFilters.set({ filters: get(workspace.appliedFilters), resetScroll: false });await tick();
+workspace.pendingFilters.set({ resetScroll: false });await tick();
 state.compareRows();
 workspace.selectAllRows(false);
 workspace.toggleRowSelection(0);
@@ -53,7 +53,7 @@ assert.equal(table.$capture_state().cellMenu,null,'an unfetched value cannot cre
 state.openCellMenu(rightClick,state.virtualRows[0].row,'blank');
 assert.equal(table.$capture_state().cellMenu?.preview.kind,'string');
 assert.equal(table.$capture_state().cellMenu?.preview.text,'','a fetched empty value still supports exact matching');
-workspace.queryCountKnown.set(false);workspace.rowsCache.set(new Map());workspace.positionToRowIndex.set(new Map());
+workspace.appliedResultStatus.set('unavailable');workspace.rowsCache.set(new Map());workspace.positionToRowIndex.set(new Map());
 workspace.queryError.set({page:0,message:'Invalid query'});await tick();
 state=table.$capture_state();
 assert.equal(state.totalHeight,160);assert.deepEqual(state.virtualRows,[]);assert.deepEqual(state.rowSlots,[]);
@@ -75,7 +75,7 @@ let detail={project:{meta},columns,column_kinds:{c0:'string'},
 workspace.projectDetail.set(detail);workspace.currentProjectId.set('stable-table');
 workspace.columnFormatPreferences.set({c0:'+09:00'});
 workspace.totalRows.set(10000);workspace.totalFilteredRows.set(10000);
-workspace.viewportHeight.set(800);workspace.tableWidth.set(1200);workspace.queryCountKnown.set(true);
+workspace.viewportHeight.set(800);workspace.tableWidth.set(1200);workspace.appliedResultStatus.set('ready');
 const rows=start=>Array.from({length:250},(_,i)=>normalizeRow({row_index:start+i,
  cells:{c0:{kind:'string',text:String(start+i),truncated:false}},flag:'',memo:'',tags:[],bookmarked:false}));
 workspace.observeAnnotations({ revision: 0 });
@@ -410,7 +410,7 @@ for(const action of ['toggle','show-all','save-failure']){
  const project=await mountHeadless(Project,{projectDetail:detail,backend:api});
  await settle();
  const workspace=project.$capture_state().workspace;
- assert.equal(get(workspace.queryCountKnown),true);
+ assert.equal(get(workspace.appliedResultStatus),'ready');
  assert.deepEqual(requests[0].pageColumns,['c1']);
  assert.equal(get(workspace.rowsCache).get(0).cells.c2,undefined,'the opened page was fetched while c2 was hidden');
  workspace.toggleRowSelection(0);

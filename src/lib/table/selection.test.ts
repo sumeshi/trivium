@@ -23,7 +23,7 @@ test("select all covers the whole result without loading pages or storing every 
   workspace.resultToken.set("snapshot");
   workspace.selectAllRows(true);
   assert.equal(get(workspace.selectedCount), 0, "the count is not yet confirmed");
-  workspace.queryCountKnown.set(true);
+  workspace.appliedResultStatus.set("ready");
   workspace.selectAllRows(true);
   const all = get(workspace.rowSelection);
   assert.equal(all.ids.size, 0);

@@ -14,14 +14,12 @@
   import { useWorkspace } from "../../workspace/context";
   const workspace = useWorkspace();
   const {
-    editableCondition, backend, hiddenColumns, columnLabels, projectDetail, sortDirection, sortKey, columnOrder,
+    editableCondition, backend, hiddenColumns, columnLabels, projectDetail, sortDirection, sortKey, columnOrder, columnWidths,
     search, searchColumns, flagFilter, bookmarkedOnly,
   } = workspace;
 
-  export let columnWidths: ReadonlyMap<string, number> = new Map();
-  export let defaultColumnWidths: ReadonlyMap<string, number> = new Map();
   export let ready = true;
-  const dispatch = createEventDispatcher<{ columnWidths: Record<string, number>; submit: void }>();
+  const dispatch = createEventDispatcher<{ submit: void }>();
 
   let error = '';
   let notice = '';
@@ -56,7 +54,7 @@
     }
     const service = $backend, meta = $projectDetail.project.meta;
     const projectId = meta.id, sourceName = meta.source_file_name || meta.name;
-    const layout = changedPresetLayout($projectDetail.columns, get(columnOrder), columnWidths, defaultColumnWidths);
+    const layout = changedPresetLayout($projectDetail.columns, get(columnOrder), get(columnWidths), columnWidths.defaults);
     const snapshot = structuredClone({
       ...get(editableCondition),
       hiddenColumns: Array.from(get(hiddenColumns)),
@@ -136,7 +134,6 @@
     const { data, projectId } = preview;
     preview = null;
     applyPresetView(workspace, data);
-    if (data.columnWidths !== undefined) dispatch('columnWidths', { ...data.columnWidths });
     dispatch('submit');
     notice = 'Preset applied.';
     void restoreFocus(projectId, saveButton);

@@ -1,3 +1,4 @@
+import { rootGroup } from "../stores/condition.ts";
 import { appendConditionsAnd } from "./conditionFilters.ts";
 import { columnLabelList } from "../columns/columnLabelFilter.ts";
 import type { ConditionNode, QueryFilters } from "../types";
@@ -79,7 +80,7 @@ export function clearFilterInputs(workspace: Pick<WorkspaceController,
   workspace.searchColumns.set([]);
   workspace.flagFilter.set("all");
   workspace.bookmarkedOnly.set(false);
-  workspace.conditionTree.set({ type: "group", id: "root", kind: "and", collapsed: false, children: [] });
+  workspace.conditionTree.set(rootGroup());
 }
 
 /** Adding a new rule narrows an existing OR group once the value is entered. */

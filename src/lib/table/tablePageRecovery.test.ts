@@ -28,14 +28,14 @@ test('the actual table waits for the first result and reloads unblocked visible 
  workspace.projectDetail.set({project:{meta:{id:'bootstrap',total_records:276}},columns:['c1'],column_max_chars:{c1:4},column_kinds:{c1:'string'},iocs:[],});
  workspace.currentProjectId.set('bootstrap');workspace.backend.set(api);workspace.viewportHeight.set(800);
  const queries=createWorkspaceQuery(workspace,{backend:api,isReady:()=>true,restoreViewport:async()=>{},scopeChanged(){},summary(){},notify(){}});
- queries.initialize(filters(''));workspace.totalFilteredRows.set(276);workspace.queryCountKnown.set(true);
+ queries.initialize(filters(''));workspace.totalFilteredRows.set(276);workspace.appliedResultStatus.set('ready');
  workspace.registerLoadedPage(0,0,records(0).map(normalizeRow));workspace.registerLoadedPage(1,250,records(250).map(normalizeRow));
  const table=await mountHeadless(Table,{ensureRangeLoaded:queries.ensureRangeLoaded});
  const applying=queries.applyFilters(filters('keep'),true,true);await settle();
  assert.deepEqual(offsets,[0],'only the explicit first request may run while the new result count is unknown');
- assert.equal(get(workspace.queryCountKnown),false);assert.equal(table.$capture_state().rowSlots.length,0,'a held first response must not publish placeholder rows');
+ assert.equal(get(workspace.appliedResultStatus),'pending');assert.equal(table.$capture_state().rowSlots.length,0,'a held first response must not publish placeholder rows');
  release();await applying;await settle();
- assert.equal(get(workspace.queryCountKnown),true);assert.deepEqual(offsets,[0,250],'normal visible-range prefetch resumes after the first result');
+ assert.equal(get(workspace.appliedResultStatus),'ready');assert.deepEqual(offsets,[0,250],'normal visible-range prefetch resumes after the first result');
  // A prefetched page observes a change on disk while page zero stays on screen.
  revision=1;
  await queries.requestPage(1,true);await settle();
@@ -111,7 +111,7 @@ for(const succeeds of [false,true]){
  workspace.currentProjectId.set('case');workspace.backend.set(api);
  const queries=createWorkspaceQuery(workspace,{backend:api,isReady:()=>true,restoreViewport:async()=>{},scopeChanged(){},summary(){},notify(){}});
  queries.initialize({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null});
- workspace.queryCountKnown.set(true);workspace.totalFilteredRows.set(251);
+ workspace.appliedResultStatus.set('ready');workspace.totalFilteredRows.set(251);
  const height=get(workspace.rowHeight);workspace.viewportHeight.set(height);workspace.scrollTop.set(maxScrollTop(251,height,height));
  const cached=records.map(normalizeRow);workspace.registerLoadedPage(0,0,[normalizeRow(row(0))]);workspace.registerLoadedPage(1,250,cached);
  const table=await mountHeadless(Table,{ensureRangeLoaded:queries.ensureRangeLoaded});
@@ -250,7 +250,7 @@ test('a failed new query clears the previous spacer and placeholder rows from th
  queries.initialize(filters(''));
  const initial = queries.requestPage(0); await settle(); await initial;
  assert.equal(get(workspace.totalFilteredRows), 21);
- assert.equal(get(workspace.queryCountKnown), true);
+ assert.equal(get(workspace.appliedResultStatus), 'ready');
  workspace.selectAllRows(true);
  const table = await mountHeadless(Table, {ensureRangeLoaded: queries.ensureRangeLoaded});
  await settle();

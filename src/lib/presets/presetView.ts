@@ -25,10 +25,6 @@ export function changedPresetLayout(
   return layout;
 }
 
-export function presetColumnWidths(widths: Record<string, number>) {
-  return Object.entries(widths).map(([id, width]) => [id, clampDataWidth(width)] as const);
-}
-
 export function presetPreview(preset: PresetData, labels: ReadonlyMap<string, string>, currentSearchColumns: string[]) {
   const { filters, sortKey, sortDirection, columnOrder, columnWidths } = preset;
   const summary = describeAppliedFilters({
@@ -47,14 +43,14 @@ export function presetPreview(preset: PresetData, labels: ReadonlyMap<string, st
     ["Sort", sortKey ? `${names([sortKey])} ${sortDirection === "desc" ? "↓" : "↑"}` : "None"]);
   if (columnOrder) items.push(["Column order", names(columnOrder) || "Source order"]);
   if (columnWidths) {
-    const widths = presetColumnWidths(columnWidths).map(([id, width]) => `${names([id])} ${width}px`);
+    const widths = Object.entries(columnWidths).map(([id, width]) => `${names([id])} ${clampDataWidth(width)}px`);
     items.push(["Column widths", widths.join(", ") || "Default"]);
   }
   return items;
 }
 
 type PresetWorkspace = Pick<WorkspaceController,
-  "conditionTree" | "hiddenColumns" | "sortKey" | "sortDirection" | "sortRevision" | "columnOrder"
+  "conditionTree" | "hiddenColumns" | "sortKey" | "sortDirection" | "sortRevision" | "columnOrder" | "columnWidths"
   | "search" | "searchColumns" | "flagFilter" | "bookmarkedOnly">;
 
 /** Apply exactly the view fields saved by the preset, in this case only. */
@@ -67,6 +63,7 @@ export function applyPresetView(workspace: PresetWorkspace, preset: Omit<PresetD
   }
   workspace.conditionTree.set(presetTree(preset.condition, preset.patterns));
   workspace.hiddenColumns.set(new Set(preset.hiddenColumns));
+  if (preset.columnWidths !== undefined) workspace.columnWidths.apply(preset.columnWidths);
   if (preset.columnOrder !== undefined) workspace.columnOrder.set([...preset.columnOrder]);
   const nextDirection = preset.sortDirection === "desc" ? "desc" : "asc";
   const nextKey = preset.sortKey ?? null;

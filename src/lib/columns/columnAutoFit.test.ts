@@ -49,8 +49,7 @@ const open = async workspace => {
   workspace.bodyScrollEl.set(body);
   workspace.headerScrollEl.set(header);
   const table = await mountHeadless(Table);
-  const events = [], errors = [];
-  table.$on('columnWidths', event => events.push(event.detail));
+  const errors = [];
   table.$on('notify', event => errors.push(event.detail.message));
   const trigger = { isConnected: true, closest: () => headers[0], focus: () => { document.activeElement = trigger; } };
   const fit = async () => {
@@ -58,7 +57,7 @@ const open = async workspace => {
     await tick();
     await table.$capture_state().fitColumns();
   };
-  return { table, events, errors, fit, trigger };
+  return { table, errors, fit, trigger };
 };
 const text = value => ({ kind: 'string', text: value });
 const data = index => ({ row_index: index, cells: {
@@ -89,20 +88,15 @@ const backend = {
 };
 const project = await mountHeadless(await compileHeadless('ProjectView'), { projectDetail: detail, backend });
 await settle();
-const { workspace, changeColumnWidths } = project.$capture_state();
-const { table, events, errors, fit, trigger } = await open(workspace);
-table.$on('columnWidths', event => changeColumnWidths(event.detail));
-const single = [];
-table.$on('columnWidth', event => single.push(event.detail));
+const { workspace } = project.$capture_state();
+const { table, errors, fit, trigger } = await open(workspace);
 table.$capture_state().fitColumn('a');
-assert.deepEqual(single, [{ columnId: 'a', width: 175 }]);
+assert.equal(get(workspace.columnWidths).get('a'), 175);
 await fit();
 assert.deepEqual(errors, []);
 assert.equal(document.activeElement, trigger);
 assert.equal(table.$capture_state().columnMenu, null);
-assert.equal(events.length, 1);
 const measured = { a: 175, b: 168, time: 186, wide: MAX_DATA_WIDTH, tiny: 80, label: 121 };
-assert.deepEqual(Object.fromEntries(events[0]), measured);
 assert.equal(reads.length, 1, 'the original page already included every preview');
 await project.saveBeforeTabClose();
 assert.deepEqual(writes.at(-1).columnWidths, { ...measured, hidden: 470 });
@@ -119,10 +113,11 @@ const workspace = createWorkspaceController();
 const columns = ['a', 'b', 'tiny', ...Array.from({ length: 200 }, (_, i) => 'field' + i)];
 workspace.projectDetail.set({ project: { meta: { id: 'case', total_records: 10 } }, columns, column_kinds: {} });
 workspace.currentProjectId.set('case');
+workspace.columnWidths.initialize(get(workspace.projectDetail));
 workspace.sortKey.set('b');
 workspace.appliedFilters.update(filters => ({ ...filters, search: 'needle' }));
 workspace.totalFilteredRows.set(5);
-workspace.queryCountKnown.set(true);
+workspace.appliedResultStatus.set('ready');
 workspace.resultToken.set('snapshot');
 // A horizontal scroll can expose a heading before its preview arrives.
 rows[0].querySelectorAll()[0].getAttribute = () => 'true';
@@ -140,13 +135,14 @@ workspace.backend.set({ cancelRequest: async () => 0, queryProjectRows: async ar
     row_index, cells: Object.fromEntries(args.pageColumns.map(id => [id, text(row_index === 8 ? 'twelve chars' : 'x')]))
   })) };
 } });
-const { table, events, errors, fit } = await open(workspace);
+const { table, errors, fit } = await open(workspace);
 await fit();
 assert.equal(calls.length, 1);
 const { offset, limit, sortKey, search, pageColumns } = calls[0];
 assert.deepEqual([offset, limit, sortKey, search], [1, 3, 'b', 'needle']);
 assert.deepEqual(pageColumns, ['a', ...columns.slice(3)]);
-assert.equal(events[0].get('field199'), 122);
+const measured = get(workspace.columnWidths);
+assert.equal(measured.get('field199'), 122);
 changed = true;
 await fit();
 assert.match(errors[0], /visible rows changed/);
@@ -158,7 +154,7 @@ workspace.hiddenColumns.set(new Set(['field199']));
 await tick();
 delay.resolve();
 await pending;
-assert.equal(events.length, 1, 'a changed layout cannot receive stale widths');
+assert.equal(get(workspace.columnWidths), measured, 'a changed layout cannot receive stale widths');
 assert.equal(errors.length, 1);
 workspace.totalFilteredRows.set(0);
 await fit();

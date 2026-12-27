@@ -35,8 +35,6 @@
     isExporting, projectDetail, columnLabels, conditionTree, search, addTagFilter, makeGroupRulesEditable,
   } = workspace;
 
-  export let columnWidths: ReadonlyMap<string, number> = new Map();
-  export let defaultColumnWidths: ReadonlyMap<string, number> = new Map();
   export let extractPending: ExtractPending | null = null;
   export let extractError: string | null = null;
   export let extractSession: ExtractPanelState | null = null;
@@ -464,8 +462,7 @@
             <TimelinePanel {resultReady} bind:column={analysisInputs.timeline.column} bind:view={analysisInputs.timeline.view}
               bind:viewport={analysisInputs.timeline.viewport} on:submit />
           {:else if activeTool === 'presets'}
-            <PresetControls bind:this={presetControls} ready={groupReady} {columnWidths} {defaultColumnWidths}
-              on:submit on:columnWidths={(event) => dispatch('columnWidths', event.detail)} />
+            <PresetControls bind:this={presetControls} ready={groupReady} on:submit />
           {:else if activeTool === 'bulk'}
             <BulkControls />
           {:else if activeTool === 'tags'}

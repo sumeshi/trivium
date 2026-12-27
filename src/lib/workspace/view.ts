@@ -5,14 +5,13 @@ import type { WorkspaceController } from "./controller";
 import type { ViewSaveFeedback, ViewSaveNotice, ViewWriter, WorkspaceSession, WorkspaceViewport } from "./session";
 import { cloneTree, type SavedView } from "./viewState.ts";
 import { saveWorkspaceView, waitForWorkspaceSave } from "./session.ts";
+import { rootGroup } from "../stores/condition.ts";
 import { restoreView } from "./viewStateMapping.ts";
 import { pruneGroupGranularities, type GroupPanelState } from "../analysis/grouping.ts";
 
 interface ViewOptions {
   backend: Backend;
   isReady: () => boolean;
-  columnWidths: () => Map<string, number>;
-  noteColumnWidth?: () => number;
   groupPanel?: () => GroupPanelState | undefined;
   logicalRow: () => number;
   scrollLeft: () => number;
@@ -61,6 +60,28 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
   const canSave = () => !disposed && writable && writer.revision !== null && options.isReady();
   const canFlush = (projectId: string | null): projectId is string =>
     !!projectId && canSave() && projectId === get(workspace.currentProjectId);
+
+  function restoreControls(saved: SavedView | null, session?: WorkspaceSession | null) {
+    workspace.qualifiedSearch.set(session?.qualifiedSearch);
+    workspace.restoreViewConditions(saved ? cloneTree(saved.condition) : rootGroup());
+    workspace.restoreGroupFilter(saved?.groupPanel?.filter);
+    if (saved?.groupPanel?.filter && !get(workspace.groupSelection)) {
+      notify("Saved group selection no longer matches the filter. Review the restored Rules.");
+    }
+    workspace.search.set(saved?.search ?? "");
+    workspace.searchColumns.restore(saved ?? { searchColumns: [] });
+    workspace.flagFilter.set(saved?.flagFilter ?? "all");
+    workspace.bookmarkedOnly.set(saved?.bookmarkedOnly ?? false);
+    workspace.hiddenColumns.set(new Set(saved?.hiddenColumns ?? []));
+    workspace.frozenThrough.set(saved?.frozenThrough);
+    workspace.columnOrder.set(saved?.columnOrder ?? []);
+    workspace.columnFormatPreferences.set(saved?.columnFormats ?? {});
+    workspace.sortKey.set(saved?.sortKey ?? null);
+    workspace.sortDirection.set(saved?.sortDirection ?? "asc");
+    if (saved) workspace.columnWidths.apply(saved.columnWidths);
+    if (saved?.noteColumnWidth !== undefined) workspace.columnWidths.note.set(saved.noteColumnWidth);
+  }
+
   const buildViewState = (logicalRow = viewportSnapshot().logicalRow): ViewState => {
     const panel = options.groupPanel?.();
     const groupPanel = panel && {
@@ -78,8 +99,8 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       sortDirection: get(workspace.sortDirection),
       hiddenColumns: Array.from(get(workspace.hiddenColumns)),
       ...(get(workspace.frozenThrough) !== undefined ? { frozenThrough: get(workspace.frozenThrough) } : {}),
-      columnWidths: Object.fromEntries(options.columnWidths()),
-      ...(options.noteColumnWidth ? { noteColumnWidth: options.noteColumnWidth() } : {}),
+      columnWidths: Object.fromEntries(get(workspace.columnWidths)),
+      noteColumnWidth: get(workspace.columnWidths.note),
       columnOrder: [...get(workspace.columnOrder)],
       columnFormats: { ...get(workspace.columnFormatPreferences) },
       ...(groupPanel ? { groupPanel } : {}),
@@ -152,7 +173,8 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     for (const store of [workspace.search, workspace.searchColumns, workspace.flagFilter,
       workspace.bookmarkedOnly, workspace.sortKey, workspace.sortDirection,
       workspace.hiddenColumns, workspace.frozenThrough, workspace.conditionTree, workspace.groupSelection,
-      workspace.scrollTop, workspace.scrollLeft, workspace.columnOrder, workspace.columnFormatPreferences]) {
+      workspace.scrollTop, workspace.scrollLeft, workspace.columnOrder, workspace.columnFormatPreferences,
+      workspace.columnWidths, workspace.columnWidths.note]) {
       let initial = true;
       subscriptions.push(store.subscribe(() => {
         if (initial) { initial = false; return; }
@@ -215,6 +237,6 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     suspended = value;
     if (value) cancelScheduled();
   };
-  return { buildViewState, snapshotSession, canFlush, flushPersist, schedulePersist, watch, cancelScheduled,
+  return { restoreControls, buildViewState, snapshotSession, canFlush, flushPersist, schedulePersist, watch, cancelScheduled,
     suspendPersistence, loadSavedView, markRestored, markRestoredRow };
 }

@@ -11,11 +11,6 @@ import { ERROR_MESSAGES } from "../errors.ts";
 import { flushAllSaves } from "./saveDrain.ts";
 import type { GroupPanelState } from "../analysis/grouping.ts";
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((yes) => { resolve = yes; });
-  return { promise, resolve };
-}
 function detail(id: string): LoadProjectResponse {
   return { project: { meta: { description: null, source_sha256: null, source_file_name: null, source_format: null, source_size: null, source_path: null, created_with_version: "0.8.0", has_json_types: false, columns: [], id, name: id, created_at: "2026", total_records: 5199, flagged_records: 0 } }, columns: ["c1"], column_max_chars: {},
     column_kinds: {}, iocs: [] };
@@ -31,10 +26,13 @@ function setup(api: Partial<Backend> = {}, id = "view-test", groupPanel?: () => 
     saveViewState: async ({ state }: { state: ViewState }) => { writes.push(state); return "saved"; }, ...api } as Backend;
   const workspace = createWorkspaceController();
   workspace.currentProjectId.set(id);
-  workspace.projectDetail.set(detail(id));
+  const project = detail(id);
+  workspace.projectDetail.set(project);
+  workspace.columnWidths.initialize(project);
+  workspace.columnWidths.apply({ c1: 155 });
+  workspace.columnWidths.note.set(154);
   workspace.setHistoryProject(id);
   const view = createWorkspaceView(workspace, { backend, isReady: () => true,
-    columnWidths: () => new Map([["c1", 155]]), noteColumnWidth: () => 154,
     groupPanel,
     logicalRow: () => 2999, scrollLeft: () => 200,
     signature: () => "applied scope", notify: (message) => notices.push(message) });
@@ -215,7 +213,7 @@ test("session restores bypass disk while preserving read-only view protection", 
 test("Reload only replaces a clean tab when a different saved revision can be read", async () => {
   const id = "reload";
   let disk: LoadViewStateResult = { status: "ok", revision: "one", state: saved() };
-  const gate = deferred<string>();
+  const gate = Promise.withResolvers<string>();
   const { workspace, view } = setup({ loadViewState: async () => disk, saveViewState: () => gate.promise }, id);
   await view.loadSavedView(detail(id), null, () => true);
   workspace.search.set("restored");
@@ -387,7 +385,7 @@ test("protecting unsupported view settings still allows annotations to be saved"
 });
 
 test("a late view restore cannot revive a disposed case or publish warnings into its replacement", async () => {
-  const gate = deferred<LoadViewStateResult>();
+  const gate = Promise.withResolvers<LoadViewStateResult>();
   const a = setup({ loadViewState: () => gate.promise }, "old-view");
   const restoring = a.view.loadSavedView(detail("old-view"), null, () => true);
   await Promise.resolve(); await Promise.resolve();
@@ -429,7 +427,7 @@ test("scroll and control changes save one latest view after idle and unsubscribe
 test("strict close waits for identical saves and preserves a revert queued during another write", async () => {
   const id = "pending-view";
   const writes: string[] = [];
-  const held = deferred<void>();
+  const held = Promise.withResolvers<void>();
   const { workspace, view } = setup({ saveViewState: async ({ state }) => {
     writes.push(state.search);
     await held.promise;
@@ -457,9 +455,9 @@ test("a tab switch during Back keeps the history row instead of the outgoing vie
   const body = { isConnected: true, scrollTop: 34 * height, clientHeight: 320 };
   workspace.bodyScrollEl.set(body as HTMLDivElement);
   workspace.totalFilteredRows.set(5199);
-  workspace.queryCountKnown.set(true);
+  workspace.appliedResultStatus.set("ready");
   view.watch();
-  const restore = { filters: get(workspace.filterInputs), resetScroll: false, restoredRow: 2999 };
+  const restore = { resetScroll: false, restoredRow: 2999 };
   workspace.pendingFilters.set(restore);
   const pending = view.snapshotSession()!;
   assert.equal(pending.view.logicalRow, 2999);
@@ -467,9 +465,9 @@ test("a tab switch during Back keeps the history row instead of the outgoing vie
   assert.equal(pending.viewport, undefined);
 
   workspace.pendingFilters.set(null);
-  workspace.appliedResultLoading.set(true);
+  workspace.appliedResultStatus.set("pending");
   assert.equal(view.snapshotSession()?.viewport, undefined);
-  workspace.appliedResultLoading.set(false);
+  workspace.appliedResultStatus.set("ready");
   body.scrollTop = 2999 * height + 5;
   assert.deepEqual(view.snapshotSession()?.viewport, {
     top: body.scrollTop, height: body.clientHeight, rowHeight: height, totalRows: 5199,
@@ -492,7 +490,7 @@ test("tab teardown preserves the last live viewport ahead of its published store
   let signature = "first";
   const view = createWorkspaceView(workspace, {
     backend: { saveViewState: async ({ state }: { state: ViewState }) => { writes.push(state); return "saved"; } } as unknown as Backend,
-    isReady: () => true, columnWidths: () => new Map(), signature: () => signature,
+    isReady: () => true, signature: () => signature,
     logicalRow: () => Math.floor((body.isConnected ? body.scrollTop : get(workspace.scrollTop)) / 32),
     scrollLeft: () => body.isConnected ? body.scrollLeft : get(workspace.scrollLeft), notify: () => {},
   });
@@ -597,7 +595,7 @@ test("a busy storage queue leaves the same view eligible for retry without recor
 test("a pending autosave and its final flush share one failure notice unless close owns the warning", async () => {
   for (const switching of [true, false]) {
     const id = switching ? "switching" : "closing";
-    const gate = deferred<void>();
+    const gate = Promise.withResolvers<void>();
     let writes = 0;
     const { workspace, view, notices } = setup({ saveViewState: async () => {
       writes++;
@@ -645,7 +643,7 @@ test("a strict close retries failed changes but accepts a revert to the last con
 
 test("queued view saves advance the same writer and keep conflicting edits local until the tab is reopened", async () => {
   const attempts: string[] = [];
-  const gate = deferred<string>();
+  const gate = Promise.withResolvers<string>();
   let revision = "first";
   const id = "shared-view";
   const { workspace, view, notices } = setup({
@@ -683,7 +681,7 @@ test("queued view saves advance the same writer and keep conflicting edits local
 
 test("a copied tab inherits the final teardown revision but never advances a stale copy", async () => {
   const id = "copied-view";
-  const gate = deferred<string>();
+  const gate = Promise.withResolvers<string>();
   const original = setup({
     loadViewState: async () => ({ revision: "first", state: null, status: "missing" }),
     saveViewState: async () => gate.promise,

@@ -23,7 +23,7 @@ const footer = {scrollLeft: 1200};
 workspace.bodyScrollEl.set(body);
 workspace.headerScrollEl.set(header);
 const table = await mountHeadless(await compileHeadless('table/DataTable'));
-table.$inject_state({horizontalScrollEl: footer});
+table.$inject_state({horizontalScrollEl: footer});await tick();
 const {revealResizeHandle, revealAfterResize, revealRowNoteControl, trackTabPress, clearTabFocus, trackFocus} = table.$capture_state();
 const offscreen = {getBoundingClientRect: () => ({left: -782, right: -775})};
 revealResizeHandle(offscreen, null);
@@ -91,7 +91,7 @@ document.activeElement = rowNote;
 table.focusSourceRow(42, recycled);
 assert.equal(document.activeElement, rowNote, 'a later focus change wins');
 
-workspace.queryCountKnown.set(true);
+workspace.appliedResultStatus.set('ready');
 await tick();
 const replacement = Object.assign(new HTMLElement(), target);
 body.focus = () => { document.activeElement = body; };
@@ -113,7 +113,7 @@ body.querySelector = selector => selector.includes('data-row-index="42"') ? row
 openDetail();
 workspace.expandedCell.set(null);
 assert.equal(document.activeElement, replacement, 'an opener in the offscreen buffer uses the same fallback');
-workspace.queryCountKnown.set(false);
+workspace.appliedResultStatus.set('pending');
 await tick();
 assert.equal(document.activeElement, body, 'a late refresh moves focus off disappearing cells');
 body.querySelector = () => null;
@@ -133,7 +133,7 @@ table.$destroy();
 workspace.dispose();
 `));
 
-test('remounted table bodies replace observed nodes and clamp retained horizontal positions', () => runSvelteTest(String.raw`
+test('table resizes preserve the visible rows and remounts restore the horizontal position', () => runSvelteTest(String.raw`
 import { get } from 'svelte/store';
 import { flushSync } from 'svelte';
 import { createWorkspaceController } from './src/lib/workspace/controller.ts';
@@ -155,17 +155,41 @@ const fixture=async()=>{
  const columns=Array.from({length:120},(_,index)=>'c'+index);
  workspace.projectDetail.set({project:{meta:{id:'wide',total_records:8}},columns,column_max_chars:{},column_kinds:{},iocs:[]});
  workspace.currentProjectId.set('wide');workspace.totalRows.set(8);workspace.totalFilteredRows.set(8);
- workspace.queryCountKnown.set(true);workspace.scrollLeft.set(2000);
+ workspace.appliedResultStatus.set('ready');workspace.scrollLeft.set(2000);
  const old=body(1000,20_000);old.scrollLeft=2000;
  workspace.bodyScrollEl.set(old);workspace.headerScrollEl.set({scrollLeft:2000});
- const table=await mountHeadless(Table);
- const observed=new Set([old]),unobserved=[];
- const observer={observe(node){observed.add(node);},unobserve(node){observed.delete(node);unobserved.push(node);},disconnect(){observed.clear();}};
- // Browser setup is deferred by the shared headless harness. Seed its initial
- // mounted observation, then exercise the real reactive remount transitions.
- table.$inject_state({resizeObserver:observer,observedScrollEl:old});await settle();
- return {workspace,columns,table,old,observed,unobserved};
+ const observed=new Set(),unobserved=[];let resize;
+ globalThis.ResizeObserver=class {
+  constructor(callback){resize=callback;}
+  observe(node){observed.add(node);}
+  unobserve(node){observed.delete(node);unobserved.push(node);}
+  disconnect(){observed.clear();}
+ };
+ const table=await mountHeadless(Table);await settle();
+ return {workspace,columns,table,old,observed,unobserved,resize};
 };
+{
+ const {workspace,table,old,resize}=await fixture();
+ workspace.totalFilteredRows.set(1_000_000);workspace.scrollTop.set(4_000_000);await settle();
+ const anchor=table.$capture_state().windowGeometry.visibleStart;
+ const size=height=>{old.clientHeight=height;resize();};
+ size(0);flushFrames();await settle();
+ size(540);flushFrames();await settle();
+ assert.equal(get(workspace.viewportHeight),540);
+ assert.equal(table.$capture_state().windowGeometry.visibleStart,anchor,'compressed rows keep their position');
+ size(320);workspace.scrollTop.set(2_000_000);flushFrames();await settle();
+ assert.equal(old.scrollTop,2_000_000,'a newer navigation wins over a queued resize');
+ const bottom=table.$capture_state().totalHeight-540;
+ workspace.scrollTop.set(table.$capture_state().totalHeight-320);
+ old.scrollTop=bottom; // The browser clamps before ResizeObserver runs.
+ size(540);flushFrames();await settle();
+ assert.equal(old.scrollTop,bottom,'the browser-clamped bottom is not remapped twice');
+ assert.equal(get(workspace.scrollTop),bottom);
+ size(320);old.scrollTop=bottom+220;table.$capture_state().handleScroll({currentTarget:old});
+ await settle();flushFrames();await settle();
+ assert.equal(old.scrollTop,bottom+220,'the previous maximum cannot clamp a shrinking viewport');
+ table.$destroy();workspace.dispose();
+}
 {
  const {workspace,columns,table,old,observed,unobserved}=await fixture();
  old.isConnected=false;workspace.bodyScrollEl.set(null);workspace.headerScrollEl.set(null);

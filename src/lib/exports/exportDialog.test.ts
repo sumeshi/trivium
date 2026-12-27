@@ -171,15 +171,14 @@ for(const selected of [false,true]){
  const id='export-'+selected;
  const detail={project:{meta:{id,name:id,total_records:2,flagged_records:0}},
   columns:['c1'],column_kinds:{c1:'string'},column_max_chars:{},iocs:[]};
- let release,refreshed,revision=0;
- const held=new Promise(resolve=>{release=resolve;});
- const updated=new Promise(resolve=>{refreshed=resolve;});
+ let revision=0;
+ const write=Promise.withResolvers(),refresh=Promise.withResolvers();
  const applied=[];
  const backend={loadViewState:async()=>({status:'missing'}),saveViewState:async()=>{},cancelRequest:async()=>0,
   bulkApply:async args=>{applied.push([args.target,args.expectedResultToken]);return {updated:0};},
   queryProjectRows:async args=>{
    const remaining=args.flagFilter==='none' && revision ? [1] : [0,1];
-   if(revision)refreshed();
+   if(revision)await refresh.promise;
    return {offset:0,total_rows:2,total_filtered_rows:remaining.length,result_token:"rows-"+revision,rows:remaining.map(row_index=>({
     row_index,cells:{},flag:'',memo:'',tags:[],bookmarked:false
    })),annotated_total:revision,annotated_filtered:0,annotation_revision:revision,matching_selected_row_ids:[]};
@@ -197,7 +196,7 @@ for(const selected of [false,true]){
   await panel.$capture_state().run('apply');
  };
  const saving=queueAnnotationWrite(id,async()=>{
-  await held;
+  await write.promise;
   revision++;
   markAnnotationsChanged(id,{previousFlag:'',flag:'critical',bookmarked:false,bookmarkChanged:false,tagsChanged:false});
  });
@@ -212,13 +211,14 @@ for(const selected of [false,true]){
  await apply('all');
  assert.deepEqual(applied,[['all',undefined]],'only All rows is independent of the pending result');
  applied.length=0;
- release();await saving;
+ write.resolve();await saving;
+ assert.match(state().workspace.captureRows('filtered'),/Wait for annotation changes/);
  state().openExportDialog();
- assert.equal(state().exportSnapshot,null,'refresh queued but not started');
+ assert.equal(state().exportSnapshot,null,'refresh has not returned');
  await apply();
- assert.match(panel.$capture_state().error,/Wait for annotation changes/);
+ assert.equal(panel.$capture_state().cannotApply,true);
  assert.deepEqual(applied,[]);
- await updated;await turn();
+ refresh.resolve();await turn();
  const {promise:pendingNote,resolve:finishNote}=Promise.withResolvers();
  const note=queueAnnotationWrite(id,()=>pendingNote,{affectsFilters:false});
  await apply();

@@ -184,7 +184,7 @@ globalThis.__workspace = workspace;
 workspace.currentProjectId.set('case');
 workspace.observeAnnotations({ revision: 0 });
 workspace.projectDetail.set({project:{meta:{id:'case',total_records:1}},columns:[]});
-workspace.queryCountKnown.set(true);
+workspace.appliedResultStatus.set('ready');
 workspace.totalFilteredRows.set(1);
 workspace.backend.set(createBackend());
 const Panel = await compileHeadless('annotations/BulkControls');
@@ -259,7 +259,7 @@ for(const operation of ['undo','apply']){
   const workspace=createWorkspaceController();globalThis.__workspace=workspace;
   workspace.currentProjectId.set('case');
   workspace.projectDetail.set({project:{meta:{id:'case',source_file_name:'origin.csv',total_records:1}},columns:[]});
-  workspace.queryCountKnown.set(true);workspace.totalFilteredRows.set(1);
+  workspace.appliedResultStatus.set('ready');workspace.totalFilteredRows.set(1);
   workspace.backend.set({bulkUndo:()=>pending,bulkApply:()=>pending});
   const panel=await mountHeadless(Panel);
   if(operation==='apply'){panel.$capture_state().chooseFlag('critical');await tick();}
@@ -267,7 +267,7 @@ for(const operation of ['undo','apply']){
   assert.equal(get(workspace.bulkEditor).busy,true,'the accepted operation is pending');
   if(operation==='apply') assert.equal(get(workspace.bulkEditor).draft.flag,'critical','keep the edit until success');
   if(mode==='query-changed')workspace.search.set('different query');
-  if(mode==='query-loading'){workspace.queryCountKnown.set(false);workspace.appliedResultLoading.set(true);}
+  if(mode==='query-loading')workspace.appliedResultStatus.set('pending');
   if(mode==='other-case')workspace.currentProjectId.set('other');
   if(mode==='drawer-closed')panel.$destroy();
   if(mode==='disposed')workspace.dispose();
@@ -307,7 +307,7 @@ for(const [target,changeProject,selectionOnly] of [
  const owner='origin-'+target+changeProject+selectionOnly;
  workspace.currentProjectId.set(owner);
  workspace.projectDetail.set({project:{meta:{id:owner,total_records:2}},columns:['c1']});
- workspace.queryCountKnown.set(true);workspace.totalFilteredRows.set(2);
+ workspace.appliedResultStatus.set('ready');workspace.totalFilteredRows.set(2);
  workspace.rowSelection.set({ ids: new Set([0]) });
  workspace.appliedFilters.update(filters=>({...filters,search:'old search',searchColumns:['c1']}));
  workspace.backend.set(createBackend());
@@ -364,7 +364,7 @@ for (const mode of ['during', 'after', 'reopened', 'selection', 'undo', 'rows', 
   globalThis.__workspace = workspace;
   workspace.currentProjectId.set('case');
   workspace.resultToken.set('original');
-  workspace.queryCountKnown.set(true);
+  workspace.appliedResultStatus.set('ready');
   workspace.totalFilteredRows.set(2);
   workspace.rowSelection.set({ ids: new Set([0]) });
   const write = Promise.withResolvers();
@@ -403,11 +403,11 @@ for (const mode of ['during', 'after', 'reopened', 'selection', 'undo', 'rows', 
   if (mode === 'reopened') panel.$destroy();
   if (mode === 'rows' || mode === 'rowsDuring') {
     const refresh = async token => {
-      workspace.queryCountKnown.set(false);
+      workspace.appliedResultStatus.set('pending');
       workspace.resultToken.set(undefined);
       await tick();
       workspace.resultToken.set(token);
-      workspace.queryCountKnown.set(true);
+      workspace.appliedResultStatus.set('ready');
       await tick();
     };
     if (mode === 'rows') {
@@ -445,7 +445,7 @@ mockIPC(async command=>{
 });
 const workspace=createWorkspaceController();globalThis.__workspace=workspace;
 workspace.currentProjectId.set('case');workspace.projectDetail.set({project:{meta:{id:'case',total_records:1}},columns:[]});
-workspace.queryCountKnown.set(true);workspace.totalFilteredRows.set(1);workspace.backend.set(createBackend());
+workspace.appliedResultStatus.set('ready');workspace.totalFilteredRows.set(1);workspace.backend.set(createBackend());
 const Panel=await compileHeadless('annotations/BulkControls');const panel=await mountHeadless(Panel);
 panel.$capture_state().chooseFlag('critical');await tick();
 const applying=panel.$capture_state().run('apply');
@@ -454,9 +454,9 @@ assert.deepEqual(calls,['bulk_preview','bulk_update'],'the backend dispatched th
 workspace.search.set('a later search');
 rejectWrite(Error('synthetic database write failed'));await applying;await tick();
 assert.equal(panel.$capture_state().error,'synthetic database write failed');
-workspace.queryCountKnown.set(false);
+workspace.appliedResultStatus.set('pending');
 workspace.resultToken.set('later results');
-workspace.queryCountKnown.set(true);
+workspace.appliedResultStatus.set('ready');
 await tick();
 assert.equal(panel.$capture_state().error,'synthetic database write failed','the query result must not dismiss the failure');
 assert.equal(get(workspace.bulkEditor).draft.flag,'critical');

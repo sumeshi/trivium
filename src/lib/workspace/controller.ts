@@ -1,5 +1,5 @@
 import { createWorkspaceState } from "./state.ts";
-import { createConditionState } from "../stores/condition.ts";
+import { createConditionState, rootGroup } from "../stores/condition.ts";
 import { createViewHistory } from "../stores/viewHistory.ts";
 import { createOwnedRequests } from "./requests.ts";
 import { derived, get } from "svelte/store";
@@ -14,7 +14,6 @@ import { emptySelection, type RowSnapshot } from "../table/selection.ts";
 /** A mounted investigation owns data; inactive tabs retain only snapshots. */
 export function createWorkspaceController(
   onIocsSaved: (projectId: string, entries: IocEntry[]) => void = () => {},
-  annotationRefreshPending = () => false,
   bulkEditor = createBulkEditor(),
   currentViewRow?: () => number,
   tabName?: (id: string) => string,
@@ -54,7 +53,7 @@ export function createWorkspaceController(
       selection: emptySelection(), selectedCount: 0, totalFilteredRows: get(state.totalRows),
     };
     const id = get(state.currentProjectId);
-    if (id && state.resultDependsOnAnnotations() && (annotationRefreshPending() || hasPendingFilterWrites(id))) {
+    if (id && state.resultDependsOnAnnotations() && (get(state.pendingFilters)?.annotations || hasPendingFilterWrites(id))) {
       return "Wait for annotation changes to finish.";
     }
     const status = get(state.resultStatus);
@@ -92,7 +91,7 @@ export function createWorkspaceController(
       cleanups.clear();
       iocEditor.dispose();
       state.dispose();
-      const empty = { type: "group" as const, id: "root", kind: "and" as const, collapsed: false, children: [] };
+      const empty = rootGroup();
       conditions.conditionTree.set(empty);
       history.setHistoryProject(null);
       history.resetHistory(empty, 0);

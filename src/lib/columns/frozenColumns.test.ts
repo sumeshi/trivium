@@ -121,7 +121,7 @@ test("per-case pin state survives save/reload and tab copies without changing fi
   workspace.search.set("keep query"); workspace.searchColumns.set(["message"]);
   workspace.frozenThrough.set("TimeCreated"); workspace.hiddenColumns.set(new Set(["host"]));
   const createView = (owner: ReturnType<typeof createWorkspaceController>) => createWorkspaceView(owner,
-    { backend, isReady: () => true, columnWidths: () => new Map(), logicalRow: () => 0,
+    { backend, isReady: () => true, logicalRow: () => 0,
       scrollLeft: () => 200, signature: () => "same-query", notify: () => {} });
   const view = createView(workspace);
   await view.flushPersist("pin-case");
