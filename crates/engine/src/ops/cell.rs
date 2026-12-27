@@ -19,8 +19,9 @@ use crate::import::{parse_json_value, retain_fields, JsonField};
 use crate::jobs::JobContext;
 use crate::models::{Cell, CellKind, ColumnMeta, ProjectMeta};
 use crate::project_io::{is_internal_column, read_page_rows_dataframe_with_job};
-use crate::store::ProjectsStore;
-use crate::value_utils::CellColumns;
+use crate::source_identity::DataRevision;
+use crate::store::{ProjectData, ProjectsStore};
+use crate::value_utils::{CellColumns, ProjectCells};
 
 #[derive(Debug, Deserialize, ts_rs::TS)]
 pub struct GetCellPayload {
@@ -66,9 +67,9 @@ pub fn get_cell_with_job(
     job: &JobContext,
 ) -> Result<GetCellResponse, AppError> {
     job.check_cancelled()?;
-    let meta = project_meta(store, payload.project_id)?;
+    let ProjectData { meta, revision, .. } = store.open_project_data(&payload.project_id)?;
     let column = meta.require_column(&payload.column_id)?;
-    let mut cells = read_cell_row(store, &meta, payload.row_index, &[column], job, |row| {
+    let mut cells = read_cell_row(&revision, &meta, payload.row_index, &[column], job, |row| {
         row.row_cells(0, None)
     })?;
     cells
@@ -107,7 +108,7 @@ fn read_requested_row<T>(
     read: impl FnOnce(&CellColumns<'_>) -> Result<T, AppError>,
 ) -> Result<T, AppError> {
     job.check_cancelled()?;
-    let meta = project_meta(store, payload.project_id)?;
+    let ProjectData { meta, revision, .. } = store.open_project_data(&payload.project_id)?;
     let requested = payload
         .column_ids
         .as_ref()
@@ -129,7 +130,7 @@ fn read_requested_row<T>(
             "Choose valid data columns for the row.".into(),
         ));
     }
-    read_cell_row(store, &meta, payload.row_index, &columns, job, read)
+    read_cell_row(&revision, &meta, payload.row_index, &columns, job, read)
 }
 
 #[derive(Debug, Deserialize)]
@@ -296,9 +297,10 @@ pub fn get_comparison_rows(
         .ok_or_else(too_large)?;
     let mask = ComparisonMask::new(meta, &ignored);
     let projection = CellColumns::projection(meta, fields.iter().copied());
+    let cells = ProjectCells::new(meta, &fields)?;
     let mut result = HashMap::with_capacity(ids.len());
     snapshot.visit_batches(&projection, ids.into_iter(), job, |frame, rows| {
-        let columns = CellColumns::for_project(frame, fields.iter().copied(), meta)?;
+        let columns = cells.bind(frame);
         for (index, id) in rows {
             job.check_cancelled()?;
             let mut cells = columns.row_cells(index, None)?;
@@ -319,30 +321,54 @@ pub fn get_comparison_rows(
         .collect()
 }
 
-fn project_meta(store: &ProjectsStore, project_id: Uuid) -> Result<ProjectMeta, AppError> {
-    Ok(store.project_data(&project_id)?.0)
-}
-
 fn read_cell_row<T>(
-    store: &ProjectsStore,
+    revision: &DataRevision,
     meta: &ProjectMeta,
     row_index: usize,
     columns: &[&ColumnMeta],
     job: &JobContext,
     read: impl FnOnce(&CellColumns<'_>) -> Result<T, AppError>,
 ) -> Result<T, AppError> {
-    let parquet_path = store.project_dir(&meta.id).join("data.parquet");
     if row_index >= meta.total_records {
         return Err(AppError::NotFound("Row not found.".into()));
     }
     let projection = CellColumns::projection(meta, columns.iter().copied());
-    let row = read_page_rows_dataframe_with_job(&parquet_path, &projection, &[row_index], job)
+    let row = read_page_rows_dataframe_with_job(&revision.path, &projection, &[row_index], job)
         .map_err(AppError::from)?;
     if row.height() != 1 {
         return Err(AppError::NotFound("Row not found.".into()));
     }
-    let cells = CellColumns::for_project(&row, columns.iter().copied(), meta)?;
-    let result = read(&cells)?;
+    let cells = ProjectCells::new(meta, columns)?;
+    let result = read(&cells.bind(&row))?;
     job.check_cancelled()?;
+    revision.verify()?;
     Ok(result)
+}
+
+#[test]
+fn row_details_reject_a_replaced_source_even_when_the_contents_match() {
+    use std::fs;
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+    let csv = root.path().join("events.csv");
+    fs::write(&csv, "event\nlogin\n").unwrap();
+    let payload = serde_json::from_value(serde_json::json!({"path": csv})).unwrap();
+    let id = super::projects::create_project(&store, payload)
+        .unwrap()
+        .meta
+        .id;
+    let path = store.project_dir(&id).join("data.parquet");
+    let replacement = root.path().join("replacement.parquet");
+    fs::copy(&path, &replacement).unwrap();
+    let request = GetRowCellsPayload {
+        project_id: id,
+        row_index: 0,
+        column_ids: None,
+    };
+    let result = read_requested_row(&store, request, &JobContext::none(), |row| {
+        let cells = row.row_cells(0, None)?;
+        fs::rename(replacement, path).unwrap();
+        Ok(cells)
+    });
+    assert!(matches!(result, Err(AppError::Conflict(_))));
 }

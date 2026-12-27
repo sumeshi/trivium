@@ -213,7 +213,10 @@ fn query_rows(
     let read_page = |ids: &[usize], mut prepared: PageRows| {
         job.report_progress(1, Some(3), Some("Reading page".into()));
         let rows = match mode {
-            PageMode::Bounded => page.read_response(store, &meta, ids, prepared, job)?,
+            PageMode::Bounded if prepared.rows.is_empty() => prepared.rows,
+            PageMode::Bounded => {
+                page.read_response(&revision.path, &page.cells(&meta)?, ids, prepared, job)?
+            }
             PageMode::Table if page.visible.is_empty() => prepared.rows,
             PageMode::Table => {
                 let frame = if unconditional {
@@ -229,7 +232,7 @@ fn query_rows(
                 };
                 job.check_cancelled()?;
                 job.report_progress(2, Some(3), Some("Building page".into()));
-                page::fill_page_rows(&frame, &mut prepared.rows, &page.visible, &meta)?;
+                page::fill_page_rows(&frame, &mut prepared.rows, &page.cells(&meta)?)?;
                 prepared.rows
             }
         };

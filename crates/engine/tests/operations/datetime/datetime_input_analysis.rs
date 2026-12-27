@@ -5,6 +5,7 @@ use trivium_engine::{
     error::AppError,
     jobs::{queue_job, request_cancel, JobContext, JobKind},
     ops::{
+        cell::get_comparison_rows,
         group::{group_tree, open_group_csv},
         histogram::histogram,
         nearby::{open_nearby_csv, OpenNearbyCsvPayload},
@@ -15,6 +16,7 @@ use trivium_engine::{
                 preview_datetime_samples, save_datetime_format, DateTimeFormatRequest,
             },
         },
+        rows::query_project_rows_bounded,
         surround::{surrounding_rows, SurroundMode, SurroundingRowsPayload},
         time::time_analysis,
     },
@@ -293,11 +295,11 @@ fn saved_named_month_format_matches_preview_and_reset_restores_auto() {
 }
 
 #[test]
-fn preview_samples_sparse_dates_without_repeating_rows_or_skipping_invalid_values() {
+fn sparse_dates_match_across_preview_bounded_pages_and_comparisons() {
     let directory = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(directory.path().join("workspace")).unwrap();
     let path = directory.path().join("sparse.csv");
-    let mut input = String::from("time,blank,id\n");
+    let mut input = String::from("id,time,blank\n");
     for index in 0..=4 * PROJECT_BATCH_ROWS {
         let text = match index {
             128 => "2026-04-12",
@@ -305,7 +307,7 @@ fn preview_samples_sparse_dates_without_repeating_rows_or_skipping_invalid_value
             i if i == 4 * PROJECT_BATCH_ROWS => "2026-12-04",
             _ => "",
         };
-        input.push_str(&format!("{text}, ,{index}\n"));
+        input.push_str(&format!("{index},{text}, \n"));
     }
     fs::write(&path, input).unwrap();
     let source = create_project(
@@ -315,17 +317,15 @@ fn preview_samples_sparse_dates_without_repeating_rows_or_skipping_invalid_value
     .unwrap()
     .meta;
     let ids = common::column_ids(&store, source.id);
+    let request = |column: &str| DateTimeFormatRequest {
+        project_id: source.id,
+        column_id: ids[column].clone(),
+        pattern: Some("yyyy-dd-MM".into()),
+    };
     let preview = |column: &str| {
-        preview_datetime_format(
-            &store,
-            DateTimeFormatRequest {
-                project_id: source.id,
-                column_id: ids[column].clone(),
-                pattern: Some("yyyy-dd-MM".into()),
-            },
-        )
-        .unwrap()
-        .samples
+        preview_datetime_format(&store, request(column))
+            .unwrap()
+            .samples
     };
     let samples = preview("time");
     assert_eq!(samples.len(), 3);
@@ -335,6 +335,34 @@ fn preview_samples_sparse_dates_without_repeating_rows_or_skipping_invalid_value
     assert_eq!(samples[2].iso.as_deref(), Some("2026-04-12T00:00:00Z"));
     assert!(preview("blank").is_empty());
     assert_eq!(preview("id").len(), 8);
+
+    save_datetime_format(&store, request("time"), None).unwrap();
+    let job = JobContext::none();
+    let query = json!({"projectId": source.id, "search": "2026-", "searchColumns": [ids["time"]]});
+    let time = &ids["time"];
+    let page = query_project_rows_bounded(
+        &store,
+        serde_json::from_value(query).unwrap(),
+        Some(std::slice::from_ref(time)),
+        &job,
+    )
+    .unwrap();
+    let selection = json!({"projectId": source.id, "scope": "selected",
+        "rowIndices": [4 * PROJECT_BATCH_ROWS, 128], "ignoredColumns": [ids["id"], ids["blank"]]});
+    let compared =
+        get_comparison_rows(&store, serde_json::from_value(selection).unwrap(), &job).unwrap();
+    assert_eq!(page.rows.len(), 2);
+    for (position, sample) in [(0, &samples[0]), (1, &samples[2])] {
+        let row = &page.rows[position];
+        let other = &compared[1 - position];
+        assert_eq!(row.row_index, other.index);
+        assert_eq!(row.cells, other.cells);
+        let nanos = chrono::DateTime::parse_from_rfc3339(sample.iso.as_ref().unwrap())
+            .unwrap()
+            .timestamp_nanos_opt()
+            .unwrap();
+        assert_eq!(row.cells[time].datetime_nanos, Some(nanos.to_string()));
+    }
 }
 
 #[test]

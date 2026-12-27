@@ -11,7 +11,7 @@ pub use super::query::{
     ResolvedProjectTarget, ResolvedTarget,
 };
 
-use std::{collections::HashMap, ops::Range};
+use std::{collections::HashMap, ops::Range, path::Path};
 
 use serde::{Deserialize, Serialize};
 
@@ -24,7 +24,7 @@ use crate::{
     source_identity::DataRevision,
     storage::{existing_annotation_connection, visit_page_flags_on, AnnotationFields},
     store::ProjectsStore,
-    value_utils::CellColumns,
+    value_utils::ProjectCells,
 };
 
 #[derive(Debug, Deserialize)]
@@ -92,7 +92,7 @@ impl AnalysisScope {
             request.limit,
             PageMode::Bounded,
         )?;
-        let read = |ids: &[usize]| self.read_rows(store, meta, &page, ids, job);
+        let read = |ids: &[usize]| self.read_rows(store, meta, &revision.path, &page, ids, job);
         let (total, rows) = match self {
             Self::Page(_) => {
                 let (total, ids) = super::query::analysis_page_ids(
@@ -124,6 +124,7 @@ impl AnalysisScope {
         &self,
         store: &ProjectsStore,
         meta: &ProjectMeta,
+        path: &Path,
         page: &RowPage,
         mut ids: &[usize],
         job: &JobContext,
@@ -132,11 +133,12 @@ impl AnalysisScope {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
+        let cells = page.cells(meta)?;
         let mut db = existing_annotation_connection(&store.database_path(&meta.id))?;
         let tx = db.transaction().map_err(anyhow::Error::from)?;
         let read = |ids: &[usize]| {
             let prepared = page.prepare(store, meta, ids, &tx, job)?;
-            page.read_response(store, meta, ids, prepared, job)
+            page.read_response(path, &cells, ids, prepared, job)
         };
         let rows = match self {
             Self::Page(_) => read(ids)?,
@@ -197,17 +199,17 @@ impl PageMode {
     }
 }
 
-pub(super) struct RowPage {
-    pub visible: Vec<ColumnMeta>,
+pub(super) struct RowPage<'a> {
+    pub visible: Vec<&'a ColumnMeta>,
     pub projection: Vec<String>,
     pub offset: usize,
     limit: Option<usize>,
     mode: PageMode,
 }
 
-impl RowPage {
+impl<'a> RowPage<'a> {
     pub fn new(
-        meta: &ProjectMeta,
+        meta: &'a ProjectMeta,
         page_columns: Option<&[String]>,
         offset: Option<usize>,
         limit: Option<usize>,
@@ -221,6 +223,10 @@ impl RowPage {
             limit,
             mode,
         })
+    }
+
+    pub fn cells(&self, meta: &ProjectMeta) -> Result<ProjectCells<'_>, AppError> {
+        ProjectCells::new(meta, &self.visible)
     }
 
     pub fn range(&self, total: usize) -> Result<Range<usize>, AppError> {
@@ -296,8 +302,8 @@ impl RowPage {
 
     pub fn read_response(
         &self,
-        store: &ProjectsStore,
-        meta: &ProjectMeta,
+        path: &Path,
+        cells: &ProjectCells<'_>,
         ids: &[usize],
         mut page: PageRows,
         job: &JobContext,
@@ -319,8 +325,7 @@ impl RowPage {
                 .collect::<Vec<_>>();
             sorted.as_slice()
         };
-        let path = store.project_dir(&meta.id).join("data.parquet");
-        let mut reader = ProjectBatchReader::for_rows(&path, &self.projection, source_ids)?;
+        let mut reader = ProjectBatchReader::for_rows(path, &self.projection, source_ids)?;
         let mut pending = positions.as_slice();
         while let Some((&first, rest)) = pending.split_first() {
             if first >= page.rows.len() {
@@ -329,7 +334,7 @@ impl RowPage {
             }
             let batch = reader.batch_at_row(ids[first], job)?;
             let end = batch.offset + batch.frame.height();
-            let columns = CellColumns::for_project(&batch.frame, &self.visible, meta)?;
+            let columns = cells.bind(&batch.frame);
             let length = pending.partition_point(|&position| ids[position] < end);
             for &position in &pending[..length] {
                 if position.is_multiple_of(1024) {

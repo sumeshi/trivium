@@ -103,6 +103,40 @@ pub fn value_display_length(value: &Value) -> usize {
 /// `char`, so a multi-byte character is never split.
 pub const CELL_PREVIEW_CHARS: usize = 256;
 
+/// Prepare only the requested columns, once per operation across pages and batches.
+pub(crate) struct ProjectCells<'a> {
+    columns: &'a [&'a ColumnMeta],
+    typed_width: Option<usize>,
+    formats: Vec<(usize, DateTimeFormat)>,
+}
+
+impl<'a> ProjectCells<'a> {
+    pub(crate) fn new(meta: &ProjectMeta, columns: &'a [&'a ColumnMeta]) -> Result<Self, AppError> {
+        let mut formats = Vec::new();
+        if meta.datetime_formats.is_some() {
+            for (index, column) in columns.iter().enumerate() {
+                if let Some(format) = meta.datetime_format(&column.id)? {
+                    formats.push((index, format));
+                }
+            }
+        }
+        Ok(Self {
+            columns,
+            typed_width: json_kind::typed_width(meta),
+            formats,
+        })
+    }
+
+    pub(crate) fn bind<'b>(&'b self, df: &'b DataFrame) -> CellColumns<'b> {
+        let mut bindings =
+            CellColumns::with_types(df, self.columns.iter().copied(), self.typed_width);
+        for (index, format) in &self.formats {
+            bindings.columns[*index].datetime_format = Some(format);
+        }
+        bindings
+    }
+}
+
 /// Binds projected columns once per frame. Type tags use the source order,
 /// even when a page or a row detail requests just a subset of the columns.
 pub struct CellColumns<'a> {
@@ -113,7 +147,7 @@ pub struct CellColumns<'a> {
 struct CellColumn<'a> {
     meta: &'a ColumnMeta,
     series: Option<&'a Series>,
-    datetime_format: Option<DateTimeFormat>,
+    datetime_format: Option<&'a DateTimeFormat>,
 }
 
 impl<'a> CellColumns<'a> {
@@ -161,20 +195,6 @@ impl<'a> CellColumns<'a> {
         bindings
     }
 
-    pub(crate) fn for_project(
-        df: &'a DataFrame,
-        columns: impl IntoIterator<Item = &'a ColumnMeta>,
-        meta: &ProjectMeta,
-    ) -> Result<Self, AppError> {
-        let mut bindings = Self::with_types(df, columns, json_kind::typed_width(meta));
-        if meta.datetime_formats.is_some() {
-            for column in &mut bindings.columns {
-                column.datetime_format = meta.datetime_format(&column.meta.id)?;
-            }
-        }
-        Ok(bindings)
-    }
-
     pub fn build_row(&self, row_idx: usize) -> Result<HashMap<String, Cell>, AppError> {
         self.row_cells(row_idx, Some(CELL_PREVIEW_CHARS))
     }
@@ -186,7 +206,7 @@ impl<'a> CellColumns<'a> {
     ) -> Result<HashMap<String, Cell>, AppError> {
         let mut result = HashMap::with_capacity(self.columns.len());
         self.visit_row(row_idx, |column, value, kind, json| {
-            let cell = build_value_cell(value, kind, json, limit, column.datetime_format.as_ref());
+            let cell = build_value_cell(value, kind, json, limit, column.datetime_format);
             result.insert(column.meta.id.clone(), cell);
             Ok(())
         })?;
@@ -196,7 +216,7 @@ impl<'a> CellColumns<'a> {
     pub(crate) fn row_time_columns(&self, row_idx: usize) -> Result<Vec<String>, AppError> {
         let mut ids = Vec::new();
         self.visit_row(row_idx, |column, value, _, _| {
-            if datetime_value_nanos(value, column.datetime_format.as_ref()).is_some() {
+            if datetime_value_nanos(value, column.datetime_format).is_some() {
                 ids.push(column.meta.id.clone());
             }
             Ok(())

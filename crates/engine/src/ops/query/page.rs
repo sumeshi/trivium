@@ -9,7 +9,7 @@ use crate::models::{ColumnMeta, ProjectMeta, ProjectRow};
 use crate::ops::rows::{check_all_size, RowPage};
 use crate::search::trim_search_text;
 use crate::source_identity::DataRevision;
-use crate::value_utils::CellColumns;
+use crate::value_utils::{CellColumns, ProjectCells};
 
 pub(in crate::ops) fn is_unconditional_page(spec: &super::target::QuerySpec) -> bool {
     let filters = &spec.filters;
@@ -27,12 +27,12 @@ pub(in crate::ops) fn is_unconditional_page(spec: &super::target::QuerySpec) -> 
         && !filters.filters_flags_or_bookmarks()
 }
 
-pub(crate) fn page_projection(
-    meta: &ProjectMeta,
+pub(crate) fn page_projection<'a>(
+    meta: &'a ProjectMeta,
     page_columns: Option<&[String]>,
-) -> Result<(Vec<ColumnMeta>, Vec<String>), AppError> {
+) -> Result<(Vec<&'a ColumnMeta>, Vec<String>), AppError> {
     let visible: Vec<_> = match page_columns {
-        None => meta.columns.clone(),
+        None => meta.columns.iter().collect(),
         Some(names) => {
             let mut requested = HashSet::new();
             for name in names {
@@ -49,11 +49,10 @@ pub(crate) fn page_projection(
             meta.columns
                 .iter()
                 .filter(|column| requested.contains(&column.id))
-                .cloned()
                 .collect()
         }
     };
-    let projection = CellColumns::projection(meta, &visible);
+    let projection = CellColumns::projection(meta, visible.iter().copied());
     Ok((visible, projection))
 }
 
@@ -140,15 +139,14 @@ pub(in crate::ops) fn analysis_all_ids<I: Iterator<Item = usize>>(
 pub(super) fn fill_page_rows(
     df: &DataFrame,
     rows: &mut [ProjectRow],
-    columns: &[ColumnMeta],
-    meta: &ProjectMeta,
+    cells: &ProjectCells<'_>,
 ) -> Result<(), AppError> {
     if df.height() != rows.len() {
         return Err(AppError::Message(
             "Page row count does not match the selected row ids.".into(),
         ));
     }
-    let bindings = CellColumns::for_project(df, columns, meta)?;
+    let bindings = cells.bind(df);
     for (position, row) in rows.iter_mut().enumerate() {
         row.cells = bindings.build_row(position)?;
     }
