@@ -1,7 +1,7 @@
 import type { EditorGroup, EditorNode } from "../stores/condition";
 import type { ViewState } from "../types";
 import type { ColumnDisplayFormat } from "../columns/columnDisplay";
-import type { GroupFilterSnapshot } from "../analysis/grouping";
+import { cloneGroupFilter, type GroupFilterSnapshot } from "../analysis/grouping.ts";
 import { sameColumnOrder } from "../filters/searchScope.ts";
 import { formatDefinitionKey } from "../patterns/formats.ts";
 
@@ -79,7 +79,7 @@ export function pushApplied(
 ): History {
   const current = history.entries[history.index];
   const tree = cloneTree(condition, current?.condition);
-  const provenance = groupFilter ? { groupFilter: structuredClone(groupFilter) } : {};
+  const provenance = groupFilter ? { groupFilter: cloneGroupFilter(groupFilter) } : {};
   const entries = history.entries.slice(0, history.index + 1);
   if (current && sameControls(tree, current.condition)) {
     entries[history.index] = { condition: tree, offset: current.offset, ...provenance };

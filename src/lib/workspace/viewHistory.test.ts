@@ -133,22 +133,32 @@ test("global Back and Forward restore verified group provenance so Ungroup prese
     conditions.conditionTree.set(structuredClone(restored.tree));
     conditions.restoreGroupFilter(restored.groupFilter);
   };
-  conditions.filterByGroupPath(["event", "host"], [
+  const range = { start: "2026-01-01T00:00:00Z", end: "2026-01-02T00:00:00Z" };
+  conditions.filterByGroupPath(["event", "host", "time"], [
     { label: "1", value: "1", count: 1, children: [] },
     { label: "alpha", value: "alpha", count: 1, children: [] },
+    { label: "2026-01-01", value: "2026-01-01", count: 1, children: [], range },
   ]);
   const selected = structuredClone(get(conditions.conditionPayload));
   const provenance = conditions.snapshotGroupFilter()!;
   history.recordAppliedCondition(0, get(conditions.conditionTree), 0, provenance);
+  provenance.ids.pop();
+  provenance.selection.columns.pop();
+  provenance.selection.path[2].range!.start = "changed after recording";
   provenance.selection.path[0].label = "changed after recording";
+  assert.deepEqual(get(conditions.groupSelection)?.path[2].range, range);
   history.goBack(); applyRestore();
   assert.deepEqual(get(conditions.conditionPayload), manual);
   assert.equal(get(conditions.groupSelection), null);
   history.goForward(); applyRestore();
   assert.deepEqual(get(conditions.conditionPayload), selected);
   assert.equal(get(conditions.groupSelection)?.path[0].label, "1");
+  const restored = get(history.historyRestore)!.groupFilter!;
+  restored.selection.path[2].range!.end = "changed after restoration";
+  assert.deepEqual(get(conditions.groupSelection)?.path[2].range, range);
+  assert.deepEqual(history.snapshotHistory().entries.at(-1)?.groupFilter?.selection.path[2].range, range);
   conditions.clearGroupFilter();
-  assert.deepEqual(get(conditions.conditionPayload), manual, "Ungroup only removes the managed host predicate");
+  assert.deepEqual(get(conditions.conditionPayload), manual, "Ungroup only removes the managed predicates");
 
   history.goBack(); applyRestore();
   history.goForward(); applyRestore();

@@ -20,6 +20,19 @@ export interface GroupFilterSnapshot extends SavedGroupFilter {
 export interface GroupPanelState extends GroupPanelSettings {
   filter: GroupFilterSnapshot | null;
 }
+
+// History owns mutable containers but can share large labels and signatures.
+export function cloneGroupFilter(filter: GroupFilterSnapshot): GroupFilterSnapshot {
+  const { columns, path } = filter.selection;
+  return {
+    ...filter, ids: [...filter.ids],
+    selection: {
+      columns: [...columns],
+      path: path.map(node => ({ ...node, children: [], ...(node.range && { range: { ...node.range } }) })),
+    },
+  };
+}
+
 export const GROUP_GRANULARITIES = [
   ["exact", "Exact"], ["year", "Year (UTC)"], ["month", "Month (UTC)"],
   ["day", "Day (UTC)"], ["hour", "Hour (UTC)"], ["minute", "Minute (UTC)"],

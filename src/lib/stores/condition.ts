@@ -2,7 +2,7 @@ import { derived, get, writable } from "svelte/store";
 import type { Readable } from "svelte/store";
 import { isCellKind } from "../ipcValues.ts";
 import type { CellKind, CompareOp, ConditionNode, GroupTreeNode } from "../types";
-import { groupPathConditions, MAX_GROUP_LEVELS } from "../analysis/grouping.ts";
+import { cloneGroupFilter, groupPathConditions, MAX_GROUP_LEVELS } from "../analysis/grouping.ts";
 import type { GroupFilterSnapshot, GroupSelection, SavedGroupFilter } from "../analysis/grouping.ts";
 import type { FormatDefinition } from "../patterns/formats";
 import { isFormatDefinition, formatDefinitionKey, formatSnapshot, matchesFormatDefinition } from "../patterns/formats.ts";
@@ -364,7 +364,7 @@ export function createConditionState(scope: {
 
   function snapshotGroupFilter(): GroupFilterSnapshot | null {
     const current = get(groupFilter);
-    return current && structuredClone(current);
+    return current && cloneGroupFilter(current);
   }
 
   /** Keep the selected predicates as ordinary editable investigation Rules. */
@@ -386,7 +386,7 @@ export function createConditionState(scope: {
     const nodes = root.children.filter(node => owned.has(node.id));
     if (owned.size !== snapshot.ids.length || nodes.length !== owned.size
       || !nodes.every(node => node.type === "condition" && node.exact === true && allowed.delete(JSON.stringify(toNode(node))))) return null;
-    return { ids: [...snapshot.ids], selection: structuredClone(snapshot.selection), path, signature };
+    return cloneGroupFilter({ ...snapshot, path, signature });
   }
 
   function restorableGroupFilter(snapshot: SavedGroupFilter | GroupFilterSnapshot | null | undefined):

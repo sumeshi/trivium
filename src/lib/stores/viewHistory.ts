@@ -1,6 +1,6 @@
 import { writable } from "svelte/store";
 import { rootGroup, type EditorGroup } from "./condition.ts";
-import type { GroupFilterSnapshot } from "../analysis/grouping";
+import { cloneGroupFilter, type GroupFilterSnapshot } from "../analysis/grouping.ts";
 import {
   cloneTree,
   emptyHistory,
@@ -84,7 +84,7 @@ export function createViewHistory(currentViewRow?: () => number) {
       projectId: historyProjectId,
       tree: cloneTree(entry.condition),
       offset: entry.offset,
-      ...(entry.groupFilter ? { groupFilter: structuredClone(entry.groupFilter) } : {}),
+      ...(entry.groupFilter ? { groupFilter: cloneGroupFilter(entry.groupFilter) } : {}),
     });
   }
 
