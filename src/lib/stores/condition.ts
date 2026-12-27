@@ -5,7 +5,7 @@ import type { CellKind, CompareOp, ConditionNode, GroupTreeNode } from "../types
 import { groupPathConditions, MAX_GROUP_LEVELS } from "../analysis/grouping.ts";
 import type { GroupFilterSnapshot, GroupSelection, SavedGroupFilter } from "../analysis/grouping.ts";
 import type { FormatDefinition } from "../patterns/formats";
-import { isFormatDefinition, formatDefinitionKey, formatSnapshot } from "../patterns/formats.ts";
+import { isFormatDefinition, formatDefinitionKey, formatSnapshot, matchesFormatDefinition } from "../patterns/formats.ts";
 import {
   appendConditionsAnd, literalRules,
   type FilterConditionOp,
@@ -474,7 +474,7 @@ export function createConditionState(scope: {
 
   function addPatternSnippet(format: FormatDefinition): void {
     const key = formatDefinitionKey(format);
-    conditionTree.update(root => root.snippets?.some(snippet => formatDefinitionKey(snippet.format) === key)
+    conditionTree.update(root => root.snippets?.some(snippet => matchesFormatDefinition(snippet.format, format.id, key))
       ? root : { ...root, snippets: [...(root.snippets ?? []), patternSnippet(format)] });
   }
 

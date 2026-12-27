@@ -30,6 +30,10 @@ export function formatDefinitionKey(value: FormatDefinition): string {
   return JSON.stringify(formatSnapshot(value));
 }
 
+export function matchesFormatDefinition(candidate: FormatDefinition, id: string, key: string): boolean {
+  return candidate.id === id && formatDefinitionKey(candidate) === key;
+}
+
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const DEFINITION_FIELDS = new Set(["id", "name", "pattern", "valueGroup", "validation", "examples"]);

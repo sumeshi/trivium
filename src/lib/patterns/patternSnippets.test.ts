@@ -461,16 +461,17 @@ assert.equal(focused, 1);
 search.$destroy();
 `));
 
-test("mounting the pattern picker loads the shared catalog", () => runSvelteTest(String.raw`
+test("the picker and Rules share a catalog and distinguish saved patterns with the same ID", () => runSvelteTest(String.raw`
 const { mockIPC, clearMocks } = await import('@tauri-apps/api/mocks');
 const { createBackend } = await import('./src/lib/backend.ts');
 const { createWorkspaceController } = await import('./src/lib/workspace/controller.ts');
 globalThis.window = {};
 const calls = [];
+const definition = { id: 'ipv4', name: 'IPv4', pattern: '[0-9.]+' };
 mockIPC(command => {
   assert.equal(command, 'list_formats');
   calls.push(command);
-  return { entries: [{ builtin: true, definition: { id: 'ipv4', name: 'IPv4', pattern: '[0-9.]+' } }], warnings: [] };
+  return { entries: [{ builtin: true, definition }], warnings: [] };
 });
 const workspace = createWorkspaceController();
 workspace.backend.set(createBackend());
@@ -478,7 +479,13 @@ globalThis.__workspace = workspace;
 const Picker = await compileHeadless('patterns/PatternPicker');
 const picker = await mountHeadless(Picker);
 await new Promise(resolve => setImmediate(resolve)); await tick();
+const node = { type: 'format', id: 'rule', columns: ['host'], format: definition, negated: false };
+const rule = await mountHeadless(await compileHeadless('filters/FormatConditionFields'), { node });
+assert.equal(rule.$capture_state().selected, definition.id);
+rule.$set({ node: { ...node, format: { ...definition, examples: [{ text: 'test', values: [] }] } } });
+await tick();
+assert.equal(rule.$capture_state().selected, '__saved');
 assert.deepEqual(calls, ['list_formats']);
 assert.equal(picker.$capture_state().loading, false);
-picker.$destroy(); workspace.dispose(); clearMocks();
+rule.$destroy(); picker.$destroy(); workspace.dispose(); clearMocks();
 `));
