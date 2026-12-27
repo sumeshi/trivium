@@ -60,18 +60,13 @@ for(const name of ['TimePanel','TimelinePanel']){
 `));
 
 test('analysis panels wait for current results and refresh only on relevant changes', () => runSvelteTest(String.raw`
+const {mock}=await import('node:test');
 const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
 const {DEFAULT_TIME_ANALYSIS_INPUTS}=await import('./src/lib/analysis/analysisInputs.ts');
 const workspace=createWorkspaceController();
-const timers=new Map();let nextTimer=0;
-globalThis.setTimeout=callback=>{const id=++nextTimer;timers.set(id,callback);return id;};
-globalThis.clearTimeout=id=>timers.delete(id);
+mock.timers.enable({apis:['setTimeout']});
 const flush=async()=>{for(let i=0;i<6;i++)await tick();};
-const runTimers=async()=>{
- const callbacks=[...timers.values()];timers.clear();
- for(const callback of callbacks)callback();
- await flush();
-};
+const runTimers=async(ms=300)=>{mock.timers.tick(ms);await flush();};
 const reads=[],canceled=[];
 const read=(kind,args)=>new Promise(resolve=>reads.push({kind,args,resolve}));
 workspace.backend.set({
@@ -203,11 +198,34 @@ try {
  assert.deepEqual(reads.map(read=>read.kind).sort(),['groups','histogram','stats','time','timeline']);
  assert.ok(reads.every(read=>read.args.bookmarkedOnly));
  await finishReads();
+ const edit=async value=>{
+  time.$set({inputs:{...timeInputs,gapSeconds:value}});
+  stats.$set({rareMax:value,bucketCount:value});
+  await flush();
+ };
+ for(const value of [1,12,123,1234]){await edit(value);await runTimers(45);}
+ assert.equal(reads.length,0,'intermediate numeric inputs must not start scans');
+ assert.equal(time.$capture_state().analysis,null);
+ assert.equal(stats.$capture_state().stats,null);
+ assert.equal(stats.$capture_state().histogram,null);
+ await runTimers();
+ assert.deepEqual(reads.map(({kind,args})=>[kind,args.gapSeconds??args.rareMax??args.buckets]).sort(),
+  [['histogram',1234],['stats',1234],['time',1234]]);
+ await edit(5);
+ assert.ok(reads.every(({args})=>canceled.includes(args.requestId)));
+ await finishReads();
+ for(const panel of [time,stats])panel.$set({resultReady:false});
+ await flush();await runTimers();
+ assert.equal(reads.length,0,'retiring the result cancels queued scans');
+ for(const panel of [time,stats])panel.$set({resultReady:true});
+ await flush();
+ assert.equal(reads.length,3,'a new scope starts immediately');
+ await finishReads();
  const unbookmark={...bookmark,bookmarked:false};
  markAnnotationsChanged('case',unbookmark, { revision: 7 });
  await flush();await runTimers();
  assert.deepEqual(reads.map(read=>read.kind).sort(),['groups','histogram','stats','time','timeline']);
-} finally { for(const panel of panels)panel.$destroy();workspace.dispose(); }
+} finally { for(const panel of panels)panel.$destroy();workspace.dispose();mock.timers.reset(); }
 `));
 
 test('Analyze inputs survive tool and project tab transitions without sharing settings', () => runSvelteTest(String.raw`
@@ -394,7 +412,7 @@ const api={
 };
 globalThis.__annotations=writable({});
 globalThis.__workspace={backend:writable(api),
- projectDetail:writable({project:{meta:{id:'case'}},columns:['amount'],column_kinds:{amount:'int'}}),
+ projectDetail:writable({project:{meta:{id:'case'}},columns:['amount'],column_kinds:{amount:'string'}}),
  columnLabels:writable(new Map()),
  analysisQuery:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
  beginPanelRead: () => () => false,
@@ -407,6 +425,8 @@ assert.equal(histogramCalls.at(-1).buckets,MAX_HISTOGRAM_BUCKETS);
 assert.equal(panel.$capture_state().error,'');
 assert.equal(panel.$capture_state().histogramError,'');
 
+panel.$set({rareMax:2});await flush();
+assert.ok(panel.$capture_state().histogram,'the filtered numeric kind survives edits to the rare threshold');
 panel.$set({rareMax:-1,bucketCount:MAX_HISTOGRAM_BUCKETS+1});
 await flush();
 assert.match(panel.$capture_state().error,/non-negative/);

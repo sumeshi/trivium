@@ -83,7 +83,7 @@
   });
   $: visible = visibleGroups(tree?.nodes ?? [], expanded, sortBy, sortDirection);
   $: presentation = groupRowsPage(visible, page);
-  $: treeReady = resultReady && !!tree && !loading && treeRead.matches(requestKey);
+  $: treeReady = resultReady && !!tree && !loading && treeRead.matchesScope(requestKey);
 
   $: if (!treeReady) links.invalidate();
 

@@ -37,15 +37,15 @@
     ready(gapSeconds) && ready(sessionMinutes) && ready(burstWindowSeconds) && ready(burstMin)
       ? { gapSeconds, sessionMinutes, burstWindowSeconds, burstMin } : null;
 
-  $: requestKey = analysisKey($projectDetail, $analysisQuery, $resultAnnotationVersion, inputs);
-  $: analysisRead.update(projectId && column ? $backend : null, resultReady, requestKey, (api, run) => {
+  $: {
     const settings = validSettings(inputs);
-    if (!settings) return "Time analysis settings must be non-negative whole numbers.";
-    return run(
-      requestId => api.timeAnalysis({ requestId, projectId, column, asDatetime: true, ...settings, ...$analysisQuery }),
-      next => { loadedAnalysis = next; },
-    );
-  });
+    const key = analysisKey($projectDetail, $analysisQuery, $resultAnnotationVersion, column, settings);
+    analysisRead.update(projectId && column ? $backend : null, resultReady, key,
+      !settings ? "Time analysis settings must be non-negative whole numbers." : (api, run) => run(
+        requestId => api.timeAnalysis({ requestId, projectId, column, asDatetime: true, ...settings, ...$analysisQuery }),
+        next => { loadedAnalysis = next; },
+      ));
+  }
 </script>
 
 <div class="stats-panel time-panel">

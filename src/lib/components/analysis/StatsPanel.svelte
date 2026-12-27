@@ -21,15 +21,18 @@
   let modeColumn = "";
   let loadedStats: ColumnStats | null = null;
   let loadedHistogram: Histogram | null = null;
-  $: stats = resultReady ? loadedStats : null;
-  $: histogram = resultReady ? loadedHistogram : null;
   let error = "";
   let histogramError = "";
   let statsLoading = false;
   let histogramLoading = false;
+  $: stats = resultReady && !statsLoading && !error ? loadedStats : null;
+  $: histogram = resultReady ? loadedHistogram : null;
   const statsRead = createAnalysisRead(workspace, (busy, message) => {
     statsLoading = busy; error = message;
-  }, () => { loadedStats = null; });
+  }, sameScope => {
+    // A frequency edit changes the values list, but the filtered column keeps its inferred type.
+    if (!sameScope) loadedStats = null;
+  });
   const histogramRead = createAnalysisRead(workspace, (busy, message) => {
     histogramLoading = busy; histogramError = message;
   }, () => { loadedHistogram = null; });
@@ -39,7 +42,7 @@
 
   $: columns = $projectDetail?.columns ?? [];
   $: projectId = $projectDetail?.project.meta.id ?? "";
-  $: kind = statsRead.matches(statsKey) && loadedStats?.column === column && loadedStats.kind !== "null"
+  $: kind = statsRead.matchesScope(statsKey) && loadedStats?.column === column && loadedStats.kind !== "null"
     ? loadedStats.kind
     : $projectDetail?.column_kinds?.[column] ?? "";
   $: numeric = histogramMode === "datetime" || kind === "int" || kind === "float" || kind === "datetime";
@@ -57,30 +60,33 @@
     value !== null && Number.isInteger(value) && value >= MIN_HISTOGRAM_BUCKETS && value <= MAX_HISTOGRAM_BUCKETS;
 
   $: api = projectId && column ? $backend : null;
-  $: statsKey = analysisKey($projectDetail, $analysisQuery, $resultAnnotationVersion, [column, rareMax]);
-  $: histogramKey = analysisKey($projectDetail, $analysisQuery, $resultAnnotationVersion, [column, bucketCount, histogramMode]);
+  $: statsKey = analysisKey($projectDetail, $analysisQuery, $resultAnnotationVersion, column, rareMax);
+  $: histogramKey = analysisKey($projectDetail, $analysisQuery, $resultAnnotationVersion, [column, histogramMode], bucketCount);
 
-  $: statsRead.update(api, resultReady, statsKey, (api, run) => {
+  $: {
     const max = rareMax;
-    if (!validRareMax(max)) return "Rare frequency must be a non-negative whole number.";
-    return run(
-      requestId => api.columnStats({ requestId, projectId, column, rareMax: max, ...$analysisQuery }),
-      next => { loadedStats = next; },
-    );
-  });
+    statsRead.update(api, resultReady, statsKey,
+      !validRareMax(max) ? "Rare frequency must be a non-negative whole number." : (api, run) => run(
+        requestId => api.columnStats({ requestId, projectId, column, rareMax: max, ...$analysisQuery }),
+        next => { loadedStats = next; },
+      ));
+  }
 
-  $: histogramRead.update(resultReady && !numeric ? null : api, resultReady, histogramKey, (api, run) => {
+  $: {
     const buckets = bucketCount;
-    if (!validBuckets(buckets)) return `Choose between ${MIN_HISTOGRAM_BUCKETS} and ${MAX_HISTOGRAM_BUCKETS} histogram buckets.`;
-    const observe = workspace.beginPanelRead(projectId, $analysisQuery.expectedResultToken);
-    return run(
-      requestId => api.histogram({ requestId, projectId, column, buckets, asDatetime: histogramMode === "datetime", ...$analysisQuery }),
-      next => {
-        observe(next.annotation_snapshot);
-        loadedHistogram = next;
-      },
-    );
-  });
+    histogramRead.update(resultReady && !numeric ? null : api, resultReady, histogramKey, !validBuckets(buckets)
+      ? `Choose between ${MIN_HISTOGRAM_BUCKETS} and ${MAX_HISTOGRAM_BUCKETS} histogram buckets.`
+      : (api, run) => {
+        const observe = workspace.beginPanelRead(projectId, $analysisQuery.expectedResultToken);
+        return run(
+          requestId => api.histogram({ requestId, projectId, column, buckets, asDatetime: histogramMode === "datetime", ...$analysisQuery }),
+          next => {
+            observe(next.annotation_snapshot);
+            loadedHistogram = next;
+          },
+        );
+      });
+  }
 
   $: histogramMaximum = Math.max(1, ...(histogram?.buckets ?? []).map(bucket => bucket.count));
   $: histogramTotal = (histogram?.buckets ?? []).reduce((sum, bucket) => sum + bucket.count, 0);
