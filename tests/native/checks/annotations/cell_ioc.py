@@ -52,20 +52,19 @@ def _toggle_rule(web, index: int) -> None:
 
 def _assert_rule_saved(web, index: int) -> None:
     wait_for(lambda: web.script("""
-      const row=document.querySelectorAll('.ioc-row')[arguments[0]],actions=row?.querySelector('.ioc-rule-actions');
+      const row=document.querySelector(`.ioc-row[aria-posinset="${arguments[0]+1}"]`),actions=row?.querySelector('.ioc-rule-actions');
       return !!actions&&!actions.querySelector('[aria-label^="Apply rule "]')&&
         !!document.querySelector('.ioc-footer button.primary:disabled');
     """, index), bool, f"saved rule {index + 1} has no Apply control or pending changes")
 
 
 def _select_rule(web, index: int) -> None:
-    button = web.node(f'.ioc-row [aria-label="Edit rule {index + 1}"]')
     web.script("""
-      const button=arguments[0],list=button.closest('.ioc-table');
-      const target=button.getBoundingClientRect(),viewport=list.getBoundingClientRect();
-      list.scrollTop+=target.top-viewport.top+(target.height-list.clientHeight)/2;
-    """, button)
+      const row=arguments[0],list=row.closest('.ioc-table');
+      list.scrollTop=(arguments[1]+.5)*row.getBoundingClientRect().height-list.clientHeight/2;
+    """, web.node('.ioc-row'), index)
     _settle(web)
+    button = web.node(f'.ioc-row [aria-label="Edit rule {index + 1}"]')
     point = wait_for(lambda: web.script("""
       const button=arguments[0],r=button.getBoundingClientRect(),list=button.closest('.ioc-table');
       const bounds=list.getBoundingClientRect();
@@ -296,7 +295,7 @@ def verify_compact_ioc_list(web, owner: str, root: Path, evidence: Path, report:
     before = web.command("query_project_rows", {"projectId": owner, "offset": 0, "limit": 10})["rows"]
     source = root / "compact-ioc-list.csv"
     intended = [{"flag": flag, "tag": f"review-{index + 1}", "query": f"score:{index + 1}"}
-                for index, flag in enumerate(["safe", "suspicious", "critical"] * 12)]
+                for index, flag in enumerate(["safe", "suspicious", "critical"] * 40)]
     with source.open("w", encoding="utf-8", newline="") as handle:
         out = csv.writer(handle)
         out.writerow(["flag", "tag", "query", "column", "value"])
@@ -307,10 +306,11 @@ def verify_compact_ioc_list(web, owner: str, root: Path, evidence: Path, report:
     canonical = web.command("load_project", {"projectId": owner}, request=True)["iocs"]
     fields = lambda entries: sorted((entry["flag"], entry["tag"], entry["query"]) for entry in entries)
     assert fields(canonical) == fields(intended), "Import must preserve every rule even when its canonical order changes"
+    count = len(canonical)
     layout = web.script("""
       const panel=document.querySelector('.ioc-panel'),editor=panel.querySelector('.ioc-editor'),list=panel.querySelector('.ioc-table'),
         rows=[...list.querySelectorAll('.ioc-row')],e=editor.getBoundingClientRect(),l=list.getBoundingClientRect();
-      return {rows:rows.length,editors:panel.querySelectorAll('.ioc-editor').length,
+      return {rows:rows.length,total:Number(rows[0].getAttribute('aria-setsize')),editors:panel.querySelectorAll('.ioc-editor').length,
         rowHeights:rows.map(row=>row.getBoundingClientRect().height),listHeight:l.height,editorHeight:e.height,
         listOverflow:getComputedStyle(list).overflowY,scrollable:list.scrollHeight>list.clientHeight,
         editorFraction:e.height/(e.height+l.height),listEditorInputs:list.querySelectorAll('input:not([type=checkbox]),textarea,select').length,
@@ -319,27 +319,31 @@ def verify_compact_ioc_list(web, owner: str, root: Path, evidence: Path, report:
         flags:rows.map(row=>row.querySelector('.ioc-list-flag').dataset.flag),
         queries:rows.map(row=>row.querySelector('.ioc-rule-text').textContent.trim())};
     """)
-    assert layout["rows"] == 36 and layout["editors"] == 1 and layout["listEditorInputs"] == 0, layout
+    assert 0 < layout["rows"] < count == layout["total"], layout
+    assert layout["editors"] == 1 and layout["listEditorInputs"] == 0, layout
     assert layout["rowsWithApplySwitch"] == layout["rows"], layout
     assert all(state == {"checked": False, "text": "Off"} for state in layout["applyStates"]), layout
     assert layout["scrollable"] and layout["listOverflow"] in ["auto", "scroll"], layout
     assert .1 <= layout["editorFraction"] <= .5 and max(layout["rowHeights"]) <= 64, layout
-    assert layout["flags"] == [entry["flag"] for entry in canonical], layout
-    assert layout["queries"] == [entry["query"] for entry in canonical], layout
-    _select_rule(web, 35)
-    assert web.script("return document.querySelector('[aria-label=\"Rule query 36\"]').value;") == canonical[-1]["query"]
-    web.write('[aria-label="Rule tag 36"]', "edited without saving")
+    rendered = canonical[:layout["rows"]]
+    assert layout["flags"] == [entry["flag"] for entry in rendered], layout
+    assert layout["queries"] == [entry["query"] for entry in rendered], layout
+    last_tag = f'[aria-label="Rule tag {count}"]'
+    _select_rule(web, count - 1)
+    assert web.script("return document.querySelector(arguments[0]).value;", f'[aria-label="Rule query {count}"]') == canonical[-1]["query"]
+    web.write(last_tag, "edited without saving")
     _select_rule(web, 0)
     assert web.script("return document.querySelector('[aria-label=\"Rule query 1\"]').value;") == canonical[0]["query"]
-    _select_rule(web, 35)
-    assert web.script("return document.querySelector('[aria-label=\"Rule tag 36\"]').value;") == "edited without saving"
+    _select_rule(web, count - 1)
+    assert web.script("return document.querySelector(arguments[0]).value;", last_tag) == "edited without saving"
     assert web.script("return document.querySelector('.ioc-table').scrollTop;") > 0
+    assert not web.script("return !!document.querySelector('.ioc-row[aria-posinset=\"1\"]');")
     _settle(web)
     web.screenshot(evidence / "ioc-compact-many-rules.png")
     web.named("Discard", ".ioc-panel")
-    assert web.script("return document.querySelectorAll('.ioc-row').length;") == 36
-    _select_rule(web, 35)
-    assert web.script("return document.querySelector('[aria-label=\"Rule tag 36\"]').value;") == canonical[-1]["tag"]
+    assert web.script("return Number(document.querySelector('.ioc-row').getAttribute('aria-setsize'));") == count
+    _select_rule(web, count - 1)
+    assert web.script("return document.querySelector(arguments[0]).value;", last_tag) == canonical[-1]["tag"]
     assert web.command("load_project", {"projectId": owner}, request=True)["iocs"] == canonical
     assert web.command("query_project_rows", {"projectId": owner, "offset": 0, "limit": 10})["rows"] == before
     web.command("save_iocs", {"projectId": owner, "entries": saved, "expected": canonical})

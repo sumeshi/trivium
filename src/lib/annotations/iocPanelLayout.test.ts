@@ -126,7 +126,6 @@ workspace.dispose();
 `));
 
 test('deleting IOC rules moves focus to a neighbor row or Add rule', () => runSvelteTest(String.raw`
-globalThis.document={activeElement:null,dispatchEvent(){},removeEventListener(){}};
 const {get}=await import('svelte/store');
 const {createIocEditor}=await import('./src/lib/annotations/iocEditor.ts');
 const detail=writable({project:{meta:{id:'case'}},columns:['c1'],iocs:[]});
@@ -139,16 +138,12 @@ const flush=async()=>{for(let i=0;i<4;i++){await Promise.resolve();await tick();
 const entries=()=>get(editor.state).entries;
 const [a,b]=entries();
 const focused=[];
-const rowFocus={focus(){focused.push('row');}};
-let rows=[];
-const row=id=>({dataset:{ruleId:id},scrollIntoView(){},querySelector(selector){
- assert.equal(selector,'.ioc-select, button:not(:disabled)');return rowFocus;
-}});
-const rowA=row(a.id),rowB=row(b.id);
-document.activeElement={closest(selector){assert.equal(selector,'[data-rule-id]');return rowB;}};
-rows=[rowA];
 panel.$inject_state({
- panel:{querySelectorAll(selector){assert.equal(selector,'[data-rule-id]');return rows;}},
+ focusedId:b.id,
+ panel:{querySelector(selector){
+  assert.equal(selector,'[data-rule-id="'+a.id+'"]');
+  return {querySelector:()=>({focus(){focused.push('row');}})};
+ }},
  addButton:{focus(){focused.push('add');}},
 });
 const state=()=>panel.$capture_state();
@@ -156,8 +151,6 @@ state().remove(b.id);
 await flush();
 assert.deepEqual(entries().map(entry=>entry.tag),['a']);
 assert.equal(focused.at(-1),'row','deleting a focused non-active row focuses its neighbor');
-document.activeElement={closest(selector){assert.equal(selector,'[data-rule-id]');return rowA;}};
-rows=[];
 state().remove(a.id);
 await flush();
 assert.equal(entries().length,0);
@@ -170,7 +163,7 @@ const {get}=await import('svelte/store');
 const {createIocEditor}=await import('./src/lib/annotations/iocEditor.ts');
 const {persistAndApplyIocRule}=await import('./src/lib/annotations/iocRules.ts');
 const raw='  "quoted" | -value:\\path\n'+'z'.repeat(400);
-const entries=Array.from({length:60},(_,index)=>({flag:index%2?'suspicious':'critical',tag:'tag-'+index,query:'host:ws'+index}));
+const entries=Array.from({length:120},(_,index)=>({flag:index%2?'suspicious':'critical',tag:'tag-'+index,query:'host:ws'+index}));
 entries[58]={flag:'critical',tag:'literal',query:'',cell:{column:'c2',value:raw},pendingApply:true};
 const detail=writable({project:{meta:{id:'case-a'}},columns:['c1','c2'],iocs:entries});
 const calls=[];let release,hold=true;
@@ -186,7 +179,10 @@ const Panel=await compileHeadless('annotations/IocRulesPanel');
 const panel=await mountHeadless(Panel);const state=()=>panel.$capture_state();
 const flush=async()=>{for(let i=0;i<5;i++){await Promise.resolve();await tick();}};
 try{
+ const list={scrollTop:0,clientHeight:4*state().rowHeight};
+ panel.$inject_state({list,listHeight:list.clientHeight});
  await flush();assert.equal(state().activeIndex,0);assert.equal(state().activeEntry.query,'host:ws0');
+ assert.ok(!state().rendered.includes(58),'distant rules stay outside the initial window');
  await panel.focusRule(get(editor.state).entries[45].id);
  assert.equal(state().activeIndex,45);
  editor.update(state().activeEntry.id,'query','host:edited');editor.update(state().activeEntry.id,'tag','unsaved');await flush();
@@ -194,6 +190,7 @@ try{
  assert.equal(get(editor.state).entries[45].query,'host:edited');assert.equal(calls.length,0,'selection never saves or applies');
  await panel.focusRule(get(editor.state).entries[58].id);
  assert.equal(state().activeEntry.cell.value,raw);
+ assert.ok(state().rendered.includes(58) && list.scrollTop>0);
  const {ruleText,summary}=state();
  assert.equal(summary('a  b\r\nc\nd'), 'a  b c d');
  assert.deepEqual(['','Empty string','a ','a  b','null','—'].map(value=>ruleText({cell:{value}})),
@@ -207,15 +204,22 @@ try{
  editor.update(state().activeEntry.id,'tag','blocked');assert.equal(get(editor.state).entries[45].tag,'unsaved');
  hold=false;release();await applying;await flush();
  assert.deepEqual(calls.find(([name])=>name==='apply')[1].condition,{column:'c2',op:'eq',values:[raw],negated:false});
- state().add();await flush();assert.equal(state().activeIndex,60);
+ state().add();await flush();assert.equal(state().activeIndex,120);
+ assert.equal(state().rendered.at(-1),120);
+ assert.ok(!state().rendered.includes(0),'the draft scrolls into view');
+ panel.$inject_state({focusedId:get(editor.state).entries[119].id,scrollTop:0});
+ await flush();
+ assert.deepEqual(state().rendered.slice(-3),[118,119,120],'a focused offscreen row retains both keyboard neighbors');
+ panel.$inject_state({focusedId:undefined});await flush();
+ assert.ok(!state().rendered.includes(120) && state().pendingProblem,'an offscreen empty draft still blocks save');
  editor.update(state().activeEntry.id,'query','host:new');await flush();
  assert.equal(await editor.save(),true);await flush();
- assert.equal(state().activeIndex,60,'saving regenerates IDs without jumping to the first rule');assert.equal(state().activeEntry.query,'host:new');
+ assert.equal(state().activeIndex,120,'saving regenerates IDs without jumping to the first rule');assert.equal(state().activeEntry.query,'host:new');
  editor.update(state().activeEntry.id,'query','discarded');editor.discard();await flush();
- assert.equal(state().activeIndex,60);assert.equal(state().activeEntry.query,'host:new');
- state().remove(state().activeEntry.id);await flush();assert.equal(state().activeIndex,59);
- state().remove(get(editor.state).entries[0].id);await flush();assert.equal(state().activeIndex,58);assert.equal(state().activeEntry.query,'host:ws59');
- assert.equal(await editor.save(),true);await flush();assert.equal(state().activeEntry.query,'host:ws59');
+ assert.equal(state().activeIndex,120);assert.equal(state().activeEntry.query,'host:new');
+ state().remove(state().activeEntry.id);await flush();assert.equal(state().activeIndex,119);
+ state().remove(get(editor.state).entries[0].id);await flush();assert.equal(state().activeIndex,118);assert.equal(state().activeEntry.query,'host:ws119');
+ assert.equal(await editor.save(),true);await flush();assert.equal(state().activeEntry.query,'host:ws119');
  assert.equal(await editor.undo(),true);
  assert.equal(await editor.importFile('/rules.csv'),true);await flush();
  assert.equal(state().activeIndex,0);assert.equal(state().activeEntry.query,'host:imported');

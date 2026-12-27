@@ -12,6 +12,7 @@
   import { chooseImportFile, forgetImportFile } from '../../utils/filePicker';
   import { useWorkspace } from '../../workspace/context';
   import { FLAG_OPTIONS } from '../../table/state';
+  import { scrollTopToRevealRow, virtualWindow } from '../../table/virtualScroll';
   import type { IocEntry } from '../../types';
   import { tagLabel } from '../../filters/tagSearch';
   import FlagSelect from './FlagSelect.svelte';
@@ -25,6 +26,11 @@
   let selectedId = '';
   let selectedPosition = 0;
   let focusTicket = 0;
+  const rowHeight = 42;
+  let list: HTMLDivElement;
+  let listHeight = 0;
+  let scrollTop = 0;
+  let focusedId: string | undefined;
   onDestroy(iocEditor.attachPanel());
   onDestroy(() => { alive = false; });
   export function blocksProjectNavigation(): boolean {
@@ -38,6 +44,10 @@
   $: activeIndex = selectedIndex >= 0 ? selectedIndex
     : Math.min(selectedPosition, Math.max(0, $editorState.entries.length - 1));
   $: activeEntry = $editorState.entries[activeIndex] ?? null;
+  $: count = $editorState.entries.length;
+  $: ({ start, end, height } = virtualWindow(scrollTop, count, listHeight, 40, rowHeight));
+  $: focused = focusedId ? $editorState.entries.findIndex(entry => entry.id === focusedId) : -1;
+  $: rendered = ruleIndices(start, end, count, focused);
   $: validate = createIocValidator(columnIds);
   $: problems = $editorState.entries.map(validate);
   $: activeProblem = problems[activeIndex];
@@ -50,37 +60,45 @@
     ? exactValueLabel(cell.value, 'Empty string', undefined, { quoted: cell.kind === 'string' })
     : query || 'New query rule';
   const summary = (text: string) => (text.length > 180 ? text.slice(0, 180) + '…' : text).replace(/\r\n?|\n/g, ' ');
-  const ruleRow = (id: string) => [...(panel?.querySelectorAll<HTMLElement>('[data-rule-id]') ?? [])]
-    .find(element => element.dataset.ruleId === id);
-  const selectForApply = async (id: string, selected: boolean) => {
-    iocEditor.selectForApply(id, selected);
-    await tick();
-    if (!alive) return;
-    const row = ruleRow(id);
-    focusIfLost(row?.querySelector<HTMLInputElement>('.ioc-apply input'),
-      activeEntry?.id === id ? panel?.querySelector<HTMLButtonElement>('.ioc-editor-status button') : null,
-      row?.querySelector<HTMLButtonElement>('.ioc-select'));
-  };
-  export async function focusRule(id: string): Promise<void> {
-    const index = get(editorState).entries.findIndex(entry => entry.id === id);
+  function ruleIndices(start: number, end: number, total: number, focus: number) {
+    const indices = Array.from({ length: end - start }, (_, i) => start + i);
+    if (focus < 0) return indices;
+    // Keep Tab and Shift+Tab adjacent even after scrolling away from the focused rule.
+    const neighbors = [focus - 1, focus, focus + 1].filter(i => i >= 0 && i < total && (i < start || i >= end));
+    if (focus <= start) indices.unshift(...neighbors);
+    else indices.push(...neighbors);
+    return indices;
+  }
+  export async function focusRule(id: string, target: 'editor' | 'row' | 'apply' = 'editor'): Promise<void> {
+    const entries = get(editorState).entries;
+    const index = entries.findIndex(entry => entry.id === id);
     if (!alive || index < 0) return;
-    selectedId = id;
-    selectedPosition = index;
+    if (target === 'editor') {
+      selectedId = id;
+      selectedPosition = index;
+    }
     const ticket = ++focusTicket;
     await tick();
     if (!alive || ticket !== focusTicket) return;
-    const row = ruleRow(id);
-    row?.scrollIntoView({ block: 'nearest' });
-    panel?.querySelector<HTMLTextAreaElement>('.ioc-editor .ioc-query textarea, .ioc-editor .ioc-cell-value')?.focus({ preventScroll: true });
+    if (list) {
+      list.scrollTop = scrollTop = scrollTopToRevealRow(index, list.scrollTop, entries.length, list.clientHeight, rowHeight);
+      await tick();
+      if (!alive || ticket !== focusTicket) return;
+    }
+    if (target === 'editor') {
+      panel?.querySelector<HTMLTextAreaElement>('.ioc-editor .ioc-query textarea, .ioc-editor .ioc-cell-value')?.focus({ preventScroll: true });
+      return;
+    }
+    const row = panel?.querySelector<HTMLElement>(`[data-rule-id="${id}"]`);
+    const button = row?.querySelector<HTMLButtonElement>('.ioc-select');
+    if (target === 'row') button?.focus({ preventScroll: true });
+    else focusIfLost(row?.querySelector<HTMLInputElement>('.ioc-apply input'),
+      activeEntry?.id === id ? panel?.querySelector<HTMLButtonElement>('.ioc-editor-status button') : null, button);
   }
   const add = () => { const id = iocEditor.add(); if (id) void focusRule(id); };
-  const focusRuleRow = async (id: string) => {
-    await tick();
-    if (!alive) return;
-    const row = ruleRow(id);
-    if (!row) return;
-    row.scrollIntoView?.({ block: 'nearest' });
-    row.querySelector<HTMLElement>('.ioc-select, button:not(:disabled)')?.focus({ preventScroll: true });
+  const selectForApply = (id: string, selected: boolean) => {
+    iocEditor.selectForApply(id, selected);
+    void focusRule(id, 'apply');
   };
   const focusAdd = async () => {
     await tick();
@@ -91,10 +109,7 @@
     const entries = get(editorState).entries;
     const index = entries.findIndex(entry => entry.id === id);
     if (index < 0) return;
-    const active = typeof document !== 'undefined' ? document.activeElement as HTMLElement | null : null;
-    const focusedRowId = active && typeof active.closest === 'function'
-      ? active.closest<HTMLElement>('[data-rule-id]')?.dataset.ruleId ?? null : null;
-    const focusWasInRow = focusedRowId === id;
+    const focusWasInRow = focusedId === id;
     const wasActive = index === activeIndex;
     selectedPosition = Math.max(0, activeIndex - (index < activeIndex ? 1 : 0));
     if (wasActive) selectedId = '';
@@ -108,7 +123,7 @@
     }
     if (!focusWasInRow) return;
     const neighbor = remaining[Math.min(index, remaining.length - 1)]?.id;
-    if (neighbor) void focusRuleRow(neighbor);
+    if (neighbor) void focusRule(neighbor, 'row');
     else void focusAdd();
   };
   const run = async (event: MouseEvent, action: () => void | Promise<unknown>) => {
@@ -236,9 +251,13 @@
       </div>
       {/key}
     {/if}
-    <div class="ioc-table" role="list" aria-label="Registered IOC rules">
-      {#if $editorState.entries.length === 0}<p class="condition-count ioc-empty">No rules</p>{/if}
-      {#each $editorState.entries as entry, index (entry.id)}
+    <div class="ioc-table" role="list" aria-label="Registered IOC rules"
+      bind:this={list} bind:clientHeight={listHeight} on:scroll={() => scrollTop = list.scrollTop}
+      on:focusout={({ relatedTarget }) => { if (!(relatedTarget instanceof Node && list.contains(relatedTarget))) focusedId = undefined; }}
+      style:--row-height={rowHeight + 'px'} style:--list-height={height + 'px'}>
+      {#if !count}<p class="condition-count ioc-empty">No rules</p>{/if}
+      {#each rendered as index ($editorState.entries[index].id)}
+        {@const entry = $editorState.entries[index]}
         {@const problem = problems[index]}
         {@const text = ruleText(entry)}
         {@const field = entry.cell ? `${$columnLabels.get(entry.cell.column) ?? entry.cell.column} equals` : 'Query'}
@@ -247,7 +266,9 @@
         {@const id = entry.id ?? ''}
         {@const checked = id === $editorState.applyId}
         {@const canApply = checked || Boolean(entry.pendingApply) || id === $editorState.draftId}
-        <div class="ioc-row" class:selected={index === activeIndex} data-rule-id={entry.id} data-rule-index={index} role="listitem">
+        <div class="ioc-row" class:selected={index === activeIndex} data-rule-id={entry.id} role="listitem"
+          style:top={index * rowHeight + 'px'} aria-posinset={index + 1} aria-setsize={count}
+          on:focusin={() => focusedId = id}>
           <button type="button" class="ioc-select" aria-label={`Edit rule ${index + 1}`} aria-pressed={index === activeIndex}
             on:click={() => void focusRule(id)} title={problem ?? (entry.cell
               ? `${field} ${text}`
@@ -300,8 +321,9 @@
   .ioc-labels { display: grid; grid-template-columns: 48px 112px minmax(0, 1fr); align-items: center; gap: 6px; min-width: 0; flex: 0 0 auto; }
   .ioc-rule-body { display: flex; flex-direction: column; gap: 5px; flex: 1 0 auto; min-width: 0; min-height: 61px; }
   .ioc-table:only-child { grid-row: 1 / -1; }
-  .ioc-table { min-width: 0; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
-  .ioc-row { display: flex; align-items: center; min-width: 0; min-height: 42px; border-bottom: 1px solid var(--border); border-left: 2px solid transparent; }
+  .ioc-table { position: relative; min-width: 0; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; overflow-anchor: none; }
+  .ioc-table::before { display: block; content: ''; height: var(--list-height); }
+  .ioc-row { position: absolute; inset-inline: 0; display: flex; align-items: center; min-width: 0; height: var(--row-height); border-bottom: 1px solid var(--border); border-left: 2px solid transparent; }
   .ioc-row.selected { border-left-color: var(--accent-border); background: var(--accent-soft); }
   .ioc-select { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; padding: 4px 6px; text-align: left; border: 0; background: transparent; color: var(--fg); }
   .ioc-select:hover { background: var(--surface-weak); }
