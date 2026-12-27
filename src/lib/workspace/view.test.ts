@@ -438,10 +438,11 @@ test("scroll and control changes save one latest view after idle and unsubscribe
   workspace.scrollTop.set(160);
   workspace.search.set("latest");
   t.mock.timers.tick(249);
+  workspace.scrollLeft.set(200);
   assert.equal(writes.length, 0);
   t.mock.timers.tick(1);
   await Promise.resolve(); await Promise.resolve();
-  assert.equal(writes.length, 1);
+  assert.equal(writes.length, 1, "horizontal scrolling must not postpone a pending save");
   assert.equal(writes[0].search, "latest");
   workspace.scrollLeft.set(400);
   workspace.dispose();

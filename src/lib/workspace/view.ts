@@ -181,7 +181,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       subscriptions.push(store.subscribe(() => {
         if (initial) { initial = false; return; }
         if (store === workspace.scrollTop || store === workspace.scrollLeft) viewportRevision += 1;
-        schedulePersist();
+        if (store !== workspace.scrollLeft) schedulePersist();
       }));
     }
   };
