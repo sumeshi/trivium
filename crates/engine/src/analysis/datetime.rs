@@ -114,15 +114,11 @@ pub(crate) fn parse_datetime_with_precision(text: &str) -> Option<(i64, u8)> {
         && bytes[..4].iter().all(u8::is_ascii_digit)
         && matches!(bytes[4], b'-' | b'/' | b'.');
     if year_first {
-        // Keep the common RFC3339 path allocation-free. Chrono accepts excess
-        // fractional digits by truncating them, so check precision beforehand.
-        if let Some(precision) = rfc3339_precision(text) {
-            if let Ok(value) = chrono::DateTime::parse_from_rfc3339(text) {
-                if value.timestamp_subsec_nanos() < 1_000_000_000 {
-                    return value.timestamp_nanos_opt().map(|nanos| (nanos, precision));
-                }
-                return None;
+        if let Some((value, precision)) = parse_iso_datetime(text) {
+            if value.timestamp_subsec_nanos() < 1_000_000_000 {
+                return value.timestamp_nanos_opt().map(|nanos| (nanos, precision));
             }
+            return None;
         }
         let captures = YEAR_FIRST.captures(text)?;
         if (bracketed && captures.name("hour").is_none())
@@ -172,15 +168,27 @@ pub(crate) fn parse_datetime_with_precision(text: &str) -> Option<(i64, u8)> {
     captured_datetime(&pattern.captures(text)?)
 }
 
-fn rfc3339_precision(text: &str) -> Option<u8> {
-    if text.as_bytes().get(19) != Some(&b'.') {
-        return Some(0);
-    }
-    let digits = text.as_bytes()[20..]
-        .iter()
-        .take_while(|byte| byte.is_ascii_digit())
-        .count();
-    (1..=9).contains(&digits).then_some(digits as u8)
+fn parse_iso_datetime(text: &str) -> Option<(chrono::DateTime<FixedOffset>, u8)> {
+    // Chrono truncates excess fractional digits. Check precision before parsing.
+    let (precision, zone_start) = match text.as_bytes().get(19..) {
+        Some([b'.', fraction @ ..]) => {
+            let digits = fraction.iter().take_while(|b| b.is_ascii_digit()).count();
+            if !(1..=9).contains(&digits) {
+                return None;
+            }
+            (digits as u8, 20 + digits)
+        }
+        _ => (0, 19),
+    };
+    // Apply the same UTC default as the flexible parser without allocating.
+    let mut utc = [b'Z'; 30];
+    let input = if text.len() == zone_start {
+        utc[..zone_start].copy_from_slice(text.as_bytes());
+        std::str::from_utf8(&utc[..=zone_start]).ok()?
+    } else {
+        text
+    };
+    Some((chrono::DateTime::parse_from_rfc3339(input).ok()?, precision))
 }
 
 fn number(captures: &Captures<'_>, name: &str) -> Option<u32> {
@@ -293,6 +301,7 @@ mod tests {
                 format!("2026-11-14T03:04:05.{zero}Z")
             );
             for source in [
+                format!("2026-11-14 03:04:05.{zero}"),
                 format!("2026-11-14T12:04:05.{zero}+09:00"),
                 format!("2026/11/14 03:04:05,{zero} UTC"),
                 format!("Sat, 14 Nov 2026 03:04:05.{zero} GMT"),
@@ -310,9 +319,12 @@ mod tests {
             parse_datetime_with_precision("2026-11-14T03:04:05.1200000Z"),
             Some((whole + 120_000_000, 7))
         );
+        for source in ["2026-11-14T03:04:05Z", "2026-11-14T03:04:05"] {
+            assert_eq!(parse_datetime_with_precision(source), Some((whole, 0)));
+        }
         assert_eq!(
-            parse_datetime_with_precision("2026-11-14T03:04:05Z"),
-            Some((whole, 0))
+            parse_datetime_with_precision("2026-11-14T03:04:05.1234567890"),
+            None
         );
         assert_eq!(
             format_datetime_with_precision(whole, 0),
