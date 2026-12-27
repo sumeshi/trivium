@@ -376,7 +376,7 @@ pub(crate) struct CommittedAnnotation {
     pub previous: AnnotationVersion,
     pub current: AnnotationVersion,
     pub previous_tags: Vec<String>,
-    pub flag_count_changed: bool,
+    pub flag_count_delta: i64,
     pub response: UpdateFlagResponse,
 }
 
@@ -430,7 +430,7 @@ pub(crate) fn patch_flag_if_current(
     commit_annotation_write(tx, source)?;
     Ok(CommittedAnnotation {
         previous: previous_version,
-        flag_count_changed: delta != 0,
+        flag_count_delta: delta,
         current: current.version,
         previous_tags: previous.map(|entry| entry.tags).unwrap_or_default(),
         response: UpdateFlagResponse {

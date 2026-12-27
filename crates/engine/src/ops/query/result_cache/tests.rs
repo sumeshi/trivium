@@ -30,6 +30,25 @@ fn known_flag_counts_skip_the_recount_after_an_edit() {
 }
 
 #[test]
+fn single_edits_advance_only_known_counts_without_scanning_reordered_results() {
+    let mut cached = CachedResult::new(vec![1, 3], 0, Some(version(0)));
+    for (rev, row, delta, expected) in [(1, 1, 1, 1), (2, 2, 1, 1), (3, 1, -1, 0)] {
+        cached.apply_flag_delta(version(rev - 1), version(rev), row, delta);
+        let count = cached
+            .filtered_flag_count(None, version(rev), 4, 1, || panic!("unexpected scan"))
+            .unwrap();
+        assert_eq!(count, expected);
+    }
+    cached.apply_flag_delta(version(4), version(5), 3, 1);
+    assert_eq!(cached.annotation_version, Some(version(3)));
+
+    let mut sorted = CachedResult::new(vec![3, 1], 1, Some(version(0)));
+    sorted.apply_flag_delta(version(0), version(1), 1, 0);
+    sorted.apply_flag_delta(version(1), version(2), 1, -1);
+    assert_eq!(sorted.annotation_version, Some(version(1)));
+}
+
+#[test]
 fn lru_promotes_hits_before_evicting() {
     let mut cache = ResultCache::new(2, MAX_RESULT_BYTES);
     let project = Uuid::new_v4();

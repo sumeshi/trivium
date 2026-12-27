@@ -87,6 +87,28 @@ impl CachedResult {
         }
     }
 
+    fn apply_flag_delta(
+        &mut self,
+        previous: AnnotationVersion,
+        current: AnnotationVersion,
+        row: usize,
+        delta: i64,
+    ) {
+        // Leave stale counts for the next reader. Never scan reordered IDs under the cache lock.
+        if self.annotation_version != Some(previous)
+            || (delta != 0 && self.ids.reordered().is_some())
+        {
+            return;
+        }
+        if delta != 0 && self.ids.contains(row) {
+            let Some(count) = self.annotated_filtered.checked_add_signed(delta as isize) else {
+                return;
+            };
+            self.annotated_filtered = count;
+        }
+        self.annotation_version = Some(current);
+    }
+
     pub(super) fn filtered_flag_count(
         &self,
         key: Option<&QueryCacheKey>,
@@ -436,9 +458,12 @@ pub(crate) fn cache_after_edit(path: &Path, row_index: usize, edit: &CommittedAn
             }
             key.annotation_token = Some(edit.current);
         }
-        if !edit.flag_count_changed && result.annotation_version == Some(edit.previous) {
-            result.annotation_version = Some(edit.current);
-        }
+        result.apply_flag_delta(
+            edit.previous,
+            edit.current,
+            row_index,
+            edit.flag_count_delta,
+        );
     }
 }
 
