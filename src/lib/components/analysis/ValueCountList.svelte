@@ -41,7 +41,7 @@
 {/if}
 
 <style>
-  .value-count-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+  .value-count-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
   .value-count-row { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 27px; padding: 4px 7px; border: 1px solid transparent; border-radius: 3px; background: transparent; color: var(--fg); font-size: 11px; text-align: left; overflow: hidden; }
   .value-count-row:hover, .value-count-row:focus-visible { border-color: var(--accent-border); outline: none; }
   .count-bar { position: absolute; inset: 0 auto 0 0; background: var(--accent-soft); pointer-events: none; }
