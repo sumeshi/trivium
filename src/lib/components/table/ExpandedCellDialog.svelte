@@ -199,7 +199,7 @@
     const follow = mode !== 'toggle' || !!anchor;
     anchor = null;
     await tick();
-    if (key !== loadedKey) return;
+    if (!alive || !$expandedCell || key !== loadedKey) return;
     if (mode === 'open') closeButton?.focus({ preventScroll: true });
     fieldObserver?.disconnect();
     fieldObserver = null;

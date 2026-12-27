@@ -87,7 +87,9 @@ export function buildCellCaches(
 ): CellCaches {
   const displayCache: Record<string, string> = Object.create(null);
   let cellBytes = 0;
-  for (const [column, cell] of Object.entries(cells ?? {})) {
+  for (const column in cells) {
+    if (!Object.hasOwn(cells, column)) continue;
+    const cell = cells[column];
     const display = previewText(cell);
     const preview = copyText(cell);
     displayCache[column] = display;
