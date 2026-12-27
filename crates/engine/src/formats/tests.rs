@@ -19,6 +19,20 @@ fn ip_pattern_before_sentence_periods(definition: &FormatDefinition) -> String {
 }
 
 #[test]
+fn validation_reuses_only_exact_builtin_snapshots() {
+    let mut definition = catalog::definitions().unwrap()[0].clone();
+    catalog::validate_definition(&definition).unwrap();
+    definition.examples = Some(vec![FormatExample {
+        text: String::new(),
+        values: vec!["missing".into()],
+    }]);
+    assert!(catalog::validate_definition(&definition).is_err());
+    definition.examples = None;
+    definition.pattern = "(".into();
+    assert!(catalog::validate_definition(&definition).is_err());
+}
+
+#[test]
 fn captured_values_reuse_delimiters_and_retain_utf8_cell_offsets() {
     let matcher = CompiledFormat::new(&definition(
         r"(?:\A|[ ,])(?P<value>[A-Z]+)(?:[ ,]|\z)",

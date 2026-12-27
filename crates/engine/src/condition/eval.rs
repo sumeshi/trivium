@@ -7,7 +7,7 @@ use regex::{Regex, RegexBuilder};
 
 use crate::analysis::datetime::DateTimeFormat;
 use crate::error::AppError;
-use crate::formats::{CompiledFormat, FormatDefinition};
+use crate::formats::{catalog::validate_definition, FormatDefinition};
 use crate::search::{fold_case, TAG_ANY_COLUMN, TAG_EXACT_COLUMN};
 
 use super::model::{GroupKind, Node, Op};
@@ -152,7 +152,7 @@ pub(crate) fn validate_filter_snapshot(
         PreparedNode::prepare_inner(condition, false)?;
     }
     for pattern in patterns {
-        CompiledFormat::new(pattern)?;
+        validate_definition(pattern)?;
     }
     Ok(())
 }

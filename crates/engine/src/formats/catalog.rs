@@ -99,19 +99,26 @@ pub(super) fn definitions() -> Result<&'static [FormatDefinition], AppError> {
         .map_err(|message| error(message.clone()))
 }
 
-fn builtins() -> Result<&'static [FormatDefinition], AppError> {
-    static VALIDATED: OnceLock<Result<(), String>> = OnceLock::new();
-    let definitions = definitions()?;
-    VALIDATED
+pub(crate) fn validate_definition(definition: &FormatDefinition) -> Result<(), AppError> {
+    static VALIDATED: [OnceLock<Result<(), String>>; BUILTIN_FORMAT_JSON.len()] =
+        [const { OnceLock::new() }; BUILTIN_FORMAT_JSON.len()];
+    let Some(index) = definitions()?.iter().position(|item| item == definition) else {
+        return CompiledFormat::new(definition).map(drop);
+    };
+    VALIDATED[index]
         .get_or_init(|| {
-            definitions.iter().try_for_each(|definition| {
-                CompiledFormat::new(definition)
-                    .map(|_| ())
-                    .map_err(|error| format!("Invalid built-in format {}: {error}", definition.id))
-            })
+            CompiledFormat::new(definition)
+                .map(drop)
+                .map_err(|error| format!("Invalid built-in format {}: {error}", definition.id))
         })
         .as_ref()
-        .map_err(|message| error(message.clone()))?;
+        .copied()
+        .map_err(|message| error(message.clone()))
+}
+
+fn builtins() -> Result<&'static [FormatDefinition], AppError> {
+    let definitions = definitions()?;
+    definitions.iter().try_for_each(validate_definition)?;
     Ok(definitions)
 }
 
@@ -305,7 +312,7 @@ pub fn save_format(
     definition: &FormatDefinition,
     expected: Option<&FormatDefinition>,
 ) -> Result<FormatCatalogEntry, AppError> {
-    CompiledFormat::new(definition).map_err(|error| match error {
+    validate_definition(definition).map_err(|error| match error {
         AppError::Message(message) | AppError::InvalidInput(message) => {
             AppError::CatalogRejected(message)
         }
