@@ -35,11 +35,8 @@ pub(super) fn flagged_count_delta(before: Option<&FlagEntry>, after: Option<&Fla
 
 pub(crate) fn read_entry(db: &Connection, index: usize) -> Result<Option<FlagEntry>> {
     let value: Option<String> = db
-        .query_row(
-            "SELECT entry FROM annotations WHERE row_id=?1",
-            [i64::try_from(index)?],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT entry FROM annotations WHERE row_id=?1")?
+        .query_row([i64::try_from(index)?], |row| row.get(0))
         .optional()?;
     value
         .map(|text| serde_json::from_str(&text).context("invalid SQLite annotation entry"))
@@ -58,10 +55,8 @@ pub(crate) fn write_entry(db: &Connection, index: usize, entry: Option<&FlagEntr
             entry.is_flagged()
         ])?;
     } else {
-        db.execute(
-            "DELETE FROM annotations WHERE row_id=?1",
-            [i64::try_from(index)?],
-        )?;
+        db.prepare_cached("DELETE FROM annotations WHERE row_id=?1")?
+            .execute([i64::try_from(index)?])?;
     }
     Ok(())
 }

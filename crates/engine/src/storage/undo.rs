@@ -77,6 +77,8 @@ pub(super) fn apply_bulk_patch_with_limit(
     if state.version != expected_version {
         return Err(AppError::StalePreview(messages::PREVIEW_ANNOTATIONS_CHANGED).into());
     }
+    let mut add_undo =
+        tx.prepare("INSERT INTO bulk_undo(row_id,previous_entry,applied_entry) VALUES(?1,?2,?3)")?;
     let mut changed = 0usize;
     let mut undo_bytes = 0usize;
     let mut delta = 0i64;
@@ -111,13 +113,11 @@ pub(super) fn apply_bulk_patch_with_limit(
                 "Bulk annotation exceeds the configured undo budget ({max_bytes} bytes); select fewer rows or increase bulk_undo_limit_bytes."
             )).into());
         }
-        tx.execute(
-            "INSERT INTO bulk_undo(row_id,previous_entry,applied_entry) VALUES(?1,?2,?3)",
-            params![i64::try_from(index)?, previous_json, applied_json],
-        )?;
+        add_undo.execute(params![i64::try_from(index)?, previous_json, applied_json])?;
         write_entry(&tx, index, next.as_ref())?;
         changed += 1;
     }
+    drop(add_undo);
     let version = if changed > 0 {
         let version = advance_revision(&tx, delta)?.version;
         tx.execute(
