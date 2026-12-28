@@ -252,7 +252,8 @@
       {/key}
     {/if}
     <div class="ioc-table" role="list" aria-label="Registered IOC rules"
-      bind:this={list} bind:clientHeight={listHeight} on:scroll={() => scrollTop = list.scrollTop}
+      bind:this={list} bind:clientHeight={listHeight}
+      on:scroll={() => { if (list?.isConnected) scrollTop = list.scrollTop; }}
       on:focusout={({ relatedTarget }) => { if (!(relatedTarget instanceof Node && list.contains(relatedTarget))) focusedId = undefined; }}
       style:--row-height={rowHeight + 'px'} style:--list-height={height + 'px'}>
       {#if !count}<p class="condition-count ioc-empty">No rules</p>{/if}

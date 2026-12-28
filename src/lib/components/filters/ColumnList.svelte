@@ -21,6 +21,7 @@
   $: rows = virtualWindow(scrollTop, matching.length, 440, 32, rowHeight);
 
   async function handleScroll() {
+    if (!list?.isConnected) return;
     scrollTop = list.scrollTop;
     if (!list.contains(document.activeElement)) return;
     await tick();
