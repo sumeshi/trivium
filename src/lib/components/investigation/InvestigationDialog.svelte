@@ -54,11 +54,14 @@
   dialog.comparing { width: min(1120px, 92vw); }
   dialog[open] { display: flex; flex-direction: column; gap: 12px; }
   dialog :global(.controls) { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  dialog:not(.comparing) :global(.dialog-actions > [role=status]) { flex: 1; line-height: 1.25; }
   dialog :global(.scroll) { overflow: auto; min-height: 80px; }
+  dialog:not(.comparing) :global(.scroll) { scroll-padding-top: 2lh; }
   dialog :global(label) { display: inline-flex; gap: 5px; align-items: center; }
   dialog :global(table) { border-collapse: separate; border-spacing: 0; width: 100%; text-align: left; }
   dialog :global(th), dialog :global(td) { padding: 7px; border-bottom: 1px solid var(--border); vertical-align: top; }
   dialog:not(.comparing) :global(td) { vertical-align: middle; overflow-wrap: anywhere; }
+  dialog:not(.comparing) :global(.count) { width: 104px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
   dialog :global(th) { background: var(--surface); position: sticky; top: 0; }
   dialog :global(.value) { font-family: var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   dialog :global([role=alert]) { color: var(--danger); }

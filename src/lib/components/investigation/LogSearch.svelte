@@ -46,19 +46,12 @@
 <SearchLiteral {literal} />
 <div class="scroll">
   <table>
-    <thead><tr><th>Log</th><th class="matches">Matches</th><th class="open" aria-label="Open results"></th></tr></thead>
+    <thead><tr><th>Log</th><th class="count">Matches</th><th class="open" aria-label="Open results"></th></tr></thead>
     <tbody>
       {#each targets as log (log.id)}
-        <LogResultRow result={results.get(log.id)} let:input let:error>
+        <LogResultRow result={results.get(log.id)} name={log.name} kind="matches">
           <td>{log.name}</td>
-          <td class="matches">
-            {#if error}
-              <span role="alert" title={error}>Unavailable</span>
-            {:else}
-              {input?.expectedCount.toLocaleString() ?? '…'}
-            {/if}
-          </td>
-          <td class="open">
+          <td slot="action" let:input class="open">
             {#if input?.expectedCount}
               <PanelAction icon="open" label={`Open matches from ${log.name} in a new tab`}
                 on:click={() => dispatch('submit', { projectId, logs: [input] })} />
@@ -79,7 +72,6 @@
 
 <style>
   table { table-layout: fixed; }
-  .matches { width: 112px; white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
   .open { width: 30px; height: 32px; padding: 2px 0; }
   .primary { margin-left: auto; }
 </style>

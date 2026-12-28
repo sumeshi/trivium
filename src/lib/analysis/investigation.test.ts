@@ -263,8 +263,10 @@ try {
   assert.equal(typeof timer,'function','mounting the timeline loads sources and schedules counts');
   await timer();await tick();
   assert.deepEqual(state().unavailable,[{name:'broken',error:'cannot open'}]);
-  const {get}=await import('svelte/store');
-  assert.equal(get(state().preview.get('retry')).error,'read failed');
+  const renderRow=await renderTemplate('investigation/LogResultRow');
+  const failed=renderRow({result:state().preview.get('retry'),name:'retry',kind:'events'});
+  assert.equal(failed.match(/<tr\b/g)?.length,1,'a delayed failure must not move the rows below it');
+  assert.match(failed,/role="alert"[^>]*title="read failed"/);
   assert.deepEqual(reads,['first','retry','last']);
   assert.deepEqual(state().sources[0].times.inferred,['t','u']);
   state().submit();assert.equal(submitted,undefined);

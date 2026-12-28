@@ -131,7 +131,7 @@
       </tr></thead>
       <tbody>
         {#each sources as log (log.id)}
-          <LogResultRow result={preview.get(log.id)} errorLabel={log.name} columns={literal ? 5 : 4} let:input>
+          <LogResultRow result={preview.get(log.id)} name={log.name} kind="events" let:input>
             <td>
               <label title={log.temporary ? `${log.name} (temporary view)` : log.name}>
                 <input type="checkbox" disabled={!log.time} bind:checked={log.enabled} />
@@ -157,8 +157,7 @@
               </select>
             </td>
             {#if literal}<td class="count">{log.matchCount?.toLocaleString() ?? '—'}</td>{/if}
-            <td class="count events">{input?.expectedCount.toLocaleString() ?? '—'}</td>
-            <td>
+            <td slot="action">
               {#if log.time}
                 <ColumnPicker compact id={`event-columns-${log.id}`} heading={log.name}
                   title={'Event fields for ' + log.name} closeLabel="Close event fields"
@@ -189,7 +188,6 @@
 <style>
   table { table-layout: fixed; min-width: 440px; }
   table.search { min-width: 520px; }
-  .count { width: 78px; text-align: right; font-variant-numeric: tabular-nums; }
   th:last-child { width: 126px; }
   td label, select { max-width: 100%; }
   select { width: 100%; height: 28px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--fg); padding: 0 5px; }
