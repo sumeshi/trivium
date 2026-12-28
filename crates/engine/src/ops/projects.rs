@@ -448,6 +448,7 @@ pub fn delete_project(store: &ProjectsStore, request: ProjectRequest) -> Result<
         .with_context(|| format!("failed to move case to deletion workspace {trash_path:?}; saved case was preserved"))
         .map_err(AppError::from)?;
     cache_remove_project(&meta.id);
+    super::tags::remove_cached_tags(&store.database_path(&meta.id));
     temporary::release(store, &meta.id);
 
     // Logical deletion committed at the rename. Cleanup errors must not

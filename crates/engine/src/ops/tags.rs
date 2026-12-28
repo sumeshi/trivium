@@ -1,6 +1,11 @@
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use anyhow::{bail, Context, Result};
+use parking_lot::Mutex;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -24,7 +29,7 @@ pub struct ListProjectTagsPayload {
     pub offset: usize,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, ts_rs::TS)]
 pub struct TagCount {
     pub tag: String,
     pub count: usize,
@@ -39,6 +44,61 @@ pub struct TagInventory {
     pub page_size: usize,
     #[serde(rename = "annotation_snapshot")]
     pub annotation_snapshot: AnnotationVersion,
+}
+
+struct Ranking {
+    path: PathBuf,
+    version: AnnotationVersion,
+    tags: Arc<Vec<TagCount>>,
+}
+
+#[derive(Default)]
+struct TagCache {
+    request: u64,
+    ranking: Option<Ranking>,
+}
+
+static CACHE: Mutex<TagCache> = Mutex::new(TagCache {
+    request: 0,
+    ranking: None,
+});
+
+impl TagCache {
+    // A slow read must not republish after deletion or displace a newer read.
+    fn begin(&mut self) -> u64 {
+        self.request = self.request.wrapping_add(1);
+        self.request
+    }
+
+    fn get(&self, path: &Path, version: AnnotationVersion) -> Option<Arc<Vec<TagCount>>> {
+        let ranking = self.ranking.as_ref()?;
+        (ranking.path == path && ranking.version == version).then(|| Arc::clone(&ranking.tags))
+    }
+
+    fn publish(
+        &mut self,
+        request: u64,
+        path: &Path,
+        version: AnnotationVersion,
+        tags: &Arc<Vec<TagCount>>,
+    ) {
+        if self.request == request {
+            self.ranking = (tags.len() > PAGE_SIZE).then(|| Ranking {
+                path: path.to_owned(),
+                version,
+                tags: Arc::clone(tags),
+            });
+        }
+    }
+
+    fn remove(&mut self, path: &Path) {
+        self.begin();
+        self.ranking.take_if(|ranking| ranking.path == path);
+    }
+}
+
+pub(super) fn remove_cached_tags(path: &Path) {
+    CACHE.lock().remove(path);
 }
 
 pub fn list_project_tags(
@@ -62,34 +122,49 @@ fn read_tag_inventory(
     offset: usize,
     job: &JobContext,
 ) -> Result<TagInventory, AppError> {
+    let request = CACHE.lock().begin();
     let mut db = existing_annotation_connection(path)?;
-    let tx = db.transaction().map_err(anyhow::Error::from)?;
-    let snapshot = crate::storage::annotation_state(&tx)?.version;
-    let inventory = tag_inventory(&tx, offset, snapshot, job)?;
-    drop(tx);
+    let read = db.read_annotations()?;
+    let snapshot = read.state.version;
+    let cached = CACHE.lock().get(path, snapshot);
+    let fresh = cached.is_none();
+    let tags = match cached {
+        Some(tags) => tags,
+        None => Arc::new(ranked_tags(&read.tx, || job.check_cancelled())?),
+    };
+    drop(read);
     db.finish_read()?;
-    Ok(inventory)
+    job.check_cancelled()?;
+    if fresh {
+        CACHE.lock().publish(request, path, snapshot, &tags);
+    }
+    Ok(tag_page(tags, offset, snapshot))
 }
 
-fn tag_inventory(
+fn ranked_tags(
     db: &Connection,
-    offset: usize,
-    annotation_snapshot: AnnotationVersion,
-    job: &JobContext,
-) -> Result<TagInventory> {
+    mut check: impl FnMut() -> Result<(), AppError>,
+) -> Result<Vec<TagCount>> {
+    // A tagless annotation still yields a cancellation checkpoint.
     let mut statement = db.prepare(
         "SELECT annotations.row_id, tag.value
-         FROM annotations CROSS JOIN json_each(annotations.entry, '$.tags') AS tag
-         WHERE tag.type='text' ORDER BY annotations.row_id",
+         FROM annotations LEFT JOIN json_each(annotations.entry, '$.tags') AS tag
+         ON tag.type='text' ORDER BY annotations.row_id",
     )?;
     let mut rows = statement.query([])?;
     // Keep the last source row per label so duplicate tags within one row are counted once.
     let mut counts: HashMap<String, (usize, i64)> = HashMap::new();
     let mut label_bytes = 0usize;
     while let Some(row) = rows.next()? {
-        job.check_cancelled()?;
+        check()?;
+        let Some(tag) = row
+            .get_ref(1)?
+            .as_str_or_null()
+            .context("Invalid saved tag.")?
+        else {
+            continue;
+        };
         let source_row: i64 = row.get(0)?;
-        let tag = row.get_ref(1)?.as_str().context("Invalid saved tag.")?;
         if let Some((count, last_row)) = counts.get_mut(tag) {
             if *last_row != source_row {
                 *count += 1;
@@ -103,21 +178,33 @@ fn tag_inventory(
             counts.insert(tag.to_owned(), (1, source_row));
         }
     }
-    job.check_cancelled()?;
+    check()?;
     let mut tags: Vec<_> = counts
         .into_iter()
         .map(|(tag, (count, _))| TagCount { tag, count })
         .collect();
     tags.sort_unstable_by(|a, b| b.count.cmp(&a.count).then_with(|| a.tag.cmp(&b.tag)));
+    Ok(tags)
+}
+
+fn tag_page(
+    tags: Arc<Vec<TagCount>>,
+    offset: usize,
+    annotation_snapshot: AnnotationVersion,
+) -> TagInventory {
     let total = tags.len();
     let offset = offset.min(total.saturating_sub(1) / PAGE_SIZE * PAGE_SIZE);
-    Ok(TagInventory {
-        tags: tags.into_iter().skip(offset).take(PAGE_SIZE).collect(),
+    TagInventory {
+        tags: if total <= PAGE_SIZE {
+            Arc::unwrap_or_clone(tags)
+        } else {
+            tags[offset..(offset + PAGE_SIZE).min(total)].to_vec()
+        },
         total,
         offset,
         page_size: PAGE_SIZE,
         annotation_snapshot,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -179,10 +266,9 @@ mod tests {
         tags_for(&db, 3, &["beta", "alpha", "beta"]);
         tags_for(&db, 9, &[" alpha ", "日本語"]);
         tags_for(&db, 10, &[]);
-        let result =
-            tag_inventory(&db, 0, AnnotationVersion::default(), &JobContext::none()).unwrap();
-        let counts: Vec<_> = result
-            .tags
+        tags_for(&db, 11, &[""]);
+        let tags = ranked_tags(&db, || Ok(())).unwrap();
+        let counts: Vec<_> = tags
             .iter()
             .map(|entry| (entry.tag.as_str(), entry.count))
             .collect();
@@ -190,31 +276,68 @@ mod tests {
             counts,
             [
                 ("beta", 2),
+                ("", 1),
                 (" alpha ", 1),
                 ("Alpha", 1),
                 ("alpha", 1),
                 ("日本語", 1)
             ]
         );
-        assert_eq!(result.total, 5);
     }
 
     #[test]
-    fn pagination_retains_the_global_ranking_and_bounds_offsets() {
+    fn cancellation_is_checked_even_with_no_tags() {
+        let db = database();
+        tags_for(&db, 1, &[]);
+        tags_for(&db, 2, &[]);
+        let mut first = Some(());
+        let error = ranked_tags(&db, || first.take().ok_or(AppError::Cancelled)).unwrap_err();
+        assert!(matches!(error.downcast_ref(), Some(AppError::Cancelled)));
+    }
+
+    #[test]
+    fn pages_reuse_only_the_latest_matching_ranking() {
         let db = database();
         let tags: Vec<_> = (0..PAGE_SIZE + 1)
             .rev()
             .map(|index| format!("tag-{index:03}"))
             .collect();
         tags_for(&db, 0, &tags.iter().map(String::as_str).collect::<Vec<_>>());
-        let job = JobContext::none();
-        let first = tag_inventory(&db, 0, AnnotationVersion::default(), &job).unwrap();
+        let tags = Arc::new(ranked_tags(&db, || Ok(())).unwrap());
+        let path = Path::new("case/project.sqlite");
+        let other = Path::new("restored/project.sqlite");
+        let version = AnnotationVersion::default();
+        let mut cache = TagCache::default();
+        let stale = cache.begin();
+        let latest = cache.begin();
+        cache.publish(latest, path, version, &tags);
+        cache.publish(stale, other, version, &tags);
+        let first = tag_page(tags.clone(), 0, version);
         assert_eq!(first.total, PAGE_SIZE + 1);
         assert_eq!(first.tags.len(), PAGE_SIZE);
         assert_eq!(first.tags[0].tag, "tag-000");
-        let last = tag_inventory(&db, usize::MAX, AnnotationVersion::default(), &job).unwrap();
+        let last = tag_page(cache.get(path, version).unwrap(), usize::MAX, version);
         assert_eq!(last.offset, PAGE_SIZE);
         assert_eq!(last.tags.len(), 1);
         assert_eq!(last.tags[0].tag, format!("tag-{PAGE_SIZE:03}"));
+
+        let edited = AnnotationVersion {
+            revision: 1,
+            ..version
+        };
+        let restored = AnnotationVersion {
+            generation: Uuid::new_v4(),
+            ..version
+        };
+        assert!(cache.get(other, version).is_none());
+        assert!(cache.get(path, edited).is_none());
+        assert!(cache.get(path, restored).is_none());
+
+        cache.remove(path);
+        cache.publish(latest, path, version, &tags);
+        assert!(cache.get(path, version).is_none());
+        let next = cache.begin();
+        cache.publish(next, path, version, &Arc::new(first.tags));
+        assert!(cache.get(path, version).is_none());
     }
 }
