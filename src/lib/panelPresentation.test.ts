@@ -90,7 +90,7 @@ test("flexible and long padded timestamp labels do not affect engine duration ra
   assert.equal(shortTimelineLabel(spans[0].start), spans[0].start);
 });
 
-test("mounted time spans filter by engine UTC bounds while retaining raw labels", () => runSvelteTest(String.raw`
+test("mounted time spans page through ranked results and filter by UTC bounds while retaining raw labels", () => runSvelteTest(String.raw`
 const rawStart='2026/11/14 12:04:05,123456788 +0900';
 const rawEnd='14 NOV 2026 03:04:05.123456789 UTC';
 const span={start:rawStart,end:rawEnd,
@@ -113,6 +113,22 @@ try{
  state.selectSpan(state.sorted[0]);
  assert.deepEqual(calls,[['c000001',span.start_utc,span.end_utc,'time-analysis']]);
  assert.equal(span.start,rawStart);assert.equal(span.end,rawEnd);
+
+ const spans=Array.from({length:83},(_,i)=>({...span,count:i+1}));
+ list.$set({spans});
+ list.$inject_state({pager:{showPage(){}}});
+ await tick();
+ const move=async step=>{list.$capture_state().movePage(step);await tick();};
+ const counts=()=>list.$capture_state().page.map(item=>item.count);
+ const all=[...counts()];
+ await move(1);all.push(...counts());
+ await move(1);all.push(...counts());
+ assert.deepEqual(all,spans.map(item=>item.count).reverse(),'the initial ranking and later pages cover each span once');
+ await move(-1);assert.equal(counts()[0],63);
+ await move(-1);assert.equal(counts()[0],83);
+ await move(1);
+ list.$inject_state({order:'time'});list.$capture_state().resetPage();await tick();
+ assert.equal(counts()[0],1,'a new order begins on the first page');
 }finally{list.$destroy();}
 const gap=${JSON.stringify(shortSpan)};
 const gaps=await mountHeadless(List,{column:'c000001',spans:[gap],kind:'gap'});

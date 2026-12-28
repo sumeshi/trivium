@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { TimeSpan } from "../../types";
-  import { keepNavigationFocus } from "../../utils/keyboard";
+  import ResultPager from "../ResultPager.svelte";
   import { durationLabel, durationNanos, INITIAL_SPAN_COUNT, rankedSpans } from "../../panelPresentation";
   import { shortTimelineLabel } from "../../analysis/timelineRange";
   import { useWorkspace } from "../../workspace/context";
@@ -11,16 +11,25 @@
   export let kind: "gap" | "session" | "burst";
 
   let order: "count" | "duration" | "time" = kind === "gap" ? "duration" : "count";
-  let pageControls: HTMLElement;
-  let visible = INITIAL_SPAN_COUNT;
+  const nextPageSize = 50;
+  let pager: ResultPager;
+  let list: HTMLOListElement;
+  let offset = 0;
   let previous: TimeSpan[] | null = null;
-  $: if (spans !== previous) { previous = spans; visible = INITIAL_SPAN_COUNT; }
-  $: firstPageOnly = visible === INITIAL_SPAN_COUNT;
+  $: if (spans !== previous) { previous = spans; offset = 0; }
+  $: firstPageOnly = offset === 0;
+  $: pageSize = firstPageOnly ? INITIAL_SPAN_COUNT : nextPageSize;
   $: sorted = rankedSpans(spans, order, firstPageOnly);
+  $: page = sorted.slice(offset, offset + pageSize);
 
-  function show(count: number) {
-    visible = count;
-    void keepNavigationFocus(pageControls);
+  function movePage(step: -1 | 1) {
+    offset = step === 1 ? offset + pageSize : Math.max(0, offset - nextPageSize);
+    pager.showPage(list);
+  }
+
+  function resetPage() {
+    offset = 0;
+    if (pager) list?.scrollIntoView({ block: "start", inline: "nearest" });
   }
 
   const selectSpan = (span: TimeSpan) =>
@@ -39,8 +48,13 @@
 </script>
 
 <div class="span-list-toolbar">
-  <span>{spans.length.toLocaleString()} {kind === "gap" ? "gaps" : kind === "session" ? "sessions" : "bursts"}</span>
-  <select bind:value={order} aria-label={`Sort ${kind}s`}>
+  {#if spans.length > INITIAL_SPAN_COUNT}
+    <ResultPager bind:this={pager} label={`${kind} pages`} item={kind} move={movePage}
+      {offset} {pageSize} total={spans.length} />
+  {:else}
+    <span>{spans.length.toLocaleString()} {kind}s</span>
+  {/if}
+  <select bind:value={order} on:change={resetPage} aria-label={`Sort ${kind}s`}>
     {#if kind !== "gap"}<option value="count">Most events</option>{/if}
     <option value="duration">Longest duration</option>
     <option value="time">Time order</option>
@@ -49,8 +63,8 @@
 {#if spans.length === 0}
   <p class="empty-spans">None in this result.</p>
 {:else}
-  <ol class="time-spans">
-    {#each sorted.slice(0, visible) as span, index (`${span.start}:${span.end}:${index}`)}
+  <ol class="time-spans" bind:this={list} start={offset + 1}>
+    {#each page as span, index (`${span.start}:${span.end}:${index}`)}
       {@const duration = durationLabel(durationNanos(span))}
       <li>
         <button
@@ -68,18 +82,16 @@
       </li>
     {/each}
   </ol>
-  {#if spans.length > INITIAL_SPAN_COUNT}
-    <nav class="span-pagination" aria-label={`${kind} pages`} bind:this={pageControls} tabindex="-1">
-      <span>Showing {Math.min(visible, spans.length).toLocaleString()} of {spans.length.toLocaleString()}</span>
-      {#if visible < spans.length}<button type="button" on:click={() => show(visible + 50)}>Show more</button>{/if}
-      {#if !firstPageOnly}<button type="button" on:click={() => show(INITIAL_SPAN_COUNT)}>Show less</button>{/if}
-    </nav>
-  {/if}
 {/if}
 
 <style>
-  .span-list-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 10px; color: var(--muted); margin: 6px 0; }
+  .span-list-toolbar {
+    position: sticky; top: 0; z-index: 1; background: var(--surface);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-size: 10px; color: var(--muted); margin: 6px 0;
+  }
   .span-list-toolbar select { max-width: 145px; min-width: 0; height: 27px; font-size: 10px; }
+  .time-spans, .span-row { scroll-margin-top: 34px; }
   .time-spans { list-style: none; padding: 0; margin: 0; display: grid; gap: 2px; }
   .span-row { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px; border: 1px solid transparent; border-bottom-color: var(--border); border-radius: 2px; color: var(--fg); background: transparent; text-align: left; }
   .span-row:hover, .span-row:focus-visible { outline: none; border-color: var(--accent-border); background: var(--accent-soft); }
@@ -89,8 +101,5 @@
   .span-measures { display: grid; gap: 2px; flex: 0 0 auto; max-width: 50%; text-align: right; font-size: 10px; font-variant-numeric: tabular-nums; color: var(--muted); }
   .span-measures strong { color: var(--fg); font-size: 11px; font-weight: 500; }
   .span-measures small { font-weight: 400; font-size: 9px; color: var(--muted); }
-  .span-pagination { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 10px; color: var(--muted); margin-top: 7px; }
-  .span-pagination button { border: 0; padding: 3px 0; color: var(--accent); background: transparent; font-size: 10px; }
-  .span-pagination button:focus-visible { outline: 1px solid var(--accent-border); }
   .empty-spans { color: var(--muted); font-size: 11px; margin: 5px 0; }
 </style>
