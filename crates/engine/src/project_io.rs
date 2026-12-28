@@ -4,7 +4,9 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use polars::io::parquet::write::{BatchedWriter, KeyValueMetadata};
-use polars::prelude::{CompatLevel, DataFrame, DataType, Field, ParquetWriter, Schema};
+use polars::prelude::{
+    CompatLevel, DataFrame, DataType, Field, ParquetWriter, Schema, StatisticsOptions,
+};
 
 use crate::models::{ColumnMeta, ProjectMeta};
 use crate::source_file::open_data_file;
@@ -159,8 +161,14 @@ pub(crate) fn project_data_schema(
     Ok((schema.clone(), revision))
 }
 
-fn project_identity(id: uuid::Uuid) -> KeyValueMetadata {
-    KeyValueMetadata::from_static(vec![(PROJECT_ID_KEY.to_owned(), id.to_string())])
+fn project_writer(path: &Path, id: uuid::Uuid) -> Result<ParquetWriter<BufWriter<File>>> {
+    let file =
+        File::create(path).with_context(|| format!("failed to create parquet file {:?}", path))?;
+    let identity = KeyValueMetadata::from_static(vec![(PROJECT_ID_KEY.to_owned(), id.to_string())]);
+    // Readers select row groups by position and never use column statistics.
+    Ok(ParquetWriter::new(BufWriter::new(file))
+        .with_statistics(StatisticsOptions::empty())
+        .with_key_value_metadata(Some(identity)))
 }
 
 /// Writes project Parquet one bounded batch at a time.
@@ -184,10 +192,7 @@ impl BatchDataWriter {
                     .map(|(name, dtype)| Field::new(name.into(), dtype)),
             )
             .collect();
-        let file = File::create(path)
-            .with_context(|| format!("failed to create parquet file {:?}", path))?;
-        let inner = ParquetWriter::new(BufWriter::new(file))
-            .with_key_value_metadata(Some(project_identity(project_id)))
+        let inner = project_writer(path, project_id)?
             .batched(&schema)
             .context("failed to create parquet writer")?;
         Ok(Self { inner })

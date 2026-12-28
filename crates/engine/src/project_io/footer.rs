@@ -152,9 +152,9 @@ mod tests {
     use super::*;
     use crate::{
         models::ColumnMeta,
-        project_io::{BatchDataWriter, ProjectLayout},
+        project_io::{project_writer, BatchDataWriter, ProjectLayout},
     };
-    use polars::prelude::{df, ParquetCompression, ParquetWriter, StatisticsOptions};
+    use polars::prelude::{df, ParquetCompression, ParquetWriter};
     use std::fs::File;
     use uuid::Uuid;
 
@@ -201,10 +201,10 @@ mod tests {
         let root = tempfile::tempdir()?;
         let path = root.path().join("data.parquet");
         let mut previous = None;
+        let project_id = Uuid::new_v4();
         for value in [17_i64, 42, 17] {
             let mut frame = df!("value" => [value])?;
-            ParquetWriter::new(File::create(&path)?)
-                .with_statistics(StatisticsOptions::empty())
+            project_writer(&path, project_id)?
                 .with_compression(ParquetCompression::Uncompressed)
                 .finish(&mut frame)?;
             let current = load(&mut File::open(&path)?)?.groups()?;
