@@ -2,9 +2,10 @@ use std::collections::HashMap;
 
 use crate::{error::AppError, jobs::JobContext};
 
-use super::{HistogramTagBreakdown, HistogramTagSeries};
+use super::{HistogramTagBreakdown, HistogramTagSeries, MAX_HISTOGRAM_BUCKETS};
 
 const VISIBLE_TAGS: usize = 6;
+const MAX_TAG_COUNTERS: usize = VISIBLE_TAGS * MAX_HISTOGRAM_BUCKETS;
 const MAX_DISTINCT_TAGS: usize = 16_384;
 
 #[derive(Default)]
@@ -37,7 +38,8 @@ impl<'a> TagCounts<'a> {
             self.untagged[bucket] += 1;
         }
         for tag in tags {
-            let track = self.ranks.len() < VISIBLE_TAGS;
+            // Short histograms can track more candidates and avoid replaying timestamps.
+            let track = (self.ranks.len() + 1) * self.untagged.len() <= MAX_TAG_COUNTERS;
             let rank = self.ranks.entry(tag).or_insert_with(|| TagRank {
                 counts: if track {
                     vec![0; self.untagged.len()]
@@ -117,46 +119,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn visible_tags_need_no_replay_and_count_each_row_once() {
-        let tags = ["a", "b", "c", "d", "e", "f", "f"].map(str::to_owned);
-        let mut counts = TagCounts::new(2);
-        counts.record(0, 0, &tags).unwrap();
-        counts.record(1, 1, &tags[5..]).unwrap();
-        let result = counts
-            .finish(|_| panic!("unexpected replay"), &JobContext::none())
-            .unwrap();
-        assert_eq!(result.series[0].tag, "f");
-        assert_eq!(result.series[0].counts, [1, 1]);
-    }
-
-    #[test]
-    fn limited_ranking_breaks_ties_by_exact_tag_name() {
+    fn late_top_tags_only_need_replay_when_bucket_counts_exceed_the_budget() {
         let first = [
             "beta", "alpha", "epsilon", "eta", "gamma", "Alpha", "zeta", "theta",
         ]
         .map(str::to_owned);
         let second = ["zeta", "zeta"].map(str::to_owned);
-        let mut counts = TagCounts::new(2);
-        counts.record(0, 0, &first).unwrap();
-        counts.record(1, 1, &second).unwrap();
-        let result = counts
-            .finish(
-                |record| {
-                    record(0, &first);
-                    record(1, &second);
-                    Ok(())
-                },
-                &JobContext::none(),
-            )
-            .unwrap();
-        let names: Vec<_> = result
-            .series
-            .iter()
-            .map(|series| series.tag.as_str())
-            .collect();
-        assert_eq!(names, ["zeta", "Alpha", "alpha", "beta", "epsilon", "eta"]);
-        assert_eq!(result.series[0].counts, [1, 1]);
-        assert_eq!(result.omitted_tags, 2);
-        assert_eq!(result.untagged, [0, 0]);
+        for (buckets, needs_replay) in [(2, false), (MAX_HISTOGRAM_BUCKETS, true)] {
+            let mut counts = TagCounts::new(buckets);
+            counts.record(0, 0, &first).unwrap();
+            counts.record(1, 1, &second).unwrap();
+            let mut replayed = false;
+            let result = counts
+                .finish(
+                    |record| {
+                        replayed = true;
+                        record(0, &first);
+                        record(1, &second);
+                        Ok(())
+                    },
+                    &JobContext::none(),
+                )
+                .unwrap();
+            assert_eq!(replayed, needs_replay);
+            let names: Vec<_> = result
+                .series
+                .iter()
+                .map(|series| series.tag.as_str())
+                .collect();
+            assert_eq!(names, ["zeta", "Alpha", "alpha", "beta", "epsilon", "eta"]);
+            assert_eq!(result.series[0].counts[..2], [1, 1]);
+            assert_eq!(result.omitted_tags, 2);
+            assert_eq!(result.untagged, vec![0; buckets]);
+        }
     }
 }
