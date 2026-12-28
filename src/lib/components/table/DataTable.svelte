@@ -51,7 +51,7 @@
     sortKey, sortDirection, bodyScrollEl, headerScrollEl, viewportHeight, scrollTop, scrollLeft, rowHeight,
     tableWidth, projectDetail, columnLabels, toggleSort,
     positionToRowIndex, largePages, overflowPages, pageSize, rowSelection, selectedCount, selectionReady, captureRows,
-    selectAllRows, pendingJump, searchColumns, hiddenColumns, frozenThrough, expandedCell,
+    selectAllRows, searchColumns, hiddenColumns, frozenThrough, expandedCell,
     appliedResultStatus, viewGeneration, queryError,
     backend, createReadScope, analysisQuery, resultStatus,
   } = workspace;
@@ -115,6 +115,52 @@
   onMount(viewport.mount);
   $: viewport.resizeRows($rowHeight);
 
+  const restoreTableFocus = (trigger: HTMLElement) => {
+    // Both cells and headers reveal their column on ordinary keyboard focus.
+    restoringTableFocus = true;
+    try {
+      trigger.focus({ preventScroll: true });
+    } finally {
+      restoringTableFocus = false;
+    }
+  };
+
+  $: projectId = $projectDetail?.project.meta.id ?? '';
+  // The applied QuerySpec result is the only source for the table's row count.
+  $: effectiveTotalRows = $totalFilteredRows;
+  $: windowGeometry = virtualWindow(
+    $scrollTop,
+    effectiveTotalRows,
+    $viewportHeight,
+    BUFFER,
+    $rowHeight,
+  );
+  $: startIndex = windowGeometry.start;
+  $: endIndex = windowGeometry.end;
+  $: offsetY = windowGeometry.innerTop;
+  $: totalHeight = windowGeometry.height;
+  $: visiblePage = Math.floor(windowGeometry.visibleStart / $pageSize);
+  $: queryCountKnown = $appliedResultStatus === 'ready';
+  // Release focus before choosing columns so diagonal scrolls request only the new window.
+  let renderedProjectId = '';
+  $: {
+    const next = queryCountKnown
+      ? buildVirtualRows(startIndex, endIndex, $rowsCache, $positionToRowIndex, virtualRows)
+      : virtualRows.length ? [] : virtualRows;
+    if (next !== virtualRows || renderedProjectId !== projectId) {
+      const active = $bodyScrollEl && document.activeElement;
+      if (active instanceof HTMLElement && $bodyScrollEl?.contains(active)) {
+        const row = active.closest<HTMLElement>('.data-row');
+        if (row && (renderedProjectId !== projectId
+          || next[Number(row.dataset.position) - startIndex]?.row?.row_index !== Number(row.dataset.rowIndex))) {
+          restoreTableFocus($bodyScrollEl);
+        }
+      }
+      renderedProjectId = projectId;
+      virtualRows = next;
+    }
+  }
+
   $: annotationLayout = annotationColumnLayout($noteColumnWidth, $tableWidth, $visibleColumns.length > 0);
   $: stickyWidth = annotationLayout.pinnedWidth;
   $: dataStart = annotationLayout.dataStart;
@@ -157,21 +203,6 @@
     document.documentElement.style.setProperty('--sticky-data', `${stickyWidth}px`);
   }
 
-  // The applied QuerySpec result is the only source for the table's row count.
-  $: effectiveTotalRows = $totalFilteredRows;
-  $: windowGeometry = virtualWindow(
-    $scrollTop,
-    effectiveTotalRows,
-    $viewportHeight,
-    BUFFER,
-    $rowHeight,
-  );
-  $: startIndex = windowGeometry.start;
-  $: endIndex = windowGeometry.end;
-  $: offsetY = windowGeometry.innerTop;
-  $: totalHeight = windowGeometry.height;
-  $: visiblePage = Math.floor(windowGeometry.visibleStart / $pageSize);
-  $: queryCountKnown = $appliedResultStatus === 'ready';
   $: if (!$resizingRows && queryCountKnown) {
     // The explicit first query establishes the result count. Once known, a
     // settled edit can unblock an adjacent page without changing this range.
@@ -184,7 +215,6 @@
     $bodyScrollEl, $scrollTop, maxScrollTop(effectiveTotalRows, $viewportHeight, $rowHeight),
     queryCountKnown && !$pendingPageCount,
   );
-  $: projectId = $projectDetail?.project.meta.id ?? '';
   $: if (columnDrag && (columnDrag.projectId !== projectId || columnDrag.generation !== $viewGeneration)) columnDrag.cancel();
   const headerActivationIdentity = (target: EventTarget | null) => ({
     projectId, rowIndex: null,
@@ -205,16 +235,6 @@
 
   const columnElement = (root: HTMLElement | null, column: string | undefined, selector = '.column-heading') =>
     [...(root?.querySelectorAll<HTMLElement>(selector) ?? [])].find(element => element.dataset.columnId === column);
-
-  const restoreTableFocus = (trigger: HTMLElement) => {
-    // Both cells and headers reveal their column on ordinary keyboard focus.
-    restoringTableFocus = true;
-    try {
-      trigger.focus({ preventScroll: true });
-    } finally {
-      restoringTableFocus = false;
-    }
-  };
 
   const renderedRow = (index: number) => $bodyScrollEl?.querySelector<HTMLElement>(`.data-row[data-row-index="${index}"]`);
 
@@ -242,15 +262,11 @@
 
   export function focusSourceRow(rowIndex: number, opener: Element | null) {
     const active = document.activeElement;
-    // Recycling blurs the old cell even when its DOM node stays connected.
-    if (active !== opener && active !== document.body) return;
+    // Recycling can move focus to the viewport while a source jump is pending.
+    if (active !== opener && active !== document.body && active !== $bodyScrollEl) return;
     const control = visibleRowControl(rowIndex, opener?.closest<HTMLElement>('[data-column-id]')?.dataset.columnId);
     if (control) restoreTableFocus(control);
   }
-
-  // A delayed annotation refresh can remove the focused cell after the dialog closes.
-  $: if (!queryCountKnown && !$pendingJump && $bodyScrollEl && document.activeElement instanceof HTMLElement
-    && $bodyScrollEl.contains(document.activeElement)) restoreTableFocus($bodyScrollEl);
 
   onMount(() => {
     let origin: { projectId: string; rowIndex: number; columnId: string; position?: number; opener: Element | null } | null = null;
@@ -524,14 +540,6 @@
     return `${label}${formatTitle ? ` (${formatTitle})` : ''}${direction ? `, sorted ${direction === 'asc' ? 'ascending' : 'descending'}` : ''}`;
   };
 
-  // A first response updates spacer geometry before its rows are published.
-  // Keep that loading state free of evidence controls; normal paging stays live.
-  $: {
-    const next = queryCountKnown
-      ? buildVirtualRows(startIndex, endIndex, $rowsCache, $positionToRowIndex, virtualRows)
-      : virtualRows.length ? [] : virtualRows;
-    if (next !== virtualRows) virtualRows = next;
-  }
   $: {
     const next = recycleSlots(virtualRows, (row) => row.position, rowSlots);
     if (next !== rowSlots) rowSlots = next;

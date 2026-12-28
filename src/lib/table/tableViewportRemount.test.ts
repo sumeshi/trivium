@@ -79,7 +79,7 @@ const target = {dataset: {columnId: 'c2'}, focus() { document.activeElement = th
 workspace.totalFilteredRows.set(100);
 workspace.viewportHeight.set(320);
 await tick();
-const row = {dataset: {position: '12'}, querySelectorAll: () => [target]};
+const row = {dataset: {position: '12', rowIndex: '42'}, querySelectorAll: () => [target]};
 body.querySelector = selector => selector.includes('data-row-index="42"') ? row : null;
 document.activeElement = document.body = {};
 table.focusSourceRow(42, recycled);
@@ -93,7 +93,7 @@ assert.equal(document.activeElement, rowNote, 'a later focus change wins');
 
 workspace.appliedResultStatus.set('ready');
 await tick();
-const replacement = Object.assign(new HTMLElement(), target);
+const replacement = Object.assign(new HTMLElement(), target, {closest: () => row});
 body.focus = () => { document.activeElement = body; };
 body.contains = element => element === replacement;
 const openDetail = () => {
@@ -116,6 +116,12 @@ assert.equal(document.activeElement, replacement, 'an opener in the offscreen bu
 workspace.appliedResultStatus.set('pending');
 await tick();
 assert.equal(document.activeElement, body, 'a late refresh moves focus off disappearing cells');
+workspace.appliedResultStatus.set('ready');
+workspace.totalFilteredRows.set(100);
+await tick();
+table.focusSourceRow(42, recycled);
+assert.equal(document.activeElement, target, 'a source jump can take over focus from the viewport');
+document.activeElement = body;
 body.querySelector = () => null;
 openDetail();
 workspace.expandedCell.set(null);
@@ -133,12 +139,13 @@ table.$destroy();
 workspace.dispose();
 `));
 
-test('table resizes preserve the visible rows and remounts restore the horizontal position', () => runSvelteTest(String.raw`
+const viewportSetup = String.raw`
 import { get } from 'svelte/store';
 import { flushSync } from 'svelte';
 import { createWorkspaceController } from './src/lib/workspace/controller.ts';
 globalThis.document={dispatchEvent(){},activeElement:null,documentElement:{style:{setProperty(){}}}};
-globalThis.HTMLElement=class {};globalThis.Element=class {};
+globalThis.Element=class { closest(){return null;} };
+globalThis.HTMLElement=class extends Element {};
 const frames=new Map();let frameId=0;
 globalThis.requestAnimationFrame=callback=>{frames.set(++frameId,callback);return frameId;};
 globalThis.cancelAnimationFrame=id=>frames.delete(id);
@@ -146,13 +153,15 @@ const settle=async()=>{for(let step=0;step<6;step++)await tick();};
 const flushFrames=()=>{for(const [id,callback] of [...frames]){frames.delete(id);callback();}};
 const body=(width,maximum)=>{
  let left=0;
- return {isConnected:true,clientWidth:width,clientHeight:320,scrollTop:0,
-  get scrollLeft(){return left;},set scrollLeft(value){left=Math.max(0,Math.min(maximum,value));}};
+ return new class extends HTMLElement {
+  isConnected=true;clientWidth=width;clientHeight=320;scrollTop=0;
+  get scrollLeft(){return left;}set scrollLeft(value){left=Math.max(0,Math.min(maximum,value));}
+ };
 };
 const Table=await compileHeadless('table/DataTable');
 const fixture=async()=>{
  const workspace=createWorkspaceController();globalThis.__workspace=workspace;
- const columns=Array.from({length:120},(_,index)=>'c'+index);
+ const columns=Array.from({length:256},(_,index)=>'c'+index);
  workspace.projectDetail.set({project:{meta:{id:'wide',total_records:8}},columns,column_max_chars:{},column_kinds:{},iocs:[]});
  workspace.currentProjectId.set('wide');workspace.totalRows.set(8);workspace.totalFilteredRows.set(8);
  workspace.appliedResultStatus.set('ready');workspace.scrollLeft.set(2000);
@@ -167,7 +176,72 @@ const fixture=async()=>{
  };
  const table=await mountHeadless(Table);await settle();
  return {workspace,columns,table,old,observed,unobserved,resize};
+};`;
+
+test('diagonal scrolling requests rows with their new columns and batches horizontal pans', () => runSvelteTest(viewportSetup + String.raw`
+const {workspace,table,old}=await fixture();
+workspace.totalFilteredRows.set(3000);
+await settle();
+const {handleScroll,resizingRows}=table.$capture_state();
+const move=(left,top)=>{
+ old.scrollLeft=left;old.scrollTop=top;
+ handleScroll({currentTarget:old});
 };
+const positions=[];
+const stop=workspace.scrollTop.subscribe(top=>positions.push([get(workspace.scrollLeft),top]));
+move(4500,0);
+assert.equal(get(workspace.scrollLeft),2000);
+assert.equal(get(workspace.headerScrollEl).scrollLeft,4500);
+move(7680,40000);await settle();
+assert.deepEqual(positions.at(-1),[7680,40000]);
+assert.ok(get(workspace.pageColumns).includes('c99'));
+flushFrames();await settle();
+assert.equal(positions.length,2);
+resizingRows.set(true);
+move(8000,15000);flushFrames();
+assert.equal(get(workspace.scrollTop),40000,'native clamping must not replace the resize anchor');
+stop();table.$destroy();workspace.dispose();
+`));
+
+test('only departing row controls release focus and their offscreen column block', () => runSvelteTest(viewportSetup + String.raw`
+import {normalizeRow} from './src/lib/table/state.ts';
+const {workspace,table,old,resize}=await fixture();
+const {trackFocus,handleScroll}=table.$capture_state();
+const reads=[];
+table.$set({ensureRangeLoaded:start=>{if(start>0)reads.push(get(workspace.pageColumns));}});
+const row={dataset:{position:'6',rowIndex:'93'}};
+const cell=Object.assign(new HTMLElement(),{dataset:{columnId:'c99'},
+ closest:selector=>selector==='.data-row'?row:cell});
+get(workspace.headerScrollEl).contains=()=>false;
+old.contains=target=>target===cell || target===old;
+old.focus=options=>{
+ assert.equal(options.preventScroll,true);
+ document.activeElement=old;trackFocus({target:old});
+};
+workspace.totalFilteredRows.set(100);
+workspace.registerLoadedPage(0,0,Array.from({length:100},(_,i)=>normalizeRow({row_index:99-i,cells:{},tags:[]})));
+workspace.scrollLeft.set(7680);await settle();
+document.activeElement=cell;trackFocus({target:cell});
+workspace.scrollLeft.set(11000);
+workspace.scrollTop.set(128);await settle();
+assert.equal(document.activeElement,cell);
+assert.ok(get(workspace.pageColumns).includes('c99'),'keep the focused column while its row remains mounted');
+old.scrollTop=2880;old.scrollLeft=15360;
+handleScroll({currentTarget:old});await settle();flushFrames();
+assert.equal(document.activeElement,old);
+assert.ok(reads.length && reads.every(cols=>cols.includes('c195') && !cols.includes('c99')),
+ 'request the new window without the departing focus block');
+const header=document.activeElement=new HTMLElement();
+workspace.scrollTop.set(0);await settle();
+assert.equal(document.activeElement,header);
+row.dataset={position:'16',rowIndex:'83'};
+document.activeElement=cell;
+old.clientHeight=128;resize();flushFrames();await settle();
+assert.equal(document.activeElement,old,'shrinking the viewport removes the focused slot');
+table.$destroy();workspace.dispose();
+`));
+
+test('table resizes preserve the visible rows and remounts restore the horizontal position', () => runSvelteTest(viewportSetup + String.raw`
 {
  const {workspace,table,old,resize}=await fixture();
  workspace.totalFilteredRows.set(1_000_000);workspace.scrollTop.set(4_000_000);await settle();

@@ -48,7 +48,6 @@
     columnId: target instanceof Element ? target.closest<HTMLElement>('[data-column-id]')?.dataset.columnId ?? null : null,
   });
 
-  let rowElement: HTMLDivElement | null = null;
   let memoButton: HTMLButtonElement | null = null;
   let tagButton: HTMLButtonElement | null = null;
   let tagMenu: { projectId: string; rowIndex: number; tags: string[]; trigger: HTMLButtonElement } | null = null;
@@ -81,25 +80,14 @@
     search.set(query);
     document.querySelector<HTMLTextAreaElement>('[aria-label="Search rows"]')?.focus();
   };
-  let renderedRowIndex = row?.row_index ?? null;
-  let renderedProjectId = projectId;
   beforeUpdate(() => {
-    const nextRowIndex = row?.row_index ?? null;
     if (tagMenu && (!ownsTagMenu(tagMenu) || tagMenu.tags.length !== row?.tags.length
       || tagMenu.tags.some((tag, index) => tag !== row?.tags[index]))) tagMenu = null;
-    if ((nextRowIndex !== renderedRowIndex || projectId !== renderedProjectId)
-      && document.activeElement instanceof HTMLElement && rowElement?.contains(document.activeElement)) {
-      // A recycled control must never apply an annotation to a new evidence row.
-      document.activeElement.blur();
-    }
-    renderedRowIndex = nextRowIndex;
-    renderedProjectId = projectId;
   });
 </script>
 
 <div
   class="data-row"
-  bind:this={rowElement}
   use:protectRecycledActivation={activationIdentity}
   data-position={position}
   data-row-index={row?.row_index}

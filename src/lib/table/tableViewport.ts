@@ -71,26 +71,28 @@ export function createTableViewport(workspace: WorkspaceController) {
   function flushScroll() {
     scrollFrame = null;
     if (!body?.isConnected) return;
-    scrollTop.set(body.scrollTop);
     scrollLeft.set(mirrorBody(body));
+    if (!get(resizingRows)) scrollTop.set(body.scrollTop);
   }
 
   function queueScroll(target: HTMLDivElement) {
     if (target !== body || !target.isConnected) return;
-    mirrorBody(target);
+    const left = mirrorBody(target);
     if (scrollFrame === null) scrollFrame = requestAnimationFrame(flushScroll);
+    return left;
   }
 
   function handleScroll(event: Event) {
     const target = event.currentTarget as HTMLDivElement;
-    if (target !== body || !target.isConnected) return;
-    // Publish vertical movement now so new rows can render before the next frame.
-    if (!get(resizingRows)) {
-      if (get(workspace.pendingJump) && get(appliedResultStatus) === 'ready'
-        && Math.abs(get(scrollTop) - target.scrollTop) > 1) workspace.interruptJump();
-      scrollTop.set(target.scrollTop);
-    }
-    queueScroll(target);
+    const left = queueScroll(target);
+    if (left === undefined || get(resizingRows)) return;
+    const previous = get(scrollTop), top = target.scrollTop;
+    if (previous === top) return;
+    if (get(workspace.pendingJump) && get(appliedResultStatus) === 'ready'
+      && Math.abs(previous - top) > 1) workspace.interruptJump();
+    // A diagonal scroll needs the new column projection before requesting rows.
+    scrollLeft.set(left);
+    scrollTop.set(top);
   }
 
   function handleHorizontalScroll(event: Event) {
