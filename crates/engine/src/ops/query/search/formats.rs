@@ -4,7 +4,7 @@ use super::{resolve_column, PreparedQuery};
 use crate::{
     condition::eval::RowSource,
     error::AppError,
-    formats::FormatRows,
+    formats::{FormatRows, FormatSource},
     models::{ColumnMeta, ProjectMeta},
     value_utils::{json_kind, CellColumns},
 };
@@ -70,8 +70,9 @@ impl PreparedQuery {
                 meta.datetime_format(resolve_column(columns, column)?)
             })?;
         }
-        if node.prepare_inputs(meta, &mut self.inputs.fields)? {
-            self.inputs.format = FormatRows::column(meta);
+        let source = FormatSource::new(meta, self.required_columns.len());
+        if node.prepare_inputs(source, &mut self.inputs.fields)? {
+            self.inputs.format = source.column;
             // Original records replace JSON paths. Grouped parents can
             // also cover requested descendants.
             let needed: HashSet<_> = node

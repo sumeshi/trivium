@@ -2,8 +2,8 @@ use super::{EvalError, PreparedNode};
 use crate::{
     condition::model::FormatCondition,
     error::AppError,
-    formats::{CompiledFormat, FormatInput, FormatRow, PrimitiveSink},
-    models::{ColumnMeta, ProjectMeta},
+    formats::{CompiledFormat, FormatInput, FormatRow, FormatSource, PrimitiveSink},
+    models::ColumnMeta,
 };
 
 #[derive(Debug)]
@@ -85,26 +85,26 @@ impl PreparedFormat {
 impl PreparedNode {
     pub(crate) fn prepare_inputs(
         &mut self,
-        meta: &ProjectMeta,
+        source: FormatSource<'_>,
         kinds: &mut Vec<ColumnMeta>,
     ) -> Result<bool, AppError> {
-        if meta.is_json() && matches!(self, Self::Group(_)) {
+        if source.meta.is_json() && matches!(self, Self::Group(_)) {
             self.simplify_json_string_match();
         }
         match self {
             Self::Format(format) => {
-                format.input = FormatInput::prepare(meta, &mut format.columns)?;
+                format.input = source.prepare(&mut format.columns)?;
                 Ok(true)
             }
             Self::Group(group) => {
                 let mut uses_formats = false;
                 for child in &mut group.children {
-                    uses_formats |= child.prepare_inputs(meta, kinds)?;
+                    uses_formats |= child.prepare_inputs(source, kinds)?;
                 }
                 Ok(uses_formats)
             }
             Self::Condition(condition) if condition.op == super::Op::Kind => {
-                let column = meta.require_column(&condition.column)?;
+                let column = source.meta.require_column(&condition.column)?;
                 let slot = kinds
                     .iter()
                     .position(|c| c.order == column.order)

@@ -17,10 +17,31 @@ pub(crate) struct FormatInput {
     fields: Vec<usize>,
 }
 
-impl FormatInput {
-    pub fn prepare(meta: &ProjectMeta, columns: &mut Vec<String>) -> Result<Self, AppError> {
-        let mut input = Self::default();
-        if meta.is_json() {
+// All patterns in one scan share the same row representation.
+#[derive(Clone, Copy)]
+pub(crate) struct FormatSource<'a> {
+    pub meta: &'a ProjectMeta,
+    pub column: Option<&'static str>,
+}
+
+impl<'a> FormatSource<'a> {
+    pub fn new(meta: &'a ProjectMeta, selected: usize) -> Self {
+        // Decoding many Parquet columns up front defeats early matches and sparse records.
+        const MAX_PROJECTED_JSON_COLUMNS: usize = 8;
+        let column = if meta.is_json()
+            && (selected == meta.columns.len() || selected > MAX_PROJECTED_JSON_COLUMNS)
+        {
+            Some(INTERNAL_ORIGINAL)
+        } else {
+            json_kind::column(meta)
+        };
+        Self { meta, column }
+    }
+
+    pub fn prepare(self, columns: &mut Vec<String>) -> Result<FormatInput, AppError> {
+        let meta = self.meta;
+        let mut input = FormatInput::default();
+        if self.column == Some(INTERNAL_ORIGINAL) {
             let mut selection = JsonSelection::default();
             for id in columns.drain(..) {
                 selection.add_source(&meta.require_column(&id)?.source)?;
@@ -51,7 +72,9 @@ impl FormatInput {
         }
         Ok(input)
     }
+}
 
+impl FormatInput {
     pub fn scan_record(
         &self,
         row: FormatRow<'_>,
@@ -104,14 +127,6 @@ pub(crate) enum FormatRows<'a> {
 }
 
 impl<'a> FormatRows<'a> {
-    pub fn column(meta: &ProjectMeta) -> Option<&'static str> {
-        if meta.is_json() {
-            Some(INTERNAL_ORIGINAL)
-        } else {
-            json_kind::column(meta)
-        }
-    }
-
     pub fn bind(frame: &'a DataFrame, column: Option<&str>) -> Result<Self, AppError> {
         let Some(name) = column else {
             return Ok(Self::Text);

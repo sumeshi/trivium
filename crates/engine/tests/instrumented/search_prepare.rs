@@ -225,3 +225,44 @@ fn cancelled_job_stops_the_search() {
 
     assert_eq!(error.to_string(), "Cancelled.");
 }
+
+#[test]
+fn scoped_json_patterns_read_only_selected_cells_and_their_types() {
+    use serde_json::json;
+    use trivium_engine::ops::rows::resolve_project_target;
+    use trivium_engine::project_io::{
+        last_column_read_projection, reset_project_read_counters, INTERNAL_JSON_TYPES,
+    };
+
+    let _guard = common::serial();
+    let (root, store) = common::workspace();
+    let path = root.path().join("events.jsonl");
+    fs::write(
+        &path,
+        r#"{"items":[{"ERR-1":"ok"}],"other":"ERR-1"}
+{"items":["\u0045RR-1"]}
+{"items":"[\"ERR-1\"]"}
+{"items":null}"#,
+    )
+    .unwrap();
+    let id = common::import(&store, &path);
+    let items = common::id(&common::column_ids(&store, id), "/items");
+    let condition = serde_json::from_value(json!({"kind":"and","children":[
+        {"columns":[items],"format":{"id":"code","name":"Code","pattern":"^ERR-[0-9]+$"}},
+        {"column":items,"op":"kind","values":["array","string"]}
+    ]}))
+    .unwrap();
+    reset_project_read_counters();
+    let result = resolve_project_target(
+        &store,
+        id,
+        &spec(None, None, Some(condition)),
+        &JobContext::none(),
+    )
+    .unwrap();
+    assert_eq!(&*result.ids, &[1]);
+    assert_eq!(
+        last_column_read_projection(),
+        [items, INTERNAL_JSON_TYPES.into()]
+    );
+}

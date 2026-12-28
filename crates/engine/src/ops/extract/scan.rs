@@ -2,7 +2,7 @@ use crate::{
     annotation_columns::AnnotationHistory,
     error::AppError,
     export::headers::GeneratedHeaders,
-    formats::{CompiledFormat, FormatInput, FormatRows, PrimitiveSink},
+    formats::{CompiledFormat, FormatInput, FormatRows, FormatSource, PrimitiveSink},
     jobs::JobContext,
     ops::{analysis_data::AnalysisSource, derived_csv::safe_name, query::QuerySpec},
     store::ProjectsStore,
@@ -61,8 +61,8 @@ pub(super) fn build(
         ));
     }
     let history = AnnotationHistory::selected(&source.meta, |id| unique.contains(id));
-    let input = FormatInput::prepare(&source.meta, &mut columns)?;
-    let extra = FormatRows::column(&source.meta);
+    let formats = FormatSource::new(&source.meta, columns.len());
+    let input = formats.prepare(&mut columns)?;
     let source_rows = source.rows.len();
     let name = source
         .meta
@@ -86,7 +86,7 @@ pub(super) fn build(
         ScanColumns {
             cells: &columns,
             input,
-            extra,
+            extra: formats.column,
         },
         &matcher,
         &mut accumulator,
