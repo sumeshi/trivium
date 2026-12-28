@@ -10,6 +10,10 @@ export type FilterConditionOp = "eq" | "ne" | "contains";
 
 const defaultId = (): string => crypto.randomUUID();
 
+export function emptyCondition(column: string): EditorCondition {
+  return { type: "condition", id: defaultId(), column, op: "contains", value: "", negated: false };
+}
+
 /** Adds constraints to the whole current expression without flattening OR groups. */
 export function appendConditionsAnd(
   root: EditorGroup,

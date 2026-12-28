@@ -29,6 +29,24 @@ test("a header rule starts inactive, then narrows the existing OR expression aft
   });
 });
 
+test("adding a group or condition unfolds only its parent and keeps the filter inactive", () => {
+  const state = createConditionState();
+  const sibling = { ...group([]), id: "sibling", collapsed: true };
+  state.conditionTree.set({ ...group([sibling], "or"), collapsed: true });
+  state.addGroup("root");
+  const root = get(state.conditionTree);
+  assert.equal(root.collapsed, false);
+  assert.equal(root.kind, "or");
+  const id = root.children[1].id;
+  state.toggleCollapsed(id);
+  state.addCondition(id, "host");
+  const [untouched, target] = get(state.conditionTree).children;
+  assert.deepEqual(untouched, sibling);
+  assert.ok(target.type === "group" && !target.collapsed);
+  assert.equal(target.children.length, 1);
+  assert.equal(get(state.conditionPayload), null);
+});
+
 test("only actually empty text-match rules are pending; whitespace remains a searchable value", () => {
   const state = createConditionState();
   for (const op of ["contains", "startsWith", "endsWith"] as const) {

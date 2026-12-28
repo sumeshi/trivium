@@ -7,7 +7,7 @@ import type { GroupSelection, SavedGroupFilter } from "../analysis/grouping.ts";
 import type { FormatDefinition } from "../patterns/formats";
 import { cloneFormat, formatSnapshot, isFormatDefinition, sameFormatDefinition } from "../patterns/formats.ts";
 import {
-  appendConditionsAnd, literalRules,
+  appendConditionsAnd, emptyCondition, literalRules,
   type FilterConditionOp,
 } from "../filters/conditionFilters.ts";
 
@@ -465,11 +465,11 @@ export function createConditionState(scope: {
   }
 
   function appendChild(groupId: string, child: EditorNode): void {
-    editGroup(groupId, group => ({ ...group, children: [...group.children, child] }));
+    editGroup(groupId, group => ({ ...group, collapsed: false, children: [...group.children, child] }));
   }
 
   function addCondition(groupId: string, column: string): void {
-    appendChild(groupId, { type: "condition", id: crypto.randomUUID(), column, op: "contains", value: "", negated: false });
+    appendChild(groupId, emptyCondition(column));
   }
 
   function addGroup(groupId: string): void {

@@ -1,5 +1,5 @@
 import { rootGroup } from "../stores/condition.ts";
-import { appendConditionsAnd } from "./conditionFilters.ts";
+import { appendConditionsAnd, emptyCondition } from "./conditionFilters.ts";
 import { columnLabelList } from "../columns/columnLabelFilter.ts";
 import { previewLabel } from "../ipcValues.ts";
 import { formatCount } from "../utils/formatCount.ts";
@@ -124,9 +124,6 @@ export function clearFilterInputs(workspace: Pick<WorkspaceController,
 export function appendEmptyColumnRule(tree: import("../stores/condition").EditorGroup, column: string): {
   tree: import("../stores/condition").EditorGroup; ruleId: string;
 } {
-  const ruleId = crypto.randomUUID();
-  const rule: import("../stores/condition").EditorCondition = {
-    type: "condition", id: ruleId, column, op: "contains", value: "", negated: false,
-  };
-  return { tree: appendConditionsAnd(tree, [rule]), ruleId };
+  const rule = emptyCondition(column);
+  return { tree: appendConditionsAnd(tree, [rule]), ruleId: rule.id };
 }
