@@ -4,6 +4,7 @@
   import { formatCount } from "../../utils/formatCount";
   import { keepNavigationFocus } from "../../utils/keyboard";
   import Icon from "../Icon.svelte";
+  import ResultPager from "../ResultPager.svelte";
   import ColumnSelect from "../filters/ColumnSelect.svelte";
   import TimeColumnOptions from "./TimeColumnOptions.svelte";
   import { analysisKey, createAnalysisRead } from "../../analysis/analysisRead";
@@ -34,7 +35,8 @@
   export let analysisBusy = false;
   export let resultReady = true;
   let panel: HTMLElement | null = null;
-  let pageControls: HTMLElement;
+  let results: HTMLElement;
+  let pager: ResultPager;
   let tree: GroupTreeResponse | null = null;
   let treeScope: GroupTreeArgs | null = null;
   let expanded = new Set<GroupTreeNode>();
@@ -179,7 +181,7 @@
 
   function movePage(step: -1 | 1) {
     page = presentation.page + step;
-    void keepNavigationFocus(pageControls);
+    pager.showPage(results);
   }
 
   function recalculate() {
@@ -367,10 +369,17 @@
       <p class="group-time-scope">First and last observed in current results (UTC{columnUtcOffset(timeFormat) ?? ""})</p>
     {/if}
     {#if tree.nodes.length === 0}<p class="group-summary">No groups in the current result.</p>{/if}
-    <div class="group-tree" class:with-time={Boolean(treeScope?.timeColumn)} aria-label="Group results">
+    <div class="group-tree" bind:this={results} class:paged={presentation.pages > 1} class:with-time={Boolean(treeScope?.timeColumn)} aria-label="Group results">
       {#if presentation.rows.length}
-        <div class="group-result-heading" aria-hidden="true">
-          <span class="value-heading">Value</span><span class="group-count">Count</span>
+        <div class="group-result-heading">
+          <div class="value-heading">
+            <span>Value</span>
+            {#if presentation.pages > 1}
+              <ResultPager bind:this={pager} label="Group result pages" item="group" move={movePage}
+                offset={presentation.page * GROUP_PAGE_SIZE} total={presentation.total} pageSize={GROUP_PAGE_SIZE} />
+            {/if}
+          </div>
+          <span class="group-count">Count</span>
           {#if treeScope?.timeColumn}<div class="group-occurrences"><span>First</span><span>Last</span></div>{/if}
         </div>
       {/if}
@@ -410,13 +419,6 @@
         </div>
       {/each}
     </div>
-    {#if presentation.pages > 1}
-      <nav class="group-pages" aria-label="Group result pages" bind:this={pageControls} tabindex="-1">
-        <button type="button" class="ghost compact-action" on:click={() => movePage(-1)} disabled={presentation.page === 0} aria-label="Previous group page">Previous</button>
-        <span>{presentation.page + 1} / {presentation.pages} ({GROUP_PAGE_SIZE} per page)</span>
-        <button type="button" class="ghost compact-action" on:click={() => movePage(1)} disabled={presentation.page + 1 >= presentation.pages} aria-label="Next group page">Next</button>
-      </nav>
-    {/if}
   {:else if !groupColumns.length}
     <p class="group-summary">No grouping columns selected.</p>
   {/if}
@@ -472,7 +474,9 @@
     .group-occurrences { display: contents; }
   }
   .group-result-heading { padding-bottom: 3px; color: var(--muted); font-size: 10px; }
-  .group-result-heading > .value-heading { grid-column: 2; padding-left: 6px; }
+  .paged .group-result-heading { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+  .paged .group-row button { scroll-margin-top: 52px; }
+  .value-heading { grid-column: 2; display: flex; align-items: center; gap: 8px; padding-left: 6px; }
   .group-result-heading .group-occurrences > span { padding-left: 4px; }
   .group-row { border-top: 1px solid var(--border); }
   .expand-group, .leaf-mark { display: inline-flex; align-items: center; justify-content: center; justify-self: end; width: 19px; height: 25px; background: transparent; border: 0; padding: 0; color: var(--muted); }
@@ -493,5 +497,4 @@
   .group-occurrence { min-width: 0; min-height: 25px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; border-radius: 3px; background: transparent; color: var(--fg); }
   .group-date, .group-no-time { color: var(--muted); }
   .group-occurrence:hover:not(:disabled) { background: var(--accent-soft); }
-  .group-pages { display: flex; align-items: center; justify-content: space-between; gap: 5px; font-size: 10px; color: var(--muted); }
 </style>

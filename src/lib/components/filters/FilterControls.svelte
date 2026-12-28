@@ -543,7 +543,7 @@
   .export-button { width: 33px; min-width: 33px; padding: 0; justify-content: center; }
   button:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 
-  .analysis-body { flex: 1; min-height: 0; overflow: auto; padding: 10px; }
+  .analysis-body { flex: 1; min-height: 0; overflow: auto; padding: 10px; scroll-padding-top: 10px; }
   .analysis-drawer-footer { flex: 0 0 auto; padding: 5px 10px; border-top: 1px solid var(--border); }
   .analysis-drawer-footer button { width: 100%; }
   .flag-checkbox-option {

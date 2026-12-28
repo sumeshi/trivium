@@ -105,11 +105,9 @@ assert.equal(pending.length, 2, 'page navigation is disabled while the failed pa
 let focused = '';
 const retryTrigger = { isConnected: false };
 document.activeElement = retryTrigger;
-panel.$inject_state({
-  previousPage: { focus() { focused = 'previous'; } },
-  nextPage: { focus() { focused = 'next'; } },
-  panelEl: { focus() { focused = 'panel'; } },
-});
+const pager = { focus() { focused = 'pager'; }, showPage() {} };
+const panelEl = { focus() { focused = 'panel'; }, scrollIntoView() {} };
+panel.$inject_state({ pager, panelEl });
 state().retry();
 await flush();
 assert.equal(state().error, '');
@@ -119,7 +117,7 @@ pending[2].resolve(page(100, 201));
 await flush();
 assert.equal(state().inventory.offset, 100);
 assert.equal(state().error, '');
-assert.equal(focused, 'previous', 'Retry returns to the enabled Previous button');
+assert.equal(focused, 'pager', 'Retry returns to the page controls');
 panel.$destroy();
 
 const fresh = await mountHeadless(Panel);
@@ -134,9 +132,7 @@ assert.equal(freshState().lastKey, 'case:0:0');
 focused = '';
 document.activeElement = document.body;
 fresh.$inject_state({
-  panelEl: { focus() { focused = 'panel'; } },
-  previousPage: { focus() { focused = 'previous'; } },
-  nextPage: { focus() { focused = 'next'; } },
+  panelEl,
   retryButton: { focus() { focused = 'retry'; } },
 });
 freshState().retry();
@@ -159,9 +155,10 @@ await flush();
 assert.equal(focused, 'retry', 'A repeated retry failure returns focus to Retry');
 focused = '';
 freshState().retry();
+fresh.$inject_state({ pager });
 pending[7].resolve(page(0, 201));
 await flush();
-assert.equal(focused, 'next', 'Previous is unavailable on the first page');
+assert.equal(focused, 'pager', 'Retry finds newly available page controls');
 focused = '';
 globalThis.__annotations.set({ case: { tags: 2 } });
 await flush();

@@ -7,7 +7,7 @@
   import { errorMessage } from '../../errors';
   import type { TagInventory } from '../../generated/engine';
   import { createLatestRequest } from '../../utils/latestRequest';
-  import { keepNavigationFocus } from '../../utils/keyboard';
+  import ResultPager from '../ResultPager.svelte';
   import { tagLabel, tagSearch } from '../../filters/tagSearch';
   import { useWorkspace } from '../../workspace/context';
 
@@ -19,11 +19,9 @@
   let offset = 0;
   let loading = false;
   let error = '';
-  let previousPage: HTMLButtonElement;
-  let nextPage: HTMLButtonElement;
+  let pager: ResultPager;
   let retryButton: HTMLButtonElement;
   let panelEl: HTMLElement;
-  let pageControls: HTMLElement;
 
   $: if ($backend && $currentProjectId) {
     void reload($backend, $currentProjectId, offset, $annotationVersions[$currentProjectId]?.tags ?? 0);
@@ -47,14 +45,15 @@
         api.listProjectTags({ projectId, offset: requestedOffset, requestId }));
       if (!isCurrent()) return;
       observe(result.annotation_snapshot);
+      pager?.showPage(panelEl, inventory?.offset !== result.offset);
       inventory = result;
       // The response already contains the page the engine clamped to.
       lastKey = pageKey(projectId, result.offset, get(annotationVersions)[projectId]?.tags ?? 0);
       offset = result.offset;
-      void keepNavigationFocus(pageControls, panelEl);
     } catch (cause) {
       if (!isCurrent()) return;
       error = errorMessage(cause, 'Could not load tags.');
+      pager?.showPage(panelEl);
     } finally {
       if (requests.isCurrent(ticket)) loading = false;
     }
@@ -80,10 +79,9 @@
   function restoreRetryFocus() {
     const active = document.activeElement;
     if (active?.isConnected && active !== document.body) return;
-    const pageButton = inventory && inventory.total > inventory.pageSize
-      ? (inventory.offset > 0 ? previousPage : nextPage) : null;
-    const target = error ? retryButton : pageButton;
-    (target ?? panelEl)?.focus({ preventScroll: true });
+    if (error) return retryButton.focus();
+    (pager ?? panelEl).focus({ preventScroll: true });
+    panelEl.scrollIntoView({ block: 'start', inline: 'nearest' });
   }
 
   onDestroy(() => {
@@ -93,6 +91,18 @@
 </script>
 
 <section class="tags-panel" aria-label="Case tags" aria-busy={loading} bind:this={panelEl} tabindex="-1">
+  {#if inventory && inventory.total > inventory.pageSize}
+    <div class="tag-pages">
+      <ResultPager bind:this={pager} label="Tag pages" item="tag" move={movePage}
+        offset={inventory.offset} total={inventory.total} pageSize={inventory.pageSize} blocked={loading || Boolean(error)} />
+    </div>
+  {/if}
+  {#if error}
+    <div class="tag-error" role="group" aria-label="Tag loading error">
+      <p class="panel-error" role="alert">{error}</p>
+      <button type="button" class="ghost compact-action" bind:this={retryButton} on:click={retry} disabled={loading}>Retry</button>
+    </div>
+  {/if}
   {#if loading && !inventory}
     <p role="status">Loading tags…</p>
   {:else if inventory && inventory.tags.length > 0}
@@ -127,23 +137,8 @@
         {/each}
       </tbody>
     </table>
-    {#if inventory.total > inventory.pageSize}
-      <nav aria-label="Tag pages" bind:this={pageControls} tabindex="-1">
-        <button type="button" class="ghost compact-action" bind:this={previousPage}
-          disabled={inventory.offset === 0} aria-disabled={loading || Boolean(error) || undefined} on:click={() => movePage(-1)}>Previous</button>
-        <span>{(inventory.offset + 1).toLocaleString()}–{(inventory.offset + inventory.tags.length).toLocaleString()} of {inventory.total.toLocaleString()}</span>
-        <button type="button" class="ghost compact-action" bind:this={nextPage}
-          disabled={inventory.offset + inventory.tags.length >= inventory.total} aria-disabled={loading || Boolean(error) || undefined} on:click={() => movePage(1)}>Next</button>
-      </nav>
-    {/if}
   {:else if !error}
     <p>No tags in this case.</p>
-  {/if}
-  {#if error}
-    <div class="tag-error" role="group" aria-label="Tag loading error">
-      <p class="panel-error" role="alert">{error}</p>
-      <button type="button" class="ghost compact-action" bind:this={retryButton} on:click={retry} disabled={loading}>Retry</button>
-    </div>
   {/if}
 </section>
 
@@ -166,8 +161,8 @@
   .tag-search, .tag-filter { cursor: pointer; }
   .tag-search:hover, .tag-filter:hover { border-color: var(--accent-border); background: var(--accent-soft); color: var(--fg); }
   .tag-search:focus-visible, .tag-filter:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
-  nav { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding-top: 7px; color: var(--muted); }
-  nav button[aria-disabled='true'] { opacity: .5; cursor: default; }
+  .tag-pages { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+  .tag-pages ~ table button { scroll-margin-top: 30px; }
   .tag-error { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-top: 5px; }
   .tag-error .panel-error { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 </style>

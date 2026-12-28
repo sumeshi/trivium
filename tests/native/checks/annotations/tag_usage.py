@@ -29,14 +29,20 @@ def _verify_tag_page_focus(web, total: int) -> None:
         wait_for(lambda: web.script("""
           const nav=document.querySelector('.tags-panel nav'),button=document.activeElement;
           if(nav?.querySelector('span')?.textContent.trim()!==arguments[0])return false;
+          const body=document.querySelector('.analysis-body').getBoundingClientRect(),bar=nav.getBoundingClientRect();
+          const row=document.querySelector('.tag-count-row')?.getBoundingClientRect();
+          if(!row||bar.top<body.top-1||row.top<bar.bottom-1||row.bottom>body.bottom+1)return false;
           if(!arguments[1])return true;
-          const rect=button.getBoundingClientRect(),body=document.querySelector('.analysis-body').getBoundingClientRect();
-          return nav.contains(button)&&(button===nav?'nav':button.textContent.trim())===arguments[1]
-            &&rect.top>=body.top-1&&rect.bottom<=body.bottom+1;
-        """, f"{first}–{last} of {total}", focus), bool, "tag page and its focused navigation are visible")
+          return button===nav ? arguments[1]==='nav' : nav.contains(button)
+            &&button.getAttribute('aria-label')===arguments[1]+' tag page';
+        """, f"{first}–{last} of {total}", focus), bool, "the first tag and page controls are visible with the expected focus")
 
     expect_page(1, 100)
-    web.script("document.querySelector('.tags-panel nav button:last-child').focus();")
+    web.script("""
+      const body=document.querySelector('.analysis-body');
+      body.scrollTop=body.scrollHeight;
+      body.querySelector('.tags-panel nav button:last-child').focus({preventScroll:true});
+    """)
     for first, last, focus in ((101, 200, "Next"), (201, total, "nav"),
                                (101, 200, "Previous"), (1, 100, "nav")):
         web.press("\ue007")

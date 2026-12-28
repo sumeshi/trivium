@@ -11,7 +11,7 @@ export function focusIfLost(...targets: (HTMLElement | null | undefined)[]): voi
 }
 
 /** Keep the active control visible, or stop on its group at the end of navigation. */
-export async function keepNavigationFocus(group?: HTMLElement | null, fallback?: HTMLElement | null): Promise<void> {
+export async function keepNavigationFocus(group?: HTMLElement | null, fallback?: HTMLElement | null, start?: HTMLElement): Promise<void> {
   const trigger = group?.ownerDocument.activeElement;
   if (!group || !trigger || !group.contains(trigger)) return;
   await tick();
@@ -20,7 +20,7 @@ export async function keepNavigationFocus(group?: HTMLElement | null, fallback?:
     : !trigger.isConnected || trigger.matches(":disabled, [aria-disabled=true]") ? group : trigger;
   if (!(target instanceof HTMLElement) || !target.isConnected) return;
   if (target !== document.activeElement) target.focus({ preventScroll: true });
-  target.scrollIntoView({ block: "nearest", inline: "nearest" });
+  (start ?? target).scrollIntoView({ block: start ? "start" : "nearest", inline: "nearest" });
 }
 
 export function isHistoryShortcut(event: Pick<KeyboardEvent, "key" | "altKey">): boolean {
