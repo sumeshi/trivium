@@ -38,6 +38,11 @@ export function isTabKey(event: Pick<KeyboardEvent, "key" | "code">): boolean {
   return event.key === "Tab" || (event.key === "Unidentified" && event.code === "Tab");
 }
 
+export function unmodifiedKey(event: KeyboardEvent): string | undefined {
+  if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  return event.key;
+}
+
 export function menuItemIndex(key: string, current: number, count: number): number | null {
   if (!count) return null;
   switch (key) {

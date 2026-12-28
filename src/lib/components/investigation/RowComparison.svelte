@@ -1,5 +1,6 @@
 <script lang="ts">
   import { formatCount } from '../../utils/formatCount';
+  import { unmodifiedKey } from '../../utils/keyboard';
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import type { Backend } from '../../backend';
   import { useWorkspace } from '../../workspace/context';
@@ -71,6 +72,16 @@
   function revealPattern(event: FocusEvent) {
     const header = event.currentTarget as HTMLTableCellElement;
     if (!header.matches(':active')) header.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+  function scrollToEdge(event: KeyboardEvent & { currentTarget: HTMLDivElement }) {
+    const key = unmodifiedKey(event);
+    if (key !== 'Home' && key !== 'End') return;
+    const indices = event.target instanceof Element && event.target.closest('.indices');
+    if (indices && indices.scrollHeight > indices.clientHeight) return;
+    // Native animated scrolling can stop short as rows expand during the jump.
+    event.preventDefault();
+    const scroll = event.currentTarget;
+    scroll.scrollTop = key === 'Home' ? 0 : scroll.scrollHeight;
   }
   onMount(() => applyIgnored(ignored));
 
@@ -154,7 +165,8 @@
 {#if !error && base}
   {@const visible = [base, ...page]}
   {#key page}
-    <div class="scroll" aria-busy={loading}>
+    <!-- svelte-ignore a11y-no-noninteractive-tabindex a11y-no-noninteractive-element-interactions -->
+    <div class="scroll" tabindex="0" role="region" aria-label="Compared values" aria-busy={loading} on:keydown={scrollToEdge}>
       <table style:--value-count={visible.length}>
         <thead><tr><th class="field">Field</th>
           {#each visible as pattern}

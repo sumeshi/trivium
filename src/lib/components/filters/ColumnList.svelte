@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { filterColumnLabels } from '../../columns/columnLabelFilter';
-  import { virtualWindow } from '../../table/virtualScroll';
+  import { clampRow, scrollTopToRevealRow, virtualWindow } from '../../table/virtualScroll';
+  import { focusIfLost, unmodifiedKey } from '../../utils/keyboard';
 
   export let columns: readonly string[];
   export let labels: ReadonlyMap<string, string>;
@@ -12,21 +14,44 @@
 
   const rowHeight = 26;
   let list: HTMLUListElement;
+  let searchInput: HTMLInputElement;
   let search = '';
   let scrollTop = 0;
   $: matching = search ? filterColumnLabels(columns, labels, search) : columns;
   $: rows = virtualWindow(scrollTop, matching.length, 440, 32, rowHeight);
+
+  async function handleScroll() {
+    scrollTop = list.scrollTop;
+    if (!list.contains(document.activeElement)) return;
+    await tick();
+    focusIfLost(searchInput);
+  }
+
+  async function navigate(event: KeyboardEvent, index: number) {
+    const key = unmodifiedKey(event);
+    const page = Math.max(1, Math.floor(list.clientHeight / rowHeight));
+    const target = key === 'Home' ? 0 : key === 'End' ? matching.length - 1
+      : key === 'PageDown' ? index + page : key === 'PageUp' ? index - page
+      : key === 'ArrowDown' ? index + 1 : key === 'ArrowUp' ? index - 1 : null;
+    if (target === null) return;
+    event.preventDefault();
+    const next = clampRow(target, matching.length);
+    list.scrollTop = scrollTop = scrollTopToRevealRow(next, list.scrollTop, matching.length, list.clientHeight, rowHeight);
+    await tick();
+    list?.children[next - rows.start]?.querySelector('input')?.focus({ preventScroll: true });
+  }
 </script>
 
 <input class="column-search" type="search" aria-label={searchLabel} placeholder="Find column"
-  bind:value={search} on:input={() => { list.scrollTop = scrollTop = 0; }} />
-<ul class="column-list" style:--row-height={rowHeight + 'px'} bind:this={list} on:scroll={(event) => scrollTop = event.currentTarget.scrollTop}
+  bind:this={searchInput} bind:value={search} on:input={() => { list.scrollTop = scrollTop = 0; }} />
+<ul class="column-list" style:--row-height={rowHeight + 'px'} bind:this={list} on:scroll={handleScroll}
   style:--before={rows.start * rowHeight + 'px'} style:--after={(matching.length - rows.end) * rowHeight + 'px'}>
   {#each matching.slice(rows.start, rows.end) as column, index (column)}
     {@const key = prefix + '-' + column}
     <li aria-posinset={rows.start + index + 1} aria-setsize={matching.length}>
       <label for={key} title={labels.get(column)}>
-        <input type="checkbox" id={key} checked={selection.has(column) !== inverted} on:change={() => toggle(column)} />
+        <input type="checkbox" id={key} checked={selection.has(column) !== inverted}
+          on:keydown={(event) => navigate(event, rows.start + index)} on:change={() => toggle(column)} />
         <span>{labels.get(column) ?? column}</span>
       </label>
     </li>
@@ -36,7 +61,7 @@
 
 <style>
   .column-search { width: 100%; min-width: 0; margin-bottom: 5px; min-height: 27px; }
-  ul { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  ul { min-height: 0; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; }
   ul::before, ul::after { display: block; content: ''; height: var(--before); }
   ul::after { height: var(--after); }
   li { height: var(--row-height); border-radius: 5px; }

@@ -52,7 +52,14 @@ def verify_investigation(web, data, root, evidence):
     web.tap(web.node('[aria-label="Select all matching rows"]'))
     web.tap(web.node(".table-meta-left a"))
     web.tap(web.node('.investigation .controls input[type="checkbox"]'))
-    web.script("const s=document.querySelector('.investigation .scroll');s.scrollTop=s.scrollHeight")
+    web.named("Choose fields to ignore", dialog)
+    web.script("document.querySelector('#ignored-fields li input').focus()")
+    for key, position in [("\ue010", len(second["columns"])), ("\ue011", 1)]:
+        web.press(key)
+        _focused(web, f'#ignored-fields li[aria-posinset="{position}"] input')
+    web.named("Close fields to ignore", "#ignored-fields")
+    web.script("document.querySelector('.investigation .indices button').focus()")
+    web.press("\ue010")  # End while comparison fields are still wrapping
     wait_for(lambda: web.script("""
         const s=document.querySelector('.investigation .scroll');
         if (s.scrollTop>0 && s.querySelector('tbody tr:last-child td.value')?.textContent.includes('long field'))
