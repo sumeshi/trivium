@@ -176,11 +176,11 @@
     $visibleColumns.map(column => $columnWidths.get(column) ?? MIN_DATA_WIDTH), $frozenThrough, dataStart);
   $: lastFrozen = columnLayout.columns[columnLayout.frozenCount - 1]?.id ?? null;
   $: focusedColumn = focusedColumnId ? columnLayout.byId.get(focusedColumnId) : undefined;
-  $: frozenViewport = {
-    ...frozenColumnViewport(columnLayout, stickyWidth, $tableWidth, $scrollLeft,
-      focusedColumn?.frozen ? undefined : focusedColumn?.width),
+  $: measureFrozen = (width: number, left: number) => ({
+    ...frozenColumnViewport(columnLayout, stickyWidth, width, left, focusedColumn?.frozen ? undefined : focusedColumn?.width),
     pinnedWidth: stickyWidth,
-  };
+  });
+  $: frozenViewport = measureFrozen($tableWidth, $scrollLeft);
   $: {
     const next = visibleTableColumns(columnLayout, $scrollLeft, $tableWidth, frozenViewport, renderedColumns, 2,
       [focusedColumnId, columnDrag?.columnId ?? null, resizingColumnId]);
@@ -246,8 +246,17 @@
 
   const renderedRow = (index: number) => $bodyScrollEl?.querySelector<HTMLElement>(`.data-row[data-row-index="${index}"]`);
 
+  // A menu can close on scroll before the virtual window catches up.
+  function columnsInView() {
+    if (!$bodyScrollEl) return [];
+    const { scrollLeft: left, clientWidth: width } = $bodyScrollEl;
+    return visibleTableColumns(columnLayout, left, width, measureFrozen(width, left), [], 0);
+  }
+
   function visibleRow(rowIndex: number, fallbackPosition?: number) {
-    const { visibleStart, visibleEnd } = windowGeometry;
+    const body = $bodyScrollEl;
+    if (!body) return null;
+    const { visibleStart, visibleEnd } = virtualWindow(body.scrollTop, effectiveTotalRows, body.clientHeight, 0, $rowHeight);
     const row = renderedRow(rowIndex);
     const position = Number(row?.dataset.position);
     if (row && position >= visibleStart && position < visibleEnd) return row;
@@ -263,7 +272,7 @@
   function visibleRowControl(rowIndex: number, columnId?: string, fallbackPosition?: number) {
     const row = visibleRow(rowIndex, fallbackPosition);
     if (!row) return;
-    const visible = visibleTableColumns(columnLayout, $scrollLeft, $tableWidth, frozenViewport, [], 0);
+    const visible = columnsInView();
     const column = visible.find(item => item.id === columnId) ?? visible[0];
     return columnElement(row, column?.id, 'button.cell[data-column-id]') ?? row.querySelector('input');
   }
@@ -300,11 +309,18 @@
     });
   });
 
+  function restoreMenuFocus(control: HTMLElement | undefined, columnId: string) {
+    const body = $bodyScrollEl;
+    if (!body) return;
+    const visible = control && (!columnId || columnsInView().some(column => column.id === columnId));
+    restoreTableFocus(visible ? control : body);
+  }
+
   const restoreRowControlFocus = (owner: CellMenuState | null) => {
     if (!owner || owner.projectId !== projectId || !$bodyScrollEl) return;
     // Row-number buttons have no column id.
     const control = columnElement(visibleRow(owner.rowIndex), owner.columnId || undefined, 'button.cell');
-    restoreTableFocus(control ?? $bodyScrollEl);
+    restoreMenuFocus(control, owner.columnId);
   };
 
   // Dismissing a menu on scroll can remove the focused item without a focusin event.
@@ -382,7 +398,7 @@
   const restoreColumnFocus = (owner: ColumnOwner | null) => {
     if (owner?.projectId === projectId && owner.trigger.isConnected
       && owner.trigger.closest<HTMLElement>('[data-column-id]')?.dataset.columnId === owner.columnId) {
-      restoreTableFocus(owner.trigger);
+      restoreMenuFocus(owner.trigger, owner.columnId);
     }
   };
   const closeColumnMenu = (restoreFocus: boolean) => {

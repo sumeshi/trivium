@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dismissOnLayoutChange } from '../../utils/popoverPosition';
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import PanelAction from '../PanelAction.svelte';
   import { copyWithFeedback } from '../../utils/clipboard';
@@ -36,9 +37,6 @@
   const outside = (event: MouseEvent) => {
     if (!menu?.contains(event.target as Node)) close();
   };
-  const scrolling = (event: Event) => {
-    if (!(event.target instanceof Node) || !menu?.contains(event.target)) close();
-  };
   const keydown = (event: KeyboardEvent) => {
     if (event.key === 'Escape' || isTabKey(event)) {
       if (event.key === 'Escape') event.preventDefault();
@@ -66,9 +64,9 @@
   onDestroy(() => { alive = false; });
 </script>
 
-<svelte:window on:mousedown={outside} on:scroll|capture={scrolling} on:resize={() => close()} />
+<svelte:window on:mousedown={outside} />
 
-<div class="popover project-tab-context-menu" bind:this={menu} role="menu" aria-label={`Tab actions: ${label}`}
+<div class="popover project-tab-context-menu" bind:this={menu} use:dismissOnLayoutChange={close} role="menu" aria-label={`Tab actions: ${label}`}
   style={`left: ${left}px; top: ${top}px;`} tabindex="-1" on:keydown={keydown}>
   <div class="tab-menu-header" role="presentation">
     <span class="tab-menu-label" title={sourcePath || label}>{label}</span>

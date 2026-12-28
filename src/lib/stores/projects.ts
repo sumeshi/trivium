@@ -128,8 +128,11 @@ export function createProjectController(backend: Backend, {
   function collection<K extends "projects" | "openProjectIds" | "deletingProjectIds">(key: K) {
     let previous: ProjectsState[K];
     return derived<typeof state, ProjectsState[K]>(state, (value, set) => {
-      if (value[key] === previous) return;
+      if (previous === value[key]) return;
+      const last = previous;
       previous = value[key];
+      if (key === "openProjectIds" && Array.isArray(last) && last.length === value.openProjectIds.length
+        && value.openProjectIds.every((id, index) => id === last[index])) return;
       set(previous);
     });
   }

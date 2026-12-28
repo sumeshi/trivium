@@ -67,7 +67,8 @@ trackFocus({target:rowNote});
 for(const callback of frames.splice(0))callback();
 assert.deepEqual([body.scrollLeft, header.scrollLeft, footer.scrollLeft, get(workspace.scrollLeft)], [12, 12, 12, 12]);
 
-workspace.tableWidth.set(900);
+body.clientWidth=900;
+workspace.tableWidth.set(body.clientWidth);
 await tick();
 assert.equal(table.$capture_state().annotationLayout.pinNote, true);
 revealResizeHandle(offscreen, null);

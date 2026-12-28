@@ -335,6 +335,17 @@ assert.deepEqual(intents, [{ ...intent, expectedDatetimeFormats: { c0: null } }]
 table.$capture_state().focusColumn(1);
 assert.equal(body.scrollLeft, 0, 'ordinary column focus still reveals the full cell');
 assert.equal(get(workspace.scrollLeft), 0);
+body.focus=()=>{document.activeElement=body;};
+workspace.frozenThrough.set('c16');
+await tick();
+for (const [height,left] of [[64,0],[320,800]]) {
+  document.activeElement=null;
+  table.$inject_state({cellMenu:{projectId:'wide',rowIndex:4,columnId:'c1'}});
+  body.clientHeight=height;
+  body.scrollLeft=left;
+  table.$capture_state().closeCellMenu(true);
+  assert.equal(document.activeElement,body,'use the live viewport before a resize or frozen pan reaches the stores');
+}
 table.$destroy();
 workspace.dispose();
 `));

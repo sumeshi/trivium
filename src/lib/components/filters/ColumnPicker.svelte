@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dismissOnLayoutChange } from '../../utils/popoverPosition';
   import Icon from '../Icon.svelte';
   import PanelHeader from '../PanelHeader.svelte';
   import { createEventDispatcher } from 'svelte';
@@ -41,9 +42,9 @@
     dispatch('change', next);
   }
 
-  function dismiss() {
+  function dismiss(restoreFocus = true) {
     open = false;
-    trigger.focus({ preventScroll: true });
+    if (restoreFocus) trigger.focus({ preventScroll: true });
   }
 
   function showPanel(panel: HTMLDivElement) {
@@ -76,15 +77,6 @@
     document.addEventListener('click', outside, { signal });
     document.addEventListener('focusin', outside, { signal });
     document.addEventListener('keydown', escape, { capture: true, signal });
-    if (compact) {
-      const onLayoutChange = (event: Event) => {
-        if (event.target instanceof Node && picker.contains(event.target)) return;
-        if (panel.contains(document.activeElement)) dismiss();
-        else open = false;
-      };
-      document.addEventListener('scroll', onLayoutChange, { capture: true, signal });
-      window.addEventListener('resize', onLayoutChange, { signal });
-    }
     return { destroy: () => controller.abort() };
   }
 </script>
@@ -100,9 +92,9 @@
     <span class="count-chip">{count}/{columns.length}</span>
   </button>
   {#if open}
-    <div class="popover column-panel" {id} use:showPanel role="group" aria-label={heading}>
+    <div class="popover column-panel" {id} use:showPanel use:dismissOnLayoutChange={compact ? dismiss : undefined} role="group" aria-label={heading}>
       <PanelHeader compact title={heading} closeLabel={closeLabel ?? 'Close ' + heading.toLowerCase()}
-        closeTitle="Close" on:click={dismiss} />
+        closeTitle="Close" on:click={() => dismiss()} />
       <div class="column-actions">
         <button type="button" on:click={() => setAllColumns(true)}>Select all</button>
         <button type="button" on:click={() => setAllColumns(false)}>Deselect all</button>

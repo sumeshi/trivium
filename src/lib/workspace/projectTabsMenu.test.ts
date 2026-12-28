@@ -3,9 +3,9 @@ import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 
 const tabsFixture = String.raw`
 document.getElementById=()=>null;
-const summary=id=>({meta:{id,name:id,source_file_name:id+'.csv'}});
+const summary=id=>({id,name:id+'.csv',sourcePath:null});
 const Tabs=await compileHeadless('app/ProjectTabs');
-const tabs=await mountHeadless(Tabs,{projects:['a','b','c'].map(summary),selectedProjectId:'a'});
+const tabs=await mountHeadless(Tabs,{tabs:['a','b','c'].map(summary),selectedProjectId:'a'});
 const emitted=[];
 for(const name of ['select','close','keyboardClose','closeOthers','closeRight','closeAll','timeline'])tabs.$on(name,event=>{
  if(name!=='select')assert.equal(tabs.$capture_state().menuState,null,'dismiss before starting a close operation');
@@ -63,7 +63,7 @@ for(const [action,name,detail] of [['close','keyboardClose','b'],['others','clos
 }
 tabs.$capture_state().openMenu(pointer(),'c');
 tabs.$capture_state().runMenuAction('right');assert.deepEqual(emitted,[],'the last tab has nothing to its right');
-tabs.$set({projects:[summary('a')]});await tick();
+tabs.$set({tabs:[summary('a')]});await tick();
 tabs.$capture_state().openMenu(pointer(),'a');
 tabs.$capture_state().runMenuAction('others');
 assert.deepEqual(emitted,[],'Close others is unavailable for a single tab');
@@ -97,10 +97,10 @@ for(const event of [key('ContextMenu'),key('F10',true)]){
 }
 assert.equal(focusCount,2,'Escape-style dismissal restores the context trigger');
 tabs.$capture_state().openMenu(pointer(),'b');
-tabs.$set({projects:[summary('a')]});await tick();
+tabs.$set({tabs:[summary('a')]});await tick();
 assert.equal(tabs.$capture_state().menuState,null,'a closed context target must not remain actionable');
 tabs.$capture_state().runMenuAction('all');assert.deepEqual(emitted,[]);
-tabs.$set({projects:['a','b'].map(summary)});await tick();
+tabs.$set({tabs:['a','b'].map(summary)});await tick();
 tabs.$capture_state().openMenu(pointer(),'b');
 tabs.$set({busy:true});await tick();
 assert.equal(tabs.$capture_state().menuState,null);
@@ -152,9 +152,21 @@ menu.$capture_state().keydown({key:'Unidentified',code:'Tab',shiftKey:true,
 assert.deepEqual(events.pop(),['close',{restoreFocus:true}],'WebKit Shift+Tab dismisses the menu');
 assert.equal(webkitStopped,1);
 assert.equal(prevented,5,'WebKit Shift+Tab retains normal focus traversal');
-menu.$capture_state().outside({target:inside});menu.$capture_state().scrolling({target:inside});
+const {dismissOnLayoutChange}=await import('./src/lib/utils/popoverPosition.ts');
+const layout=dismissOnLayoutChange(element,menu.$capture_state().close);
+document.activeElement=inside;
+menu.$capture_state().outside({target:inside});
+window.dispatchEvent({type:'scroll',target:inside});
 assert.deepEqual(events,[]);
-menu.$capture_state().outside({target:outside});menu.$capture_state().scrolling({target:outside});
+for(const type of ['resize','scroll']){
+ window.dispatchEvent({type,target:outside});
+ assert.deepEqual(events.pop(),['close',{restoreFocus:true}]);
+}
+document.activeElement=outside;
+menu.$capture_state().outside({target:outside});
+window.dispatchEvent({type:'resize'});
+layout.destroy();
+window.dispatchEvent({type:'resize'});
 assert.deepEqual(events,[['close',{restoreFocus:false}],['close',{restoreFocus:false}]]);events.length=0;
 menu.$capture_state().choose('others');menu.$capture_state().choose('right');
 assert.deepEqual(events,[]);

@@ -2,12 +2,12 @@
   import Icon from '../Icon.svelte';
   import { isHistoryShortcut } from '../../utils/keyboard';
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
-  import type { WorkspaceProject } from '../../stores/projects';
+  import type { ProjectTab } from '../../utils/logLabels';
   import { temporaryHint } from '../../analysis/logs';
   import TemporaryIcon from '../TemporaryIcon.svelte';
   import ProjectTabContextMenu from './ProjectTabContextMenu.svelte';
 
-  export let projects: WorkspaceProject[] = [];
+  export let tabs: ProjectTab[] = [];
   export let selectedProjectId: string | null = null;
   export let busy = false;
   export let analysisBusy = false;
@@ -16,8 +16,7 @@
     timeline: string; select: string; close: string; keyboardClose: string; closeOthers: string; closeRight: string; closeAll: void;
   }>();
   export let tabLabels = new Map<string, string>();
-  const filename = (project: WorkspaceProject) => project.meta.source_file_name || project.meta.name;
-  $: label = (project: WorkspaceProject) => tabLabels.get(project.meta.id) || filename(project);
+  $: label = (project: ProjectTab) => tabLabels.get(project.id) || project.name;
   let tabList: HTMLDivElement;
   let stripEl: HTMLDivElement;
   let hasOverflow = false;
@@ -30,12 +29,16 @@
   const closeMenu = (restoreFocus = false) => {
     const trigger = menuState?.trigger;
     menuState = null;
-    if (restoreFocus && trigger?.isConnected) trigger.focus({ preventScroll: true });
+    if (!restoreFocus || !trigger?.isConnected) return;
+    const bounds = trigger.getBoundingClientRect();
+    const viewport = tabList?.getBoundingClientRect();
+    if (viewport && (bounds.right <= viewport.left || bounds.left >= viewport.right)) return;
+    trigger.focus({ preventScroll: true });
   };
   const openMenu = (event: MouseEvent | KeyboardEvent, projectId: string) => {
     event.preventDefault();
     event.stopPropagation();
-    if (busy || !projects.some(project => project.meta.id === projectId)) return;
+    if (busy || !tabs.some(project => project.id === projectId)) return;
     const trigger = event.currentTarget as HTMLButtonElement;
     const bounds = trigger.getBoundingClientRect();
     const pointer = 'clientX' in event && (event.clientX !== 0 || event.clientY !== 0);
@@ -52,18 +55,18 @@
   const runMenuAction = (action: 'timeline' | 'close' | 'others' | 'right' | 'all') => {
     const target = menuState?.projectId;
     closeMenu(true);
-    const index = projects.findIndex(project => project.meta.id === target);
+    const index = tabs.findIndex(project => project.id === target);
     if (busy || !target || index < 0) return;
     if (action === 'timeline') { if (!analysisBusy && canOpenTimeline(target)) dispatch('timeline', target); }
     else if (action === 'close') closeProject(target);
-    else if (action === 'others' && projects.length > 1) dispatch('closeOthers', target);
-    else if (action === 'right' && index < projects.length - 1) dispatch('closeRight', target);
+    else if (action === 'others' && tabs.length > 1) dispatch('closeOthers', target);
+    else if (action === 'right' && index < tabs.length - 1) dispatch('closeRight', target);
     else if (action === 'all') dispatch('closeAll');
   };
   const selectProject = (projectId: string) => { if (!busy) dispatch('select', projectId); };
-  $: if (menuState && (busy || !projects.some(project => project.meta.id === menuState?.projectId))) closeMenu();
-  $: contextIndex = menuState ? projects.findIndex(project => project.meta.id === menuState?.projectId) : -1;
-  $: contextProject = projects[contextIndex];
+  $: if (menuState && (busy || !tabs.some(project => project.id === menuState?.projectId))) closeMenu();
+  $: contextIndex = menuState ? tabs.findIndex(project => project.id === menuState?.projectId) : -1;
+  $: contextProject = tabs[contextIndex];
 
   const updateScrollEdges = () => {
     if (!tabList) return;
@@ -112,9 +115,8 @@
     return { destroy: () => observer.disconnect() };
   };
 
-  // Counts/annotations may replace summary objects without changing tab layout.
-  // Those updates must not move a manually scrolled strip back to its selection.
-  $: layoutKey = JSON.stringify([selectedProjectId, projects.map((project) => [project.meta.id, label(project), project.temporary])]);
+  // Pending exports can change duplicate labels without changing the open tabs.
+  $: layoutKey = JSON.stringify([selectedProjectId, tabs.map((project) => [project.id, label(project), project.temporary])]);
   $: void refreshLayout(layoutKey);
 
   const scrollTabs = (direction: -1 | 1) => {
@@ -135,19 +137,19 @@
   onDestroy(() => { disposed = true; layoutVersion += 1; });
 
   const navigate = (event: KeyboardEvent, index: number) => {
-    const project = projects[index];
-    if (busy || !project || isHistoryShortcut(event) || contextKey(event, project.meta.id)) return;
+    const project = tabs[index];
+    if (busy || !project || isHistoryShortcut(event) || contextKey(event, project.id)) return;
     if (event.key === 'Delete') {
       event.preventDefault();
-      closeProject(project.meta.id);
+      closeProject(project.id);
       return;
     }
-    const next = event.key === 'ArrowRight' ? (index + 1) % projects.length
-      : event.key === 'ArrowLeft' ? (index + projects.length - 1) % projects.length
-      : event.key === 'Home' ? 0 : event.key === 'End' ? projects.length - 1 : -1;
+    const next = event.key === 'ArrowRight' ? (index + 1) % tabs.length
+      : event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length
+      : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1;
     if (next < 0) return;
     event.preventDefault();
-    const target = projects[next].meta.id;
+    const target = tabs[next].id;
     selectProject(target);
     void tick().then(() => {
       if (disposed || selectedProjectId !== target) return;
@@ -156,7 +158,7 @@
   };
 </script>
 
-{#if projects.length > 0}
+{#if tabs.length > 0}
   <div class="project-tab-strip" bind:this={stripEl} use:observeStrip>
     {#if hasOverflow}
       <button class="tab-scroll" type="button" aria-label="Scroll tabs left" title="Scroll tabs left"
@@ -166,40 +168,40 @@
     {/if}
   <div class="project-tabs" bind:this={tabList} role="tablist" aria-label="Open projects"
     on:wheel|nonpassive={handleWheel} on:scroll={updateScrollEdges}>
-    {#each projects as project, index (project.meta.id)}
+    {#each tabs as project, index (project.id)}
       {@const temporary = project.temporary}
-      <div class="project-tab" class:active={selectedProjectId === project.meta.id} role="presentation">
+      <div class="project-tab" class:active={selectedProjectId === project.id} role="presentation">
         <button
           class="tab-label"
           type="button"
           role="tab"
-          id={`project-tab-${project.meta.id}`}
-          aria-selected={selectedProjectId === project.meta.id}
-          aria-controls={`project-panel-${project.meta.id}`}
-          aria-haspopup="menu" aria-expanded={menuState?.projectId === project.meta.id}
-          tabindex={selectedProjectId === project.meta.id || (!selectedProjectId && index === 0) ? 0 : -1}
+          id={`project-tab-${project.id}`}
+          aria-selected={selectedProjectId === project.id}
+          aria-controls={`project-panel-${project.id}`}
+          aria-haspopup="menu" aria-expanded={menuState?.projectId === project.id}
+          tabindex={selectedProjectId === project.id || (!selectedProjectId && index === 0) ? 0 : -1}
           disabled={busy}
           title={temporary ? `${label(project)}\n${temporaryHint}` : label(project)}
           aria-label={temporary ? `${label(project)} (temporary view)` : undefined}
-          on:click={() => selectProject(project.meta.id)}
-          on:contextmenu={(event) => openMenu(event, project.meta.id)}
+          on:click={() => selectProject(project.id)}
+          on:contextmenu={(event) => openMenu(event, project.id)}
           on:keydown={(event) => navigate(event, index)}
         >
           {#if temporary}
             <TemporaryIcon />
           {/if}
-          <span>{filename(project)}</span>{label(project).slice(filename(project).length)}
+          <span>{project.name}</span>{label(project).slice(project.name.length)}
         </button>
         <button
           class="tab-close"
           type="button"
           aria-label={`Close ${label(project)}`}
           title={temporary ? 'Close and remove this temporary result' : 'Close tab and keep the project and annotations'}
-          tabindex={selectedProjectId === project.meta.id ? 0 : -1}
+          tabindex={selectedProjectId === project.id ? 0 : -1}
           disabled={busy} aria-haspopup="menu"
-          on:click={(event) => closeProject(project.meta.id, event)}
-          on:contextmenu={(event) => openMenu(event, project.meta.id)}
-          on:keydown={(event) => contextKey(event, project.meta.id)}
+          on:click={(event) => closeProject(project.id, event)}
+          on:contextmenu={(event) => openMenu(event, project.id)}
+          on:keydown={(event) => contextKey(event, project.id)}
         >
           <Icon name="close" size={12} />
         </button>
@@ -218,10 +220,10 @@
 {#if menuState && contextProject}
   {#key menuState}
     <ProjectTabContextMenu {analysisBusy} label={label(contextProject)}
-      sourcePath={contextProject.temporary ? null : contextProject.meta.source_path}
-      x={menuState.x} y={menuState.y} canCloseOthers={projects.length > 1}
-      canCloseRight={contextIndex < projects.length - 1} disabled={busy}
-      timelineDisabled={!canOpenTimeline(contextProject.meta.id)}
+      sourcePath={contextProject.temporary ? null : contextProject.sourcePath}
+      x={menuState.x} y={menuState.y} canCloseOthers={tabs.length > 1}
+      canCloseRight={contextIndex < tabs.length - 1} disabled={busy}
+      timelineDisabled={!canOpenTimeline(contextProject.id)}
       on:close={event => closeMenu(event.detail.restoreFocus)} on:action={event => runMenuAction(event.detail)} />
   {/key}
 {/if}

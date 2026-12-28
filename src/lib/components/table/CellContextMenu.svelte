@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dismissOnLayoutChange } from '../../utils/popoverPosition';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import type { Cell } from '../../types';
 
@@ -106,11 +107,6 @@
     if (!busy && menuEl && event.target instanceof Node && !menuEl.contains(event.target)) close();
   };
 
-  const handleWindowScroll = (event: Event) => {
-    if (!(event.target instanceof Node) || !menuEl?.contains(event.target)) close();
-  };
-  const handleWindowResize = () => close();
-
   const readValue = async (keyboard: boolean) => {
     const owner = { projectId, rowIndex, columnId };
     const current = () => alive && !closed && projectId === owner.projectId
@@ -191,13 +187,11 @@
   on:mousedown={handleWindowMouseDown}
   on:keydown|capture={handleWindowKeydown}
   on:focusin={handleWindowFocus}
-  on:scroll|capture={handleWindowScroll}
-  on:resize={handleWindowResize}
 />
 
 <div
   class="popover cell-context-menu"
-  bind:this={menuEl}
+  bind:this={menuEl} use:dismissOnLayoutChange={inside => close(shouldRestoreFocus(inside || busy))}
   style={`left: ${left}px; top: ${top}px;`}
   role="menu"
   aria-label={columnId ? 'Cell actions' : 'Row actions'}

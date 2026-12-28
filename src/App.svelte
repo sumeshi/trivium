@@ -33,7 +33,7 @@
   import { initTheme } from './lib/appearance/theme';
   import { initTableTextSize } from './lib/appearance/tableTextSize';
   import { isSourceLog } from './lib/analysis/logs';
-  import { logLabels } from './lib/utils/logLabels';
+  import { logLabels, type ProjectTab } from './lib/utils/logLabels';
   import { createProjectController, type NavigationMode } from './lib/stores/projects';
   import { formatCount } from './lib/utils/formatCount';
   import { errorMessage } from './lib/errors';
@@ -226,18 +226,26 @@ The project stays in Recent either way.`,
   $: recentProjects = sidebarOpen
     ? $projects.filter(isSourceLog) : [];
   $: recentLabels = logLabels(recentProjects.map(project => project.meta));
-  $: openProjects = $openProjectIds.flatMap((id) => {
-    const project = projectsById.get(id);
-    return project ? [project] : [];
-  });
+  // Annotation counts and view settings do not change the tab strip.
+  let tabs: ProjectTab[] = [];
+  $: {
+    const next = $openProjectIds.flatMap(id => {
+      const project = projectsById.get(id);
+      if (!project) return [];
+      const { meta, temporary } = project;
+      return [{ id, name: meta.source_file_name || meta.name, sourcePath: meta.source_path, temporary }];
+    });
+    if (next.length !== tabs.length || next.some((tab, i) => tab.id !== tabs[i].id || tab.name !== tabs[i].name
+      || tab.sourcePath !== tabs[i].sourcePath || tab.temporary !== tabs[i].temporary)) tabs = next;
+  }
   $: retainedTabs = new Set([...$openProjectIds, ...$deletingProjectIds]);
   $: tabLabels = logLabels([
-    ...openProjects.map(({ meta }) => ({ id: meta.id, name: meta.source_file_name || meta.name })),
+    ...tabs,
     ...$pendingExports.filter(task => !retainedTabs.has(task.projectId))
       .map(task => ({ id: task.projectId, name: task.sourceName })),
   ]);
-  $: for (const tabs of [sessions, bulkEditors]) {
-    for (const id of tabs.keys()) if (!retainedTabs.has(id)) tabs.delete(id);
+  $: for (const entries of [sessions, bulkEditors]) {
+    for (const id of entries.keys()) if (!retainedTabs.has(id)) entries.delete(id);
   }
 
   function tabName(id: string) {
@@ -758,7 +766,7 @@ The project stays in Recent either way.`,
     <Header bind:this={header} {backend} {closing} temporary={activeTemporary} projectDetail={$projectState.projectDetail}
       on:menuClick={() => { if (!editsBlocked()) sidebarOpen = true; }} on:refreshClick={handleRefreshRequest}
       on:descriptionSaved={event => projectController.updateSummary(event.detail)} />
-    <ProjectTabs bind:this={projectTabs} projects={openProjects} {tabLabels} selectedProjectId={$projectState.selectedProjectId}
+    <ProjectTabs bind:this={projectTabs} {tabs} {tabLabels} selectedProjectId={$projectState.selectedProjectId}
       busy={tabCloseBusy} {analysisBusy} canOpenTimeline={canOpenTimelineFor}
       on:timeline={(event) => void handleOpenTimeline(event.detail)}
       on:select={(event) => handleSelectProject(event.detail)} on:close={(event) => handleCloseTab(event.detail)}
@@ -794,14 +802,11 @@ The project stays in Recent either way.`,
               bind:this={activeView}
               {jumpToSource}
               on:openLogResults={event => openLogResults(event.detail)}
-              canSearchLogs={openProjects.some(isSourceLog)}
-              getOpenLogs={() => openProjects.map(({ meta, temporary }) => {
-                const tab = sessions.get(meta.id);
-                return {
-                  id: meta.id, name: tabName(meta.id),
-                  columnsMeta: meta.columns, view: tab?.view, temporary,
-                };
-              })}
+              canSearchLogs={tabs.some(isSourceLog)}
+              getOpenLogs={() => tabs.map(({ id, temporary }) => ({
+                id, name: tabName(id), temporary,
+                columnsMeta: projectsById.get(id)!.meta.columns, view: sessions.get(id)?.view,
+              }))}
               {backend}
               closing={closing || !closeReady || tabSaveCheck?.targets.has($projectState.selectedProjectId) === true}
               temporary={activeTemporary}

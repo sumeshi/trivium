@@ -66,3 +66,17 @@ export function placePopover(
 
   return { top, left, width, maxHeight: availableHeight, placement };
 }
+
+export function dismissOnLayoutChange(panel: HTMLElement, close?: (restoreFocus: boolean) => void) {
+  if (!close) return;
+  const dismiss = (event: Event) => {
+    if (event.target instanceof Node && panel.contains(event.target)) return;
+    close(panel.contains(document.activeElement));
+  };
+  window.addEventListener('scroll', dismiss, true);
+  window.addEventListener('resize', dismiss);
+  return { destroy() {
+    window.removeEventListener('scroll', dismiss, true);
+    window.removeEventListener('resize', dismiss);
+  } };
+}

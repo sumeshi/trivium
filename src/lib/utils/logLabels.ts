@@ -1,6 +1,7 @@
 import { visibleLabel } from "../ipcValues.ts";
 
 type LogName = { id: string; name: string };
+export type ProjectTab = LogName & { sourcePath: string | null; temporary?: boolean };
 
 export function shortLogLabel({ name, id }: LogName): string {
   return `${name} [${id.slice(0, 8)}]`;

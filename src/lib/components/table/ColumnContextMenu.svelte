@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dismissOnLayoutChange } from '../../utils/popoverPosition';
   import { isHistoryShortcut, menuItemIndex } from '../../utils/keyboard';
   import { createEventDispatcher, onMount, tick } from 'svelte';
   import type { ColumnKind } from '../../types';
@@ -64,9 +65,6 @@
   const outside = (event: Event) => {
     if (menu && event.target instanceof Node && !menu.contains(event.target)) close();
   };
-  const scrolling = (event: Event) => {
-    if (!(event.target instanceof Node) || !menu?.contains(event.target)) close();
-  };
   const keydown = (event: KeyboardEvent) => {
     if (isHistoryShortcut(event)) return;
     if (event.key === 'Escape') {
@@ -102,9 +100,9 @@
   });
 </script>
 
-<svelte:window on:mousedown={outside} on:focusin={outside} on:scroll|capture={scrolling} on:resize={() => close()} />
+<svelte:window on:mousedown={outside} on:focusin={outside} />
 
-<div class="popover cell-context-menu column-context-menu" bind:this={menu}
+<div class="popover cell-context-menu column-context-menu" bind:this={menu} use:dismissOnLayoutChange={close}
   style={`left: ${left}px; top: ${top}px;`} role="menu" aria-label={`${showingOffsets ? 'UTC offset' : 'Column actions'}: ${label}`}
   data-column-kind={columnKind ?? 'unknown'}
   on:keydown={keydown} tabindex="-1">

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dismissOnLayoutChange } from '../../utils/popoverPosition';
   import Icon from '../Icon.svelte';
   import PanelAction from '../PanelAction.svelte';
   import { createEventDispatcher, onMount, tick } from 'svelte';
@@ -22,9 +23,6 @@
   const close = (restoreFocus = false) => dispatch('close', { restoreFocus });
   const outside = (event: MouseEvent) => {
     if (!menu?.contains(event.target as Node) && !trigger.contains(event.target as Node)) close();
-  };
-  const scrolling = (event: Event) => {
-    if (!(event.target instanceof Node) || !menu?.contains(event.target)) close();
   };
   const keydown = (event: KeyboardEvent) => {
     if (event.key === 'Escape') {
@@ -62,9 +60,9 @@
 </script>
 
 <svelte:window on:keydown={(event) => { if (event.key === 'Escape') keydown(event); }}
-  on:mousedown={outside} on:scroll|capture={scrolling} on:resize={() => close()} on:blur={() => close()} />
+  on:mousedown={outside} on:blur={() => close()} />
 
-<div class="popover row-tags-menu" id={menuId} bind:this={menu} use:portal
+<div class="popover row-tags-menu" id={menuId} bind:this={menu} use:portal use:dismissOnLayoutChange={() => close()}
   use:protectRecycledActivation={identity} style={`left: ${left}px; top: ${top}px;`}
   role="menu" aria-label={`Tags for row ${rowIndex + 1}`} tabindex="-1" on:keydown={keydown}>
   <div class="row-tags-heading">
