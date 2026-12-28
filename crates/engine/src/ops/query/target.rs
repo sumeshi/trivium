@@ -194,7 +194,7 @@ impl RowMatcher<'_> {
         limit: usize,
         job: &JobContext,
     ) -> Result<Option<(Vec<usize>, usize)>, AppError> {
-        if self.filter.accepts(None) || self.flags.len() > limit {
+        if self.filter.accepts(None) {
             return Ok(None);
         }
         let mut ids = Vec::new();
@@ -204,6 +204,9 @@ impl RowMatcher<'_> {
                 job.check_cancelled()?;
             }
             if id < total && self.filter.accepts(Some(entry)) {
+                if ids.len() == limit {
+                    return Ok(None);
+                }
                 ids.push(id);
                 annotated += usize::from(entry.is_flagged());
             }
