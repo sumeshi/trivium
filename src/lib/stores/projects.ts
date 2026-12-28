@@ -124,6 +124,16 @@ export function createProjectController(backend: Backend, {
     pendingImportOptions: defaultImportOptions(),
     importFailures: [],
   });
+  // Svelte republishes objects even when an unrelated import setting changes.
+  function collection<K extends "projects" | "openProjectIds" | "deletingProjectIds">(key: K) {
+    let previous: ProjectsState[K];
+    return derived<typeof state, ProjectsState[K]>(state, (value, set) => {
+      if (value[key] === previous) return;
+      previous = value[key];
+      set(previous);
+    });
+  }
+
   const importBlocker = derived([state, preview.match], ([$state, match]) => {
     if (!$state.pendingFilePaths.length) return "Select a CSV, JSON, JSONL, or NDJSON file first.";
     if ($state.creating) return "Files are already being imported.";
@@ -752,6 +762,7 @@ export function createProjectController(backend: Backend, {
 
   return {
     dispose, preview, importProgress: { subscribe: importProgress.subscribe },
+    projects: collection("projects"), openProjectIds: collection("openProjectIds"), deletingProjectIds: collection("deletingProjectIds"),
     state: { subscribe: state.subscribe }, canCreateProject, loadProjects, updateIocs, saveDateTimeFormat,
     claimNavigation, navigationGuard, selectProject, closeProjects, refreshSelected, createProjects, cancelImport,
     deleteProject, deleteProjects, adoptTemporaryProject,

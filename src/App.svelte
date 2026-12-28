@@ -58,6 +58,7 @@ The project stays in Recent either way.`,
       { title: 'Matching log', okLabel: 'Open anyway', cancelLabel: 'Keep closed' }),
   });
   const projectState = projectController.state;
+  const { projects, openProjectIds, deletingProjectIds } = projectController;
   const { canCreateProject, importProgress, pendingDescription } = projectController;
   const projectExports = createProjectExports(backend, queueToast, showToast);
   const pendingExports = projectExports.pending;
@@ -221,15 +222,15 @@ The project stays in Recent either way.`,
   $: failedEditor = $projectState.detailError && $projectState.selectedProjectId
     ? bulkEditors.get($projectState.selectedProjectId) : undefined;
   $: activeTemporary = $projectState.selectedProjectId !== null && !!projectsById.get($projectState.selectedProjectId)?.temporary;
-  $: projectsById = new Map($projectState.projects.map(project => [project.meta.id, project]));
+  $: projectsById = new Map($projects.map(project => [project.meta.id, project]));
   $: recentProjects = sidebarOpen
-    ? $projectState.projects.filter(isSourceLog) : [];
+    ? $projects.filter(isSourceLog) : [];
   $: recentLabels = logLabels(recentProjects.map(project => project.meta));
-  $: openProjects = $projectState.openProjectIds.flatMap((id) => {
+  $: openProjects = $openProjectIds.flatMap((id) => {
     const project = projectsById.get(id);
     return project ? [project] : [];
   });
-  $: retainedTabs = new Set([...$projectState.openProjectIds, ...$projectState.deletingProjectIds]);
+  $: retainedTabs = new Set([...$openProjectIds, ...$deletingProjectIds]);
   $: tabLabels = logLabels([
     ...openProjects.map(({ meta }) => ({ id: meta.id, name: meta.source_file_name || meta.name })),
     ...$pendingExports.filter(task => !retainedTabs.has(task.projectId))
@@ -257,7 +258,7 @@ The project stays in Recent either way.`,
 
   function unsavedDraftMessage(canWait = false) {
     return header?.unsavedDraftMessage() ?? activeView?.unsavedDraftMessage()
-      ?? bulkDraftMessage($projectState.openProjectIds, canWait);
+      ?? bulkDraftMessage($openProjectIds, canWait);
   }
 
   const retainUnmountedSession = (session: WorkspaceSession) => {
@@ -386,8 +387,8 @@ The project stays in Recent either way.`,
   const requestDeleteProjects = (ids: string[]) => {
     if (editsBlocked() || deleteCandidates) return;
     const selected = new Set(ids);
-    const targets = $projectState.projects
-      .filter(({ meta, temporary }) => !temporary && selected.has(meta.id) && !$projectState.deletingProjectIds.has(meta.id))
+    const targets = $projects
+      .filter(({ meta, temporary }) => !temporary && selected.has(meta.id) && !$deletingProjectIds.has(meta.id))
       .map(({ meta }) => ({ id: meta.id, name: recentLabels.get(meta.id) || meta.source_file_name || meta.name }));
     if (!targets.length || !canRetireTabs(targets.map(item => item.id))) return;
     deleteCandidates = targets;
@@ -504,8 +505,8 @@ The project stays in Recent either way.`,
 
   const canOpenTimelineFor = (projectId: string) => {
     if (workspaceBlocked || sidebarOpen || analysisBusy) return false;
-    if (!$projectState.openProjectIds.includes(projectId)
-      || $projectState.deletingProjectIds.has(projectId)) return false;
+    if (!$openProjectIds.includes(projectId)
+      || $deletingProjectIds.has(projectId)) return false;
     if (!activeView) return false;
     return projectId === $projectState.selectedProjectId
       ? activeView.canOpenTimeline()
@@ -534,7 +535,7 @@ The project stays in Recent either way.`,
 
   const retryRetainedViews = async (activeProjectId: string | null) => {
     const saves: Promise<void>[] = [];
-    for (const id of $projectState.openProjectIds) {
+    for (const id of $openProjectIds) {
       if (id === activeProjectId || projectsById.get(id)?.temporary) continue;
       const session = sessions.get(id);
       if (session?.saving) saves.push(saveRetainedView(session));
@@ -562,7 +563,7 @@ The project stays in Recent either way.`,
     const outgoing = active && ids.includes(active) ? activeView : null;
     await readProject(() => {
       const closing = projectController.closeProjects(ids, selectAdjacent);
-      if (active && !$projectState.openProjectIds.includes(active)) outgoing?.markTabViewSaved();
+      if (active && !$openProjectIds.includes(active)) outgoing?.markTabViewSaved();
       return closing;
     }, 'Failed to load the next project.');
   };
@@ -579,11 +580,11 @@ The project stays in Recent either way.`,
         await closeSavedTabs(saved, selectAdjacent);
         saved.length = 0;
       }
-      if (!$projectState.openProjectIds.includes(id)) continue;
+      if (!$openProjectIds.includes(id)) continue;
       try {
         await projectController.deleteProject(id, tick, { selectAdjacent });
       } catch (error) {
-        if (!$projectState.selectedProjectId && $projectState.openProjectIds.includes(id)) {
+        if (!$projectState.selectedProjectId && $openProjectIds.includes(id)) {
           await readProject(() => projectController.selectProject(id), 'Could not reopen the tab.');
         }
         throw error;
@@ -653,7 +654,7 @@ The project stays in Recent either way.`,
     closeTargets([projectId], restoreFocus);
 
   const handleCloseTabs = async (keepProjectId: string | null, rightOnly = false, restoreFocus = false) => {
-    const open = $projectState.openProjectIds;
+    const open = $openProjectIds;
     if (keepProjectId && !open.includes(keepProjectId)) return;
     const targets = rightOnly
       ? keepProjectId ? open.slice(open.indexOf(keepProjectId) + 1) : []
@@ -722,7 +723,7 @@ The project stays in Recent either way.`,
       projects={recentProjects} {recentLabels}
       selectedProjectId={$projectState.selectedProjectId}
       isLoadingProjects={$projectState.isLoadingProjects}
-      deletingProjectIds={$projectState.deletingProjectIds} {deleteErrors}
+      deletingProjectIds={$deletingProjectIds} {deleteErrors}
       projectsError={$projectState.projectWarnings.map(warning => warning.message).join('\n')}
       creating={$projectState.creating}
       cancellingImport={$projectState.cancellingImport}
