@@ -57,11 +57,11 @@ fn text_sort_keys_borrow_lowercase_ascii_and_keep_other_text_owned() {
 }
 
 #[test]
-fn batch_sort_shares_long_normalized_keys_across_frames_and_preserves_order() {
-    let text = "m".repeat(16 * 1024);
+fn batch_sort_shares_normalized_keys_across_frames_and_preserves_order() {
+    let text = "m".repeat(MEDIUM_KEY_BYTES);
     let upper = format!("  {}  ", text.to_uppercase());
-    let greek = format!("{text}ος");
-    let greek_upper = format!("{text}ΟΣ");
+    let greek = format!("{}ος", "m".repeat(16 * 1024));
+    let greek_upper = greek.to_uppercase();
     let first = [text.as_str(), "z", &greek, "skip"];
     let second = ["a", &upper, &greek_upper, "skip"];
     let job = JobContext::none();
@@ -73,7 +73,7 @@ fn batch_sort_shares_long_normalized_keys_across_frames_and_preserves_order() {
                     .unwrap();
             sort.append(&frame, offset, &rows, &job).unwrap();
         }
-        assert_eq!(sort.long_text.len(), 2);
+        assert_eq!(sort.shared_text.len(), 2);
         for (first, second) in [(0, 4), (2, 5)] {
             let (SortKey::SharedText(a), SortKey::SharedText(b)) =
                 (&sort.keys[first], &sort.keys[second])
@@ -85,6 +85,24 @@ fn batch_sort_shares_long_normalized_keys_across_frames_and_preserves_order() {
         let rows = vec![0, 1, 2, 4, 5, 6];
         assert_eq!(sort.finish(rows, Some(direction), &job).unwrap(), expected);
     }
+}
+
+#[test]
+fn batch_sort_keeps_ties_in_source_order_when_sharing_stops() {
+    let prefix = "key-".repeat(MEDIUM_KEY_BYTES / 4);
+    let mut values: Vec<_> = (0..=MEDIUM_KEY_LIMIT)
+        .map(|i| format!("{prefix}{i:04}"))
+        .collect();
+    values.push(values[0].to_uppercase());
+    let frame =
+        DataFrame::new_infer_height(vec![Series::new("value".into(), &values).into()]).unwrap();
+    let rows: Vec<_> = (0..values.len()).collect();
+    let job = JobContext::none();
+    let mut sort = BatchSort::new("value", None);
+    sort.append(&frame, 0, &rows, &job).unwrap();
+    assert_eq!(sort.shared_text.len(), MEDIUM_KEY_LIMIT);
+    let sorted = sort.finish(rows, Some("desc"), &job).unwrap();
+    assert_eq!(&sorted[sorted.len() - 2..], &[0, values.len() - 1]);
 }
 
 #[test]

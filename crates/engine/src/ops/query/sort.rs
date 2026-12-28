@@ -11,8 +11,11 @@ use crate::value_utils::anyvalue_text;
 use super::labels::unknown_sort_column;
 
 const SORT_RUN_ROWS: usize = 262_144;
-// Keep dictionary overhead small for distinct values and skip short keys entirely.
-const SHARE_TEXT_BYTES: usize = 1024;
+// Share medium keys only while there are few distinct values. Large keys
+// still justify the dictionary overhead even with infrequent repeats.
+const MEDIUM_KEY_BYTES: usize = 128;
+const LARGE_KEY_BYTES: usize = 1024;
+const MEDIUM_KEY_LIMIT: usize = 256;
 
 enum SortKey<'a> {
     Int(i128),
@@ -141,7 +144,7 @@ pub(super) struct BatchSort<'a> {
     column: &'a str,
     format: Option<DateTimeFormat>,
     keys: Vec<SortKey<'static>>,
-    long_text: PlHashSet<Arc<str>>,
+    shared_text: PlHashSet<Arc<str>>,
 }
 
 impl<'a> BatchSort<'a> {
@@ -150,7 +153,7 @@ impl<'a> BatchSort<'a> {
             column,
             format,
             keys: Vec::new(),
-            long_text: PlHashSet::default(),
+            shared_text: PlHashSet::default(),
         }
     }
 
@@ -175,9 +178,13 @@ impl<'a> BatchSort<'a> {
                 SortKey::Number(value) => SortKey::Number(value),
                 SortKey::Datetime(value) => SortKey::Datetime(value),
                 SortKey::Missing => SortKey::Missing,
-                SortKey::Text(text) if text.len() >= SHARE_TEXT_BYTES => {
+                SortKey::Text(text)
+                    if text.len() >= LARGE_KEY_BYTES
+                        || (text.len() >= MEDIUM_KEY_BYTES
+                            && self.shared_text.len() < MEDIUM_KEY_LIMIT) =>
+                {
                     let shared = self
-                        .long_text
+                        .shared_text
                         .get_or_insert_with(text.as_ref(), |s| s.into());
                     SortKey::SharedText(Arc::clone(shared))
                 }
@@ -194,7 +201,7 @@ impl<'a> BatchSort<'a> {
         direction: Option<&str>,
         job: &JobContext,
     ) -> Result<Vec<usize>, AppError> {
-        drop(self.long_text);
+        drop(self.shared_text);
         sort_by_keys(indices, &self.keys, direction, job)
     }
 }
