@@ -33,6 +33,7 @@ These principles guide implementation and review. Revisit them before each relea
 ## Interface
 
 - Reuse components and interaction patterns for equivalent actions. Buttons, menus, and dialogs should share icons, keyboard behavior, and focus handling.
+- Follow the displayed order for keyboard navigation, including items that load on demand. Preserve focus on the same item across redraws unless the user has moved on.
 - Give each color a consistent purpose across themes. Use shared spacing and typography. Avoid moving existing controls when the selection changes.
 - Place selection controls next to the items they affect. Show whether an action applies to selected items, filtered results, or the full collection.
 - Distinguish temporary results from saved work. Make the consequences of closing, deleting, or replacing data clear before the action.

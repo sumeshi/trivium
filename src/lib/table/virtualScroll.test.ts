@@ -24,6 +24,10 @@ function assertCoverage(top: number, total: number, viewport: number, rowHeight 
   assert.ok(bounds.length > 0, `empty viewport: ${JSON.stringify(window)}`);
   assert.ok(bounds[0].top <= 0.00001, "blank area above the first visible row");
   assert.ok(bounds.at(-1)!.bottom >= viewport - 0.00001, "blank area below the last visible row");
+  const full = positions.filter((_, i) => bounds[i].top >= -0.00001 && bounds[i].bottom <= viewport + 0.00001);
+  const stops = full.length ? full : positions;
+  assert.equal(window.focusStart, stops[0]);
+  assert.equal(window.focusEnd, stops.at(-1)! + 1);
   assert.equal(new Set(positions).size, positions.length);
   for (let index = 1; index < positions.length; index += 1) {
     assert.equal(positions[index], positions[index - 1] + 1);
@@ -193,7 +197,8 @@ test("empty and short results do not invent a scroll range", () => {
     assert.equal(scrollTopForRow(5, total, 800), 0);
     assert.equal(logicalRowAt(5, total, 800), 0);
     assert.deepEqual(virtualWindow(5, total, 800, BUFFER), {
-      start: 0, end: total, visibleStart: 0, visibleEnd: total, innerTop: 0, height: total * ROW_HEIGHT,
+      start: 0, end: total, visibleStart: 0, visibleEnd: total,
+      focusStart: 0, focusEnd: total, innerTop: 0, height: total * ROW_HEIGHT,
     });
   }
   assert.equal(physicalHeight(2_000_000), MAX_PHYSICAL_HEIGHT);

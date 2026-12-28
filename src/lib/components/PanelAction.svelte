@@ -11,7 +11,7 @@
 </script>
 
 <button {...$$restProps} type="button" class="icon-button" class:remove={icon === 'delete'} class:dialog-close={icon === 'close'} bind:this={element}
-  aria-label={label} aria-describedby={descriptionId} title={title ?? label} {disabled} on:click>
+  aria-label={label} aria-describedby={descriptionId} title={title ?? label} {disabled} on:click on:keydown>
   <Icon name={icon} />
 </button>
 

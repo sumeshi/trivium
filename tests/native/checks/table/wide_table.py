@@ -84,13 +84,31 @@ def _clipped_header_context_menu(web) -> None:
         _settle(web)
 
 
-def _reverse_tab_reveals_previous_row(web, last_column: str) -> None:
+def _virtual_row_focus(web, last_column: str) -> None:
+    last_row = web.script("""
+      const view=document.querySelector('.virtual-viewport');
+      const height=view.querySelector('.data-row').getBoundingClientRect().height;
+      view.scrollTop=height*20;
+      document.querySelector('.table-horizontal-scroll').focus({preventScroll:true});
+      return 19+Math.floor(view.clientHeight/height);
+    """)
+    _settle(web)
+    web.press("\ue004", modifier="shift")
+    cell = f'.data-row[data-position="{last_row}"] button[data-column-id="{last_column}"]'
+    wait_for(lambda: web.script("return document.activeElement.matches(arguments[0]);", cell), bool,
+             "Shift+Tab from the scrollbar enters the last visible row")
+    web.script("document.activeElement.closest('.data-row').scrollIntoView({block:'start'});")
+    _settle(web)
+    assert web.script("return document.activeElement.matches(arguments[0]);", cell), "reordering retained rows keeps focus"
     web.script("""
       const view=document.querySelector('.virtual-viewport');
       view.scrollTop=view.querySelector('.data-row').getBoundingClientRect().height*20;
-    """)
+      arguments[0].focus({preventScroll:true});
+    """, web.node(f'.column-heading[data-column-id="{last_column}"] .column-sort'))
     _settle(web)
-    web.script("arguments[0].focus({preventScroll:true});", web.node('.data-row[data-position="20"] .select-cell input'))
+    web.press("\ue004")
+    wait_for(lambda: web.script("""return document.activeElement.matches('.data-row[data-position="20"] .select-cell input');"""),
+             bool, "Tab enters the first visible row without visiting the buffer")
     web.press("\ue004", modifier="shift")
     wait_for(lambda: web.script("""
       const el=document.activeElement, row=el.closest('.data-row');
@@ -229,7 +247,7 @@ def verify_wide_table(web, data, root: Path, evidence: Path, report: dict) -> No
         web.press("\ue004", 119, modifier="shift")
         wait_for(lambda: web.script("return document.activeElement.closest('[data-column-id]')?.dataset.columnId;"),
             lambda value: value == columns[names[0]], "Shift+Tab restores the first column without skipping unmounted headers")
-        _reverse_tab_reveals_previous_row(web, columns[names[-1]])
+        _virtual_row_focus(web, columns[names[-1]])
         web.button("First")
         _wheel(web, 256)
         web.script("""

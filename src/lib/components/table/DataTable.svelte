@@ -90,7 +90,7 @@
   let cellMenu: CellMenuState | null = null;
   let nearbyDialog: CellMenuState | null = null;
   let restoringTableFocus = false;
-  let tabFocusPending = false;
+  let pendingTab: { event: KeyboardEvent; top?: number } | null = null;
   let columnMenu: (ColumnOwner & { x: number; y: number }) | null = null;
   let columnDialog: (ColumnOwner & { kind: 'datetime' | 'decode' }) | null = null;
   let dateTimeEditor: DateTimeFormatDialog | undefined;
@@ -125,6 +125,14 @@
     }
   };
 
+  async function keepRowFocus(row: HTMLElement, control: HTMLElement) {
+    const owner = projectId, generation = $viewGeneration, index = row.dataset.rowIndex;
+    await tick();
+    // Moving a retained DOM node can blur it even when its row hasn't changed.
+    if (owner === projectId && generation === $viewGeneration && index === row.dataset.rowIndex
+      && document.activeElement === document.body && control.isConnected) restoreTableFocus(control);
+  }
+
   $: projectId = $projectDetail?.project.meta.id ?? '';
   // The applied QuerySpec result is the only source for the table's row count.
   $: effectiveTotalRows = $totalFilteredRows;
@@ -154,7 +162,7 @@
         if (row && (renderedProjectId !== projectId
           || next[Number(row.dataset.position) - startIndex]?.row?.row_index !== Number(row.dataset.rowIndex))) {
           restoreTableFocus($bodyScrollEl);
-        }
+        } else if (row) void keepRowFocus(row, active);
       }
       renderedProjectId = projectId;
       virtualRows = next;
@@ -617,19 +625,30 @@
     syncHorizontal(body.scrollLeft + delta);
   };
 
-  const clearTabFocus = () => { tabFocusPending = false; };
+  const clearTabFocus = () => { pendingTab = null; };
   const trackTabPress = (event: KeyboardEvent) => {
-    if (annotationLayout.pinNote || !isTabKey(event) || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!isTabKey(event) || event.altKey || event.ctrlKey || event.metaKey) return;
     // WebKitGTK can focus a row button via Tab without applying :focus-visible.
-    tabFocusPending = true;
+    const body = $bodyScrollEl;
+    const entering = body && event.target instanceof Node && (event.target === body || !body.contains(event.target));
+    pendingTab = { event, top: entering ? body.scrollTop : undefined };
     requestAnimationFrame(clearTabFocus);
   };
 
   const trackFocus = (event: FocusEvent) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
+    const pending = pendingTab;
+    pendingTab = null;
+    const body = $bodyScrollEl;
+    if (pending?.top !== undefined && !pending.event.defaultPrevented && !restoringTableFocus
+      && body?.contains(target) && target.closest('.data-row')) {
+      // Browser Tab may already have scrolled to the edge of the render buffer.
+      body.scrollTop = pending.top;
+      if (enterRows(pending.event.shiftKey, target)) return;
+    }
     if (!annotationLayout.pinNote && !restoringTableFocus && target instanceof HTMLElement
-      && target.matches('.memo-button, .row-tags-button') && (tabFocusPending || target.matches(':focus-visible'))) {
+      && target.matches('.memo-button, .row-tags-button') && (pending || target.matches(':focus-visible'))) {
       // Wait for native focus scrolling, which can center the Note behind the fixed controls.
       requestAnimationFrame(() => revealRowNoteControl(target));
     }
@@ -682,6 +701,25 @@
     }
     void focusColumnControl(column, destination);
   };
+
+  function enterRows(back: boolean, target: Element) {
+    const { focusStart, focusEnd } = windowGeometry;
+    const rows = virtualRows.filter(({ row, position }) => row && position >= focusStart && position < focusEnd);
+    const item = back ? rows.at(-1) : rows[0];
+    if (!item?.row) return false;
+    const last = back && $visibleColumns.at(-1);
+    if (last) {
+      void focusColumnControl(last, item.position);
+      return true;
+    }
+    const row = renderedRow(item.row.row_index);
+    const control = back
+      ? row?.querySelector('.row-tags-button') ?? row?.querySelector('.memo-button')
+      : row?.querySelector('input:enabled, button:enabled');
+    if (!(control instanceof HTMLElement) || control === target) return false;
+    control.focus();
+    return true;
+  }
 
   onDestroy(() => {
     columnDrag?.cancel();

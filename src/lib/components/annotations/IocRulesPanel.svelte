@@ -1,7 +1,7 @@
 <script lang="ts">
   import PanelAction from '../PanelAction.svelte';
   import ColumnSelect from '../filters/ColumnSelect.svelte';
-  import { focusIfLost } from '../../utils/keyboard';
+  import { focusIfLost, unmodifiedKey } from '../../utils/keyboard';
   import { chooseSaveDestination, forgetSaveDestination } from '../../saveDestination';
   import { onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
@@ -13,7 +13,7 @@
   import { chooseImportFile, forgetImportFile } from '../../utils/filePicker';
   import { useWorkspace } from '../../workspace/context';
   import { FLAG_OPTIONS } from '../../table/state';
-  import { scrollTopToRevealRow, virtualWindow } from '../../table/virtualScroll';
+  import { rowForKey, scrollTopToRevealRow, virtualWindow } from '../../table/virtualScroll';
   import type { IocEntry } from '../../types';
   import { tagLabel } from '../../filters/tagSearch';
   import FlagSelect from './FlagSelect.svelte';
@@ -46,9 +46,10 @@
     : Math.min(selectedPosition, Math.max(0, $editorState.entries.length - 1));
   $: activeEntry = $editorState.entries[activeIndex] ?? null;
   $: count = $editorState.entries.length;
-  $: ({ start, end, height } = virtualWindow(scrollTop, count, listHeight, 40, rowHeight));
+  $: ({ start, end, height, focusStart, focusEnd } = virtualWindow(scrollTop, count, listHeight, 40, rowHeight));
   $: focused = focusedId ? $editorState.entries.findIndex(entry => entry.id === focusedId) : -1;
-  $: rendered = ruleIndices(start, end, count, focused);
+  $: tabStop = focused >= 0 ? focused : activeIndex >= focusStart && activeIndex < focusEnd ? activeIndex : focusStart;
+  $: rendered = ruleIndices(start, end, focused);
   $: validate = createIocValidator(columnIds);
   $: problems = $editorState.entries.map(validate);
   $: activeProblem = problems[activeIndex];
@@ -61,14 +62,19 @@
     ? exactValueLabel(cell.value, 'Empty string', undefined, { quoted: cell.kind === 'string' })
     : query || 'New query rule';
   const summary = (text: string) => (text.length > 180 ? text.slice(0, 180) + '…' : text).replace(/\r\n?|\n/g, ' ');
-  function ruleIndices(start: number, end: number, total: number, focus: number) {
+  function ruleIndices(start: number, end: number, focus: number) {
     const indices = Array.from({ length: end - start }, (_, i) => start + i);
-    if (focus < 0) return indices;
-    // Keep Tab and Shift+Tab adjacent even after scrolling away from the focused rule.
-    const neighbors = [focus - 1, focus, focus + 1].filter(i => i >= 0 && i < total && (i < start || i >= end));
-    if (focus <= start) indices.unshift(...neighbors);
-    else indices.push(...neighbors);
+    if (focus >= 0 && focus < start) indices.unshift(focus);
+    else if (focus >= end) indices.push(focus);
     return indices;
+  }
+  function navigateRules(event: KeyboardEvent) {
+    if (focused < 0) return;
+    const next = rowForKey(unmodifiedKey(event), focused, count, listHeight, rowHeight);
+    const id = next === null ? undefined : $editorState.entries[next]?.id;
+    if (!id) return;
+    event.preventDefault();
+    void focusRule(id, 'row');
   }
   export async function focusRule(id: string, target: 'editor' | 'row' | 'apply' = 'editor'): Promise<void> {
     const entries = get(editorState).entries;
@@ -254,7 +260,7 @@
     <div class="ioc-table" role="list" aria-label="Registered IOC rules"
       bind:this={list} bind:clientHeight={listHeight}
       on:scroll={() => { if (list?.isConnected) scrollTop = list.scrollTop; }}
-      on:focusout={({ relatedTarget }) => { if (!(relatedTarget instanceof Node && list.contains(relatedTarget))) focusedId = undefined; }}
+      on:focusout={({ relatedTarget }) => { if (!(relatedTarget instanceof Node && list?.contains(relatedTarget))) focusedId = undefined; }}
       style:--row-height={rowHeight + 'px'} style:--list-height={height + 'px'}>
       {#if !count}<p class="condition-count ioc-empty">No rules</p>{/if}
       {#each rendered as index ($editorState.entries[index].id)}
@@ -265,12 +271,14 @@
         {@const detail = field + (entry.tag ? ` (tag: ${tagLabel(entry.tag)})` : '')}
         {@const flag = FLAG_OPTIONS.find(option => option.value === entry.flag)}
         {@const id = entry.id ?? ''}
+        {@const tabindex = index === tabStop ? 0 : -1}
         {@const checked = id === $editorState.applyId}
         {@const canApply = checked || Boolean(entry.pendingApply) || id === $editorState.draftId}
         <div class="ioc-row" class:selected={index === activeIndex} data-rule-id={entry.id} role="listitem"
           style:top={index * rowHeight + 'px'} aria-posinset={index + 1} aria-setsize={count}
           on:focusin={() => focusedId = id}>
-          <button type="button" class="ioc-select" aria-label={`Edit rule ${index + 1}`} aria-pressed={index === activeIndex}
+          <button type="button" class="ioc-select" {tabindex} aria-label={`Edit rule ${index + 1}`} aria-pressed={index === activeIndex}
+            aria-keyshortcuts="ArrowUp ArrowDown Home End PageUp PageDown" on:keydown={navigateRules}
             on:click={() => void focusRule(id)} title={problem ?? (entry.cell
               ? `${field} ${text}`
               : entry.query || 'Edit this rule')}>
@@ -283,14 +291,14 @@
           <div class="ioc-rule-actions">
           {#if canApply}
             <label class="ioc-apply" title={problem ?? 'Run this rule once when saving.'}>
-              <input type="checkbox" role="switch" {checked} aria-label={`Apply rule ${index + 1} on save`}
-                disabled={busy || (!checked && Boolean(problem))}
+              <input type="checkbox" role="switch" {checked} {tabindex} aria-label={`Apply rule ${index + 1} on save`}
+                disabled={busy || (!checked && Boolean(problem))} on:keydown={navigateRules}
                 on:change={event => selectForApply(id, event.currentTarget.checked)} />
               <span aria-hidden="true">{checked ? 'On' : 'Off'}</span>
             </label>
           {/if}
-          <PanelAction icon="delete" label={`Delete rule ${index + 1}`} title="Delete rule"
-            on:click={() => remove(id)} disabled={busy} />
+          <PanelAction icon="delete" {tabindex} label={`Delete rule ${index + 1}`} title="Delete rule"
+            on:click={() => remove(id)} on:keydown={navigateRules} disabled={busy} />
           </div>
         </div>
       {/each}

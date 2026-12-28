@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { filterColumnLabels } from '../../columns/columnLabelFilter';
-  import { clampRow, scrollTopToRevealRow, virtualWindow } from '../../table/virtualScroll';
+  import { rowForKey, scrollTopToRevealRow, virtualWindow } from '../../table/virtualScroll';
   import { focusIfLost, unmodifiedKey } from '../../utils/keyboard';
 
   export let columns: readonly string[];
@@ -29,14 +29,9 @@
   }
 
   async function navigate(event: KeyboardEvent, index: number) {
-    const key = unmodifiedKey(event);
-    const page = Math.max(1, Math.floor(list.clientHeight / rowHeight));
-    const target = key === 'Home' ? 0 : key === 'End' ? matching.length - 1
-      : key === 'PageDown' ? index + page : key === 'PageUp' ? index - page
-      : key === 'ArrowDown' ? index + 1 : key === 'ArrowUp' ? index - 1 : null;
-    if (target === null) return;
+    const next = rowForKey(unmodifiedKey(event), index, matching.length, list.clientHeight, rowHeight);
+    if (next === null) return;
     event.preventDefault();
-    const next = clampRow(target, matching.length);
     list.scrollTop = scrollTop = scrollTopToRevealRow(next, list.scrollTop, matching.length, list.clientHeight, rowHeight);
     await tick();
     list?.children[next - rows.start]?.querySelector('input')?.focus({ preventScroll: true });

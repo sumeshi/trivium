@@ -336,6 +336,13 @@ def verify_compact_ioc_list(web, owner: str, root: Path, evidence: Path, report:
     assert web.script("return document.querySelector('[aria-label=\"Rule query 1\"]').value;") == canonical[0]["query"]
     _select_rule(web, count - 1)
     assert web.script("return document.querySelector(arguments[0]).value;", last_tag) == "edited without saving"
+    web.script("document.querySelector('.ioc-footer button').focus();")
+    web.press("\ue004", modifier="shift")
+    for key, target in [(None, f"Delete rule {count}"), ("\ue011", "Edit rule 1"), ("\ue010", f"Edit rule {count}")]:
+        if key:
+            web.press(key)
+        wait_for(lambda: web.script("return document.activeElement.getAttribute('aria-label');"),
+                 lambda name: name == target, f"Keyboard navigation reaches {target}")
     assert web.script("return document.querySelector('.ioc-table').scrollTop;") > 0
     assert not web.script("return !!document.querySelector('.ioc-row[aria-posinset=\"1\"]');")
     _settle(web)

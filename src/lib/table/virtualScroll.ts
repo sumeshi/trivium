@@ -57,6 +57,22 @@ export function clampRow(row: number, totalRows: number): number {
   return clamp(Math.floor(row), 0, total - 1);
 }
 
+export function rowForKey(
+  key: string | undefined, index: number, count: number, viewport: number, rowHeight: number,
+): number | null {
+  if (!count) return null;
+  const page = Math.max(1, Math.floor(viewport / rowHeight));
+  switch (key) {
+    case "Home": return 0;
+    case "End": return count - 1;
+    case "PageUp": return clampRow(index - page, count);
+    case "PageDown": return clampRow(index + page, count);
+    case "ArrowUp": return clampRow(index - 1, count);
+    case "ArrowDown": return clampRow(index + 1, count);
+    default: return null;
+  }
+}
+
 function scaleOffset(offset: number, from: number, to: number): number {
   if (from === to) return offset;
   const scaled = (offset / from) * to;
@@ -178,6 +194,10 @@ export function virtualWindow(
   const { physicalTop, logicalTop } = renderedOffsets(scrollTop, total, viewport, rowHeight);
   const visibleStart = Math.floor(logicalTop / rowHeight);
   const viewportEnd = Math.min(total, Math.ceil((logicalTop + viewport) / rowHeight));
+  const visibleEnd = measuredHeight > 0 ? viewportEnd : visibleStart;
+  // Enter on a fully visible row unless even one row won't fit.
+  const fullStart = Math.ceil(logicalTop / rowHeight);
+  const fullEnd = Math.min(total, Math.floor((logicalTop + measuredHeight) / rowHeight));
   // Move the DOM window in batches, keeping at least half the buffer ahead.
   // Selection and page requests without overscan still use exact bounds.
   const step = Math.max(1, Math.floor(buffer / 2));
@@ -189,7 +209,9 @@ export function virtualWindow(
     start,
     end,
     visibleStart,
-    visibleEnd: measuredHeight > 0 ? viewportEnd : visibleStart,
+    visibleEnd,
+    focusStart: fullStart < fullEnd ? fullStart : visibleStart,
+    focusEnd: fullStart < fullEnd ? fullEnd : visibleEnd,
     innerTop: physicalTop + start * rowHeight - logicalTop,
     height: physicalHeight(total, rowHeight),
   };

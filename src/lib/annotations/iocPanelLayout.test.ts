@@ -209,8 +209,11 @@ try{
  assert.ok(!state().rendered.includes(0),'the draft scrolls into view');
  panel.$inject_state({focusedId:get(editor.state).entries[119].id,scrollTop:0});
  await flush();
- assert.deepEqual(state().rendered.slice(-3),[118,119,120],'a focused offscreen row retains both keyboard neighbors');
+ assert.equal(state().tabStop,119);
+ assert.equal(state().rendered.at(-1),119,'only the focused rule needs to stay mounted beyond the render window');
+ assert.equal(state().rendered.filter(index=>index>=state().end).length,1);
  panel.$inject_state({focusedId:undefined});await flush();
+ assert.equal(state().tabStop,0,'return to a visible rule when the editor points outside the window');
  assert.ok(!state().rendered.includes(120) && state().pendingProblem,'an offscreen empty draft still blocks save');
  editor.update(state().activeEntry.id,'query','host:new');await flush();
  assert.equal(await editor.save(),true);await flush();
