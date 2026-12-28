@@ -1,19 +1,13 @@
 <script lang="ts">
-  import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
+  import { createEventDispatcher, onMount } from 'svelte';
   import { isTabKey } from '../../utils/keyboard';
 
   export let names: string[];
   const dispatch = createEventDispatcher<{ cancel: void; confirm: void }>();
   let dialog: HTMLElement;
   let cancelButton: HTMLButtonElement;
-  const previousFocus = document.activeElement;
 
   onMount(() => cancelButton?.focus());
-  onDestroy(() => {
-    void tick().then(() => {
-      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus({ preventScroll: true });
-    });
-  });
 
   const keyboard = (event: KeyboardEvent) => {
     event.stopPropagation();

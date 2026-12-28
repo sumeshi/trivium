@@ -1,6 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
   import { formatCount } from '../../utils/formatCount';
+  import { focusIfLost } from '../../utils/keyboard';
   import { shortSha } from '../../imports/importOptions';
   import type { ProjectSummary } from '../../types';
   import ReloadAction from '../ReloadAction.svelte';
@@ -17,16 +18,36 @@
   const dispatch = createEventDispatcher<{ recentInteraction: void; openProjects: string[]; deleteProjects: string[]; loadProjects: void }>();
   const interact = () => dispatch('recentInteraction');
   let selected = new Set<string>();
+  let section: HTMLElement;
   let selectAll: HTMLInputElement;
   $: available = projects.map(project => project.meta.id).filter(id => !deletingProjectIds.has(id));
   $: checked = available.filter(id => selected.has(id));
   $: if (selectAll) selectAll.indeterminate = checked.length > 0 && checked.length < available.length;
+
+  export function captureFocus(control: EventTarget | null) {
+    if (!(control instanceof HTMLElement) || !section?.contains(control)) return;
+    const row = control.closest('.project-row');
+    const neighbors = [row?.nextElementSibling, row?.previousElementSibling];
+    return () => {
+      if (document.activeElement !== document.body && document.activeElement !== control) return;
+      if (control.isConnected && !control.matches(':disabled')) return focusIfLost(control);
+      const cards = neighbors.map(item => item?.querySelector<HTMLButtonElement>('.project-card'));
+      focusIfLost(...cards, selectAll, section.querySelector<HTMLButtonElement>('.section-head button'));
+      const target = document.activeElement;
+      if (target && section.contains(target)) (target.closest('.project-row') ?? target).scrollIntoView({ block: 'nearest' });
+    };
+  }
 
   function toggle(id: string, value: boolean) {
     const next = new Set(checked);
     if (value) next.add(id);
     else next.delete(id);
     selected = next;
+  }
+
+  function requestDelete(event: MouseEvent, ids: string[]) {
+    (event.currentTarget as HTMLButtonElement).focus({ preventScroll: true });
+    dispatch('deleteProjects', ids);
   }
 
   const formatCreatedAt = (timestamp: string) => {
@@ -42,7 +63,7 @@
   };
 </script>
 
-<section class="project-section" aria-label="Recent projects" aria-busy={isLoadingProjects}
+<section class="project-section" bind:this={section} aria-label="Recent projects" aria-busy={isLoadingProjects}
   on:pointerdown={interact} on:focusin={interact} on:input={interact}>
   <div class="section-head">
     <h3>Recent</h3>
@@ -72,7 +93,7 @@
       {#if checked.length}
         <span class="project-count" role="status">{checked.length} selected</span>
         <PanelAction icon="open" label="Open selected projects" on:click={() => dispatch('openProjects', checked)} />
-        <PanelAction icon="delete" label="Delete selected projects" on:click={() => dispatch('deleteProjects', checked)} />
+        <PanelAction icon="delete" label="Delete selected projects" on:click={event => requestDelete(event, checked)} />
       {/if}
     </div>
     <ul class="project-list">
@@ -118,7 +139,7 @@
             </span>
           </button>
           <PanelAction icon="delete" label={'Delete ' + label} disabled={deleting}
-            on:click={() => dispatch('deleteProjects', [project.meta.id])} />
+            on:click={event => requestDelete(event, [project.meta.id])} />
         </li>
       {/each}
     </ul>
@@ -193,10 +214,10 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    scroll-margin-top: 32px;
+    scroll-margin-block: 32px;
   }
 
-  .project-row input { margin-right: 4px; }
+  .project-row input { margin-right: 4px; transition: none; }
 
   .project-row :global(.icon-button) { color: var(--muted); }
 

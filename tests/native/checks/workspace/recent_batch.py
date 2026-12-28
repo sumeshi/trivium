@@ -111,16 +111,18 @@ def verify_recent_batch(web, root: Path, evidence: Path) -> None:
     open_recent()
     select(projects)
     start = web.checkpoint()
-    web.named("Delete selected projects")
+    web.named("Delete selected projects", keyboard=True)
     web.node(".delete-project-dialog")
     names = web.script("return [...document.querySelectorAll('.delete-project-name')].map(e=>e.textContent)")
     assert sorted(names) == sorted(meta["source_file_name"] for meta in projects), names
     web.screenshot(evidence / "recent-confirmation.png")
-    web.named("Cancel", ".delete-project-dialog")
+    web.named("Cancel", ".delete-project-dialog", keyboard=True)
+    assert web.script("return document.activeElement.getAttribute('aria-label');") == "Delete selected projects"
     assert not any(entry["name"] == "delete_project" for entry in web.trace(after=start))
-    web.named("Delete selected projects")
-    web.named("Delete", ".delete-project-dialog")
+    web.named("Delete selected projects", keyboard=True)
+    web.named("Delete", ".delete-project-dialog", keyboard=True)
     wait_for(lambda: web.script("return !document.querySelector('.app-shell').inert;"), bool, "batch deletion finishes")
+    assert web.script("return document.activeElement.getAttribute('aria-label');") == "Select all recent projects"
     trace = web.trace(after=start)
     requests = [entry for entry in trace if entry["name"] == "delete_project"]
     deleted = [entry["request"]["projectId"] for entry in requests]

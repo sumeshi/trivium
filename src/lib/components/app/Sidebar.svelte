@@ -38,6 +38,8 @@
   export let canCreateProject: boolean;
 
   let panel: HTMLElement;
+  let recent: RecentProjects;
+  let restoreRecent: (() => void) | undefined;
   let closeButton: HTMLButtonElement;
   let chooseButton: HTMLButtonElement;
   let importButton: HTMLButtonElement;
@@ -57,14 +59,21 @@
 
   const focusDrawer = async (drawer: HTMLElement) => {
     await tick();
-    if (active && drawer.isConnected && !drawer.contains(document.activeElement)) closeButton?.focus({ preventScroll: true });
+    if (!active || !drawer.isConnected || drawer.contains(document.activeElement)) return;
+    restoreRecent?.();
+    if (!drawer.contains(document.activeElement)) closeButton?.focus({ preventScroll: true });
   };
   $: if (active && panel) void focusDrawer(panel);
 
   beforeUpdate(async () => {
-    if (!active || !panel || (document.activeElement !== importButton && document.activeElement !== cancelButton)) return;
+    const target = document.activeElement;
+    if (!active || !panel?.contains(target)) return;
+    const restore = restoreRecent;
+    if (!restore && target !== importButton && target !== cancelButton) return;
     await tick();
-    if (active && panel?.isConnected) focusIfLost(importButton, chooseButton);
+    if (!active || !panel?.isConnected || (document.activeElement === target && !target?.matches(':disabled'))) return;
+    if (restore) restore();
+    else focusIfLost(importButton, chooseButton);
   });
 
   export function handleKeyboard(event: KeyboardEvent): boolean {
@@ -107,6 +116,7 @@
     on:compositionstart={composition.start}
     on:compositionend={composition.end}
     on:focusout={composition.reset}
+    on:focusin={event => restoreRecent = recent?.captureFocus(event.target)}
     transition:fly={{ x: -24, duration: 160 }}
   >
     <header class="drawer-header">
@@ -219,7 +229,7 @@
         {/if}
       </section>
 
-      <RecentProjects {projects} {recentLabels} {selectedProjectId} {deletingProjectIds} {deleteErrors} {isLoadingProjects} {projectsError}
+      <RecentProjects bind:this={recent} {projects} {recentLabels} {selectedProjectId} {deletingProjectIds} {deleteErrors} {isLoadingProjects} {projectsError}
         on:recentInteraction on:openProjects on:deleteProjects on:loadProjects />
     </div>
     <button type="button" class="projects-folder" on:click={() => dispatch('openProjectsFolder')}>

@@ -78,7 +78,7 @@ def verify_recent_delete(web, data: dict, root: Path, evidence: Path, report: di
         assert version == f"v{case['meta']['created_with_version']}"
         before = web.state()["active"]
         start = web.checkpoint()
-        web.named(f"Delete {name}", ".workspace-drawer")
+        web.named(f"Delete {name}", ".workspace-drawer", keyboard=True)
         wait_for(lambda: web.script("return document.querySelector('.delete-project-dialog')?.getAttribute('role');"),
                  lambda role: role == "alertdialog", "trash opens an explicit confirmation")
         wait_for(lambda: web.script("return document.activeElement?.textContent.trim();"),
@@ -92,6 +92,7 @@ def verify_recent_delete(web, data: dict, root: Path, evidence: Path, report: di
         wait_for(lambda: web.script("return document.activeElement?.textContent.trim()"), lambda name: name == "Cancel", "Tab wraps to Cancel")
         web.press("\ue007")
         wait_for(lambda: web.script("return !document.querySelector('.delete-project-dialog');"), bool, "Enter on Cancel dismisses the confirmation")
+        assert web.script("return document.activeElement.getAttribute('aria-label');") == f"Delete {name}"
         assert _recent(web, name) and web.state()["active"] == before
         assert not any(entry["name"] == "delete_project" for entry in web.trace(after=start))
         saved = web.command("query_project_rows", {"projectId": owner, "offset": 0, "limit": 1})["rows"][0]
@@ -113,16 +114,21 @@ def verify_recent_delete(web, data: dict, root: Path, evidence: Path, report: di
                  bool, "Refresh projects retains keyboard focus")
 
         web.script("window.__workspaceHold={name:'delete_project',projectId:arguments[0],ready:false};", owner)
-        web.named(f"Delete {name}", ".workspace-drawer")
-        web.named("Delete", ".delete-project-dialog")
+        neighbor = web.script("""
+          const row=arguments[0];
+          return (row.nextElementSibling ?? row.previousElementSibling).querySelector('.project-card');
+        """, _recent(web, name))
+        web.named(f"Delete {name}", ".workspace-drawer", keyboard=True)
+        web.named("Delete", ".delete-project-dialog", keyboard=True)
         wait_for(lambda: web.script("return !!window.__workspaceHold?.ready;"), bool, "real deletion reply is held after storage finishes")
+        assert web.script("return document.activeElement===arguments[0];", neighbor)
         deleted = True
         pending = web.script("const row=arguments[0];return {busy:row?.getAttribute('aria-busy'),disabled:row?.querySelector('.project-card').disabled,trashDisabled:row?.querySelector('button[aria-label^=Delete]').disabled,text:row?.textContent};", _recent(web, name))
         assert pending["busy"] == "true" and pending["disabled"] and pending["trashDisabled"] and "Deleting" in pending["text"], pending
         assert not web.script("return !!document.querySelector(arguments[0]);", f"#project-tab-{owner}"), "Only a confirmed delete closes its tab"
         assert not any(project["meta"]["id"] == owner for project in web.saved_projects()), "The held reply follows the real storage deletion"
         refresh_start = web.checkpoint()
-        web.named("Refresh projects", ".workspace-drawer")
+        web.named("Refresh projects", ".workspace-drawer", keyboard=True)
         wait_for(lambda: [entry for entry in web.trace(after=refresh_start) if entry["name"] == "list_projects" and "result" in entry],
                  bool, "the pending-delete refresh receives its real saved-project list")
         _settle(web)
@@ -131,6 +137,7 @@ def verify_recent_delete(web, data: dict, root: Path, evidence: Path, report: di
         web.screenshot(evidence / "recent-delete-pending.png")
         web.script("window.__workspaceHold.release();delete window.__workspaceHold;")
         wait_for(lambda: _recent(web, name), lambda row: row is None, "only the acknowledged case leaves Recent")
+        assert web.script("return document.activeElement.getAttribute('aria-label');") == "Refresh projects"
         assert any(project["meta"]["id"] == data["id"] for project in web.saved_projects())
         assert source.read_bytes() == original, "Deleting a saved investigation leaves its original source intact"
         report["recent_delete"] = {"confirmation_before_mutation": True, "cancel_preserves_case_and_annotations": True,
