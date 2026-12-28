@@ -13,6 +13,7 @@ const RUN_BYTES: usize = 8 * 1024 * 1024;
 // remain 8,192 rows; run payloads retain the independent 8 MiB bound.
 const RUN_ROWS: usize = 65_536;
 const FAN_IN: usize = 32;
+const COPY_CHUNK_BYTES: usize = 1024 * 1024;
 
 pub(crate) struct ExternalSorter {
     directory: PathBuf,
@@ -39,7 +40,7 @@ impl ExternalSorter {
             let mut output =
                 BufWriter::new(File::create(&path).context("failed to create oversized run")?);
             write_header(&mut output, key, bytes.len() as u64)?;
-            for chunk in bytes.chunks(1024 * 1024) {
+            for chunk in bytes.chunks(COPY_CHUNK_BYTES) {
                 job.check_cancelled()?;
                 output
                     .write_all(chunk)
@@ -66,19 +67,19 @@ impl ExternalSorter {
         }
         self.bytes.extend_from_slice(bytes);
         self.entries.push((key, start, bytes.len()));
-        if self.bytes.len() >= RUN_BYTES {
-            self.flush(job)?;
-        }
+        Ok(())
+    }
+    fn sort_run(&mut self, job: &JobContext) -> Result<(), AppError> {
+        job.check_cancelled()?;
+        // Offsets preserve input order for equal keys. The merge breaks ties by run index.
+        self.entries.sort_unstable();
         Ok(())
     }
     fn flush(&mut self, job: &JobContext) -> Result<(), AppError> {
         if self.entries.is_empty() {
             return Ok(());
         }
-        job.check_cancelled()?;
-        // Equal timestamps retain input order within a run. The merge breaks ties by run index.
-        self.entries
-            .sort_unstable_by_key(|&(key, offset, _)| (key, offset));
+        self.sort_run(job)?;
         let path = self.directory.join(format!("run-{}", self.runs.len()));
         let mut output = BufWriter::new(File::create(&path).context("failed to create sort run")?);
         for (position, &(key, start, len)) in self.entries.iter().enumerate() {
@@ -97,6 +98,13 @@ impl ExternalSorter {
         Ok(())
     }
     pub fn finish(mut self, job: &JobContext) -> Result<SortedRecords, AppError> {
+        if self.runs.is_empty() {
+            self.sort_run(job)?;
+            return Ok(SortedRecords::Memory {
+                bytes: self.bytes,
+                entries: self.entries.into_iter(),
+            });
+        }
         self.flush(job)?;
         let mut pass = 0;
         while self.runs.len() > FAN_IN {
@@ -148,26 +156,55 @@ fn read_header(input: &mut impl Read) -> Result<Option<(u64, u64)>, AppError> {
     Ok(Some((u64::from_le_bytes(key), u64::from_le_bytes(len))))
 }
 
-/// Only run headers are retained in the heap. Even very large CSV records are
-/// copied using a fixed-sized IO buffer rather than one allocation per run.
-pub(crate) struct SortedRecords {
-    readers: Vec<BufReader<File>>,
-    heap: BinaryHeap<Reverse<(u64, usize, u64)>>,
+pub(crate) enum SortedRecords {
+    Memory {
+        bytes: Vec<u8>,
+        entries: std::vec::IntoIter<(u64, usize, usize)>,
+    },
+    // Only run headers are retained in the heap, regardless of record size.
+    Merge {
+        readers: Vec<BufReader<File>>,
+        heap: BinaryHeap<Reverse<(u64, usize, u64)>>,
+    },
 }
 impl SortedRecords {
     fn open(paths: &[PathBuf]) -> Result<Self, AppError> {
-        let mut result = Self {
-            readers: Vec::new(),
-            heap: BinaryHeap::new(),
-        };
+        let mut readers = Vec::with_capacity(paths.len());
+        let mut heap = BinaryHeap::with_capacity(paths.len());
         for (index, path) in paths.iter().enumerate() {
             let mut reader = BufReader::new(File::open(path).context("failed to open sort run")?);
             if let Some((key, len)) = read_header(&mut reader)? {
-                result.heap.push(Reverse((key, index, len)));
+                heap.push(Reverse((key, index, len)));
             }
-            result.readers.push(reader);
+            readers.push(reader);
         }
-        Ok(result)
+        Ok(Self::Merge { readers, heap })
+    }
+    fn read_next<T>(
+        &mut self,
+        job: &JobContext,
+        read: impl FnOnce(u64, u64, &mut dyn BufRead) -> Result<T, AppError>,
+    ) -> Result<Option<T>, AppError> {
+        job.check_cancelled()?;
+        match self {
+            Self::Memory { bytes, entries } => {
+                let Some((key, start, len)) = entries.next() else {
+                    return Ok(None);
+                };
+                read(key, len as u64, &mut &bytes[start..start + len]).map(Some)
+            }
+            Self::Merge { readers, heap } => {
+                let Some(Reverse((key, index, len))) = heap.pop() else {
+                    return Ok(None);
+                };
+                let input = &mut readers[index];
+                let result = read(key, len, input)?;
+                if let Some((key, len)) = read_header(input)? {
+                    heap.push(Reverse((key, index, len)));
+                }
+                Ok(Some(result))
+            }
+        }
     }
     pub fn write_next(
         &mut self,
@@ -175,34 +212,28 @@ impl SortedRecords {
         header: bool,
         job: &JobContext,
     ) -> Result<Option<u64>, AppError> {
-        job.check_cancelled()?;
-        let Some(Reverse((key, index, len))) = self.heap.pop() else {
-            return Ok(None);
-        };
-        if header {
-            write_header(output, key, len)?;
-        }
-        let input = &mut self.readers[index];
-        let mut remaining = len;
-        while remaining > 0 {
-            let buffer = input.fill_buf().context("failed to read sorted record")?;
-            if buffer.is_empty() {
-                return Err(AppError::Message("Truncated sorted record.".into()));
+        self.read_next(job, |key, len, input| {
+            if header {
+                write_header(output, key, len)?;
             }
-            let take = remaining.min(buffer.len() as u64) as usize;
-            output
-                .write_all(&buffer[..take])
-                .context("failed to merge sorted record")?;
-            input.consume(take);
-            remaining -= take as u64;
-            if len > 1024 * 1024 {
-                job.check_cancelled()?;
+            let mut remaining = len;
+            while remaining > 0 {
+                let buffer = input.fill_buf().context("failed to read sorted record")?;
+                if buffer.is_empty() {
+                    return Err(AppError::Message("Truncated sorted record.".into()));
+                }
+                let take = remaining.min(buffer.len().min(COPY_CHUNK_BYTES) as u64) as usize;
+                output
+                    .write_all(&buffer[..take])
+                    .context("failed to merge sorted record")?;
+                input.consume(take);
+                remaining -= take as u64;
+                if len > COPY_CHUNK_BYTES as u64 {
+                    job.check_cancelled()?;
+                }
             }
-        }
-        if let Some((key, len)) = read_header(&mut self.readers[index])? {
-            self.heap.push(Reverse((key, index, len)));
-        }
-        Ok(Some(key))
+            Ok(key)
+        })
     }
     pub fn write_in_order(
         mut self,
@@ -223,20 +254,70 @@ impl SortedRecords {
         Ok(())
     }
     pub fn next_rank(&mut self, job: &JobContext) -> Result<Option<(usize, usize)>, AppError> {
-        let mut bytes = Vec::with_capacity(8);
-        let Some(key) = self.write_next(&mut bytes, false, job)? else {
-            return Ok(None);
-        };
-        let array: [u8; 8] = bytes
-            .try_into()
-            .map_err(|_| AppError::Message("Invalid rank record.".into()))?;
-        Ok(Some((key as usize, u64::from_le_bytes(array) as usize)))
+        self.read_next(job, |key, len, input| {
+            let mut bytes = [0; 8];
+            if len != bytes.len() as u64 {
+                return Err(AppError::Message("Invalid rank record.".into()));
+            }
+            input
+                .read_exact(&mut bytes)
+                .context("Truncated sorted record.")?;
+            Ok((key as usize, u64::from_le_bytes(bytes) as usize))
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_run_stays_in_memory_and_preserves_ties() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("runs");
+        let job = JobContext::none();
+        let mut sorter = ExternalSorter::new(&path).unwrap();
+        let mut record = [0u8; RUN_BYTES / RUN_ROWS];
+        for i in 0..RUN_ROWS {
+            record[..8].copy_from_slice(&(i as u64).to_le_bytes());
+            sorter.push((i % 2) as u64, &record, &job).unwrap();
+        }
+        let mut records = sorter.finish(&job).unwrap();
+        assert!(path.read_dir().unwrap().next().is_none());
+        for key in 0..2 {
+            for i in (key..RUN_ROWS).step_by(2) {
+                let mut output = &mut record[..];
+                assert_eq!(
+                    records.write_next(&mut output, false, &job).unwrap(),
+                    Some(key as u64)
+                );
+                assert!(output.is_empty());
+                assert_eq!(record[..8], (i as u64).to_le_bytes());
+            }
+        }
+        assert_eq!(
+            records
+                .write_next(&mut std::io::sink(), false, &job)
+                .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn rank_records_must_contain_exactly_eight_bytes() {
+        let job = JobContext::none();
+        for len in [7, 9] {
+            let directory = tempfile::tempdir().unwrap();
+            let mut sorter = ExternalSorter::new(&directory.path().join("runs")).unwrap();
+            sorter.push(0, &[0; 9][..len], &job).unwrap();
+            let mut records = sorter.finish(&job).unwrap();
+            assert_eq!(
+                records.next_rank(&job).unwrap_err().to_string(),
+                "Invalid rank record."
+            );
+        }
+    }
+
     #[test]
     fn oversized_record_is_not_copied_into_the_run_buffer() {
         let path = std::env::temp_dir().join(format!("trivium-oversized-{}", uuid::Uuid::new_v4()));
