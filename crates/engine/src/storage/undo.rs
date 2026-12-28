@@ -7,12 +7,15 @@ use crate::{
     annotation::{apply_annotation_patch, AnnotationPatch},
     error::{messages, AppError, BulkUndoRejection},
     jobs::JobContext,
-    models::{BulkApplied, FlagEntry},
+    models::BulkApplied,
     source_identity::DataRevision,
 };
 
 use super::{
-    annotations::{connection, flagged_count_delta, read_entry, write_entry},
+    annotations::{
+        connection, flagged_count_delta, read_entry, read_stored_entry, write_stored_entry,
+        StoredEntry,
+    },
     sqlite::{advance_revision, annotation_write, commit_annotation_write, AnnotationVersion},
 };
 
@@ -91,9 +94,10 @@ pub(super) fn apply_bulk_patch_with_limit(
             );
         }
         checkpoint(job, position)?;
-        let previous = read_entry(&tx, index)?;
-        let next = apply_annotation_patch(previous.as_ref(), patch);
-        if previous == next {
+        let stored = read_stored_entry(&tx, index)?;
+        let previous = stored.as_ref().map(|entry| &entry.value);
+        let next = apply_annotation_patch(previous, patch);
+        if previous == next.as_ref() {
             continue;
         }
         // Keep the previous operation until a real change replaces it.
@@ -102,19 +106,20 @@ pub(super) fn apply_bulk_patch_with_limit(
             tx.execute("DELETE FROM bulk_undo", [])?;
             tx.execute("DELETE FROM bulk_undo_state", [])?;
         }
-        delta += flagged_count_delta(previous.as_ref(), next.as_ref());
-        let previous_json = previous.as_ref().map(serde_json::to_string).transpose()?;
-        let applied_json = next.as_ref().map(serde_json::to_string).transpose()?;
+        delta += flagged_count_delta(previous, next.as_ref());
+        let applied = next.map(StoredEntry::encode).transpose()?;
+        let previous_json = stored.as_ref().map(|entry| &entry.json);
+        let applied_json = applied.as_ref().map(|entry| &entry.json);
         undo_bytes = undo_bytes
-            .saturating_add(previous_json.as_ref().map_or(0, String::len))
-            .saturating_add(applied_json.as_ref().map_or(0, String::len));
+            .saturating_add(previous_json.map_or(0, String::len))
+            .saturating_add(applied_json.map_or(0, String::len));
         if undo_bytes > max_bytes {
             return Err(AppError::InvalidInput(format!(
                 "Bulk annotation exceeds the configured undo budget ({max_bytes} bytes); select fewer rows or increase bulk_undo_limit_bytes."
             )).into());
         }
         add_undo.execute(params![i64::try_from(index)?, previous_json, applied_json])?;
-        write_entry(&tx, index, next.as_ref())?;
+        write_stored_entry(&tx, index, applied.as_ref())?;
         changed += 1;
     }
     drop(add_undo);
@@ -166,19 +171,23 @@ pub(crate) fn undo_bulk_patch(
     while let Some(row) = entries.next()? {
         checkpoint(job, count)?;
         let index = usize::try_from(row.get::<_, i64>(0)?)?;
-        let previous: Option<FlagEntry> = row
+        let previous = row
             .get::<_, Option<String>>(1)?
-            .map(|text| serde_json::from_str(&text))
+            .map(StoredEntry::decode)
             .transpose()?;
-        let applied: Option<FlagEntry> = row
-            .get::<_, Option<String>>(2)?
-            .map(|text| serde_json::from_str(&text))
+        let applied = row
+            .get_ref(2)?
+            .as_str_or_null()?
+            .map(serde_json::from_str)
             .transpose()?;
         if read_entry(&tx, index)? != applied {
             return Err(AppError::BulkUndoRejected(BulkUndoRejection::AnnotationChanged).into());
         }
-        delta += flagged_count_delta(applied.as_ref(), previous.as_ref());
-        write_entry(&tx, index, previous.as_ref())?;
+        delta += flagged_count_delta(
+            applied.as_ref(),
+            previous.as_ref().map(|entry| &entry.value),
+        );
+        write_stored_entry(&tx, index, previous.as_ref())?;
         count += 1;
     }
     drop(entries);

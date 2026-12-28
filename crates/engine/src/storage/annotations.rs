@@ -33,27 +33,55 @@ pub(super) fn flagged_count_delta(before: Option<&FlagEntry>, after: Option<&Fla
         - i64::from(before.is_some_and(FlagEntry::is_flagged))
 }
 
-pub(crate) fn read_entry(db: &Connection, index: usize) -> Result<Option<FlagEntry>> {
-    let value: Option<String> = db
-        .prepare_cached("SELECT entry FROM annotations WHERE row_id=?1")?
+pub(super) struct StoredEntry {
+    pub(super) value: FlagEntry,
+    pub(super) json: String,
+}
+
+impl StoredEntry {
+    pub(super) fn decode(json: String) -> Result<Self> {
+        let value = serde_json::from_str(&json).context("invalid SQLite annotation entry")?;
+        Ok(Self { value, json })
+    }
+
+    pub(super) fn encode(value: FlagEntry) -> Result<Self> {
+        let json = serde_json::to_string(&value)?;
+        Ok(Self { value, json })
+    }
+}
+
+pub(super) fn read_stored_entry(db: &Connection, index: usize) -> Result<Option<StoredEntry>> {
+    db.prepare_cached("SELECT entry FROM annotations WHERE row_id=?1")?
         .query_row([i64::try_from(index)?], |row| row.get(0))
-        .optional()?;
-    value
-        .map(|text| serde_json::from_str(&text).context("invalid SQLite annotation entry"))
+        .optional()?
+        .map(StoredEntry::decode)
         .transpose()
 }
 
-pub(crate) fn write_entry(db: &Connection, index: usize, entry: Option<&FlagEntry>) -> Result<()> {
-    if let Some(entry) = entry {
+pub(super) fn read_entry(db: &Connection, index: usize) -> Result<Option<FlagEntry>> {
+    Ok(read_stored_entry(db, index)?.map(|e| e.value))
+}
+
+pub(super) fn write_entry(db: &Connection, index: usize, entry: Option<&FlagEntry>) -> Result<()> {
+    let json = entry.map(serde_json::to_string).transpose()?;
+    write_json(db, index, entry.zip(json.as_deref()))
+}
+
+pub(super) fn write_stored_entry(
+    db: &Connection,
+    index: usize,
+    entry: Option<&StoredEntry>,
+) -> Result<()> {
+    write_json(db, index, entry.map(|e| (&e.value, e.json.as_str())))
+}
+
+fn write_json(db: &Connection, index: usize, entry: Option<(&FlagEntry, &str)>) -> Result<()> {
+    if let Some((entry, json)) = entry {
         db.prepare_cached(
             "INSERT INTO annotations(row_id,entry,flagged) VALUES(?1,?2,?3)
              ON CONFLICT(row_id) DO UPDATE SET entry=excluded.entry,flagged=excluded.flagged",
         )?
-        .execute(params![
-            i64::try_from(index)?,
-            serde_json::to_string(entry)?,
-            entry.is_flagged()
-        ])?;
+        .execute(params![i64::try_from(index)?, json, entry.is_flagged()])?;
     } else {
         db.prepare_cached("DELETE FROM annotations WHERE row_id=?1")?
             .execute([i64::try_from(index)?])?;

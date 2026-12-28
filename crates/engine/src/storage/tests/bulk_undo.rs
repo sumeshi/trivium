@@ -242,60 +242,62 @@ fn unchanged_bulk_patches_keep_the_previous_undo_and_revision_without_writes() {
 }
 
 #[test]
-fn mixed_bulk_only_counts_and_retains_changed_rows_in_its_undo_budget() {
+fn mixed_bulk_undo_budgets_and_restores_only_the_changed_bytes() -> Result<()> {
     let (fixture, evidence) = registered_case();
+    let path = fixture.flags();
     let mut unchanged = entry("safe");
     unchanged.memo = Some("large unchanged note".repeat(200));
-    upsert_flag(&fixture.flags(), 1, &unchanged).unwrap();
-    let version = annotation_version(fixture.path()).unwrap();
-    assert_eq!(
+    upsert_flag(&path, 1, &unchanged)?;
+    let db = sqlite::connect_existing(fixture.path())?;
+    let original = serde_json::to_string_pretty(&entry(""))?;
+    db.execute(
+        "INSERT INTO annotations(row_id,entry,flagged) VALUES(2,?1,0)",
+        [&original],
+    )?;
+    let saved = || {
+        db.query_row("SELECT entry FROM annotations WHERE row_id=2", [], |r| {
+            r.get::<_, String>(0)
+        })
+    };
+    let version = annotation_version(fixture.path())?;
+    let apply = |limit| {
         undo::apply_bulk_patch_with_limit(
-            &fixture.flags(),
+            &path,
             [1, 2],
             &patch("safe"),
             version,
             &JobContext::none(),
-            100,
-            &evidence
+            limit,
+            &evidence,
         )
-        .unwrap()
-        .updated,
-        1
-    );
+    };
+    let applied = serde_json::to_string(&entry("safe"))?;
+    let bytes = original.len() + applied.len();
+    assert!(apply(bytes - 1)
+        .unwrap_err()
+        .to_string()
+        .contains("undo budget"));
+    assert_eq!(saved()?, original);
+    assert_eq!(apply(bytes)?.updated, 1);
+    assert_eq!(project_revision(fixture.path())?, version.revision + 1);
+    assert_eq!(load_flag(&path, 1)?.unwrap(), unchanged);
+    assert_eq!(saved()?, applied);
+    assert_eq!(count_flagged(&path)?, 2);
+
+    // A later edit to the unchanged row must survive undo.
+    let edit = AnnotationPatch {
+        memo: Some(Some("later edit".into())),
+        ..Default::default()
+    };
+    patch_flag_atomic(&path, 1, &edit)?;
+    assert_eq!(undo_count(&path)?, 1);
+    assert_eq!(saved()?, original);
     assert_eq!(
-        project_revision(fixture.path()).unwrap(),
-        version.revision + 1
-    );
-    assert_eq!(load_flag(&fixture.flags(), 1).unwrap().unwrap(), unchanged);
-    let db = sqlite::connect_existing(fixture.path()).unwrap();
-    assert_eq!(
-        db.query_row("SELECT row_id FROM bulk_undo", [], |row| row
-            .get::<_, i64>(0))
-            .unwrap(),
-        2
-    );
-    // An unchanged target was not part of the operation. Its later edit must
-    // neither prevent undo nor be overwritten by the old snapshot.
-    patch_flag_atomic(
-        &fixture.flags(),
-        1,
-        &AnnotationPatch {
-            memo: Some(Some("later edit".into())),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    assert_eq!(undo_count(&fixture.flags()).unwrap(), 1);
-    assert!(load_flag(&fixture.flags(), 2).unwrap().is_none());
-    assert_eq!(
-        load_flag(&fixture.flags(), 1)
-            .unwrap()
-            .unwrap()
-            .memo
-            .as_deref(),
+        load_flag(&path, 1)?.unwrap().memo.as_deref(),
         Some("later edit")
     );
-    assert_eq!(count_flagged(&fixture.flags()).unwrap(), 1);
+    assert_eq!(count_flagged(&path)?, 1);
+    Ok(())
 }
 
 #[test]
