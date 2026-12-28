@@ -1,4 +1,4 @@
-import { derived, get, writable } from "svelte/store";
+import { derived, get, readable, writable } from "svelte/store";
 import type { Readable } from "svelte/store";
 import { isCellKind } from "../ipcValues.ts";
 import type { CellKind, CompareOp, ConditionNode } from "../types";
@@ -215,7 +215,20 @@ export function createConditionState(scope: {
   columns?: Readable<readonly string[]>;
   searchColumns?: Readable<readonly string[]>;
 } = {}) {
-  const tree = writable<EditorGroup>(rootGroup());
+  const editor = writable({ root: rootGroup(), foldedOnly: false });
+  // Nested edits must read the current root even while Svelte queues notifications.
+  const tree: Readable<EditorGroup> = {
+    subscribe: (run, invalidate) => editor.subscribe(({ root }) => run(root), invalidate),
+  };
+  // Folding a group changes the saved view without editing the rules.
+  const ruleTree = readable(get(editor).root, set => {
+    let initial = true;
+    return editor.subscribe(({ root, foldedOnly }) => {
+      if (initial || !foldedOnly) set(root);
+      initial = false;
+    });
+  });
+
   const groupFilter = writable<SavedGroupFilter | null>(null);
   const groupSelection = derived(groupFilter, filter => filter?.selection ?? null);
   const groupRuleIds = derived(groupFilter, (filter): readonly string[] => filter?.ids ?? []);
@@ -322,7 +335,7 @@ export function createConditionState(scope: {
 
   function setTree(root: EditorGroup, keepOwners: boolean): void {
     groupFilter.set(null);
-    tree.set(normalizePeriods(root, keepOwners));
+    editor.set({ root: normalizePeriods(root, keepOwners), foldedOnly: false });
   }
 
   const conditionTree = {
@@ -338,7 +351,7 @@ export function createConditionState(scope: {
       const normalized = normalizePeriods(next, true);
       const current = get(groupFilter);
       if (current && !verifiedGroupFilter(normalized, current, before === current ? previous : null)) groupFilter.set(null);
-      tree.set(normalized);
+      editor.set({ root: normalized, foldedOnly: false });
     },
   };
 
@@ -524,7 +537,11 @@ export function createConditionState(scope: {
   }
 
   function toggleCollapsed(id: string): void {
-    editGroup(id, group => ({ ...group, collapsed: !group.collapsed }));
+    editor.update(state => {
+      const root = mapTree(state.root, node => node.type === "group" && node.id === id
+        ? { ...node, collapsed: !node.collapsed } : node);
+      return { root, foldedOnly: true };
+    });
   }
 
   function patchCondition(id: string, patch: Partial<EditorCondition>): void {
@@ -542,10 +559,10 @@ export function createConditionState(scope: {
     });
   }
 
-  const patternSnippets = derived(conditionTree, root => root.snippets ?? []);
-  const editableCondition = derived(conditionTree, conditionSource);
+  const patternSnippets = derived(ruleTree, root => root.snippets ?? []);
+  const editableCondition = derived(ruleTree, conditionSource);
   // Equal queries can differ in how the next edit interprets or removes a rule.
-  const ruleHistoryKey = derived([editableCondition, groupRuleIds, tree], ([rules, groupIds, root]) => {
+  const ruleHistoryKey = derived([editableCondition, groupRuleIds, ruleTree], ([rules, groupIds, root]) => {
     const controls: unknown[] = [root.kind, groupIds];
     function visit(group: EditorGroup) {
       if (group.period) controls.push([group.period.owner, group.id]);

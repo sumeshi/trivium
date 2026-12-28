@@ -52,3 +52,20 @@ test("empty literal equality, regex, membership and ordered clauses preserve the
   state.conditionTree.set(group([leaf("in")]));
   assert.deepEqual(get(state.conditionPayload), { column: "message", op: "in", values: [], negated: false });
 });
+
+test("nested edits publish each rule change in order, even with a fold between edits", () => {
+  const state = createConditionState();
+  const counts: number[] = [];
+  const stop = state.conditionPayload.subscribe(node =>
+    counts.push(!node ? 0 : "children" in node ? node.children.length : 1));
+  const off = state.conditionTree.subscribe(root => {
+    if (root.children.length !== 1 || root.collapsed) return;
+    state.addTagFilter("one");
+    state.toggleCollapsed(root.id);
+    state.addTagFilter("two");
+  });
+  state.filterByValue("host", "workstation");
+  off();
+  stop();
+  assert.deepEqual(counts, [0, 1, 2, 3]);
+});

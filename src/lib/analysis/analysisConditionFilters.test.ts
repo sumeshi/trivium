@@ -403,8 +403,16 @@ test("collapse and reorder preserve ownership, and separate investigations do no
   a.filterByRange("Timestamp", "a", "b");
   a.filterByValue("Host", "WS01");
   const group = rangeGroup(a);
+  let updates = 0;
+  const unsubscribe = a.conditionPayload.subscribe(() => updates++);
+  const before = get(a.ruleHistoryKey);
   a.toggleCollapsed(group.id);
+  assert.equal(rangeGroup(a).collapsed, true);
+  assert.equal(get(a.ruleHistoryKey), before);
+  assert.equal(updates, 1, "folding only changes the saved view");
   a.moveNode(group.id, 1);
+  assert.equal(updates, 2);
+  unsubscribe();
   a.filterByRange("Timestamp", "c", "d");
   assert.deepEqual(get(a.conditionPayload), { kind: "and", children: [match("Host", "WS01"), range("Timestamp", "c", "d")] });
   b.filterByRange("Timestamp", "e", "f");
