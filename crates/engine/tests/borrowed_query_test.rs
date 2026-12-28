@@ -101,6 +101,10 @@ fn borrowed_rows(df: &DataFrame, spec: &QuerySpec) -> Result<Vec<usize>, String>
 
 #[test]
 fn literal_search_and_text_operators_follow_regex_unicode_simple_folding() {
+    // The late match straddles a fold boundary after repeated partial matches.
+    let repeated = "xxAb".repeat(16_914);
+    let late_match = format!("{repeated}Q");
+    let needle = format!("{}q", "XXaB".repeat(32));
     let df = DataFrame::new_infer_height(vec![Series::new(
         "text".into(),
         [
@@ -120,6 +124,8 @@ fn literal_search_and_text_operators_follow_regex_unicode_simple_folding() {
             "ΰ",
             "Δ192.0.2.1",
             "192.0.2.1Ω",
+            &repeated,
+            &late_match,
         ],
     )
     .into()])
@@ -137,6 +143,7 @@ fn literal_search_and_text_operators_follow_regex_unicode_simple_folding() {
         "ΰ",
         "ΰ",
         "192.0.2.1",
+        &needle,
     ] {
         let literal = regex::escape(needle);
         let result = |op, value: &str| {

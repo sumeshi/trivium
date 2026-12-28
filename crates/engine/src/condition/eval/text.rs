@@ -213,7 +213,7 @@ impl TextValues {
                     let hay = text.as_bytes();
                     let needle = value.as_bytes();
                     match op {
-                        Op::Contains => ascii_contains(hay, needle),
+                        Op::Contains => ascii_contains(text, value),
                         Op::StartsWith => hay
                             .get(..needle.len())
                             .is_some_and(|part| part.eq_ignore_ascii_case(needle)),
@@ -242,7 +242,9 @@ impl TextValues {
 /// Find candidate positions before comparing the whole ASCII literal. A
 /// repeated leading byte uses the first different byte as its anchor, avoiding
 /// a full comparison at every position in inputs such as `aaaa...aaab`.
-fn ascii_contains(hay: &[u8], needle: &[u8]) -> bool {
+fn ascii_contains(text: &str, folded: &str) -> bool {
+    let hay = text.as_bytes();
+    let needle = folded.as_bytes();
     if needle.is_empty() {
         return false;
     }
@@ -260,10 +262,28 @@ fn ascii_contains(hay: &[u8], needle: &[u8]) -> bool {
     let anchor = needle[pivot];
     // An offset in this slice is also the start of a complete candidate in hay.
     let candidates = &hay[pivot..pivot + last_start + 1];
-    memchr::memchr2_iter(
+    let mut starts = memchr::memchr2_iter(
         anchor.to_ascii_lowercase(),
         anchor.to_ascii_uppercase(),
         candidates,
-    )
-    .any(|start| hay[start..start + needle.len()].eq_ignore_ascii_case(needle))
+    );
+    let matches = |start: usize| hay[start..start + needle.len()].eq_ignore_ascii_case(needle);
+    if needle.len() <= 64 {
+        return starts.any(matches);
+    }
+
+    // Bound repeated prefix comparisons to roughly one pass before folding the suffix.
+    let budget = (hay.len() / needle.len()).max(8);
+    if starts.by_ref().take(budget).any(matches) {
+        return true;
+    }
+    let Some(start) = starts.next() else {
+        return false;
+    };
+    // Overlap by one literal minus a byte so matches can cross chunk boundaries.
+    let step = needle.len().max(64 * 1024);
+    (start..=last_start).step_by(step).any(|offset| {
+        let end = (offset + step + needle.len() - 1).min(text.len());
+        super::fold_case(&text[offset..end]).contains(folded)
+    })
 }
