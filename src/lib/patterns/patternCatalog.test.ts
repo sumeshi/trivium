@@ -76,6 +76,7 @@ test("catalog loading is shared and clears after success or failure", async () =
   const pending = Promise.withResolvers<FormatCatalog>();
   const service = backend({ listFormats: () => pending.promise });
   const loading = ensureFormatsLoaded(service);
+  assert.equal(ensureFormatsLoaded(service, true), loading);
   assert.equal(get(formatCatalogLoading), true);
   assert.equal(get(formatCatalogLoaded), false);
   pending.resolve(catalog);
@@ -131,8 +132,10 @@ test("a reload started during a save cannot replace its committed catalog entry"
   const saving = saveCustomFormat(service, { ...definition, name: "committed" }, definition);
   await new Promise(resolve => setImmediate(resolve));
   const reload = ensureFormatsLoaded(service, true);
+  assert.equal(ensureFormatsLoaded(service, true), reload);
   saved.resolve({ ...entry, definition: { ...definition, name: "committed" } });
   await saving;
+  assert.equal(get(formatCatalogLoading), false);
   reloaded.resolve(catalog); await reload;
   assert.equal(get(formatCatalogLoading), false);
   assert.equal(get(formats)[0].definition.name, "committed");

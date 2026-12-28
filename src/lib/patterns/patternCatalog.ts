@@ -17,15 +17,22 @@ let activeBackend: FormatCatalogBackend | null = null;
 let revision = 0;
 let writes = Promise.resolve();
 
+function invalidateRead() {
+  revision += 1;
+  loading.set(null);
+  formatCatalogError.set(null);
+}
+
 /** One catalog per app backend; loading a picker never starts a data query. */
 export function ensureFormatsLoaded(backend: FormatCatalogBackend, force = false): Promise<void> {
   if (activeBackend !== backend) {
-    activeBackend = backend; loading.set(null); revision += 1;
-    formats.set([]); formatCatalogError.set(null); formatCatalogWarnings.set([]);
+    activeBackend = backend;
+    invalidateRead();
+    formats.set([]); formatCatalogWarnings.set([]);
     formatCatalogLoaded.set(false);
   }
   const pending = get(loading);
-  if (!force && pending) return pending;
+  if (pending) return pending;
   if (!force && get(formatCatalogLoaded)) return Promise.resolve();
   const generation = ++revision;
   const operation = (async () => {
@@ -77,8 +84,7 @@ export function saveCustomFormat(
     const entry = await backend.saveFormat(snapshot, existing?.definition ?? null);
     if (activeBackend === backend) {
       // A reload may have read the directory before this write committed.
-      revision += 1;
-      formatCatalogError.set(null);
+      invalidateRead();
       formats.update(current => {
         const next = current.filter(known => known.definition.id !== entry.definition.id);
         return [...next, { ...entry, definition: cloneFormat(entry.definition) }]
@@ -95,8 +101,7 @@ export function deleteCustomFormat(backend: FormatCatalogBackend, definition: Fo
     await ensureFormatsLoaded(backend);
     await backend.deleteFormat(expected);
     if (activeBackend === backend) {
-      revision += 1;
-      formatCatalogError.set(null);
+      invalidateRead();
       formats.update(current => current.filter(entry => entry.definition.id !== expected.id));
     }
   });

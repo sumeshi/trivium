@@ -104,11 +104,13 @@ def verify_recent_delete(web, data: dict, root: Path, evidence: Path, report: di
         _failed_reload_retry(web, owner, case["meta"]["created_with_version"], root, evidence, report)
 
         web.script("window.__workspaceHold={name:'list_projects',ready:false};")
-        web.named("Refresh projects", ".workspace-drawer")
+        web.named("Refresh projects", ".workspace-drawer", keyboard=True)
         wait_for(lambda: web.script("return !!window.__workspaceHold?.ready;"), bool, "real Recent refresh reply is held")
         assert _recent(web, name), "Refreshing Recent must retain existing rows"
+        assert web.script("""return document.activeElement.matches('[aria-label="Refresh projects"][aria-disabled="true"]');""")
         web.script("window.__workspaceHold.release();delete window.__workspaceHold;")
-        _settle(web)
+        wait_for(lambda: web.script("""return document.activeElement.matches('[aria-label="Refresh projects"]:not([aria-disabled="true"])');"""),
+                 bool, "Refresh projects retains keyboard focus")
 
         web.script("window.__workspaceHold={name:'delete_project',projectId:arguments[0],ready:false};", owner)
         web.named(f"Delete {name}", ".workspace-drawer")

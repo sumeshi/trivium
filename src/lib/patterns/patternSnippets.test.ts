@@ -495,6 +495,5 @@ rule.$set({ node: { ...node, format: { ...definition, examples: [{ text: 'test',
 await tick();
 assert.equal(rule.$capture_state().selected, '__saved');
 assert.deepEqual(calls, ['list_formats']);
-assert.equal(picker.$capture_state().loading, false);
 rule.$destroy(); picker.$destroy(); workspace.dispose(); clearMocks();
 `));

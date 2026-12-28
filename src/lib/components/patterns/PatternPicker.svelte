@@ -1,11 +1,12 @@
 <script lang="ts">
+  import ReloadAction from '../ReloadAction.svelte';
   import PanelAction from '../PanelAction.svelte';
   import { chooseSaveDestination, exportDefinitionFile, forgetSaveDestination } from '../../saveDestination';
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import { get } from 'svelte/store';
   import { confirm } from '@tauri-apps/plugin-dialog';
   import { useWorkspace } from '../../workspace/context';
-  import { formats, formatCatalogError, ensureFormatsLoaded, saveCustomFormat, deleteCustomFormat } from '../../patterns/patternCatalog';
+  import { formats, formatCatalogError, formatCatalogLoading, ensureFormatsLoaded, saveCustomFormat, deleteCustomFormat } from '../../patterns/patternCatalog';
   import { cloneFormat, formatFileName, parseFormatDefinition } from '../../patterns/formats';
   import type { FormatCatalogEntry, FormatDefinition } from '../../patterns/formats';
   import { acceptSavePreparation } from '../../workspace/saveDrain';
@@ -21,7 +22,7 @@
   let find = '', name = '', pattern = '', valueGroup = '', json = '', error = '';
   let editing: 'new' | 'json' | null = null;
   let original: FormatDefinition | null = null;
-  let busy = false, loading = true, destroyed = false;
+  let busy = false, destroyed = false;
   let pickerEl: HTMLDivElement;
   let patternName: HTMLInputElement;
   let definitionEditor: HTMLTextAreaElement;
@@ -33,16 +34,13 @@
   $: dirty = editing === 'new' ? Boolean(name || pattern || valueGroup)
     : editing === 'json' && (originalJson === null || json !== originalJson);
   onDestroy(() => { destroyed = true; });
-  onMount(() => { void reload(); });
+  onMount(() => { void reload(Boolean($formatCatalogError)); });
 
-  async function reload() {
+  function reload(force = true) {
     const service = get(backend);
-    if (!service) return;
-    loading = true;
-    try { await ensureFormatsLoaded(service, Boolean($formatCatalogError)); }
-    catch { /* The shared catalog displays the load error. */ }
-    finally { if (!destroyed) loading = false; }
+    if (service) return ensureFormatsLoaded(service, force).catch(() => {});
   }
+
   function focusedButton(event: MouseEvent) {
     return event.currentTarget === document.activeElement ? event.currentTarget as HTMLButtonElement : null;
   }
@@ -214,7 +212,7 @@
     </div>
   {:else}
     <input class="pattern-find" type="search" aria-label="Find a pattern" placeholder="Find pattern" bind:value={find} />
-    <div class="pattern-list" aria-label="Pattern definitions">
+    <div class="pattern-list" aria-label="Pattern definitions" aria-busy={$formatCatalogLoading}>
       {#each visible as entry (entry.definition.id)}
         <div class="pattern-row">
           <button type="button" class="pattern-select" aria-label={`Use pattern ${entry.definition.name}`} title={entry.definition.pattern} disabled={busy}
@@ -229,12 +227,13 @@
           {/if}
         </div>
       {/each}
-      {#if loading}<p role="status">Loading patterns…</p>{:else if !visible.length && !$formatCatalogError}<p>No matching patterns</p>{/if}
+      {#if $formatCatalogLoading}<p role="status">Loading patterns…</p>{:else if !visible.length && !$formatCatalogError}<p>No matching patterns</p>{/if}
     </div>
     <div class="pattern-actions">
       <button type="button" class="ghost compact-action" bind:this={newPatternButton} on:click={newPattern} disabled={busy}>New pattern</button>
       <button type="button" class="ghost compact-action" on:click={importPattern} disabled={busy}>Import JSON</button>
-      <PanelAction icon="reload" label="Reload pattern definitions" title="Reload definitions" on:click={() => { const service = get(backend); if (service) void ensureFormatsLoaded(service, true).catch(() => {}); }} disabled={busy || loading} />
+      <ReloadAction label="Reload pattern definitions" title="Reload definitions"
+        loading={$formatCatalogLoading} {reload} disabled={busy} />
     </div>
   {/if}
   {#if error}<p class="pattern-error" role="alert">{error}</p>{:else}<PatternCatalogStatus />{/if}

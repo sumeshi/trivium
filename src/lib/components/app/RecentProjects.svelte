@@ -3,6 +3,7 @@
   import { formatCount } from '../../utils/formatCount';
   import { shortSha } from '../../imports/importOptions';
   import type { ProjectSummary } from '../../types';
+  import ReloadAction from '../ReloadAction.svelte';
   import PanelAction from '../PanelAction.svelte';
 
   export let projects: ProjectSummary[];
@@ -48,8 +49,7 @@
     {#if isLoadingProjects && projects.length > 0}
       <span class="project-count" role="status">Refreshing…</span>
     {/if}
-    <PanelAction icon="reload" label="Refresh projects" disabled={isLoadingProjects}
-      on:click={() => dispatch('loadProjects')} />
+    <ReloadAction label="Refresh projects" loading={isLoadingProjects} reload={() => dispatch('loadProjects')} />
   </div>
 
   {#if projectsError}

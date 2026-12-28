@@ -201,7 +201,7 @@ class WorkspaceView(WebView):
         element = wait_for(lambda: self.script(
             "const target=[...document.querySelectorAll(arguments[0]+' button,'+arguments[0]+' summary')]"
             ".find(e=>(e.getAttribute('aria-label')===arguments[1]||e.textContent.trim()===arguments[1])"
-            "&&!e.disabled&&e.getClientRects().length);"
+            "&&!e.matches(':disabled,[aria-disabled=true]')&&e.getClientRects().length);"
             "const drawer=target?.closest('.workspace-drawer');"
             "return drawer?.getAnimations().some(a=>a.pending||a.playState==='running')?null:target??null;", container, name,
         ), bool, f"enabled {name}")

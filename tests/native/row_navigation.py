@@ -405,7 +405,7 @@ def open_project(web: WebView, name: str) -> None:
     # Wait for a stationary enabled target before sending a real pointer click.
     refresh = wait_for(lambda: web.script("""
       const drawer=document.querySelector('.workspace-drawer'), button=drawer?.querySelector('[aria-label="Refresh projects"]');
-      if(!button || button.disabled || drawer.getAnimations().some(a=>a.pending || a.playState==='running')) return null;
+      if(!button || button.matches(':disabled,[aria-disabled="true"]') || drawer.getAnimations().some(a=>a.pending || a.playState==='running')) return null;
       return button;
     """), bool, "project drawer is ready to refresh")
     started = web.script("return performance.now();")

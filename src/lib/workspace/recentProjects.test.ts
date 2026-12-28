@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import { renderTemplate } from '../../../tests/ui/headlessSvelte.ts';
 
 test('recent project cards use valid phrasing content inside the action button', async () => {
-  const render = await renderTemplate('app/RecentProjects', source => source.replace(/import PanelAction from [^;]+;/,
-    'const PanelAction = ($renderer, props) => { $renderer.push(`<button class="icon-button" aria-label="${props.label}"></button>`); };'));
+  const render = await renderTemplate('app/RecentProjects', source => source.replace(/import (PanelAction|ReloadAction) from [^;]+;/g,
+    'const $1 = ($renderer, props) => { $renderer.push(`<button class="icon-button" aria-label="${props.label}"></button>`); };'));
   const html = render({
     projects: [{ meta: {
       id: 'case-1', name: 'case.csv', total_records: 3, flagged_records: 1,
