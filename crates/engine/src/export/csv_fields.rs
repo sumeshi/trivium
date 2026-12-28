@@ -7,20 +7,18 @@ use std::borrow::Cow;
 pub(super) fn export_column(
     frame: &DataFrame,
     field: &ColumnMeta,
-    typed_width: Option<usize>,
+    types: json_kind::Types<'_>,
 ) -> Result<Column, AppError> {
     let column = frame.column(&field.id).map_err(anyhow::Error::from)?;
     let marker = field.group_missing_label();
-    if typed_width.is_none() && marker.is_none() {
+    if matches!(types, json_kind::Types::Csv) && marker.is_none() {
         return Ok(column.clone());
     }
     let values = column.str().map_err(anyhow::Error::from)?;
     let mut output = Vec::with_capacity(frame.height());
     for (row, value) in values.iter().enumerate() {
-        if let (Some(width), Some(text)) = (typed_width, value) {
-            if json_kind::stored(frame, row, width)?[field.order] == json_kind::STRING
-                && json_kind::quote_string(text)
-            {
+        if let Some(text) = value {
+            if types.row(row)?.get(field) == json_kind::STRING && json_kind::quote_string(text) {
                 output.push(Some(Cow::Owned(serde_json::to_string(text).unwrap())));
                 continue;
             }

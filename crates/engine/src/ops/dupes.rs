@@ -102,7 +102,7 @@ fn duplicate_rows_read(
                 &batch.frame,
                 fields.iter().copied(),
                 json_kind::typed_width(&meta),
-            );
+            )?;
             index.push_batch(&columns, batch.frame.height(), batch.offset, job)?;
             job.report_progress(
                 (batch.offset + batch.frame.height()) as u64,

@@ -21,7 +21,7 @@ use crate::{
 pub(super) struct Fields<'a> {
     pub projection: Vec<String>,
     pub history: Option<AnnotationHistory>,
-    source: &'a ProjectMeta,
+    typed_width: Option<usize>,
     columns: Vec<&'a ColumnMeta>,
     labels: Vec<String>,
     incomplete: HashSet<String>,
@@ -76,7 +76,7 @@ impl<'a> Fields<'a> {
             labels: columns.iter().map(|c| event_label(&c.label)).collect(),
             incomplete: source.incomplete_json_parents(&selected),
             projection,
-            source,
+            typed_width: json_kind::typed_width(source).filter(|_| !columns.is_empty()),
             columns,
             paths,
         })
@@ -90,7 +90,7 @@ impl<'a> Fields<'a> {
                 .iter()
                 .map(|c| column(&c.id))
                 .collect::<Result<_, _>>()?;
-            Data::Columns(frame, fields)
+            Data::Columns(json_kind::Types::bind(frame, self.typed_width)?, fields)
         } else {
             Data::Records(column(INTERNAL_ORIGINAL)?.as_materialized_series())
         };
@@ -100,7 +100,7 @@ impl<'a> Fields<'a> {
 
 enum Data<'a> {
     Records(&'a Series),
-    Columns(&'a DataFrame, Vec<&'a Column>),
+    Columns(json_kind::Types<'a>, Vec<&'a Column>),
 }
 
 pub(super) struct Cells<'a> {
@@ -154,8 +154,8 @@ impl Cells<'_> {
                     }
                 }
             }
-            Data::Columns(frame, columns) if !columns.is_empty() => {
-                let types = json_kind::Row::read(fields.source, frame, row)?;
+            Data::Columns(tags, columns) => {
+                let types = tags.row(row)?;
                 for (index, field) in columns.iter().enumerate() {
                     let kind = types.get(fields.columns[index]);
                     if kind == json_kind::MISSING {
@@ -168,7 +168,6 @@ impl Cells<'_> {
                     }
                 }
             }
-            Data::Columns(_, _) => {}
         }
         Ok(event)
     }

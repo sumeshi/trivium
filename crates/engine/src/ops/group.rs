@@ -217,6 +217,7 @@ fn build_tree(
     job.report_progress(0, Some(total as u64), Some("Grouping rows".into()));
     while let Some(batch) = reader.next_with_job(job) {
         let batch = batch.map_err(AppError::from)?;
+        let tags = json_kind::Types::bind(&batch.frame, json_kind::typed_width(&source.meta))?;
         let group_series: Vec<&Series> = resolved
             .iter()
             .map(|name| {
@@ -238,7 +239,7 @@ fn build_tree(
             if !selected.contains(row_index) {
                 continue;
             }
-            let types = json_kind::Row::read(&source.meta, &batch.frame, row_idx)?;
+            let types = tags.row(row_idx)?;
             for (index, (series, (granularity, format, field))) in
                 group_series.iter().zip(&levels).enumerate()
             {

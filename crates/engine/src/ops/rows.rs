@@ -334,7 +334,7 @@ impl<'a> RowPage<'a> {
             }
             let batch = reader.batch_at_row(ids[first], job)?;
             let end = batch.offset + batch.frame.height();
-            let columns = cells.bind(&batch.frame);
+            let columns = cells.bind(&batch.frame)?;
             let length = pending.partition_point(|&position| ids[position] < end);
             for &position in &pending[..length] {
                 if position.is_multiple_of(1024) {

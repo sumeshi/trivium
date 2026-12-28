@@ -127,13 +127,13 @@ impl<'a> ProjectCells<'a> {
         })
     }
 
-    pub(crate) fn bind<'b>(&'b self, df: &'b DataFrame) -> CellColumns<'b> {
+    pub(crate) fn bind<'b>(&'b self, df: &'b DataFrame) -> Result<CellColumns<'b>, AppError> {
         let mut bindings =
-            CellColumns::with_types(df, self.columns.iter().copied(), self.typed_width);
+            CellColumns::with_types(df, self.columns.iter().copied(), self.typed_width)?;
         for (index, format) in &self.formats {
             bindings.columns[*index].datetime_format = Some(format);
         }
-        bindings
+        Ok(bindings)
     }
 }
 
@@ -141,7 +141,7 @@ impl<'a> ProjectCells<'a> {
 /// even when a page or a row detail requests just a subset of the columns.
 pub struct CellColumns<'a> {
     columns: Vec<CellColumn<'a>>,
-    types: Option<(&'a DataFrame, usize)>,
+    types: json_kind::Types<'a>,
 }
 
 struct CellColumn<'a> {
@@ -179,7 +179,7 @@ impl<'a> CellColumns<'a> {
             .collect();
         Self {
             columns,
-            types: None,
+            types: json_kind::Types::Csv,
         }
     }
 
@@ -187,12 +187,12 @@ impl<'a> CellColumns<'a> {
         df: &'a DataFrame,
         columns: impl IntoIterator<Item = &'a ColumnMeta>,
         typed_width: Option<usize>,
-    ) -> Self {
+    ) -> Result<Self, AppError> {
         let mut bindings = Self::new(df, columns);
-        if let Some(width) = typed_width.filter(|_| !bindings.columns.is_empty()) {
-            bindings.types = Some((df, width));
+        if !bindings.columns.is_empty() {
+            bindings.types = json_kind::Types::bind(df, typed_width)?;
         }
-        bindings
+        Ok(bindings)
     }
 
     pub fn build_row(&self, row_idx: usize) -> Result<HashMap<String, Cell>, AppError> {
@@ -241,16 +241,13 @@ impl<'a> CellColumns<'a> {
         row_idx: usize,
         mut visit: impl FnMut(&CellColumn<'_>, &AnyValue<'_>, CellKind, bool) -> Result<(), AppError>,
     ) -> Result<(), AppError> {
-        let tags = self
-            .types
-            .map(|(df, width)| json_kind::stored(df, row_idx, width))
-            .transpose()?;
+        let tags = self.types.row(row_idx)?;
         for column in &self.columns {
             let value = column
                 .series
                 .and_then(|series| series.get(row_idx).ok())
                 .unwrap_or(AnyValue::Null);
-            let tag = tags.map_or(json_kind::CSV, |tags| tags[column.meta.order]);
+            let tag = tags.get(column.meta);
             let kind = json_kind::cell_kind(tag, &value)?;
             let json = tag != json_kind::CSV;
             visit(column, &value, kind, json)?;

@@ -146,7 +146,7 @@ pub(super) fn fill_page_rows(
             "Page row count does not match the selected row ids.".into(),
         ));
     }
-    let bindings = cells.bind(df);
+    let bindings = cells.bind(df)?;
     for (position, row) in rows.iter_mut().enumerate() {
         row.cells = bindings.build_row(position)?;
     }

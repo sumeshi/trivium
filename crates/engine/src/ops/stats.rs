@@ -88,12 +88,13 @@ fn column_stats_with_limits(
     let mut stats = StatsAccumulator::with_limits(&field.id, dtype, limits);
     while let Some(batch) = reader.next_with_job(job) {
         let batch = batch.map_err(AppError::from)?;
+        let tags = json_kind::Types::bind(&batch.frame, json_kind::typed_width(&source.meta))?;
         let series = analysis_values(&batch.frame, field)?;
         stats.observe_tagged(
             series,
             (0..batch.frame.height()).filter(|row| selected.contains(batch.offset + row)),
             job,
-            |row| Ok(json_kind::Row::read(&source.meta, &batch.frame, row)?.get(field)),
+            |row| Ok(tags.row(row)?.get(field)),
         )?;
     }
     let needs_source_kind =

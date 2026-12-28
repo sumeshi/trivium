@@ -300,7 +300,7 @@ pub fn get_comparison_rows(
     let cells = ProjectCells::new(meta, &fields)?;
     let mut result = HashMap::with_capacity(ids.len());
     snapshot.visit_batches(&projection, ids.into_iter(), job, |frame, rows| {
-        let columns = cells.bind(frame);
+        let columns = cells.bind(frame)?;
         for (index, id) in rows {
             job.check_cancelled()?;
             let mut cells = columns.row_cells(index, None)?;
@@ -339,7 +339,7 @@ fn read_cell_row<T>(
         return Err(AppError::NotFound("Row not found.".into()));
     }
     let cells = ProjectCells::new(meta, columns)?;
-    let result = read(&cells.bind(&row))?;
+    let result = read(&cells.bind(&row)?)?;
     job.check_cancelled()?;
     revision.verify()?;
     Ok(result)

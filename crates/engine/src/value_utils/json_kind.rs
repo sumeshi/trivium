@@ -1,6 +1,6 @@
 //! Type tags for projected JSON cells and their derived CSV columns.
 use anyhow::{bail, Context, Result};
-use polars::prelude::{AnyValue, DataFrame};
+use polars::prelude::{AnyValue, BinaryChunked, DataFrame};
 use serde_json::Value;
 
 use crate::{
@@ -86,10 +86,33 @@ pub(crate) fn cell_kind(tag: u8, value: &AnyValue) -> Result<CellKind> {
     })
 }
 
-pub fn stored(frame: &DataFrame, row: usize, width: usize) -> Result<&[u8]> {
-    frame
-        .column(INTERNAL_JSON_TYPES)?
-        .binary()?
+#[derive(Clone, Copy)]
+pub(crate) enum Types<'a> {
+    Csv,
+    Json(&'a BinaryChunked, usize),
+}
+
+impl<'a> Types<'a> {
+    pub fn bind(frame: &'a DataFrame, width: Option<usize>) -> Result<Self> {
+        match width {
+            Some(width) => Ok(Self::Json(
+                frame.column(INTERNAL_JSON_TYPES)?.binary()?,
+                width,
+            )),
+            None => Ok(Self::Csv),
+        }
+    }
+
+    pub fn row(self, index: usize) -> Result<Row<'a>> {
+        match self {
+            Self::Csv => Ok(Row::Csv),
+            Self::Json(types, width) => Ok(Row::Tags(stored(types, index, width)?)),
+        }
+    }
+}
+
+fn stored(types: &BinaryChunked, row: usize, width: usize) -> Result<&[u8]> {
+    types
         .get(row)
         .filter(|types| types.len() == width)
         .context("Invalid JSON type information")
@@ -110,11 +133,7 @@ pub(crate) fn stored_tag_column(
     }
     let mut tags = Vec::with_capacity(frame.height());
     for row in 0..frame.height() {
-        let bytes = types.get(row).context("Invalid JSON type information")?;
-        if bytes.len() != width {
-            bail!("Invalid JSON type information");
-        }
-        tags.push(bytes[order]);
+        tags.push(stored(types, row, width)?[order]);
     }
     Ok(Some(tags))
 }
@@ -124,15 +143,7 @@ pub enum Row<'a> {
     Tags(&'a [u8]),
 }
 
-impl<'a> Row<'a> {
-    pub fn read(meta: &ProjectMeta, frame: &'a DataFrame, row: usize) -> Result<Self> {
-        if meta.has_json_types {
-            Ok(Self::Tags(stored(frame, row, meta.columns.len())?))
-        } else {
-            Ok(Self::Csv)
-        }
-    }
-
+impl Row<'_> {
     pub fn get(&self, field: &ColumnMeta) -> u8 {
         match self {
             Self::Csv => CSV,

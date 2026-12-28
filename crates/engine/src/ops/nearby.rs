@@ -267,18 +267,15 @@ impl SourceRows<'_> {
                     Ok((column, field.group_missing_label()))
                 })
                 .collect::<anyhow::Result<Vec<_>>>()?;
+            let tags = json_kind::Types::bind(&batch.frame, json_kind::typed_width(source))?;
             let mut csv = builder.from_writer(writer);
             for &rank in ranks {
                 self.job.check_cancelled()?;
                 let original = self.rows[rank];
                 let index = original - batch.offset;
-                if let Some(rows) = &mut types {
+                if let (Some(rows), json_kind::Row::Tags(bytes)) = (&mut types, tags.row(index)?) {
                     rows[rank].push(json_kind::CSV);
-                    rows[rank].extend_from_slice(json_kind::stored(
-                        &batch.frame,
-                        index,
-                        source.columns.len(),
-                    )?);
+                    rows[rank].extend_from_slice(bytes);
                 }
                 record.clear();
                 record.push(Some(&(original + 1).to_string()));

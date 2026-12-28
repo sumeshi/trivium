@@ -200,6 +200,10 @@ fn json_page_reads_type_tags_without_the_full_record() {
             .map(|cell| cell.kind.as_str()),
         Some("missing")
     );
+    reset_project_read_counters();
+    let empty = common::page(&store, id, QuerySpec::default(), 2, PAGE);
+    assert!(empty.rows.is_empty());
+    assert_eq!(project_page_reads(), 0);
 }
 
 #[test]

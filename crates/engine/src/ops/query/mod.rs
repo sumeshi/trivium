@@ -218,7 +218,7 @@ fn query_rows(
     let read_page = |ids: &[usize], mut prepared: PageRows| {
         job.report_progress(1, Some(3), Some("Reading page".into()));
         let rows = match mode {
-            PageMode::Bounded if prepared.rows.is_empty() => prepared.rows,
+            _ if prepared.rows.is_empty() => prepared.rows,
             PageMode::Bounded => {
                 page.read_response(&revision.path, &page.cells(&meta)?, ids, prepared, job)?
             }

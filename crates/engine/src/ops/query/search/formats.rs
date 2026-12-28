@@ -32,7 +32,8 @@ impl SourceInputs {
         Ok(SourceBatch {
             formats: FormatRows::bind(df, self.format)?,
             columns: (!self.fields.is_empty())
-                .then(|| CellColumns::with_types(df, &self.fields, self.typed_width)),
+                .then(|| CellColumns::with_types(df, &self.fields, self.typed_width))
+                .transpose()?,
             kinds: Vec::with_capacity(self.fields.len()),
         })
     }

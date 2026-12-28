@@ -203,10 +203,9 @@ fn write_source(
     } else {
         columns.clone()
     };
-    let typed = !source.meta.is_json()
-        && !columns.is_empty()
-        && json_kind::typed_width(&source.meta).is_some();
-    if typed {
+    let typed_width = json_kind::typed_width(&source.meta)
+        .filter(|_| !source.meta.is_json() && !columns.is_empty());
+    if typed_width.is_some() {
         projection.push(crate::project_io::INTERNAL_JSON_TYPES.to_owned());
     }
     let fields = columns
@@ -276,12 +275,9 @@ fn write_source(
                         .take(&indices)
                         .context("failed to select export batch")?
                 };
+                let types = json_kind::Types::bind(&selected, typed_width)?;
                 for field in &fields {
-                    output.push(super::csv_fields::export_column(
-                        &selected,
-                        field,
-                        typed.then_some(source.meta.columns.len()),
-                    )?);
+                    output.push(super::csv_fields::export_column(&selected, field, types)?);
                 }
                 let mut frame =
                     DataFrame::new_infer_height(output).context("failed to build export batch")?;

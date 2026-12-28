@@ -275,7 +275,7 @@ fn count_keys(
             &batch.frame,
             fields.iter().copied(),
             json_kind::typed_width(&meta),
-        );
+        )?;
         for row in 0..batch.frame.height() {
             if row % 1024 == 0 {
                 job.check_cancelled()?;
