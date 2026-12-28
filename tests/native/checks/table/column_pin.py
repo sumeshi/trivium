@@ -109,8 +109,14 @@ def _oversized_prefix(web, data, evidence: Path, checks: dict) -> None:
     wait_for_tab_closed(web, data["id"])
     wait_for(lambda: [entry for entry in web.trace() if entry["name"] == "save_view_state" and entry["request"].get("projectId") == data["id"]
         and "result" not in entry and "error" not in entry], lambda pending: not pending, "wide fixture waits for old saved writes")
-    web.command("save_view_state", {"projectId": data["id"], "state": saved})
+    revision = web.command("save_view_state", {"projectId": data["id"], "state": saved})
+    reopen = web.checkpoint()
     open_project(web, data["name"]); web.results(data["total"])
+    assert revision and any(
+        entry["name"] == "load_view_state" and entry["request"].get("projectId") == data["id"]
+        and entry.get("result", {}).get("revision") == revision
+        for entry in web.trace(after=reopen)
+    ), "Reopening a closed tab must read the current saved view"
     _focus_column(web, 3, wide[-1])
     web.press("\ue015")  # The focused header's actual keyboard context-menu action.
     before, checkpoint = web.query(), web.checkpoint()

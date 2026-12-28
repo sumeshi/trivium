@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte';
-  import { get } from 'svelte/store';
+  import { derived, get } from 'svelte/store';
   import { createCompositionGuard, isWorkspaceHistoryShortcut } from './lib/utils/keyboard';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
@@ -238,14 +238,14 @@ The project stays in Recent either way.`,
     if (next.length !== tabs.length || next.some((tab, i) => tab.id !== tabs[i].id || tab.name !== tabs[i].name
       || tab.sourcePath !== tabs[i].sourcePath || tab.temporary !== tabs[i].temporary)) tabs = next;
   }
-  $: retainedTabs = new Set([...$openProjectIds, ...$deletingProjectIds]);
+  const retainedTabs = derived([openProjectIds, deletingProjectIds], ([open, deleting]) => new Set([...open, ...deleting]));
   $: tabLabels = logLabels([
     ...tabs,
-    ...$pendingExports.filter(task => !retainedTabs.has(task.projectId))
+    ...$pendingExports.filter(task => !$retainedTabs.has(task.projectId))
       .map(task => ({ id: task.projectId, name: task.sourceName })),
   ]);
   $: for (const entries of [sessions, bulkEditors]) {
-    for (const id of entries.keys()) if (!retainedTabs.has(id)) entries.delete(id);
+    for (const id of entries.keys()) if (!$retainedTabs.has(id)) entries.delete(id);
   }
 
   function tabName(id: string) {
@@ -270,7 +270,8 @@ The project stays in Recent either way.`,
   }
 
   const retainUnmountedSession = (session: WorkspaceSession) => {
-    if (!appDestroyed && retainedTabs.has(session.projectId)) {
+    // A child being destroyed still sees the previous render's tab list.
+    if (!appDestroyed && get(retainedTabs).has(session.projectId)) {
       sessions.set(session.projectId, session);
     }
     void session.saving?.catch(() => {});
