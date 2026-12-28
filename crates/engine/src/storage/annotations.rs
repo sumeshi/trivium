@@ -242,26 +242,33 @@ pub(crate) fn visit_page_flags_on(
     let Some((&first, &last)) = rows.first().zip(rows.last()) else {
         return Ok(());
     };
-    // A source-ordered page can merge against one indexed range scan. Sparse
-    // or reordered pages use singleton ranges to preserve caller order.
+    // Merge in caller order. Only strictly monotone pages can use a single range.
+    let descending = first > last;
+    let before = |a: &usize, b: &usize| if descending { a > b } else { a < b };
+    let (low, high) = (first.min(last), first.max(last));
     let limit = rows.len().saturating_mul(SCAN_RATIO);
-    let scan = rows.is_sorted_by(|a, b| a < b)
-        && (last - first < limit || annotation_count_up_to(tx, first..=last, limit)? < limit);
-    let sql = if fields.flags_only() {
-        "SELECT row_id,entry FROM annotations WHERE row_id BETWEEN ?1 AND ?2 AND flagged=1 ORDER BY row_id"
+    let scan = rows.is_sorted_by(before)
+        && (high - low < limit || annotation_count_up_to(tx, low..=high, limit)? < limit);
+    let filter = if fields.flags_only() {
+        " AND flagged=1"
     } else {
-        "SELECT row_id,entry FROM annotations WHERE row_id BETWEEN ?1 AND ?2 ORDER BY row_id"
+        ""
     };
-    let mut statement = tx.prepare_cached(sql)?;
+    let order = if descending { "DESC" } else { "ASC" };
+    let mut statement = tx.prepare_cached(&format!(
+        "SELECT row_id,entry FROM annotations WHERE row_id BETWEEN ?1 AND ?2{filter} ORDER BY row_id {order}"
+    ))?;
     for span in rows.chunks(if scan { rows.len() } else { 1 }) {
         let mut pending = span.iter().copied().peekable();
-        let mut found = statement.query([
-            i64::try_from(span[0])?,
-            i64::try_from(span[span.len() - 1])?,
-        ])?;
+        let (start, end) = if scan {
+            (low, high)
+        } else {
+            (span[0], span[0])
+        };
+        let mut found = statement.query([i64::try_from(start)?, i64::try_from(end)?])?;
         while let Some(row) = found.next()? {
             let id = usize::try_from(row.get::<_, i64>(0)?)?;
-            while let Some(missing) = pending.next_if(|&index| index < id) {
+            while let Some(missing) = pending.next_if(|index| before(index, &id)) {
                 if !visit(missing, None)? {
                     return Ok(());
                 }

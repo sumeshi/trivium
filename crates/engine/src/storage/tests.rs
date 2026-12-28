@@ -148,10 +148,10 @@ fn projected_filters_and_full_page_share_one_annotation_snapshot() {
     for (tags, bookmarks) in [(false, false), (true, false), (false, true), (true, true)] {
         let fields = AnnotationFields::Filter { tags, bookmarks };
         let scan = load_matching_flags_on(&tx, fields, |_| Ok(true)).unwrap();
-        let indexed = load_page_flags_on(&tx, &[2, 0, 1], fields, |_| Ok(())).unwrap();
-        let ordered = load_page_flags_on(&tx, &[0, 1, 2], fields, |_| Ok(())).unwrap();
-        assert_eq!(scan, indexed);
-        assert_eq!(scan, ordered);
+        for ids in [[2, 0, 1], [0, 1, 2], [2, 1, 0]] {
+            let page = load_page_flags_on(&tx, &ids, fields, |_| Ok(())).unwrap();
+            assert_eq!(scan, page);
+        }
         assert_eq!(scan.len(), if tags || bookmarks { 2 } else { 1 });
         assert_eq!(scan[&0].flag, original.flag);
         assert_eq!(scan.contains_key(&1), tags || bookmarks);
@@ -175,20 +175,23 @@ fn annotation_pages_skip_unrequested_entries_and_stop_at_the_requested_prefix() 
     let mut db = existing_annotation_connection(&fixture.flags()).unwrap();
     let tx = db.transaction().unwrap();
     let saved = entry("critical");
-    annotations::write_entry(&tx, 2, Some(&saved)).unwrap();
+    annotations::write_entry(&tx, 3, Some(&saved)).unwrap();
     tx.execute(
-        "INSERT INTO annotations(row_id,entry,flagged) VALUES(1,'bad',0),(5,'bad',0)",
+        "INSERT INTO annotations(row_id,entry,flagged) VALUES(0,'bad',0),(2,'bad',0),(5,'bad',0)",
         [],
     )
     .unwrap();
-    for ids in [&[0, 2, 3, 5], &[0, 2, 3, 900]] {
+    for ids in [[1, 3, 4, 5], [1, 3, 4, 900], [4, 3, 1, 0], [900, 3, 1, 0]] {
         let mut seen = Vec::new();
-        visit_page_flags_on(&tx, ids, AnnotationFields::Full, |id, item| {
+        visit_page_flags_on(&tx, &ids, AnnotationFields::Full, |id, item| {
             seen.push((id, item));
-            Ok(id != 3)
+            Ok(seen.len() < 3)
         })
         .unwrap();
-        assert_eq!(seen, [(0, None), (2, Some(saved.clone())), (3, None)]);
+        assert_eq!(
+            seen,
+            [(ids[0], None), (3, Some(saved.clone())), (ids[2], None)]
+        );
     }
 }
 
