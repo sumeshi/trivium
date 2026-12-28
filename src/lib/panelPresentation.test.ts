@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { durationLabel, durationNanos, rankedSpans } from "./panelPresentation.ts";
+import { durationLabel, durationNanos, INITIAL_SPAN_COUNT, rankedSpans } from "./panelPresentation.ts";
 import { shortTimelineLabel } from "./analysis/timelineRange.ts";
 import type { TimeSpan } from "./types";
 import { runSvelteTest } from "../../tests/ui/headlessSvelte.ts";
@@ -41,6 +41,19 @@ test("span ranking is stable and never rewrites the source analysis", () => {
   ];
   assert.deepEqual(rankedSpans(spans).map(span => span.id), ["b", "a", "c"]);
   assert.deepEqual(spans.map(span => span.id), ["a", "b", "c"]);
+});
+
+test("the initial span page matches exact, stable full rankings", () => {
+  const spans = Array.from({ length: 93 }, (_, id) => ({
+    id, count: id % 5, duration_nanos: String(18_446_744_073_709_551_600n + BigInt(id % 11)),
+  }));
+  spans[0].duration_nanos = "999";
+  const longest = spans.slice().sort((a, b) => Number(BigInt(b.duration_nanos) - BigInt(a.duration_nanos)));
+  const most = spans.slice().sort((a, b) => b.count - a.count);
+  for (const [order, expected] of [["duration", longest], ["count", most], ["time", spans]] as const) {
+    assert.deepEqual(rankedSpans(spans, order, true), expected.slice(0, INITIAL_SPAN_COUNT));
+    assert.deepEqual(rankedSpans(spans, order), expected);
+  }
 });
 
 test("longest-span sorting retains exact nanosecond differences and original endpoints", () => {

@@ -1,7 +1,7 @@
 <script lang="ts">
   import Icon from '../Icon.svelte';
   import PanelAction from '../PanelAction.svelte';
-  import { isHistoryShortcut } from '../../utils/keyboard';
+  import { isHistoryShortcut, keepNavigationFocus } from '../../utils/keyboard';
   import { createEventDispatcher, onMount, onDestroy, tick } from 'svelte';
   import { FLAG_FILTER_OPTIONS } from '../../table/state';
   import { appendEmptyColumnRule } from '../../filters/appliedFilterSummary';
@@ -137,6 +137,7 @@
     return { ...structuredClone(grouping), filter: workspace.snapshotGroupFilter() };
   }
   $: activeGroup = tools.find((tool) => tool.id === activeTool)?.group;
+  $: if (activeGroup === 'analysis' && !resultReady) void keepNavigationFocus(drawerContentEl);
   $: categoryTools = tools.filter((tool) => tool.group === activeGroup);
   $: categoryLabel = groups.find((group) => group.id === activeGroup)?.label ?? 'Tools';
 
@@ -441,7 +442,7 @@
           {/each}
         </div>
         <div class="analysis-body" id="analysis-tool-content" bind:this={drawerContentEl}
-          role="tabpanel" aria-labelledby={`tool-tab-${activeTool}`}>
+          role="tabpanel" tabindex="-1" aria-labelledby={`tool-tab-${activeTool}`}>
           {#if activeTool === 'conditions'}
             <ConditionEditor on:convertGroups={convertGroupsToRules} />
           {:else if activeTool === 'extract'}

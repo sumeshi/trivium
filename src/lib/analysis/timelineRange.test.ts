@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatTimelineNanos, panTimelineRange, parseTimelineNanos, shortTimelineLabel, timelineRangeOutside, zoomTimelineRange } from "./timelineRange.ts";
+import { formatTimelineNanos, parseTimelineNanos, shortTimelineLabel, timelineNavigation, timelineRangeOutside } from "./timelineRange.ts";
 
 test("timestamp fractions preserve nanoseconds, offset equivalence and dates before the epoch", () => {
   const a = parseTimelineNanos("2024-01-01T00:00:00.123456789")!;
@@ -17,16 +17,19 @@ test("timestamp fractions preserve nanoseconds, offset equivalence and dates bef
 
 test("zoom and pan use exact nanosecond windows without a coarse overview grid", () => {
   const full = { min: "2024-01-01T00:00:00.000000001", max: "2024-01-01T00:00:00.000000101" };
-  const zoom = zoomTimelineRange(full, full, .5)!;
-  assert.equal(parseTimelineNanos(zoom.max)! - parseTimelineNanos(zoom.min)!, 50n);
-  const moved = panTimelineRange(zoom, full, 1)!;
+  const { zoomIn, zoomOut } = timelineNavigation(full, full);
+  assert.equal(zoomOut, null);
+  assert.equal(parseTimelineNanos(zoomIn!.max)! - parseTimelineNanos(zoomIn!.min)!, 80n);
+  const moved = timelineNavigation(zoomIn, full).panRight!;
   assert.equal(moved.max, full.max);
-  const expanded = zoomTimelineRange(moved, full, 10)!;
-  assert.deepEqual(expanded, full);
+  const edge = timelineNavigation(moved, full);
+  assert.equal(edge.panRight, null);
+  assert.deepEqual(timelineNavigation(edge.zoomOut, full).zoomOut, full);
   const single = { min: full.min, max: "2024-01-01T00:00:00.000000002" };
   assert.equal(timelineRangeOutside(moved, single), true);
   assert.equal(timelineRangeOutside(single, { min: single.max, max: full.max }), false);
-  assert.equal(parseTimelineNanos(zoomTimelineRange(single, full, .8)!.max)! - parseTimelineNanos(zoomTimelineRange(single, full, .8)!.min)!, 1n);
+  assert.equal(timelineNavigation(single, full).zoomIn, null);
+  assert.equal(timelineNavigation(single, full).zoomOut?.max, "2024-01-01T00:00:00.000000003");
 });
 
 test("display labels signal fraction shortening and retain time zones", () => {

@@ -48,20 +48,19 @@ function boundedRange(start: bigint, width: bigint, full: [bigint, bigint]): Tim
   return { min: formatTimelineNanos(start), max: formatTimelineNanos(start + width) };
 }
 
-export function zoomTimelineRange(current: TimelineRange, full: TimelineRange, factor: number): TimelineRange | null {
-  const window = numericRange(current), limits = numericRange(full);
-  if (!window || !limits || !Number.isFinite(factor) || factor <= 0) return null;
-  const span = window[1] - window[0];
-  let width = span * BigInt(Math.round(factor * 1_000)) / 1_000n;
-  if (width < 1n) width = 1n;
-  if (width === span && factor > 1) width += 1n;
-  return boundedRange(window[0] + (span - width) / 2n, width, limits);
-}
-
-export function panTimelineRange(current: TimelineRange, full: TimelineRange, direction: -1 | 1): TimelineRange | null {
-  const window = numericRange(current), limits = numericRange(full);
-  if (!window || !limits) return null;
-  const width = window[1] - window[0];
-  const shift = width / 2n || 1n;
-  return boundedRange(window[0] + BigInt(direction) * shift, width, limits);
+export function timelineNavigation(current?: TimelineRange | null, full?: TimelineRange | null) {
+  const window = current && numericRange(current), limits = full && numericRange(full);
+  if (!window || !limits || limits[0] === limits[1]) {
+    return { zoomIn: null, zoomOut: null, panLeft: null, panRight: null };
+  }
+  const [start, end] = window;
+  const span = end - start;
+  const shift = span / 2n || 1n;
+  const zoom = (width: bigint) => boundedRange(start + (span - width) / 2n, width, limits);
+  return {
+    zoomIn: span > 1n ? zoom(span * 4n / 5n) : null,
+    zoomOut: span < limits[1] - limits[0] ? zoom(span + (span / 5n || 1n)) : null,
+    panLeft: start > limits[0] ? boundedRange(start - shift, span, limits) : null,
+    panRight: end < limits[1] ? boundedRange(start + shift, span, limits) : null,
+  };
 }

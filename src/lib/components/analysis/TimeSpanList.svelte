@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { TimeSpan } from "../../types";
-  import { durationLabel, durationNanos, rankedSpans } from "../../panelPresentation";
+  import { keepNavigationFocus } from "../../utils/keyboard";
+  import { durationLabel, durationNanos, INITIAL_SPAN_COUNT, rankedSpans } from "../../panelPresentation";
   import { shortTimelineLabel } from "../../analysis/timelineRange";
   import { useWorkspace } from "../../workspace/context";
   const { columnLabels, filterByRange } = useWorkspace();
@@ -10,10 +11,17 @@
   export let kind: "gap" | "session" | "burst";
 
   let order: "count" | "duration" | "time" = kind === "gap" ? "duration" : "count";
-  let visible = 20;
+  let pageControls: HTMLElement;
+  let visible = INITIAL_SPAN_COUNT;
   let previous: TimeSpan[] | null = null;
-  $: sorted = rankedSpans(spans, order);
-  $: if (spans !== previous) { previous = spans; visible = 20; }
+  $: if (spans !== previous) { previous = spans; visible = INITIAL_SPAN_COUNT; }
+  $: firstPageOnly = visible === INITIAL_SPAN_COUNT;
+  $: sorted = rankedSpans(spans, order, firstPageOnly);
+
+  function show(count: number) {
+    visible = count;
+    void keepNavigationFocus(pageControls);
+  }
 
   const selectSpan = (span: TimeSpan) =>
     filterByRange(column, span.start_utc, span.end_utc, "time-analysis");
@@ -60,12 +68,12 @@
       </li>
     {/each}
   </ol>
-  {#if visible < sorted.length || visible > 20}
-    <div class="span-pagination">
-      <span>Showing {Math.min(visible, sorted.length).toLocaleString()} of {sorted.length.toLocaleString()}</span>
-      {#if visible < sorted.length}<button type="button" on:click={() => visible += 50}>Show more</button>{/if}
-      {#if visible > 20}<button type="button" on:click={() => visible = 20}>Show less</button>{/if}
-    </div>
+  {#if spans.length > INITIAL_SPAN_COUNT}
+    <nav class="span-pagination" aria-label={`${kind} pages`} bind:this={pageControls} tabindex="-1">
+      <span>Showing {Math.min(visible, spans.length).toLocaleString()} of {spans.length.toLocaleString()}</span>
+      {#if visible < spans.length}<button type="button" on:click={() => show(visible + 50)}>Show more</button>{/if}
+      {#if !firstPageOnly}<button type="button" on:click={() => show(INITIAL_SPAN_COUNT)}>Show less</button>{/if}
+    </nav>
   {/if}
 {/if}
 

@@ -6,7 +6,7 @@
   import type { TimelineInputs } from "../../analysis/analysisInputs";
   import type { Histogram, HistogramBucket } from "../../types";
   import {
-    formatTimelineNanos, panTimelineRange, parseTimelineNanos, timelineRangeOutside, zoomTimelineRange,
+    formatTimelineNanos, parseTimelineNanos, timelineNavigation, timelineRangeOutside,
   } from "../../analysis/timelineRange";
   import type { TimelineRange } from "../../analysis/timelineRange";
   import { requestTimelineHistogram } from "../../analysis/timelineRequests";
@@ -64,6 +64,8 @@
   let lastResetKey = "";
   let lastResultToken: string | undefined;
   let inspectedIndex: number | null = null;
+  let zoomInButton: HTMLButtonElement;
+  let zoomOutButton: HTMLButtonElement;
   let panLeftButton: HTMLButtonElement;
   let panRightButton: HTMLButtonElement;
 
@@ -81,20 +83,10 @@
     return first?.start && last?.end ? { min: first.start, max: last.end } : null;
   };
 
-  const setRange = (range: TimelineRange | null) => {
-    if (range) viewport = { scope: resetKey, range };
-  };
-
-  const zoom = (factor: number) => {
-    if (currentRange && fullRange) setRange(zoomTimelineRange(currentRange, fullRange, factor));
-  };
-
-  const pan = async (direction: -1 | 1) => {
-    const trigger = direction < 0 ? panLeftButton : panRightButton;
-    const opposite = direction < 0 ? panRightButton : panLeftButton;
-    const hadFocus = trigger && trigger === document.activeElement;
-    if (currentRange && fullRange) setRange(panTimelineRange(currentRange, fullRange, direction));
-    if (!hadFocus) return;
+  const setRange = async (range: TimelineRange | null, trigger?: HTMLButtonElement, opposite?: HTMLButtonElement) => {
+    if (!range) return;
+    viewport = { scope: resetKey, range };
+    if (!trigger || trigger !== document.activeElement) return;
     await tick();
     const active = document.activeElement;
     if (trigger.isConnected && trigger.disabled && opposite?.isConnected && !opposite.disabled
@@ -209,9 +201,10 @@
   };
 
   const handleWheel = (event: WheelEvent) => {
-    if (!canZoom || event.deltaY === 0) return;
+    const range = event.deltaY < 0 ? navigation.zoomIn : event.deltaY > 0 ? navigation.zoomOut : null;
+    if (!range) return;
     event.preventDefault();
-    zoom(event.deltaY < 0 ? 0.8 : 1.2);
+    void setRange(range);
   };
 
   const bucketTitle = (bucket: HistogramBucket, mode: typeof view | null, tags: ReturnType<typeof timelineTagCounts> | null = null) => {
@@ -354,13 +347,7 @@
   $: shownRange = visibleRange(histogram);
   $: currentRange = zoomRange ?? shownRange;
   $: fullRange = histogram?.full_range;
-  $: fullMin = fullRange ? parseTimelineNanos(fullRange.min) : null;
-  $: fullMax = fullRange ? parseTimelineNanos(fullRange.max) : null;
-  $: currentMin = currentRange ? parseTimelineNanos(currentRange.min) : null;
-  $: currentMax = currentRange ? parseTimelineNanos(currentRange.max) : null;
-  $: canZoom = fullMin !== null && fullMax !== null && fullMax > fullMin;
-  $: canPanLeft = currentMin !== null && fullMin !== null && currentMin > fullMin;
-  $: canPanRight = currentMax !== null && fullMax !== null && currentMax < fullMax;
+  $: navigation = timelineNavigation(currentRange, fullRange);
   $: intervalCount = histogram?.buckets.length ?? 0;
   $: slotWidth = viewWidth / Math.max(intervalCount, 1);
   $: barWidth = Math.max(1, slotWidth - 1);
@@ -392,10 +379,14 @@
     <div class="timeline-toolbar">
       <TimeColumnSelect bind:column source="timeline" label="Timeline column" on:submit />
       <div class="timeline-actions">
-        <button type="button" class="ghost compact-action timeline-icon" disabled={!canZoom} on:click={() => zoom(0.8)} title="Zoom in" aria-label="Zoom in"><Icon name="add" size={14} /></button>
-        <button type="button" class="ghost compact-action timeline-icon" disabled={!canZoom} on:click={() => zoom(1.2)} title="Zoom out" aria-label="Zoom out"><Icon name="minus" size={14} /></button>
-        <button type="button" class="ghost compact-action timeline-icon" bind:this={panLeftButton} disabled={!canPanLeft} on:click={() => pan(-1)} title="Pan left" aria-label="Pan left"><Icon name="left" size={14} /></button>
-        <button type="button" class="ghost compact-action timeline-icon" bind:this={panRightButton} disabled={!canPanRight} on:click={() => pan(1)} title="Pan right" aria-label="Pan right"><Icon name="right" size={14} /></button>
+        <button type="button" class="ghost compact-action timeline-icon" bind:this={zoomInButton} disabled={!navigation.zoomIn}
+          on:click={() => setRange(navigation.zoomIn, zoomInButton, zoomOutButton)} title="Zoom in" aria-label="Zoom in"><Icon name="add" size={14} /></button>
+        <button type="button" class="ghost compact-action timeline-icon" bind:this={zoomOutButton} disabled={!navigation.zoomOut}
+          on:click={() => setRange(navigation.zoomOut, zoomOutButton, zoomInButton)} title="Zoom out" aria-label="Zoom out"><Icon name="minus" size={14} /></button>
+        <button type="button" class="ghost compact-action timeline-icon" bind:this={panLeftButton} disabled={!navigation.panLeft}
+          on:click={() => setRange(navigation.panLeft, panLeftButton, panRightButton)} title="Pan left" aria-label="Pan left"><Icon name="left" size={14} /></button>
+        <button type="button" class="ghost compact-action timeline-icon" bind:this={panRightButton} disabled={!navigation.panRight}
+          on:click={() => setRange(navigation.panRight, panRightButton, panLeftButton)} title="Pan right" aria-label="Pan right"><Icon name="right" size={14} /></button>
         <button type="button" class="ghost compact-action timeline-show-all" disabled={!$backend || !projectId || !column} on:click={showAll}
           title="Clear the timeline time filter and show the full period" aria-label="Show all events">Show all</button>
         <button type="button" class="ghost compact-action timeline-icon timeline-view-toggle"

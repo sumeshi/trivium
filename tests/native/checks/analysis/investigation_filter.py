@@ -52,6 +52,7 @@ def _range_from_first_bucket(web, project_id: str, column: str, expected_leaves:
         lambda node: len(_leaves(node)) == expected_leaves and any(leaf["op"] == "ge" for leaf in _leaves(node)),
         "timeline appends guarded bounds without replacing Rules")
     web.results(1)
+    assert web.script("return document.querySelector('#analysis-tool-content').contains(document.activeElement);"), "Timeline filtering keeps keyboard focus in the panel"
     return condition
 
 

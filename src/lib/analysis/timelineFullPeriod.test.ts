@@ -13,7 +13,7 @@ globalThis.clearTimeout=id=>timers.delete(id);
 const runTimers=async()=>{const scheduled=[...timers.values()];timers.clear();for(const timer of scheduled)timer.callback();await flush();};
 const workspace=createWorkspaceController();
 const oldStart='1970-01-01T00:00:00.000000001Z';
-const oldEnd='1970-01-01T00:00:00.000000002Z';
+const oldEnd='1970-01-01T00:00:00.000000003Z';
 const start='2026-11-19T00:00:00.000000001Z';
 const end='2026-11-19T00:00:00.000000009Z';
 const bucket=(min,max,count)=>({start:min,end:max,count,end_inclusive:true,
@@ -48,6 +48,11 @@ globalThis.__annotations=writable({});
 const Panel=await compileHeadless('analysis/TimelinePanel');
 let panel=await mountHeadless(Panel,{resultReady:true,column:'Timestamp'});
 const state=()=>panel.$capture_state();
+const wheel=deltaY=>{
+ let consumed=false;
+ state().handleWheel({deltaY,preventDefault(){consumed=true;}});
+ return consumed;
+};
 const settle=async()=>{
  await flush();
  for(let round=0;round<50;round++){
@@ -72,6 +77,10 @@ try{
  assert.ok(hasRange(get(workspace.conditionPayload)));
  publish();await settle();
  assert.deepEqual(state().currentRange,state().fullRange,'the graph can already cover the entire filtered range');
+ assert.equal(wheel(120),false,'the full period leaves scrolling to the drawer');
+ await settle();
+ assert.equal(requests.length,2);
+ assert.equal(state().autoFocus,true);
  assert.equal(state().histogram.outside,0);
  state().showAll();await flush();
  assert.deepEqual(get(workspace.conditionPayload),manual,'Show all preserves the complete manual OR expression');
@@ -106,8 +115,8 @@ try{
  assert.equal(requests.at(-1).focus,false);
  assert.equal(state().histogram.buckets[0].start,oldStart);
  const beforeZoom=requests.length;
- state().zoom(.9);await flush();
- state().zoom(.8);await settle();
+ assert.equal(wheel(-120),true);await flush();
+ assert.equal(wheel(-120),true);await settle();
  assert.equal(requests.length,beforeZoom+1);
  const zoomed=requests.at(-1).range;
  assert.ok(zoomed);
@@ -117,7 +126,7 @@ try{
  workspace.sortKey.set('Host');workspace.resultToken.set('sorted');await settle();
  assert.equal(requests.at(-1).expectedResultToken,'sorted');
  assert.deepEqual(requests.at(-1).range,zoomed,'sorting the table preserves the timeline zoom');
- await state().pan(1);await settle();
+ await state().setRange(state().navigation.panRight);await settle();
  const panned=requests.at(-1).range;
  assert.notDeepEqual(panned,zoomed);
  await reopen();
@@ -127,7 +136,7 @@ try{
  await reopen();
  assert.equal(requests.at(-1).range,null,'a different filter scope cannot inherit a manual period');
  assert.equal(requests.at(-1).focus,true);
- state().zoom(.8);await settle();
+ assert.equal(wheel(-120),true);await settle();
  remainingRange={min:oldStart,max:oldEnd};
  const count=requests.length;
  await reopen();
@@ -136,7 +145,7 @@ try{
  assert.deepEqual(state().currentRange,remainingRange);
  remainingRange=null;
  // Changing columns retires a pending older request and resets its view intent.
- const heldZoom=holdRequest();state().zoom(.8);
+ const heldZoom=holdRequest();assert.equal(wheel(-120),true);
  await flush();await runTimers();
  const releaseZoom=await heldZoom;
  assert.ok(requests.at(-1).range,'the zoom request is held');
@@ -225,7 +234,7 @@ try{
  assert.equal(bucketTotal,3);
  assert.equal(state().buckets.length,1);
  assert.equal(state().histogram.buckets.length,60);
- assert.equal(state().canZoom,false);
+ assert.deepEqual(state().navigation,{zoomIn:null,zoomOut:null,panLeft:null,panRight:null});
  assert.equal(axisTicks.length,1);
  assert.equal(plotLeft+slotWidth/2,axisTicks[0].position*viewWidth);
  assert.equal(plotLeft+barInset+barWidth/2,axisTicks[0].position*viewWidth);
