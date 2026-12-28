@@ -766,7 +766,7 @@ fn bounded_cache_evicts_old_queries_and_retains_recent_exact_results() {
     }
     let stats = result_cache_stats();
     assert_eq!(stats.entries, 8);
-    assert_eq!(stats.max_bytes, 64 * 1024 * 1024);
+    assert_eq!(stats.max_bytes, 256 * 1024 * 1024);
     assert!(stats.entries <= stats.max_entries && stats.total_bytes <= stats.max_bytes);
     assert!(stats.evictions >= 2);
     reset_project_read_counters();

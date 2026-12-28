@@ -24,8 +24,8 @@ pub(crate) use refinement::CachedRefinement;
 use refinement::Clauses;
 
 const MAX_PER_PROJECT: usize = 8;
-pub(crate) const MAX_RESULTS: usize = 128;
-pub(crate) const MAX_RESULT_BYTES: usize = 64 * 1024 * 1024;
+const MAX_RESULTS: usize = 128;
+const MAX_RESULT_BYTES: usize = 256 * 1024 * 1024;
 // Entry metadata plus the Arc counters and Vec header. Owned buffers are
 // counted by capacity; allocator bookkeeping is outside this estimate.
 const ENTRY_OVERHEAD_BYTES: usize =

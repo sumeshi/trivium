@@ -57,6 +57,8 @@ pub(crate) fn page_projection<'a>(
 }
 
 const ANALYSIS_COUNT_MISMATCH: &str = "Analysis page does not match the selected row count.";
+// A page backed by a bitmap can stream even when the cache could hold all IDs.
+const MAX_ANALYSIS_ID_BYTES: usize = 64 * 1024 * 1024;
 
 fn collect_bounded_analysis_ids<I: Iterator<Item = usize>>(
     total: usize,
@@ -65,10 +67,6 @@ fn collect_bounded_analysis_ids<I: Iterator<Item = usize>>(
 ) -> Result<Vec<usize>, AppError> {
     check_all_size(total, columns)?;
     Ok(selected.take(total + 1).collect())
-}
-
-fn analysis_cacheable(total: usize) -> bool {
-    total < result_cache::MAX_RESULT_BYTES / size_of::<usize>()
 }
 
 pub(in crate::ops) fn analysis_page_ids<I: Iterator<Item = usize>>(
@@ -88,8 +86,7 @@ pub(in crate::ops) fn analysis_page_ids<I: Iterator<Item = usize>>(
     job.check_cancelled()?;
     let range = page.range(total)?;
     let mismatch = || AppError::Message(ANALYSIS_COUNT_MISMATCH.into());
-    // Keep oversized duplicate selections streaming from their compact bitmap.
-    let Some(key) = key.filter(|_| analysis_cacheable(total)) else {
+    let Some(key) = key.filter(|_| total < MAX_ANALYSIS_ID_BYTES / size_of::<usize>()) else {
         let ids: Vec<_> = selected.skip(range.start).take(range.len()).collect();
         job.check_cancelled()?;
         if ids.len() != range.len() {
@@ -127,7 +124,7 @@ pub(in crate::ops) fn analysis_all_ids<I: Iterator<Item = usize>>(
     if ids.len() != total {
         return Err(AppError::Message(ANALYSIS_COUNT_MISMATCH.into()));
     }
-    let Some(key) = key.filter(|_| analysis_cacheable(total)) else {
+    let Some(key) = key else {
         return Ok(Arc::new(ids));
     };
     let cached = result_cache::CachedResult::new(ids, 0, None);
