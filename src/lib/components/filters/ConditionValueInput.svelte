@@ -7,7 +7,8 @@
   import type { ColumnKind } from "../../types";
   import type { EditorCondition } from "../../stores/condition";
   import { conditionValues, hasLiteralValues, isIncompleteTextCondition } from "../../stores/condition";
-  import { conditionValueHelp, createConditionValueChecker, isOrderedCondition } from "../../filters/conditionValueInput";
+  import { valueListSummary } from "../../filters/appliedFilterSummary";
+  import { conditionValueHelp, createConditionValueChecker, isOrderedCondition, needsConditionCheck } from "../../filters/conditionValueInput";
   import type { ConditionValueCheckState } from "../../filters/conditionValueInput";
   import { filterText } from "../../utils/textareaText";
   import { useWorkspace } from "../../workspace/context";
@@ -30,16 +31,21 @@
   // Unix columns accept both numeric source values and timestamp bounds.
   $: kind = isUnixFormat($projectDetail?.project.meta.datetime_formats?.[node.column])
     ? "string" : ($projectDetail?.column_kinds?.[node.column] ?? "string") as ColumnKind;
-  $: savedValues = node.sourceValues !== undefined && node.sourceValues.length !== 1;
+  $: savedValues = node.sourceValues?.length === 1 ? undefined : node.sourceValues;
   $: help = conditionValueHelp(kind, node.op, hasLiteralValues(node) && !savedValues);
-  $: savedValuesHint = savedValues
-    ? `Saved values: ${JSON.stringify(node.sourceValues)}. Editing replaces this list.` : undefined;
+  $: savedSummary = savedValues && valueListSummary(savedValues);
+  $: savedValuesHint = savedSummary ? `Saved list contains ${savedSummary}`
+    : savedValues && `Saved values: ${JSON.stringify(savedValues)}`;
   $: ordered = isOrderedCondition(node.op);
-  $: key = JSON.stringify([$projectDetail?.project.meta.id, node.id, node.column, kind, node.op, node.value, node.exact, node.sourceValues]);
-  $: if ($backend && (key !== checkedKey || $backend !== checkedBackend)) {
-    checkedKey = key;
-    checkedBackend = $backend;
-    checker.schedule({ kind, op: node.op, values: conditionValues(node) });
+  $: projectId = $projectDetail?.project.meta.id;
+  $: {
+    const input = { kind, op: node.op, values: node.sourceValues ?? conditionValues(node) };
+    const key = needsConditionCheck(input) ? JSON.stringify([projectId, node.id, node.column, input]) : "";
+    if ($backend && (key !== checkedKey || $backend !== checkedBackend)) {
+      checkedKey = key;
+      checkedBackend = $backend;
+      checker.schedule(input);
+    }
   }
   $: draft = isIncompleteTextCondition(node);
   $: invalid = state.status === "checked" && !state.result.valid;
@@ -50,7 +56,8 @@
   $: statusHint = draft ? "Enter text to apply this rule."
     : state.status === "checking" ? "Checking format…"
       : state.status === "unavailable" ? "Format check unavailable." : null;
-  $: inputHint = [savedValuesHint ?? help.hint, validationHint && validationHint !== help.hint ? validationHint : null, statusHint]
+  $: inputHint = [savedValuesHint ? `${savedValuesHint}. Editing replaces this list.` : help.hint,
+    validationHint && validationHint !== help.hint ? validationHint : null, statusHint]
     .filter(Boolean).join("\n");
   $: checkMessage = invalid ? errors.join(" ") || validationHint || "This value is not valid for the comparison." : "";
 
@@ -63,7 +70,7 @@
   {#if node.op === "kind"}
     <select class="condition-value" aria-label="Source type" value={node.value} title={inputHint}
       on:change={event => setValue(event.currentTarget.value)}>
-      {#if savedValues}<option value={node.value}>{node.sourceValues?.join(", ")}</option>{/if}
+      {#if savedValues}<option value={node.value}>{savedSummary ?? savedValues.join(", ")}</option>{/if}
       {#each CELL_KINDS as type}<option value={type}>{type}</option>{/each}
     </select>
   {:else}

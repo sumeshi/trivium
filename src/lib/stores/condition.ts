@@ -471,13 +471,6 @@ export function createConditionState(scope: {
     return narrow([child]);
   }
 
-  const patternColumns = derived([scope.columns ?? writable<readonly string[]>([]),
-    scope.searchColumns ?? writable<readonly string[]>([])], ([columns, selected]) => {
-    if (!selected.length) return columns;
-    const known = new Set(columns);
-    return selected.filter(column => known.has(column));
-  });
-
   function patchFormatCondition(id: string, patch: Partial<Pick<EditorFormatCondition, "columns" | "format" | "equals" | "negated">>): void {
     edit(node => {
       if (node.type !== "format" || node.id !== id) return node;
@@ -566,7 +559,26 @@ export function createConditionState(scope: {
     visit(root);
     return JSON.stringify([rules, controls]);
   });
-  const conditionPayload = derived([editableCondition, patternColumns], ([source, targets]) => buildCondition(source, targets));
+  // Resolve a column selection once, and only if a pattern uses it.
+  const patternColumns: Readable<() => readonly string[]> = derived(
+    [scope.columns ?? writable<readonly string[]>([]), scope.searchColumns ?? writable<readonly string[]>([])],
+    ([columns, selected]) => {
+      let targets = selected.length ? undefined : columns;
+      return () => {
+        if (!targets) {
+          const known = new Set(columns);
+          targets = selected.filter(column => known.has(column));
+        }
+        return targets;
+      };
+    },
+  );
+  let previousSource: ReturnType<typeof conditionSource> | undefined;
+  const conditionPayload = derived([editableCondition, patternColumns], ([source, targets], set) => {
+    if (source === previousSource && !source.patterns.length) return;
+    previousSource = source;
+    set(buildCondition(source, source.patterns.length ? targets() : []));
+  }, null as ConditionNode | null);
 
   return { conditionTree, restoreViewConditions: (root: EditorGroup) => setTree(root, true),
     groupSelection, groupRuleIds, makeGroupRulesEditable,

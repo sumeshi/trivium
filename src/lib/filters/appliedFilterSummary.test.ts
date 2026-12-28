@@ -120,6 +120,19 @@ for (const [index, column] of columns.entries()) {
   const status = await apply({ column, op: 'eq', values: ['alpha'], negated: false });
   assert.equal(status.description.text, 'Rules: event (column ' + (index + 1) + ') = "alpha"');
 }
+const values = [...Array.from({length: 20}, (_, i) => String(i)), 'last,\nvalue'];
+const long = 'x'.repeat(4000);
+const summary = await apply({ kind: 'or', children: [
+  { column: 'c1', op: 'in', values, negated: true },
+  { column: 'c2', op: 'eq', values: [long], negated: false },
+] });
+assert.match(summary.description.text, /NOT \(event \(column 1\) is one of 21 values\) OR event \(column 2\) =/);
+assert.ok(!summary.description.text.includes(long));
+assert.deepEqual(summary.details, []);
+panel.$inject_state({ expanded: true });
+await tick();
+assert.equal(panel.$capture_state().details[0].value,
+  '(NOT (event (column 1) is one of [' + values.map(v => JSON.stringify(v)).join(', ') + ']) OR event (column 2) = "' + long + '")');
 panel.$destroy();
 workspace.dispose();
 `));

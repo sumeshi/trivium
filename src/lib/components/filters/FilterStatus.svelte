@@ -15,7 +15,9 @@
   $: if ($appliedFilters.condition && $inputConditionKey === appliedFilters.identity.condition) {
     displayed = { ...$appliedFilters, condition: $conditionPayload };
   }
-  $: description = describeAppliedFilters(displayed, $columnLabels, displayed.search === $qualifiedSearch);
+  $: qualified = displayed.search === $qualifiedSearch;
+  $: description = describeAppliedFilters(displayed, $columnLabels, qualified, 'preview');
+  $: details = expanded && description.active ? describeAppliedFilters(displayed, $columnLabels, qualified).filters : [];
   $: canClear = description.active || $search !== '' || $searchColumns.length > 0 ||
     !isUnrestrictedFlagFilter($flagFilter) || $bookmarkedOnly || $conditionTree.children.length > 0 || ($conditionTree.snippets?.length ?? 0) > 0;
 </script>
@@ -37,9 +39,9 @@
       title="Clear search, search columns, rules, flags and bookmark filters"
       disabled={!canClear} on:click={() => { expanded = false; dispatch('clear'); }}>Clear filters</button>
   </div>
-  {#if expanded && description.active}
+  {#if details.length}
     <dl id="applied-filter-details">
-      {#each description.filters as filter}
+      {#each details as filter}
         <dt>{filter.label}</dt><dd>{filter.value}</dd>
       {/each}
     </dl>

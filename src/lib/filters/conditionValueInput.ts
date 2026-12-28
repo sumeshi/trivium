@@ -50,6 +50,10 @@ export function conditionValueHelp(kind: ColumnKind, op: CompareOp, exact = fals
   return { placeholder: "Text to match", hint: "Case-insensitive text match; dates and numbers are searched as text." };
 }
 
+export function needsConditionCheck({ op, values }: ConditionValueCheckInput): boolean {
+  return values.length === 0 || isOrderedCondition(op) || op === "regex" || op === "kind";
+}
+
 /** Debounce parser-only IPC and discard every superseded/disposed response. */
 export function createConditionValueChecker(options: {
   validate: (input: ConditionValueCheckInput) => Promise<ConditionValueCheckResult>;
@@ -65,7 +69,7 @@ export function createConditionValueChecker(options: {
       if (disposed) return;
       const ticket = ++generation;
       clear();
-      if (input.values.length && !isOrderedCondition(input.op) && input.op !== "regex" && input.op !== "kind") {
+      if (!needsConditionCheck(input)) {
         options.publish({ status: "idle" });
         return;
       }

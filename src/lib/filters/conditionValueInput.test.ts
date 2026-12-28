@@ -133,6 +133,13 @@ assert.equal(control.$capture_state().checkMessage,'');
 assert.match(control.$capture_state().inputHint,/commas are part of it/);
 control.$set({node:node('text','in','alice,bob')});await flush();await check();
 assert.match(control.$capture_state().inputHint,/Comma-separated/);
+const sourceValues=Array.from({length:100},(_,i)=>'saved-'+i);
+control.$set({node:{...node('text','in',sourceValues.join(',')),sourceValues}});await flush();await check();
+const saved=control.$capture_state();
+assert.match(saved.inputHint,/100 values.*Editing replaces this list/);
+assert.ok(!saved.inputHint.includes('saved-99'));
+assert.equal(saved.checkedKey,'');
+assert.deepEqual(saved.node.sourceValues,sourceValues);
 for(const op of ['eq','ne','contains','startsWith','endsWith']){
  control.$set({node:node('text',op,'value')});await flush();await check();
  assert.doesNotMatch(control.$capture_state().inputHint,/Checking format/);

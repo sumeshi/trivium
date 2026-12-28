@@ -275,6 +275,11 @@ test("search patterns use one frozen cellwise format predicate per chip and foll
   const original: EditorGroup = presetCondition({ kind: "or", children: [ordinary,
     { ...ordinary, column: "command", values: ["start"] }] })!;
   state.conditionTree.set(original);
+  let updates = 0;
+  const unsubscribe = state.conditionPayload.subscribe(() => updates++);
+  selected.set(["host"]);
+  selected.set([]);
+  assert.equal(updates, 1, "Search in has no effect on rules without pattern chips");
   state.addPatternSnippet(ipv4);
   state.addPatternSnippet(email);
   assert.deepEqual(get(state.conditionPayload), { kind: "and", children: [
@@ -293,6 +298,7 @@ test("search patterns use one frozen cellwise format predicate per chip and foll
   const all = get(state.conditionPayload)!;
   assert.ok("children" in all);
   assert.deepEqual((all.children[1] as unknown as { columns: string[] }).columns, ["host", "command", "hidden", "new"]);
+  unsubscribe();
 });
 
 test("snapshot mutation, duplicate selection and removing one pattern preserve the original rules", () => {
