@@ -84,6 +84,46 @@ try {
 } finally {dialog.$destroy();}
 `));
 
+test('End follows late field values unless the user has already moved away', () => runSvelteTest(fixture + String.raw`
+for(const [height,move,expected] of [[400,null,1800],[100,null,1800],[400,'Home',0],[400,'PageUp',210]]){
+  const dialog=await open();
+  const state=dialog.$capture_state;
+  let top=height-100;
+  const scrollEl={
+    isConnected:true,clientHeight:100,
+    get scrollHeight(){return state().fields.has('absent')?1900:height;},
+    get scrollTop(){return top;},
+    set scrollTop(value){top=Math.min(value,this.scrollHeight-this.clientHeight);},
+    focus(){document.activeElement=this;},
+  };
+  dialog.$inject_state({scrollEl,dialogEl:{contains:()=>true},anchor:{field:{isConnected:true},top}});
+  const press=key=>state().handleDialogKey({key,preventDefault(){},stopPropagation(){}});
+  try {
+    press('End');
+    assert.equal(top,height-100);
+    state().setVisible(new Set(['absent']));
+    if(move)press(move);
+    pending.at(-1).resolve({absent:full('x'.repeat(3800))});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(top,expected);
+  } finally {dialog.$destroy();}
+}
+`));
+
+test('Tab can reach the next loaded action across missing and unread fields', () => runSvelteTest(fixture + String.raw`
+columns.splice(0, columns.length, 'focus','a','missing','unread','b','c','last');
+const dialog=await open();
+try {
+  const fields=new Map(['focus','a','missing','b','c','last'].map(column=>[column,
+    {state:'loaded',value:column==='missing'?full(null,'missing'):full(column)}]));
+  dialog.$inject_state({fields,focusedField:'a'});
+  await tick();
+  const {actionColumns}=dialog.$capture_state();
+  assert.ok(actionColumns.has('b') && !actionColumns.has('c'));
+  assert.ok(actionColumns.has('last'));
+} finally {dialog.$destroy();}
+`));
+
 test('row navigation keeps focus in the dialog until its buttons are available', () => runSvelteTest(fixture + String.raw`
 let release;
 globalThis.__workspace.backend.update(api=>({...api,queryProjectRows:({pageColumns})=>{

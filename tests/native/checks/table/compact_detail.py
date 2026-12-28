@@ -81,8 +81,20 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -
                                   columns["very_long"]), "Offscreen unread fields keep only their labels"
             assert clicked not in requested, "The clicked complete cell reuses its exact cached value"
             before = _geometry(web, columns["last_field"])
+            assert not web.script("return !!document.querySelector('[aria-label=\"Copy field_48\"]');"), "Offscreen values need no action buttons"
+            if height == 620:
+                web.press("\ue010")  # End before the long value arrives
+                wait_for(lambda: web.script("""
+                  const pane=document.querySelector('.row-detail-scroll');
+                  return pane.querySelector('[data-column-id="'+arguments[0]+'"] .row-field-value')?.textContent===arguments[1]
+                    && Math.abs(pane.scrollHeight-pane.clientHeight-pane.scrollTop)<=1;
+                """, columns["very_long"], long_value), bool, "End keeps the last field visible as preceding values wrap")
+                web.press("\ue011")
+                _settle(web)
+            web.script("arguments[0].focus();", web.node('.row-detail-dialog [aria-label="Copy field_00"]'))
             _wheel(web, 900)
             _settle(web)
+            assert web.script("return document.activeElement.getAttribute('aria-label')==='Copy field_00';"), "Scrolling keeps the focused action"
             assert before["dialog"]["top"] >= -1 and before["dialog"]["bottom"] <= before["window"][1] + 1, before
             assert before["heading"] == {"text": f"{source.name} - #1", "fullFileName": source.name,
                 "truncated": True, "actionsFit": True}, before["heading"]

@@ -41,8 +41,9 @@
   let dialogEl: HTMLDivElement | null = null;
   let scrollEl: HTMLDivElement | null = null;
   let nearbyFields = new Set<string>();
+  let focusedField: string | undefined;
   let fieldObserver: IntersectionObserver | null = null;
-  let anchor: { field: HTMLElement; top: number } | null = null;
+  let anchor: { field: HTMLElement; top: number } | 'end' | null = null;
   let navigationState: DetailNavigationState = { busy: false, position: null, total: 0, error: '' };
   let navigationScope: DetailResultScope | null = null;
   $: detailFileName = $projectDetail?.project.meta.source_file_name || $projectDetail?.project.meta.name || 'Row details';
@@ -85,8 +86,9 @@
     read: readFields,
     cancel: () => reads.cancelAll(),
     changed: (next) => {
+      if (anchor === 'end' && !atEnd()) anchor = null;
       fields = next;
-      if (anchor) void tick().then(keepFocusVisible);
+      if (anchor) void tick().then(keepAnchorVisible);
     },
   });
 
@@ -148,6 +150,7 @@
       const page = Math.max(1, scrollEl.clientHeight * 0.9);
       scrollEl.scrollTop = event.key === 'Home' ? 0 : event.key === 'End' ? scrollEl.scrollHeight
         : scrollEl.scrollTop + (event.key === 'PageDown' ? page : -page);
+      anchor = event.key === 'End' ? 'end' : null;
       scrollEl.focus({ preventScroll: true });
     } else if (isTabKey(event) && dialogEl) {
       const items = dialogControls(dialogEl);
@@ -176,6 +179,12 @@
     target.focus({ preventScroll: true });
   }
 
+  function trackDialogFocus(event: FocusEvent) {
+    focusedField = event.target instanceof Element
+      ? event.target.closest<HTMLElement>('.row-detail-field')?.dataset.columnId : undefined;
+    void keepDialogFocus();
+  }
+
   function retryField(column: string, field: HTMLElement | null) {
     details.retry(column);
     return keepDialogFocus(field);
@@ -195,14 +204,19 @@
     }
     setVisible(visible);
   };
-  // Late field values can move a jump target. Stop following it as soon as the user scrolls.
-  function keepFocusVisible() {
-    if (!anchor || !scrollEl || scrollEl.scrollTop !== anchor.top || !anchor.field.isConnected) return;
-    anchor.field.scrollIntoView({ block: 'nearest' });
-    anchor.top = scrollEl.scrollTop;
+  // Keep the jump target or end in view while late values change the field heights.
+  const atEnd = () => scrollEl && scrollEl.scrollHeight - scrollEl.clientHeight - scrollEl.scrollTop <= 1;
+  function keepAnchorVisible() {
+    if (!anchor || !scrollEl) return;
+    if (anchor === 'end') {
+      scrollEl.scrollTop = scrollEl.scrollHeight;
+    } else if (scrollEl.scrollTop === anchor.top && anchor.field.isConnected) {
+      anchor.field.scrollIntoView({ block: 'nearest' });
+      anchor.top = scrollEl.scrollTop;
+    }
   }
   const revealFocus = async (key: string, mode: 'open' | 'jump' | 'toggle') => {
-    const follow = mode !== 'toggle' || !!anchor;
+    const follow = mode !== 'toggle' || (!!anchor && anchor !== 'end');
     anchor = null;
     await tick();
     if (!alive || !$expandedCell || key !== loadedKey) return;
@@ -213,7 +227,7 @@
     const field = scrollEl.querySelector<HTMLElement>('.row-detail-field.is-focus');
     if (follow && field) {
       anchor = { field, top: scrollEl.scrollTop };
-      keepFocusVisible();
+      keepAnchorVisible();
     }
     if (typeof IntersectionObserver === 'undefined') {
       visibleFields();
@@ -233,11 +247,22 @@
   };
 
   const handleFieldScroll = () => {
-    if (anchor && scrollEl?.scrollTop !== anchor.top) anchor = null;
+    if (anchor && anchor !== 'end' && scrollEl?.scrollTop !== anchor.top) anchor = null;
+    if (!anchor && scrollEl && scrollEl.scrollTop > 0 && atEnd()) anchor = 'end';
+    if (anchor === 'end' && !atEnd()) anchor = null;
     if (!fieldObserver) visibleFields();
   };
 
   $: shownColumns = showHiddenColumns ? $orderedColumns : $visibleColumns;
+  // Keep Tab neighbors and wrap targets mounted, even across a tall value.
+  $: tabColumns = shownColumns.filter(column => {
+    const field = fields.get(column);
+    if (field?.state !== 'loaded') return field?.state === 'error';
+    return (copyingTarget === $expandedCell ? detailFilterValue : detailCopyValue)(field.value) !== null;
+  });
+  $: focusedIndex = focusedField ? tabColumns.indexOf(focusedField) : -1;
+  $: actionColumns = new Set([...nearbyFields, observationColumn, $expandedCell?.columnId,
+    tabColumns[0], tabColumns.at(-1), tabColumns[focusedIndex - 1], focusedField, tabColumns[focusedIndex + 1]]);
   $: visibilityLabel = showHiddenColumns ? 'Show visible columns only' : 'Show hidden columns';
   function visibleFocus(column: string) {
     if (showHiddenColumns || !$hiddenColumns.has(column)) return column;
@@ -363,7 +388,7 @@
   };
 </script>
 
-<svelte:window on:keydown|capture={blockHistoryShortcut} on:focusin|capture={() => keepDialogFocus()} />
+<svelte:window on:keydown|capture={blockHistoryShortcut} on:focusin|capture={trackDialogFocus} />
 
 {#if $expandedCell}
   <div class="dialog-backdrop cell-dialog-backdrop" role="presentation" use:dismissOnBackdrop={closeCell}>
@@ -454,7 +479,7 @@
                     <span class="row-field-empty">Loading full value…</span>
                   {/if}
                 </dd>
-                {#if value}
+                {#if value && actionColumns.has(column)}
                   {@const text = detailFilterValue(value)}
                   <dd class="row-field-actions">
                     <button type="button" class="ghost" aria-label={`Copy ${label}`} title={copyTip(value)}
