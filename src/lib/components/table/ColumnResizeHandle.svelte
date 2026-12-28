@@ -1,6 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy } from 'svelte';
   import { MIN_DATA_WIDTH, MAX_DATA_WIDTH } from '../../table/state';
+  import { trackMouseDrag } from '../../utils/mouseDrag';
 
   export let label: string;
   export let width: number;
@@ -8,17 +9,14 @@
   export let maxWidth = MAX_DATA_WIDTH;
   export let tabIndex = -1;
   const dispatch = createEventDispatcher<{ resize: { width: number }; fit: void; resizing: boolean }>();
-  let start: { x: number; width: number } | null = null;
+  let start: { x: number; width: number; stop: () => void } | null = null;
   let pendingWidth = width;
   let frame: number | null = null;
   const clamp = (value: number) => Math.min(maxWidth, Math.max(minWidth, Math.round(value)));
   const publish = () => { frame = null; dispatch('resize', { width: clamp(pendingWidth) }); };
   const cleanup = () => {
-    window.removeEventListener('mousemove', move);
-    window.removeEventListener('mouseup', finish);
+    start?.stop();
     window.removeEventListener('keydown', cancel);
-    window.removeEventListener('blur', finish);
-    window.removeEventListener('trivium-pause-gestures', finish);
     if (frame !== null) cancelAnimationFrame(frame);
     frame = null;
     if (start) {
@@ -49,14 +47,10 @@
     event.preventDefault();
     event.stopPropagation();
     cleanup();
-    start = { x: event.clientX, width };
+    start = { x: event.clientX, width, stop: trackMouseDrag(move, finish) };
     pendingWidth = width;
-    dispatch('resizing', true);
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', finish);
     window.addEventListener('keydown', cancel);
-    window.addEventListener('blur', finish);
-    window.addEventListener('trivium-pause-gestures', finish);
+    dispatch('resizing', true);
   };
   const fit = (event: MouseEvent | KeyboardEvent) => {
     event.preventDefault(); event.stopPropagation();

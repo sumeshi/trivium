@@ -36,6 +36,23 @@
 
   let moveUp: HTMLButtonElement;
   let moveDown: HTMLButtonElement;
+  let children: HTMLElement;
+
+  function reveal(control: HTMLElement, item: Element = control) {
+    control.focus({ preventScroll: true });
+    item.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  async function append(kind: "condition" | "group") {
+    const trigger = document.activeElement;
+    if (kind === "group") addGroup(node.id);
+    else addCondition(node.id, columns[0] ?? "");
+    await tick();
+    const item = children?.lastElementChild;
+    if (!item?.isConnected || document.activeElement !== trigger) return;
+    const input = item.querySelector("select");
+    if (input) reveal(input, item);
+  }
 
   async function move(delta: -1 | 1) {
     const [button, alternate] = delta === -1 ? [moveUp, moveDown] : [moveDown, moveUp];
@@ -44,9 +61,7 @@
     if (!focused) return;
     await tick();
     if (!button.isConnected || (document.activeElement !== document.body && document.activeElement !== button)) return;
-    const target = button.disabled ? alternate : button;
-    target.focus({ preventScroll: true });
-    target.scrollIntoView({ block: "nearest", inline: "nearest" });
+    reveal(button.disabled ? alternate : button);
   }
 </script>
 
@@ -84,16 +99,16 @@
           <option value="or">OR</option>
         </select>
         <span class="group-size" title={`Conditions and groups: ${node.children.length}`}>{node.children.length}</span>
-        <button type="button" class="group-add" on:click={() => addCondition(node.id, columns[0] ?? "")} aria-label="Add condition" title="Add condition">
+        <button type="button" class="group-add" on:click={() => append("condition")} aria-label="Add condition" title="Add condition">
           <Icon name="add" size={14} /><span>Condition</span>
         </button>
-        <button type="button" class="group-add" on:click={() => addGroup(node.id)} aria-label="Add group" title="Add nested AND/OR group">
+        <button type="button" class="group-add" on:click={() => append("group")} aria-label="Add group" title="Add nested AND/OR group">
           <Icon name="addGroup" size={14} /><span>Group</span>
         </button>
         {#if !isRoot}{@render actions()}{/if}
       </div>
       {#if !node.collapsed}
-        <div class="group-children" role="group" aria-label={node.kind === "and" ? "All conditions must match" : "Any condition may match"}>
+        <div class="group-children" bind:this={children} role="group" aria-label={node.kind === "and" ? "All conditions must match" : "Any condition may match"}>
         {#each node.children as child, childIndex (child.id)}
           {#if childIndex > 0}<div class="condition-connector" data-kind={node.kind} aria-hidden="true"><span>{node.kind.toUpperCase()}</span></div>{/if}
           <svelte:self

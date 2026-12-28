@@ -33,10 +33,12 @@ def verify_tab_workspace(web: WorkspaceView, data: dict[str, Any], root: Path, e
     web.choose('.condition-row select[aria-label="Column"]', data["columns"]["score"])
     web.write('.condition-row .condition-value[aria-label="Value"]', "100")
     web.choose('.condition-row select[aria-label="Operator"]', "ge")
-    web.named("Add group", ".condition-editor")
+    web.named("Add group", ".condition-editor", keyboard=True)
+    assert web.script("return document.activeElement.matches('.condition-group .condition-group .group-kind');")
     web.choose('select[aria-label="Combine conditions"]', "or", 1)
     for index, value in enumerate(["keep", "drop"], 1):
         web.named("Add condition", ".condition-group .condition-group")
+        assert web.script("return document.activeElement===document.querySelectorAll('.condition-row .condition-column')[arguments[0]];", index)
         web.choose('.condition-row select[aria-label="Column"]', data["columns"]["cohort"], index)
         web.write('.condition-row .condition-value[aria-label="Value"]', value, index)
         web.choose('.condition-row select[aria-label="Operator"]', "eq", index)

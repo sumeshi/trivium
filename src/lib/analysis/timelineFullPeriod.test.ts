@@ -169,7 +169,7 @@ try{
   createSVGPoint:()=>({x:0,y:0,matrixTransform(){return this;}})}});
  const pointer={button:0,clientX:1,clientY:20,preventDefault(){}};
  state().startDrag(pointer);await flush();
- assert.equal(state().dragStart,0);
+ assert.equal(state().selection.start,0);
  const heldReset=holdRequest();state().showAll();
  await flush();await runTimers();
  const releaseReset=await heldReset;
@@ -181,9 +181,16 @@ try{
  assert.equal(state().selection,null,'a graph still updating cannot preview an unusable selection');
  releaseReset();await settle();
  assert.equal(state().histogram.buckets[0].start,oldStart);
- state().endDrag();await flush();
+ const release=()=>window.dispatchEvent({type:'mouseup',button:0});
+ release();await flush();
  assert.deepEqual(get(workspace.conditionPayload),before,'a stale drag must not filter the replacement interval');
- state().startDrag(pointer);state().endDrag();await flush();
+ state().startDrag(pointer);
+ window.dispatchEvent({type:'blur'});release();await flush();
+ assert.deepEqual(get(workspace.conditionPayload),before,'losing window focus cancels selection');
+ state().startDrag(pointer);
+ window.dispatchEvent({type:'mouseup',button:2});await flush();
+ assert.deepEqual(get(workspace.conditionPayload),before,'releasing a different button keeps the drag active');
+ release();await flush();
  const selected=get(workspace.conditionPayload).children.at(-1).children.find(term=>term.op==='ge');
  assert.equal(selected.column,'OtherTime');
  assert.equal(selected.values[0],oldStart,'a fresh gesture filters the interval now on screen');
@@ -272,9 +279,9 @@ try{
  };
  checkExactBounds(get(workspace.conditionPayload));
  state().startDrag(pointer(1));await flush();
- assert.equal(state().dragStart,0);
+ assert.equal(state().selection.start,0);
  state().moveDrag(pointer(viewWidth-1));await flush();
- assert.equal(state().dragEnd,0);
+ assert.equal(state().selection.end,0);
  const preview=state().inspectedBucket;
  assert.deepEqual([preview.start,preview.end,preview.end_inclusive,preview.count],
   [timestamp,timestamp,true,3],'the selection preview includes the same exact point as the filter');

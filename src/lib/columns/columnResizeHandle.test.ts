@@ -12,7 +12,8 @@ const events=[];handle.$on('fit',()=>events.push('fit'));handle.$on('resize',eve
 const mouse={button:0,clientX:30,preventDefault(){},stopPropagation(){}};
 try{
  handle.$capture_state().begin(mouse);
- handle.$capture_state().move({...mouse,clientX:80});
+ listeners.get('mouseup')({button:2});
+ listeners.get('mousemove')({...mouse,clientX:80});
  assert.equal(typeof frame,'function');
  handle.$capture_state().fit(mouse);
  assert.deepEqual(events,['fit']);assert.equal(cancelled,1);assert.equal(listeners.size,0);

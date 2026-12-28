@@ -1,7 +1,8 @@
 <script lang="ts">
   import Icon from "../Icon.svelte";
   import { isHistoryShortcut } from '../../utils/keyboard';
-  import { onDestroy, onMount, tick } from "svelte";
+  import { trackMouseDrag } from '../../utils/mouseDrag';
+  import { onDestroy, tick } from "svelte";
   import type { AnalysisQuery, Backend } from "../../backend";
   import type { TimelineInputs } from "../../analysis/analysisInputs";
   import type { Histogram, HistogramBucket } from "../../types";
@@ -57,9 +58,7 @@
   const requests = createPanelRequest((busy, message) => {
     loading = busy; error = message;
   }, requestAnnotationRefresh);
-  let dragging = false;
-  let dragStart: number | null = null;
-  let dragEnd: number | null = null;
+  let selection: { anchor: number; start: number; end: number; stop: () => void } | null = null;
   let svgEl: SVGSVGElement | null = null;
   let lastResetKey = "";
   let lastResultToken: string | undefined;
@@ -71,6 +70,7 @@
 
   onDestroy(() => {
     destroyed = true;
+    pauseGesture();
     reads.dispose();
     if (requestTimer !== null) clearTimeout(requestTimer);
     requestTimer = null;
@@ -137,10 +137,9 @@
     if (index === null) {
       return;
     }
+    pauseGesture();
     inspectedIndex = index;
-    dragging = true;
-    dragStart = index;
-    dragEnd = index;
+    selection = { anchor: index, start: index, end: index, stop: trackMouseDrag(moveDrag, endDrag, pauseGesture) };
     event.preventDefault();
   };
 
@@ -162,42 +161,26 @@
   };
 
   const moveDrag = (event: MouseEvent) => {
-    if (!dragging) {
-      return;
-    }
+    if (!selection) return;
     const index = bucketIndexAt(event);
     if (index === null) {
       return;
     }
-    dragEnd = index;
+    selection.start = Math.min(selection.anchor, index);
+    selection.end = Math.max(selection.anchor, index);
     event.preventDefault();
   };
 
   const pauseGesture = () => {
-    dragging = false;
-    dragStart = dragEnd = null;
+    selection?.stop();
+    selection = null;
   };
 
-  onMount(() => {
-    window.addEventListener('trivium-pause-gestures', pauseGesture);
-    return () => window.removeEventListener('trivium-pause-gestures', pauseGesture);
-  });
-
   const endDrag = () => {
-    if (!dragging) {
-      return;
-    }
-    dragging = false;
-    if (dragStart === null || dragEnd === null || !histogram || !column) {
-      dragStart = null;
-      dragEnd = null;
-      return;
-    }
-    const low = Math.min(dragStart, dragEnd);
-    const high = Math.max(dragStart, dragEnd);
-    dragStart = null;
-    dragEnd = null;
-    selectBuckets(low, high);
+    if (!selection) return;
+    const { start, end } = selection;
+    pauseGesture();
+    selectBuckets(start, end);
   };
 
   const handleWheel = (event: WheelEvent) => {
@@ -355,13 +338,6 @@
   $: singleInstant = buckets.length === 1 && buckets[0].start === buckets[0].end;
   $: plotLeft = singleInstant ? (viewWidth - slotWidth) / 2 : 0;
   $: barInset = singleInstant ? (slotWidth - barWidth) / 2 : 0;
-  $: selection =
-    dragStart !== null && dragEnd !== null
-      ? {
-          start: Math.min(dragStart, dragEnd),
-          end: Math.max(dragStart, dragEnd),
-        }
-      : null;
   $: axisTicks = timelineAxisTicks(shownRange, viewWidth, buckets.length);
   $: inspectedBucket = selection ? timelineBucketSelection(buckets, selection.start, selection.end) : inspectedIndex === null ? null : buckets[inspectedIndex] ?? null;
   $: breakdown = loading ? null : view;
@@ -372,8 +348,6 @@
   $: plottedSpan = timelineDomain(shownRange)?.span;
 
 </script>
-
-<svelte:window on:mousemove={moveDrag} on:mouseup={endDrag} />
 
 {#if timeColumns.length > 0}
   <div class="stats-panel timeline-panel" aria-busy={loading}>
