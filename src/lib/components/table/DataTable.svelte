@@ -299,10 +299,21 @@
     restoreTableFocus(control ?? $bodyScrollEl);
   };
 
+  // Dismissing a menu on scroll can remove the focused item without a focusin event.
+  const syncColumnFocus = (target: Element | null = document.activeElement) => {
+    const cell = target?.closest<HTMLElement>('[data-column-id]');
+    if (cell && ($headerScrollEl?.contains(cell) || $bodyScrollEl?.contains(cell))) {
+      focusedColumnId = cell.dataset.columnId ?? null;
+    } else if (!cellMenu && !nearbyDialog && !columnMenu && !columnDialog && !target?.closest('.cell-dialog')) {
+      focusedColumnId = null;
+    }
+  };
+
   const closeCellMenu = (restoreFocus: boolean) => {
     const owner = cellMenu;
     cellMenu = null;
     if (restoreFocus) restoreRowControlFocus(owner);
+    else syncColumnFocus();
   };
 
   const closeNearbyDialog = () => {
@@ -327,12 +338,9 @@
     const cell = row.cells[column];
     if (column && !cell) return;
     const timeColumns = nearbyTimeColumns($projectDetail?.columns ?? [], $columnKinds, column, row.cells, $hiddenColumns, deferredTimes);
-    focusedColumnId = column || null;
     columnMenu = null;
-    if ((!cell || cell.kind === 'missing') && !timeColumns.length) {
-      cellMenu = null;
-      return;
-    }
+    if ((!cell || cell.kind === 'missing') && !timeColumns.length) return closeCellMenu(false);
+    focusedColumnId = column || null;
     const trigger = event.currentTarget as HTMLElement;
     const rect = trigger.getBoundingClientRect();
     cellMenu = {
@@ -373,6 +381,7 @@
     const owner = columnMenu;
     columnMenu = null;
     if (restoreFocus) restoreColumnFocus(owner);
+    else syncColumnFocus();
   };
 
   function decodeSamples(id: string, rows: VirtualRow[], start: number, end: number) {
@@ -408,7 +417,7 @@
 
   const searchColumn = (columnId: string) => {
     searchColumns.set([columnId]);
-    columnMenu = null;
+    closeColumnMenu(false);
     document.querySelector<HTMLTextAreaElement>('[aria-label="Search rows"]')?.focus();
   };
 
@@ -624,12 +633,7 @@
       // Wait for native focus scrolling, which can center the Note behind the fixed controls.
       requestAnimationFrame(() => revealRowNoteControl(target));
     }
-    const cell = target.closest<HTMLElement>('[data-column-id]');
-    if (cell && ($headerScrollEl?.contains(cell) || $bodyScrollEl?.contains(cell))) {
-      focusedColumnId = cell.dataset.columnId ?? null;
-    } else if (!cellMenu && !nearbyDialog && !columnMenu && !columnDialog && !target.closest('.cell-dialog')) {
-      focusedColumnId = null;
-    }
+    syncColumnFocus(target);
   };
 
   const focusColumnControl = async (id: string, destination: 'header' | 'resize' | number = 'header') => {
@@ -939,8 +943,8 @@
         closeColumnMenu(true);
         setColumnFormat(event.detail);
       }}
-      on:rule={(event) => { columnMenu = null; dispatch('columnRule', event.detail); }}
-      on:group={(event) => { columnMenu = null; dispatch('columnGroup', event.detail); }}
+      on:rule={(event) => { closeColumnMenu(false); dispatch('columnRule', event.detail); }}
+      on:group={(event) => { closeColumnMenu(false); dispatch('columnGroup', event.detail); }}
       on:close={(event) => closeColumnMenu(event.detail.restoreFocus)} />
   {/key}
 {/if}

@@ -241,6 +241,34 @@ assert.equal(document.activeElement,old,'shrinking the viewport removes the focu
 table.$destroy();workspace.dispose();
 `));
 
+test('dismissed menus release their column block and respect the current table focus', () => runSvelteTest(viewportSetup + String.raw`
+globalThis.MouseEvent=class {};
+const {workspace,table}=await fixture();
+const {openCellMenu,closeCellMenu,openColumnMenu,closeColumnMenu,trackFocus}=table.$capture_state();
+const header=Object.assign(new HTMLElement(),{dataset:{columnId:'c150'},closest(){return this;}});
+get(workspace.headerScrollEl).contains=target=>target===header;
+const event={preventDefault(){},stopPropagation(){},currentTarget:{getBoundingClientRect:()=>({})}};
+const openCell=kind=>openCellMenu(event,{row_index:0,cells:{c99:{kind}}},'c99');
+const projected=id=>get(workspace.pageColumns).includes(id);
+for(const [open,close] of [[()=>openCell('string'),closeCellMenu],[()=>openColumnMenu(event,'c99'),closeColumnMenu]]){
+  workspace.scrollLeft.set(7680);await settle();
+  open();
+  document.activeElement=new HTMLElement();trackFocus({target:document.activeElement});
+  workspace.scrollLeft.set(15360);await settle();
+  assert.ok(projected('c99'),'the open menu retains its trigger');
+  close(false);await settle();
+  assert.ok(!projected('c99'),'a scroll can dismiss the menu without a focus event');
+  open();
+  document.activeElement=header;
+  close(false);await settle();
+  assert.ok(projected('c150') && !projected('c99'));
+}
+openCell('missing');await settle();
+assert.equal(table.$capture_state().cellMenu,null);
+assert.ok(projected('c150') && !projected('c99'),'an unavailable action must not pin its column');
+table.$destroy();workspace.dispose();
+`));
+
 test('table resizes preserve the visible rows and remounts restore the horizontal position', () => runSvelteTest(viewportSetup + String.raw`
 {
  const {workspace,table,old,resize}=await fixture();

@@ -4,7 +4,7 @@
   import { previewText } from '../../ipcValues';
   import { isDecodeFormat, type DecodeFormat } from '../../columns/decode';
   import { decodeLabels, formatColumnCell, type ColumnDisplayFormat } from '../../columns/columnDisplay';
-  import { modal } from '../../utils/dialogBackdrop';
+  import { closeModal, modal } from '../../utils/dialogBackdrop';
 
   export let columnId: string;
   export let label: string;
@@ -13,16 +13,24 @@
   export let closing = false;
 
   const dispatch = createEventDispatcher<{ close: void; format: { columnId: string; format: DecodeFormat } }>();
+  let dialog: HTMLDialogElement;
   let format: DecodeFormat = isDecodeFormat(initialFormat) ? initialFormat : 'base64';
-  const dismiss = () => dispatch('close');
+  const dismiss = () => {
+    closeModal(dialog);
+    dispatch('close');
+  };
+  const apply = () => {
+    closeModal(dialog);
+    dispatch('format', { columnId, format });
+  };
 
   // Mixed logs may have only one encoded value in the viewport.
   $: preview = samples.map(cell => ({ cell, display: formatColumnCell(cell, format) }))
     .sort((a, b) => Number(!!b.display.decoded) - Number(!!a.display.decoded)).slice(0, 6);
 </script>
 
-<dialog class="column-format-dialog decode-dialog" aria-labelledby="decode-title" use:modal={{ closing, dismiss }}>
-  <form on:submit|preventDefault={() => dispatch('format', { columnId, format })}>
+<dialog class="column-format-dialog decode-dialog" bind:this={dialog} aria-labelledby="decode-title" use:modal={{ closing, dismiss }}>
+  <form on:submit|preventDefault={apply}>
     <header>
       <h2 id="decode-title">Decode values</h2>
       <p class="column-name">{label}</p>

@@ -106,6 +106,20 @@ assert.deepEqual(events, [{restoreFocus: false}]);
 menu.$destroy();
 `));
 
+test('decoding releases modal focus before returning to the column header', () => runSvelteTest(String.raw`
+const Dialog=await compileHeadless('table/DecodeDialog');
+for(const [action,event] of [['dismiss','close'],['apply','format']]){
+ const view=await mountHeadless(Dialog,{columnId:'c1',label:'Evidence',samples:[]});
+ const dialog={open:true,close(){this.open=false;}};
+ view.$inject_state({dialog});
+ const states=[];
+ view.$on(event,()=>states.push(dialog.open));
+ view.$capture_state()[action]();
+ assert.deepEqual(states,[false]);
+ view.$destroy();
+}
+`));
+
 test('a completed copy notifies and closes only its still-mounted context menu', () => runSvelteTest(String.raw`
 globalThis.document={dispatchEvent:()=>true,activeElement:null,body:{append(){}},execCommand:()=>false,
  createElement:()=>({style:{},select(){},remove(){}})};
