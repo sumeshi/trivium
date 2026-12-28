@@ -24,6 +24,7 @@
   let loadedHistogram: Histogram | null = null;
   let error = "";
   let histogramError = "";
+  let rareOpen = false;
   let statsLoading = false;
   let histogramLoading = false;
   $: stats = resultReady ? loadedStats : null;
@@ -119,7 +120,7 @@
       <ValueCountList column={stats.column} items={stats.top} on:submit />
     </section>
   {/if}
-  <details class="rare-section">
+  <details class="rare-section" bind:open={rareOpen}>
       <summary>Rare values <span>Showing up to 20 values</span></summary>
       <label class="rare-control">
         Maximum frequency
@@ -129,7 +130,7 @@
         <PanelError message="Rare frequency must be a non-negative whole number." />
       {:else if needsMore && statsLoading}
         <p class="condition-count" role="status">Loading rare values…</p>
-      {:else if stats && visibleRare}
+      {:else if rareOpen && stats && visibleRare}
         <ValueCountList column={stats.column} items={visibleRare} on:submit />
       {/if}
   </details>

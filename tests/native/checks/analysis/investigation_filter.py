@@ -137,6 +137,9 @@ def verify_investigation_filters(web, data: dict, root: Path, evidence: Path, re
         web.drawer("Column stats")
         assert web.script("return document.querySelector('[aria-label=\"Stats column\"]').value;") == timestamp
         assert web.script("return document.querySelector('[aria-label=\"Histogram interpretation\"]').value;") == "datetime"
+        web.node('[aria-label="Most frequent values"] .value-count-row')
+        assert not web.script("return !!document.querySelector('.rare-section .value-count-row');")
+        web.click(web.node('.rare-section summary'))
         assert web.script("return document.querySelector(arguments[0]).value;", frequency) == "2"
         wait_for(lambda: web.script("return !!document.querySelector('.rare-section .value-count-row');"),
                  bool, "remounted Column stats shows rare values at the saved threshold")

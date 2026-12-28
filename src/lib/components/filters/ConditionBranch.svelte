@@ -9,7 +9,7 @@
 
   import { COMPARE_OPS } from '../../stores/condition';
   import { tagLabel } from '../../filters/tagSearch';
-  import { exactValueLabel } from '../../ipcValues';
+  import { exactValueLabel, previewLabel } from '../../ipcValues';
   import { useWorkspace } from "../../workspace/context";
   const {
     columnLabels, addCondition, addGroup, moveNode, patchCondition, patchTagCondition, removeNode,
@@ -130,7 +130,7 @@
       <span class="managed-source" title="Managed by Groups. Use Convert to Rules to edit.">Group</span>
       <span class="managed-column" title={$columnLabels.get(node.column) ?? node.column}>{$columnLabels.get(node.column) ?? node.column}</span>
       <span class="managed-operator">{COMPARE_OPS.find(op => op.value === node.op)?.label ?? node.op}</span>
-      <span class="managed-value" title={value}>{value}</span>
+      <span class="managed-value" title={value}>{previewLabel(value)}</span>
     </div>
   {:else}
     <div class="condition-row">

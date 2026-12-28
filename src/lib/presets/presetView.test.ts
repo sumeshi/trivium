@@ -8,10 +8,11 @@ import { MAX_DATA_WIDTH, MIN_DATA_WIDTH } from "../table/state.ts";
 test("the preview distinguishes omitted settings from explicit resets and shows grouped rules", () => {
   const labels = new Map([["c1", "Name"], ["c2", "Address"]]);
   const base = { version: "0.8.0", hiddenColumns: [], sortKey: null, sortDirection: null, unknown_columns: [] };
-  assert.deepEqual(presetPreview(base, labels, ["c1"]), [
-    ["Patterns", "None"], ["Rules", "None"], ["Hidden columns", "None"], ["Sort", "None"],
-  ]);
-  const summary = Object.fromEntries(presetPreview({
+  const fields = (items: ReturnType<typeof presetPreview>) => Object.fromEntries(items.map(({ label, value }) => [label, value]));
+  assert.deepEqual(fields(presetPreview(base, labels, ["c1"])), {
+    Patterns: "None", Rules: "None", "Hidden columns": "None", Sort: "None",
+  });
+  const summary = fields(presetPreview({
     ...base, patterns: [{ id: "login", name: "Login", pattern: "login" }],
     sortKey: "c1", sortDirection: "desc", hiddenColumns: ["c2"], columnOrder: [], columnWidths: { c1: 1, c2: 5000 },
     filters: { search: "test", searchColumns: ["c2"], flagFilter: "critical", bookmarkedOnly: true },
@@ -25,6 +26,20 @@ test("the preview distinguishes omitted settings from explicit resets and shows 
     Patterns: "Login", Rules: '(Name = "abc" OR Address contains "xyz")', "Hidden columns": "Address", Sort: "Name ↓",
     "Column order": "Source order", "Column widths": `Name ${MIN_DATA_WIDTH}px, Address ${MAX_DATA_WIDTH}px`,
   });
+});
+
+test("preset previews defer large lists until expanded and retain quoted values in order", () => {
+  const values = Array.from({ length: 20 }, (_, i) => `name, "${i}"`);
+  const fields = presetPreview({
+    version: "0.9.0", unknown_columns: [], hiddenColumns: [], sortKey: null, sortDirection: null,
+    filters: { search: "one\r\ntwo", searchColumns: [], flagFilter: "all", bookmarkedOnly: false },
+    condition: { column: "c1", op: "in", values, negated: false },
+  }, new Map([["c1", "Name"]]), []);
+  assert.equal(fields[0].value, "one two");
+  assert.equal(fields[0].fullValue?.(), "one\r\ntwo");
+  const rule = fields.find(field => field.label === "Rules")!;
+  assert.equal(rule.value, "Name is one of 20 values");
+  assert.equal(rule.fullValue?.(), `Name is one of [${values.map(value => JSON.stringify(value)).join(", ")}]`);
 });
 
 function setup() {

@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { formatCount } from "../../utils/formatCount";
+  import { valueFilterTitle } from "../../analysis/valueFilterTitle";
   import { createEventDispatcher } from "svelte";
   import type { ValueCount } from "../../types";
-  import { exactValueLabel } from "../../ipcValues";
+  import { exactValueLabel, previewLabel } from "../../ipcValues";
   import { useWorkspace } from "../../workspace/context";
   const workspace = useWorkspace();
   const dispatch = createEventDispatcher<{ submit: void }>();
@@ -24,15 +24,16 @@
   <ul class="value-count-list">
     {#each items as item (item)}
       {@const label = exactValueLabel(item.value, "(empty string)", undefined, item)}
+      {@const updateTitle = valueFilterTitle(item.count, () => label)}
       <li>
         <button
           type="button"
           class="value-count-row"
-          title={`Filter by ${label} (${formatCount(item.count, 'row')})`}
+          on:mouseenter={updateTitle} on:mouseleave={updateTitle} on:focus={updateTitle} on:blur={updateTitle}
           on:click={() => selectValue(item)}
         >
           <span class="count-bar" style={`width: ${(item.count / maximum) * 100}%`} aria-hidden="true"></span>
-          <span class="value-label">{label}</span>
+          <span class="value-label">{previewLabel(label)}</span>
           <span class="value-count">{item.count.toLocaleString()}</span>
         </button>
       </li>

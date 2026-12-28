@@ -20,6 +20,16 @@ export function displayString(text: string, missing = "—"): string {
   return text === "null" || text === missing || text.startsWith('"') ? JSON.stringify(text) : text;
 }
 
+const LABEL_EDGE = 256;
+
+/** Bound single-line layout while keeping identifiers at both ends and whole UTF-16 pairs. */
+export function previewLabel(text: string): string {
+  if (text.length <= LABEL_EDGE * 2) return text;
+  const start = text.slice(0, LABEL_EDGE).replace(/[\uD800-\uDBFF]$/u, "");
+  const end = text.slice(-LABEL_EDGE).replace(/^[\uDC00-\uDFFF]/u, "");
+  return `${start}…${end}`;
+}
+
 /** Compare labels as rendered by single-line controls without changing the source text. */
 export function visibleLabel(text: string): string {
   return text.trim().replace(/\s+/g, " ");

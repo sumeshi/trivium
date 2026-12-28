@@ -23,6 +23,7 @@
 
   let error = '';
   let notice = '';
+  let expanded: Record<string, boolean> = {};
   let preview: { projectId: string; name: string; data: PresetData } | null = null;
   $: if (preview && (!ready || preview.projectId !== $projectDetail?.project.meta.id)) preview = null;
   let phase: 'choosing-destination' | 'writing-preset' | 'reading-preset' | null = null;
@@ -38,6 +39,7 @@
   const clearMessages = () => {
     error = '';
     notice = '';
+    expanded = {};
     preview = null;
   };
 
@@ -167,8 +169,18 @@
   {:else if preview}
     <p>Apply replaces the settings listed below in this tab. Other settings stay unchanged.</p>
     <dl aria-label="Preset preview">
-      {#each presetPreview(preview.data, $columnLabels, $searchColumns) as [label, value]}
-        <div><dt>{label}</dt><dd>{value}</dd></div>
+      {#each presetPreview(preview.data, $columnLabels, $searchColumns) as { label, value, fullValue }}
+        <div>
+          <dt>{label}</dt>
+          <dd>
+            {#if fullValue}
+              <details bind:open={expanded[label]}>
+                <summary>{value}</summary>
+                {#if expanded[label]}<pre>{fullValue()}</pre>{/if}
+              </details>
+            {:else}{value}{/if}
+          </dd>
+        </div>
       {/each}
     </dl>
     <div class="preset-actions">
@@ -179,13 +191,15 @@
 </div>
 
 <style>
-  .preset-panel { font-size: 12px; color: var(--muted); min-width: 0; }
+  .preset-panel { max-height: 100%; font-size: 12px; color: var(--muted); min-width: 0; }
   .preset-actions { display: flex; align-items: center; gap: 6px; }
   .preset-title { flex: 1; min-width: 0; }
   strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
   dl + .preset-actions button { flex: 1; }
-  dl { border-block: 1px solid var(--border); }
+  dl { min-height: 6em; overflow: auto; border-block: 1px solid var(--border); }
   dl div { display: grid; grid-template-columns: minmax(90px, 32%) minmax(0, 1fr); gap: 8px; padding: 5px 0; }
   dl div + div { border-top: 1px solid var(--border); }
+  summary { cursor: pointer; white-space: normal; }
+  pre { max-height: min(160px, 25vh); overflow: auto; margin: 4px 0 0; white-space: pre-wrap; }
   dd { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg); user-select: text; }
 </style>

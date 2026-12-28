@@ -16,8 +16,8 @@
     displayed = { ...$appliedFilters, condition: $conditionPayload };
   }
   $: qualified = displayed.search === $qualifiedSearch;
-  $: description = describeAppliedFilters(displayed, $columnLabels, qualified, 'preview');
-  $: details = expanded && description.active ? describeAppliedFilters(displayed, $columnLabels, qualified).filters : [];
+  $: description = describeAppliedFilters(displayed, $columnLabels, qualified);
+  $: details = expanded ? description.filters.map(({ label, value, fullValue }) => ({ label, value: fullValue?.() ?? value })) : [];
   $: canClear = description.active || $search !== '' || $searchColumns.length > 0 ||
     !isUnrestrictedFlagFilter($flagFilter) || $bookmarkedOnly || $conditionTree.children.length > 0 || ($conditionTree.snippets?.length ?? 0) > 0;
 </script>
@@ -29,7 +29,7 @@
       <button type="button" class="filter-summary" title={description.text}
         aria-label="Show applied filter details" aria-expanded={expanded} aria-controls="applied-filter-details"
         on:click={() => (expanded = !expanded)}>
-        <span>{description.text.replace(/\r\n?|\n/g, ' ')}</span><span class="detail-toggle" aria-hidden="true">{expanded ? '▾' : '▸'}</span>
+        <span>{description.text}</span><span class="detail-toggle" aria-hidden="true">{expanded ? '▾' : '▸'}</span>
       </button>
     {:else}
       <span class="filter-summary-empty">No filters applied</span>

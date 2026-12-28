@@ -1,7 +1,7 @@
 import type { PresetData } from "../types";
 import type { WorkspaceController } from "../workspace/controller";
 import { columnLabelList } from "../columns/columnLabelFilter.ts";
-import { describeAppliedFilters } from "../filters/appliedFilterSummary.ts";
+import { describeAppliedFilters, summaryField, type SummaryField } from "../filters/appliedFilterSummary.ts";
 import { emptyFilters } from "../filters/searchScope.ts";
 import { presetTree } from "../stores/condition.ts";
 import { displayColumnOrder } from "../columns/columnLayoutActions.ts";
@@ -23,21 +23,22 @@ export function presetPreview(preset: PresetData, labels: ReadonlyMap<string, st
   const summary = describeAppliedFilters({
     ...emptyFilters(), searchColumns: currentSearchColumns, ...filters, condition: preset.condition ?? null,
   }, labels);
-  const values = new Map(summary.filters.map(item => [item.label, item.value]));
+  const field = (label: string, fallback: string) =>
+    summary.filters.find(item => item.label === label) ?? summaryField(label, fallback);
   const names = (ids: string[]) => columnLabelList(ids, labels);
-  const items: [string, string][] = [];
+  const items: SummaryField[] = [];
   if (filters) {
-    items.push(["Search", filters.search || "None"], ["Search in", names(filters.searchColumns) || "All columns"],
-      ["Flags", values.get("Flags") ?? "All"], ["Bookmarks", values.get("Bookmarks") ?? "All rows"]);
+    items.push(summaryField("Search", filters.search || "None"), summaryField("Search in", names(filters.searchColumns) || "All columns"),
+      field("Flags", "All"), field("Bookmarks", "All rows"));
   }
-  items.push(["Patterns", preset.patterns?.map(pattern => pattern.name).join(", ") || "None"],
-    ["Rules", values.get("Rules") ?? "None"],
-    ["Hidden columns", names(preset.hiddenColumns) || "None"],
-    ["Sort", sortKey ? `${names([sortKey])} ${sortDirection === "desc" ? "↓" : "↑"}` : "None"]);
-  if (columnOrder) items.push(["Column order", names(columnOrder) || "Source order"]);
+  items.push(summaryField("Patterns", preset.patterns?.map(pattern => pattern.name).join(", ") || "None"),
+    field("Rules", "None"),
+    summaryField("Hidden columns", names(preset.hiddenColumns) || "None"),
+    summaryField("Sort", sortKey ? `${names([sortKey])} ${sortDirection === "desc" ? "↓" : "↑"}` : "None"));
+  if (columnOrder) items.push(summaryField("Column order", names(columnOrder) || "Source order"));
   if (columnWidths) {
     const widths = Object.entries(columnWidths).map(([id, width]) => `${names([id])} ${clampDataWidth(width)}px`);
-    items.push(["Column widths", widths.join(", ") || "Default"]);
+    items.push(summaryField("Column widths", widths.join(", ") || "Default"));
   }
   return items;
 }

@@ -7,6 +7,7 @@ import {
   displayText,
   exactKind,
   exactValueLabel,
+  previewLabel,
 } from "./ipcValues.ts";
 import type { Cell, ProjectRow } from "./types";
 
@@ -26,6 +27,12 @@ test("count labels distinguish significant whitespace and literal placeholders",
   assert.deepEqual(values.map(value => exactValueLabel(value, "(empty string)")), [
     "alice", '"alice "', '"alice  "', "a b", '"a  b"', '"a\\tb"', "(empty string)", '"(empty string)"',
   ]);
+});
+
+test("long labels keep both ends without cutting supplementary characters", () => {
+  const first = "a".repeat(255), last = "z".repeat(255);
+  assert.equal(previewLabel(first + "😀" + last), first + "😀" + last);
+  assert.equal(previewLabel(first + "😀hidden😀" + last), first + "…" + last);
 });
 
 test("table and detail distinguish padded strings without changing the value or flattening detail lines", () => {

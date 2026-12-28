@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { valueFilterTitle } from "../../analysis/valueFilterTitle";
+  import { previewLabel } from "../../ipcValues";
   import { formatCount } from "../../utils/formatCount";
   import { keepNavigationFocus } from "../../utils/keyboard";
   import Icon from "../Icon.svelte";
@@ -227,17 +229,9 @@
     void keepNavigationFocus(panel);
   }
 
-  function groupTitle(path: GroupTreeNode[], count: number) {
-    return ({ currentTarget: button }: Event & { currentTarget: HTMLButtonElement }) => {
-      if (!button.matches(":hover, :focus")) {
-        button.removeAttribute("title");
-      } else if (tree && !button.title) {
-        const columns = tree.columns;
-        const label = path.map((part, index) =>
-          `${$columnLabels.get(columns[index]) ?? columns[index]}: ${groupDisplayValue(part)}`).join(" / ");
-        button.title = `Filter by ${label} (${formatCount(count, 'row')})`;
-      }
-    };
+  function groupTitle(path: GroupTreeNode[], columns: string[], count: number) {
+    return valueFilterTitle(count, () => path.map((part, index) =>
+      `${$columnLabels.get(columns[index]) ?? columns[index]}: ${groupDisplayValue(part)}`).join(" / "));
   }
 
   function navigatePath(depth: number) {
@@ -345,7 +339,7 @@
           title={`${$columnLabels.get($groupSelection.columns[index]) ?? $groupSelection.columns[index]}: ${groupDisplayValue(part)}`}>
           <span class="path-column">{$columnLabels.get($groupSelection.columns[index]) ?? $groupSelection.columns[index]}</span>
           <Icon name="next" size={14} />
-          <span class="group-value-label">{groupDisplayValue(part)}</span>
+          <span class="group-value-label">{previewLabel(groupDisplayValue(part))}</span>
         </button>
       {/each}
     </nav>
@@ -381,18 +375,19 @@
         </div>
       {/if}
       {#each presentation.rows as row (row.node)}
-        {@const updateTitle = groupTitle(row.path, row.node.count)}
-        <div class="group-row" data-depth={row.depth} data-group-label={row.node.label} data-group-missing={isMissingGroup(row.node)} style={`--group-depth: ${row.depth}`}>
+        {@const label = previewLabel(groupDisplayValue(row.node))}
+        {@const updateTitle = groupTitle(row.path, tree.columns, row.node.count)}
+        <div class="group-row" data-depth={row.depth} data-group-label={previewLabel(row.node.label)} data-group-missing={isMissingGroup(row.node)} style={`--group-depth: ${row.depth}`}>
           {#if row.node.children.length > 0}
             <button type="button" class="expand-group" on:click={() => toggle(row.node)}
-              aria-expanded={expanded.has(row.node)} aria-label={`${expanded.has(row.node) ? "Collapse" : "Expand"} group ${groupDisplayValue(row.node)}`}
+              aria-expanded={expanded.has(row.node)} aria-label={`${expanded.has(row.node) ? "Collapse" : "Expand"} group ${label}`}
               title={expanded.has(row.node) ? "Collapse nested groups" : "Expand nested groups"}>
               <Icon name={expanded.has(row.node) ? 'down' : 'next'} size={12} />
             </button>
           {:else}<span class="leaf-mark" aria-hidden="true"></span>{/if}
           <button type="button" class="analysis-row-action group-value" on:click={() => applyPath(row.path)}
             on:mouseenter={updateTitle} on:mouseleave={updateTitle} on:focus={updateTitle} on:blur={updateTitle}>
-            <span class="group-value-column">{$columnLabels.get(tree.columns[row.depth]) ?? tree.columns[row.depth]}</span><span class="group-value-divider" aria-hidden="true"><Icon name="next" size={12} /></span><span class="group-value-label">{groupDisplayValue(row.node)}</span>
+            <span class="group-value-column">{$columnLabels.get(tree.columns[row.depth]) ?? tree.columns[row.depth]}</span><span class="group-value-divider" aria-hidden="true"><Icon name="next" size={12} /></span><span class="group-value-label">{label}</span>
           </button>
           <span class="group-count">{row.node.count.toLocaleString()}</span>
           {#if treeScope?.timeColumn}
