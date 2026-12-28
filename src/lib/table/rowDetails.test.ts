@@ -54,6 +54,27 @@ test('a viewport batches missing and truncated fields, skips exact cells and dro
   loader.dispose(); assert.equal(fields.size, 0);
 });
 
+test('Tab follows column order through unloaded fields, missing values and nulls', async () => {
+  const columns = Array.from({ length: 512 }, (_, i) => String(i));
+  const calls: string[][] = [];
+  const loader = createRowDetails({
+    cancel() {}, changed() {},
+    async read(_, ids) {
+      calls.push([...ids]);
+      return Object.fromEntries(ids.map(id => [id, id === '510' ? { ...full(''), kind: 'null' }
+        : id === '509' ? full('') : { ...full(''), kind: 'missing' }]));
+    },
+  });
+  loader.load(target, { '31': source('last projected value') });
+  const current = () => true;
+  assert.equal(await loader.nextAction(columns, 511, -1, true, current), '510');
+  assert.equal(await loader.nextAction(columns, 511, -1, false, current), '509');
+  assert.equal(await loader.nextAction(columns, 508, 1, true, current), '509');
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].length < columns.length);
+  loader.dispose();
+});
+
 test('switching or closing a row cancels reads, clears full values, and rejects late replies', async () => {
   let fields: ReadonlyMap<string, DetailField> = new Map();
   let cancelled = 0;
@@ -65,9 +86,11 @@ test('switching or closing a row cancels reads, clears full values, and rejects 
   });
   loader.load(target, {});
   loader.setVisible(['focus']);
+  const moving = loader.nextAction(['focus'], 0, 1, true, () => true);
   loader.load({ projectId: 'case-b', rowIndex: 8, columnId: 'focus' }, {});
   loader.setVisible(['focus']);
   old.resolve({ focus: full('obsolete case-a value') }); await turn();
+  assert.equal(await moving, undefined, 'a pending Tab cannot move focus in the replacement row');
   assert.equal(fields.has('focus'), false);
   next.resolve({ focus: full('case-b value') }); await turn();
   assert.equal(loaded(fields, 'focus').text, 'case-b value');

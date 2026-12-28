@@ -1,5 +1,6 @@
 import type { GetCellResult, GetRowCellsResult } from "../backend";
 import type { Cell } from "../types";
+import { COLUMN_BLOCK } from "../columns/columnWindow.ts";
 import { errorMessage } from "../errors.ts";
 
 export type DetailTarget = { projectId: string; rowIndex: number; columnId: string };
@@ -41,16 +42,25 @@ export function createRowDetails(options: DetailOptions) {
   let target: DetailTarget | null = null;
   let fields = new Map<string, DetailField>();
   let visible: readonly string[] = [];
-  let reading = false;
+  let reading: Promise<void> | undefined;
   let disposed = false;
   const publish = () => options.changed(new Map(fields));
 
-  async function loadVisible() {
-    if (!target || reading) return;
-    const columns = visible.filter(column => !fields.has(column));
-    if (!columns.length) return;
+  function load(columns = visible) {
+    if (!target || reading) return reading;
+    const missing = columns.filter(column => !fields.has(column));
+    if (!missing.length) return;
     const current = target;
-    reading = true;
+    reading = read(current, missing).then(() => {
+      if (current !== target) return;
+      reading = undefined;
+      publish();
+      load();
+    });
+    return reading;
+  }
+
+  async function read(current: DetailTarget, columns: string[]) {
     try {
       const cells = await options.read(current, columns);
       if (current !== target) return;
@@ -64,16 +74,30 @@ export function createRowDetails(options: DetailOptions) {
       if (current !== target) return;
       for (const column of columns) fields.set(column, { state: "error", error: errorMessage(error) });
     }
-    reading = false;
-    publish();
-    void loadVisible();
+  }
+
+  async function nextAction(columns: readonly string[], index: number, step: -1 | 1,
+    canCopy: boolean, current: () => boolean) {
+    const owner = target;
+    while (owner && owner === target && current() && index >= 0 && index < columns.length) {
+      const column = columns[index];
+      const field = fields.get(column);
+      if (!field) {
+        // A sparse row can have many adjacent missing fields.
+        const start = step === 1 ? index : Math.max(0, index + 1 - COLUMN_BLOCK);
+        await load(columns.slice(start, step === 1 ? index + COLUMN_BLOCK : index + 1));
+        continue;
+      }
+      if (field.state === "error" || (canCopy ? detailCopyValue : detailFilterValue)(field.value) !== null) return column;
+      index += step;
+    }
   }
 
   function reset(next: DetailTarget | null, cells: Record<string, Cell> = {}) {
     options.cancel();
     target = next;
     visible = [];
-    reading = false;
+    reading = undefined;
     fields = new Map();
     for (const [column, cell] of Object.entries(cells)) {
       if (cell.truncated === false) fields.set(column, { state: "loaded", value: cell });
@@ -82,6 +106,7 @@ export function createRowDetails(options: DetailOptions) {
   }
 
   return {
+    nextAction,
     load({ projectId, rowIndex, columnId }: DetailTarget, cells: Record<string, Cell>) {
       if (disposed || (target?.projectId === projectId && target.rowIndex === rowIndex)) return;
       reset({ projectId, rowIndex, columnId }, cells);
@@ -89,13 +114,13 @@ export function createRowDetails(options: DetailOptions) {
     setVisible(columns: readonly string[]) {
       if (!target) return;
       visible = columns;
-      void loadVisible();
+      load();
     },
     retry(column: string) {
       if (fields.get(column)?.state !== "error") return;
       fields.delete(column);
       publish();
-      void loadVisible();
+      load();
     },
     clear() { reset(null); },
     dispose() {

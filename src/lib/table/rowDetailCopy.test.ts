@@ -110,20 +110,6 @@ for(const [height,move,expected] of [[400,null,1800],[100,null,1800],[400,'Home'
 }
 `));
 
-test('Tab can reach the next loaded action across missing and unread fields', () => runSvelteTest(fixture + String.raw`
-columns.splice(0, columns.length, 'focus','a','missing','unread','b','c','last');
-const dialog=await open();
-try {
-  const fields=new Map(['focus','a','missing','b','c','last'].map(column=>[column,
-    {state:'loaded',value:column==='missing'?full(null,'missing'):full(column)}]));
-  dialog.$inject_state({fields,focusedField:'a'});
-  await tick();
-  const {actionColumns}=dialog.$capture_state();
-  assert.ok(actionColumns.has('b') && !actionColumns.has('c'));
-  assert.ok(actionColumns.has('last'));
-} finally {dialog.$destroy();}
-`));
-
 test('row navigation keeps focus in the dialog until its buttons are available', () => runSvelteTest(fixture + String.raw`
 let release;
 globalThis.__workspace.backend.update(api=>({...api,queryProjectRows:({pageColumns})=>{
@@ -324,15 +310,15 @@ try {
 } finally {dialog.$destroy();}
 `));
 test('row detail retry and focus containment keep focus inside the dialog', () => runSvelteTest(fixture + String.raw`
+workspace.hiddenColumns.set(new Set(columns));
 const dialog=await open();
 try {
   const {handleDialogKey,keepDialogFocus,retryField}=dialog.$capture_state();
   const retry={isConnected:true,focus(){document.activeElement=this;}};
   const control=()=>({isConnected:true,tabIndex:0,matches:()=>false,checkVisibility:()=>true,focus(){document.activeElement=this;}});
-  const first=control(),middle=control(),last=control();
-  const items=[first,middle,last];
+  const first=control(),middle=control(),scrollEl=control();
+  const items=[first,middle,scrollEl];
   const field={querySelector(){return retry;}};
-  const scrollEl={isConnected:true,focus(){document.activeElement=this;}};
   const dialogEl={isConnected:true,
     querySelectorAll(){return items;},
     contains(node){return [...items,scrollEl,retry,field,dialogEl].includes(node);},
@@ -346,14 +332,14 @@ try {
   handleDialogKey(event);
   assert.equal(document.activeElement,first,'Tab from outside the dialog enters at the first stop');
   assert.equal(event.prevented,true);
-  document.activeElement=last;
+  document.activeElement=scrollEl;
   event=key('Tab');
-  handleDialogKey(event);
+  handleDialogKey(event);await tick();
   assert.equal(document.activeElement,first,'Tab wraps from the last stop');
   document.activeElement=first;
   event=key('Unidentified',true,'Tab');
-  handleDialogKey(event);
-  assert.equal(document.activeElement,last,'WebKit Shift+Tab wraps from the first stop');
+  handleDialogKey(event);await tick();
+  assert.equal(document.activeElement,scrollEl,'WebKit Shift+Tab wraps to the scroll region when all fields are hidden');
   document.activeElement=middle;
   event=key('Tab');
   handleDialogKey(event);

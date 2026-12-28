@@ -1,4 +1,4 @@
-const COLUMN_BLOCK = 32;
+export const COLUMN_BLOCK = 32;
 export const FULL_COLUMN_LIMIT = 5 * COLUMN_BLOCK;
 
 /** Stable source-column geometry shared by the table header and virtual rows. */

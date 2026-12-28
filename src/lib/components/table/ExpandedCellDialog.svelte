@@ -8,6 +8,7 @@
   import { formatColumnCell } from '../../columns/columnDisplay';
   import { isDecodeFormat } from '../../columns/decode';
   import { cellLiteral, displayText, exactKind, type CellLiteral } from '../../ipcValues';
+  import { createLatestRequest } from '../../utils/latestRequest';
   import { writeClipboard } from '../../utils/clipboard';
   import { dialogControls, dismissOnBackdrop } from '../../utils/dialogBackdrop';
   import { createRowDetails, detailCopyRow, detailCopyValue, detailFilterValue } from '../../table/rowDetails';
@@ -42,6 +43,8 @@
   let scrollEl: HTMLDivElement | null = null;
   let nearbyFields = new Set<string>();
   let focusedField: string | undefined;
+  let tabTarget: string | undefined;
+  const fieldTabs = createLatestRequest();
   let fieldObserver: IntersectionObserver | null = null;
   let anchor: { field: HTMLElement; top: number } | 'end' | null = null;
   let navigationState: DetailNavigationState = { busy: false, position: null, total: 0, error: '' };
@@ -94,6 +97,7 @@
 
   onDestroy(() => {
     alive = false;
+    fieldTabs.dispose();
     fieldObserver?.disconnect();
     details.dispose(); reads.dispose(); navigation.dispose(); navigationReads.dispose();
   });
@@ -138,9 +142,39 @@
     event.stopPropagation();
     return true;
   };
+  function firstVisibleField(pane: HTMLElement) {
+    if (!pane.scrollTop) return 0;
+    const top = pane.getBoundingClientRect().top + pane.clientTop;
+    const rows = pane.querySelectorAll('.row-detail-field');
+    return [...rows].findIndex(row => row.getBoundingClientRect().bottom > top);
+  }
+
+  async function tabToField(backwards: boolean, first: HTMLElement) {
+    if (!scrollEl) return;
+    const ticket = fieldTabs.next();
+    const fallback = backwards ? scrollEl : first;
+    const row = $expandedCell;
+    const columns = shownColumns;
+    const step = backwards || (!focusedField && anchor === 'end') ? -1 : 1;
+    const index = focusedField ? columns.indexOf(focusedField) + step
+      : step < 0 ? columns.length - 1 : firstVisibleField(scrollEl);
+    const current = () => fieldTabs.isCurrent(ticket) && row === $expandedCell && columns === shownColumns;
+    const column = await details.nextAction(columns, index, step, copyingTarget !== row, current);
+    if (!current()) return;
+    if (!column) return fallback.focus();
+    tabTarget = column;
+    await tick();
+    tabTarget = undefined;
+    if (!current()) return;
+    const field = scrollEl?.querySelector<HTMLElement>(`[data-column-id="${CSS.escape(column)}"]`);
+    const actions = field && dialogControls(field);
+    (actions?.at(backwards ? -1 : 0) ?? fallback).focus();
+  }
+
   const handleDialogKey = (event: KeyboardEvent) => {
     if (!$expandedCell || blockHistoryShortcut(event)) return;
     event.stopPropagation();
+    fieldTabs.invalidate();
     if (event.key === 'Escape') {
       event.preventDefault();
       closeCell();
@@ -152,20 +186,22 @@
         : scrollEl.scrollTop + (event.key === 'PageDown' ? page : -page);
       anchor = event.key === 'End' ? 'end' : null;
       scrollEl.focus({ preventScroll: true });
-    } else if (isTabKey(event) && dialogEl) {
+    } else if (isTabKey(event) && dialogEl && scrollEl) {
       const items = dialogControls(dialogEl);
-      if (!items.length) {
+      const active = document.activeElement as HTMLElement;
+      const position = items.indexOf(active);
+      const back = event.shiftKey;
+      const first = items[0] ?? dialogEl;
+      if (focusedField) {
+        const next = items[position + (back ? -1 : 1)];
+        if (next && active.closest('.row-detail-field')?.contains(next)) return;
+      } else if (position < 0 && !back) {
         event.preventDefault();
-        dialogEl.focus({ preventScroll: true });
+        first.focus();
         return;
-      }
-      const first = items[0], last = items[items.length - 1];
-      const active = items.indexOf(document.activeElement as HTMLElement);
-      if (event.shiftKey && active <= 0) {
-        event.preventDefault(); last.focus();
-      } else if (!event.shiftKey && (active === items.length - 1 || active < 0)) {
-        event.preventDefault(); first.focus();
-      }
+      } else if (back ? position > 0 : active !== scrollEl) return;
+      event.preventDefault();
+      void tabToField(back, first);
     }
   };
 
@@ -180,6 +216,7 @@
   }
 
   function trackDialogFocus(event: FocusEvent) {
+    fieldTabs.invalidate();
     focusedField = event.target instanceof Element
       ? event.target.closest<HTMLElement>('.row-detail-field')?.dataset.columnId : undefined;
     void keepDialogFocus();
@@ -254,15 +291,7 @@
   };
 
   $: shownColumns = showHiddenColumns ? $orderedColumns : $visibleColumns;
-  // Keep Tab neighbors and wrap targets mounted, even across a tall value.
-  $: tabColumns = shownColumns.filter(column => {
-    const field = fields.get(column);
-    if (field?.state !== 'loaded') return field?.state === 'error';
-    return (copyingTarget === $expandedCell ? detailFilterValue : detailCopyValue)(field.value) !== null;
-  });
-  $: focusedIndex = focusedField ? tabColumns.indexOf(focusedField) : -1;
-  $: actionColumns = new Set([...nearbyFields, observationColumn, $expandedCell?.columnId,
-    tabColumns[0], tabColumns.at(-1), tabColumns[focusedIndex - 1], focusedField, tabColumns[focusedIndex + 1]]);
+  $: actionColumns = new Set([...nearbyFields, observationColumn, $expandedCell?.columnId, focusedField, tabTarget]);
   $: visibilityLabel = showHiddenColumns ? 'Show visible columns only' : 'Show hidden columns';
   function visibleFocus(column: string) {
     if (showHiddenColumns || !$hiddenColumns.has(column)) return column;
