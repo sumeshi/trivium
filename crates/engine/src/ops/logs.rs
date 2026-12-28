@@ -112,7 +112,7 @@ impl LogQuery {
             },
             valid_time,
             job,
-            finish,
+            |source, read| finish(source, read.tx),
         )
     }
 }

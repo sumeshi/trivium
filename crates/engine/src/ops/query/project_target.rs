@@ -124,7 +124,7 @@ pub(in crate::ops) fn ordered_rows(
             return Ok((key, result));
         }
         let flags = crate::ops::analysis_data::scoped_annotations(
-            &read.tx,
+            read,
             meta.total_records,
             within.map(|result| &result.ids),
             spec.filters.annotation_fields(),

@@ -120,13 +120,13 @@ pub fn export_project_with_job(
         MatchScope::Table { expected },
         None,
         job,
-        |mut source, tx| {
+        |mut source, read| {
             if let Some(mode) = selection {
                 source.rows.select(rows, mode, job)?;
             }
             write_source(
                 &source,
-                include_annotations.then_some(tx),
+                include_annotations.then_some(read.tx),
                 payload.columns.as_deref(),
                 destination,
                 || {

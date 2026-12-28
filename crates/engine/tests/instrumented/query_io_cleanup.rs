@@ -151,6 +151,22 @@ fn data_only_cached_pages_keep_current_annotations_and_distinct_counts() {
 }
 
 #[test]
+fn zero_flags_still_allow_bookmark_and_tag_filters() {
+    use serde_json::json;
+
+    let _guard = common::serial();
+    let fixture = Fixture::new();
+    let ids = |spec| row_ids(&fixture.query(serde_json::from_value(spec).unwrap()));
+    fixture.annotate(2, "", true, &["review"]);
+    assert!(ids(json!({"flagFilter": "safe"})).is_empty());
+    assert_eq!(ids(json!({"flagFilter": "none"})), [0, 1, 2, 3, 4, 5]);
+    assert_eq!(ids(json!({"bookmarkedOnly": true})), [2]);
+    assert_eq!(ids(json!({"search": "@tag:review"})), [2]);
+    fixture.annotate(2, "safe", true, &["review"]);
+    assert_eq!(ids(json!({"flagFilter": "safe"})), [2]);
+}
+
+#[test]
 fn annotation_dependent_membership_changes_after_each_cached_snapshot() {
     let _guard = common::serial();
     let fixture = Fixture::new();

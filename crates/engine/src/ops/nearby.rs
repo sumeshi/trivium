@@ -55,7 +55,7 @@ pub fn open_nearby_csv(
         MatchScope::Table { expected: None },
         None,
         job,
-        |mut snapshot, tx| {
+        |mut snapshot, read| {
             let source = &snapshot.meta;
             derived_csv::check_datetime_formats(source, &payload.expected_datetime_formats)?;
             let column = source.require_column(&payload.column_id)?;
@@ -81,7 +81,7 @@ pub fn open_nearby_csv(
             open_source_rows(
                 store,
                 &snapshot,
-                tx,
+                read.tx,
                 &format!("nearby-{}m-{}", payload.minutes, source_row),
                 description,
                 job,

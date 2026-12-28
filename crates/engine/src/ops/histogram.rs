@@ -69,13 +69,13 @@ pub fn histogram_with_job(
         },
         None,
         job,
-        |source, tx| {
+        |source, read| {
             let projection = source.columns(std::slice::from_ref(&payload.column), "histogram")?;
             let fields = crate::storage::AnnotationFields::Filter {
                 tags: payload.tag_breakdown,
                 bookmarks: false,
             };
-            let flags = source.annotations(&tx, fields, job)?;
+            let flags = source.annotations(&read, fields, job)?;
             Ok((source, projection, flags))
         },
     )?;

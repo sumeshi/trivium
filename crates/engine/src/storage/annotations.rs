@@ -111,7 +111,7 @@ pub(crate) enum AnnotationFields {
 }
 
 impl AnnotationFields {
-    fn flags_only(self) -> bool {
+    pub(crate) fn flags_only(self) -> bool {
         matches!(
             self,
             Self::Filter {

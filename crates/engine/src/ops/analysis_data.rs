@@ -106,7 +106,7 @@ impl AnalysisSource {
         scope: MatchScope<'_>,
         extra: Option<crate::condition::Node>,
         job: &JobContext,
-        finish: impl FnOnce(Self, rusqlite::Transaction<'_>) -> Result<T, AppError>,
+        finish: impl FnOnce(Self, storage::AnnotationRead<'_>) -> Result<T, AppError>,
     ) -> Result<T, AppError> {
         job.check_cancelled()?;
         let ProjectData {
@@ -184,7 +184,7 @@ impl AnalysisSource {
                 qualified_search,
                 annotation_version: read.state.version,
             },
-            read.tx,
+            read,
         )
     }
 
@@ -225,11 +225,11 @@ impl AnalysisSource {
 
     pub fn annotations(
         &self,
-        tx: &rusqlite::Transaction<'_>,
+        read: &storage::AnnotationRead<'_>,
         fields: AnnotationFields,
         job: &JobContext,
     ) -> Result<HashMap<usize, FlagEntry>, AppError> {
-        scoped_annotations(tx, self.meta.total_records, Some(&self.rows), fields, job)
+        scoped_annotations(read, self.meta.total_records, Some(&self.rows), fields, job)
     }
 
     pub fn columns(&self, requested: &[String], label: &str) -> Result<Vec<String>, AppError> {
@@ -327,13 +327,17 @@ impl AnalysisSource {
 }
 
 pub(super) fn scoped_annotations(
-    tx: &rusqlite::Transaction<'_>,
+    read: &storage::AnnotationRead<'_>,
     total: usize,
     rows: Option<&RowSet>,
     fields: AnnotationFields,
     job: &JobContext,
 ) -> Result<HashMap<usize, FlagEntry>, AppError> {
     job.check_cancelled()?;
+    if read.state.flagged_count == 0 && fields.flags_only() {
+        return Ok(HashMap::new());
+    }
+    let tx = &read.tx;
     // Probe only enough entries to decide whether indexed lookups beat scanning annotations.
     use storage::SCAN_RATIO;
     if let Some(ids) = rows
