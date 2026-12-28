@@ -118,11 +118,26 @@ fn literal_search_and_text_operators_follow_regex_unicode_simple_folding() {
             "İ",
             "ΰ",
             "ΰ",
+            "Δ192.0.2.1",
+            "192.0.2.1Ω",
         ],
     )
     .into()])
     .unwrap();
-    for needle in ["ΟΣ", "ος", "οσ", "k", "K", "ſ", "S", "İ", "i", "ΰ", "ΰ"] {
+    for needle in [
+        "ΟΣ",
+        "ος",
+        "οσ",
+        "k",
+        "K",
+        "ſ",
+        "S",
+        "İ",
+        "i",
+        "ΰ",
+        "ΰ",
+        "192.0.2.1",
+    ] {
         let literal = regex::escape(needle);
         let result = |op, value: &str| {
             borrowed_rows(

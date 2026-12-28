@@ -1,4 +1,4 @@
-use super::{EvalError, PreparedNode};
+use super::{EvalError, Op, PreparedNode, TextValues};
 use crate::{
     condition::model::FormatCondition,
     error::AppError,
@@ -20,14 +20,14 @@ enum ValueMatcher {
         format: Box<CompiledFormat>,
         equals: Option<String>,
     },
-    Contains(String),
+    Contains(TextValues),
 }
 
 impl PreparedFormat {
     pub(crate) fn literal(columns: &[String], value: &str) -> Self {
         Self {
             columns: columns.to_vec(),
-            matcher: ValueMatcher::Contains(super::fold_case(value).into_owned()),
+            matcher: ValueMatcher::Contains(TextValues::new(Op::Contains, [value])),
             negated: false,
             input: FormatInput::default(),
         }
@@ -135,11 +135,7 @@ impl<F: FnMut() -> Result<(), AppError>> PrimitiveSink for Match<'_, F> {
             ValueMatcher::Pattern { format, equals } => {
                 format.has_match_with_check(text, equals.as_deref(), self.check)
             }
-            ValueMatcher::Contains(value) => Ok(super::text_any(
-                Some(text),
-                std::slice::from_ref(value),
-                super::Op::Contains,
-            )),
+            ValueMatcher::Contains(values) => Ok(values.matches(Some(text), Op::Contains)),
         }
     }
 }

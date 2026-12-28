@@ -25,7 +25,7 @@ pub use formats::PreparedFormat;
 use ordered::{ordered_matches, OrderedBound};
 pub use tags::TagFilter;
 pub(crate) use tags::TagPredicate;
-use text::ExactValues;
+use text::{ExactValues, TextValues};
 
 #[cfg(feature = "test-support")]
 /// Test instrumentation: regex compilations in this process.
@@ -110,7 +110,7 @@ pub struct PreparedCondition {
     op: Op,
     kind_slot: Option<usize>,
     values: ExactValues,
-    folded_values: Vec<String>,
+    text: TextValues,
     regexes: Vec<Regex>,
     ordered_values: Vec<OrderedBound>,
     datetime_format: Option<Box<DateTimeFormat>>,
@@ -255,22 +255,15 @@ impl PreparedNode {
                 } else {
                     Vec::new()
                 };
-                let folded_values =
-                    if matches!(condition.op, Op::Contains | Op::StartsWith | Op::EndsWith) {
-                        condition
-                            .values
-                            .iter()
-                            .map(|value| fold_case(value).into_owned())
-                            .collect()
-                    } else {
-                        Vec::new()
-                    };
                 Ok(Self::Condition(PreparedCondition {
                     column: condition.column.clone(),
                     op: condition.op,
                     kind_slot: None,
                     values: ExactValues::new(condition.op, &condition.values),
-                    folded_values,
+                    text: TextValues::new(
+                        condition.op,
+                        condition.values.iter().map(String::as_str),
+                    ),
                     regexes,
                     ordered_values,
                     datetime_format: None,
@@ -389,7 +382,7 @@ impl PreparedCondition {
     }
 
     pub(crate) fn contains_text(&self, cell: Option<&str>) -> bool {
-        text_any(cell, &self.folded_values, Op::Contains)
+        self.text.matches(cell, Op::Contains)
     }
 
     /// Evaluate the original textual cell without constructing a JSON row.
@@ -408,77 +401,11 @@ impl PreparedCondition {
                 },
                 matches!(self.op, Op::Ge | Op::Le),
             ),
-            Op::Contains | Op::StartsWith | Op::EndsWith => {
-                text_any(cell, &self.folded_values, self.op)
-            }
+            Op::Contains | Op::StartsWith | Op::EndsWith => self.text.matches(cell, self.op),
             Op::Regex => cell.is_some_and(|text| self.regexes.iter().any(|re| re.is_match(text))),
         };
         Ok(if self.negated { !matched } else { matched })
     }
-}
-
-fn text_any(cell: Option<&str>, values: &[String], op: Op) -> bool {
-    let text = cell.unwrap_or_default();
-    if text.is_ascii() {
-        // ASCII folds one byte to one byte. Folded needles with a non-ASCII
-        // equivalent (for example Kelvin sign) use their ASCII representative.
-        return values
-            .iter()
-            .filter(|value| !value.is_empty() && value.is_ascii())
-            .any(|value| {
-                let hay = text.as_bytes();
-                let needle = value.as_bytes();
-                match op {
-                    Op::Contains => ascii_contains(hay, needle),
-                    Op::StartsWith => hay
-                        .get(..needle.len())
-                        .is_some_and(|part| part.eq_ignore_ascii_case(needle)),
-                    Op::EndsWith => hay
-                        .get(hay.len().saturating_sub(needle.len())..)
-                        .is_some_and(|part| part.eq_ignore_ascii_case(needle)),
-                    _ => unreachable!("text operator"),
-                }
-            });
-    }
-    let hay = fold_case(text);
-    values
-        .iter()
-        .filter(|value| !value.is_empty())
-        .any(|value| match op {
-            Op::Contains => hay.contains(value),
-            Op::StartsWith => hay.starts_with(value),
-            Op::EndsWith => hay.ends_with(value),
-            _ => unreachable!("text operator"),
-        })
-}
-
-/// Find candidate positions before comparing the whole ASCII literal. A
-/// repeated leading byte uses the first different byte as its anchor, avoiding
-/// a full comparison at every position in inputs such as `aaaa...aaab`.
-fn ascii_contains(hay: &[u8], needle: &[u8]) -> bool {
-    if needle.is_empty() {
-        return false;
-    }
-    let Some(last_start) = hay.len().checked_sub(needle.len()) else {
-        return false;
-    };
-    let pivot = if needle.len() > 1 && needle[0] == needle[1] {
-        needle
-            .iter()
-            .position(|&byte| byte != needle[0])
-            .unwrap_or(0)
-    } else {
-        0
-    };
-    let anchor = needle[pivot];
-    // An offset in this slice is also the start of a complete candidate in hay.
-    let candidates = &hay[pivot..pivot + last_start + 1];
-    memchr::memchr2_iter(
-        anchor.to_ascii_lowercase(),
-        anchor.to_ascii_uppercase(),
-        candidates,
-    )
-    .any(|start| hay[start..start + needle.len()].eq_ignore_ascii_case(needle))
 }
 
 fn compile_regex(pattern: &str) -> Result<Regex, EvalError> {

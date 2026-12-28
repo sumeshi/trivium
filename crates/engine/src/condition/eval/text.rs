@@ -174,3 +174,96 @@ impl PreparedNode {
         })
     }
 }
+
+#[derive(Debug, Default)]
+pub(super) struct TextValues {
+    values: Vec<String>,
+    ascii_uncased: bool,
+}
+
+impl TextValues {
+    pub(super) fn new<'a>(op: Op, values: impl IntoIterator<Item = &'a str>) -> Self {
+        if !matches!(op, Op::Contains | Op::StartsWith | Op::EndsWith) {
+            return Self::default();
+        }
+        let values: Vec<_> = values
+            .into_iter()
+            .filter(|value| !value.is_empty())
+            .map(|value| super::fold_case(value).into_owned())
+            .collect();
+        let ascii_uncased = values.iter().all(|value| {
+            value
+                .bytes()
+                .all(|b| b.is_ascii() && !b.is_ascii_alphabetic())
+        });
+        Self {
+            values,
+            ascii_uncased,
+        }
+    }
+
+    pub(super) fn matches(&self, cell: Option<&str>, op: Op) -> bool {
+        let text = cell.unwrap_or_default();
+        if !self.ascii_uncased && text.is_ascii() {
+            return self
+                .values
+                .iter()
+                .filter(|value| value.is_ascii())
+                .any(|value| {
+                    let hay = text.as_bytes();
+                    let needle = value.as_bytes();
+                    match op {
+                        Op::Contains => ascii_contains(hay, needle),
+                        Op::StartsWith => hay
+                            .get(..needle.len())
+                            .is_some_and(|part| part.eq_ignore_ascii_case(needle)),
+                        Op::EndsWith => hay
+                            .get(hay.len().saturating_sub(needle.len())..)
+                            .is_some_and(|part| part.eq_ignore_ascii_case(needle)),
+                        _ => unreachable!("text operator"),
+                    }
+                });
+        }
+        // ASCII digits and punctuation are unchanged by Unicode case folding.
+        let hay = if self.ascii_uncased {
+            std::borrow::Cow::Borrowed(text)
+        } else {
+            super::fold_case(text)
+        };
+        self.values.iter().any(|value| match op {
+            Op::Contains => hay.contains(value),
+            Op::StartsWith => hay.starts_with(value),
+            Op::EndsWith => hay.ends_with(value),
+            _ => unreachable!("text operator"),
+        })
+    }
+}
+
+/// Find candidate positions before comparing the whole ASCII literal. A
+/// repeated leading byte uses the first different byte as its anchor, avoiding
+/// a full comparison at every position in inputs such as `aaaa...aaab`.
+fn ascii_contains(hay: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    let Some(last_start) = hay.len().checked_sub(needle.len()) else {
+        return false;
+    };
+    let pivot = if needle.len() > 1 && needle[0] == needle[1] {
+        needle
+            .iter()
+            .position(|&byte| byte != needle[0])
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let anchor = needle[pivot];
+    // An offset in this slice is also the start of a complete candidate in hay.
+    let candidates = &hay[pivot..pivot + last_start + 1];
+    memchr::memchr2_iter(
+        anchor.to_ascii_lowercase(),
+        anchor.to_ascii_uppercase(),
+        candidates,
+    )
+    .any(|start| hay[start..start + needle.len()].eq_ignore_ascii_case(needle))
+}
