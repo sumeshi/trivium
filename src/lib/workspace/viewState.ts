@@ -2,7 +2,6 @@ import type { EditorGroup, EditorNode } from "../stores/condition";
 import type { ViewState } from "../types";
 import type { ColumnDisplayFormat } from "../columns/columnDisplay";
 import { cloneGroupFilter, type SavedGroupFilter } from "../analysis/grouping.ts";
-import { sameColumnOrder } from "../filters/searchScope.ts";
 import { cloneFormat, sameFormatDefinition } from "../patterns/formats.ts";
 
 export interface HistoryEntry {
@@ -23,17 +22,27 @@ export interface SavedView extends Omit<ViewState, "condition" | "columnFormats"
 
 const HISTORY_LIMIT = 50;
 
-// Only history entries share unchanged column lists. The editor always gets its own copy.
+// Only history entries share unchanged lists. The editor always gets its own copy.
+function snapshotList(values: string[], previous?: string[]): string[] {
+  if (previous?.length !== values.length) return [...values];
+  for (let i = 0; i < values.length; i++) {
+    if (values[i] !== previous[i]) return [...values];
+  }
+  return previous;
+}
+
 export function cloneTree(tree: EditorGroup, previous?: EditorGroup): EditorGroup {
   const children = tree.children.map((node, index) => {
     const prior = previous?.children[index];
     if (node.type === "group") return cloneTree(node, prior?.type === "group" ? prior : undefined);
     if (node.type === "format") {
-      const columns = prior?.type === "format" && sameColumnOrder(node.columns, prior.columns)
-        ? prior.columns : [...node.columns];
+      const columns = snapshotList(node.columns, prior?.type === "format" ? prior.columns : undefined);
       return { ...node, columns, format: cloneFormat(node.format) };
     }
-    if (node.type === "condition" && node.sourceValues) return { ...node, sourceValues: [...node.sourceValues] };
+    if (node.type === "condition" && node.sourceValues) {
+      const sourceValues = snapshotList(node.sourceValues, prior?.type === "condition" ? prior.sourceValues : undefined);
+      return { ...node, sourceValues };
+    }
     return { ...node };
   });
   const copy = { ...tree, children };

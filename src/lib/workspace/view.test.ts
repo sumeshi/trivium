@@ -56,15 +56,14 @@ test("workspace snapshots capture owned controls/history/IDs and flush a stable 
   workspace.frozenThrough.set("");
   workspace.registerLoadedPage(0, 0, [normalizeRow({ row_index: 2,
     cells: { c1: { truncated: false, length: Array.from("never retain this row").length,  kind: "string", text: "never retain this row" } }, flag: "", memo: "", tags: [], bookmarked: false })]);
-  const snapshot = view.snapshotSession()!;
+  const snapshot = view.snapshotSession("switch")!;
   workspace.appliedResultStatus.set("ready");
   workspace.toggleRowSelection(2);
   assert.deepEqual(get(workspace.rowSelection).ids, new Set([4567]));
   workspace.rememberOffset(1);
   workspace.search.set("later");
-  const saving = view.flushPersist(snapshot.projectId, "switch", snapshot.view);
   workspace.dispose();
-  await saving;
+  await snapshot.saving;
   assert.equal(snapshot.view.search, "query");
   assert.equal(snapshot.view.logicalRow, 2999);
   assert.equal(snapshot.view.sortDirection, "desc");
@@ -83,6 +82,22 @@ test("workspace snapshots capture owned controls/history/IDs and flush a stable 
   });
   assert.equal((writes[0].condition!.children as unknown[]).length, 1);
   assert.equal(view.snapshotSession(), null);
+});
+
+test("a tab switch checks and saves a single serialization of its own snapshot", async t => {
+  const { workspace, view, writes } = setup();
+  view.markRestored(null);
+  const stringify = t.mock.method(JSON, "stringify");
+  for (const search of ["", "edited"]) {
+    workspace.search.set(search);
+    const session = view.snapshotSession("switch")!;
+    assert.equal(session.canReload, search === "");
+    assert.ok(session.saving);
+    await session.saving;
+    assert.equal(stringify.mock.calls.filter(({ arguments: [state] }) => state === session.view).length, 1);
+  }
+  assert.deepEqual(writes.map(state => state.search), ["edited"]);
+  workspace.dispose();
 });
 
 test("saved views restore only edited widths over the project's defaults", () => {
@@ -650,7 +665,7 @@ test("a pending autosave and its final flush share one failure notice unless clo
       throw Error("Storage offline");
     } }, id);
     const autosave = view.flushPersist(id);
-    const final = view.flushPersist(id, switching ? "switch" : "close");
+    const final = switching ? view.snapshotSession("switch")!.saving! : view.flushPersist(id, "close");
     if (switching) workspace.dispose();
     gate.resolve();
     await assert.rejects(final, /Storage offline/);

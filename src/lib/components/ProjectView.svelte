@@ -72,7 +72,7 @@
   export let reloadView = false;
   export let session: WorkspaceSession | null = null;
   export let bulkEditor: ReturnType<typeof createBulkEditor> | undefined = undefined;
-  export let onSessionSnapshot: (session: WorkspaceSession, saving?: Promise<void>) => void = () => {};
+  export let onSessionSnapshot: (session: WorkspaceSession) => void = () => {};
   export let notifyViewSave: ViewSaveNotice;
   export let tabName: (id: string) => string;
   export let closing = false;
@@ -193,8 +193,8 @@
   export const captureViewport = view.captureViewport;
   view.watch();
 
-  export function snapshotSession(): WorkspaceSession | null {
-    const snapshot = view.snapshotSession();
+  export function snapshotSession(mode: 'capture' | 'switch' = 'capture'): WorkspaceSession | null {
+    const snapshot = view.snapshotSession(mode);
     if (snapshot) {
       const cached = session?.projectId === snapshot.projectId ? session : null;
       snapshot.extractPanel = filterControls?.snapshotExtraction() ?? cached?.extractPanel;
@@ -489,11 +489,8 @@
   };
 
   onDestroy(() => {
-    const snapshot = snapshotSession();
-    if (snapshot) {
-      const saving = closePrepared || temporary ? undefined : flushPersist(snapshot.projectId, 'switch', snapshot.view);
-      onSessionSnapshot(snapshot, saving);
-    }
+    const snapshot = snapshotSession(closePrepared ? 'capture' : 'switch');
+    if (snapshot) onSessionSnapshot(snapshot);
     destroyed = true;
     workspace.dispose();
   });

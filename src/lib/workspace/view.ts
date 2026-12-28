@@ -114,22 +114,28 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
   };
   // Tab snapshots own their Rules. The write queue takes its own copy at admission.
   const buildViewState = (logicalRow?: number) => projectView(logicalRow, cloneTree(get(workspace.conditionTree)));
-  const snapshotSession = (): WorkspaceSession | null => {
+  const snapshotSession = (mode: "capture" | "switch" = "capture"): WorkspaceSession | null => {
     const projectId = get(workspace.currentProjectId);
     if (disposed || !options.isReady() || !projectId) return null;
     const viewport = viewportSnapshot();
     const queryError = get(workspace.queryError);
     const view = buildViewState(viewport.logicalRow);
     workspace.rememberOffset(viewport.logicalRow);
-    return {
+    const session: WorkspaceSession = {
       projectId, view, rowSelection: get(workspace.rowSelection),
       selectionSignature: viewport.signature, history: workspace.snapshotHistory(),
       qualifiedSearch: get(workspace.qualifiedSearch),
       ...(queryError?.cancelled ? { cancelledSearchPage: queryError.page } : {}),
-      scrollLeft: viewport.scrollLeft, writable: canSave(), writer,
-      canReload: persistent && !latest && writer.revision !== null && writer.baseline === JSON.stringify(view),
+      scrollLeft: viewport.scrollLeft, writable: canFlush(projectId), writer, canReload: false,
       ...(viewport.viewport ? { viewport: { ...viewport.viewport } } : {}),
     };
+    const switching = mode === "switch" && session.writable;
+    if (switching || (persistent && !latest && writer.revision !== null)) {
+      const signature = JSON.stringify(view);
+      session.canReload = !latest && writer.baseline === signature;
+      if (switching) session.saving = persist(projectId, "switch", view, signature);
+    }
+    return session;
   };
   const markRestored = (session: WorkspaceSession | null) => {
     if (!session || writer.baseline === JSON.stringify(session.view)) {
@@ -144,11 +150,9 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       writer.baseline = JSON.stringify({ ...state, logicalRow: actual });
     }
   };
-  const flushPersist = async (projectId: string | null, mode: "idle" | "close" | "switch" = "idle", snapshot?: ViewState) => {
-    if (!canFlush(projectId)) return;
+  const persist = async (projectId: string, mode: "idle" | "close" | "switch", state: ViewState,
+    signature = JSON.stringify(state)) => {
     const notifyOnError = mode !== "close";
-    const state = snapshot ?? projectView();
-    const signature = JSON.stringify(state);
     // The write owns its notification even when autosave and teardown await it together.
     if (!latest && (writer.baseline === signature || writer.rejected === signature)) return;
     if (latest?.signature !== signature) {
@@ -168,6 +172,9 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     }
     if (mode !== "idle") return latest.saving;
     await latest.saving.catch(error => console.error("[view] failed to save view state:", error));
+  };
+  const flushPersist = async (projectId: string | null, mode: "idle" | "close" = "idle") => {
+    if (canFlush(projectId)) return persist(projectId, mode, projectView());
   };
   const schedulePersist = () => {
     if (suspended || !canSave()) return;

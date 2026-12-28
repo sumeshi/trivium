@@ -260,11 +260,11 @@ The project stays in Recent either way.`,
       ?? bulkDraftMessage($projectState.openProjectIds, canWait);
   }
 
-  const retainUnmountedSession = (session: WorkspaceSession, saving?: Promise<void>) => {
+  const retainUnmountedSession = (session: WorkspaceSession) => {
     if (!appDestroyed && retainedTabs.has(session.projectId)) {
-      sessions.set(session.projectId, saving ? { ...session, saving } : session);
+      sessions.set(session.projectId, session);
     }
-    void saving?.catch(() => {});
+    void session.saving?.catch(() => {});
   };
 
   const viewSaveMessage = (message: string, projectId: string) =>

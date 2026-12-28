@@ -316,7 +316,7 @@ const backend={loadViewState:async args=>{loads.push(args.projectId);return {sta
   annotated_total:0,annotated_filtered:0,annotation_revision:0})};
 const snapshots=[];
 const project=await mountHeadless(Project,{projectDetail:detail,backend,temporary:true,
- onSessionSnapshot:(snapshot,saving)=>snapshots.push({snapshot,saving})});
+ onSessionSnapshot:snapshot=>snapshots.push(snapshot)});
 await settle();
 const {workspace}=project.$capture_state();
 assert.equal(loads.length,0,'a temporary project does not read view_state');
@@ -335,9 +335,9 @@ assert.deepEqual(writes,[],'teardown must not write temporary view_state');
 assert.ok(snapshots.length>0);
 const last=snapshots.at(-1);
 assert.equal(last.saving,undefined);
-assert.equal(last.snapshot.view.search,'kept in memory');
+assert.equal(last.view.search,'kept in memory');
 const restored=await mountHeadless(Project,{projectDetail:detail,backend,temporary:true,
- session:last.snapshot});
+ session:last});
 await settle();
 assert.equal(get(restored.$capture_state().workspace.search),'kept in memory',
  'switching back to a temporary tab restores its session view');

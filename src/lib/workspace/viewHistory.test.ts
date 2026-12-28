@@ -97,6 +97,34 @@ test("nested rules share unchanged columns only inside history and keep reordere
   assert.deepEqual(columns(get(history.historyRestore)!.tree), ["b", "a"]);
 });
 
+test("history shares unchanged preset values without sharing the editor's mutable list", () => {
+  const history = createViewHistory();
+  const tree = presetCondition({ column: "c1", op: "in", values: ["a,b", "c"], negated: false });
+  assert.ok(tree);
+  const values = (root: EditorGroup) => {
+    const rule = root.children[0];
+    assert.equal(rule.type, "condition");
+    return rule.sourceValues!;
+  };
+  history.resetHistory(tree, 0);
+  tree.children.push(...filtered().children);
+  history.recordAppliedCondition(0, tree, 0);
+  const [first, second] = history.snapshotHistory().entries;
+  assert.equal(values(first.condition), values(second.condition));
+  assert.notEqual(values(first.condition), values(tree));
+
+  // Different literal boundaries can produce the same comma-separated text.
+  values(tree).splice(0, 2, "a", "b,c");
+  history.recordAppliedCondition(0, tree, 0);
+  history.goBack();
+  const restored = values(get(history.historyRestore)!.tree);
+  assert.deepEqual(restored, ["a,b", "c"]);
+  restored.pop();
+  assert.deepEqual(values(first.condition), ["a,b", "c"]);
+  history.goForward();
+  assert.deepEqual(values(get(history.historyRestore)!.tree), ["a", "b,c"]);
+});
+
 test("format validation and exact-value mode changes are structural while value typing is coalesced", () => {
   const conditions = createConditionState();
   const history = createViewHistory();
