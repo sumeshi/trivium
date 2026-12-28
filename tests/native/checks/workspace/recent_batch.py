@@ -29,6 +29,14 @@ def verify_recent_batch(web, root: Path, evidence: Path) -> None:
     finally:
         web.script("window.__recoveryPicker.restore();delete window.__recoveryPicker;")
     web.named("Preview import", ".workspace-drawer")
+    for event in ("scroll", "resize"):
+        web.named("Choose columns to import", ".workspace-drawer")
+        web.node("#import-columns input:focus")
+        web.script("""
+          const target = arguments[0] === 'resize' ? window : document.querySelector('.drawer-content');
+          target.dispatchEvent(new Event(arguments[0]));
+        """, event)
+        web.node(".import-preview .column-picker button[aria-expanded=false]:focus")
     web.named("Choose columns to import", ".workspace-drawer")
     web.tap(web.node('#import-columns label[title="Raw"]'))
     web.press("\ue00c")

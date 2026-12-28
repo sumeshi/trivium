@@ -77,8 +77,13 @@
     document.addEventListener('focusin', outside, { signal });
     document.addEventListener('keydown', escape, { capture: true, signal });
     if (compact) {
-      document.addEventListener('scroll', outside, { capture: true, signal });
-      window.addEventListener('resize', () => open = false, { signal });
+      const onLayoutChange = (event: Event) => {
+        if (event.target instanceof Node && picker.contains(event.target)) return;
+        if (panel.contains(document.activeElement)) dismiss();
+        else open = false;
+      };
+      document.addEventListener('scroll', onLayoutChange, { capture: true, signal });
+      window.addEventListener('resize', onLayoutChange, { signal });
     }
     return { destroy: () => controller.abort() };
   }
