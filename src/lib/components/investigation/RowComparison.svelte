@@ -171,7 +171,8 @@
         <tbody>
           {#each shown as id (id)}
             {@const render = inView.has(id) || typeof IntersectionObserver === 'undefined'}
-            <tr data-column-id={id} use:observeField>
+            <tr data-column-id={id} use:observeField
+              class:long={!render && visible.some(p => (p.cells[id]?.text?.length ?? 0) > 1024)}>
               <td class="field" class:pending={!render}>{labels.get(id)}</td>
               {#if render}
                 {@const mixed = visible.some(p => p.cells[id]?.text != null && p.cells[id].kind !== 'string')}
@@ -183,7 +184,7 @@
                   {:else}{part.text}{/if}{/each}</td>
                 {/each}
               {:else}
-                <td colspan={visible.length} class:long={visible.some(p => (p.cells[id]?.text?.length ?? 0) > 4096)}></td>
+                <td colspan={visible.length}></td>
               {/if}
             </tr>
           {:else}

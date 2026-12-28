@@ -344,6 +344,29 @@ try {
 } finally { panel.$destroy(); }
 `));
 
+test('only unseen comparison rows reserve height for long values', () => runSvelteTest(String.raw`
+const render=await renderTemplate('investigation/RowComparison',source=>source
+  .replace(/import \{ useWorkspace \} from [^;]+;/,'const useWorkspace=()=>({createReadScope:()=>({dispose(){}})});')
+  .replace(/import (PanelError|ColumnPicker) from [^;]+;/g,'const $1=()=>{};')
+  .replace('</script>','rows=backend.rows; fields=columns;</script>'));
+const columns=['short','long'];
+const cell=text=>({kind:'string',text});
+const props={
+  projectDetail:{columns,project:{meta:{id:'case',columns:columns.map(id=>({id,label:id}))}}},
+  snapshot:{selectedCount:2,query:{},selection:{ids:new Set([0,1])}},
+  backend:{rows:[
+    {index:0,cells:{short:cell('a'),long:cell('b')}},
+    {index:1,cells:{short:cell('x'.repeat(1024)),long:cell('y'.repeat(3800))}},
+  ]},
+};
+globalThis.IntersectionObserver=class {};
+const pending=render(props);
+assert.match(pending,/<tr [^>]*data-column-id="long"[^>]*class="[^"]*\blong\b/);
+assert.doesNotMatch(pending,/<tr [^>]*data-column-id="short"[^>]*class="[^"]*\blong\b/);
+delete globalThis.IntersectionObserver;
+assert.doesNotMatch(render(props),/<tr [^>]*class="[^"]*\blong\b/);
+`));
+
 test('closing the comparison picker with the original fields keeps the current page', () => runSvelteTest(String.raw`
 const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
 const workspace=globalThis.__workspace=createWorkspaceController();
