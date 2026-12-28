@@ -237,7 +237,6 @@ fn write_source(
         let mut written = 0usize;
         while let Some(batch) = reader.next_with_job(job) {
             let batch = batch.map_err(AppError::from)?;
-            let mut local = Vec::new();
             let mut ids = Vec::new();
             let mut batch_ranks = Vec::new();
             for row in 0..batch.frame.height() {
@@ -250,7 +249,6 @@ fn write_source(
                         .map(|(rank, _)| rank)
                 };
                 if let Some(rank) = rank {
-                    local.push(row as IdxSize);
                     ids.push(id);
                     batch_ranks.push(rank);
                 }
@@ -260,10 +258,24 @@ fn write_source(
                 let (count, mut output) =
                     annotations::read_columns(tx.as_ref(), &ids[start..], &plan, job)?;
                 let end = start + count;
-                let selected = batch
-                    .frame
-                    .take(&IdxCa::from_slice("".into(), &local[start..end]))
-                    .context("failed to select export batch")?;
+                let rows = &ids[start..end];
+                let (&first, &last) = rows
+                    .first()
+                    .zip(rows.last())
+                    .context("empty export batch")?;
+                // The scan collects unique IDs in source order even for sorted exports.
+                let selected = if last - first + 1 == count {
+                    batch.frame.slice((first - batch.offset) as i64, count)
+                } else {
+                    let indices = IdxCa::from_iter_values(
+                        "".into(),
+                        rows.iter().map(|id| (id - batch.offset) as IdxSize),
+                    );
+                    batch
+                        .frame
+                        .take(&indices)
+                        .context("failed to select export batch")?
+                };
                 for field in &fields {
                     output.push(super::csv_fields::export_column(
                         &selected,
