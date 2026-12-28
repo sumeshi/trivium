@@ -157,7 +157,7 @@ Use IDs for columns and arrays of IDs for column lists. For `histogram` and `tim
 - `dupes` returns every occurrence of repeated keys in `duplicates` mode or singletons in `unique` mode.
 - For `diff`, verify that each key ID identifies the intended field in both projects. `changed` means the key’s counts differ. `key_kinds` identifies non-string fields. The CSV uses JSON literals for typed keys and leaves missing fields blank.
 
-Exact groups, `dupes`, and `diff` preserve types and whitespace. Only groups combine missing and null values. To filter a typed result, use `eq` on the original text (`value` in `stats`, `label` in `group_tree`) and `kind` on `valueKind`.
+Exact groups, `dupes`, and `diff` preserve types and whitespace. To filter a typed result, use `eq` on the original text (`value` in `stats`, `label` in `group_tree`) and `kind` on `valueKind`. Groups combine missing and null values under `{"label":"","valueKind":"null"}`. For that group, use only `kind` with `"values":["missing","null"]`.
 
 ### Export and edits
 

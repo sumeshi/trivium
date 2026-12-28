@@ -68,7 +68,7 @@ test("invalid stored group settings cannot claim unrelated rules or widen the sa
   const source = createConditionState();
   source.filterByValue(columns[0], "manual");
   const manualId = get(source.conditionTree).children[0].id;
-  source.filterByGroupPath([columns[0]], [{ label: "alpha", value: "alpha", count: 1, children: [] }]);
+  source.filterByGroupPath([columns[0]], [{ label: "alpha" }]);
   const owned = source.snapshotGroupFilter()!;
   const wire = stored({ condition: get(source.conditionTree) as unknown as Record<string, unknown>, groupPanel: {
     open: true, columns: [columns[0]], granularities: {}, sortBy: "count", sortDirection: "desc",

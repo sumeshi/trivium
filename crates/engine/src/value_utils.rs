@@ -68,7 +68,7 @@ pub fn anyvalue_to_json(value: &AnyValue) -> Value {
     }
 }
 
-/// The representative key returned by grouping and diff.
+/// The representative key returned by diff.
 pub(crate) fn analysis_value(value: &AnyValue, text: &str) -> Value {
     match value {
         // A bare physical date/timestamp number would lose its storage unit.

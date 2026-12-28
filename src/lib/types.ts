@@ -68,11 +68,8 @@ export type HistogramBucket = Wire.HistogramBucket;
 export type Histogram = Omit<Wire.Histogram, "kind"> & { kind: ColumnKind };
 export type TimeSpan = Wire.TimeSpan;
 export type TimeAnalysis = Wire.TimeAnalysis;
-export type GroupTreeNode = Omit<Wire.GroupTreeNode, "value" | "children"> & {
-  value: unknown;
-  children: GroupTreeNode[];
-};
-export type GroupTreeResponse = Omit<Wire.GroupTreeResponse, "nodes"> & { nodes: GroupTreeNode[] };
+export type GroupTreeNode = Wire.GroupTreeNode;
+export type GroupTreeResponse = Wire.GroupTreeResponse;
 export type BulkCount = Pick<Wire.BulkCount, "count" | "previewToken">;
 export type BulkApplied = Pick<Wire.BulkApplied, "updated">;
 export type JobInfo = Wire.JobInfo;

@@ -1,6 +1,6 @@
 import { writable } from "svelte/store";
 import { rootGroup, type EditorGroup } from "./condition.ts";
-import { cloneGroupFilter, type GroupFilterSnapshot } from "../analysis/grouping.ts";
+import { cloneGroupFilter, type SavedGroupFilter } from "../analysis/grouping.ts";
 import {
   cloneTree,
   emptyHistory,
@@ -15,7 +15,7 @@ export interface HistoryRestore {
   projectId: string | null;
   tree: EditorGroup;
   offset: number;
-  groupFilter?: GroupFilterSnapshot;
+  groupFilter?: SavedGroupFilter;
 }
 
 /** History has the same lifetime as its investigation. */
@@ -60,7 +60,7 @@ export function createViewHistory(currentViewRow?: () => number) {
     previousOffset: number,
     tree: EditorGroup,
     nextOffset: number,
-    groupFilter: GroupFilterSnapshot | null = null,
+    groupFilter: SavedGroupFilter | null = null,
   ): void {
     history = pushApplied(history, tree, previousOffset, nextOffset, groupFilter);
     publish();

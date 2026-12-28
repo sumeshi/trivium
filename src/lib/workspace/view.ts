@@ -7,12 +7,12 @@ import { cloneTree, type SavedView } from "./viewState.ts";
 import { saveWorkspaceView, waitForWorkspaceSave } from "./session.ts";
 import { rootGroup } from "../stores/condition.ts";
 import { restoreView } from "./viewStateMapping.ts";
-import { pruneGroupGranularities, type GroupPanelState } from "../analysis/grouping.ts";
+import { pruneGroupGranularities, type SavedGroupPanel } from "../analysis/grouping.ts";
 
 interface ViewOptions {
   backend: Backend;
   isReady: () => boolean;
-  groupPanel?: () => GroupPanelState | undefined;
+  groupPanel?: () => SavedGroupPanel | undefined;
   logicalRow: () => number;
   scrollLeft: () => number;
   signature: () => string;
@@ -93,7 +93,6 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       ...panel,
       columns: [...panel.columns],
       granularities: pruneGroupGranularities(panel.columns, panel.granularities),
-      filter: panel.filter ? { ids: panel.filter.ids, selection: panel.filter.selection } : null,
     };
     return {
       search: get(workspace.search),

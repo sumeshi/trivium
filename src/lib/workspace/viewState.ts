@@ -1,14 +1,14 @@
 import type { EditorGroup, EditorNode } from "../stores/condition";
 import type { ViewState } from "../types";
 import type { ColumnDisplayFormat } from "../columns/columnDisplay";
-import { cloneGroupFilter, type GroupFilterSnapshot } from "../analysis/grouping.ts";
+import { cloneGroupFilter, type SavedGroupFilter } from "../analysis/grouping.ts";
 import { sameColumnOrder } from "../filters/searchScope.ts";
 import { cloneFormat, sameFormatDefinition } from "../patterns/formats.ts";
 
 export interface HistoryEntry {
   readonly condition: EditorGroup;
   readonly offset: number;
-  readonly groupFilter?: GroupFilterSnapshot;
+  readonly groupFilter?: SavedGroupFilter;
 }
 
 export interface History {
@@ -75,7 +75,7 @@ export function pushApplied(
   condition: EditorGroup,
   previousOffset: number,
   nextOffset: number,
-  groupFilter: GroupFilterSnapshot | null = null,
+  groupFilter: SavedGroupFilter | null = null,
 ): History {
   const current = history.entries[history.index];
   const tree = cloneTree(condition, current?.condition);

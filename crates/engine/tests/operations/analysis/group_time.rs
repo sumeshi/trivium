@@ -8,7 +8,7 @@ use trivium_engine::{
     analysis::group_time::GroupGranularity,
     condition::{Condition, Group, GroupKind, Node, Op},
     jobs::JobContext,
-    models::ProjectMeta,
+    models::{CellKind, ProjectMeta},
     ops::{
         self,
         group::{open_group_csv, GroupTreeNode, GroupTreePayload, GroupTreeResponse},
@@ -121,11 +121,13 @@ fn nested_day_groups_share_offsets_and_drill_down_across_nanosecond_edges() {
     )
     .unwrap();
     for node in &days.nodes {
-        let raw_string = node.range.is_none() && !node.value.is_null();
-        assert_eq!(
-            node.value_kind,
-            raw_string.then_some(trivium_engine::models::CellKind::String)
-        );
+        if node.range.is_some() {
+            assert_eq!(node.value_kind, None);
+        } else if node.count == 2 {
+            assert_eq!(node.value_kind, Some(CellKind::Null));
+        } else {
+            assert_eq!(node.value_kind, Some(CellKind::String));
+        }
     }
     let response = ops::group::group_tree(
         &store,
@@ -193,7 +195,7 @@ fn nested_day_groups_share_offsets_and_drill_down_across_nanosecond_edges() {
         alpha
             .children
             .iter()
-            .find(|child| child.value == Value::Null)
+            .find(|child| child.value_kind == Some(CellKind::Null))
             .unwrap()
             .count,
         2
@@ -675,7 +677,7 @@ fn calendar_regrouping_recognizes_only_the_generated_missing_label() {
     assert!(samples[0].iso.is_some());
     let tree = ops::group::group_tree(&store, days(exact.id, column.clone())).unwrap();
     let marker = tree.nodes.iter().find(|n| n.range.is_none()).unwrap();
-    assert!(marker.value.is_null());
+    assert_eq!(marker.value_kind, Some(CellKind::Null));
     assert_eq!(
         query_total(&store, exact.id, Some(predicate(column, Op::Kind, "null"))),
         1

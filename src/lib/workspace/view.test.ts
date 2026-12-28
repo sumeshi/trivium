@@ -9,7 +9,7 @@ import { restoreView } from "./viewStateMapping.ts";
 import { normalizeRow } from "../table/state.ts";
 import { ERROR_MESSAGES } from "../errors.ts";
 import { flushAllSaves } from "./saveDrain.ts";
-import type { GroupPanelState } from "../analysis/grouping.ts";
+import type { SavedGroupPanel } from "../analysis/grouping.ts";
 
 function detail(id: string): LoadProjectResponse {
   return { project: { meta: { description: null, source_sha256: null, source_file_name: null, source_format: null, source_size: null, source_path: null, created_with_version: "0.8.0", has_json_types: false, columns: [], id, name: id, created_at: "2026", total_records: 5199, flagged_records: 0 } }, columns: ["c1"], column_max_chars: {},
@@ -20,7 +20,7 @@ function saved(search = "restored"): ViewState {
     condition: { type: "group", id: "root", kind: "and", collapsed: false, children: [] },
     sortKey: "c1", sortDirection: "desc", hiddenColumns: [], columnWidths: { c1: 155 }, logicalRow: 2999 };
 }
-function setup(api: Partial<Backend> = {}, id = "view-test", groupPanel?: () => GroupPanelState) {
+function setup(api: Partial<Backend> = {}, id = "view-test", groupPanel?: () => SavedGroupPanel) {
   const writes: ViewState[] = [], notices: string[] = [];
   const backend = { loadViewState: async () => ({ state: null, status: "missing", revision: "loaded" }),
     saveViewState: async ({ state }: { state: ViewState }) => { writes.push(state); return "saved"; }, ...api } as Backend;
@@ -151,7 +151,7 @@ test("All data columns persists a reset even when every preset column is already
 
 test("removing the last group level keeps the time column and sort preferences", async () => {
   const panel = { open: false, columns: [], granularities: {}, filter: null,
-    timeColumn: "c1", sortBy: "name", sortDirection: "asc" } satisfies GroupPanelState;
+    timeColumn: "c1", sortBy: "name", sortDirection: "asc" } satisfies SavedGroupPanel;
   const { view, workspace, writes } = setup({}, "no-levels", () => panel);
   assert.deepEqual(view.snapshotSession()?.view.groupPanel, panel);
   await view.flushPersist("no-levels");
@@ -164,7 +164,7 @@ test("closed-tab group settings and exact ownership round-trip with the saved vi
     sortBy: "name", sortDirection: "asc", filter: source.workspace.snapshotGroupFilter() }));
   source.workspace.filterByValue("c1", "independent");
   const manual = get(source.workspace.conditionPayload);
-  source.workspace.filterByGroupPath(["c1"], [{ label: "1", value: "1", valueKind: "string", quoted: true, count: 1, children: [] }]);
+  source.workspace.filterByGroupPath(["c1"], [{ label: "1", valueKind: "string", quoted: true }]);
   const ownership = source.workspace.snapshotGroupFilter()!;
   const grouped = get(source.workspace.conditionPayload);
   const session = source.view.snapshotSession()!;

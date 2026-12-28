@@ -177,7 +177,7 @@ export type ProjectWarning = { project_id: string | null, message: string, };
 export type ProjectListing = { projects: Array<ProjectSummary>, warnings: Array<ProjectWarning>, };
 export type GroupSortKey = "count" | "name";
 export type GroupSortDirection = "asc" | "desc";
-export type SavedGroupNode = { label: string, value: string | null, count: number, children: [], valueKind?: CellKind, quoted?: boolean, range?: GroupTimeRange, };
+export type SavedGroupNode = { label: string, valueKind?: CellKind, quoted?: boolean, range?: GroupTimeRange, };
 export type GroupSelection = { columns: Array<string>, path: Array<SavedGroupNode>, };
 export type SavedGroupFilter = { ids: Array<string>, selection: GroupSelection, };
 export type SavedGroupPanel = { open: boolean, columns: Array<string>, granularities: Record<string, GroupGranularity>, timeColumn?: string, sortBy: GroupSortKey, sortDirection: GroupSortDirection, filter: SavedGroupFilter | null, };
@@ -573,7 +573,7 @@ export type TimeAnalysis = { column: string, missing: number, invalid: number, g
 export type GroupGranularity = "exact" | "year" | "month" | "day" | "hour" | "minute";
 export type GroupTimeRange = { start: string, end: string, };
 export type GroupOccurrence = { timestamp: string, rowIndex: number, };
-export type GroupTreeNode = { valueKind?: CellKind, quoted?: boolean, value: JsonValue, label: string, count: number, children: Array<GroupTreeNode>, range?: GroupTimeRange, first?: GroupOccurrence, last?: GroupOccurrence, };
+export type GroupTreeNode = { valueKind?: CellKind, quoted?: boolean, label: string, count: number, children: Array<GroupTreeNode>, range?: GroupTimeRange, first?: GroupOccurrence, last?: GroupOccurrence, };
 export type GroupTreeResponse = { columns: Array<string>, nodes: Array<GroupTreeNode>, total: number, result_token?: string, datetimeFormats?: { [key in string]?: string | null }, };
 export type BulkAnnotatePayload = { projectId: string,
 /**

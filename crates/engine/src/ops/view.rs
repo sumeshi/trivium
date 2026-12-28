@@ -294,9 +294,10 @@ fn normalize_group_panel(panel: &mut SavedGroupPanel, known: &HashSet<&str>) -> 
     selection.path.iter().all(|node| {
         bytes += node.label.len();
         bytes <= MAX_LABEL_BYTES
-            && node.value.as_ref().is_none_or(|value| value == &node.label)
+            && node.value_kind != Some(CellKind::Missing)
+            && (node.value_kind != Some(CellKind::Null) || node.label.is_empty())
             && (!node.quoted || node.value_kind == Some(CellKind::String))
-            && (1..=MAX_SAFE_INTEGER).contains(&(node.count as u64))
+            && (node.range.is_none() || node.value_kind.is_none())
             && node
                 .range
                 .as_ref()

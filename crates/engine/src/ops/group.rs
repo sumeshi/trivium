@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use polars::prelude::{AnyValue, Series};
+use polars::prelude::Series;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -15,7 +15,7 @@ use crate::jobs::JobContext;
 use crate::models::{CellKind, ProjectMeta};
 use crate::source_identity::DataRevision;
 use crate::store::ProjectsStore;
-use crate::value_utils::{analysis_value, anyvalue_text, json_kind};
+use crate::value_utils::{anyvalue_text, json_kind};
 
 use super::analysis_data::{AnalysisSource, MatchScope};
 use super::query::{QuerySpec, ResultRequest};
@@ -56,7 +56,6 @@ pub struct GroupTreeNode {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub quoted: bool,
-    pub value: serde_json::Value,
     pub label: String,
     pub count: usize,
     pub children: Vec<GroupTreeNode>,
@@ -263,10 +262,6 @@ fn build_tree(
                 path.push(if let Some(time) = time {
                     GroupValue::Time(time)
                 } else {
-                    let original = match value {
-                        AnyValue::String(_) | AnyValue::StringOwned(_) => None,
-                        _ => Some(analysis_value(&value, &label)),
-                    };
                     let tag = if value.is_null() {
                         json_kind::CSV
                     } else {
@@ -275,7 +270,6 @@ fn build_tree(
                     let kind = group_cell_kind(json_kind::cell_kind(tag, &value)?);
                     GroupValue::Exact {
                         label: label.into_owned(),
-                        value: original,
                         kind,
                         tag,
                     }
@@ -332,9 +326,10 @@ fn group_cell_kind(kind: CellKind) -> CellKind {
 fn to_response(node: GroupNode, observation_format: SecondsFormat) -> GroupTreeNode {
     GroupTreeNode {
         tag: node.tag,
-        value_kind: (node.tag != json_kind::CSV).then_some(node.kind),
+        // Untyped CSV cells need no type predicate, except for the shared absent bucket.
+        value_kind: (node.kind == CellKind::Null || node.tag != json_kind::CSV)
+            .then_some(node.kind),
         quoted: node.tag == json_kind::STRING && json_kind::quote_string(&node.label),
-        value: node.value,
         label: node.label,
         count: node.count,
         children: node

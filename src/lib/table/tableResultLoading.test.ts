@@ -276,7 +276,7 @@ const state={search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,
  sortKey:null,sortDirection:'asc',hiddenColumns:[],columnWidths:{},logicalRow:0,
  condition:{type:'group',id:'root',kind:'and',collapsed:false,children:rules},
  groupPanel:{open:true,columns:['c1'],granularities:{},sortBy:'name',sortDirection:'asc',
-  filter:{ids:rules.map(rule=>rule.id),selection:{columns:['c1'],path:[{label:'',value:null,count:1,children:[]}]}}}};
+  filter:{ids:rules.map(rule=>rule.id),selection:{columns:['c1'],path:[{label:'',valueKind:'null'}]}}}};
 const detail={project:{meta:{id:'edited-group-sort',total_records:50}},columns:['c1','c2'],
  column_kinds:{c1:'string',c2:'string'},column_max_chars:{},iocs:[]};
 const requests=[];

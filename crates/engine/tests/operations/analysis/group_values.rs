@@ -2,9 +2,10 @@
 use std::fs;
 use trivium_engine::ops::rows::QuerySpec;
 
-use serde_json::{json, Value};
+use serde_json::json;
 use trivium_engine::{
     condition::{Condition, Group, GroupKind, Node, Op},
+    models::CellKind,
     ops::{
         self,
         group::{GroupTreePayload, GroupTreeResponse},
@@ -74,7 +75,7 @@ fn nested_null_empty_whitespace_and_large_integer_text_drill_down_exactly() {
     assert_eq!(response.total, 7);
     assert_eq!(response.nodes.len(), 1);
     let parent = &response.nodes[0];
-    assert_eq!(parent.value, json!("p"));
+    assert_eq!(parent.label, "p");
     assert_eq!(parent.count, 7);
     assert_eq!(parent.children.len(), 6);
     let stats = ops::stats::column_stats(
@@ -93,17 +94,20 @@ fn nested_null_empty_whitespace_and_large_integer_text_drill_down_exactly() {
         parent.count
     );
     for child in &parent.children {
+        let wire = serde_json::to_value(child).unwrap();
+        assert!(wire.get("value").is_none());
         let mut predicates = vec![condition(&columns[0], Op::Eq, "p")];
-        if child.value == Value::Null && child.label.is_empty() {
+        if child.value_kind == Some(CellKind::Null) {
+            assert!(child.label.is_empty());
             assert_eq!(child.count, 2, "missing and explicit null share a group");
             predicates.push(Node::Condition(Condition {
                 column: columns[1].clone(),
-                op: Op::Regex,
-                values: vec![r"\A".into()],
-                negated: true,
+                op: Op::Kind,
+                values: vec!["missing".into(), "null".into()],
+                negated: false,
             }));
         } else {
-            assert_eq!(child.value, Value::String(child.label.clone()));
+            assert_eq!(child.value_kind, Some(CellKind::String));
             assert!(stats.top.iter().any(|item| item.value == child.label
                 && item.value_kind == child.value_kind
                 && item.count == child.count as u64));
@@ -115,7 +119,7 @@ fn nested_null_empty_whitespace_and_large_integer_text_drill_down_exactly() {
             children: predicates,
         }));
         let narrowed = grouped(&store, query);
-        assert_eq!(narrowed.total, child.count, "exact path {:?}", child.value);
+        assert_eq!(narrowed.total, child.count, "exact path {:?}", child.label);
         assert_eq!(narrowed.nodes[0].children.len(), 1);
     }
 

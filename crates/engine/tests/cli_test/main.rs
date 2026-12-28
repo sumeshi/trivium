@@ -285,6 +285,7 @@ fn import_query_annotations_bulk_export_view_and_reopen_use_the_real_engine() {
     );
     assert_eq!(grouping["total"], 1);
     assert_eq!(grouping["nodes"][0]["label"], "alpha");
+    assert!(grouping["nodes"][0].get("value").is_none());
     let observed = json!({"timestamp":"2026-11-07T16:02:03.000000001Z","rowIndex":0});
     assert_eq!(grouping["nodes"][0]["first"], observed);
     assert_eq!(grouping["nodes"][0]["last"], observed);
@@ -566,16 +567,16 @@ fn cli_rejects_malformed_nested_options_and_preserves_saved_views() {
         let reply = cli.request("save_view", json!({"projectId":id,"state":state}));
         assert_eq!(reply["ok"], false, "{reply}");
     }
-    let node = json!({"label":"x","value":"x","count":1,"children":[]});
     for invalid in [
         Value::Null,
-        json!(["x", "x", 1, []]),
-        json!({"value":"x","label":"x","count":1,"children":[node]}),
-        json!({"value":1,"label":"1","count":1,"children":[]}),
-        json!({"value":"x","label":"y","count":1,"children":[]}),
-        json!({"value":"x","label":"x","count":0,"children":[]}),
-        json!({"value":"x","label":"x","count":1,"children":[],"quoted":true}),
-        json!({"value":"x","label":"x","count":1,"children":[],"range":{"start":"","end":"x"}}),
+        json!(["x"]),
+        json!({"label":"x","children":[]}),
+        json!({"label":"x","value":"x"}),
+        json!({"label":"x","valueKind":"null"}),
+        json!({"label":"","valueKind":"missing"}),
+        json!({"label":"x","quoted":true}),
+        json!({"label":"x","range":{"start":"","end":"x"}}),
+        json!({"label":"","valueKind":"null","range":{"start":"a","end":"b"}}),
     ] {
         let group = json!({"open":true,"columns":["c000001"],"granularities":{},
             "sortBy":"count","sortDirection":"desc",
@@ -593,7 +594,7 @@ fn cli_rejects_malformed_nested_options_and_preserves_saved_views() {
         (
             "filter",
             json!({"ids":["x"],"selection":{"columns":["c000003"],
-                "path":[{"value":"x","label":"x","count":1,"children":[]}]}}),
+                "path":[{"label":"x"}]}}),
         ),
     ] {
         let mut group = json!({"open":true,"columns":["c000001"],"granularities":{},

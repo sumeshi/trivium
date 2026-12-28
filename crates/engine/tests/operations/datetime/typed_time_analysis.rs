@@ -9,7 +9,7 @@ use trivium_engine::{
         analyze_series,
         histogram::{histogram_series, histogram_series_annotated},
     },
-    models::{ColumnMeta, ProjectMeta},
+    models::{CellKind, ColumnMeta, ProjectMeta},
     ops,
     project_io::{read_project_dataframe, write_project_dataframe},
     store::ProjectsStore,
@@ -384,10 +384,9 @@ fn group_and_diff_keys_keep_the_same_dates_across_storage_units() {
         .unwrap();
         let mut expected = Vec::new();
         for node in groups.nodes {
-            if node.value.is_null() {
+            if node.value_kind == Some(CellKind::Null) {
                 continue;
             }
-            assert_eq!(node.value.as_str(), Some(node.label.as_str()));
             expected.push(node.label);
         }
         assert_eq!(expected.len(), 3);

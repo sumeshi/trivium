@@ -109,13 +109,16 @@ fn sample_state() -> ViewState {
             ("c000003".to_string(), "iso".to_string()),
         ])),
         frozen_through: None,
-        group_panel: Some(serde_json::from_value(json!({
-            "open":true,"columns":["c000003"],"granularities":{"c000003":"exact"},
-            "sortBy":"count","sortDirection":"desc","timeColumn":"c000001",
-            "filter":{"ids":["filter"],"selection":{"columns":["c000002"],"path":[
-                {"label":"1","value":"1","valueKind":"string","quoted":true,"count":2,"children":[]}
-            ]}}
-        })).unwrap()),
+        group_panel: Some(
+            serde_json::from_value(json!({
+                "open":true,"columns":["c000003"],"granularities":{"c000003":"exact"},
+                "sortBy":"count","sortDirection":"desc","timeColumn":"c000001",
+                "filter":{"ids":["filter"],"selection":{"columns":["c000002"],"path":[
+                    {"label":"1","valueKind":"string","quoted":true}
+                ]}}
+            }))
+            .unwrap(),
+        ),
         logical_row: 17,
     }
 }
@@ -338,7 +341,7 @@ fn unsupported_saved_view_shapes_are_unreadable_and_preserved() {
         json!({"condition": {"type":"group", "id":"root", "kind":"and", "collapsed":false, "children":[{"type":"unknown","id":"bad"}]}}),
         json!({"groupPanel":{"open":true,"columns":["c000001"],
             "granularities":{},"sortBy":"count","sortDirection":"desc","filter":{"ids":["x"],
-            "selection":{"columns":["c000001"],"path":[{"label":"x","value":"x","count":0,"children":[]}]}}}}),
+            "selection":{"columns":["c000001"],"path":[{"label":"x","valueKind":"null"}]}}}}),
         json!([1]),
         json!({"search": "keep", "offset": 42}),
     ] {

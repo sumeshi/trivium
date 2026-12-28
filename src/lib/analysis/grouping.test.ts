@@ -7,8 +7,8 @@ import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
 import { get } from "svelte/store";
 import { createConditionState, presetCondition } from "../stores/condition.ts";
 
-const node = (label: string, children: GroupTreeNode[] = [], value: unknown = label): GroupTreeNode =>
-  ({ label, children, value, count: 1 });
+const node = (label: string, children: GroupTreeNode[] = []): GroupTreeNode => ({ label, children, count: 1 });
+const missingNode = (children: GroupTreeNode[] = []): GroupTreeNode => ({ ...node("", children), valueKind: "null" });
 
 const ordered = (nodes: GroupTreeNode[], by: "name" | "count", dir: "asc" | "desc") => {
   const visible = createGroupOrder(nodes, by, dir);
@@ -18,7 +18,7 @@ const ordered = (nodes: GroupTreeNode[], by: "name" | "count", dir: "asc" | "des
 test("group ordering sorts siblings by name or count without changing source values", () => {
   const nodes = [
     { ...node("beta", [{ ...node("z"), count: 3 }, node("a")]), count: 4 },
-    { ...node("alpha", [node("9007199254740993", [], 9007199254740992)]), count: 2 },
+    { ...node("alpha", [node("9007199254740993")]), count: 2 },
     { ...node("gamma"), count: 2 },
   ];
   const original = structuredClone(nodes);
@@ -55,14 +55,14 @@ test("equal text with different JSON types has distinct paths and restores the s
   const saved = state.snapshotGroupFilter();
   state.conditionTree.set(structuredClone(get(state.conditionTree)));
   state.restoreGroupFilter(saved);
-  assert.deepEqual(get(state.groupSelection)?.path, [values[1]]);
+  assert.deepEqual(get(state.groupSelection)?.path, [{ label: "9007199254740993", valueKind: "int" }]);
   state.clearGroupFilter();
   assert.equal(get(state.conditionPayload), null);
 });
 
 test("sorting retains null, empty and whitespace groups and exact calendar ranges", () => {
   const day = { ...node("2026-11-14"), range: { start: "2026-11-14T00:00:00Z", end: "2026-11-15T00:00:00Z" } };
-  const nodes = [node("", [], null), day, node(""), node(" ")];
+  const nodes = [missingNode(), day, node(""), node(" ")];
   const sorted = ordered(nodes, "name", "asc");
   assert.deepEqual(sorted.map(groupDisplayValue), ["(empty string)", "(missing / null)", '" "', "2026-11-14"]);
   assert.deepEqual(sorted.at(-1)?.range, day.range);
@@ -96,14 +96,14 @@ test("group columns use exact defaults and retain explicit time granularity choi
 });
 
 test("group labels preserve null, empty and whitespace values", () => {
-  assert.equal(groupDisplayValue(node("", [], null)), "(missing / null)");
+  assert.equal(groupDisplayValue(missingNode()), "(missing / null)");
   assert.equal(groupDisplayValue(node("")), "(empty string)");
   assert.equal(groupDisplayValue(node("  ")), '"  "');
-  assert.equal(groupDisplayValue(node("NaN", [], null)), "NaN");
+  assert.equal(groupDisplayValue(node("NaN")), "NaN");
 });
 
 test("missing and empty group labels differ from identically named source values", () => {
-  const groups = [node("", [], null), node(""), node("(missing / null)"), node("(empty string)"),
+  const groups = [missingNode(), node(""), node("(missing / null)"), node("(empty string)"),
     node('"(missing / null)"'), node(" (empty string) ")];
   assert.deepEqual(groups.map(groupDisplayValue), ["(missing / null)", "(empty string)",
     ...groups.slice(2).map(({ label }) => JSON.stringify(label))]);
@@ -193,7 +193,7 @@ test("nested drilldown narrows an existing OR without losing exact values", () =
   const state = createConditionState();
   state.conditionTree.set(root);
   state.filterByGroupPath(["parent", "child", "absent"],
-    [node("a,b"), node("9007199254740993", [], 9007199254740992), node("", [], null)]);
+    [node("a,b"), node("9007199254740993"), missingNode()]);
   const next = get(state.conditionTree);
   assert.equal(next.kind, "and");
   assert.equal(next.children[0].type === "group" && next.children[0].kind, "or");
@@ -213,7 +213,7 @@ test("empty group paths leave existing conditions untouched", () => {
   const next = get(state.conditionTree);
   assert.equal(next.children[0].type === "condition" && next.children[0].value, "");
   assert.equal(next.children[0].type === "condition" && next.children[0].op, "eq");
-  state.filterByGroupPath(["x"], [node("NaN", [], null)]);
+  state.filterByGroupPath(["x"], [node("NaN")]);
   const special = get(state.conditionTree);
   assert.equal(special.children.length, 1);
   assert.equal(special.children[0].type === "condition" && special.children[0].value, "NaN");
@@ -272,7 +272,7 @@ try{
  pending[1].reject(Error('Old request failed.'));await flush();
  assert.equal(state().error,'','A retired request cannot republish an error.');
  panel.$set({groupColumns:['timestamp']});await flush();assert.equal(pending.length,3);
- pending[2].resolve({columns:['timestamp'],nodes:[{label:'2026-11-19',value:'2026-11-19',count:1,children:[]}],total:1});await flush();
+ pending[2].resolve({columns:['timestamp'],nodes:[{label:'2026-11-19',count:1,children:[]}],total:1});await flush();
  assert.equal(state().tree.total,1);
  panel.$set({groupColumns:[]});await flush();
  assert.equal(state().tree,null);assert.equal(state().error,'');assert.equal(state().loading,false);
@@ -292,7 +292,7 @@ let pending=false;
 workspace.captureRows=()=>pending?'Wait for annotation changes.':{};
 workspace.backend.set({groupTree:async request=>{calls.push(request);return {columns:request.groupColumns,
   result_token:'displayed',datetimeFormats:{timestamp:null},
-  nodes:[{label:'alpha',value:'alpha',count:2,children:[],first:occurrence,last:occurrence}],total:2};}});
+  nodes:[{label:'alpha',count:2,children:[],first:occurrence,last:occurrence}],total:2};}});
 workspace.projectDetail.set({project:{meta:{id:'case'}},columns:['host','timestamp','message'],column_kinds:{timestamp:'datetime'}});
 const Panel=await compileHeadless('analysis/GroupingPanel');
 const panel=await mountHeadless(Panel,{groupColumns:['host'],timeColumn:'timestamp',sortBy:'name',sortDirection:'asc'});
@@ -465,7 +465,7 @@ test("managed rule IDs identify only predicates added by Groups and conversion p
   const date = { ...node("2026-11-19"), range: {
     start: "2026-11-19T00:00:00.000000001Z", end: "2026-11-20T00:00:00.000000001Z",
   } };
-  state.filterByGroupPath(["event", "created", "host"], [node("1"), date, node("", [], null)]);
+  state.filterByGroupPath(["event", "created", "host"], [node("1"), date, missingNode()]);
   const owned = state.snapshotGroupFilter()!;
   assert.deepEqual(get(state.groupRuleIds), owned.ids);
   assert.equal(get(state.groupRuleIds).includes(manualId), false, "deduplicated manual rules must stay editable");
@@ -534,13 +534,12 @@ test("editing or removing a deduplicated manual predicate retires the full group
 test("selected group metadata keeps exact context without retaining result branches", () => {
   const state = createConditionState();
   const range = { start: "2026-11-19T00:00:00.000000001Z", end: "2026-11-20T00:00:00.000000001Z" };
-  const date = { ...node("2026-11-19", [node("unused result")]), range };
-  const path = [date, node("", [node("another unused result")], null)];
+  const date = { ...node("2026-11-19", [node("unused result")]), range, first: { timestamp: range.start, rowIndex: 1 } };
+  const path = [date, missingNode([node("another unused result")])];
   state.filterByGroupPath(["created", "host"], path);
   const selected = get(state.groupSelection)!;
   assert.deepEqual(selected.columns, ["created", "host"]);
-  assert.deepEqual(selected.path.map(part => part.children), [[], []]);
-  assert.deepEqual(selected.path[0].range, range);
+  assert.deepEqual(selected.path, [{ label: date.label, range }, { label: "", valueKind: "null" }]);
   assert.notEqual(selected.path[0].range, range);
   assert.equal(groupDisplayValue(selected.path[1]), "(missing / null)");
   const missing = get(state.conditionTree).children[2];
@@ -614,7 +613,7 @@ test("Remove level and Ungroup all clear their owned filters while local Back ke
 const original={kind:'or',children:[{column:'gate',op:'eq',values:['keep'],negated:false},{column:'gate',op:'eq',values:['other'],negated:false}]};
 conditions.conditionTree.set(presetCondition(original));
 const columns=['host','user','event'];
-const path=['alpha','alice','9007199254740993'].map(label=>({label,value:label,count:1,children:[]}));
+const path=['alpha','alice','9007199254740993'].map(label=>({label,count:1,children:[]}));
 setUp(columns,{host:'string',user:'string',event:'int'});
 const panel=await mountHeadless(Panel,{groupColumns:[...columns]});
 const state=()=>panel.$capture_state();
@@ -661,7 +660,7 @@ conditions.conditionTree.set(presetCondition(original));
 conditions.addFilterCondition('tenant','eq','manual');
 const manual=structuredClone(get(conditions.conditionPayload));
 const columns=['host','user','event'];
-const path=['alpha','alice','9007199254740993'].map(label=>({label,value:label,count:1,children:[]}));
+const path=['alpha','alice','9007199254740993'].map(label=>({label,count:1,children:[]}));
 const history=conditions;history.setHistoryProject('case');history.resetHistory(get(conditions.conditionTree),0);
 const record=()=>history.recordAppliedCondition(0,get(conditions.conditionTree),0,conditions.snapshotGroupFilter());
 setUp([...columns,'gate','tenant'],{host:'string',user:'string',event:'int'});
@@ -691,7 +690,7 @@ globalThis.document={dispatchEvent(){},documentElement:{style:{setProperty(){}}}
 globalThis.Element=class {};globalThis.HTMLElement=class {};
 globalThis.__annotations=writable({});
 const {get}=await import('svelte/store');
-const nodes=['alpha','beta'].map(label=>({label,value:label,count:1,children:[]}));
+const nodes=['alpha','beta'].map(label=>({label,count:1,children:[]}));
 const detail={project:{meta:{id:'groups',name:'hosts.csv',total_records:2,flagged_records:0}},
  columns:['host','user'],column_kinds:{host:'string',user:'string'},column_max_chars:{},iocs:[]};
 const requests=[];
@@ -739,7 +738,7 @@ panel.$destroy();project.$destroy();
 test("group selection, Ungroup and hierarchy edits synchronize through the actual panel", () => runSvelteTest(groupFixture + String.raw`
 const original={column:'gate',op:'eq',values:['keep'],negated:false};
 conditions.conditionTree.set(presetCondition(original));
-const path=[{label:'alpha',value:'alpha',count:1,children:[]}];
+const path=[{label:'alpha',count:1,children:[]}];
 const requests=[];
 setUp(['host','time'],{host:'string',time:'datetime'},async request=>{
  requests.push(request);return {columns:request.groupColumns,nodes:path,total:1};

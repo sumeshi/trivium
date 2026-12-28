@@ -145,13 +145,17 @@ test("global Back and Forward restore verified group provenance so Ungroup prese
   };
   const range = { start: "2026-01-01T00:00:00Z", end: "2026-01-02T00:00:00Z" };
   conditions.filterByGroupPath(["event", "host", "time"], [
-    { label: "1", value: "1", count: 1, children: [] },
-    { label: "alpha", value: "alpha", count: 1, children: [] },
-    { label: "2026-01-01", value: "2026-01-01", count: 1, children: [], range },
+    { label: "1" },
+    { label: "alpha" },
+    { label: "2026-01-01", range },
   ]);
   const selected = structuredClone(get(conditions.conditionPayload));
   const provenance = conditions.snapshotGroupFilter()!;
   history.recordAppliedCondition(0, get(conditions.conditionTree), 0, provenance);
+  assert.deepEqual(history.snapshotHistory().entries.at(-1)?.groupFilter, {
+    ids: provenance.ids,
+    selection: { columns: ["event", "host", "time"], path: [{ label: "1" }, { label: "alpha" }, { label: "2026-01-01", range }] },
+  });
   provenance.ids.pop();
   provenance.selection.columns.pop();
   provenance.selection.path[2].range!.start = "changed after recording";

@@ -318,7 +318,7 @@ const {applyPresetView}=await import('./src/lib/presets/presetView.ts');
 const submit=async()=>{await project.$capture_state().submitSearch();await settle();};
 const host=value=>({column:'c1',op:'contains',values:[value],negated:false});
 const preset=value=>applyPresetView(workspace,{condition:host(value),hiddenColumns:[]});
-const group=label=>workspace.filterByGroupPath(['c1'],[{label,value:label,count:1,children:[]}]);
+const group=label=>workspace.filterByGroupPath(['c1'],[{label,count:1,children:[]}]);
 preset('alpha');await submit();
 preset('beta');await submit();
 workspace.goBack();await submit();
@@ -464,7 +464,7 @@ test('history keeps equivalent manual rules independent of Groups and time contr
 const {applyPresetView}=await import('./src/lib/presets/presetView.ts');
 const {submitSearch}=project.$capture_state();
 const submit=async()=>{await submitSearch();await settle();};
-const group=()=>workspace.filterByGroupPath(['c1'],[{label:'alice',value:'alice',count:1,children:[]}]);
+const group=()=>workspace.filterByGroupPath(['c1'],[{label:'alice',count:1,children:[]}]);
 const preset=()=>applyPresetView(workspace,{condition:get(workspace.conditionPayload),hiddenColumns:[]});
 for(const [setup,convert] of [
  [group,workspace.makeGroupRulesEditable],

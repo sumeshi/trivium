@@ -56,10 +56,6 @@ pub struct GroupSelection {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SavedGroupNode {
     pub label: String,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub value: Option<String>,
-    pub count: usize,
-    pub children: [(); 0],
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub value_kind: Option<CellKind>,

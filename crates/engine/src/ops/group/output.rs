@@ -7,7 +7,7 @@ use crate::{
     error::AppError,
     export::headers::{data_headers, GeneratedHeaders},
     jobs::JobContext,
-    models::{GroupSortDirection, GroupSortKey, ProjectMeta, ProjectSummary},
+    models::{CellKind, GroupSortDirection, GroupSortKey, ProjectMeta, ProjectSummary},
     store::ProjectsStore,
     value_utils::json_kind,
 };
@@ -157,7 +157,7 @@ fn group_headers<'a>(
 }
 
 fn is_missing(node: &GroupTreeNode) -> bool {
-    node.value.is_null() && node.label.is_empty()
+    node.value_kind == Some(CellKind::Null)
 }
 
 fn compare_labels(left: &str, right: &str) -> Ordering {

@@ -47,7 +47,7 @@ const workspace=createWorkspaceController();
 const detail=id=>({project:{meta:{id,name:id,total_records:2}},columns:['host','user'],
  column_kinds:{host:'string',user:'string'},column_max_chars:{},iocs:[],});
 workspace.projectDetail.set(detail('source'));
-const path=['alpha','alice'].map(label=>({label,value:label,count:1,children:[]}));
+const path=['alpha','alice'].map(label=>({label,count:1,children:[]}));
 workspace.filterByGroupPath(['host','user'],path);
 globalThis.__workspace=workspace;
 const Controls=await compileHeadless('filters/FilterControls');
@@ -105,8 +105,8 @@ for(const selected of [false,true]){
   column_kinds:{host:'string',time:'datetime',user:'string'},column_max_chars:{},iocs:[],});
  workspace.addFilterCondition('user','eq','manual');
  if(selected)workspace.filterByGroupPath(['host','time'],[
-  {label:'alpha',value:'alpha',count:1,children:[]},
-  {label:'2026-11-20',value:'2026-11-20',count:1,children:[],range:{start:'2026-11-20T00:00:00.000000001Z',end:'2026-11-21T00:00:00.000000001Z'}},
+  {label:'alpha',count:1,children:[]},
+  {label:'2026-11-20',count:1,children:[],range:{start:'2026-11-20T00:00:00.000000001Z',end:'2026-11-21T00:00:00.000000001Z'}},
  ]);
  const groupSession={open:false,columns:selected?['host','time']:[],granularities:selected?{time:'day'}:{},
   sortBy:selected?'name':'count',sortDirection:selected?'asc':'desc',filter:workspace.snapshotGroupFilter()};

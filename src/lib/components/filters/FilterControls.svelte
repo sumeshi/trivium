@@ -7,7 +7,7 @@
   import { appendEmptyColumnRule } from '../../filters/appliedFilterSummary';
   import ColumnPicker from './ColumnPicker.svelte';
   import { MAX_GROUP_LEVELS } from '../../analysis/grouping';
-  import type { GroupGranularity, GroupPanelSettings, GroupPanelState, GroupSortDirection, GroupSortKey } from '../../analysis/grouping';
+  import type { GroupGranularity, GroupPanelSettings, SavedGroupPanel, GroupSortDirection, GroupSortKey } from '../../analysis/grouping';
   import type { FlagFilterSelection } from '../../types';
   import { checkedFlags, isUnrestrictedFlagFilter, toggleFlagFilter } from '../../filters/flagFilters';
   import { showToast } from '../../utils/toast';
@@ -133,7 +133,7 @@
     return (protectOpenTools && activeTool === 'bulk') || drawerBusy()
       || searchControls?.blocksPatternNavigation() === true;
   }
-  export function snapshotGrouping(): GroupPanelState {
+  export function snapshotGrouping(): SavedGroupPanel {
     return { ...structuredClone(grouping), filter: workspace.snapshotGroupFilter() };
   }
   $: activeGroup = tools.find((tool) => tool.id === activeTool)?.group;

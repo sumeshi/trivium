@@ -13,24 +13,22 @@ export type GroupSelection = Wire.GroupSelection;
 export type SavedGroupFilter = Wire.SavedGroupFilter;
 export type SavedGroupPanel = Wire.SavedGroupPanel;
 export type GroupPanelSettings = Omit<SavedGroupPanel, "filter">;
-export interface GroupFilterSnapshot extends SavedGroupFilter {
-  signature: string;
-  path: string;
-}
-export interface GroupPanelState extends GroupPanelSettings {
-  filter: GroupFilterSnapshot | null;
+
+/** Keep only the selected labels and constraints, never result branches or observations. */
+export function copyGroupSelection(columns: string[], path: Wire.SavedGroupNode[]): GroupSelection {
+  return {
+    columns: columns.slice(0, path.length),
+    path: path.map(({ label, valueKind, quoted, range }) => ({
+      label,
+      ...(valueKind && { valueKind }),
+      ...(quoted && { quoted }),
+      ...(range && { range: { ...range } }),
+    })),
+  };
 }
 
-// History owns mutable containers but can share large labels and signatures.
-export function cloneGroupFilter(filter: GroupFilterSnapshot): GroupFilterSnapshot {
-  const { columns, path } = filter.selection;
-  return {
-    ...filter, ids: [...filter.ids],
-    selection: {
-      columns: [...columns],
-      path: path.map(node => ({ ...node, children: [], ...(node.range && { range: { ...node.range } }) })),
-    },
-  };
+export function cloneGroupFilter({ ids, selection }: SavedGroupFilter): SavedGroupFilter {
+  return { ids: [...ids], selection: copyGroupSelection(selection.columns, selection.path) };
 }
 
 export const GROUP_GRANULARITIES = [
@@ -52,10 +50,9 @@ export function selectedGroupGranularities(
   return columns.map((column) => Object.hasOwn(settings, column) ? settings[column] : "exact");
 }
 
-// JSON cannot encode NaN/infinity: those keep their nonempty source labels.
-export const isMissingGroup = (node: GroupTreeNode): boolean => node.value === null && node.label === "";
+export const isMissingGroup = (node: Wire.SavedGroupNode): boolean => node.valueKind === "null";
 
-export function groupDisplayValue(node: GroupTreeNode): string {
+export function groupDisplayValue(node: Wire.SavedGroupNode): string {
   const missing = "(missing / null)";
   if (isMissingGroup(node)) return missing;
   return exactValueLabel(node.label, "(empty string)", missing, node);
@@ -137,7 +134,7 @@ export function groupRowsPage({ total, runs }: { total: number; runs: GroupRun[]
 /** Exact constraints for every selected level, retaining source text and bounds. */
 export function groupPathConditions(
   columns: string[],
-  path: GroupTreeNode[],
+  path: Wire.SavedGroupNode[],
   createId: () => string = () => crypto.randomUUID(),
 ): EditorCondition[] {
   const children: EditorCondition[] = [];
