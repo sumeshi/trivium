@@ -211,6 +211,29 @@ impl<R: Read> QuoteCheckedReader<R> {
         Ok(())
     }
 
+    // Inside a field, only its terminator and physical line breaks change state.
+    // Leave the first excess byte to observe so it reports the exact boundary.
+    fn skip_field_bytes(&mut self, bytes: &[u8]) -> usize {
+        if bytes[0] == self.separator
+            || matches!(bytes[0], b'"' | b'\r' | b'\n')
+            || self.preview.is_some()
+        {
+            return 0;
+        }
+        let end = match self.state {
+            State::Plain => self.separator,
+            State::Quoted => b'"',
+            _ => return 0,
+        };
+        let limit = bytes
+            .len()
+            .min(self.limit.saturating_sub(self.record_bytes));
+        let count = memchr::memchr3(end, b'\r', b'\n', &bytes[..limit]).unwrap_or(limit);
+        self.record_bytes += count;
+        self.previous_cr = false;
+        count
+    }
+
     fn finish_preview(&self) {
         if let (true, Some(preview)) = (self.active_record, &self.preview) {
             self.positions.finish_preview(
@@ -270,8 +293,13 @@ impl<R: Read> Read for QuoteCheckedReader<R> {
             self.finish_preview();
             self.active_record = false;
         }
-        for (position, byte) in buffer[..read].iter().enumerate() {
-            if let Err(error) = self.observe(*byte) {
+        let mut position = 0;
+        while position < read {
+            position += self.skip_field_bytes(&buffer[position..read]);
+            if position == read {
+                break;
+            }
+            if let Err(error) = self.observe(buffer[position]) {
                 if position == 0 {
                     self.stopped = true;
                     return Err(error);
@@ -279,6 +307,7 @@ impl<R: Read> Read for QuoteCheckedReader<R> {
                 self.pending = Some(error);
                 return Ok(position);
             }
+            position += 1;
         }
         Ok(read)
     }
@@ -328,14 +357,26 @@ mod tests {
 
     #[test]
     fn exact_sized_records_and_crlf_boundaries_remain_valid() {
-        let input =
-            QuoteCheckedReader::with_limit(Cursor::new(b"a,b\r\nc,d\r\ne,f"), b',', None, 3);
-        let mut reader = csv::ReaderBuilder::new()
-            .has_headers(false)
-            .from_reader(input);
-        let rows = reader.records().collect::<Result<Vec<_>, _>>().unwrap();
-        assert_eq!(rows.len(), 3);
-        assert_eq!(&rows[2][1], "f");
+        let source = b"x,abcdefg\r\nx,\"a\rb\nc\"\r\nx,lastrow";
+        for size in 1..=source.len() {
+            let positions = PhysicalPositions::default();
+            let input = QuoteCheckedReader::with_positions_limit(
+                Cursor::new(source),
+                b',',
+                None,
+                9,
+                positions.clone(),
+            );
+            let mut reader = csv::ReaderBuilder::new()
+                .has_headers(false)
+                .buffer_capacity(size)
+                .from_reader(input);
+            let rows = reader.records().collect::<Result<Vec<_>, _>>().unwrap();
+            assert_eq!(rows.len(), 3);
+            assert_eq!(&rows[1][1], "a\rb\nc");
+            assert_eq!(&rows[2][1], "lastrow");
+            assert_eq!(positions.line(rows[2].position()).unwrap(), 5);
+        }
     }
 
     #[test]

@@ -183,17 +183,17 @@ impl CsvImporter {
         let mut exhausted = false;
 
         {
-            let mut records = reader.records();
+            let mut record = csv::StringRecord::new();
             loop {
                 job.check_cancelled()?;
-                let record = match pending.take() {
-                    Some(record) => record,
-                    None => match records.next() {
-                        None => {
+                match pending.take() {
+                    Some(first) => record = first,
+                    None => match reader.read_record(&mut record) {
+                        Ok(false) => {
                             exhausted = true;
                             break;
                         }
-                        Some(Err(err)) => {
+                        Err(err) => {
                             job.check_cancelled()?;
                             if *recover {
                                 if let Some(line) = reader::unreadable_tail(&err) {
@@ -222,7 +222,7 @@ impl CsvImporter {
                             }
                             return Err(positions.parse_error("CSV data", &err));
                         }
-                        Some(Ok(record)) => record,
+                        Ok(true) => (),
                     },
                 };
                 let start = positions.record(record.position())?;
@@ -294,7 +294,12 @@ impl CsvImporter {
                     batch_budget::retained_bytes(&cells, &source_records, next_text_bytes, true)
                         .saturating_add(batch_budget::bytes(flags, annotation.is_some()));
                 if !source_records.is_empty() && next_bytes > limits.max_bytes {
-                    *pending = Some(record);
+                    // A previous row may have grown the buffer far beyond this record.
+                    let mut next =
+                        csv::StringRecord::with_capacity(record.as_slice().len(), record.len());
+                    next.extend(&record);
+                    next.set_position(record.position().cloned());
+                    *pending = Some(next);
                     break;
                 }
 
