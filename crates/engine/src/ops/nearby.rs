@@ -132,24 +132,32 @@ pub(super) fn open_source_rows(
         let columns = json_columns(source, &trace);
         let key =
             serde_json::to_string(&trace).context("failed to encode nearby source row label")?;
-        derived_csv::open_jsonl(store, &filename, description, job, &columns, |output| {
-            selected.write(
-                output,
-                &[INTERNAL_ORIGINAL.to_owned()],
-                |writer, batch, ranks| {
-                    let originals = batch
-                        .frame
-                        .column(INTERNAL_ORIGINAL)
-                        .context("failed to read nearby original records")?;
-                    for &rank in ranks {
-                        job.check_cancelled()?;
-                        let id = rows[rank];
-                        write_json_record(writer, &key, originals, id - batch.offset, id)?;
-                    }
-                    Ok(())
-                },
-            )
-        })?
+        derived_csv::open_jsonl(
+            store,
+            &filename,
+            description,
+            job,
+            columns,
+            rows.len(),
+            |output| {
+                selected.write(
+                    output,
+                    &[INTERNAL_ORIGINAL.to_owned()],
+                    |writer, batch, ranks| {
+                        let originals = batch
+                            .frame
+                            .column(INTERNAL_ORIGINAL)
+                            .context("failed to read nearby original records")?;
+                        for &rank in ranks {
+                            job.check_cancelled()?;
+                            let id = rows[rank];
+                            write_json_record(writer, &key, originals, id - batch.offset, id)?;
+                        }
+                        Ok(())
+                    },
+                )
+            },
+        )?
     } else {
         derived_csv::open_encoded_csv(
             store,

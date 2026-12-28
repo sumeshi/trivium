@@ -8,7 +8,10 @@ use same_file::Handle;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    error::AppError, jobs::JobContext, source_file::open_regular, source_identity::SourceStamp,
+    error::AppError,
+    jobs::JobContext,
+    source_file::{open_data_file, open_regular},
+    source_identity::SourceStamp,
 };
 
 fn source_changed() -> AppError {
@@ -19,6 +22,14 @@ fn preview_changed() -> AppError {
     AppError::InvalidImportSource(
         "Source file changed since the preview. Preview the file again before importing.".into(),
     )
+}
+
+pub(super) enum Origin<'a> {
+    Selected {
+        path: &'a Path,
+        preview_token: Option<&'a str>,
+    },
+    Generated,
 }
 
 pub(super) struct SourceSnapshot {
@@ -33,12 +44,8 @@ pub(super) fn stored_path(path: PathBuf) -> Result<String, AppError> {
     })
 }
 
-fn open_source(path: &Path) -> std::io::Result<Handle> {
-    Handle::from_file(open_regular(path)?)
-}
-
 impl SourceSnapshot {
-    fn capture(path: &Path) -> Result<Self, AppError> {
+    fn capture(path: &Path, origin: &Origin) -> Result<Self, AppError> {
         let open_error = |e: std::io::Error| {
             if matches!(
                 e.kind(),
@@ -49,8 +56,16 @@ impl SourceSnapshot {
                 AppError::Message(format!("Failed to open file: {e}"))
             }
         };
-        let canonical_path = stored_path(fs::canonicalize(path).map_err(open_error)?)?;
-        let identity = open_source(Path::new(&canonical_path)).map_err(open_error)?;
+        let (path, file) = match origin {
+            Origin::Selected { path, .. } => {
+                let path = fs::canonicalize(path).map_err(open_error)?;
+                let file = open_regular(&path);
+                (path, file)
+            }
+            Origin::Generated => (path.to_path_buf(), open_data_file(path)),
+        };
+        let canonical_path = stored_path(path)?;
+        let identity = file.and_then(Handle::from_file).map_err(open_error)?;
         let stamp = SourceStamp::read(identity.as_file())
             .map_err(|e| AppError::Message(format!("Failed to inspect file metadata: {e}")))?;
         Ok(Self {
@@ -61,7 +76,9 @@ impl SourceSnapshot {
     }
 
     pub(super) fn verify(&self) -> Result<(), AppError> {
-        let current = open_source(Path::new(&self.canonical_path)).map_err(|_| source_changed())?;
+        let current = open_data_file(Path::new(&self.canonical_path))
+            .and_then(Handle::from_file)
+            .map_err(|_| source_changed())?;
         let current_stamp = SourceStamp::read(current.as_file()).map_err(|_| source_changed())?;
         if current != self.identity || self.stamp != current_stamp {
             return Err(source_changed());
@@ -70,35 +87,39 @@ impl SourceSnapshot {
     }
 }
 
-pub(super) struct CopiedSource {
+pub(super) struct StagedSource {
     pub(super) path: PathBuf,
     pub(super) snapshot: SourceSnapshot,
     pub(super) sha256: String,
     pub(super) size: u64,
 }
 
-/// Hash the same bytes that the parser will read from staging.
-pub(super) fn copy(
-    source: &Path,
-    staging: &Path,
+/// Hash the exact bytes used for import, copying only external sources.
+pub(super) fn stage(
+    path: PathBuf,
+    origin: Origin<'_>,
     job: &JobContext,
-    preview_token: Option<&str>,
-) -> Result<CopiedSource, AppError> {
+) -> Result<StagedSource, AppError> {
     job.check_cancelled()?;
-    let snapshot = SourceSnapshot::capture(source)?;
-    let expected = match preview_token {
-        Some(token) => Some(
-            snapshot
-                .stamp
-                .expected_digest(token)
-                .ok_or_else(preview_changed)?,
-        ),
-        None => None,
+    let snapshot = SourceSnapshot::capture(&path, &origin)?;
+    let (mut output, expected, progress) = match origin {
+        Origin::Selected { preview_token, .. } => {
+            let expected = preview_token
+                .map(|token| {
+                    snapshot
+                        .stamp
+                        .expected_digest(token)
+                        .ok_or_else(preview_changed)
+                })
+                .transpose()?;
+            let file = File::create_new(&path).map_err(|e| {
+                AppError::Message(format!("Failed to create temporary import file: {}", e))
+            })?;
+            (Some(file), expected, "Copying source")
+        }
+        Origin::Generated => (None, None, "Checking result"),
     };
     let mut input = snapshot.identity.as_file();
-    let destination = staging.join("source");
-    let mut output = File::create_new(&destination)
-        .map_err(|e| AppError::Message(format!("Failed to create temporary import file: {}", e)))?;
     let mut hasher = Sha256::new();
     let mut preview_hash = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
@@ -114,9 +135,11 @@ pub(super) fn copy(
         if read as u64 > snapshot.stamp.len - size {
             return Err(source_changed());
         }
-        output.write_all(&buffer[..read]).map_err(|e| {
-            AppError::Message(format!("Failed to write temporary import file: {}", e))
-        })?;
+        if let Some(output) = &mut output {
+            output.write_all(&buffer[..read]).map_err(|e| {
+                AppError::Message(format!("Failed to write temporary import file: {}", e))
+            })?;
+        }
         hasher.update(&buffer[..read]);
         if expected.is_some() {
             crate::source_identity::update_content_hash(
@@ -127,15 +150,11 @@ pub(super) fn copy(
             );
         }
         size += read as u64;
-        job.report_progress(
-            size,
-            Some(snapshot.stamp.len),
-            Some("Copying source".into()),
-        );
+        job.report_progress(size, Some(snapshot.stamp.len), Some(progress.into()));
     }
     job.check_cancelled()?;
-    drop(output);
 
+    drop(output);
     snapshot.verify()?;
     if size != snapshot.stamp.len {
         return Err(source_changed());
@@ -144,8 +163,8 @@ pub(super) fn copy(
         return Err(preview_changed());
     }
 
-    Ok(CopiedSource {
-        path: destination,
+    Ok(StagedSource {
+        path,
         snapshot,
         sha256: format!("{:x}", hasher.finalize()),
         size,

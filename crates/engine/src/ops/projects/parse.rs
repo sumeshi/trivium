@@ -56,9 +56,14 @@ pub(super) fn import_batches(
         jsonl::RecordFormat::JsonLines
     };
     let generated = config.columns.is_some();
-    let json_columns = match config.columns {
-        Some(GeneratedColumns::Json(columns)) => Some(columns),
-        _ => None,
+    let rows = match config.columns {
+        Some(GeneratedColumns::Json(rows)) => Some(rows),
+        Some(GeneratedColumns::Csv { .. }) => {
+            return Err(AppError::InvalidInput(
+                "An explicit CSV schema requires CSV input.".into(),
+            ))
+        }
+        None => None,
     };
     let importer = jsonl::JsonImporter::open_with_columns(
         source,
@@ -67,7 +72,7 @@ pub(super) fn import_batches(
         config.options,
         job,
         config.diagnostics,
-        json_columns,
+        rows,
     )?;
     let mut writer = BatchDataWriter::create(
         parquet_path,

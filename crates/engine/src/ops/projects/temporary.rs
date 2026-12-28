@@ -17,7 +17,7 @@ use super::{delete_project, ProjectRequest};
 const MARKER: &str = ".trivium-extract-result";
 const CONTENT: &[u8; 26] = b"trivium-extract-result-v1\n";
 
-fn source_name(format: &str) -> &'static str {
+pub(super) fn source_name(format: &str) -> &'static str {
     if format == "jsonl" {
         "source.jsonl"
     } else {
@@ -56,9 +56,7 @@ pub(super) fn source_path(
         .join(source_name(format)))
 }
 
-pub(super) fn retain_source(staging: &Path, copied: &Path, format: &str) -> Result<(), AppError> {
-    fs::rename(copied, staging.join(source_name(format)))
-        .context("failed to retain result source")?;
+pub(super) fn mark(staging: &Path) -> Result<(), AppError> {
     fs::write(staging.join(MARKER), CONTENT).context("failed to mark temporary extraction")?;
     Ok(())
 }

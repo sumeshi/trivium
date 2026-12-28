@@ -1,4 +1,5 @@
-use std::fs;
+use std::fs::{self, File};
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -39,13 +40,17 @@ pub(super) fn release_temporary_lease(store: &ProjectsStore, id: &Uuid) {
 /// panic. It is disarmed only after the completed directory has been renamed
 /// into place.
 struct StagingDir {
+    id: Uuid,
     path: PathBuf,
     keep: bool,
     lease: StagingLease,
 }
 
 impl StagingDir {
-    fn create(store: &ProjectsStore, id: Uuid) -> Result<Self, AppError> {
+    fn create(store: &ProjectsStore) -> Result<Self, AppError> {
+        crate::store::ensure_ordinary_directory(&store.staging_root())
+            .context("failed to create import workspace")?;
+        let id = Uuid::new_v4();
         let name = id.to_string();
         let path = store.staging_dir(&id);
         let mut lease = store.acquire_staging_lease(&name)?;
@@ -56,6 +61,7 @@ impl StagingDir {
             return Err(error.into());
         }
         Ok(Self {
+            id,
             path,
             keep: true,
             lease,
@@ -182,60 +188,59 @@ pub fn create_project_from_path_with_job(
     source: &Path,
     job: &JobContext,
 ) -> Result<ProjectSummary, AppError> {
-    create_project_impl(store, payload, source, job, None)
-}
-
-/// Generated results use the ordinary import/storage/query path. Their owned
-/// marker is published with the case, so they never enter the Recent list.
-pub(super) fn create_temporary_project_with_job(
-    store: &ProjectsStore,
-    payload: CreateProjectPayload,
-    job: &JobContext,
-    columns: GeneratedColumns<'_>,
-) -> Result<ProjectSummary, AppError> {
-    create_project_impl(
-        store,
-        &payload,
-        Path::new(&payload.path),
-        job,
-        Some(columns),
-    )
-}
-
-fn create_project_impl(
-    store: &ProjectsStore,
-    payload: &CreateProjectPayload,
-    source: &Path,
-    job: &JobContext,
-    columns: Option<GeneratedColumns<'_>>,
-) -> Result<ProjectSummary, AppError> {
     job.check_cancelled()?;
-    let temporary = columns.is_some();
-    let source_path = PathBuf::from(&payload.path);
     if !source.exists() {
         return Err(AppError::InvalidImportSource(
             "Selected file no longer exists.".into(),
         ));
     }
-
-    let restore_annotations = payload.restore_annotations.unwrap_or(false);
-    let source_format = crate::import::source_format(&source_path);
-
-    let project_id = Uuid::new_v4();
-    crate::store::ensure_ordinary_directory(&store.staging_root())
-        .context("failed to create import workspace")?;
-    let mut staging = StagingDir::create(store, project_id)?;
+    let staging = StagingDir::create(store)?;
     job.report_progress(0, Some(4), Some("Copying source".into()));
-    let copied = source::copy(
-        source,
-        staging.path(),
+    let staged = source::stage(
+        staging.path().join("source"),
+        source::Origin::Selected {
+            path: source,
+            preview_token: payload.preview_token.as_deref(),
+        },
         job,
-        payload.preview_token.as_deref(),
     )?;
-    job.check_cancelled()?;
+    import_staged(store, payload, job, staging, staged, None)
+}
 
-    // Parse the copied snapshot, not the source path, so the hash recorded in
-    // metadata always covers the bytes that were actually imported.
+/// Write directly to the private case. The display name never selects a filesystem path.
+pub(super) fn create_temporary_project_with_job<'a>(
+    store: &ProjectsStore,
+    payload: CreateProjectPayload,
+    job: &JobContext,
+    write: impl FnOnce(&mut BufWriter<File>) -> Result<GeneratedColumns<'a>, AppError>,
+) -> Result<ProjectSummary, AppError> {
+    job.check_cancelled()?;
+    let staging = StagingDir::create(store)?;
+    let format = crate::import::source_format(Path::new(&payload.path));
+    let path = staging.path().join(temporary::source_name(format));
+    let mut file =
+        BufWriter::new(File::create_new(&path).context("failed to create result source")?);
+    let columns = write(&mut file)?;
+    file.flush().context("failed to flush result source")?;
+    drop(file);
+    let staged = source::stage(path, source::Origin::Generated, job)?;
+    import_staged(store, &payload, job, staging, staged, Some(columns))
+}
+
+fn import_staged(
+    store: &ProjectsStore,
+    payload: &CreateProjectPayload,
+    job: &JobContext,
+    mut staging: StagingDir,
+    staged: source::StagedSource,
+    columns: Option<GeneratedColumns<'_>>,
+) -> Result<ProjectSummary, AppError> {
+    job.check_cancelled()?;
+    let temporary = columns.is_some();
+    let project_id = staging.id;
+    let source_path = Path::new(&payload.path);
+    let restore_annotations = payload.restore_annotations.unwrap_or(false);
+    let source_format = crate::import::source_format(source_path);
     job.report_progress(1, Some(4), Some("Importing data".into()));
     let parquet_path = staging.path().join("data.parquet");
     let options = payload.import_options.clone().unwrap_or_default();
@@ -247,10 +252,10 @@ fn create_project_impl(
     // The JSONL reader decodes original physical lines in both modes so
     // record limits apply before and after decoding.
     let prepared = if matches!(source_format, "jsonl" | "ndjson") {
-        crate::import::text_encoding::inspect_source(&copied.path, options.encoding, job)?
+        crate::import::text_encoding::inspect_source(&staged.path, options.encoding, job)?
     } else {
         crate::import::text_encoding::prepare_source(
-            &copied.path,
+            &staged.path,
             &staging.path().join("decoded-source"),
             options.encoding,
             job,
@@ -311,18 +316,18 @@ fn create_project_impl(
         created_at: Utc::now(),
         total_records: imported.total_records,
         flagged_records: imported.flagged_records,
-        source_sha256: Some(copied.sha256),
+        source_sha256: Some(staged.sha256),
         source_file_name: source_path
             .file_name()
             .map(|name| name.to_string_lossy().to_string()),
         source_format: Some(source_format.to_string()),
-        source_size: Some(copied.size),
+        source_size: Some(staged.size),
         source_path: Some(if temporary {
             source::stored_path(temporary::source_path(store, &project_id, source_format)?)?
         } else {
-            copied.snapshot.canonical_path.clone()
+            staged.snapshot.canonical_path.clone()
         }),
-        source_identity: (!temporary).then(|| copied.snapshot.stamp.evidence_id()),
+        source_identity: (!temporary).then(|| staged.snapshot.stamp.evidence_id()),
         import_issues_sha256,
         import_report: Some(imported.report),
         created_with_version: crate::version::CURRENT.into(),
@@ -349,9 +354,9 @@ fn create_project_impl(
     // Ordinary imports discard the copied source. Temporary result cases
     // keep their generated source and marker inside the atomic publication.
     if temporary {
-        temporary::retain_source(staging.path(), &copied.path, source_format)?;
+        temporary::mark(staging.path())?;
     } else {
-        fs::remove_file(&copied.path).map_err(|e| {
+        fs::remove_file(&staged.path).map_err(|e| {
             AppError::Message(format!("Failed to remove temporary import file: {}", e))
         })?;
     }
@@ -360,7 +365,8 @@ fn create_project_impl(
     // after this line is not observed; the import completes and is registered.
     job.report_progress(3, Some(4), Some("Creating project".into()));
     job.check_cancelled()?;
-    copied.snapshot.verify()?;
+    staged.snapshot.verify()?;
+    drop(staged.snapshot);
 
     store.checked_projects_root()?;
     let project_dir = store.project_dir(&project_id);

@@ -600,7 +600,7 @@ fn timeline_discards_the_generated_project_if_an_earlier_input_was_deleted() {
         .collect();
     let other = store.clone();
     let change: ProgressFn = std::sync::Arc::new(move |progress| {
-        if progress.message.as_deref() == Some("Copying source") {
+        if progress.message.as_deref() == Some("Checking result") {
             delete_project(&other, ProjectRequest { project_id: first }).unwrap();
         }
     });
@@ -658,7 +658,7 @@ fn nested_timelines_keep_source_labels_but_drop_jumps_to_deleted_or_replaced_dat
     };
     let other = store.clone();
     let change: ProgressFn = std::sync::Arc::new(move |progress| {
-        if progress.message.as_deref() == Some("Copying source") {
+        if progress.message.as_deref() == Some("Checking result") {
             delete_project(&other, ProjectRequest { project_id: first }).unwrap();
         }
     });

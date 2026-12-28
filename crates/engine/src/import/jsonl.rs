@@ -133,7 +133,14 @@ pub struct JsonImportSummary {
     pub report: ImportReport,
 }
 
-/// Two-pass JSON/JSONL importer.
+/// Generated JSONL retains the original schema even if some fields are
+/// absent from every selected record.
+pub(crate) struct GeneratedRows {
+    pub columns: Vec<ColumnMeta>,
+    pub rows: usize,
+}
+
+/// Two-pass JSON/JSONL importer. Generated JSONL already has a fixed schema and count.
 ///
 /// Pass 1 scans the file to collect the JSON Pointer column union in first
 /// appearance order and counts records. Pass 2 re-reads the same file and fills
@@ -148,7 +155,6 @@ pub struct JsonImporter {
     project_fields: bool,
     limits: BatchLimits,
     expected_size: u64,
-    expected_rows: usize,
     column_max_chars: HashMap<String, usize>,
     sample_rows: usize,
     recover: bool,
@@ -197,45 +203,45 @@ impl JsonImporter {
         options: &ImportOptions,
         job: &JobContext,
         diagnostics: Option<IssueSink>,
-        source_columns: Option<&[ColumnMeta]>,
+        generated: Option<GeneratedRows>,
     ) -> Result<Self, AppError> {
         job.check_cancelled()?;
         let metadata = fs::metadata(path)
             .map_err(|e| AppError::Message(format!("Failed to read file metadata: {}", e)))?;
-        let mut pointers = Vec::new();
-        let mut paths = match source_columns {
-            Some(columns) => JsonColumnPaths::from_columns(columns)?,
-            None => JsonColumnPaths::default(),
-        };
-        let mut rows = 0usize;
-
-        let report = for_each_record(
-            path,
-            format,
-            options.recover,
-            options.encoding,
-            job,
-            diagnostics.as_ref(),
-            |record_no, value| {
-                rows += 1;
-                if source_columns.is_none() {
-                    paths.collect(&value, record_no, |pointer, _| {
-                        pointers.push(pointer.to_owned())
-                    })?;
-                }
-                if rows.is_multiple_of(PROGRESS_RECORD_INTERVAL) {
-                    job.report_progress(rows as u64, None, Some("Scanning JSON".into()));
-                }
-                job.check_cancelled()?;
-                Ok(())
-            },
-        )?;
+        let (mut columns, mut paths, report) =
+            if let Some(GeneratedRows { columns, rows }) = generated {
+                let paths = JsonColumnPaths::from_columns(&columns)?;
+                let report = ImportReport {
+                    source_records: rows,
+                    imported_records: rows,
+                    ..Default::default()
+                };
+                (columns, paths, report)
+            } else {
+                let mut pointers = Vec::new();
+                let mut paths = JsonColumnPaths::default();
+                let mut rows = 0usize;
+                let report = for_each_record(
+                    path,
+                    format,
+                    options.recover,
+                    options.encoding,
+                    job,
+                    diagnostics.as_ref(),
+                    |record_no, value| {
+                        rows += 1;
+                        paths.collect(&value, record_no, |pointer, _| {
+                            pointers.push(pointer.to_owned())
+                        })?;
+                        if rows.is_multiple_of(PROGRESS_RECORD_INTERVAL) {
+                            job.report_progress(rows as u64, None, Some("Scanning JSON".into()));
+                        }
+                        job.check_cancelled()
+                    },
+                )?;
+                (super::columns::identify(&pointers, true), paths, report)
+            };
         job.check_cancelled()?;
-
-        let mut columns = match source_columns {
-            Some(columns) => columns.to_vec(),
-            None => super::columns::identify(&pointers, true),
-        };
         let project_fields = !options.excluded_columns.is_empty();
         if options.has_column_selection() {
             options.select_columns(&mut columns, None)?;
@@ -259,7 +265,6 @@ impl JsonImporter {
             project_fields,
             limits: limits.normalized(),
             expected_size: metadata.len(),
-            expected_rows: rows,
             column_max_chars,
             sample_rows: COLUMN_WIDTH_SAMPLE_ROWS,
             recover: options.recover,
@@ -295,7 +300,6 @@ impl JsonImporter {
             project_fields,
             limits,
             expected_size,
-            expected_rows,
             mut column_max_chars,
             sample_rows,
             recover,
@@ -389,7 +393,7 @@ impl JsonImporter {
             job.report_progress(rows_read as u64, None, Some("Reading JSON".into()));
         }
 
-        if rows_read != expected_rows || second_report != report {
+        if rows_read != report.imported_records || second_report != report {
             return Err(AppError::Message(
                 "The JSON record count changed between import passes.".into(),
             ));
@@ -414,6 +418,30 @@ pub(crate) fn retain_columns(value: &mut serde_json::Value, columns: &HashMap<St
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn generated_jsonl_checks_contents_and_row_count_while_writing_batches() {
+        let source = tempfile::NamedTempFile::new().unwrap();
+        let job = JobContext::none();
+        for (record, expected) in [("invalid", "JSONL line 1"), ("{}", "record count")] {
+            fs::write(source.path(), record).unwrap();
+            let importer = JsonImporter::open_with_columns(
+                source.path(),
+                RecordFormat::JsonLines,
+                BatchLimits::default(),
+                &ImportOptions::default(),
+                &job,
+                None,
+                Some(GeneratedRows {
+                    columns: crate::import::columns::identify(&["/id".into()], true),
+                    rows: 2,
+                }),
+            )
+            .unwrap();
+            let error = importer.write_batches(&job, |_, _| Ok(())).err().unwrap();
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+    }
 
     #[test]
     fn generated_json_columns_obey_the_width_and_path_budgets() {

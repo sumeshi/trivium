@@ -1,7 +1,6 @@
 use std::{
     collections::{BTreeMap, HashMap},
-    fs::File,
-    io::{BufWriter, Write},
+    io::Write,
     path::PathBuf,
 };
 
@@ -39,7 +38,7 @@ pub(super) fn check_datetime_formats(
     Ok(())
 }
 
-/// The importer retains its own copy of the generated input inside the case.
+/// Scratch files for sorting records before the staged result is complete.
 pub(super) struct GeneratedWorkspace {
     pub(super) path: PathBuf,
     lease: StagingLease,
@@ -84,7 +83,7 @@ pub(super) enum GeneratedColumns<'a> {
         options: CsvOptions<'a>,
         json_types: RowTypes,
     },
-    Json(&'a [ColumnMeta]),
+    Json(crate::import::jsonl::GeneratedRows),
 }
 
 pub(super) struct CsvOptions<'a> {
@@ -164,7 +163,8 @@ pub(super) fn open_jsonl<'s>(
     filename: &str,
     description: String,
     job: &JobContext,
-    columns: &[ColumnMeta],
+    columns: Vec<ColumnMeta>,
+    rows: usize,
     write: impl FnOnce(&mut dyn Write) -> Result<(), AppError>,
 ) -> Result<PendingResult<'s>, AppError> {
     open_generated(
@@ -176,7 +176,9 @@ pub(super) fn open_jsonl<'s>(
         None,
         |output| {
             write(output)?;
-            Ok(GeneratedColumns::Json(columns))
+            Ok(GeneratedColumns::Json(
+                crate::import::jsonl::GeneratedRows { columns, rows },
+            ))
         },
     )
 }
@@ -190,28 +192,18 @@ fn open_generated<'a, 's>(
     delimiter: Option<&str>,
     write: impl FnOnce(&mut dyn Write) -> Result<GeneratedColumns<'a>, AppError>,
 ) -> Result<PendingResult<'s>, AppError> {
-    job.check_cancelled()?;
-    let workspace = GeneratedWorkspace::new(store)?;
-    let path = workspace.path.join(filename);
-    let file = File::create(&path).context("failed to create result source")?;
-    let mut file = BufWriter::new(file);
-    let columns = write_limited(&mut file, limit, result_too_large, write)?;
-    file.flush().context("failed to flush result source")?;
-    drop(file);
-    job.check_cancelled()?;
     let result = create_temporary_project_with_job(
         store,
         CreateProjectPayload {
             import_options: None,
-            path: path.to_string_lossy().into(),
+            path: filename.to_owned(),
             description: Some(description),
             delimiter: delimiter.map(str::to_owned),
             restore_annotations: Some(false),
-
             preview_token: None,
         },
         job,
-        columns,
+        |file| write_limited(file, limit, result_too_large, write),
     )?;
     Ok(PendingResult {
         store,
