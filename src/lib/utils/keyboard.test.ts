@@ -11,24 +11,17 @@ test("logical Tab navigation handles WebKit Shift+Tab without changing other key
   assert.equal(isTabKey({ key: "Escape", code: "Tab" }), false);
 });
 
-test("native dialogs wrap Tab in both directions and restore focus after Keep open", () => runSvelteTest(String.raw`
+test("native dialogs restore focus after Keep open", () => runSvelteTest(String.raw`
 import { modal } from './src/lib/utils/dialogBackdrop.ts';
-const control = () => ({tabIndex: 0, matches: () => false, checkVisibility: () => true, focus(){document.activeElement = this;}});
-const first = control(), last = control();
+const first = {focus(){document.activeElement = this;}};
 const dialog = Object.assign(new EventTarget(), {
-  open: false, querySelectorAll: () => [first, last],
+  open: false,
   showModal(){this.open = true;}, close(){this.open = false; document.activeElement = null;},
 });
 const options = {closing: false, initialFocus: first, dismiss(){}};
 const action = modal(dialog, options);
 assert.equal(dialog.open, true);
 assert.equal(document.activeElement, first);
-for (const [shiftKey, target] of [[true, last], [false, first]]) {
-  const event = Object.assign(new Event('keydown', {cancelable: true}), {key: 'Tab', shiftKey});
-  dialog.dispatchEvent(event);
-  assert.equal(event.defaultPrevented, true);
-  assert.equal(document.activeElement, target);
-}
 action.update({...options, closing: true});
 assert.equal(dialog.open, false);
 action.update(options);

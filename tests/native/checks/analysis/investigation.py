@@ -145,6 +145,12 @@ def verify_investigation(web, data, root, evidence):
 
     preview(first, 2, "1/2", "abc")
     preview(second, 2, "999/1000", "xyz")
+    web.node(".investigation button.primary:enabled")
+    web.script("document.querySelector('.investigation .dialog-close').focus()")
+    web.press("\ue004", modifier="shift")
+    _focused(web, ".investigation button.primary")
+    web.press("\ue004")
+    _focused(web, ".investigation .dialog-close")
     web.screenshot(evidence / "timeline-tab-filters.png")
     web.tap(web.node(".investigation .controls label input"))
     preview(first, 3, "1/2", "")

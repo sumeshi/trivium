@@ -1,4 +1,4 @@
-import { cycleFocus, isTabKey } from "./keyboard.ts";
+import { isTabKey } from "./keyboard.ts";
 
 // Only the notification belongs above the backdrop. Background actions stay inert.
 function moveToasts(from: Element, to: Element) {
@@ -37,16 +37,33 @@ export function dismissOnBackdrop(dialog: HTMLElement, dismiss: () => void) {
   } };
 }
 
+const controls = "button, input, select, textarea, summary, a[href], [tabindex='0']";
+
+function canTab(control: HTMLElement) {
+  return control.tabIndex >= 0 && !control.matches(":disabled")
+    && (control.checkVisibility?.({ visibilityProperty: true }) ?? control.getClientRects().length > 0);
+}
+
 export function dialogControls(dialog: HTMLElement) {
-  return [...dialog.querySelectorAll<HTMLElement>(
-    "button, input, select, textarea, summary, a[href], [tabindex='0']",
-  )].filter(control => control.tabIndex >= 0 && !control.matches(":disabled")
-    && (control.checkVisibility?.({ visibilityProperty: true }) ?? control.getClientRects().length > 0));
+  return [...dialog.querySelectorAll<HTMLElement>(controls)].filter(canTab);
 }
 
 export function cycleDialogFocus(dialog: HTMLElement, backwards: boolean) {
-  const controls = dialogControls(dialog);
-  cycleFocus(controls.length ? controls : [dialog], backwards);
+  // Stop at the next control without measuring the rest of a long list.
+  const accepts = (node: Node) => node !== dialog && node instanceof HTMLElement && node.matches(controls) && canTab(node);
+  const walker = document.createTreeWalker(dialog, NodeFilter.SHOW_ELEMENT, node =>
+    accepts(node) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP);
+  const active = document.activeElement;
+  if (active && dialog.contains(active) && accepts(active)) {
+    walker.currentNode = active;
+    const next = backwards ? walker.previousNode() : walker.nextNode();
+    if (next) return (next as HTMLElement).focus();
+    walker.currentNode = dialog;
+  }
+  if (backwards) {
+    while (walker.lastChild()) { /* Descend through nested focusable groups. */ }
+  } else walker.firstChild();
+  (walker.currentNode as HTMLElement).focus();
 }
 
 type ModalOptions = { closing: boolean; dismiss: () => void; initialFocus?: HTMLElement };
