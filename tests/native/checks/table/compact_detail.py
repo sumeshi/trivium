@@ -16,7 +16,7 @@ def _geometry(web, last_id: str) -> dict:
     return web.script("""
       const dialog=document.querySelector('.row-detail-dialog'),s=document.querySelector('.row-detail-scroll'),
         d=dialog.getBoundingClientRect(),r=s.getBoundingClientRect(),last=s.querySelector('[data-column-id="'+arguments[0]+'"]'),a=last.getBoundingClientRect(),
-        b=last.querySelector('[aria-label^="Filter in "]'),br=b.getBoundingClientRect(),list=s.querySelector('.row-fields').getBoundingClientRect();
+        b=last.querySelector('[aria-label^="Filter in "]:enabled'),br=b?.getBoundingClientRect(),list=s.querySelector('.row-fields').getBoundingClientRect();
       const heading=document.getElementById(dialog.getAttribute('aria-labelledby')),filename=heading.querySelector('.row-detail-filename'),
         row=heading.querySelector('.row-detail-number').getBoundingClientRect(),nav=dialog.querySelector('.row-detail-navigation').getBoundingClientRect();
       return {window:[innerWidth,innerHeight],dialog:{top:d.top,bottom:d.bottom,width:d.width,height:d.height},
@@ -24,10 +24,15 @@ def _geometry(web, last_id: str) -> dict:
           actionsFit:nav.right<=d.right+1&&(row.right<=nav.left+1||row.bottom<=nav.top+1)},
         scroll:{top:s.scrollTop,height:s.clientHeight,total:s.scrollHeight,bottom:r.bottom},
         last:{top:a.top,bottom:a.bottom,visible:a.top>=r.top-1&&a.bottom<=r.bottom+1,
-          clickable:b.contains(document.elementFromPoint(br.left+br.width/2,br.top+br.height/2))},
+          clickable:!!br&&b.contains(document.elementFromPoint(br.left+br.width/2,br.top+br.height/2))},
         list:{top:list.top,bottom:list.bottom,height:list.height},
         shortHeights:[...s.querySelectorAll('.row-detail-field')].filter(e=>e.querySelector('.row-field-label')?.textContent.trim().startsWith('field_')).map(e=>e.getBoundingClientRect().height)};
     """, last_id)
+
+
+def _wait_for_last_field(web, last_id: str, message: str) -> dict:
+    return wait_for(lambda: _geometry(web, last_id),
+                    lambda g: g["last"]["visible"] and g["last"]["clickable"], message)
 
 
 def _wheel(web, delta: int) -> None:
@@ -114,8 +119,7 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -
                         break
                 _wheel(web, 900)
                 _settle(web)
-            wheel_end = _geometry(web, columns["last_field"])
-            assert wheel_end["last"]["visible"] and wheel_end["last"]["clickable"], wheel_end
+            wheel_end = _wait_for_last_field(web, columns["last_field"], "Wheel exposes a clickable last detail field")
             web.screenshot(evidence / f"dense-detail-wheel-{height}.png")
             scroll = web.element('[aria-label="Row fields"]')
             assert web.script("return arguments[0].tabIndex;", scroll) == 0
@@ -126,10 +130,7 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -
             wait_for(lambda: _geometry(web, columns["last_field"]), lambda g: g["scroll"]["top"] > 0, "PageDown scrolls the modal rather than the table")
             web.press("\ue010")  # End
             _settle(web)
-            keyboard_end = wait_for(lambda: _geometry(web, columns["last_field"]),
-                lambda g: g["last"]["visible"] and g["last"]["clickable"], "End exposes a clickable last detail field")
-            wait_for(lambda: web.script("return !document.querySelector('.row-detail-dialog [aria-label=\"Filter in last_field\"]').disabled;"),
-                bool, "the last visible field is loaded before keyboard activation")
+            keyboard_end = _wait_for_last_field(web, columns["last_field"], "End exposes a clickable last detail field")
             assert web.script("return [...document.querySelectorAll('.row-field-actions button')].every(e=>!e.textContent.trim());"), "Field actions are compact icons with accessible names"
             assert not web.script("return !!document.querySelector('.row-detail-dialog [aria-label^=\"Filter out \"]');")
             web.screenshot(evidence / f"dense-detail-last-{height}.png")
@@ -154,8 +155,7 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -
         web.script("document.querySelector('[aria-label=\"Row fields\"]').focus();")
         web.press("\ue010")
         _settle(web)
-        wait_for(lambda: _geometry(web, columns["last_field"]),
-            lambda g: g["last"]["visible"] and g["last"]["clickable"], "last field actions remain reachable after copying")
+        _wait_for_last_field(web, columns["last_field"], "last field actions remain reachable after copying")
         target = web.node('.row-detail-dialog [aria-label="Filter in last_field"]')
         web.tap(target)
         web.applied(projectId=project_id, condition=_string_filter(columns["last_field"], last_value))
