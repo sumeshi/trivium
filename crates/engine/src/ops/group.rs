@@ -182,6 +182,9 @@ fn build_tree(
         .map(|name| source.meta.datetime_format(name))
         .transpose()?
         .flatten();
+    let time_level = time_column
+        .as_ref()
+        .and_then(|column| resolved.iter().position(|name| name == column));
     let levels = resolved
         .iter()
         .enumerate()
@@ -191,7 +194,7 @@ fn build_tree(
                 .get(index)
                 .copied()
                 .unwrap_or_default();
-            let format = if granularity == GroupGranularity::Exact {
+            let format = if granularity == GroupGranularity::Exact || time_level == Some(index) {
                 None
             } else {
                 source.meta.datetime_format(name)?
@@ -240,6 +243,9 @@ fn build_tree(
                 continue;
             }
             let types = tags.row(row_idx)?;
+            let timestamp = time_series
+                .and_then(|series| series.get(row_idx).ok())
+                .and_then(|value| datetime_value_nanos(&value, time_format.as_ref()));
             for (index, (series, (granularity, format, field))) in
                 group_series.iter().zip(&levels).enumerate()
             {
@@ -251,7 +257,11 @@ fn build_tree(
                     None
                 } else {
                     bucket_with(*granularity, || {
-                        datetime_value_nanos(&value, format.as_ref())
+                        if time_level == Some(index) {
+                            timestamp
+                        } else {
+                            datetime_value_nanos(&value, format.as_ref())
+                        }
                     })
                     .map_err(|message| {
                         AppError::InvalidInput(format!(
@@ -276,10 +286,7 @@ fn build_tree(
                     }
                 });
             }
-            let observation = time_series
-                .and_then(|series| series.get(row_idx).ok())
-                .and_then(|value| datetime_value_nanos(&value, time_format.as_ref()))
-                .map(|nanos| Observation { nanos, row_index });
+            let observation = timestamp.map(|nanos| Observation { nanos, row_index });
             tree.add_levels(&mut path, observation)
                 .map_err(AppError::InvalidInput)?;
             scanned += 1;

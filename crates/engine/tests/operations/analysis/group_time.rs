@@ -129,15 +129,13 @@ fn nested_day_groups_share_offsets_and_drill_down_across_nanosecond_edges() {
             assert_eq!(node.value_kind, Some(CellKind::String));
         }
     }
-    let response = ops::group::group_tree(
-        &store,
-        payload(
-            id,
-            vec![parent.clone(), timestamp.clone()],
-            vec![GroupGranularity::Exact, GroupGranularity::Day],
-        ),
-    )
-    .unwrap();
+    let mut nested = payload(
+        id,
+        vec![parent.clone(), timestamp.clone()],
+        vec![GroupGranularity::Exact, GroupGranularity::Day],
+    );
+    nested.time_column = Some(timestamp.clone());
+    let response = ops::group::group_tree(&store, nested).unwrap();
     assert_eq!(response.total, 9);
     assert_eq!(
         response.nodes.iter().map(|node| node.count).sum::<usize>(),
@@ -173,15 +171,23 @@ fn nested_day_groups_share_offsets_and_drill_down_across_nanosecond_edges() {
         .find(|node| node.label == "alpha")
         .unwrap();
     assert_eq!(alpha.count, 7);
+    let day = alpha
+        .children
+        .iter()
+        .find(|child| child.label == "2026-11-14")
+        .unwrap();
+    assert_eq!(day.count, 2);
+    let first = day.first.as_ref().unwrap();
+    assert_eq!(first.timestamp, "2026-11-14T23:59:59.999999999Z");
     assert_eq!(
-        alpha
-            .children
-            .iter()
-            .find(|child| child.label == "2026-11-14")
-            .unwrap()
-            .count,
-        2
+        (first.row_index, day.last.as_ref().unwrap().row_index),
+        (0, 1)
     );
+    assert!(alpha
+        .children
+        .iter()
+        .filter(|child| child.range.is_none())
+        .all(|child| child.first.is_none() && child.last.is_none()));
     assert_eq!(
         alpha
             .children
