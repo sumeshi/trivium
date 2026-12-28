@@ -208,9 +208,12 @@ const buckets=Array.from({length:60},(_,index)=>({
  flags:{safe:0,suspicious:0,critical:index===0?1:0,unflagged:index===0?2:0},
 }));
 const tags={series:[{tag:'review',counts:[2,...Array(59).fill(0)]}],untagged:[1,...Array(59).fill(0)],omittedTags:0};
-workspace.backend.set({histogram:async({tagBreakdown})=>({column:'Timestamp',kind:'datetime',
- buckets,missing:1,invalid:1,outside:0,full_range:{min:timestamp,max:timestamp},auto_focused:false,
- ...(tagBreakdown?{tags}:{}),})});
+const requests=[];
+workspace.backend.set({histogram:async({tagBreakdown,focus})=>{
+ requests.push(focus);
+ return {column:'Timestamp',kind:'datetime',buckets,missing:1,invalid:1,outside:0,
+  full_range:{min:timestamp,max:timestamp},auto_focused:false,...(tagBreakdown?{tags}:{})};
+}});
 workspace.projectDetail.set({project:{meta:{id:'constant-case'}},columns:['Timestamp'],
  column_kinds:{Timestamp:'string'},column_max_chars:{},iocs:[],});
 workspace.currentProjectId.set('constant-case');
@@ -232,6 +235,9 @@ try{
  await settle();
  const {axisTicks,barInset,barWidth,bucketTotal,plotLeft,slotWidth,viewWidth}=state();
  assert.equal(bucketTotal,3);
+ state().showAll();await settle();
+ assert.deepEqual(requests,[true],'Show all can reuse an automatic scan that covered the full period');
+ assert.equal(state().autoFocus,false);
  assert.equal(state().buckets.length,1);
  assert.equal(state().histogram.buckets.length,60);
  assert.deepEqual(state().navigation,{zoomIn:null,zoomOut:null,panLeft:null,panRight:null});
@@ -253,8 +259,9 @@ try{
   assert.equal(state().inspectedIndex,0);
  }
  panel.$set({view:'tags'});await settle();
+ assert.deepEqual(requests,[true,false],'a fresh tag breakdown respects the explicit full period');
  assert.deepEqual(state().inspectedTags,[{tag:'review',count:2},{tag:null,count:1}]);
- state().inspectWithKeyboard({key:'Enter',preventDefault(){}});await flush();
+ state().inspectWithKeyboard({key:'Enter',preventDefault(){}});await settle();
  const checkExactBounds=condition=>{
   assert.ok(condition,'the selection applies the one instant as a range');
   const terms=condition.children;

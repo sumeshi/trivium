@@ -44,7 +44,7 @@
 
   export let column: string | null = null;
   export let viewport: TimelineInputs["viewport"] = null;
-  let loaded: { data: Histogram; scope: string; flags: number; tags?: number } | null = null;
+  let loaded: { data: Histogram; scope: string; focus: boolean; flags: number; tags?: number } | null = null;
   $: histogram = resultReady ? loaded?.data ?? null : null;
   let loading = false;
   let lastRequestKey = "";
@@ -253,7 +253,7 @@
         const inspected = inspectedIndex === null ? null : buckets[inspectedIndex];
         const replacement = inspectedIndex === null ? null : nextBuckets[inspectedIndex];
         // Tag histograms also count flags. A flag edit during that read can invalidate just those counts.
-        loaded = { data: next, scope, flags: versions?.flags ?? 0, tags: mode === "tags" ? versions?.tags ?? 0 : undefined };
+        loaded = { data: next, scope, focus, flags: versions?.flags ?? 0, tags: mode === "tags" ? versions?.tags ?? 0 : undefined };
         if (!inspected || !replacement || inspected.start !== replacement.start || inspected.end !== replacement.end) {
           const taggedIndex = next.tags?.series[0]?.counts.findIndex(count => count > 0) ?? -1;
           inspectedIndex = taggedIndex >= 0 && taggedIndex < nextBuckets.length ? taggedIndex : initialTimelineBucket(nextBuckets);
@@ -318,10 +318,10 @@
 
   $: requestScope = JSON.stringify([
     $analysisQuery.sortKey, $analysisQuery.sortDirection,
-    zoomRange, autoFocus, $resultAnnotationVersion,
+    zoomRange, $resultAnnotationVersion,
   ]);
   $: annotationVersion = $annotationVersions[projectId]?.[view] ?? 0;
-  $: requestKey = `${requestScope}:${view}:${annotationVersion}`;
+  $: requestKey = `${requestScope}:${autoFocus}:${view}:${annotationVersion}`;
   $: if (!resultReady) pauseGesture();
   $: if (!$backend || !projectId || !column || (!resultReady && loading)) {
     // Ignore any response that was already in flight.
@@ -333,7 +333,8 @@
     error = "";
   } else if (resultReady && requestKey !== lastRequestKey) {
     lastRequestKey = requestKey;
-    if (loaded?.scope === requestScope && loaded[view] === annotationVersion) {
+    if (loaded?.scope === requestScope && loaded[view] === annotationVersion
+        && (loaded.focus === autoFocus || (!autoFocus && loaded.data.auto_focused === false))) {
       if (loading) cancelHistogram();
       error = "";
     } else {
