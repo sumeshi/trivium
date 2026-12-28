@@ -136,7 +136,15 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -
             web.screenshot(evidence / f"dense-detail-last-{height}.png")
             checks.append({"height": height, "before": before, "wheel_end": wheel_end, "keyboard_end": keyboard_end})
             if height == 827:
-                first = web.script("const e=document.querySelector('.row-detail-dialog a.row-detail-number');e.focus();return e.textContent;")
+                first = web.script("""
+                  const link=document.querySelector('.row-detail-dialog a.row-detail-number');
+                  link.focus();
+                  link.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',shiftKey:true,bubbles:true,cancelable:true}));
+                  document.querySelector('.row-detail-scroll').dispatchEvent(new WheelEvent('wheel',{deltaY:-100,bubbles:true}));
+                  return link.textContent;
+                """)
+                _settle(web)
+                assert web.script("return document.activeElement.matches('a.row-detail-number')"), "A wheel gesture supersedes pending Shift+Tab"
                 web.press("\ue004", modifier="shift")
                 wait_for(lambda: web.script("return document.activeElement.getAttribute('aria-label');"),
                     lambda label: label == "First / Last Seen for last_field", "Shift+Tab wraps within the row inspector")

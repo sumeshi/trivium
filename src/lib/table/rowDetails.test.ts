@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { get } from 'svelte/store';
 import type { GetCellResult, GetRowCellsResult } from '../backend';
+import { COLUMN_BLOCK, FULL_COLUMN_LIMIT } from '../columns/columnWindow.ts';
 import type { Cell } from '../types';
 import { createRowDetails, detailCopyValue, detailFilterValue } from './rowDetails.ts';
 import type { DetailField } from './rowDetails';
@@ -71,7 +72,10 @@ test('Tab follows column order through unloaded fields, missing values and nulls
   assert.equal(await loader.nextAction(columns, 511, -1, false, current), '509');
   assert.equal(await loader.nextAction(columns, 508, 1, true, current), '509');
   assert.equal(calls.length, 1);
-  assert.ok(calls[0].length < columns.length);
+  assert.equal(calls[0].length, COLUMN_BLOCK);
+  assert.equal(await loader.nextAction(columns, 508, -1, true, current), '31');
+  assert.ok(calls.length <= 2 + Math.ceil(columns.length / FULL_COLUMN_LIMIT));
+  assert.ok(calls.every(ids => ids.length <= FULL_COLUMN_LIMIT));
   loader.dispose();
 });
 

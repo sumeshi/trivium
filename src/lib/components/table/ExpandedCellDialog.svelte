@@ -471,7 +471,8 @@
       {#if navigationState.error}<p class="memo-error" role="alert">{navigationState.error}</p>{/if}
       <!-- Scrollable content needs a tab stop for keyboard navigation. -->
       <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
-      <div class="row-detail-scroll" bind:this={scrollEl} tabindex="0" role="region" aria-label="Row fields" on:scroll={handleFieldScroll}>
+      <div class="row-detail-scroll" bind:this={scrollEl} tabindex="0" role="region" aria-label="Row fields"
+        on:scroll={handleFieldScroll} on:wheel|passive={fieldTabs.invalidate} on:pointerdown={fieldTabs.invalidate}>
         <dl class="row-fields">
           {#each shownColumns as column (column)}
             {@const field = fields.get(column)}

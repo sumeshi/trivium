@@ -1,6 +1,6 @@
 import type { GetCellResult, GetRowCellsResult } from "../backend";
 import type { Cell } from "../types";
-import { COLUMN_BLOCK } from "../columns/columnWindow.ts";
+import { COLUMN_BLOCK, FULL_COLUMN_LIMIT } from "../columns/columnWindow.ts";
 import { errorMessage } from "../errors.ts";
 
 export type DetailTarget = { projectId: string; rowIndex: number; columnId: string };
@@ -79,13 +79,15 @@ export function createRowDetails(options: DetailOptions) {
   async function nextAction(columns: readonly string[], index: number, step: -1 | 1,
     canCopy: boolean, current: () => boolean) {
     const owner = target;
+    const origin = index;
     while (owner && owner === target && current() && index >= 0 && index < columns.length) {
       const column = columns[index];
       const field = fields.get(column);
       if (!field) {
-        // A sparse row can have many adjacent missing fields.
-        const start = step === 1 ? index : Math.max(0, index + 1 - COLUMN_BLOCK);
-        await load(columns.slice(start, step === 1 ? index + COLUMN_BLOCK : index + 1));
+        // Widen only after skipping a full block of fields with no action.
+        const size = Math.abs(index - origin) < COLUMN_BLOCK ? COLUMN_BLOCK : FULL_COLUMN_LIMIT;
+        const start = step === 1 ? index : Math.max(0, index + 1 - size);
+        await load(columns.slice(start, step === 1 ? index + size : index + 1));
         continue;
       }
       if (field.state === "error" || (canCopy ? detailCopyValue : detailFilterValue)(field.value) !== null) return column;
