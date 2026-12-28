@@ -53,7 +53,14 @@ def verify_investigation(web, data, root, evidence):
     web.tap(web.node(".table-meta-left a"))
     web.tap(web.node('.investigation .controls input[type="checkbox"]'))
     web.named("Choose fields to ignore", dialog)
-    web.script("document.querySelector('#ignored-fields li input').focus()")
+    web.script("""
+        const list=document.querySelector('#ignored-fields .column-list');
+        list.querySelector('li input').focus();
+        list.scrollTop=20*list.querySelector('li').getBoundingClientRect().height;
+    """)
+    _settle(web)
+    web.press("\ue004")  # Tab skips the rows rendered above the viewport.
+    _focused(web, '#ignored-fields li[aria-posinset="21"] input')
     for key, position in [("\ue010", len(second["columns"])), ("\ue011", 1)]:
         web.press(key)
         _focused(web, f'#ignored-fields li[aria-posinset="{position}"] input')

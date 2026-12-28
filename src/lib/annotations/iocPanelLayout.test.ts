@@ -176,7 +176,7 @@ const editor=createIocEditor({backend:()=>api,project:()=>get(detail),saved(){}}
 editor.initialize('case-a',entries);
 globalThis.__workspace={iocEditor:editor,projectDetail:detail,currentProjectId:writable('case-a'),columnLabels:writable(new Map([['c1','Host'],['c2','Message']]))};
 const Panel=await compileHeadless('annotations/IocRulesPanel');
-const panel=await mountHeadless(Panel);const state=()=>panel.$capture_state();
+let panel=await mountHeadless(Panel);const state=()=>panel.$capture_state();
 const flush=async()=>{for(let i=0;i<5;i++){await Promise.resolve();await tick();}};
 try{
  const list={scrollTop:0,clientHeight:4*state().rowHeight};
@@ -215,6 +215,11 @@ try{
  panel.$inject_state({focusedId:undefined});await flush();
  assert.equal(state().tabStop,0,'return to a visible rule when the editor points outside the window');
  assert.ok(!state().rendered.includes(120) && state().pendingProblem,'an offscreen empty draft still blocks save');
+ editor.selectForApply(get(editor.state).entries[45].id,true);
+ panel.$destroy();panel=await mountHeadless(Panel);
+ assert.equal(state().activeIndex,120,'reopening reveals the incomplete draft');
+ assert.equal(state().applyIndex,45,'editing the draft does not change the rule to apply');
+ assert.ok(state().activeProblem);
  editor.update(state().activeEntry.id,'query','host:new');await flush();
  assert.equal(await editor.save(),true);await flush();
  assert.equal(state().activeIndex,120,'saving regenerates IDs without jumping to the first rule');assert.equal(state().activeEntry.query,'host:new');

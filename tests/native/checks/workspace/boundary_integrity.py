@@ -71,12 +71,12 @@ def _ioc_queries(web, owner: str, root: Path, report: dict) -> None:
         web.named("Add rule", ".ioc-panel")
         web.write('.ioc-editor [aria-label^="Rule query"]', query)
         invalid = web.script("""
-          const save=[...document.querySelectorAll('.ioc-footer button')]
-            .find(button=>button.textContent.trim()==='Save & apply');
-          return {disabled:save?.disabled,invalid:document.querySelector('.ioc-editor [aria-label^="Rule query"]').getAttribute('aria-invalid'),
+          const save=document.querySelector('.ioc-footer button.primary');
+          return {disabled:save?.disabled,label:save?.textContent.trim(),invalid:document.querySelector('.ioc-editor [aria-label^="Rule query"]').getAttribute('aria-invalid'),
             message:document.querySelector('.ioc-editor .ioc-query-error')?.textContent??''};
         """)
-        assert invalid["disabled"] and invalid["invalid"] == "true" and invalid["message"], invalid
+        assert invalid["label"] == f"Save & apply #{len(saved) + 1}" and invalid["disabled"], invalid
+        assert invalid["invalid"] == "true" and invalid["message"], invalid
         web.named("Discard", ".ioc-panel")
     assert web.script("return document.querySelectorAll('.ioc-row').length;") == len(saved)
     web.close_drawer()

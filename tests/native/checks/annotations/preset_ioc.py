@@ -15,7 +15,7 @@ from native_file_picker import approve_test_input, approve_test_output
 from row_navigation import open_project, wait_for
 from runtime import IPC_COMMAND_JS
 from checks.analysis.preset_state import verify_preset_state, verify_preset_filter_snapshot
-from checks.annotations.cell_ioc import _assert_rule_saved, _assert_rule_switch, _notice, _rule_can_apply, _rule_selected, _select_rule, _toggle_rule, verify_cell_iocs, verify_compact_ioc_list
+from checks.annotations.cell_ioc import _assert_rule_saved, _assert_rule_switch, _notice, _rule_can_apply, _rule_selected, _save_and_apply, _select_rule, _toggle_rule, verify_cell_iocs, verify_compact_ioc_list
 from checks.workspace.storage_responsiveness import _case_database
 
 
@@ -259,7 +259,7 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
         help_text = web.script("return document.querySelector('[aria-label=\"Rule query 1\"]').title;")
         assert help_text and help_text == web.script("return document.querySelector('[aria-label=\"Search rows\"]').title;"), "IOC queries share the main search's full help"
         start = web.checkpoint()
-        web.named("Save & apply", ".ioc-panel")
+        _save_and_apply(web, 0)
         _notice(web, "2 rows annotated.", exact=False)
         operations = [entry for entry in web.trace(after=start) if entry["name"] in {"save_iocs", "bulk_preview", "bulk_update"}]
         assert [entry["name"] for entry in operations] == ["save_iocs", "bulk_preview", "bulk_update", "save_iocs"], operations

@@ -50,6 +50,10 @@ def _toggle_rule(web, index: int) -> None:
     web.click(target)
 
 
+def _save_and_apply(web, index: int) -> None:
+    web.named(f"Save & apply #{index + 1}", ".ioc-panel")
+
+
 def _assert_rule_saved(web, index: int) -> None:
     wait_for(lambda: web.script("""
       const row=document.querySelector(`.ioc-row[aria-posinset="${arguments[0]+1}"]`),actions=row?.querySelector('.ioc-rule-actions');
@@ -166,7 +170,7 @@ def _verify_mixed_rule_roundtrip(web, owner: str, raw: str, ids: dict, original:
     web.write('[aria-label="Rule tag 2"]', query_tag)
     web.write('[aria-label="Rule query 2"]', query)
     start = web.checkpoint()
-    web.named("Save & apply", ".ioc-panel")
+    _save_and_apply(web, 1)
     _notice(web, "2 rows annotated.", exact=False)
     expected = [
         {"flag": "suspicious", "tag": cell_tag, "query": "", "cell": {"column": ids["message"], "value": raw}},
@@ -252,7 +256,7 @@ def _verify_mixed_rule_roundtrip(web, owner: str, raw: str, ids: dict, original:
         assert _rule_selected(web, index)
         _assert_rule_switch(web, index, True)
         before = web.checkpoint()
-        web.named("Save & apply", ".ioc-panel")
+        _save_and_apply(web, index)
         _notice(web, "2 rows annotated.", exact=False)
         updates = [item for item in web.trace(after=before) if item["name"] == "bulk_update"]
         assert len(updates) == 1 and updates[0]["request"]["flag"] == entry["flag"]
@@ -332,9 +336,13 @@ def verify_compact_ioc_list(web, owner: str, root: Path, evidence: Path, report:
     _select_rule(web, count - 1)
     assert web.script("return document.querySelector(arguments[0]).value;", f'[aria-label="Rule query {count}"]') == canonical[-1]["query"]
     web.write(last_tag, "edited without saving")
+    _toggle_rule(web, count - 1)
     _select_rule(web, 0)
     assert web.script("return document.querySelector('[aria-label=\"Rule query 1\"]').value;") == canonical[0]["query"]
-    _select_rule(web, count - 1)
+    assert web.script("return document.querySelector('.ioc-footer .primary').textContent.trim();") == f"Save & apply #{count}"
+    web.close_drawer()
+    _panel(web)
+    _assert_rule_switch(web, count - 1, True)
     assert web.script("return document.querySelector(arguments[0]).value;", last_tag) == "edited without saving"
     web.script("document.querySelector('.ioc-footer button').focus();")
     web.press("\ue004", modifier="shift")
@@ -409,7 +417,7 @@ def verify_ioc_line_endings(web, root: Path, return_to: str, report: dict) -> No
             "first\nsecond", "first\nsecondx"]
         web.press("y", modifier="ctrl")
         _toggle_rule(web, 0)
-        web.named("Save & apply", ".ioc-panel")
+        _save_and_apply(web, 0)
         _notice(web, "1 row annotated.", exact=False)
         saved = web.command("load_project", {"projectId": project_id}, request=True)["iocs"]
         assert saved == [{**rule, "tag": expected, "cell": {"column": column, "value": expected}}], saved
@@ -472,7 +480,7 @@ def verify_cell_iocs(web, data, root: Path, evidence: Path, report: dict, picker
         assert web.script("return [...document.querySelectorAll('.ioc-footer button')].some(e=>e.textContent.trim()==='Save rules'&&!e.disabled);"), "An Off draft saves without applying"
         _toggle_rule(web, 0)
         _assert_rule_switch(web, 0, True)
-        assert web.script("return [...document.querySelectorAll('.ioc-footer button')].some(e=>e.textContent.trim()==='Save & apply'&&!e.disabled);"), "An On draft saves and applies"
+        assert web.script("return document.querySelector('.ioc-footer .primary:enabled')?.textContent.trim();") == "Save & apply #1"
         cell_layout = _editor_layout(web)
         assert web.script("return [...document.querySelectorAll('.ioc-controls button')].find(button=>button.getAttribute('aria-label')==='Add rule')?.disabled;"), "A second new rule cannot replace an unsaved draft"
         web.write('[aria-label="Rule tag 1"]', "cell-review")
@@ -491,7 +499,7 @@ def verify_cell_iocs(web, data, root: Path, evidence: Path, report: dict, picker
         _panel(web)
         web.screenshot(evidence / "ioc-cell-draft-panel.png")
         checkpoint = web.checkpoint()
-        web.named("Save & apply", ".ioc-panel")
+        _save_and_apply(web, 0)
         _notice(web, "2 rows annotated.", exact=False)
         expected = [{"flag": "critical", "tag": "cell-review", "query": "", "cell": {"column": ids["message"], "value": raw}}]
         assert saved_rules() == expected

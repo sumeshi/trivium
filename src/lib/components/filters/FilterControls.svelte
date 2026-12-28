@@ -67,7 +67,7 @@
     { id: 'stats', label: 'Column stats', group: 'analysis', help: 'Inspect value counts and rare values. Click a value to filter rows.' },
     { id: 'groups', label: 'Groups', group: 'analysis', help: 'Group results by one or more columns and inspect matching rows.' },
     { id: 'bulk', label: 'Bulk annotate', group: 'annotations', help: 'Apply flags, tags or notes to multiple rows.' },
-    { id: 'iocs', label: 'IOC rules', group: 'annotations', help: 'Manage indicator rules. Only the selected rule runs on save.' },
+    { id: 'iocs', label: 'IOC rules', group: 'annotations', help: 'Manage indicator rules. Only the rule marked On runs when you save.' },
     { id: 'tags', label: 'Tags', group: 'annotations', help: 'Count tags across the entire project and filter by tag.' },
   ] as const;
   type Tool = typeof tools[number]['id'];

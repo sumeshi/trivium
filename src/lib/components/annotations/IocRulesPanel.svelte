@@ -3,7 +3,7 @@
   import ColumnSelect from '../filters/ColumnSelect.svelte';
   import { focusIfLost, unmodifiedKey } from '../../utils/keyboard';
   import { chooseSaveDestination, forgetSaveDestination } from '../../saveDestination';
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import { get } from 'svelte/store';
   import { confirm } from '@tauri-apps/plugin-dialog';
   import { IOC_CELL_TYPES, createIocValidator } from '../../annotations/iocRules';
@@ -24,7 +24,7 @@
   let addButton: HTMLButtonElement | undefined;
   let picking = false;
   let alive = true;
-  let selectedId = '';
+  let selectedId = $editorState.draftId ?? $editorState.applyId ?? '';
   let selectedPosition = 0;
   let focusTicket = 0;
   const rowHeight = 42;
@@ -55,6 +55,7 @@
   $: activeProblem = problems[activeIndex];
   $: draft = $editorState.draftId;
   $: applying = $editorState.applyId;
+  $: applyIndex = applying ? $editorState.entries.findIndex(entry => entry.id === applying) : -1;
   $: pendingProblem = problems.find((error, i) => error
     && ($editorState.entries[i].id === draft || $editorState.entries[i].id === applying));
 
@@ -76,6 +77,13 @@
     event.preventDefault();
     void focusRule(id, 'row');
   }
+  function revealRule(index: number) {
+    if (list) list.scrollTop = scrollTop = scrollTopToRevealRow(index, list.scrollTop, count, list.clientHeight, rowHeight);
+  }
+  onMount(() => {
+    selectedPosition = activeIndex;
+    if (activeIndex) revealRule(activeIndex);
+  });
   export async function focusRule(id: string, target: 'editor' | 'row' | 'apply' = 'editor'): Promise<void> {
     const entries = get(editorState).entries;
     const index = entries.findIndex(entry => entry.id === id);
@@ -87,11 +95,9 @@
     const ticket = ++focusTicket;
     await tick();
     if (!alive || ticket !== focusTicket) return;
-    if (list) {
-      list.scrollTop = scrollTop = scrollTopToRevealRow(index, list.scrollTop, entries.length, list.clientHeight, rowHeight);
-      await tick();
-      if (!alive || ticket !== focusTicket) return;
-    }
+    revealRule(index);
+    await tick();
+    if (!alive || ticket !== focusTicket) return;
     if (target === 'editor') {
       panel?.querySelector<HTMLTextAreaElement>('.ioc-editor .ioc-query textarea, .ioc-editor .ioc-cell-value')?.focus({ preventScroll: true });
       return;
@@ -313,7 +319,7 @@
     <button type="button" class="ghost compact-action" on:click={event => run(event, iocEditor.discard)} disabled={busy || !dirty}>Discard</button>
     <button type="button" class="primary compact-action" title={pendingProblem ?? (applying ? 'Save changes and annotate matching rows.' : undefined)}
       on:click={event => run(event, iocEditor.save)} disabled={busy || !dirty || Boolean(pendingProblem)}>
-      {applying ? 'Save & apply' : 'Save rules'}
+      {applyIndex >= 0 ? 'Save & apply #' + (applyIndex + 1) : 'Save rules'}
     </button>
   </div>
 </div>
