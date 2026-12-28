@@ -256,12 +256,26 @@ globalThis.__workspace=workspace;
 globalThis.__annotations=writable({});
 const Controls=await compileHeadless('filters/FilterControls');
 const source=await mountHeadless(Controls);
-await source.$capture_state().selectTool('time');
+const {selectTool}=source.$capture_state();
+selectTool('iocs');
+const drawer={scrollTop:84};
+source.$inject_state({drawerContentEl:drawer,iocPanel:{blocksProjectNavigation:()=>true}});
+assert.equal(selectTool('tags'),false);
+assert.equal(drawer.scrollTop,84,'a blocked switch keeps its position');
+source.$inject_state({iocPanel:undefined});
+selectTool('iocs');
+assert.equal(drawer.scrollTop,84,'reselecting a tool keeps its position');
+await selectTool('time');
+assert.equal(drawer.scrollTop,0,'a different tool starts at the top');
 source.$inject_state({analysisInputs:structuredClone(edited)});
-await source.$capture_state().selectTool('timeline');
-await source.$capture_state().selectTool('stats');
-await source.$capture_state().selectTool('time');
+await selectTool('timeline');
+await selectTool('stats');
+await selectTool('time');
 assert.deepEqual(source.snapshotAnalysisInputs(),edited);
+await source.openBulkEditor();
+drawer.scrollTop=84;
+await source.openBulkEditor();
+assert.equal(drawer.scrollTop,0,'explicitly reopening the editor reveals its target');
 const retained=source.snapshotAnalysisInputs();
 source.$destroy();
 
@@ -419,7 +433,7 @@ const statsCalls=[],histogramCalls=[];
 const rare=[{value:'6',count:1},{value:'7',count:2},{value:'8',count:3}];
 const api={
  columnStats:async args=>{statsCalls.push(args);return {column:'amount',kind:'int',missing:0,unique:3,top:rare.toReversed(),...(args.rareMax<3?{rare:rare.slice(0,2),rareMoreAt:3}:{rare})};},
- histogram:async args=>{histogramCalls.push(args);return {column:'amount',kind:'int',buckets:[],missing:0,invalid:0,outside:0,full_range:null,auto_focused:false};},
+ histogram:async args=>{histogramCalls.push(args);return {column:'amount',kind:'int',buckets:Array(args.buckets).fill({count:0}),missing:0,invalid:0,outside:0,full_range:null,auto_focused:false};},
 };
 globalThis.__annotations=writable({});
 globalThis.__workspace={backend:writable(api),
@@ -435,6 +449,7 @@ const state=()=>panel.$capture_state();
 assert.deepEqual(state().visibleRare,[]);
 const top=state().stats.top;
 assert.equal(histogramCalls.at(-1).buckets,MAX_HISTOGRAM_BUCKETS);
+assert.ok(state().barWidth > 0 && state().barWidth <= state().slotWidth,'bars stay inside their buckets');
 assert.equal(state().error,'');
 assert.equal(state().histogramError,'');
 

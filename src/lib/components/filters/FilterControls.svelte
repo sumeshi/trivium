@@ -179,18 +179,18 @@
     groupGranularities = {};
     drawerEl?.focus({ preventScroll: true });
   };
-  const selectTool = (tool: Tool) => {
+  const selectTool = (tool: Tool, resetScroll = tool !== activeTool) => {
     if (!prepareSwitch()) return false;
+    if (resetScroll && drawerContentEl) drawerContentEl.scrollTop = 0;
     activeTool = tool;
     const group = tools.find((entry) => entry.id === tool)!.group;
     rememberedTools[group] = tool;
     return true;
   };
   const openTool = async (tool: Tool) => {
-    if (!selectTool(tool)) return;
+    if (!selectTool(tool, true)) return;
     await tick();
     if (activeTool !== tool) return;
-    if (drawerContentEl) drawerContentEl.scrollTop = 0;
     drawerEl?.querySelector<HTMLButtonElement>('[aria-label="Close analysis panel"]')?.focus();
   };
   const openGroup = (group: typeof groups[number]) => {

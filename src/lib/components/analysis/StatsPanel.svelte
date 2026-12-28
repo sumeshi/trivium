@@ -91,6 +91,9 @@
       });
   }
 
+  const chartWidth = 400;
+  $: slotWidth = chartWidth / Math.max(1, histogram?.buckets.length ?? 0);
+  $: barWidth = Math.min(slotWidth, Math.max(0.5, slotWidth - 1));
   $: histogramMaximum = Math.max(1, ...(histogram?.buckets ?? []).map(bucket => bucket.count));
   $: histogramTotal = (histogram?.buckets ?? []).reduce((sum, bucket) => sum + bucket.count, 0);
   $: missingNote = stats && histogram && histogram.missing > stats.missing
@@ -145,16 +148,16 @@
       {:else if histogramLoading}
         <p class="condition-count" role="status">Loading histogram…</p>
       {:else if histogram && histogram.buckets.length > 0}
-        <svg viewBox="0 0 400 115" class="column-histogram" role="img" aria-label={`Histogram: ${histogramTotal.toLocaleString()} values in ${histogram.buckets.length} buckets`}>
+        <svg viewBox="0 0 {chartWidth} 115" class="column-histogram" role="img" aria-label={`Histogram: ${histogramTotal.toLocaleString()} values in ${histogram.buckets.length} buckets`}>
           {#each histogram.buckets as bucket, index (`${bucket.start}:${bucket.end}:${index}`)}
             <rect
-              x={index * 400 / histogram.buckets.length}
+              x={index * slotWidth}
               y={105 - bucket.count / histogramMaximum * 100}
-              width={Math.max(0.5, 400 / histogram.buckets.length - 1)}
+              width={barWidth}
               height={bucket.count / histogramMaximum * 100}
             ><title>{bucket.start} – {bucket.end}: {bucket.count.toLocaleString()}</title></rect>
           {/each}
-          <line x1="0" y1="105" x2="400" y2="105" />
+          <line x1="0" y1="105" x2={chartWidth} y2="105" />
         </svg>
         <div class="histogram-boundaries"><span title={histogram.buckets[0].start}>{shortTimelineLabel(histogram.buckets[0].start)}</span><span title={histogram.buckets[histogram.buckets.length - 1].end}>{shortTimelineLabel(histogram.buckets[histogram.buckets.length - 1].end)}</span></div>
       {/if}
