@@ -39,7 +39,7 @@
       on:jump={event => { dismiss(); dispatch('jump', event.detail); }} />
   {:else if !timeline}
     <LogSearch {backend} {logs} projectId={projectDetail.project.meta.id} literal={investigation.value ?? ''}
-      on:submit={submit} on:merge={event => matches = event.detail} />
+      on:submit={submit} on:merge={event => { dialog.focus({ preventScroll: true }); matches = event.detail; }} />
   {:else}
     <LogOptions {backend} logs={matches ?? logs} {projectDetail} literal={investigation.value ?? ''} on:submit={submit} />
   {/if}

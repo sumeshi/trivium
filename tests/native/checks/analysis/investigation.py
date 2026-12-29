@@ -230,7 +230,10 @@ def verify_investigation(web, data, root, evidence):
     web.tab(first["id"])
     web.results(3)
     search()
-    web.named("Unified timeline…", dialog)
+    web.named("Unified timeline…", dialog, keyboard=True)
+    _focused(web, "dialog.investigation")
+    web.press("\ue004")
+    _focused(web, ".investigation .dialog-close")
 
     def count(n):
         wait_for(lambda: web.script("return document.querySelector('.investigation [role=status]')?.textContent"),

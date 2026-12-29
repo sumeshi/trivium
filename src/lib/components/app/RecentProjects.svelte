@@ -217,6 +217,8 @@
     scroll-margin-block: 32px;
   }
 
+  .project-row > :global(*) { scroll-margin-block: inherit; }
+
   .project-row input { margin-right: 4px; transition: none; }
 
   .project-row :global(.icon-button) { color: var(--muted); }

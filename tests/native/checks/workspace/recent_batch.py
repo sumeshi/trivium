@@ -88,6 +88,14 @@ def verify_recent_batch(web, root: Path, evidence: Path) -> None:
     assert web.script("return arguments[0].indeterminate", all_projects)
     web.click(web.script("return arguments[0].labels[0]", all_projects))
     assert web.script("return !document.querySelector('.project-row input:not(:checked)')")
+    assert web.script("""
+        const bar = document.querySelector('.project-selection');
+        const row = document.querySelector('.project-row');
+        return [...row.querySelectorAll('input, button')].every(control => {
+            control.scrollIntoView({block: 'start'});
+            return control.getBoundingClientRect().top >= bar.getBoundingClientRect().bottom;
+        });
+    """), "Scrolling to a single project action keeps it below the bulk actions"
     web.click(all_projects)
     assert web.script("return !document.querySelector('.project-row input:checked')")
     select(projects[:2])
