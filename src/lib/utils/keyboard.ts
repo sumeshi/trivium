@@ -38,8 +38,9 @@ export function isTabKey(event: Pick<KeyboardEvent, "key" | "code">): boolean {
   return event.key === "Tab" || (event.key === "Unidentified" && event.code === "Tab");
 }
 
-export function unmodifiedKey(event: KeyboardEvent): string | undefined {
-  if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+export function unmodifiedKey(event: KeyboardEvent, allowShift = false): string | undefined {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey
+    || event.ctrlKey || event.metaKey || (event.shiftKey && !allowShift)) return;
   return event.key;
 }
 

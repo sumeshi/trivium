@@ -162,12 +162,11 @@ export function scrollTopToRevealRow(
   const rowTop = clampRow(rowIndex, totalRows) * rowHeight;
   const { logicalTop } = renderedOffsets(scrollTop, totalRows, viewportHeight, rowHeight);
   if (rowTop < logicalTop || viewportHeight < rowHeight) {
-    return Math.floor(scrollTopForLogicalOffset(rowTop, totalRows, viewportHeight, rowHeight));
+    return scrollTopForLogicalOffset(rowTop, totalRows, viewportHeight, rowHeight);
   }
   const rowBottom = rowTop + rowHeight;
   if (rowBottom > logicalTop + viewportHeight) {
-    const bottomAligned = scrollTopForLogicalOffset(rowBottom - viewportHeight, totalRows, viewportHeight, rowHeight);
-    return Math.min(Math.ceil(bottomAligned), maxScrollTop(totalRows, viewportHeight, rowHeight));
+    return scrollTopForLogicalOffset(rowBottom - viewportHeight, totalRows, viewportHeight, rowHeight);
   }
   return scrollTop;
 }

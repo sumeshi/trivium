@@ -3,6 +3,7 @@ import type { Backend } from "../backend";
 import type { LoadProjectResponse, LoadViewStateResult, ViewState } from "../types";
 import type { WorkspaceController } from "./controller";
 import type { ViewSaveFeedback, ViewSaveNotice, ViewWriter, WorkspaceSession, WorkspaceViewport } from "./session";
+import { readScrollTop } from "../table/tableViewport.ts";
 import { cloneTree, type SavedView } from "./viewState.ts";
 import { saveWorkspaceView, waitForWorkspaceSave } from "./session.ts";
 import { rootGroup } from "../stores/condition.ts";
@@ -55,7 +56,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       && lastViewport.revision === viewportRevision) return lastViewport;
     // Back and Forward can target a different row before the visible table moves.
     const viewport = connected && get(workspace.resultStatus) === "ready"
-      ? { top: body.scrollTop, height: body.clientHeight, rowHeight: get(workspace.rowHeight), totalRows: total }
+      ? { top: readScrollTop(body), height: body.clientHeight, rowHeight: get(workspace.rowHeight), totalRows: total }
       : undefined;
     const current = { projectId, generation, signature, total,
       revision: viewportRevision, logicalRow: options.logicalRow(), scrollLeft: options.scrollLeft(), viewport };

@@ -223,6 +223,46 @@ assert.deepEqual([focusStart,focusEnd],[1,11]);
 table.$destroy();workspace.dispose();
 `));
 
+test('compressed scrolling accumulates fractional moves and pages only the unfrozen area', () => runSvelteTest(viewportSetup + String.raw`
+const {workspace,table,old}=await fixture();
+let pixel=0,notifications=0;
+old.dispatchEvent=event=>{if(event.type==='scroll')notifications++;};
+Object.defineProperty(old,'scrollTop',{get:()=>pixel,set:value=>{pixel=Math.round(value);}});
+workspace.totalFilteredRows.set(20_000_000);await settle();
+const {viewport}=table.$capture_state();
+const first=()=>table.$capture_state().windowGeometry.visibleStart;
+const key=(key,options={})=>({key,target:old,preventDefault(){this.defaultPrevented=true;},...options});
+for(let i=0;i<10;i++) {
+ viewport.handleVerticalKey(key('ArrowDown'));
+ viewport.handleScroll({currentTarget:old});flushFrames();await settle();
+ assert.equal(first(),i+1);
+}
+viewport.handleVerticalKey(key('PageDown'));await settle();
+assert.equal(first(),19);
+for(const event of [key(' ',{target:new HTMLElement()}),key('ArrowUp',{isComposing:true}),key('PageDown',{ctrlKey:true})]){
+ viewport.handleVerticalKey(event);
+ assert.ok(!event.defaultPrevented);
+}
+for(let i=0;i<32;i++)viewport.forwardWheel({currentTarget:old,deltaY:-1,preventDefault(){}});
+flushFrames();await settle();
+assert.equal(first(),18);
+old.scrollTop=0;viewport.handleScroll({currentTarget:old});await settle();
+assert.equal(first(),0);
+notifications=0;viewport.handleVerticalKey(key('ArrowDown'));await settle();
+assert.equal(pixel,0);
+assert.ok(notifications>0,'logical movement must still dismiss anchored menus');
+viewport.handleVerticalKey(key('Home'));await settle();
+assert.equal(first(),0);
+const frozen={pinnedWidth:400,maxPan:499.5,edge:920};
+old.scrollLeft=0;
+for(const [action,left] of [['PageDown',500],['PageDown',580],['PageUp',500],['PageUp',0]]){
+ viewport.handleHorizontalKey(key(action),20_000,frozen);
+ old.scrollLeft=Math.round(old.scrollLeft);
+ assert.equal(old.scrollLeft,left);
+}
+table.$destroy();workspace.dispose();
+`));
+
 test('only departing row controls release focus and their offscreen column block', () => runSvelteTest(viewportSetup + String.raw`
 import {normalizeRow} from './src/lib/table/state.ts';
 const {workspace,table,old,resize}=await fixture();
@@ -246,6 +286,12 @@ workspace.scrollLeft.set(11000);
 workspace.scrollTop.set(128);await settle();
 assert.equal(document.activeElement,cell);
 assert.ok(get(workspace.pageColumns).includes('c99'),'keep the focused column while its row remains mounted');
+workspace.scrollTop.set(224);await settle();
+assert.ok(table.$capture_state().virtualRows.some(item=>item.position===6));
+assert.equal(document.activeElement,old,'a buffered row must not keep keyboard actions offscreen');
+workspace.scrollTop.set(128);await settle();
+document.activeElement=cell;trackFocus({target:cell});
+reads.length=0;
 old.scrollTop=2880;old.scrollLeft=15360;
 handleScroll({currentTarget:old});await settle();flushFrames();
 assert.equal(document.activeElement,old);

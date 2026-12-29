@@ -5,7 +5,7 @@
   import { get } from 'svelte/store';
   import { tableColumnLayout, tableColumnStyle, visibleTableColumns } from '../../columns/columnWindow';
   import type { TableColumn } from '../../columns/columnWindow';
-  import { createTableViewport } from '../../table/tableViewport';
+  import { createTableViewport, readScrollTop, writeScrollTop } from '../../table/tableViewport';
   import { buildVirtualRows, recycleSlots } from '../../table/renderSlots';
   import type { RenderSlot } from '../../table/renderSlots';
   import { trackColumnDrag, type ColumnDrop } from '../../columns/columnDrag';
@@ -145,28 +145,32 @@
   );
   $: startIndex = windowGeometry.start;
   $: endIndex = windowGeometry.end;
-  $: offsetY = windowGeometry.innerTop;
+  $: offsetY = windowGeometry.innerTop + viewport.roundingOffset($scrollTop);
   $: totalHeight = windowGeometry.height;
-  $: visiblePage = Math.floor(windowGeometry.visibleStart / $pageSize);
+  $: ({ visibleStart, visibleEnd } = windowGeometry);
+  $: visiblePage = Math.floor(visibleStart / $pageSize);
   $: queryCountKnown = $appliedResultStatus === 'ready';
-  // Release focus before choosing columns so diagonal scrolls request only the new window.
-  let renderedProjectId = '';
   $: {
     const next = queryCountKnown
       ? buildVirtualRows(startIndex, endIndex, $rowsCache, $positionToRowIndex, virtualRows)
       : virtualRows.length ? [] : virtualRows;
-    if (next !== virtualRows || renderedProjectId !== projectId) {
-      const active = $bodyScrollEl && document.activeElement;
-      if (active instanceof HTMLElement && $bodyScrollEl?.contains(active)) {
-        const row = active.closest<HTMLElement>('.data-row');
-        if (row && (renderedProjectId !== projectId
-          || next[Number(row.dataset.position) - startIndex]?.row?.row_index !== Number(row.dataset.rowIndex))) {
+    if (next !== virtualRows) virtualRows = next;
+  }
+  // Release focus before choosing columns so diagonal scrolls request only the new window.
+  let renderedProjectId = '';
+  $: {
+    const active = $bodyScrollEl && document.activeElement;
+    if (active instanceof HTMLElement && $bodyScrollEl?.contains(active)) {
+      const row = active.closest<HTMLElement>('.data-row');
+      if (row) {
+        const position = Number(row.dataset.position);
+        if (renderedProjectId !== projectId || position < visibleStart || position >= visibleEnd
+          || virtualRows[position - startIndex]?.row?.row_index !== Number(row.dataset.rowIndex)) {
           restoreTableFocus($bodyScrollEl);
-        } else if (row) void keepRowFocus(row, active);
+        } else void keepRowFocus(row, active);
       }
-      renderedProjectId = projectId;
-      virtualRows = next;
     }
+    renderedProjectId = projectId;
   }
 
   $: annotationLayout = annotationColumnLayout($noteColumnWidth, $tableWidth, $visibleColumns.length > 0);
@@ -176,10 +180,8 @@
     $visibleColumns.map(column => $columnWidths.get(column) ?? MIN_DATA_WIDTH), $frozenThrough, dataStart);
   $: lastFrozen = columnLayout.columns[columnLayout.frozenCount - 1]?.id ?? null;
   $: focusedColumn = focusedColumnId ? columnLayout.byId.get(focusedColumnId) : undefined;
-  $: measureFrozen = (width: number, left: number) => ({
-    ...frozenColumnViewport(columnLayout, stickyWidth, width, left, focusedColumn?.frozen ? undefined : focusedColumn?.width),
-    pinnedWidth: stickyWidth,
-  });
+  $: measureFrozen = (width: number, left: number) =>
+    frozenColumnViewport(columnLayout, stickyWidth, width, left, focusedColumn?.frozen ? undefined : focusedColumn?.width);
   $: frozenViewport = measureFrozen($tableWidth, $scrollLeft);
   $: {
     const next = visibleTableColumns(columnLayout, $scrollLeft, $tableWidth, frozenViewport, renderedColumns, 2,
@@ -256,7 +258,7 @@
   function visibleRow(rowIndex: number, fallbackPosition?: number) {
     const body = $bodyScrollEl;
     if (!body) return null;
-    const { visibleStart, visibleEnd } = virtualWindow(body.scrollTop, effectiveTotalRows, body.clientHeight, 0, $rowHeight);
+    const { visibleStart, visibleEnd } = virtualWindow(readScrollTop(body), effectiveTotalRows, body.clientHeight, 0, $rowHeight);
     const row = renderedRow(rowIndex);
     const position = Number(row?.dataset.position);
     if (row && position >= visibleStart && position < visibleEnd) return row;
@@ -509,11 +511,11 @@
     closeColumnMenu(true);
     const owner = projectId, generation = $viewGeneration, query = $analysisQuery;
     const layout = columnLayout, formats = $columnFormats, labels = $columnLabels;
-    const top = body.scrollTop, left = body.scrollLeft, height = body.clientHeight, scale = $tableTextSize;
+    const top = readScrollTop(body), left = body.scrollLeft, height = body.clientHeight, scale = $tableTextSize;
     const current = () => !closing && body.isConnected && body === $bodyScrollEl && generation === $viewGeneration
       && owner === projectId && query === $analysisQuery && $resultStatus === 'ready'
       && layout === columnLayout && formats === $columnFormats && labels === $columnLabels
-      && scale === $tableTextSize && top === body.scrollTop && height === body.clientHeight;
+      && scale === $tableTextSize && top === readScrollTop(body) && height === body.clientHeight;
     fittingColumns = true;
     try {
       const widths = await visibleColumnWidths({
@@ -647,10 +649,10 @@
     syncHorizontal(body.scrollLeft + delta);
   };
 
-  function revealFocusedRow(body: HTMLDivElement, position: number, from = body.scrollTop) {
+  function revealFocusedRow(body: HTMLDivElement, position: number, from = readScrollTop(body)) {
     const top = scrollTopToRevealRow(position, from, effectiveTotalRows, body.clientHeight, $rowHeight);
-    if (top !== body.scrollTop) {
-      body.scrollTop = top;
+    if (top !== readScrollTop(body)) {
+      writeScrollTop(body, top);
       queueScroll(body);
     }
   }
@@ -661,7 +663,7 @@
     if (!body || !isTabKey(event) || event.altKey || event.ctrlKey || event.metaKey) return;
     // WebKitGTK can focus a row button via Tab without applying :focus-visible.
     const entering = event.target === body || !(event.target instanceof Element && body.contains(event.target));
-    pendingTab = { event, top: body.scrollTop, entering };
+    pendingTab = { event, top: readScrollTop(body), entering };
     requestAnimationFrame(clearTabFocus);
   };
 
@@ -675,7 +677,7 @@
       // Native Tab scrolls in physical pixels before focusin, even on a compressed viewport.
       const row = target.closest<HTMLElement>('.data-row');
       if (row && pending.entering) {
-        body.scrollTop = pending.top;
+        writeScrollTop(body, pending.top);
         if (enterRows(pending.event.shiftKey, target)) return;
       } else if (row) revealFocusedRow(body, Number(row.dataset.position), pending.top);
     }
@@ -893,13 +895,16 @@
       </div>
     {/if}
     <WallpaperLayer pinnedWidth={Math.max(stickyWidth, frozenViewport.edge)}>
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Page keys scroll the region at the logical row scale.) -->
       <div
         class="virtual-viewport"
         class:columns-fit={horizontalMaximum === 0}
         id="project-table-viewport"
+        role="region" aria-label="Log rows"
         tabindex="-1"
         bind:this={$bodyScrollEl}
         on:scroll={handleScroll}
+        on:keydown={viewport.handleVerticalKey}
         on:wheel={forwardWheel}
       >
         <div class="virtual-spacer" style={`height: ${totalHeight}px; width: ${effectiveTableWidth}px;`}>
@@ -948,7 +953,7 @@
         title="Scroll table horizontally (Shift+wheel or arrow keys)"
         tabindex="0"
         on:scroll={handleHorizontalScroll}
-        on:keydown={event => viewport.handleHorizontalKey(event, horizontalMaximum)}
+        on:keydown={event => viewport.handleHorizontalKey(event, horizontalMaximum, frozenViewport)}
       >
         <div style={`width: ${effectiveTableWidth}px; height: 1px;`} aria-hidden="true"></div>
       </div>

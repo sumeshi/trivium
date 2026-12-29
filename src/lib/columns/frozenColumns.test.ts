@@ -71,7 +71,7 @@ test("a wide saved Note leaves evidence reachable as the table viewport narrows"
       const target = columns.indexOf("host");
       const left = horizontalScrollForColumn(target, layout, geometry.pinnedWidth, 0, viewport);
       const frozenViewport = frozenColumnViewport(layout, geometry.pinnedWidth, viewport, left, widths[target]);
-      const visible = visibleTableColumns(layout, left, viewport, { ...frozenViewport, pinnedWidth: geometry.pinnedWidth }, [], 0);
+      const visible = visibleTableColumns(layout, left, viewport, frozenViewport, [], 0);
       assert.ok(visible.some(column => column.id === "host"), JSON.stringify({ viewport, boundary, left, frozenViewport }));
     }
   }

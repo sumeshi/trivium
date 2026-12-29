@@ -3,6 +3,7 @@ import { readSnapshot, sameSnapshot } from "../annotations/annotationVersions.ts
 import type { Backend } from "../backend";
 import type { WorkspaceController } from "./controller";
 import type { ContextPage, WorkspaceQuery } from "./query";
+import { readScrollTop, writeScrollTop } from "../table/tableViewport.ts";
 import { clampRow, logicalRowAt, scrollTopForRow } from "../table/virtualScroll.ts";
 import { errorMessage } from "../errors.ts";
 import { emptyFilters } from "../filters/searchScope.ts";
@@ -34,7 +35,7 @@ export function createWorkspaceNavigation(
   const rowOffset = () => {
     const body = get(workspace.bodyScrollEl);
     const connected = body?.isConnected === true;
-    return clampRow(logicalRowAt(connected ? body.scrollTop : get(workspace.scrollTop),
+    return clampRow(logicalRowAt(connected ? readScrollTop(body) : get(workspace.scrollTop),
       get(workspace.totalFilteredRows), connected ? body.clientHeight : get(workspace.viewportHeight),
       get(workspace.rowHeight)), get(workspace.totalFilteredRows));
   };
@@ -44,7 +45,7 @@ export function createWorkspaceNavigation(
     const px = scrollTopForRow(clampRow(offset, total), total, get(workspace.viewportHeight), get(workspace.rowHeight));
     workspace.scrollTop.set(px);
     const body = get(workspace.bodyScrollEl);
-    if (body) body.scrollTop = px;
+    if (body) writeScrollTop(body, px);
   };
 
   const centeredTop = (position: number) =>

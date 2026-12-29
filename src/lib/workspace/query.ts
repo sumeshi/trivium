@@ -5,7 +5,7 @@ import type { QueryFilters, QuerySpec } from "../types";
 import { fittedPageSize, projectedPageSize } from "../table/pageCache.ts";
 import { PREFETCH_PAGES, normalizeRow } from "../table/state.ts";
 import { errorMessage, isJobLimitError } from "../errors.ts";
-import { setHorizontalPosition } from "../table/tableViewport.ts";
+import { readScrollTop, setHorizontalPosition, writeScrollTop } from "../table/tableViewport.ts";
 import { logicalRowAt } from "../table/virtualScroll.ts";
 import { beginPageTiming } from "../table/renderPerformance.ts";
 import type { WorkspaceController } from "./controller";
@@ -507,7 +507,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     // A replacement query can arrive while the table still has a placeholder count of zero.
     if (pendingPosition) return pendingPosition;
     const body = get(workspace.bodyScrollEl);
-    const top = body?.isConnected ? body.scrollTop : get(workspace.scrollTop);
+    const top = body?.isConnected ? readScrollTop(body) : get(workspace.scrollTop);
     const height = body?.isConnected ? body.clientHeight : get(workspace.viewportHeight);
     const totalRows = get(workspace.totalFilteredRows), rowHeight = get(workspace.rowHeight);
     // Repeated row-to-pixel round trips can drift on compressed scroll ranges.
@@ -533,7 +533,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     if (resetScroll) {
       workspace.scrollTop.set(0);
       const body = get(workspace.bodyScrollEl);
-      if (body) body.scrollTop = 0;
+      if (body) writeScrollTop(body, 0);
       setHorizontalPosition(workspace, 0);
     }
     if (context && context.projectId === projectionProject && context.querySignature === signature) {

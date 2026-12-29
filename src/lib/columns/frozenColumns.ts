@@ -17,7 +17,8 @@ export function annotationColumnLayout(noteWidth: number, viewport: number, hasD
   };
 }
 
-interface FrozenViewport {
+export interface FrozenViewport {
+  pinnedWidth: number;
   pan: number;
   maxPan: number;
   edge: number;
@@ -42,7 +43,7 @@ export function frozenColumnViewport(
     ? Math.min(available, Math.max(minimumReserve, focusedScrollingWidth)) : minimumReserve;
   const maxPan = overflow ? Math.max(0, frozenEnd - (viewport - reserve)) : 0;
   const pan = Math.min(Math.max(0, current), maxPan);
-  return { pan, maxPan, edge: frozenEnd - pan, reserve, overflow };
+  return { pinnedWidth: annotationWidth, pan, maxPan, edge: frozenEnd - pan, reserve, overflow };
 }
 
 /** Reveal a frozen or scrolling column without discarding the requested boundary. */
