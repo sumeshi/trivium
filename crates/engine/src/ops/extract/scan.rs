@@ -4,7 +4,11 @@ use crate::{
     export::headers::GeneratedHeaders,
     formats::{CompiledFormat, FormatInput, FormatRows, FormatSource, PrimitiveSink},
     jobs::JobContext,
-    ops::{analysis_data::AnalysisSource, derived_csv::safe_name, query::QuerySpec},
+    ops::{
+        analysis_data::{AnalysisSource, MatchScope},
+        derived_csv::safe_name,
+        query::QuerySpec,
+    },
     store::ProjectsStore,
     value_utils::bounded_text::present_text,
 };
@@ -52,7 +56,13 @@ pub(super) fn build(
         ExtractScope::All => (QuerySpec::default(), None),
         ExtractScope::Filtered => (payload.spec, payload.expected_result_token),
     };
-    let source = AnalysisSource::open(store, payload.project_id, spec, expected.as_deref(), job)?;
+    let source = AnalysisSource::open(
+        store,
+        payload.project_id,
+        spec,
+        MatchScope::Aggregate(expected.as_deref()),
+        job,
+    )?;
     let mut columns = source.columns(&payload.columns, "extraction columns")?;
     let mut unique = std::collections::HashSet::new();
     if columns.iter().any(|column| !unique.insert(column.as_str())) {

@@ -227,7 +227,7 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
 }
 
 #[test]
-fn dense_sorted_stats_skip_an_unmatched_batch_between_hits() {
+fn stats_skip_a_cold_sort_and_reuse_a_cached_sorted_selection() {
     let _guard = common::serial();
     let (root, store) = common::workspace();
     let path = root.path().join("events.csv");
@@ -239,28 +239,35 @@ fn dense_sorted_stats_skip_an_unmatched_batch_between_hits() {
     std::fs::write(&path, csv).unwrap();
     let id = common::import(&store, &path);
     let column = common::id(&common::column_ids(&store, id), "value");
-    let spec = QuerySpec {
-        filters: QueryFilters {
-            search: Some("keep".into()),
-            ..Default::default()
-        },
+    let stats = |spec| {
+        reset_project_read_stats();
+        ops::stats::column_stats(
+            &store,
+            ColumnStatsPayload {
+                project_id: id,
+                column: column.clone(),
+                rare_max: 1,
+                spec,
+            },
+        )
+        .unwrap()
+    };
+    let mut spec = QuerySpec {
         sort_key: Some(column.clone()),
         sort_direction: Some("asc".into()),
+        ..Default::default()
     };
+    assert_eq!(stats(spec.clone()).unique, 3);
+    assert_eq!(
+        project_read_stats().decoded_rows,
+        (3 * PROJECT_BATCH_ROWS + 2) as u64,
+        "statistics need only one pass when sorting is the sole option"
+    );
+
+    spec.filters.search = Some("keep".into());
     let page = common::page(&store, id, spec.clone(), 0, 1);
     assert_eq!(page.rows[0].row_index, 3 * PROJECT_BATCH_ROWS + 1);
-
-    reset_project_read_stats();
-    let stats = ops::stats::column_stats(
-        &store,
-        ColumnStatsPayload {
-            project_id: id,
-            column,
-            rare_max: 1,
-            spec,
-        },
-    )
-    .unwrap();
+    let stats = stats(spec);
     assert_eq!(stats.unique, 2);
     assert_eq!(stats.top[0].count, 2 * PROJECT_BATCH_ROWS as u64);
     assert_eq!(stats.rare[0].value, "keep-a");

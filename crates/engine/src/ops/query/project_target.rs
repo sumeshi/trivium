@@ -106,6 +106,26 @@ pub(in crate::ops) struct QueryScope<'a> {
     pub within: Option<&'a CachedResult>,
 }
 
+/// Aggregates can reuse a displayed result but need only membership on a cache miss.
+pub(in crate::ops) fn aggregate_rows(
+    store: &ProjectsStore,
+    meta: &ProjectMeta,
+    revision: &DataRevision,
+    mut spec: QuerySpec,
+    read: &storage::AnnotationRead<'_>,
+    job: &JobContext,
+) -> Result<CachedResult, AppError> {
+    if spec.sort_key.is_some() {
+        let key = population_key(revision, meta, &spec, Some(read.state.version), None);
+        if let Some(result) = key.as_ref().and_then(result_cache::cache_lookup_if_present) {
+            return Ok(result);
+        }
+        spec.sort_key = None;
+        spec.sort_direction = None;
+    }
+    Ok(ordered_rows(store, meta, revision, &spec, read, None, job)?.1)
+}
+
 /// A literal search can narrow the population before the user's filters run.
 pub(in crate::ops) fn ordered_rows(
     store: &ProjectsStore,
@@ -156,7 +176,7 @@ fn population_key(
         spec,
         revision,
         meta.datetime_formats.as_ref(),
-        version,
+        version.filter(|_| result_cache::spec_depends_on_annotations(spec)),
     )?
     .for_scope(within)
 }
@@ -178,10 +198,7 @@ pub(in crate::ops) fn resolve_population(
             CachedResult::new(RowSet::all(meta.total_records), 0, None),
         ));
     }
-    let token = scope
-        .annotations
-        .filter(|_| result_cache::spec_depends_on_annotations(spec))
-        .map(|(_, version)| version);
+    let token = scope.annotations.map(|(_, version)| version);
     let key = population_key(scope.revision, meta, spec, token, scope.within);
     let result = resolve_ordered(
         store,

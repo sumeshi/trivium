@@ -52,7 +52,7 @@ pub fn open_nearby_csv(
         store,
         payload.project_id,
         QuerySpec::default(),
-        MatchScope::Table { expected: None },
+        MatchScope::Table(None),
         None,
         job,
         |mut snapshot, read| {

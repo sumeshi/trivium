@@ -153,9 +153,7 @@ fn build_tree(
         store,
         payload.project_id,
         payload.spec,
-        MatchScope::Table {
-            expected: request.expected_result_token.as_deref(),
-        },
+        MatchScope::Table(request.expected_result_token.as_deref()),
         exact_match,
         job,
         |source, _| Ok(source),

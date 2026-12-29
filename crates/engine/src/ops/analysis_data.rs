@@ -48,10 +48,11 @@ pub(crate) struct AnalysisSource {
     snapshot: storage::DatabaseSnapshot,
 }
 
-/// Table actions guard the displayed rows. Timeline previews guard the final events.
+/// Aggregates need display order only to verify a result token.
 pub(crate) enum MatchScope<'a> {
-    Table { expected: Option<&'a str> },
-    Log { literal: &'a LogLiteral },
+    Table(Option<&'a str>),
+    Aggregate(Option<&'a str>),
+    Log(&'a LogLiteral),
 }
 
 pub(super) fn result_changed() -> AppError {
@@ -75,7 +76,7 @@ impl AnalysisSource {
         job: &JobContext,
     ) -> Result<Self, AppError> {
         let selection = SelectionMode::include(&spec);
-        let mut source = Self::open(store, project_id, spec, expected, job)?;
+        let mut source = Self::open(store, project_id, spec, MatchScope::Table(expected), job)?;
         source.rows.select(rows, selection, job)?;
         Ok(source)
     }
@@ -84,18 +85,12 @@ impl AnalysisSource {
         store: &ProjectsStore,
         project_id: Uuid,
         spec: QuerySpec,
-        expected: Option<&str>,
+        scope: MatchScope<'_>,
         job: &JobContext,
     ) -> Result<Self, AppError> {
-        Self::open_matching(
-            store,
-            project_id,
-            spec,
-            MatchScope::Table { expected },
-            None,
-            job,
-            |source, _| Ok(source),
-        )
+        Self::open_matching(store, project_id, spec, scope, None, job, |source, _| {
+            Ok(source)
+        })
     }
 
     /// Finish any annotation reads in the same snapshot that determined membership.
@@ -122,7 +117,7 @@ impl AnalysisSource {
                 "A cell match cannot refer to tags.".into(),
             ));
         }
-        let extra = if matches!(scope, MatchScope::Log { .. })
+        let extra = if matches!(scope, MatchScope::Log(_))
             && spec.filters.condition.is_none()
             && extra.is_some()
             && checked_search_node(spec.filters.search.as_deref(), extra.as_ref()).is_ok()
@@ -142,8 +137,8 @@ impl AnalysisSource {
                 .map(|(_, result)| result)
         };
         let matches = match scope {
-            MatchScope::Table { .. } => None,
-            MatchScope::Log { literal } => match literal {
+            MatchScope::Table(_) | MatchScope::Aggregate(_) => None,
+            MatchScope::Log(literal) => match literal {
                 LogLiteral::Value(text) if text.is_empty() => None,
                 LogLiteral::Value(text) if meta.has_json_types => Some(query::resolve_ordered(
                     store,
@@ -158,20 +153,30 @@ impl AnalysisSource {
             },
         };
         let read = db.read_annotations()?;
-        let (_, result) =
-            query::ordered_rows(store, &meta, &revision, &spec, &read, matches.as_ref(), job)?;
-        if let MatchScope::Table { expected } = scope {
+        let result = match scope {
+            MatchScope::Aggregate(None) => {
+                query::aggregate_rows(store, &meta, &revision, spec, &read, job)?
+            }
+            _ => {
+                query::ordered_rows(store, &meta, &revision, &spec, &read, matches.as_ref(), job)?.1
+            }
+        };
+        if let MatchScope::Table(expected) | MatchScope::Aggregate(expected) = scope {
             check_result(result.result_token.as_deref(), expected)?;
         }
-        let (ids, result_token) = if let Some(node) = extra {
-            let narrowed = filter(QuerySpec::condition(node), Some(&result))?;
-            let token = match scope {
-                MatchScope::Table { .. } => result.result_token,
-                MatchScope::Log { .. } => narrowed.result_token,
-            };
-            (narrowed.ids, token)
-        } else {
-            (result.ids, result.result_token)
+        let narrowed = extra
+            .map(|node| filter(QuerySpec::condition(node), Some(&result)))
+            .transpose()?;
+        let (ids, result_token) = match scope {
+            MatchScope::Table(_) => (
+                narrowed.map_or(result.ids, |subset| subset.ids),
+                result.result_token,
+            ),
+            MatchScope::Log(_) => {
+                let events = narrowed.unwrap_or(result);
+                (events.ids, events.result_token)
+            }
+            MatchScope::Aggregate(_) => (narrowed.map_or(result.ids, |subset| subset.ids), None),
         };
         read.snapshot.verify()?;
         finish(

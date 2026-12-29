@@ -107,9 +107,7 @@ impl LogQuery {
             store,
             self.project_id,
             spec,
-            MatchScope::Log {
-                literal: &self.literal,
-            },
+            MatchScope::Log(&self.literal),
             valid_time,
             job,
             |source, read| finish(source, read.tx),

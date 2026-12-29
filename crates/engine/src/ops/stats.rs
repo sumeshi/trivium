@@ -8,7 +8,7 @@ use crate::jobs::JobContext;
 use crate::store::ProjectsStore;
 use crate::value_utils::{json_kind, CellColumns};
 
-use super::analysis_data::{analysis_values, AnalysisSource};
+use super::analysis_data::{analysis_values, AnalysisSource, MatchScope};
 use super::query::{QuerySpec, ResultRequest};
 
 #[derive(Debug, Deserialize, ts_rs::TS)]
@@ -74,7 +74,7 @@ fn column_stats_with_limits(
         store,
         payload.project_id,
         payload.spec,
-        request.expected_result_token.as_deref(),
+        MatchScope::Aggregate(request.expected_result_token.as_deref()),
         job,
     )?;
     let field = source.meta.require_column(&payload.column)?;

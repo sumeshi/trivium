@@ -117,7 +117,7 @@ pub fn export_project_with_job(
         store,
         payload.project_id,
         spec,
-        MatchScope::Table { expected },
+        MatchScope::Table(expected),
         None,
         job,
         |mut source, read| {

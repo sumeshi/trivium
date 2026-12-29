@@ -9,7 +9,7 @@ use std::{
     sync::Arc,
 };
 
-use super::analysis_data::{result_changed, AnalysisSource};
+use super::analysis_data::{result_changed, AnalysisSource, MatchScope};
 use super::query::{scope_rows, QuerySpec};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -247,8 +247,13 @@ pub fn get_comparison_rows(
             (source, Arc::new(rows))
         }
         "filtered" | "filteredExcept" => {
-            let mut source =
-                AnalysisSource::open(store, payload.project_id, payload.spec, expected, job)?;
+            let mut source = AnalysisSource::open(
+                store,
+                payload.project_id,
+                payload.spec,
+                MatchScope::Table(expected),
+                job,
+            )?;
             if Some(source.rows.len()) != payload.total
                 || source.result_token != payload.expected_result_token
             {

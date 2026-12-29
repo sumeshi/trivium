@@ -5,7 +5,7 @@ use super::*;
 fn a_closed_wal_project_in_a_read_only_directory_needs_no_sidecars() {
     use crate::error::AppError;
     use crate::ops::{
-        analysis_data::AnalysisSource,
+        analysis_data::{AnalysisSource, MatchScope},
         projects::{list_projects, load_project, ProjectRequest},
         rows::query_project_rows,
     };
@@ -45,8 +45,14 @@ fn a_closed_wal_project_in_a_read_only_directory_needs_no_sidecars() {
     }
 
     // A restored workspace can change while the lock-free read is in progress.
-    let source =
-        AnalysisSource::open(&store, id, Default::default(), None, &JobContext::none()).unwrap();
+    let source = AnalysisSource::open(
+        &store,
+        id,
+        Default::default(),
+        MatchScope::Table(None),
+        &JobContext::none(),
+    )
+    .unwrap();
     let replacement = fixture.path().join("replacement");
     fs::copy(&db, &replacement).unwrap();
     let stale = sqlite::read_existing(&dir, |_| {

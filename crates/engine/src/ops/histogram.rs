@@ -64,9 +64,7 @@ pub fn histogram_with_job(
         store,
         payload.project_id,
         payload.spec,
-        super::analysis_data::MatchScope::Table {
-            expected: request.expected_result_token.as_deref(),
-        },
+        super::analysis_data::MatchScope::Aggregate(request.expected_result_token.as_deref()),
         None,
         job,
         |source, read| {

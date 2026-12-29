@@ -12,7 +12,10 @@ use crate::{
 };
 
 use super::query::{hash_row_ids, scope_rows, QuerySpec, ResultRequest};
-use super::{analysis_data::AnalysisSource, row_set::RowSet};
+use super::{
+    analysis_data::{AnalysisSource, MatchScope},
+    row_set::RowSet,
+};
 
 #[derive(Debug, Clone, Deserialize, ts_rs::TS)]
 #[ts(optional_fields = nullable)]
@@ -98,13 +101,25 @@ fn resolve_bulk_target(
     let source = match payload.target.as_str() {
         "all" => {
             spec.validate_filter()?;
-            AnalysisSource::open(store, payload.project_id, QuerySpec::default(), None, job)?
+            AnalysisSource::open(
+                store,
+                payload.project_id,
+                QuerySpec::default(),
+                MatchScope::Table(None),
+                job,
+            )?
         }
         "selection" => {
             AnalysisSource::open_selection(store, payload.project_id, spec, ids, expected, job)?
         }
         "filtered" | "filteredExcept" => {
-            let mut source = AnalysisSource::open(store, payload.project_id, spec, expected, job)?;
+            let mut source = AnalysisSource::open(
+                store,
+                payload.project_id,
+                spec,
+                MatchScope::Table(expected),
+                job,
+            )?;
             if payload.target == "filteredExcept" {
                 source.exclude_rows(ids, job)?;
             }
