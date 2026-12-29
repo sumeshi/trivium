@@ -4,7 +4,7 @@
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { derived, get } from 'svelte/store';
   import { errorMessage } from '../../errors';
-  import { focusIfLost, isHistoryShortcut, isTabKey } from '../../utils/keyboard';
+  import { focusIfLost, isHistoryShortcut, isTabKey, releaseOffscreenFocus } from '../../utils/keyboard';
   import { formatColumnCell } from '../../columns/columnDisplay';
   import { isDecodeFormat } from '../../columns/decode';
   import { cellLiteral, displayName, displayText, exactKind, type CellLiteral } from '../../ipcValues';
@@ -473,7 +473,8 @@
       <!-- Scrollable content needs a tab stop for keyboard navigation. -->
       <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
       <div class="row-detail-scroll" bind:this={scrollEl} tabindex="0" role="region" aria-label="Row fields"
-        on:scroll={handleFieldScroll} on:wheel|passive={fieldTabs.invalidate} on:pointerdown={fieldTabs.invalidate}>
+        on:scroll={releaseOffscreenFocus} on:scroll={handleFieldScroll}
+        on:wheel|passive={fieldTabs.invalidate} on:pointerdown={fieldTabs.invalidate}>
         <dl class="row-fields">
           {#each shownColumns as column (column)}
             {@const field = fields.get(column)}

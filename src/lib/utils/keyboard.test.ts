@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
-import { createCompositionGuard, isTabKey } from "./keyboard.ts";
+import { createCompositionGuard, isTabKey, releaseOffscreenFocus } from "./keyboard.ts";
 
 test("logical Tab navigation handles WebKit Shift+Tab without changing other keys", () => {
   assert.equal(isTabKey({ key: "Tab", code: "Tab" }), true);
@@ -9,6 +9,27 @@ test("logical Tab navigation handles WebKit Shift+Tab without changing other key
   assert.equal(isTabKey({ key: "Unidentified", code: "KeyA" }), false);
   assert.equal(isTabKey({ key: "Escape", code: "Escape" }), false);
   assert.equal(isTabKey({ key: "Escape", code: "Tab" }), false);
+});
+
+test("scrolling releases only fully hidden controls inside the viewport", () => {
+  let left = 99, top = 99, released = 0;
+  const control = { getBoundingClientRect: () => ({ left, top, right: left + 10, bottom: top + 10 }) };
+  const viewport = Object.assign(new EventTarget(), {
+    ownerDocument: { activeElement: control },
+    contains: (node: unknown) => node === control,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 100, bottom: 100 }),
+    focus: ({ preventScroll }: FocusOptions) => { if (preventScroll) released++; },
+  });
+  viewport.addEventListener("scroll", releaseOffscreenFocus);
+  for (const [x, y, expected] of [[99, 99, 0], [100, 0, 1], [0, -10, 2]]) {
+    left = x;
+    top = y;
+    viewport.dispatchEvent(new Event("scroll"));
+    assert.equal(released, expected);
+  }
+  viewport.ownerDocument.activeElement = { ...control };
+  viewport.dispatchEvent(new Event("scroll"));
+  assert.equal(released, 2);
 });
 
 test("native dialogs restore focus after Keep open", () => runSvelteTest(String.raw`

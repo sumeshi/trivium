@@ -110,6 +110,10 @@ busy.navigate(key('Delete'),0);busy.navigate(key('ArrowRight'),0);
 assert.equal(tabs.$capture_state().menuState,null);assert.deepEqual(emitted,[]);
 tabs.$set({busy:false});await tick();
 const active=tabs.$capture_state();
+for (const modifier of [{repeat:true},{ctrlKey:true},{isComposing:true},{keyCode:229}]) {
+ active.navigate({...key('Delete'),...modifier},0);
+}
+assert.deepEqual(emitted,[],'only a fresh unmodified Delete closes a tab');
 active.navigate(key('Delete'),0);
 active.closeProject('a',{detail:0});
 active.closeProject('a',{detail:1});

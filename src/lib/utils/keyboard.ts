@@ -10,6 +10,17 @@ export function focusIfLost(...targets: (HTMLElement | null | undefined)[]): voi
   }
 }
 
+export function releaseOffscreenFocus(event: Event): void {
+  const viewport = event.currentTarget as HTMLElement;
+  const control = viewport.ownerDocument.activeElement;
+  if (!control || control === viewport || !viewport.contains(control)) return;
+  const item = control.getBoundingClientRect();
+  const bounds = viewport.getBoundingClientRect();
+  if (item.bottom <= bounds.top || item.top >= bounds.bottom || item.right <= bounds.left || item.left >= bounds.right) {
+    viewport.focus({ preventScroll: true });
+  }
+}
+
 /** Keep the active control visible, or stop on its group at the end of navigation. */
 export async function keepNavigationFocus(group?: HTMLElement | null, fallback?: HTMLElement | null, start?: HTMLElement): Promise<void> {
   const trigger = group?.ownerDocument.activeElement;

@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon from '../Icon.svelte';
-  import { isHistoryShortcut } from '../../utils/keyboard';
+  import { isHistoryShortcut, releaseOffscreenFocus, unmodifiedKey } from '../../utils/keyboard';
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { logTitle, type ProjectTab } from '../../utils/logLabels';
   import { temporaryHint } from '../../analysis/logs';
@@ -138,7 +138,7 @@
   const navigate = (event: KeyboardEvent, index: number) => {
     const project = tabs[index];
     if (busy || !project || isHistoryShortcut(event) || contextKey(event, project.id)) return;
-    if (event.key === 'Delete') {
+    if (unmodifiedKey(event) === 'Delete' && !event.repeat) {
       event.preventDefault();
       closeProject(project.id);
       return;
@@ -166,7 +166,7 @@
       </button>
     {/if}
   <div class="project-tabs" bind:this={tabList} role="tablist" aria-label="Open projects"
-    on:wheel|nonpassive={handleWheel} on:scroll={updateScrollEdges}>
+    tabindex="-1" on:wheel|nonpassive={handleWheel} on:scroll={releaseOffscreenFocus} on:scroll={updateScrollEdges}>
     {#each tabs as project, index (project.id)}
       {@const temporary = project.temporary}
       {@const { name, suffix, label } = logTitle(project, tabLabels)}
