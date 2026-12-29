@@ -44,17 +44,23 @@ export function createRowDetails(options: DetailOptions) {
   let visible: readonly string[] = [];
   let reading: Promise<void> | undefined;
   let disposed = false;
-  const publish = () => options.changed(new Map(fields));
+  let deferred = false;
+  const publish = () => {
+    deferred = false;
+    options.changed(new Map(fields));
+  };
 
-  function load(columns = visible) {
+  function load(scan?: readonly string[]) {
     if (!target || reading) return reading;
-    const missing = columns.filter(column => !fields.has(column));
+    const missing = (scan ?? visible).filter(column => !fields.has(column));
     if (!missing.length) return;
     const current = target;
     reading = read(current, missing).then(() => {
       if (current !== target) return;
       reading = undefined;
-      publish();
+      // A single Tab can scan many blocks. Only visible values need an intermediate render.
+      if (scan && !missing.some(column => visible.includes(column))) deferred = true;
+      else publish();
       load();
     });
     return reading;
@@ -80,6 +86,7 @@ export function createRowDetails(options: DetailOptions) {
     canCopy: boolean, current: () => boolean) {
     const owner = target;
     const origin = index;
+    let result: string | undefined;
     while (owner && owner === target && current() && index >= 0 && index < columns.length) {
       const column = columns[index];
       const field = fields.get(column);
@@ -90,9 +97,14 @@ export function createRowDetails(options: DetailOptions) {
         await load(columns.slice(start, step === 1 ? index + size : index + 1));
         continue;
       }
-      if (field.state === "error" || (canCopy ? detailCopyValue : detailFilterValue)(field.value) !== null) return column;
+      if (field.state === "error" || (canCopy ? detailCopyValue : detailFilterValue)(field.value) !== null) {
+        result = column;
+        break;
+      }
       index += step;
     }
+    if (owner === target && deferred) publish();
+    return result;
   }
 
   function reset(next: DetailTarget | null, cells: Record<string, Cell> = {}) {
@@ -116,6 +128,7 @@ export function createRowDetails(options: DetailOptions) {
     setVisible(columns: readonly string[]) {
       if (!target) return;
       visible = columns;
+      if (deferred) publish();
       load();
     },
     retry(column: string) {

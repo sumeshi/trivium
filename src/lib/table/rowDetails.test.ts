@@ -58,8 +58,9 @@ test('a viewport batches missing and truncated fields, skips exact cells and dro
 test('Tab follows column order through unloaded fields, missing values and nulls', async () => {
   const columns = Array.from({ length: 512 }, (_, i) => String(i));
   const calls: string[][] = [];
+  const updates: number[] = [];
   const loader = createRowDetails({
-    cancel() {}, changed() {},
+    cancel() {}, changed(fields) { updates.push(fields.size); },
     async read(_, ids) {
       calls.push([...ids]);
       return Object.fromEntries(ids.map(id => [id, id === '510' ? { ...full(''), kind: 'null' }
@@ -73,7 +74,9 @@ test('Tab follows column order through unloaded fields, missing values and nulls
   assert.equal(await loader.nextAction(columns, 508, 1, true, current), '509');
   assert.equal(calls.length, 1);
   assert.equal(calls[0].length, COLUMN_BLOCK);
+  updates.length = 0;
   assert.equal(await loader.nextAction(columns, 508, -1, true, current), '31');
+  assert.deepEqual(updates, [columns.length], 'one update includes all fields visited during the scan');
   assert.ok(calls.length <= 2 + Math.ceil(columns.length / FULL_COLUMN_LIMIT));
   assert.ok(calls.every(ids => ids.length <= FULL_COLUMN_LIMIT));
   loader.dispose();

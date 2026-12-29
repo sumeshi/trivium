@@ -476,69 +476,67 @@
         <dl class="row-fields">
           {#each shownColumns as column (column)}
             {@const field = fields.get(column)}
+            {@const value = field?.state === 'loaded' ? field.value : undefined}
             {@const label = labelFor(column)}
             {@const hidden = $hiddenColumns.has(column)}
             <div class="row-detail-field" class:is-focus={column === $expandedCell.columnId} data-column-id={column}>
               <dt class="row-field-label" class:muted={hidden} title={hidden ? 'Hidden column' : undefined}>{label}</dt>
-              {#if field || column === $expandedCell.columnId || nearbyFields.has(column)}
-                {@const value = field?.state === 'loaded' ? field.value : undefined}
+              {#if value?.kind === 'missing'}
+                <dd class="row-field-body row-field-value row-field-empty" data-value-kind="missing">Missing field</dd>
+              {:else if value?.kind === 'null'}
+                <dd class="row-field-body row-field-value row-field-empty" data-value-kind="null">null</dd>
+              {:else if value?.text === ''}
+                <dd class="row-field-body row-field-value row-field-empty" data-value-kind="empty">Empty string</dd>
+              {:else if field || actionColumns.has(column)}
                 <dd class="row-field-body">
                   {#if field?.state === 'error'}
                     <p class="memo-error">Failed to load the full field value: {field.error}</p>
                     <button type="button" class="ghost compact-action" aria-label={`Retry ${label}`} on:click={event => retryField(column, event.currentTarget.parentElement)}>Retry</button>
                   {:else if value}
-                    {#if value.kind === 'missing'}
-                      <span class="row-field-value row-field-empty" data-value-kind="missing">Missing field</span>
-                    {:else if value.kind === 'null'}
-                      <span class="row-field-value row-field-empty" data-value-kind="null">null</span>
-                    {:else if value.text === ''}
-                      <span class="row-field-value row-field-empty" data-value-kind="empty">Empty string</span>
-                    {:else}
-                      {@const format = $columnFormats[column]}
-                      {@const decoded = isDecodeFormat(format) ? formatColumnCell(value, format).decoded : undefined}
-                      {@const original = displayText(value, "detail").replace(/\r\n?/g, '\n')}
-                      <pre class="row-field-value">{decoded ?? original}</pre>
-                      {#if decoded !== undefined}
-                        <details>
-                          <summary>Original value</summary>
-                          <pre class="row-field-value">{original}</pre>
-                        </details>
-                      {/if}
+                    {@const format = $columnFormats[column]}
+                    {@const decoded = isDecodeFormat(format) ? formatColumnCell(value, format).decoded : undefined}
+                    {@const original = displayText(value, "detail").replace(/\r\n?/g, '\n')}
+                    <pre class="row-field-value">{decoded ?? original}</pre>
+                    {#if decoded !== undefined}
+                      <details>
+                        <summary>Original value</summary>
+                        <pre class="row-field-value">{original}</pre>
+                      </details>
                     {/if}
                   {:else}
                     <span class="row-field-empty">Loading full value…</span>
                   {/if}
                 </dd>
-                {#if value && actionColumns.has(column)}
-                  {@const text = detailFilterValue(value)}
-                  <dd class="row-field-actions">
-                    <button type="button" class="ghost" aria-label={`Copy ${label}`} title={copyTip(value)}
-                      disabled={copyingTarget === $expandedCell || detailCopyValue(value) === null} on:click={() => copyField(column)}>
-                      <Icon name="copy" size={13} />
-                    </button>
-                    <button type="button" class="ghost" aria-label={`Filter in ${label}`} title={filterTip(value)}
-                      disabled={text === null} on:click={() => filterField(column)}>
-                      <Icon name="filter" size={13} />
-                    </button>
-                    <button type="button" class="ghost" aria-label={`Create IOC rule for ${label}`}
-                      title="Create a Critical IOC rule from this exact value."
-                      disabled={text === null} on:click={() => createIocField(column)}>
-                      <Icon name="flag" size={13} />
-                    </button>
-                    <button type="button" class="ghost" title="First / Last Seen"
-                      aria-label={column === $expandedCell.columnId ? 'First / Last Seen' : `First / Last Seen for ${label}`}
-                      aria-expanded={observationColumn === column} disabled={!navigationScope || text === null}
-                      on:click={() => observationColumn = observationColumn === column ? null : column}>
-                      <Icon name="clock" size={13} />
-                    </button>
+              {/if}
+              {#if value && actionColumns.has(column)}
+                {@const text = detailFilterValue(value)}
+                <dd class="row-field-actions">
+                  <button type="button" class="ghost" aria-label={`Copy ${label}`} title={copyTip(value)}
+                    disabled={copyingTarget === $expandedCell || detailCopyValue(value) === null} on:click={() => copyField(column)}>
+                    <Icon name="copy" size={13} />
+                  </button>
+                  <button type="button" class="ghost" aria-label={`Filter in ${label}`} title={filterTip(value)}
+                    disabled={text === null} on:click={() => filterField(column)}>
+                    <Icon name="filter" size={13} />
+                  </button>
+                  <button type="button" class="ghost" aria-label={`Create IOC rule for ${label}`}
+                    title="Create a Critical IOC rule from this exact value."
+                    disabled={text === null} on:click={() => createIocField(column)}>
+                    <Icon name="flag" size={13} />
+                  </button>
+                  <button type="button" class="ghost" title="First / Last Seen"
+                    aria-label={column === $expandedCell.columnId ? 'First / Last Seen' : `First / Last Seen for ${label}`}
+                    aria-expanded={observationColumn === column} disabled={!navigationScope || text === null}
+                    on:click={() => observationColumn = observationColumn === column ? null : column}>
+                    <Icon name="clock" size={13} />
+                  </button>
+                </dd>
+                {#if column === observationColumn && navigationScope && text !== null}
+                  <dd class="observations">
+                    <CellObservations projectId={$expandedCell.projectId} {column} value={text} kind={exactKind(value)}
+                      resultKey={navigationScope.key}
+                      on:select={event => { scrollEl?.focus({ preventScroll: true }); void navigation.move({ ...event.detail, columnId: column }); }} />
                   </dd>
-                  {#if column === observationColumn && navigationScope && text !== null}
-                    <dd class="observations">
-                      <CellObservations projectId={$expandedCell.projectId} {column} value={text} kind={exactKind(value)}
-                        resultKey={navigationScope.key}
-                        on:select={event => { scrollEl?.focus({ preventScroll: true }); void navigation.move({ ...event.detail, columnId: column }); }} />
-                    </dd>
-                  {/if}
                 {/if}
               {/if}
             </div>

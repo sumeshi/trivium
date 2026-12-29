@@ -84,6 +84,23 @@ try {
 } finally {dialog.$destroy();}
 `));
 
+test('offscreen missing, null and empty fields keep distinct text in a single definition each', () => runSvelteTest(fixture + String.raw`
+const render=await renderTemplate('table/ExpandedCellDialog',source=>source
+  .replace(/import \{ useWorkspace \} from [^;]+;/,'const useWorkspace=()=>globalThis.__workspace;')
+  .replace(/import (Icon|PanelAction|BookmarkIcon|CellObservations) from [^;]+;/g,'const $1=()=>{};'));
+projectDetail.set({project:{meta:{id:'case-a'}},columns});
+const target=makeTarget(91);
+target.row.cells=fullRow('null');
+expandedCell.set(target);
+const html=render({});
+const definitions=[...html.matchAll(/<dd [^>]*data-value-kind="([^"]+)"[^>]*>([^<]+)<\/dd>/g)];
+assert.deepEqual(definitions.map(match=>match.slice(1)),[
+  ['empty','Empty string'],['null','null'],['missing','Missing field'],
+]);
+assert.match(html,/<pre [^>]*>"null"<\/pre>/);
+assert.doesNotMatch(html,/aria-label="Copy (Absent|Nullable|Empty)"/);
+`));
+
 test('End follows late field values unless the user has already moved away', () => runSvelteTest(fixture + String.raw`
 for(const [height,move,expected] of [[400,null,1800],[100,null,1800],[400,'Home',0],[400,'PageUp',210]]){
   const dialog=await open();
