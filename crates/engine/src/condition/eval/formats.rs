@@ -3,7 +3,7 @@ use crate::{
     condition::model::FormatCondition,
     error::AppError,
     formats::{CompiledFormat, FormatInput, FormatRow, FormatSource, PrimitiveSink},
-    models::ColumnMeta,
+    models::{ColumnMeta, ProjectMeta},
 };
 
 #[derive(Debug)]
@@ -85,26 +85,41 @@ impl PreparedFormat {
 impl PreparedNode {
     pub(crate) fn prepare_inputs(
         &mut self,
-        source: FormatSource<'_>,
+        meta: &ProjectMeta,
+        path: &std::path::Path,
         kinds: &mut Vec<ColumnMeta>,
-    ) -> Result<bool, AppError> {
-        if source.meta.is_json() && matches!(self, Self::Group(_)) {
+    ) -> Result<Option<&'static str>, AppError> {
+        let mut formats = Vec::new();
+        self.collect_inputs(meta, kinds, &mut formats)?;
+        if formats.is_empty() {
+            return Ok(None);
+        }
+        let selected = meta.column_set(formats.iter().flat_map(|format| &format.columns))?;
+        let source = FormatSource::new(meta, path, &selected)?;
+        for format in formats {
+            format.input = source.prepare(&mut format.columns)?;
+        }
+        Ok(source.column)
+    }
+
+    fn collect_inputs<'a>(
+        &'a mut self,
+        meta: &ProjectMeta,
+        kinds: &mut Vec<ColumnMeta>,
+        formats: &mut Vec<&'a mut PreparedFormat>,
+    ) -> Result<(), AppError> {
+        if meta.is_json() && matches!(self, Self::Group(_)) {
             self.simplify_json_string_match();
         }
         match self {
-            Self::Format(format) => {
-                format.input = source.prepare(&mut format.columns)?;
-                Ok(true)
-            }
+            Self::Format(format) => formats.push(format),
             Self::Group(group) => {
-                let mut uses_formats = false;
                 for child in &mut group.children {
-                    uses_formats |= child.prepare_inputs(source, kinds)?;
+                    child.collect_inputs(meta, kinds, formats)?;
                 }
-                Ok(uses_formats)
             }
             Self::Condition(condition) if condition.op == super::Op::Kind => {
-                let column = source.meta.require_column(&condition.column)?;
+                let column = meta.require_column(&condition.column)?;
                 let slot = kinds
                     .iter()
                     .position(|c| c.order == column.order)
@@ -113,10 +128,10 @@ impl PreparedNode {
                         kinds.len() - 1
                     });
                 condition.kind_slot = Some(slot);
-                Ok(false)
             }
-            Self::Tag(_) | Self::Condition(_) => Ok(false),
+            Self::Tag(_) | Self::Condition(_) => {}
         }
+        Ok(())
     }
 }
 

@@ -257,7 +257,7 @@ pub(in crate::ops) fn resolve_ordered(
             }
             _ => None,
         };
-        prepared.configure_project_formats(meta, columns)?;
+        prepared.configure_project_formats(meta, &scope.revision.path, columns)?;
         let mut projection = prepared.projection();
         let sort = if let Some(sort_key) = spec
             .sort_key

@@ -84,6 +84,52 @@ pub struct ProjectBatchReader {
     finished: bool,
 }
 
+fn open_with_footer(path: &Path) -> Result<(TrackedFile, super::footer::Entry)> {
+    let mut file = TrackedFile(super::open_data_file(path)?);
+    let entry = super::footer::load(&mut file).context("failed to read Parquet footer")?;
+    Ok((file, entry))
+}
+
+fn uncompressed_bytes<'a>(
+    group: &RowGroupMetadata,
+    columns: impl Iterator<Item = &'a str>,
+) -> Option<usize> {
+    let mut bytes = 0usize;
+    for name in columns {
+        for chunk in group.columns_under_root_iter(name)? {
+            bytes = bytes.checked_add(chunk.uncompressed_size().try_into().ok()?)?;
+        }
+    }
+    Some(bytes)
+}
+
+pub(crate) fn prefer_json_projection(
+    path: &Path,
+    columns: &std::collections::HashSet<&str>,
+) -> Result<bool> {
+    let (_, entry) = open_with_footer(path)?;
+    // A decoded Arrow string view takes 16 bytes even for a missing field.
+    let mut cells = entry
+        .header
+        .num_rows
+        .saturating_mul(columns.len())
+        .saturating_mul(16);
+    let mut records = 0usize;
+    for group in entry.groups()?.iter() {
+        let fields = columns.iter().copied().chain([super::INTERNAL_JSON_TYPES]);
+        let Some(projected) = uncompressed_bytes(group, fields) else {
+            return Ok(false);
+        };
+        let Some(original) = uncompressed_bytes(group, [super::INTERNAL_ORIGINAL].into_iter())
+        else {
+            return Ok(false);
+        };
+        cells = cells.saturating_add(projected);
+        records = records.saturating_add(original);
+    }
+    Ok(cells < records)
+}
+
 impl ProjectBatchReader {
     pub fn open(path: &Path, columns: &[String]) -> Result<Self> {
         Self::for_range(path, columns, 0, usize::MAX)
@@ -148,8 +194,7 @@ impl ProjectBatchReader {
         columns: &[String],
         mut plan: impl FnMut(Range<usize>) -> Result<Batches>,
     ) -> Result<Self> {
-        let mut file = TrackedFile(super::open_data_file(path)?);
-        let entry = super::footer::load(&mut file).context("failed to read Parquet footer")?;
+        let (file, entry) = open_with_footer(path)?;
         let schema = columns
             .iter()
             .map(|name| {
@@ -200,15 +245,10 @@ impl ProjectBatchReader {
     /// Footer estimate for whole projected groups. Dictionary encoding can
     /// make this smaller than the decoded values, so it is only a hint.
     pub(crate) fn projected_uncompressed_bytes(&self) -> Option<usize> {
-        let mut bytes = 0usize;
-        for group in &self.groups {
-            for name in self.schema.iter_names() {
-                for chunk in group.metadata.columns_under_root_iter(name.as_str())? {
-                    bytes = bytes.checked_add(chunk.uncompressed_size().try_into().ok()?)?;
-                }
-            }
-        }
-        Some(bytes)
+        self.groups.iter().try_fold(0usize, |total, group| {
+            let names = self.schema.iter_names().map(|name| name.as_str());
+            total.checked_add(uncompressed_bytes(&group.metadata, names)?)
+        })
     }
 
     /// An empty frame retaining the requested column order and logical dtypes.

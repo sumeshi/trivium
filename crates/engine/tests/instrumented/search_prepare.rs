@@ -266,3 +266,45 @@ fn scoped_json_patterns_read_only_selected_cells_and_their_types() {
         [items, INTERNAL_JSON_TYPES.into()]
     );
 }
+
+#[test]
+fn wide_json_patterns_skip_heavy_unselected_fields_but_keep_compact_records_together() {
+    use serde_json::json;
+    use trivium_engine::ops::rows::resolve_project_target;
+    use trivium_engine::project_io::{
+        last_column_read_projection, INTERNAL_JSON_TYPES, INTERNAL_ORIGINAL,
+    };
+
+    let _guard = common::serial();
+    let (root, store) = common::workspace();
+    for padding in [0, 32 * 1024] {
+        let path = root.path().join(format!("events-{padding}.jsonl"));
+        let mut record = json!({"items":["ERR-1"], "body":"x".repeat(padding)});
+        for n in 0..8 {
+            record[format!("key{n}")] = json!("ok");
+        }
+        fs::write(&path, format!("{record}\n{}\n", json!({"body":"ERR-2"}))).unwrap();
+        let id = common::import(&store, &path);
+        let ids = common::column_ids(&store, id);
+        let mut selected = vec![common::id(&ids, "/items")];
+        selected.extend((0..8).map(|n| common::id(&ids, &format!("/key{n}"))));
+        let filter = serde_json::from_value(json!({
+            "columns":selected, "format":{"id":"code","name":"Code","pattern":"^ERR-[0-9]+$"}
+        }))
+        .unwrap();
+        let result = resolve_project_target(
+            &store,
+            id,
+            &spec(None, None, Some(filter)),
+            &JobContext::none(),
+        )
+        .unwrap();
+        assert_eq!(&*result.ids, &[0]);
+        if padding == 0 {
+            assert_eq!(last_column_read_projection(), [INTERNAL_ORIGINAL]);
+        } else {
+            selected.push(INTERNAL_JSON_TYPES.into());
+            assert_eq!(last_column_read_projection(), selected);
+        }
+    }
+}

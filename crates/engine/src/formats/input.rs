@@ -1,5 +1,5 @@
 //! Pattern filters and extraction consume the same source values.
-use std::collections::HashSet;
+use std::{collections::HashSet, path::Path};
 
 use polars::prelude::{BinaryChunked, DataFrame, StringChunked};
 
@@ -7,7 +7,7 @@ use super::{json::JsonSelection, PrimitiveSink};
 use crate::{
     error::AppError,
     models::{ColumnMeta, ProjectMeta},
-    project_io::{INTERNAL_JSON_TYPES, INTERNAL_ORIGINAL},
+    project_io::{prefer_json_projection, INTERNAL_JSON_TYPES, INTERNAL_ORIGINAL},
     value_utils::json_kind,
 };
 
@@ -25,17 +25,22 @@ pub(crate) struct FormatSource<'a> {
 }
 
 impl<'a> FormatSource<'a> {
-    pub fn new(meta: &'a ProjectMeta, selected: usize) -> Self {
-        // Decoding many Parquet columns up front defeats early matches and sparse records.
-        const MAX_PROJECTED_JSON_COLUMNS: usize = 8;
+    pub fn new(
+        meta: &'a ProjectMeta,
+        path: &Path,
+        selected: &HashSet<&str>,
+    ) -> Result<Self, AppError> {
+        // Narrow scans skip the footer estimate. Whole records favor sparse fields and early matches.
+        const NARROW_COLUMNS: usize = 8;
         let column = if meta.is_json()
-            && (selected == meta.columns.len() || selected > MAX_PROJECTED_JSON_COLUMNS)
+            && (selected.len() == meta.columns.len()
+                || (selected.len() > NARROW_COLUMNS && !prefer_json_projection(path, selected)?))
         {
             Some(INTERNAL_ORIGINAL)
         } else {
             json_kind::column(meta)
         };
-        Self { meta, column }
+        Ok(Self { meta, column })
     }
 
     pub fn prepare(self, columns: &mut Vec<String>) -> Result<FormatInput, AppError> {

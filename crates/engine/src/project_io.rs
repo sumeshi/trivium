@@ -28,6 +28,7 @@ pub use page::{
 };
 #[cfg(feature = "test-support")]
 pub use read_stats::*;
+pub(crate) use reader::prefer_json_projection;
 pub use reader::{ProjectBatch, ProjectBatchReader, PROJECT_BATCH_ROWS};
 
 /// Original record JSON column.

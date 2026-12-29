@@ -55,13 +55,13 @@ pub(super) fn build(
     let source = AnalysisSource::open(store, payload.project_id, spec, expected.as_deref(), job)?;
     let mut columns = source.columns(&payload.columns, "extraction columns")?;
     let mut unique = std::collections::HashSet::new();
-    if columns.iter().any(|column| !unique.insert(column)) {
+    if columns.iter().any(|column| !unique.insert(column.as_str())) {
         return Err(AppError::Message(
             "Choose each extraction column only once.".into(),
         ));
     }
-    let history = AnnotationHistory::selected(&source.meta, |id| unique.contains(id));
-    let formats = FormatSource::new(&source.meta, columns.len());
+    let history = AnnotationHistory::selected(&source.meta, |id| unique.contains(id.as_str()));
+    let formats = FormatSource::new(&source.meta, &source.revision.path, &unique)?;
     let input = formats.prepare(&mut columns)?;
     let source_rows = source.rows.len();
     let name = source
