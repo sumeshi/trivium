@@ -125,12 +125,7 @@
             <span>All data columns</span>
           </label>
           <label class="export-option">
-            <input
-              type="radio"
-              value="visible"
-              bind:group={columnMode}
-              disabled={snapshot.visibleColumns.length === 0}
-            />
+            <input type="radio" value="visible" bind:group={columnMode} />
             <span>Visible columns ({snapshot.visibleColumns.length})</span>
           </label>
           {#if jsonParentLabels.length}

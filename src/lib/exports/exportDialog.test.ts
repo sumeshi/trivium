@@ -99,6 +99,16 @@ assert.deepEqual(events.pop(),['export',{scope:'filtered',includeAnnotations:tru
 dialog.$inject_state({scope:'selected',columnMode:'visible',includeAnnotations:false});await tick();
 dialog.$capture_state().submit();
 assert.deepEqual(events.pop(),['export',{scope:'selected',columns:['c1'],includeAnnotations:false}]);
+const hidden={...snapshot,visibleColumns:[]};
+const render=await renderTemplate('exports/ExportDialog',source=>source.replace(/import PanelHeader from [^;]+;/,'const PanelHeader=()=>{};'));
+const visible=render({snapshot:hidden}).match(/<input[^>]*value="visible"[^>]*>/)?.[0];
+assert.ok(visible&&!visible.includes('disabled'),'zero visible columns can be selected');
+dialog.$set({snapshot:hidden});await tick();
+dialog.$capture_state().submit();
+assert.equal(events.length,0,'an empty export is blocked');
+dialog.$inject_state({includeAnnotations:true});await tick();
+dialog.$capture_state().submit();
+assert.deepEqual(events.pop(),['export',{scope:'selected',columns:[],includeAnnotations:true}]);
 dialog.$inject_state({scope:'all',columnMode:'all',includeAnnotations:true});await tick();
 dialog.$capture_state().submit();
 assert.deepEqual(events.pop(),['export',{scope:'all',includeAnnotations:true}]);
