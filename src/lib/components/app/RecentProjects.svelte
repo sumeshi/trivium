@@ -8,6 +8,7 @@
   import type { RecentProject } from '../../types';
   import ReloadAction from '../ReloadAction.svelte';
   import PanelAction from '../PanelAction.svelte';
+  import ResultPager from '../ResultPager.svelte';
 
   export let projects: RecentProject[];
   export let recentLabels: ReadonlyMap<string, string>;
@@ -20,11 +21,26 @@
   const dispatch = createEventDispatcher<{ recentInteraction: void; openProjects: string[]; deleteProjects: string[]; loadProjects: void }>();
   const interact = () => dispatch('recentInteraction');
   let selected = new Set<string>();
+  let checked: string[] = [];
   let section: HTMLElement;
   let selectAll: HTMLInputElement;
+  const pageSize = 100;
+  let offset = 0;
+  let pager: ResultPager;
+  let list: HTMLUListElement;
+  $: if (offset && offset >= projects.length) offset = Math.floor(Math.max(0, projects.length - 1) / pageSize) * pageSize;
+  $: page = projects.slice(offset, offset + pageSize);
   $: available = projects.map(project => project.meta.id).filter(id => !deletingProjectIds.has(id));
-  $: checked = available.filter(id => selected.has(id));
+  $: {
+    checked = available.filter(id => selected.has(id));
+    if (!deletingProjectIds.size && checked.length < selected.size) selected = new Set(checked);
+  }
   $: if (selectAll) selectAll.indeterminate = checked.length > 0 && checked.length < available.length;
+
+  function movePage(step: -1 | 1) {
+    offset += step * pageSize;
+    pager?.showPage(list);
+  }
 
   export function captureFocus(control: EventTarget | null) {
     if (!(control instanceof HTMLElement) || !section?.contains(control)) return;
@@ -41,7 +57,7 @@
   }
 
   function toggle(id: string, value: boolean) {
-    const next = new Set(checked);
+    const next = new Set(selected);
     if (value) next.add(id);
     else next.delete(id);
     selected = next;
@@ -85,21 +101,27 @@
       <p>No projects yet.</p>
     </div>
   {:else if projects.length > 0}
-    <div class="project-selection">
-      <label>
-        <input type="checkbox" bind:this={selectAll} aria-label="Select all recent projects"
-          disabled={!available.length} checked={available.length > 0 && checked.length === available.length}
-          on:change={event => selected = new Set(event.currentTarget.checked ? available : [])} />
-        Select all
-      </label>
-      {#if checked.length}
-        <span class="project-count" role="status">{checked.length} selected</span>
-        <PanelAction icon="open" label="Open selected projects" on:click={() => dispatch('openProjects', checked)} />
-        <PanelAction icon="delete" label="Delete selected projects" on:click={event => requestDelete(event, checked)} />
+    <div class="project-controls">
+      <div class="project-selection">
+        <label>
+          <input type="checkbox" bind:this={selectAll} aria-label="Select all recent projects"
+            disabled={!available.length} checked={available.length > 0 && checked.length === available.length}
+            on:change={event => selected = new Set(event.currentTarget.checked ? available : [])} />
+          Select all
+        </label>
+        {#if checked.length}
+          <span class="project-count" role="status">{checked.length} selected</span>
+          <PanelAction icon="open" label="Open selected projects" on:click={() => dispatch('openProjects', checked)} />
+          <PanelAction icon="delete" label="Delete selected projects" on:click={event => requestDelete(event, checked)} />
+        {/if}
+      </div>
+      {#if projects.length > pageSize}
+        <ResultPager bind:this={pager} label="Recent pages" item="project" move={movePage}
+          {offset} {pageSize} total={projects.length} />
       {/if}
     </div>
-    <ul class="project-list">
-      {#each projects as project (project.meta.id)}
+    <ul class="project-list" class:paged={projects.length > pageSize} bind:this={list}>
+      {#each page as project (project.meta.id)}
         {@const { name, suffix, label } = logTitle(project.meta, recentLabels)}
         {@const deleting = deletingProjectIds.has(project.meta.id)}
         <li class="project-row" aria-busy={deleting}>
@@ -165,13 +187,14 @@
     gap: 4px;
   }
 
-  .project-selection {
+  .project-controls {
     position: sticky;
     top: 0;
     z-index: 1;
     background: var(--surface);
-    min-height: 27px;
   }
+
+  .project-selection { min-height: 27px; }
 
   .project-selection label {
     display: flex;
@@ -212,11 +235,13 @@
     gap: 6px;
   }
 
+  .project-list.paged { --controls-margin: 60px; scroll-margin-block-start: var(--controls-margin); }
+
   .project-row {
     display: flex;
     align-items: center;
     gap: 4px;
-    scroll-margin-block: 32px;
+    scroll-margin-block: var(--controls-margin, 32px) 32px;
   }
 
   .project-row > :global(*) { scroll-margin-block: inherit; }

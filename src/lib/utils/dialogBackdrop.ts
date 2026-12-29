@@ -54,7 +54,7 @@ export function cycleDialogFocus(dialog: HTMLElement, backwards: boolean) {
   const walker = document.createTreeWalker(dialog, NodeFilter.SHOW_ELEMENT, node =>
     accepts(node) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP);
   const active = document.activeElement;
-  if (active && dialog.contains(active) && accepts(active)) {
+  if (active && active !== dialog && dialog.contains(active)) {
     walker.currentNode = active;
     const next = backwards ? walker.previousNode() : walker.nextNode();
     if (next) return (next as HTMLElement).focus();

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { logLabels, logTitle } from '../utils/logLabels.ts';
-import { renderTemplate } from '../../../tests/ui/headlessSvelte.ts';
+import { renderTemplate, runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 
 test('recent and tab titles keep identity suffixes outside escaped filenames', () => {
   const logs = ['first', 'second'].map(id => ({ id, name: 'au\u200bdit.csv' }));
@@ -15,7 +15,7 @@ test('recent and tab titles keep identity suffixes outside escaped filenames', (
 });
 
 test('recent project cards use valid phrasing content inside the action button', async () => {
-  const render = await renderTemplate('app/RecentProjects', source => source.replace(/import (PanelAction|ReloadAction) from [^;]+;/g,
+  const render = await renderTemplate('app/RecentProjects', source => source.replace(/import (PanelAction|ReloadAction|ResultPager) from [^;]+;/g,
     'const $1 = ($renderer, props) => { $renderer.push(`<button class="icon-button" aria-label="${props.label}"></button>`); };'));
   const html = render({
     projects: [{ meta: {
@@ -31,3 +31,32 @@ test('recent project cards use valid phrasing content inside the action button',
   assert.match(button, /<span class="project-desc[^"]*">Network capture<\/span>/);
   assert.doesNotMatch(button, /<(?:button|a|input|select|textarea|div|p|section|ul|ol|li|h[1-6])\b/i);
 });
+
+test('Recent pages only the cards and retains checked projects after a partial deletion', () => runSvelteTest(String.raw`
+const Recent = await compileHeadless('app/RecentProjects');
+const projects = Array.from({ length: 201 }, (_, i) => ({ meta: { id: String(i) } }));
+const recent = await mountHeadless(Recent, { projects, deletingProjectIds: new Set() });
+const state = () => recent.$capture_state();
+try {
+  assert.equal(state().page.length, 100);
+  recent.$set({ selected: new Set(state().available) });
+  await state().movePage(1);
+  state().toggle('100', false);
+  await state().movePage(1);
+  assert.deepEqual(state().page, projects.slice(200));
+  assert.equal(state().checked.length, 200);
+  assert.ok(!state().checked.includes('100'));
+
+  recent.$set({ deletingProjectIds: new Set(state().checked) });
+  await tick();
+  assert.deepEqual(state().available, ['100']);
+  recent.$set({ projects: [projects[1], projects[100]], deletingProjectIds: new Set() });
+  await tick();
+  assert.equal(state().offset, 0);
+  assert.deepEqual(state().checked, ['1']);
+  recent.$set({ projects });
+  await tick();
+  assert.equal(state().offset, 0, 'a refresh stays on the clamped page');
+  assert.deepEqual(state().checked, ['1'], 'removed projects cannot regain a check on refresh');
+} finally { recent.$destroy(); }
+`));
