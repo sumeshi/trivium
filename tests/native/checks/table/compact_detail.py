@@ -22,7 +22,7 @@ def _geometry(web, last_id: str) -> dict:
       return {window:[innerWidth,innerHeight],dialog:{top:d.top,bottom:d.bottom,width:d.width,height:d.height},
         heading:{text:heading.textContent.trim(),fullFileName:filename.title,truncated:filename.scrollWidth>filename.clientWidth,
           actionsFit:nav.right<=d.right+1&&(row.right<=nav.left+1||row.bottom<=nav.top+1)},
-        scroll:{top:s.scrollTop,height:s.clientHeight,total:s.scrollHeight,bottom:r.bottom},
+        scroll:{top:s.scrollTop,height:s.clientHeight,total:s.scrollHeight,bottom:r.bottom,focused:document.activeElement===s},
         last:{top:a.top,bottom:a.bottom,visible:a.top>=r.top-1&&a.bottom<=r.bottom+1,
           clickable:!!br&&b.contains(document.elementFromPoint(br.left+br.width/2,br.top+br.height/2))},
         list:{top:list.top,bottom:list.bottom,height:list.height},
@@ -96,16 +96,17 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -
                 """, columns["very_long"], long_value), bool, "End keeps the last field visible as preceding values wrap")
                 web.press("\ue011")
                 _settle(web)
-            web.script("arguments[0].focus();", web.node('.row-detail-dialog [aria-label="Copy field_00"]'))
+            copy = web.node('.row-detail-dialog [aria-label="Copy field_00"]')
+            assert web.script("arguments[0].focus();return document.activeElement===arguments[0];", copy)
             _wheel(web, 900)
-            _settle(web)
-            assert web.script("return document.activeElement.getAttribute('aria-label')==='Copy field_00';"), "Scrolling keeps the focused action"
+            wait_for(lambda: _geometry(web, columns["last_field"])["scroll"],
+                     lambda pane: pane["top"] > before["scroll"]["top"] and pane["focused"],
+                     "Wheel scrolling moves focus from the hidden Copy action to Row fields")
             assert before["dialog"]["top"] >= -1 and before["dialog"]["bottom"] <= before["window"][1] + 1, before
             assert before["heading"] == {"text": f"{source.name} - #1", "fullFileName": source.name,
                 "truncated": True, "actionsFit": True}, before["heading"]
             assert before["scroll"]["height"] > 0 and before["scroll"]["total"] > before["scroll"]["height"], before
             assert len(before["shortHeights"]) == 64 and statistics.median(before["shortHeights"]) <= 36, before
-            wait_for(lambda: _geometry(web, columns["last_field"]), lambda g: g["scroll"]["top"] > before["scroll"]["top"], "trusted wheel scrolls the row-detail region")
             for _ in range(18):
                 current = _geometry(web, columns["last_field"])
                 if current["last"]["visible"]:
