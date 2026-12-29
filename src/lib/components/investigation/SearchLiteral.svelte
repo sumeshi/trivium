@@ -1,12 +1,12 @@
 <script lang="ts">
   import type { LogLiteral } from '../../generated/engine';
-  import { exactValueLabel } from '../../ipcValues';
+  import { escapeControls, exactValueLabel } from '../../ipcValues';
 
   export let literal: LogLiteral;
   export let compact = false;
   $: label = typeof literal === 'string'
     ? exactValueLabel(literal, '""', undefined, { quoted: literal.startsWith('[') || literal.startsWith('{') })
-    : literal.cell;
+    : escapeControls(literal.cell);
 </script>
 
 <strong class:compact title={label}>{label}</strong>

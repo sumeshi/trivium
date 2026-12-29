@@ -30,6 +30,16 @@ test("summary preserves nested AND/OR, negation, label mappings and exact timest
   assert.match(summary.text, /123456789\+09:00/);
 });
 
+test("search and rule summaries distinguish a hidden control from literal escape text", () => {
+  const search = "a\u200bb";
+  const condition = { column: "c1", op: "eq" as const, values: [search], negated: false };
+  const { filters } = describeAppliedFilters({ ...base(), search, condition }, labels);
+  assert.equal(filters[0].value, '"a\\u200bb"');
+  assert.equal(filters.at(-1)?.value, 'Host = "a\\u200bb"');
+  assert.equal(describeAppliedFilters({ ...base(), search: "a\\u200bb" }, labels).filters[0].value, "a\\u200bb");
+  assert.equal(condition.values[0], search);
+});
+
 test("pattern summaries abbreviate only a complete source-ordered column list", () => {
   const format = { id: "ipv4", name: "IPv4", pattern: "example" };
   const rule = { format, columns: [...labels.keys()], negated: false };

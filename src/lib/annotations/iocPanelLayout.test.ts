@@ -196,6 +196,9 @@ try{
  assert.deepEqual(['','Empty string','a ','a  b','null','—'].map(value=>ruleText({cell:{value}})),
   ['Empty string','"Empty string"','"a "','"a  b"','"null"','"—"']);
  assert.equal(ruleText({cell:{kind:'string',value:''}}),'""');
+ const value='["a\u200bb"]';
+ assert.equal(ruleText({cell:{kind:'array',value}}),'["a\\u200bb"]');
+ assert.equal(ruleText({cell:{kind:'string',value}}),'"[\\"a\\u200bb\\"]"');
  assert.ok(summary(ruleText(state().activeEntry)).length<190,'the list preview stays bounded while the editor retains full text');
  editor.selectForApply(state().activeEntry.id,true);await flush();
  assert.equal(state().applying,state().activeEntry.id);

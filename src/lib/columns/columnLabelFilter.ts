@@ -1,11 +1,11 @@
 import type { ColumnMeta } from "../generated/engine";
-import { exactValueLabel, visibleLabel } from "../ipcValues.ts";
+import { exactValueLabel, quoteValue, visibleLabel } from "../ipcValues.ts";
 
 export function columnLabelList(columns: readonly string[], labels: ReadonlyMap<string, string>): string {
   return columns.map(column => {
     const name = labels.get(column) ?? column;
     return /[,"]/.test(name) || /^all (?:data )?columns$/i.test(name)
-      ? JSON.stringify(name) : exactValueLabel(name, '""');
+      ? quoteValue(name) : exactValueLabel(name, '""');
   }).join(", ");
 }
 

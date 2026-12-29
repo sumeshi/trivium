@@ -1,5 +1,5 @@
 import { diffChars, diffWordsWithSpace } from "diff";
-import { exactValueLabel } from "../ipcValues.ts";
+import { escapeControls, exactValueLabel, quoteValue } from "../ipcValues.ts";
 import type { Cell } from "../types";
 
 export type ComparedRow = { index: number; cells: Record<string, Cell> };
@@ -44,8 +44,8 @@ export function differs(a?: Cell, b?: Cell) {
 
 function cellText(cell: Cell | undefined, mixed: boolean) {
   if (cell?.text == null) return cell?.kind === "null" ? "(null)" : "(missing)";
-  if (cell.kind !== "string") return cell.text;
-  if (cell.text && (mixed || cell.quoted || cell.text === "(missing)")) return JSON.stringify(cell.text);
+  if (cell.kind !== "string") return escapeControls(cell.text);
+  if (cell.text && (mixed || cell.quoted || cell.text === "(missing)")) return quoteValue(cell.text);
   return exactValueLabel(cell.text, "(empty)", "(null)");
 }
 
@@ -73,9 +73,10 @@ export function difference(base?: Cell, cell?: Cell, mixed = false): Segment[] {
   }
   const parts = textDifference(base.text, cell.text);
   if (text === cell.text) return parts;
+  if (cell.kind !== "string") return parts.map(part => ({ ...part, text: escapeControls(part.text) }));
   // Quoting and escaping belong to the display, not the edit sequence.
   const quote = { text: '"', changed: false };
-  return [quote, ...parts.map(part => ({ ...part, text: JSON.stringify(part.text).slice(1, -1) })), quote];
+  return [quote, ...parts.map(part => ({ ...part, text: quoteValue(part.text).slice(1, -1) })), quote];
 }
 
 function textDifference(left: string, right: string): Segment[] {

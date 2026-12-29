@@ -1,5 +1,6 @@
 import type { Backend, BulkAnnotateArgs, SaveIocsArgs } from "../backend";
 import { exactMatch } from "../filters/conditionFilters.ts";
+import { jsonLiteralKind } from "../ipcValues.ts";
 import { CELL_KINDS } from "../generated/engine.ts";
 import type { CellKind, FlagSymbol, IocEntry } from "../types";
 import { errorMessage } from "../errors.ts";
@@ -62,21 +63,6 @@ const MAX_CELL_VALUE_BYTES = 64 * 1024;
 const encoder = new TextEncoder();
 export const IOC_CELL_TYPES = CELL_KINDS.filter(kind => kind !== "missing" && kind !== "null");
 
-function matchesCellType(value: string, kind: CellKind): boolean {
-  if (kind === "string") return true;
-  if (kind === "bool") return value === "true" || value === "false";
-  if (kind === "int" || kind === "float") {
-    return /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(value)
-      && /[.eE]/.test(value) === (kind === "float");
-  }
-  if (value !== value.trim()) return false;
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return kind === "array" ? Array.isArray(parsed)
-      : kind === "object" && parsed !== null && typeof parsed === "object" && !Array.isArray(parsed);
-  } catch { return false; }
-}
-
 /** Saved cell rules use the same exact-value predicate as Filter in. */
 export function prepareIocEntry(
   entry: IocEntry, ruleNumber = 1, columns?: ReadonlySet<string>,
@@ -100,7 +86,7 @@ export function prepareIocEntry(
     if (encoder.encode(value).length > MAX_CELL_VALUE_BYTES) {
       throw new Error(`${location}: cell values must be at most 64 KiB.`);
     }
-    if (kind && !matchesCellType(value, kind)) {
+    if (kind && kind !== "string" && jsonLiteralKind(value) !== kind) {
       throw new Error(`${location}: Value does not match type ${kind}. Change the value or type.`);
     }
     return { flag, tag, query: "", cell: { column, value, ...(kind ? { kind } : {}) }, ...pending };

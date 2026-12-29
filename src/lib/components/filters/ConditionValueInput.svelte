@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { quoteValue } from "../../ipcValues";
   import { CELL_KINDS } from "../../generated/engine";
   import { get } from "svelte/store";
   import { onDestroy } from "svelte";
@@ -35,7 +36,7 @@
   $: help = conditionValueHelp(kind, node.op, hasLiteralValues(node) && !savedValues);
   $: savedSummary = savedValues && valueListSummary(savedValues);
   $: savedValuesHint = savedSummary ? `Saved list contains ${savedSummary}`
-    : savedValues && `Saved values: ${JSON.stringify(savedValues)}`;
+    : savedValues && `Saved values: ${quoteValue(savedValues)}`;
   $: ordered = isOrderedCondition(node.op);
   $: projectId = $projectDetail?.project.meta.id;
   $: {

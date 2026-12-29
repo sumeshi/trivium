@@ -339,7 +339,7 @@
   };
   const labelFor = (column: string) => $columnLabels.get(column) ?? column;
   const detailText = (value: GetCellResult, decoded?: string) =>
-    displayText(decoded === undefined ? value : { ...value, text: decoded }, 'detail').replace(/\r\n?/g, '\n');
+    displayText(value, 'detail', decoded).replace(/\r\n?/g, '\n');
   const filterTip = (value: GetCellResult) => {
     if (value.kind === 'null') return 'Null cannot be used as an exact text filter.';
     if (value.kind === 'missing') return 'This field is missing; it has no filter value.';

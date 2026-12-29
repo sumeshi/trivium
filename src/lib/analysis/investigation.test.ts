@@ -165,11 +165,16 @@ test("comparison highlights disjoint edits without marking unchanged log fields"
   assert.deepEqual(difference(cell("x"), undefined), [{ text: "(missing)", changed: true }]);
 });
 
-test("comparison marks invisible edits without replacing source text or labeling visible emoji", () => {
+test("comparison escapes controls in the changed span and marks other invisible edits", () => {
+  const inserted = difference(cell("adminlogin"), cell("admin\u200blogin"));
+  assert.equal(inserted.map(part => part.text).join(""), '"admin\\u200blogin"');
+  assert.deepEqual(inserted.filter(part => part.changed).map(part => part.text), ["\\u200b"]);
+  const object = { ...cell('{"a":"b"}'), kind: "object" as const };
+  const nested = difference(object, { ...object, text: '{"a":"\u202eb"}' });
+  assert.equal(nested.map(part => part.text).join(""), '{"a":"\\u202eb"}');
   for (const [before, after, title] of [
-    ["", "\u200b", "Invisible change (U+200B)"],
-    ["", "\u007f\u009b", "Invisible change (U+007F U+009B)"],
-    ["X", "\u200f\u{e0100}", "Invisible change (U+200F U+E0100)"],
+    ["", "\u200c", "Invisible change (U+200C)"],
+    ["X", "\u200d\u{e0100}", "Invisible change (U+200D U+E0100)"],
     ["\u200b", "", "Text removed"],
     ["", "👩‍💻", undefined],
   ] as const) {

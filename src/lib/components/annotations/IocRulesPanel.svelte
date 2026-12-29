@@ -7,7 +7,7 @@
   import { get } from 'svelte/store';
   import { confirm } from '@tauri-apps/plugin-dialog';
   import { IOC_CELL_TYPES, createIocValidator } from '../../annotations/iocRules';
-  import { exactValueLabel } from '../../ipcValues';
+  import { exactValueLabel, quoteIfHidden } from '../../ipcValues';
   import { rawText } from '../../utils/textareaText';
   import { SEARCH_SYNTAX_HELP } from '../../filters/searchHelp';
   import { chooseImportFile, forgetImportFile } from '../../utils/filePicker';
@@ -60,8 +60,8 @@
     && ($editorState.entries[i].id === draft || $editorState.entries[i].id === applying));
 
   const ruleText = ({ cell, query }: IocEntry) => cell
-    ? exactValueLabel(cell.value, 'Empty string', undefined, { quoted: cell.kind === 'string' })
-    : query || 'New query rule';
+    ? exactValueLabel(cell.value, 'Empty string', undefined, { valueKind: cell.kind, quoted: cell.kind === 'string' })
+    : quoteIfHidden(query);
   const summary = (text: string) => (text.length > 180 ? text.slice(0, 180) + '…' : text).replace(/\r\n?|\n/g, ' ');
   function ruleIndices(start: number, end: number, focus: number) {
     const indices = Array.from({ length: end - start }, (_, i) => start + i);
@@ -287,10 +287,10 @@
             aria-keyshortcuts="ArrowUp ArrowDown Home End PageUp PageDown" on:keydown={navigateRules}
             on:click={() => void focusRule(id)} title={problem ?? (entry.cell
               ? `${field} ${text}`
-              : entry.query || 'Edit this rule')}>
+              : text || 'Edit this rule')}>
             <span class={`ioc-list-flag flag-${entry.flag}`} data-flag={entry.flag} title={flag?.label ?? `Invalid flag: ${entry.flag || '(empty)'}`} aria-label={flag?.label ?? `Invalid flag: ${entry.flag || '(empty)'}`}>{flag?.hint ?? '!'}</span>
             <span class="ioc-summary">
-              <span class="ioc-rule-text">{summary(text)}</span>
+              <span class="ioc-rule-text">{summary(text || 'New query rule')}</span>
               <span class="ioc-rule-meta" title={problem ?? detail}>{summary(detail)}{problem ? ' (needs attention)' : ''}</span>
             </span>
           </button>

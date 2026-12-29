@@ -5,7 +5,7 @@
   import type { ColumnMatch, createImportPreview } from '../../imports/importPreview';
   import { formatCount } from '../../utils/formatCount';
   import { focusIfLost } from '../../utils/keyboard';
-  import { displayString } from '../../ipcValues';
+  import { displayString, escapeControls, jsonLiteralKind, quoteValue } from '../../ipcValues';
   import ColumnPicker from '../filters/ColumnPicker.svelte';
 
   export let preview: ReturnType<typeof createImportPreview>;
@@ -84,7 +84,9 @@
   $: previewLabel = columnCountLabel ? `Preview import (${columnCountLabel})` : 'Preview import';
   const cellText = (value: string | null, column: number, missing?: number[], quoted?: number[]) => {
     if (value === null) return missing?.includes(column) ? 'missing' : 'null';
-    return quoted?.includes(column) ? JSON.stringify(value) : displayString(value, 'missing');
+    if (quoted?.includes(column)) return quoteValue(value);
+    if (path && !isCsvSource(path) && jsonLiteralKind(value)) return escapeControls(value);
+    return displayString(value, 'missing');
   };
   const applySuggestion = () => { if (suggestion !== null && suggestion !== undefined) dispatch('delimiter', suggestion); };
   onDestroy(() => preview.configure(null));

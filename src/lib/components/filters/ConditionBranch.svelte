@@ -140,7 +140,7 @@
       <div class="condition-actions">{@render actions()}</div>
     </div>
   {:else if managed}
-    {@const value = node.sourceValues?.join(" / ") ?? exactValueLabel(node.value, "(empty string)")}
+    {@const value = (node.sourceValues ?? [node.value]).map(text => exactValueLabel(text, "(empty string)")).join(" / ")}
     <div class="managed-rule" role="group" aria-label="Rule from Groups" data-condition-id={node.id}>
       <span class="managed-source" title="Managed by Groups. Use Convert to Rules to edit.">Group</span>
       <span class="managed-column" title={$columnLabels.get(node.column) ?? node.column}>{$columnLabels.get(node.column) ?? node.column}</span>

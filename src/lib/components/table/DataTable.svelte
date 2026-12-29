@@ -413,7 +413,7 @@
     for (const { position, row } of rows) {
       if (position < start || position >= end) continue;
       const cell = row?.cells[id];
-      if (cell?.text) samples.set(JSON.stringify([cell.kind, cell.truncated, !!cell.quoted, cell.text]), cell);
+      if (cell?.text) samples.set(JSON.stringify([cell.kind, cell.truncated, !!cell.jsonString, !!cell.quoted, cell.text]), cell);
     }
     return [...samples.values()];
   }

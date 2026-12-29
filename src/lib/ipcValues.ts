@@ -15,9 +15,42 @@ export function cellLiteral(projectId: string, columnId: string, value: string, 
   return { projectId, columnId, value, ...(kind && { kind }) };
 }
 
+/** Match JSON literals by spelling so even large numbers remain exact. */
+export function jsonLiteralKind(value: string): CellKind | undefined {
+  if (value === "true" || value === "false") return "bool";
+  if (value === "null") return "null";
+  if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(value)) {
+    return /[.eE]/.test(value) ? "float" : "int";
+  }
+  const array = value.startsWith("[") && value.endsWith("]");
+  if (!array && !(value.startsWith("{") && value.endsWith("}"))) return;
+  try {
+    JSON.parse(value);
+    return array ? "array" : "object";
+  } catch { return; }
+}
+
+// Keep joiners and variation selectors intact for text shaping and emoji.
+const hidden = /[\p{Bidi_Control}\u200b\u2060\ufeff\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u;
+const allHidden = new RegExp(hidden.source, "gu");
+
+export function escapeControls(text: string): string {
+  return hidden.test(text)
+    ? text.replace(allHidden, char => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"))
+    : text;
+}
+
+export function quoteValue(value: string | readonly string[]): string {
+  return escapeControls(JSON.stringify(value));
+}
+
+export function quoteIfHidden(text: string): string {
+  return hidden.test(text) ? quoteValue(text) : text;
+}
+
 /** Escape literal markers and the quotes used to distinguish them. */
 export function displayString(text: string, missing = "—"): string {
-  return text === "null" || text === missing || text.startsWith('"') ? JSON.stringify(text) : text;
+  return text === "null" || text === missing || text.startsWith('"') ? quoteValue(text) : quoteIfHidden(text);
 }
 
 const LABEL_EDGE = 256;
@@ -42,15 +75,15 @@ export function visibleLabel(text: string): string {
 /** Render exact-value labels without hiding whitespace or colliding with placeholders. */
 export function exactValueLabel(value: string, emptyLabel: string, reservedLabel?: string,
   source?: { valueKind?: CellKind; quoted?: boolean }): string {
-  if (source?.quoted) return JSON.stringify(value);
-  if (source?.valueKind && source.valueKind !== "string") return value;
+  if (source?.quoted) return quoteValue(value);
+  if (source?.valueKind && source.valueKind !== "string") return escapeControls(value);
   if (value === "") return emptyLabel;
   const trimmed = value.trim();
   if (trimmed !== value || trimmed === emptyLabel || trimmed === reservedLabel || trimmed.startsWith('"')
-    || / {2,}|[\x00-\x1f]/.test(value)) {
-    return JSON.stringify(value);
+    || / {2,}|[\r\n\t]/.test(value)) {
+    return quoteValue(value);
   }
-  return source ? displayString(value) : value;
+  return source ? displayString(value) : quoteIfHidden(value);
 }
 
 /**
@@ -59,15 +92,16 @@ export function exactValueLabel(value: string, emptyLabel: string, reservedLabel
  * Empty strings stay blank, explicit nulls read "null", and a key absent from
  * the source record reads "—". The exact value is never parsed as a number.
  */
-export function displayText(cell: Cell | null | undefined, layout: "row" | "detail" = "row"): string {
+export function displayText(cell: Cell | null | undefined, layout: "row" | "detail" = "row", decoded?: string): string {
   if (!cell) return "";
   if (cell.kind === "null") return "null";
   if (cell.kind === "missing") return "—";
-  const text = cell.text ?? "";
-  if (cell.kind !== "string") return text;
+  const text = decoded ?? cell.text ?? "";
+  if (cell.kind !== "string") return escapeControls(text);
+  const quoted = decoded === undefined ? cell.quoted : cell.jsonString && jsonLiteralKind(text) !== undefined;
   const multiline = text.includes("\n") || text.includes("\r");
-  if (multiline && layout === "detail") return text;
-  if (cell.quoted || multiline || text.includes("\t") || text.trim() !== text) return JSON.stringify(text);
+  if (multiline && layout === "detail" && !quoted && !hidden.test(text)) return text;
+  if (quoted || multiline || text.includes("\t") || text.trim() !== text) return quoteValue(text);
   return displayString(text);
 }
 
@@ -91,8 +125,8 @@ export type CellCaches = {
   cellBytes: number;
 };
 
-export function previewText(cell: Cell): string {
-  const text = displayText(cell);
+export function previewText(cell: Cell, decoded?: string): string {
+  const text = displayText(cell, "row", decoded);
   return cell.truncated ? `${text}…` : text;
 }
 

@@ -8,6 +8,7 @@ import {
   exactKind,
   exactValueLabel,
   previewLabel,
+  quoteValue,
 } from "./ipcValues.ts";
 import type { Cell, ProjectRow } from "./types";
 
@@ -20,6 +21,24 @@ test("typed string decoration never becomes source text", () => {
   assert.equal(exactKind(plain), "string");
   assert.equal(exactKind({ ...plain, jsonString: false }), undefined);
   assert.equal(displayText({ ...cell, quoted: false }), "1");
+});
+
+test("hidden controls are visible in cells and labels without changing text, emoji or script direction", () => {
+  for (const [text, shown] of [
+    ["Task \u202e123", '"Task \\u202e123"'], ["a\u200bb", '"a\\u200bb"'], ["a\\u200bb", "a\\u200bb"],
+    ["a\0b", '"a\\u0000b"'], ["مرحبا 👩‍💻", "مرحبا 👩‍💻"], ["می\u200cروم", "می\u200cروم"],
+  ]) {
+    const value: Cell = { text, kind: "string", truncated: false, length: text.length };
+    assert.equal(displayText(value), shown);
+    assert.equal(displayText(value, "detail"), shown);
+    assert.equal(exactValueLabel(text, "(empty)", undefined, { valueKind: value.kind }), shown);
+    assert.equal(copyText(value), text);
+  }
+  const text = '["a\u2067b"]';
+  const array: Cell = { text, kind: "array", truncated: false, length: text.length };
+  assert.equal(displayText(array), '["a\\u2067b"]');
+  assert.equal(exactValueLabel(text, "(empty)", undefined, { valueKind: array.kind }), displayText(array));
+  assert.equal(quoteValue(text), '"[\\"a\\u2067b\\"]"');
 });
 
 test("count labels distinguish significant whitespace and literal placeholders", () => {

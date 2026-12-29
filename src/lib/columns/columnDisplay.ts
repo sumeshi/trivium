@@ -1,6 +1,6 @@
 import { isDecodeFormat, decodeText, type DecodeFormat } from './decode.ts';
 import type { Cell } from '../types';
-import { previewText } from '../ipcValues.ts';
+import { previewText, quoteIfHidden } from '../ipcValues.ts';
 import { formatTimelineNanos, parseTimelineNanos } from '../analysis/timelineRange.ts';
 
 export type UtcOffset = `${'+' | '-'}${string}`;
@@ -77,30 +77,28 @@ export function formatColumnCell(cell: Cell | null | undefined, format: ColumnDi
   if (!cell) return { text: '' };
   const previous = cache.get(cell);
   if (previous?.format === format) return previous.result;
-  const original = previewText(cell);
+  const decode = isDecodeFormat(format);
+  const decoded = decode && cell.kind === 'string' ? decodeText(cell.text ?? '', format, cell.truncated) ?? undefined : undefined;
+  const text = previewText(cell, decoded);
   let result: FormattedCell;
-  if (cell.kind === 'null' || cell.kind === 'missing') {
-    result = { text: original };
-  } else if (isDecodeFormat(format)) {
-    const decoded = cell.kind === 'string' ? decodeText(cell.text ?? '', format, cell.truncated) : null;
-    const text = decoded === null ? original : previewText({ ...cell, text: decoded });
-    result = { text, decoded: decoded ?? undefined };
+  if (decode || cell.kind === 'null' || cell.kind === 'missing') {
+    result = decoded === undefined ? { text } : { text, decoded };
   } else if (cell.datetime_nanos != null) {
     try {
-      const precision = cell.datetime_fraction_digits ?? fractionalDigits(original);
+      const precision = cell.datetime_fraction_digits ?? fractionalDigits(text);
       const iso = formatInZone(BigInt(cell.datetime_nanos), format, precision);
       result = /^\d{4}-\d{2}-\d{2}T/.test(iso)
         ? { text: iso }
-        : { text: original, error: 'Timestamp is outside the display range.' };
+        : { text, error: 'Timestamp is outside the display range.' };
     } catch {
-      result = { text: original, error: 'Timestamp is outside the display range.' };
+      result = { text, error: 'Timestamp is outside the display range.' };
     }
   } else if (cell.truncated) {
-    result = { text: original, error: 'Timestamp preview is truncated.' };
+    result = { text, error: 'Timestamp preview is truncated.' };
   } else if (/^\p{White_Space}*$/u.test(cell.text ?? '')) {
-    result = { text: cell.text ?? '' };
+    result = { text: quoteIfHidden(cell.text ?? '') };
   } else {
-    result = { text: original, error: 'Unrecognized timestamp.' };
+    result = { text, error: 'Unrecognized timestamp.' };
   }
   cache.set(cell, { format, result });
   return result;

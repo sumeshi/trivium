@@ -99,11 +99,13 @@ assert.deepEqual(definitions.map(match=>match.slice(1)),[
 ]);
 assert.match(html,/<pre [^>]*>"null"<\/pre>/);
 assert.doesNotMatch(html,/aria-label="Copy (Absent|Nullable|Empty)"/);
-for(const [format,text] of [['base64','bnVsbA=='],['percent','%6E%75%6C%6C']]){
+for(const [format,text,label] of [['base64','bnVsbA==','null'],['percent','%6E%75%6C%6C','null'],['base64','dHJ1ZQ==','true']]){
   workspace.columnFormatPreferences.set({focus:format});
-  expandedCell.set({...target,row:{...target.row,cells:fullRow(text)}});
+  const cells=fullRow(text);
+  cells.focus.jsonString=true;
+  expandedCell.set({...target,row:{...target.row,cells}});
   const detail=render({});
-  assert.match(detail,/<pre [^>]*>"null"<\/pre>/);
+  assert.ok(detail.includes('>"'+label+'"</pre>'));
   assert.ok(detail.includes(text));
 }
 `));

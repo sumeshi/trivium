@@ -1,7 +1,7 @@
 import { rootGroup } from "../stores/condition.ts";
 import { appendConditionsAnd, emptyCondition } from "./conditionFilters.ts";
 import { columnLabelList } from "../columns/columnLabelFilter.ts";
-import { previewLabel } from "../ipcValues.ts";
+import { quoteIfHidden, previewLabel, quoteValue } from "../ipcValues.ts";
 import { formatCount } from "../utils/formatCount.ts";
 import type { ConditionNode, QueryFilters } from "../types";
 import type { WorkspaceController } from "../workspace/controller";
@@ -30,7 +30,7 @@ export function valueListSummary(values: readonly string[]): string | undefined 
 function quote(value: string, preview?: Preview) {
   const text = preview ? previewLabel(value) : value;
   if (preview && text !== value) preview.shortened = true;
-  return JSON.stringify(text);
+  return quoteValue(text);
 }
 
 export function describeCondition(
@@ -72,8 +72,8 @@ export function describeCondition(
 export type SummaryField = { label: string; value: string; fullValue?: () => string };
 
 export function summaryField(label: string, text: string, fullValue?: () => string): SummaryField {
-  const value = previewLabel(text).replace(/\r\n?|[\n\u2028\u2029]/g, " ");
-  if (fullValue || value !== text) return { label, value, fullValue: fullValue ?? (() => text) };
+  const value = quoteIfHidden(previewLabel(text)).replace(/\r\n?|[\n\u2028\u2029]/g, " ");
+  if (fullValue || value !== text) return { label, value, fullValue: () => quoteIfHidden(fullValue?.() ?? text) };
   return { label, value };
 }
 

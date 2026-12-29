@@ -2,10 +2,27 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { columnUtcOffset, formatDateTimeInColumn, formatColumnCell, isColumnDisplayFormat, UTC_OFFSETS } from './columnDisplay.ts';
 import { parseTimelineNanos } from '../analysis/timelineRange.ts';
-import { copyText } from '../ipcValues.ts';
+import { copyText, displayText } from '../ipcValues.ts';
 import type { Cell } from '../types';
 
 const cell = (text: string, extra: Partial<Cell> = {}): Cell => ({ text, kind: 'string', truncated: false, length: text.length, ...extra });
+
+test('decoded JSON strings stay distinct from literals in preview and detail while copying the source', () => {
+  for (const [decoded, quote] of [
+    ['true', true], ['-1.2e3', true], ['9007199254740993', true], ['[1]', true], ['{"id":1}', true],
+    ['192.0.2.1', false], ['https://example.test/', false], ['[error]', false], ['001', false],
+  ] as const) {
+    const source = btoa(decoded);
+    const value = cell(source, { jsonString: true });
+    const text = quote ? JSON.stringify(decoded) : decoded;
+    assert.deepEqual(formatColumnCell(value, 'base64'), { text, decoded });
+    assert.equal(displayText(value, 'detail', decoded), text);
+    assert.equal(copyText(value), source);
+  }
+  assert.equal(formatColumnCell(cell('%34%32'), 'percent').text, '42');
+  assert.equal(formatColumnCell(cell('%34%32', { jsonString: true }), 'percent').text, '"42"');
+  assert.equal(formatColumnCell(cell('a%E2%80%8Bb'), 'percent').text, '"a\\u200bb"');
+});
 
 test('ISO display uses the recognized datetime key for padded source text without changing copy text', () => {
   const source = `${'\u2002'.repeat(80)}2026/11/14\t03:04:05,123456789 UTC${' '.repeat(80)}`;
@@ -131,6 +148,7 @@ test('truncated source previews without a datetime key keep the preview error', 
 
 test('ISO display keeps null, missing, empty and whitespace values unchanged', () => {
   assert.deepEqual(formatColumnCell(null), { text: '' });
+  assert.deepEqual(formatColumnCell(cell('\u0085')), { text: '"\\u0085"' });
   assert.deepEqual(formatColumnCell(undefined), { text: '' });
   assert.deepEqual(formatColumnCell(cell('', { truncated: false, length: null,  kind: 'null', text: null })), { text: 'null' });
   assert.deepEqual(formatColumnCell(cell('', { truncated: false, length: null,  kind: 'missing', text: null })), { text: '—' });
