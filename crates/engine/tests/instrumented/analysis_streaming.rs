@@ -175,10 +175,11 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
         "only id/rank chunks should decode: {reads:?}"
     );
     // The same sort can yield source order, reverse order or neither after selection.
-    for (name, expected) in [
-        ("ascending", &[3, 9999][..]),
-        ("descending", &[19998, 9999]),
-        ("mixed", &[3, 19998, 9999]),
+    for (name, expected, with_data) in [
+        ("ascending", &[3, 9999][..], false),
+        ("descending", &[19998, 9999], false),
+        ("descending-data", &[19998, 19992, 9999], true),
+        ("mixed", &[3, 19998, 9999], false),
     ] {
         let selected = root.path().join(format!("{name}.csv"));
         let mut rows = expected.to_vec();
@@ -190,26 +191,34 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
             ExportProjectPayload {
                 scope: Some("selected".into()),
                 spec: spec.clone(),
-                columns: Some(Vec::new()),
+                columns: Some(if with_data {
+                    vec![common::id(&ids, "id")]
+                } else {
+                    Vec::new()
+                }),
                 row_indices: Some(rows),
                 ..common::export_payload(id, &selected)
             },
         )
         .unwrap();
         assert_eq!(result.rows, expected.len());
-        if name != "mixed" {
+        if with_data {
+            // The two nearby hits share at most one seven-row span, plus the distant hit.
+            assert!(project_read_stats().decoded_rows <= 8);
+        } else if name != "mixed" {
             assert_eq!(project_read_stats().decoded_rows, 0, "{name}");
         }
         let mut csv = csv::Reader::from_path(&selected).unwrap();
-        let notes: Vec<_> = csv
-            .records()
-            .map(|row| row.unwrap()[3].to_string())
-            .collect();
-        let expected: Vec<_> = expected
-            .iter()
-            .map(|id| memos[&format!("row-{id}")].as_str())
-            .collect();
-        assert_eq!(notes, expected);
+        let mut records = csv.records();
+        for id in expected {
+            let row = records.next().unwrap().unwrap();
+            let key = format!("row-{id}");
+            assert_eq!(&row[3], memos.get(&key).map_or("", String::as_str));
+            if with_data {
+                assert_eq!(&row[6], key);
+            }
+        }
+        assert!(records.next().is_none());
     }
 }
 

@@ -23,7 +23,7 @@ use crate::{
     value_utils::{anyvalue_text, json_kind},
 };
 use anyhow::Context;
-use polars::prelude::{Column, CsvWriter, DataFrame, IdxCa, IdxSize, NewChunkedArray, SerWriter};
+use polars::prelude::{Column, CsvWriter, DataFrame, SerWriter};
 use serde::{Deserialize, Serialize};
 use std::{io::Write, path::Path};
 use uuid::Uuid;
@@ -212,15 +212,17 @@ fn write_source(
         .iter()
         .map(|id| source.meta.require_column(id))
         .collect::<Result<Vec<_>, _>>()?;
-    let reordered = source.rows.reordered();
+    // Both Parquet and SQLite can stream monotonically selected IDs in either direction.
+    let unordered = source
+        .rows
+        .reordered()
+        .filter(|ids| !ids.is_sorted_by(|a, b| a > b));
     let preserve_missing = source.meta.source_format.as_deref() == Some("csv");
     let mut missing = MissingFields::default();
     let rows = write_atomically(destination, job, validate, |workspace, writer| {
         write_headers(writer, &headers)?;
         job.report_progress(1, Some(3), Some("Writing CSV".into()));
-        // SQLite can scan annotations in either direction. Keep arbitrary orders on
-        // the source-order scan to avoid one indexed lookup per output row.
-        if columns.is_empty() && reordered.is_none_or(|ids| ids.is_sorted_by(|a, b| a > b)) {
+        if columns.is_empty() && unordered.is_none() {
             let mut written = 0;
             while written < source.rows.len() {
                 job.check_cancelled()?;
@@ -233,8 +235,8 @@ fn write_source(
             return Ok(written);
         }
         let mut reader = source.selected_reader(&projection)?;
-        let mut pending = source.rows.iter().enumerate().peekable();
-        let mut ranks = reordered
+        let mut pending = source.rows.iter().peekable();
+        let mut ranks = unordered
             .map(|ids| {
                 RowRanks::new(
                     source.meta.total_records,
@@ -244,28 +246,30 @@ fn write_source(
                 )
             })
             .transpose()?;
-        let mut sorter = reordered
+        let mut sorter = unordered
             .map(|_| ExternalSorter::new(&workspace.join("records")))
             .transpose()?;
         let mut written = 0usize;
-        while let Some(batch) = reader.next_with_job(job) {
-            let batch = batch.map_err(AppError::from)?;
+        loop {
             let mut ids = Vec::new();
             let mut batch_ranks = Vec::new();
-            for row in 0..batch.frame.height() {
-                let id = batch.offset + row;
-                let rank = if let Some(ranks) = &mut ranks {
-                    ranks.get(id, job)?
-                } else {
-                    pending
-                        .next_if(|(_, selected)| *selected == id)
-                        .map(|(rank, _)| rank)
+            let batch = if let Some(ranks) = &mut ranks {
+                let Some(batch) = reader.next_with_job(job).transpose()? else {
+                    break;
                 };
-                if let Some(rank) = rank {
-                    ids.push(id);
-                    batch_ranks.push(rank);
+                for id in batch.offset..batch.offset + batch.frame.height() {
+                    if let Some(rank) = ranks.get(id, job)? {
+                        ids.push(id);
+                        batch_ranks.push(rank);
+                    }
                 }
-            }
+                batch
+            } else {
+                let Some(first) = pending.next() else { break };
+                let batch = reader.batch_at_row(first, job)?;
+                ids.extend(batch.ordered_ids(first, &mut pending));
+                batch
+            };
             let mut start = 0;
             while start < ids.len() {
                 let (count, mut output) =
@@ -276,17 +280,11 @@ fn write_source(
                     .first()
                     .zip(rows.last())
                     .context("empty export batch")?;
-                // The scan collects unique IDs in source order even for sorted exports.
-                let selected = if last - first + 1 == count {
+                let selected = if last >= first && last - first + 1 == count {
                     batch.frame.slice((first - batch.offset) as i64, count)
                 } else {
-                    let indices = IdxCa::from_iter_values(
-                        "".into(),
-                        rows.iter().map(|id| (id - batch.offset) as IdxSize),
-                    );
                     batch
-                        .frame
-                        .take(&indices)
+                        .take_rows(rows)
                         .context("failed to select export batch")?
                 };
                 let types = json_kind::Types::bind(&selected, typed_width)?;

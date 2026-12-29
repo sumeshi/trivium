@@ -207,10 +207,8 @@ impl AnalysisSource {
         let mut ids = ids.peekable();
         while let Some(first) = ids.next() {
             let page = reader.batch_at_row(first, job)?;
-            let range = page.offset..page.offset + page.frame.height();
-            let rest = std::iter::from_fn(|| ids.next_if(|id| range.contains(id)));
-            let mut rows = std::iter::once(first)
-                .chain(rest)
+            let mut rows = page
+                .ordered_ids(first, &mut ids)
                 .map(|id| (id - page.offset, id));
             if !visit(&page.frame, &mut rows)? {
                 break;

@@ -144,7 +144,8 @@ fn sorted_export_keeps_large_notes_aligned_across_annotation_batches() {
     let (directory, store) = common::workspace();
     let root = directory.path();
     let id = create(&store, root);
-    for row_index in [0, 2] {
+    // The first two rows in descending order exhaust the annotation batch budget.
+    for row_index in [4, 2] {
         common::annotate(
             &store,
             id,
@@ -171,7 +172,7 @@ fn sorted_export_keeps_large_notes_aligned_across_annotation_batches() {
     assert_eq!(rows.len(), 3);
     for (row, expected) in rows.iter().zip(["4", "2", "0"]) {
         assert_eq!(row[id], expected);
-        let len = if expected == "4" { 0 } else { 4 * 1024 * 1024 };
+        let len = if expected == "0" { 0 } else { 4 * 1024 * 1024 };
         assert_eq!(row[memo].len(), len);
         assert!(row[memo].bytes().all(|b| b == expected.as_bytes()[0]));
     }

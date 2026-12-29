@@ -1,4 +1,4 @@
-use std::{borrow::Cow, path::Path};
+use std::{borrow::Cow, iter::Peekable, path::Path};
 
 use anyhow::{anyhow, Result};
 use polars::prelude::{
@@ -119,15 +119,31 @@ pub fn read_page_rows_dataframe_with_job(
 }
 
 impl ProjectBatch {
-    /// Gather selected source IDs in this batch, releasing unrelated buffers.
-    pub(crate) fn selected_frame(self, selected: &[usize]) -> Result<DataFrame> {
-        if selected.len() == self.frame.height() {
-            return Ok(self.frame);
-        }
+    /// Consume consecutive requests covered by this batch, preserving caller order.
+    pub(crate) fn ordered_ids<'a>(
+        &self,
+        first: usize,
+        pending: &'a mut Peekable<impl Iterator<Item = usize> + 'a>,
+    ) -> impl Iterator<Item = usize> + 'a {
+        let range = self.offset..self.offset + self.frame.height();
+        std::iter::once(first).chain(std::iter::from_fn(move || {
+            pending.next_if(|id| range.contains(id))
+        }))
+    }
+
+    pub(crate) fn take_rows(&self, selected: &[usize]) -> Result<DataFrame> {
         let indices = UInt32Chunked::from_iter_values(
             "take".into(),
             selected.iter().map(|row| (row - self.offset) as u32),
         );
-        compact_page_values(self.frame.take(&indices)?)
+        Ok(self.frame.take(&indices)?)
+    }
+
+    /// Keep sorted source IDs, releasing unrelated buffers before retaining a selection.
+    pub(crate) fn selected_frame(self, selected: &[usize]) -> Result<DataFrame> {
+        if selected.len() == self.frame.height() {
+            return Ok(self.frame);
+        }
+        compact_page_values(self.take_rows(selected)?)
     }
 }
