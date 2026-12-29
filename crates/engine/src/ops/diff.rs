@@ -78,7 +78,7 @@ pub fn diff_projects_with_job(
         .key_columns
         .iter()
         .map(|name| name.trim())
-        .filter(|name| !name.is_empty() && seen.insert(name.to_lowercase()))
+        .filter(|name| seen.insert(name.to_lowercase()))
         .collect();
     if requested.is_empty() {
         return Err(AppError::InvalidInput(

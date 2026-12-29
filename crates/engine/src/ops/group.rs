@@ -126,7 +126,6 @@ fn build_tree(
         .group_columns
         .iter()
         .map(|name| name.trim().to_string())
-        .filter(|name| !name.is_empty())
         .collect();
     if requested.is_empty() {
         return Err(AppError::InvalidInput(

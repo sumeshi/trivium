@@ -886,6 +886,31 @@ fn invalid_annotation_and_query_options_fail_without_changing_the_saved_investig
             "not_found",
         ),
         (
+            "stats",
+            json!({"projectId":id,"column":"c000001","sortKey":"c000777"}),
+            "Unknown sort column",
+            "not_found",
+        ),
+        (
+            "stats",
+            json!({"projectId":id,"column":"c000001","sortDirection":"dsec"}),
+            "Invalid sort direction",
+            "invalid_input",
+        ),
+        (
+            "diff",
+            json!({"projectIdA":id,"projectIdB":id,"keyColumns":["c000001",""],
+                "destination":destination,"allowOverwrite":true}),
+            "Column IDs must not be empty",
+            "invalid_input",
+        ),
+        (
+            "group_tree",
+            json!({"projectId":id,"groupColumns":[" \t","c000001"]}),
+            "Column IDs must not be empty",
+            "invalid_input",
+        ),
+        (
             "bulk_preview",
             json!({"projectId":id,"target":"all","flag":"safe","expectedResultToken":"stale"}),
             "expectedResultToken",
