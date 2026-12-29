@@ -259,6 +259,23 @@ fn mixed_tag_alternatives_keep_matching_rows_but_recheck_unknown_source_terms() 
     assert_eq!(row_ids(&read(mixed)), [0]);
     set(0, &["red"]);
     assert!(read(mixed).rows.is_empty());
+
+    let spec = QuerySpec {
+        sort_key: Some(common::id(&common::column_ids(&store, id), "id")),
+        sort_direction: Some("desc".into()),
+        filters: QueryFilters {
+            search: Some("@tag:review|msg:special".into()),
+            ..Default::default()
+        },
+    };
+    let sorted = || row_ids(&common::page(&store, id, spec.clone(), 0, PAGE));
+    assert_eq!(sorted(), [50, 3]);
+    let cold = resolve_count();
+    set(3, &["review"]);
+    assert_eq!(sorted(), [50, 3]);
+    assert_eq!(resolve_count(), cold);
+    set(5, &["review"]);
+    assert_eq!(sorted(), [50, 5, 3]);
 }
 
 #[test]

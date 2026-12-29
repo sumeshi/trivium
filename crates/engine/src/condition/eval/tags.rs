@@ -35,6 +35,14 @@ impl TagPredicate {
         }
     }
 
+    pub(crate) fn reads_source(&self) -> bool {
+        match self {
+            Self::Source => true,
+            Self::Tag(_) => false,
+            Self::Group { children, .. } => children.iter().any(Self::reads_source),
+        }
+    }
+
     pub(crate) fn heap_bytes(&self) -> usize {
         match self {
             Self::Tag(tag) => tag.heap_bytes(),

@@ -321,12 +321,19 @@ fn select_explicit(
 
 /// A compact membership bitmap, independent of the result's display order.
 /// No bitmap is allocated when the result includes every source row.
+#[derive(Debug)]
 pub(crate) struct SelectedRows {
     words: Option<Vec<u64>>,
     total: usize,
 }
 
 impl SelectedRows {
+    pub(super) fn heap_bytes(&self) -> usize {
+        self.words
+            .as_ref()
+            .map_or(0, |bits| bits.capacity() * size_of::<u64>())
+    }
+
     pub fn new(total: usize, rows: &RowSet, job: &JobContext) -> Result<Self, AppError> {
         match rows {
             RowSet::Range { excluded, .. } => Self::build(total, excluded, true, job),

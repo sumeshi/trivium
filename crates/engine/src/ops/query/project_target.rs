@@ -237,14 +237,8 @@ pub(in crate::ops) fn resolve_ordered(
         };
         // Refinement can remove predicates that still govern the final result.
         let filter = spec.filters.annotation_filter()?;
-        let membership = if result_cache::spec_depends_on_annotations(spec) {
-            Some(result_cache::Membership {
-                filter,
-                tags: prepared.tag_predicates(),
-            })
-        } else {
-            None
-        };
+        let annotations = result_cache::spec_depends_on_annotations(spec);
+        let tags = prepared.tag_predicates();
         // Validate the complete new query before reusing a narrower cached
         // population. Even an empty cached result must not hide invalid rules.
         let refinement = key.and_then(|key| result_cache::cache_refinement(key, total_rows));
@@ -314,7 +308,7 @@ pub(in crate::ops) fn resolve_ordered(
         // Hash IDs once per resolved result so unrelated edits remain harmless.
         let token = if value.is_some()
             || scope.within.is_some()
-            || membership.is_some()
+            || annotations
             || spec.filters.condition.is_some()
             || spec.sort_key.as_deref().is_some_and(|key| !key.is_empty())
         {
@@ -327,7 +321,9 @@ pub(in crate::ops) fn resolve_ordered(
         };
         let rows = RowSet::matches(filtered, total_rows, job)?;
         let mut result = CachedResult::new(rows, annotated_filtered, version);
-        result.membership = membership;
+        if annotations && key.is_some() {
+            result.track_membership(filter, tags, total_rows, job)?;
+        }
         result.result_token = token;
         Ok(result)
     })

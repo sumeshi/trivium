@@ -7,9 +7,8 @@
 use std::{collections::BTreeMap, mem::size_of, path::Path, sync::OnceLock};
 
 use crate::{
-    condition::eval::TagPredicate,
     error::AppError,
-    models::{AnnotationChange, ProjectMeta},
+    models::ProjectMeta,
     ops::row_set::RowSet,
     source_identity::DataRevision,
     storage::{AnnotationVersion, CommittedAnnotation},
@@ -17,8 +16,10 @@ use crate::{
 use parking_lot::Mutex;
 use uuid::Uuid;
 
-use super::target::{is_unrestricted_flag_filter, AnnotationFilter, QuerySpec};
+use super::target::{is_unrestricted_flag_filter, QuerySpec};
 
+mod membership;
+use membership::Membership;
 mod refinement;
 pub(crate) use refinement::CachedRefinement;
 use refinement::Clauses;
@@ -32,38 +33,8 @@ const ENTRY_OVERHEAD_BYTES: usize =
     size_of::<(QueryCacheKey, CachedResult)>() + size_of::<Vec<usize>>() + 2 * size_of::<usize>();
 
 #[derive(Debug, Clone)]
-pub(super) struct Membership {
-    pub filter: AnnotationFilter,
-    pub tags: Option<std::sync::Arc<TagPredicate>>,
-}
-
-impl Membership {
-    fn affected(
-        &self,
-        edit: &CommittedAnnotation,
-        change: &AnnotationChange,
-        row_index: usize,
-        ids: &RowSet,
-    ) -> bool {
-        let previous = || Some(ids.contains(row_index));
-        let before = self.filter.matches(
-            &change.previous_flag,
-            change.bookmarked ^ change.bookmark_changed,
-        );
-        let after = self.filter.matches(&change.flag, change.bookmarked);
-        before != after
-            || (after
-                && change.tags_changed
-                && self
-                    .tags
-                    .as_ref()
-                    .is_some_and(|tag| tag.affected(&edit.previous_tags, edit.tags(), previous)))
-    }
-}
-
-#[derive(Debug, Clone)]
 pub(crate) struct CachedResult {
-    pub(super) membership: Option<Membership>,
+    membership: Option<Membership>,
     pub ids: RowSet,
     pub annotated_filtered: usize,
     pub result_token: Option<String>,
@@ -85,28 +56,6 @@ impl CachedResult {
             result_token: None,
             annotation_version,
         }
-    }
-
-    fn apply_flag_delta(
-        &mut self,
-        previous: AnnotationVersion,
-        current: AnnotationVersion,
-        row: usize,
-        delta: i64,
-    ) {
-        // Leave stale counts for the next reader. Never scan reordered IDs under the cache lock.
-        if self.annotation_version != Some(previous)
-            || (delta != 0 && self.ids.reordered().is_some())
-        {
-            return;
-        }
-        if delta != 0 && self.ids.contains(row) {
-            let Some(count) = self.annotated_filtered.checked_add_signed(delta as isize) else {
-                return;
-            };
-            self.annotated_filtered = count;
-        }
-        self.annotation_version = Some(current);
     }
 
     pub(super) fn filtered_flag_count(
@@ -143,16 +92,9 @@ impl CachedResult {
 }
 
 fn entry_bytes(key: &QueryCacheKey, result: &CachedResult) -> usize {
-    let tag_bytes = result
-        .membership
-        .as_ref()
-        .and_then(|filter| filter.tags.as_ref())
-        .map_or(0, |tags| {
-            2 * size_of::<usize>() + size_of::<TagPredicate>() + tags.heap_bytes()
-        });
     ENTRY_OVERHEAD_BYTES
         .saturating_add(result.ids.heap_bytes())
-        .saturating_add(tag_bytes)
+        .saturating_add(result.membership.as_ref().map_or(0, Membership::heap_bytes))
         .saturating_add(key.data_revision.path.as_os_str().len())
         .saturating_add(key.spec.heap_bytes())
         .saturating_add(key.within.as_ref().map_or(0, String::capacity))
@@ -448,12 +390,7 @@ pub(crate) fn cache_after_edit(path: &Path, row_index: usize, edit: &CommittedAn
             continue;
         }
         if let Some(token) = key.annotation_token {
-            if token != edit.previous
-                || result
-                    .membership
-                    .as_ref()
-                    .is_none_or(|filter| filter.affected(edit, change, row_index, &result.ids))
-            {
+            if token != edit.previous || result.membership_changed(edit, change, row_index) {
                 continue;
             }
             key.annotation_token = Some(edit.current);
