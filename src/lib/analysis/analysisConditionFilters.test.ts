@@ -145,6 +145,28 @@ test("root OR with an owned timeline range keeps ownership after adding a condit
   ] });
 });
 
+test("unfinished OR alternatives do not detach a panel's period", () => {
+  for (const source of ["timeline", "time-analysis"]) {
+    const state = createConditionState();
+    state.filterByRange("Timestamp", "a", "b", source);
+    state.setGroupKind("root", "or");
+    state.addCondition("root", "Host");
+    state.removeNode(get(state.conditionTree).children[1].id);
+    state.addGroup("root");
+    const draft = rangeGroup(state, 1);
+    state.addCondition(draft.id, "Host");
+    state.restoreViewConditions(structuredClone(get(state.conditionTree)));
+    if (source === "timeline") {
+      state.clearTimelineRange();
+      assert.equal(get(state.conditionPayload), null);
+    } else {
+      state.filterByRange("Timestamp", "c", "d", source);
+      assert.deepEqual(get(state.conditionPayload), range("Timestamp", "c", "d"));
+    }
+    assert.equal(get(state.conditionTree).children.at(-1)?.id, draft.id);
+  }
+});
+
 test("a nested range in only one OR branch stays a manual rule", () => {
   const state = createConditionState();
   state.filterByRange("Timestamp", "a", "b");

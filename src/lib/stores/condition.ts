@@ -78,9 +78,11 @@ export function isIncompleteTextCondition(row: Pick<EditorCondition, "op" | "val
     && (row.op === "contains" || row.op === "startsWith" || row.op === "endsWith");
 }
 
-function isActive(row: EditorCondition): boolean {
-  const hasColumn = row.column.trim().length > 0 || (row.column === "" && row.searchScope === true);
-  return hasColumn && !isIncompleteTextCondition(row);
+function isActive(node: EditorNode): boolean {
+  if (node.type === "group") return node.literalEmpty || node.children.some(isActive);
+  if (node.type !== "condition") return true;
+  const hasColumn = node.column.trim().length > 0 || (node.column === "" && node.searchScope === true);
+  return hasColumn && !isIncompleteTextCondition(node);
 }
 
 export function hasLiteralValues(row: EditorCondition): boolean {
@@ -128,7 +130,7 @@ function normalizePeriods(root: EditorGroup, keepOwners: boolean): EditorGroup {
   };
   const collect = (group: EditorGroup, required: boolean) => {
     // A range in just one branch of an OR no longer constrains the whole result.
-    const allRequired = required && (group.kind === "and" || group.children.length === 1);
+    const allRequired = required && (group.kind === "and" || group.children.filter(isActive).length === 1);
     for (const child of group.children) {
       if (child.type !== "group") continue;
       if (child.period) {
@@ -158,8 +160,8 @@ export function rootGroup(): EditorGroup {
 }
 
 function toNode(node: EditorNode): ConditionNode | null {
+  if (!isActive(node)) return null;
   if (node.type === "condition") {
-    if (!isActive(node)) return null;
     return {
       column: node.column,
       op: node.op,
@@ -175,9 +177,6 @@ function toNode(node: EditorNode): ConditionNode | null {
   const children = node.children
     .map((child) => toNode(child))
     .filter((child): child is ConditionNode => child != null);
-  if (children.length === 0) {
-    return node.literalEmpty ? { kind: node.kind, children } : null;
-  }
   return { kind: node.kind, children };
 }
 
