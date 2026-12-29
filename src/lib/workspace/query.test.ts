@@ -436,6 +436,7 @@ test("rapid jumps discard queued offscreen pages without resetting cached rows o
   show(5);
   await settle();
   show(20);
+  show(29); // This queued page must yield when it becomes a neighbor.
   show(30);
   await settle();
   assert.equal(get(workspace.pendingPageCount), 5, "Only two running reads and three current viewport pages remain");
@@ -991,6 +992,29 @@ test("a failed page retains known counts and good cached rows; unrelated page su
   assert.equal(get(workspace.rowsCache).get(0), originalRow, "Retry does not discard a valid cache");
   assert.equal(queries.revision, revision);
   assert.ok(get(workspace.loadedPages).has(0) && get(workspace.loadedPages).has(1));
+  workspace.dispose();
+});
+
+test("one Retry restores the requested pages of a failed batch without repeating a separate recovery", async () => {
+  const columns = Array.from({ length: 128 }, (_, i) => "c" + i);
+  const { workspace, queries, calls } = queryStateSetup(columns);
+  const first = queries.requestPage(0);
+  await settle(); calls[0].resolve(); await first;
+  workspace.hiddenColumns.set(new Set(columns.slice(1)));
+  queries.ensureRangeLoaded(40, 65);
+  await settle();
+  assert.equal(calls[1].args.limit, PAGE_SIZE);
+  calls[1].reject("Read failed");
+  await settle();
+  const recovered = queries.requestPage(1);
+  await settle(); calls[2].resolve(); await recovered;
+  assert.ok(get(workspace.queryError));
+  const retry = queries.retryFailedPage();
+  await settle();
+  assert.deepEqual(calls.slice(2).map(({ args }) => args.offset), [50, 100]);
+  calls[3].resolve(); await retry;
+  assert.equal(get(workspace.queryError), null);
+  assert.deepEqual([...get(workspace.loadedPages)], [0, 1, 2]);
   workspace.dispose();
 });
 

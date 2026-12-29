@@ -73,43 +73,24 @@ export function createWorkspacePages(viewport: () => { visibleStart: number; vis
     pageCacheMeta.set(page, { at: pageAccessClock, bytes: entry.bytes });
   }
 
-  /**
-   * Removes one page from every place it is cached: rows, display positions and
-   * the loaded-page set. Annotation editor snapshots and the row-id selection
-   * store are intentionally not touched.
-   */
-  function dropPage(page: number): void {
+  function dropPages(evicted: number[]) {
     const size = get(pageSize);
-    const start = page * size;
-    const end = start + size;
-    const positions = get(positionToRowIndex);
-    const nextPositions = new Map(positions);
-    const rowIndexes = new Set<number>();
-    for (const [position, rowIndex] of positions) {
-      if (position >= start && position < end) {
-        rowIndexes.add(rowIndex);
+    const nextPositions = new Map(get(positionToRowIndex));
+    const nextRows = new Map(get(rowsCache));
+    const nextPages = new Set(get(loadedPages));
+    for (const page of evicted) {
+      for (let position = page * size; position < (page + 1) * size; position++) {
+        const index = nextPositions.get(position);
+        if (index === undefined) continue;
+        nextRows.delete(index);
         nextPositions.delete(position);
       }
+      nextPages.delete(page);
+      pageCacheMeta.delete(page);
     }
-    if (nextPositions.size !== positions.size) {
-      positionToRowIndex.set(nextPositions);
-    }
-    if (rowIndexes.size > 0) {
-      rowsCache.update((cache) => {
-        const next = new Map(cache);
-        for (const rowIndex of rowIndexes) {
-          next.delete(rowIndex);
-        }
-        return next;
-      });
-    }
-    loadedPages.update((pages) => {
-      if (!pages.has(page)) return pages;
-      const next = new Set(pages);
-      next.delete(page);
-      return next;
-    });
-    pageCacheMeta.delete(page);
+    positionToRowIndex.set(nextPositions);
+    rowsCache.set(nextRows);
+    loadedPages.set(nextPages);
   }
 
   /** Evicts pages past the page-count or byte bound, protecting the current page. */
@@ -125,32 +106,23 @@ export function createWorkspacePages(viewport: () => { visibleStart: number; vis
     );
     if (evicted.length === 0) return;
 
-    const oversized = new Set<number>();
+    const oversized: number[] = [], overflow: number[] = [];
     for (const page of evicted) {
       const entry = pageCacheMeta.get(page);
       if (entry && entry.bytes > PAGE_CACHE_MAX_BYTES) {
-        oversized.add(page);
+        oversized.push(page);
       } else if (page >= first && page <= last) {
-        overflowPages.update(pages => new Set([...pages, page].filter(p => p >= first && p <= last)));
+        overflow.push(page);
       }
-      dropPage(page);
     }
-    if (oversized.size > 0) {
-      largePages.update((pages) => {
-        const next = new Set(pages);
-        for (const page of oversized) {
-          next.add(page);
-        }
-        return next;
-      });
+    if (overflow.length) {
+      overflowPages.update(pages => new Set([...pages, ...overflow].filter(page => page >= first && page <= last)));
     }
+    dropPages(evicted);
+    if (oversized.length) largePages.update(pages => new Set([...pages, ...oversized]));
   }
 
-  /**
-   * Stores a freshly loaded page and enforces the cache bounds. A page that does
-   * not fit the byte bound on its own is dropped immediately and recorded in
-   * `largePages`.
-   */
+  /** Publish one response together, retaining independent eviction for each page. */
   function registerLoadedPage(
     page: number,
     offset: number,
@@ -172,23 +144,21 @@ export function createWorkspacePages(viewport: () => { visibleStart: number; vis
         return next;
       });
     }
-    loadedPages.update((pages) => {
-      const next = new Set(pages);
-      next.add(page);
-      return next;
-    });
-
-    pageAccessClock += 1;
-    pageCacheMeta.set(page, {
-      at: pageAccessClock,
-      bytes: estimatePageBytes(rows),
-    });
+    const size = get(pageSize);
+    const count = Math.max(1, Math.ceil(rows.length / size));
+    const loaded = new Set(get(loadedPages));
+    for (let i = 0; i < count; i++) {
+      loaded.add(page + i);
+      const chunk = count === 1 ? rows : rows.slice(i * size, (i + 1) * size);
+      pageCacheMeta.set(page + i, { at: ++pageAccessClock, bytes: estimatePageBytes(chunk) });
+    }
+    loadedPages.set(loaded);
     for (const markers of [largePages, overflowPages]) {
-      if (get(markers).has(page)) markers.update(pages => {
-        const next = new Set(pages);
-        next.delete(page);
-        return next;
-      });
+      const current = get(markers);
+      if (!current.size) continue;
+      const next = new Set(current);
+      for (let i = 0; i < count; i++) next.delete(page + i);
+      if (next.size !== current.size) markers.set(next);
     }
 
     evictPages();

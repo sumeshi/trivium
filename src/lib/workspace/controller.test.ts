@@ -56,6 +56,36 @@ function setup(api: Partial<Backend> = {}, id = "a", total = 5199,
   return { workspace, queries, backend, cancelled, errors, createNavigation };
 }
 
+test("hiding columns batches adjacent pages in both directions without rereading rows for a jump", async () => {
+  const columns = Array.from({ length: 128 }, (_, i) => "c" + (i + 1));
+  const reads: number[][] = [];
+  const total = 533;
+  const { workspace, queries } = setup({
+    queryProjectRows: async ({ offset = 0, limit = 0 }) => {
+      reads.push([offset, limit]);
+      return response(offset, Array.from({ length: Math.min(limit, total - offset) }, (_, i) => row(offset + i)), total);
+    },
+  });
+  workspace.projectDetail.set({ ...detail("a", total), columns });
+  queries.initialize(filters());
+  await queries.requestPage(5);
+  const original = get(workspace.rowsCache).get(250);
+  workspace.hiddenColumns.set(new Set(columns));
+  workspace.hiddenColumns.set(new Set(columns.slice(1)));
+  await settle();
+  assert.deepEqual(reads, [[250, 50]]);
+  queries.ensureRangeLoaded(250, 280);
+  assert.equal((await queries.readRowAtPosition(514))?.rowIndex, 514);
+  queries.ensureRangeLoaded(510, 530);
+  await settle();
+  assert.deepEqual(reads, [[250, 50], [300, 250], [0, 250]]);
+  assert.equal(get(workspace.rowsCache).get(250), original);
+  assert.equal(get(workspace.positionToRowIndex).size, total);
+  assert.equal(get(workspace.loadedPages).size, 11);
+  assert.equal(get(workspace.pendingPageCount), 0);
+  workspace.dispose();
+});
+
 test("investigation instances isolate conditions, sorting, history, selection and page payloads", () => {
   const a = setup({}, "a"), b = setup({}, "b");
   a.workspace.search.set("evidence A");

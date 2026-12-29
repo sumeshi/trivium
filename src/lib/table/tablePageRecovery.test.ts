@@ -92,8 +92,11 @@ for (const hideWhileReading of [false, true]) {
  }
  assert.equal(get(workspace.largePages).size, 0);
  assert.deepEqual([...get(workspace.rowSelection).ids], [101]);
- assert.ok(calls.every(args => args.search === 'needle' && args.flagFilter === 'critical'
-   && args.limit===size && args.offset%size===0));
+ assert.ok(calls.every(args => args.search === 'needle' && args.flagFilter === 'critical' && args.offset%size===0));
+ if (hideWhileReading) {
+   assert.deepEqual(calls.map(({offset,limit})=>[offset,limit]), [[0,size],[size,250-size]]);
+   assert.deepEqual(calls[1].pageColumns, [columns[0]]);
+ } else assert.ok(calls.every(args => args.limit===size));
  const reads=calls.length;await settle();assert.equal(calls.length,reads);
  table.$destroy(); workspace.dispose();
 }

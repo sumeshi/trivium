@@ -31,12 +31,12 @@ export type ContextPage = {
 };
 type PageRequest = {
   key: string;
-  page: number;
+  generation: number;
+  pages: number[];
   owner: "viewport" | "jump" | "explicit";
   running: boolean;
   cancelled: boolean;
   pageColumns: string[];
-  priority: number;
   promise: Promise<void>;
   cancelBackoff?: () => void;
   observers?: PageObserver[];
@@ -63,13 +63,21 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   let slots = 2;
   const waiters: SlotWaiter[] = [];
   const pageRequests = new Map<string, PageRequest>();
+  const activePageRequests = () => new Set(pageRequests.values());
   const pageKey = (generation: number, page: number) => `${generation}:${pageEpoch}:${page}`;
   const publishPending = () => workspace.pendingPageCount.set(pageRequests.size);
-  let wantedPages = new Set<number>();
+  // A queued read takes the current priority of its most urgent page.
+  const wantedPages = new Map<number, number>();
+  const viewportPriority = (request: PageRequest) => {
+    let priority = Infinity;
+    for (const page of request.pages) priority = Math.min(priority, wantedPages.get(page) ?? Infinity);
+    return priority;
+  };
+  let pagesPerRead = 1;
   let deferredPrefetch: { page: number; viewport?: PrefetchViewport } | null = null;
   let previousStart: number | null = null;
   let direction = 1;
-  const failedPages = new Map<number, string>();
+  const failedPages = new Map<number, { message: string }>();
   let cancelledPage: number | null = null;
   const hasResult = () => get(workspace.appliedResultStatus) === "ready";
   const pageReadsPaused = () => cancelledPage !== null;
@@ -79,7 +87,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       return;
     }
     const last = [...failedPages].at(-1);
-    workspace.queryError.set(last ? { page: last[0], message: last[1] } : null);
+    workspace.queryError.set(last ? { page: last[0], message: last[1].message } : null);
   };
 
   const discardStaleWaiters = () => {
@@ -109,7 +117,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   };
   const forgetPageRequest = (request: PageRequest) => {
     if (pageRequests.get(request.key) !== request) return;
-    pageRequests.delete(request.key);
+    for (const page of request.pages) pageRequests.delete(pageKey(request.generation, page));
     publishPending();
   };
   const clearPages = (keepRows = false) => {
@@ -149,7 +157,8 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     : structuredClone(workspace.scopedFilters(get(workspace.filterInputs)));
   const retirePageReads = () => {
     pageEpoch += 1;
-    for (const request of pageRequests.values()) {
+    pagesPerRead = 1;
+    for (const request of activePageRequests()) {
       reads.cancel(request.key);
       request.cancelBackoff?.();
     }
@@ -161,8 +170,8 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     previousStart = null;
     direction = 1;
   };
-  const sizeForProjection = () => projectedPageSize(
-    get(workspace.pageColumns), get(workspace.projectDetail)?.column_max_chars ?? {},
+  const sizeForProjection = (columns = get(workspace.pageColumns)) => projectedPageSize(
+    columns, get(workspace.projectDetail)?.column_max_chars ?? {},
   );
   const cancel = () => {
     revision += 1;
@@ -207,10 +216,10 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   }
 
   const loadPage = async (pageIndex: number, {
-    force = false, owner = "explicit", observe, initial,
+    force = false, owner = "explicit", observe, initial, batch,
   }: {
     force?: boolean; owner?: PageRequest["owner"]; observe?: PageObserver;
-    initial?: QueryProjectRowsResponse;
+    initial?: QueryProjectRowsResponse; batch?: number[];
   } = {}): Promise<void> => {
     const detail = get(workspace.projectDetail);
     if (disposed || !detail || pageReadsPaused()) return;
@@ -224,7 +233,6 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     const existing = pageRequests.get(key);
     if (existing) {
       if (owner === "explicit" || existing.owner === "viewport") existing.owner = owner;
-      existing.priority = existing.owner === "viewport" ? 1 : 0;
       if (observe) (existing.observers ??= []).push(observe);
       return existing.promise;
     }
@@ -233,11 +241,13 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     failedPages.delete(page);
     publishError();
     if (!hasResult()) workspace.appliedResultStatus.set("pending");
-    const request: PageRequest = { key, page, owner, running: false, cancelled: false, pageColumns: get(workspace.pageColumns),
-      priority: owner === "viewport" ? 1 : 0, promise: Promise.resolve() };
+    const pages = batch ?? [page];
+    const request: PageRequest = { key, generation, pages, owner, running: false, cancelled: false, pageColumns: get(workspace.pageColumns),
+      promise: Promise.resolve() };
     if (observe) request.observers = [observe];
-    const limit = get(workspace.pageSize);
-    const offset = page * limit;
+    const pageSize = get(workspace.pageSize);
+    const offset = Math.min(...pages) * pageSize;
+    const limit = pages.length * pageSize;
     const timing = beginPageTiming(offset, limit);
     const initialCurrent = initial && beginPageRead(projectId);
     const filters = get(workspace.appliedFilters);
@@ -250,7 +260,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
         for (let attempt = 0; attempt < 3; attempt += 1) {
           try {
             const published = await withSlot(() => isCurrent() && !request.cancelled &&
-              (request.owner !== "viewport" || wantedPages.has(page)), async () => {
+              (request.owner !== "viewport" || viewportPriority(request) < Infinity), async () => {
               request.running = true;
               try {
                 const annotationsCurrent = beginPageRead(projectId);
@@ -330,19 +340,13 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                     ) }))
                   : response.rows.map(normalizeRow);
                 timing?.mark("normalized");
-                const size = fittedPageSize(limit, rows);
-                if (size === limit) {
-                  workspace.registerLoadedPage(page, response.offset, rows);
-                } else {
+                const size = fittedPageSize(pageSize, rows);
+                if (size !== pageSize) {
                   retirePageReads();
                   clearPages();
                   workspace.pageSize.set(size);
-                  for (let start = 0; start < rows.length; start += size) {
-                    const position = response.offset + start;
-                    workspace.registerLoadedPage(workspace.pageAt(position), position,
-                      rows.slice(start, start + size));
-                  }
                 }
+                workspace.registerLoadedPage(workspace.pageAt(response.offset), response.offset, rows);
                 workspace.applyAnnotationCounts(response.annotated_total, response.annotated_filtered);
                 confirmAnnotationPage(projectId, snapshot);
                 request.observers?.forEach(observe => observe(response));
@@ -356,7 +360,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
               } finally {
                 request.running = false;
               }
-            }, () => request.priority);
+            }, () => request.owner === "viewport" ? viewportPriority(request) : 0);
             if (published !== false) return;
             if (attempt === 2) throw new Error("Annotations keep changing while rows load. Refresh the project to retry.");
           } catch (error) {
@@ -368,7 +372,10 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       } catch (error) {
         if (isCurrent() && !request.cancelled) {
           const message = errorMessage(error, "Failed to load rows.");
-          failedPages.set(page, message);
+          const failure = { message };
+          for (const index of pages) {
+            if (index === page || wantedPages.has(index)) failedPages.set(index, failure);
+          }
           publishError();
           if (!hasResult()) workspace.appliedResultStatus.set("unavailable");
           options.notify(message);
@@ -377,7 +384,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
         forgetPageRequest(request);
       }
     })();
-    pageRequests.set(key, request);
+    for (const index of pages) pageRequests.set(pageKey(generation, index), request);
     publishPending();
     return request.promise;
   };
@@ -429,18 +436,18 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     const visible = Array.from({ length: last - first + 1 }, (_, index) => first + index);
     if (deferredPrefetch && (deferredPrefetch.page < first || deferredPrefetch.page > last)) deferredPrefetch = null;
     const deferred = deferredPrefetch;
-    const prefetch: number[] = [];
+    wantedPages.clear();
+    for (const page of visible) wantedPages.set(page, 1);
     for (let distance = 1; !deferred && visible.length <= 2 && distance <= PREFETCH_PAGES; distance += 1) {
       const ahead = last + distance, behind = first - distance;
       for (const page of direction > 0 ? [ahead, behind] : [behind, ahead]) {
-        if (page >= 0 && page <= maximum) prefetch.push(page);
+        if (page >= 0 && page <= maximum) wantedPages.set(page, wantedPages.size + 1);
       }
     }
-    wantedPages = new Set([...visible, ...prefetch]);
     // A fast jump must not queue every page crossed before the new viewport.
     // Running reads still have useful values for this query and may fill cache.
-    for (const request of pageRequests.values()) {
-      if (!request.running && request.owner === "viewport" && !wantedPages.has(request.page)) {
+    for (const request of activePageRequests()) {
+      if (!request.running && request.owner === "viewport" && viewportPriority(request) === Infinity) {
         request.cancelled = true;
         request.cancelBackoff?.();
         forgetPageRequest(request);
@@ -449,17 +456,19 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     discardStaleWaiters();
     const generation = get(workspace.viewGeneration);
     const large = get(workspace.largePages), loaded = get(workspace.loadedPages);
-    for (const page of [...visible, ...prefetch]) {
-      const key = pageKey(generation, page);
-      const priority = visible.includes(page) ? 1 : 2 + prefetch.indexOf(page);
-      const pending = pageRequests.get(key);
-      if (pending) {
-        if (pending.owner === "viewport") pending.priority = priority;
-      } else if (!failedPages.has(page) && !large.has(page) && !loaded.has(page)) {
-        void loadPage(page, { owner: "viewport" });
-        const request = pageRequests.get(key);
-        if (request) request.priority = priority;
+    const missing = (page: number) => !failedPages.has(page) && !large.has(page) &&
+      !loaded.has(page) && !pageRequests.has(pageKey(generation, page));
+    for (const page of wantedPages.keys()) {
+      if (!missing(page)) continue;
+      const batch = [page];
+      const step = page < first ? -1 : page > last ? 1 : direction;
+      if (!deferred && pagesPerRead > 1 && loaded.has(page - step)) {
+        for (let next = page + step; batch.length < pagesPerRead && next >= 0 && next <= maximum; next += step) {
+          if (!missing(next)) break;
+          batch.push(next);
+        }
       }
+      void loadPage(page, { owner: "viewport", batch });
     }
     for (const page of visible) workspace.touchPage(page);
 
@@ -557,9 +566,14 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     const settledSubset = subset && hasResult() && !pageRequests.size && !failedPages.size;
     const cachedComplete = settledSubset || [...get(workspace.rowsCache).values()]
       .every(row => columns.every(column => Object.hasOwn(row.cells, column)));
-    const pendingComplete = [...pageRequests.values()]
+    const pendingComplete = [...activePageRequests()]
       .every(request => columns.every(column => request.pageColumns.includes(column)));
+    const windowed = columns.length < get(workspace.visibleColumns).length;
     if (cachedComplete && pendingComplete) {
+      // Keep cached page boundaries. Only combine future reads after hiding columns.
+      const size = get(workspace.pageSize);
+      const canBatch = !windowed && (pagesPerRead > 1 || sizeForProjection([...previous]) === size);
+      pagesPerRead = canBatch ? Math.max(1, Math.floor(sizeForProjection() / size)) : 1;
       // The size limit applies to the previous set of columns. Let the
       // viewport request discarded pages again while keeping all usable rows.
       if ((get(workspace.largePages).size || get(workspace.overflowPages).size)
@@ -572,7 +586,6 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     retirePageReads();
     // Horizontal shifts keep the same row positions, page boundaries and
     // keyboard focus while the new columns load. Dense responses still split.
-    const windowed = columns.length < get(workspace.visibleColumns).length;
     clearPages(windowed);
     if (!windowed) workspace.pageSize.set(sizeForProjection());
     void requestPage(viewportPage(), true);
@@ -580,7 +593,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   const cancelResult = () => {
     if (disposed || get(workspace.appliedResultStatus) !== "pending") return;
     const first = [...pageRequests.values()].find(request => request.owner !== "viewport");
-    cancelledPage = first?.page ?? viewportPage();
+    cancelledPage = first?.pages[0] ?? viewportPage();
     cancel();
     resetCache();
   };
@@ -599,17 +612,21 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     get signature() { return signature; },
     get pendingPosition() { return pendingPosition; },
     lookupFilters, initialize, invalidateSelection, requestPage, requestViewportPage, readRowAtPosition, ensureRangeLoaded, applyFilters,
-    retryFailedPage: () => {
+    retryFailedPage: async () => {
       const error = get(workspace.queryError);
-      if (error?.cancelled) cancelledPage = null;
-      return error ? requestPage(error.page, true) : Promise.resolve();
+      if (!error) return;
+      if (error.cancelled) cancelledPage = null;
+      // Retry only the outstanding pages of this read, individually.
+      const failure = failedPages.get(error.page);
+      const pages = failure ? [...failedPages.keys()].filter(page => failedPages.get(page) === failure) : [error.page];
+      await Promise.all(pages.map(page => requestPage(page, true)));
     },
     cancelResult,
     cancel,
     cancelLookup: () => {
       reads.cancel("locate");
-      for (const request of pageRequests.values()) {
-        if (request.owner !== "jump" || wantedPages.has(request.page)) continue;
+      for (const request of activePageRequests()) {
+        if (request.owner !== "jump" || viewportPriority(request) < Infinity) continue;
         request.cancelled = true;
         reads.cancel(request.key);
         request.cancelBackoff?.();
