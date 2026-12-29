@@ -74,26 +74,29 @@ fn batch_sort_shares_normalized_keys_across_frames_and_preserves_order() {
             sort.append(&frame, offset, &rows, &job).unwrap();
         }
         assert_eq!(sort.shared_text.len(), 2);
-        for (first, second) in [(0, 4), (2, 5)] {
-            let (SortKey::SharedText(a), SortKey::SharedText(b)) =
-                (&sort.keys[first], &sort.keys[second])
-            else {
-                panic!("long text keys were not shared");
-            };
-            assert!(Arc::ptr_eq(a, b));
-        }
+        assert_shared(&sort.keys[0], &sort.keys[4]);
+        assert_shared(&sort.keys[2], &sort.keys[5]);
         let rows = vec![0, 1, 2, 4, 5, 6];
         assert_eq!(sort.finish(rows, Some(direction), &job).unwrap(), expected);
     }
 }
 
+fn assert_shared(first: &SortKey<'_>, second: &SortKey<'_>) {
+    let (SortKey::SharedText(a), SortKey::SharedText(b)) = (first, second) else {
+        panic!("long text keys were not shared");
+    };
+    assert!(Arc::ptr_eq(a, b));
+}
+
 #[test]
-fn batch_sort_keeps_ties_in_source_order_when_sharing_stops() {
+fn batch_sort_reuses_known_keys_and_runs_after_the_dictionary_fills() {
     let prefix = "key-".repeat(MEDIUM_KEY_BYTES / 4);
-    let mut values: Vec<_> = (0..=MEDIUM_KEY_LIMIT)
-        .map(|i| format!("{prefix}{i:04}"))
-        .collect();
+    let late = MEDIUM_KEY_LIMIT;
+    let mut values: Vec<_> = (0..=late).map(|i| format!("{prefix}{i:04}")).collect();
+    values.push(values[late].to_uppercase());
+    values.push(values[late].clone());
     values.push(values[0].to_uppercase());
+    values.push(values[late].clone());
     let frame =
         DataFrame::new_infer_height(vec![Series::new("value".into(), &values).into()]).unwrap();
     let rows: Vec<_> = (0..values.len()).collect();
@@ -101,8 +104,13 @@ fn batch_sort_keeps_ties_in_source_order_when_sharing_stops() {
     let mut sort = BatchSort::new("value", None);
     sort.append(&frame, 0, &rows, &job).unwrap();
     assert_eq!(sort.shared_text.len(), MEDIUM_KEY_LIMIT);
+    assert_shared(&sort.keys[0], &sort.keys[late + 3]);
+    assert_shared(&sort.keys[late], &sort.keys[late + 1]);
+    assert_shared(&sort.keys[late], &sort.keys[late + 2]);
+    assert!(matches!(sort.keys[late + 4], SortKey::Text(_)));
     let sorted = sort.finish(rows, Some("desc"), &job).unwrap();
-    assert_eq!(&sorted[sorted.len() - 2..], &[0, values.len() - 1]);
+    assert_eq!(&sorted[..4], &[late, late + 1, late + 2, late + 4]);
+    assert_eq!(&sorted[sorted.len() - 2..], &[0, late + 3]);
 }
 
 #[test]

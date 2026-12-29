@@ -11,8 +11,8 @@ use crate::value_utils::anyvalue_text;
 use super::labels::unknown_sort_column;
 
 const SORT_RUN_ROWS: usize = 262_144;
-// Share medium keys only while there are few distinct values. Large keys
-// still justify the dictionary overhead even with infrequent repeats.
+// Limit new dictionary entries for medium keys. Large keys still justify
+// the overhead even with infrequent repeats.
 const MEDIUM_KEY_BYTES: usize = 128;
 const LARGE_KEY_BYTES: usize = 1024;
 const MEDIUM_KEY_LIMIT: usize = 256;
@@ -172,27 +172,45 @@ impl<'a> BatchSort<'a> {
             if position.is_multiple_of(1024) {
                 job.check_cancelled()?;
             }
-            let key = build_sort_key(series, row - offset, self.format.as_ref());
-            self.keys.push(match key {
+            let key = match build_sort_key(series, row - offset, self.format.as_ref()) {
                 SortKey::Int(value) => SortKey::Int(value),
                 SortKey::Number(value) => SortKey::Number(value),
                 SortKey::Datetime(value) => SortKey::Datetime(value),
                 SortKey::Missing => SortKey::Missing,
-                SortKey::Text(text)
-                    if text.len() >= LARGE_KEY_BYTES
-                        || (text.len() >= MEDIUM_KEY_BYTES
-                            && self.shared_text.len() < MEDIUM_KEY_LIMIT) =>
-                {
-                    let shared = self
-                        .shared_text
-                        .get_or_insert_with(text.as_ref(), |s| s.into());
-                    SortKey::SharedText(Arc::clone(shared))
-                }
-                SortKey::Text(text) => SortKey::Text(Cow::Owned(text.into_owned())),
+                SortKey::Text(text) => match self.share_text(&text) {
+                    Some(shared) => SortKey::SharedText(shared),
+                    None => SortKey::Text(Cow::Owned(text.into_owned())),
+                },
                 SortKey::SharedText(text) => SortKey::SharedText(text),
-            });
+            };
+            self.keys.push(key);
         }
         Ok(())
+    }
+
+    fn share_text(&mut self, text: &str) -> Option<Arc<str>> {
+        if text.len() < MEDIUM_KEY_BYTES {
+            return None;
+        }
+        if text.len() >= LARGE_KEY_BYTES || self.shared_text.len() < MEDIUM_KEY_LIMIT {
+            let shared = self.shared_text.get_or_insert_with(text, |s| s.into());
+            return Some(Arc::clone(shared));
+        }
+        if let Some(shared) = self.shared_text.get(text) {
+            return Some(Arc::clone(shared));
+        }
+
+        // Share late runs without evicting known keys or indexing every miss.
+        let previous = self.keys.last_mut()?;
+        match previous {
+            SortKey::SharedText(value) if value.as_ref() == text => Some(Arc::clone(value)),
+            SortKey::Text(value) if value == text => {
+                let shared = Arc::from(text);
+                *previous = SortKey::SharedText(Arc::clone(&shared));
+                Some(shared)
+            }
+            _ => None,
+        }
     }
 
     pub(super) fn finish(
