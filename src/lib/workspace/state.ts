@@ -1,4 +1,5 @@
 import { derived, get, writable, type Updater } from "svelte/store";
+import { displayName } from "../ipcValues.ts";
 import { createWorkspaceColumns } from "./columns.ts";
 import type { AnnotationPatch, Backend } from "../backend";
 import type { FlagEntry, FlagFilterValue, FlagSymbol, LoadProjectResponse, ProjectRow, QueryFilters, ViewState } from "../types";
@@ -53,6 +54,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   const projectDetail = writable<LoadProjectResponse | null>(null);
   const sourceName = (meta: LoadProjectResponse["project"]["meta"]) =>
     tabName?.(meta.id) || meta.source_file_name || meta.name || meta.id;
+  const sourceLabel = (meta: LoadProjectResponse["project"]["meta"]) => displayName(sourceName(meta));
   const backend = writable<Backend | null>(null);
 
   const columns = createWorkspaceColumns(projectDetail);
@@ -466,7 +468,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
         publishAnnotation(rowIndex, state);
         if (!options.isAttached || options.isAttached()) throw error;
       }
-      const source = sourceName(meta);
+      const source = sourceLabel(meta);
       const failure = options.detachedFailure;
       notifyError(typeof failure === "function" ? failure(error, source)
         : failure ?? `Failed to save annotation for ${source}.`);
@@ -511,7 +513,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     const meta = get(projectDetail)?.project.meta;
     if (!meta?.id) return;
     interruptJump();
-    const failure = `Failed to save flag for ${sourceName(meta)}.`;
+    const failure = `Failed to save flag for ${sourceLabel(meta)}.`;
     const currentRow = get(rowsCache).get(row.row_index) ?? row;
     const nextFlag = normalizeFlag(currentRow.flag) === flag ? "" : flag;
     try {
@@ -590,7 +592,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   return {
     rowHeight: tableRowHeight,
     projectDetail,
-    sourceName,
+    sourceName, sourceLabel,
     backend,
     ...columns,
     currentProjectId,

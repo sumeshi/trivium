@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { displayName } from '../../ipcValues';
   import PanelHeader from '../PanelHeader.svelte';
   import { saveProjectFile } from '../../saveDestination';
   import { createEventDispatcher, onDestroy } from 'svelte';
@@ -113,7 +114,7 @@
     <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
     <div id="import-report-body" class="report-body" role="region" bind:this={reportBody} tabindex="0"
       aria-label={showSkipped ? 'Skipped record details' : 'Import report details'}>
-      <p class="report-file">{fileName}</p>
+      <p class="report-file">{displayName(fileName)}</p>
       {#if showSkipped}
         {#if previewLoading}<p class="report-hint" role="status">Loading skipped records…</p>{/if}
         {#if previewError}<p class="report-error" role="alert">{previewError}</p>{/if}

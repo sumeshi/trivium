@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { logLabels, logTitle } from '../utils/logLabels.ts';
 import { renderTemplate } from '../../../tests/ui/headlessSvelte.ts';
+
+test('recent and tab titles keep identity suffixes outside escaped filenames', () => {
+  const logs = ['first', 'second'].map(id => ({ id, name: 'au\u200bdit.csv' }));
+  logs.push({ id: 'third', name: 'audit.csv' });
+  const labels = logLabels(logs);
+  assert.deepEqual(logTitle(logs[0], labels), {
+    name: '"au\\u200bdit.csv"', suffix: ' [first]', label: '"au\\u200bdit.csv" [first]',
+  });
+  assert.equal(logTitle(logs[2], labels).label, 'audit.csv');
+  assert.equal(labels.get('first'), 'au\u200bdit.csv [first]');
+});
 
 test('recent project cards use valid phrasing content inside the action button', async () => {
   const render = await renderTemplate('app/RecentProjects', source => source.replace(/import (PanelAction|ReloadAction) from [^;]+;/g,

@@ -5,7 +5,8 @@
   import type { ColumnMatch, createImportPreview } from '../../imports/importPreview';
   import { formatCount } from '../../utils/formatCount';
   import { focusIfLost } from '../../utils/keyboard';
-  import { displayString, escapeControls, jsonLiteralKind, quoteValue } from '../../ipcValues';
+  import { columnPickerLabels } from '../../columns/columnLabelFilter';
+  import { displayName, displayString, escapeControls, jsonLiteralKind, quoteValue } from '../../ipcValues';
   import ColumnPicker from '../filters/ColumnPicker.svelte';
 
   export let preview: ReturnType<typeof createImportPreview>;
@@ -50,8 +51,9 @@
   }
   $: columns = sources.map((_, index) => String(index));
   $: sourceNames = isCsvSource(path ?? '') ? sources : sources.map(source => source.slice(1));
-  $: names = sourceNames.map((name, i) => $state.result?.columnLabels?.[i] ?? name);
-  $: labels = new Map(columns.map((id, index) => [id, names[index]]));
+  $: labels = columnPickerLabels(columns.map((id, index) => ({
+    id, label: $state.result?.columnLabels?.[index] ?? sourceNames[index],
+  })));
   $: excluded = new Set(selection?.excluded.map(([index]) => String(index)));
   function chooseColumns(ids: Set<string>) {
     if (!path) return;
@@ -75,7 +77,7 @@
     headings = columns.filter(id => !excluded.has(id)).slice(0, shown.length).map((id, position) => {
       const index = Number(id);
       const heading = shown[position];
-      return sourceNames[index].length > heading.length ? `${heading} (column ${index + 1})` : names[index];
+      return sourceNames[index].length > heading.length ? `${displayName(heading)} (column ${index + 1})` : labels.get(id)!;
     });
   }
   $: fileName = importFileName(path ?? '');
@@ -98,7 +100,7 @@
   {#if expanded && path}
     <section bind:this={sample} aria-label="Import preview" aria-busy={$state.loading || matching}>
       <div class="preview-heading">
-        <span title={path}>{fileName}</span>
+        <span title={displayName(path)}>{fileName}</span>
         {#if sources.length && !mismatch}
           <ColumnPicker compact inverted id="import-columns" label="Columns" heading="Columns to import"
             {columns} {labels} selection={excluded} bind:open={choosing} disabled={disabled || matching}
@@ -157,7 +159,7 @@
 {#if $match?.checking}
   {#if !expanded || !$state.result}<p class="preview-warning" role="status">Checking files…</p>{/if}
 {:else if $match && !choosing}
-  <p class="preview-warning" role="status" title={$match.changed.join('\n') || undefined}>{matchMessage($match, path)}</p>
+  <p class="preview-warning" role="status" title={$match.changed.map(displayName).join('\n') || undefined}>{matchMessage($match, path)}</p>
 {/if}
 
 <style>

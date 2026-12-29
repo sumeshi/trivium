@@ -22,7 +22,7 @@ export function createWorkspaceController(
   const iocEditor = createIocEditor({
     backend: () => get(state.backend),
     project: () => get(state.projectDetail),
-    notifyFailure: (meta, message) => queueSaveError(`IOC rules for ${state.sourceName(meta)}. ${message}`),
+    notifyFailure: (meta, message) => queueSaveError(`IOC rules for ${state.sourceLabel(meta)}. ${message}`),
     saved: (projectId, entries) => {
       state.projectDetail.update(detail => detail?.project.meta.id === projectId
         ? { ...detail, iocs: entries, ioc_error: undefined } : detail);

@@ -1,5 +1,6 @@
 import type { GetCellResult, GetRowCellsResult } from "../backend";
 import type { Cell } from "../types";
+import { originalColumnLabel } from "../columns/columnLabelFilter.ts";
 import { COLUMN_BLOCK, FULL_COLUMN_LIMIT } from "../columns/columnWindow.ts";
 import { errorMessage } from "../errors.ts";
 
@@ -26,7 +27,7 @@ export function detailCopyRow(columns: readonly string[], labels: ReadonlyMap<st
     const cell = cells[column];
     if (!cell || cell.truncated) throw new Error("The full row was not returned.");
     const value = detailCopyValue(cell);
-    if (value !== null) lines.push(`${labels.get(column) ?? column}: ${value}`);
+    if (value !== null) lines.push(`${originalColumnLabel(labels, column)}: ${value}`);
   }
   return lines.length > 0 ? lines.join("\n") : null;
 }

@@ -103,7 +103,7 @@
       if (owned() && !isResultChanged(err)) operationError = detail;
       else {
         const action = operation === "undo" ? "undo bulk annotation" : "apply bulk annotation";
-        const source = meta ? ` for ${workspace.sourceName(meta)}` : "";
+        const source = meta ? ` for ${workspace.sourceLabel(meta)}` : "";
         queueSaveError(`Could not ${action}${source}. ${detail}`);
       }
     }

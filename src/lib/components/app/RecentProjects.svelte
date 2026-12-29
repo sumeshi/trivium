@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { displayName } from '../../ipcValues';
   import { createEventDispatcher } from 'svelte';
+  import { logTitle } from '../../utils/logLabels';
   import { formatCount } from '../../utils/formatCount';
   import { focusIfLost } from '../../utils/keyboard';
   import { shortSha } from '../../imports/importOptions';
@@ -98,7 +100,7 @@
     </div>
     <ul class="project-list">
       {#each projects as project (project.meta.id)}
-        {@const label = recentLabels.get(project.meta.id) ?? project.meta.name}
+        {@const { name, suffix, label } = logTitle(project.meta, recentLabels)}
         {@const deleting = deletingProjectIds.has(project.meta.id)}
         <li class="project-row" aria-busy={deleting}>
           <input type="checkbox" aria-label={'Select ' + label} disabled={deleting}
@@ -111,18 +113,18 @@
             on:click={() => dispatch('openProjects', [project.meta.id])}
           >
             <span class="project-top">
-              <span class="project-name" title={project.meta.source_path || project.meta.source_file_name || project.meta.name}>{project.meta.name}</span>
+              <span class="project-name" title={displayName(project.meta.source_path || project.meta.source_file_name || project.meta.name)}>{name}</span>
               <span class="project-date">
                 {deleting ? 'Deleting…' : formatCreatedAt(project.meta.created_at)}
               </span>
             </span>
-            {#if project.meta.source_sha256 || label !== project.meta.name}
+            {#if project.meta.source_sha256 || suffix}
               <span class="project-hash" title={project.meta.source_sha256 ? `SHA-256: ${project.meta.source_sha256}` : undefined}>
                 {#if project.meta.source_sha256}
                   <code>{shortSha(project.meta.source_sha256)}</code>
                 {/if}
-                {#if label !== project.meta.name}
-                  <code title={project.meta.id}>{label.slice(project.meta.name.length)}</code>
+                {#if suffix}
+                  <code title={project.meta.id}>{suffix}</code>
                 {/if}
               </span>
             {/if}

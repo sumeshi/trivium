@@ -149,6 +149,7 @@
 }
 
 .header-label {
+  text-transform: none;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

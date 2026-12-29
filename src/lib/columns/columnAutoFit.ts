@@ -157,7 +157,7 @@ export async function visibleColumnWidths({ viewport, header, columns, labels, f
     if (!widths.has(id)) {
       const badge = columnBadge(formats[id]);
       const suffix = (badge ? ' ' + badge.text : '') + (sortKey === id ? ' ▲' : '');
-      widths.set(id, clampDataWidth(fitted(controls + labelWidth((labels.get(id) ?? id).toUpperCase() + suffix))));
+      widths.set(id, clampDataWidth(fitted(controls + labelWidth((labels.get(id) ?? id) + suffix))));
     }
     for (const { index } of samples) {
       const row = cache.get(index);

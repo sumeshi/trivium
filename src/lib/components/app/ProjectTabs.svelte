@@ -2,7 +2,7 @@
   import Icon from '../Icon.svelte';
   import { isHistoryShortcut } from '../../utils/keyboard';
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
-  import type { ProjectTab } from '../../utils/logLabels';
+  import { logTitle, type ProjectTab } from '../../utils/logLabels';
   import { temporaryHint } from '../../analysis/logs';
   import TemporaryIcon from '../TemporaryIcon.svelte';
   import ProjectTabContextMenu from './ProjectTabContextMenu.svelte';
@@ -16,7 +16,6 @@
     timeline: string; select: string; close: string; keyboardClose: string; closeOthers: string; closeRight: string; closeAll: void;
   }>();
   export let tabLabels = new Map<string, string>();
-  $: label = (project: ProjectTab) => tabLabels.get(project.id) || project.name;
   let tabList: HTMLDivElement;
   let stripEl: HTMLDivElement;
   let hasOverflow = false;
@@ -116,7 +115,7 @@
   };
 
   // Pending exports can change duplicate labels without changing the open tabs.
-  $: layoutKey = JSON.stringify([selectedProjectId, tabs.map((project) => [project.id, label(project), project.temporary])]);
+  $: layoutKey = JSON.stringify([selectedProjectId, tabs.map((project) => [project.id, tabLabels.get(project.id) ?? project.name, project.temporary])]);
   $: void refreshLayout(layoutKey);
 
   const scrollTabs = (direction: -1 | 1) => {
@@ -170,6 +169,7 @@
     on:wheel|nonpassive={handleWheel} on:scroll={updateScrollEdges}>
     {#each tabs as project, index (project.id)}
       {@const temporary = project.temporary}
+      {@const { name, suffix, label } = logTitle(project, tabLabels)}
       <div class="project-tab" class:active={selectedProjectId === project.id} role="presentation">
         <button
           class="tab-label"
@@ -181,8 +181,8 @@
           aria-haspopup="menu" aria-expanded={menuState?.projectId === project.id}
           tabindex={selectedProjectId === project.id || (!selectedProjectId && index === 0) ? 0 : -1}
           disabled={busy}
-          title={temporary ? `${label(project)}\n${temporaryHint}` : label(project)}
-          aria-label={temporary ? `${label(project)} (temporary view)` : undefined}
+          title={temporary ? `${label}\n${temporaryHint}` : label}
+          aria-label={temporary ? `${label} (temporary view)` : undefined}
           on:click={() => selectProject(project.id)}
           on:contextmenu={(event) => openMenu(event, project.id)}
           on:keydown={(event) => navigate(event, index)}
@@ -190,12 +190,12 @@
           {#if temporary}
             <TemporaryIcon />
           {/if}
-          <span>{project.name}</span>{label(project).slice(project.name.length)}
+          <span>{name}</span>{suffix}
         </button>
         <button
           class="tab-close"
           type="button"
-          aria-label={`Close ${label(project)}`}
+          aria-label={`Close ${label}`}
           title={temporary ? 'Close and remove this temporary result' : 'Close tab and keep the project and annotations'}
           tabindex={selectedProjectId === project.id ? 0 : -1}
           disabled={busy} aria-haspopup="menu"
@@ -219,7 +219,7 @@
 
 {#if menuState && contextProject}
   {#key menuState}
-    <ProjectTabContextMenu {analysisBusy} label={label(contextProject)}
+    <ProjectTabContextMenu {analysisBusy} label={logTitle(contextProject, tabLabels).label}
       sourcePath={contextProject.temporary ? null : contextProject.sourcePath}
       x={menuState.x} y={menuState.y} canCloseOthers={tabs.length > 1}
       canCloseRight={contextIndex < tabs.length - 1} disabled={busy}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { displayName } from '../../ipcValues';
   import { createEventDispatcher, onDestroy } from 'svelte';
   import type { ExtractPending } from '../../patterns/extractTypes';
 
@@ -26,10 +27,11 @@
 </script>
 
 {#if pending && visible}
+  {@const name = displayName(pending.sourceName)}
   <div class="extraction-progress" role="status" aria-label="Extraction in progress" aria-live="polite">
     <div class="progress-heading">
       <strong>Extract</strong>
-      <span class="progress-source" title={pending.sourceName}>{pending.sourceName}</span>
+      <span class="progress-source" title={name}>{name}</span>
       <button type="button" aria-label="Cancel extraction" title="Cancel extraction" on:click={cancel}>Cancel</button>
     </div>
     <div class="progress-detail">

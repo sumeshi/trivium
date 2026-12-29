@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { errorMessage, rethrowStorageRejection } from "./errors.ts";
 import { acceptSavePreparation, trackAcceptedSave } from "./workspace/saveDrain.ts";
+import { displayName } from "./ipcValues.ts";
 import { shortLogLabel } from "./utils/logLabels.ts";
 import { queueToast } from "./utils/toast.ts";
 
@@ -38,7 +39,7 @@ export function saveProjectFile({ kind, projectId, suggestedName, sourceName, is
       return false;
     }
     // A closed tab may no longer be in the list used to distinguish same-name logs.
-    const label = shortLogLabel({ id: projectId, name: sourceName });
+    const label = shortLogLabel({ id: projectId, name: displayName(sourceName) });
     try {
       const result = await write(destination);
       if (result === false) {

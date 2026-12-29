@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { displayName } from '../../ipcValues';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { get } from 'svelte/store';
   import LogResultRow from './LogResultRow.svelte';
@@ -131,12 +132,13 @@
       </tr></thead>
       <tbody>
         {#each sources as log (log.id)}
-          <LogResultRow result={preview.get(log.id)} name={log.name} kind="events" let:input>
+          {@const name = displayName(log.name)}
+          <LogResultRow result={preview.get(log.id)} {name} kind="events" let:input>
             <td>
-              <label title={log.temporary ? `${log.name} (temporary view)` : log.name}>
+              <label title={log.temporary ? `${name} (temporary view)` : name}>
                 <input type="checkbox" disabled={!log.time} bind:checked={log.enabled} />
                 {#if log.temporary}<TemporaryIcon />{/if}
-                <span>{log.name}</span>
+                <span>{name}</span>
                 {#if within && log.enabled && log.filterSummary.active}
                   {@const summary = input?.qualifiedSearch ? describeAppliedFilters(log.filters, log.labels, true) : log.filterSummary}
                   <span class="applied" role="img" title={summary.text} aria-label={summary.text}>
@@ -146,7 +148,7 @@
               </label>
             </td>
             <td>
-              <select aria-label={`Time column for ${log.name}`} value={log.time} title={log.labels.get(log.time)}
+              <select aria-label={`Time column for ${name}`} value={log.time} title={log.labels.get(log.time)}
                 on:pointerdown={() => choosingTime = log.id} on:focus={() => choosingTime = log.id}
                 on:change={event => {
                   const next = event.currentTarget.value;
@@ -159,8 +161,8 @@
             {#if literal}<td class="count">{log.matchCount?.toLocaleString() ?? '—'}</td>{/if}
             <td slot="action">
               {#if log.time}
-                <ColumnPicker compact id={`event-columns-${log.id}`} heading={log.name}
-                  title={'Event fields for ' + log.name} closeLabel="Close event fields"
+                <ColumnPicker compact id={`event-columns-${log.id}`} heading={name}
+                  title={'Event fields for ' + name} closeLabel="Close event fields"
                   columns={log.eventColumns()} labels={log.labels} selection={log.hidden} inverted
                   on:change={event => log.hidden = event.detail} />
               {/if}
@@ -168,7 +170,7 @@
           </LogResultRow>
         {/each}
         {#each unavailable as item}
-          <tr><td>{item.name}</td><td colspan={literal ? 4 : 3}><span role="alert" title={item.error}>Unavailable</span></td></tr>
+          <tr><td>{displayName(item.name)}</td><td colspan={literal ? 4 : 3}><span role="alert" title={item.error}>Unavailable</span></td></tr>
         {/each}
       </tbody>
     </table>

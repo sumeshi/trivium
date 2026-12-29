@@ -26,6 +26,7 @@ test("typed string decoration never becomes source text", () => {
 test("hidden controls are visible in cells and labels without changing text, emoji or script direction", () => {
   for (const [text, shown] of [
     ["Task \u202e123", '"Task \\u202e123"'], ["a\u200bb", '"a\\u200bb"'], ["a\\u200bb", "a\\u200bb"],
+    ["a\u00adb", '"a\\u00adb"'], ["a\u2063b", '"a\\u2063b"'],
     ["a\0b", '"a\\u0000b"'], ["مرحبا 👩‍💻", "مرحبا 👩‍💻"], ["می\u200cروم", "می\u200cروم"],
   ]) {
     const value: Cell = { text, kind: "string", truncated: false, length: text.length };

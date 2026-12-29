@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { displayName } from '../../ipcValues';
   import RecentProjects from './RecentProjects.svelte';
   import Icon from '../Icon.svelte';
   import PanelAction from '../PanelAction.svelte';
@@ -136,7 +137,7 @@
           Choose files
         </button>
         {#if pendingFileName}
-          <div class="pending-file" title={pendingFilePaths.join('\n') || pendingFileName}>
+          <div class="pending-file" title={pendingFilePaths.map(displayName).join('\n') || pendingFileName}>
             <span class="pending-dot"></span>
             <span>{pendingFilePaths.length > 1 ? `${pendingFilePaths.length} files selected` : pendingFileName}</span>
           </div>
@@ -144,7 +145,7 @@
             <ul class="pending-files" aria-label="Selected data files">
               {#each pendingFilePaths as path (path)}
                 {@const selection = pendingColumns.get(path)}
-                <li title={path}>
+                <li title={displayName(path)}>
                   <button type="button" aria-pressed={reviewPath === path} disabled={creating || matching}
                     on:click={() => { selectedFile = path; }}>
                     <span>{importFileName(path)}</span>
@@ -223,7 +224,7 @@
         {#if importFailures.length}
           <ul class="import-failures" aria-label="Files that could not be imported" role="status">
             {#each importFailures as failure}
-              <li><strong title={failure.path}>{failure.fileName}</strong>: {failure.message}</li>
+              <li><strong title={displayName(failure.path)}>{failure.fileName}</strong>: {failure.message}</li>
             {/each}
           </ul>
         {/if}

@@ -7,7 +7,7 @@
   import { focusIfLost, isHistoryShortcut, isTabKey } from '../../utils/keyboard';
   import { formatColumnCell } from '../../columns/columnDisplay';
   import { isDecodeFormat } from '../../columns/decode';
-  import { cellLiteral, displayText, exactKind, type CellLiteral } from '../../ipcValues';
+  import { cellLiteral, displayName, displayText, exactKind, type CellLiteral } from '../../ipcValues';
   import { createLatestRequest } from '../../utils/latestRequest';
   import { writeClipboard } from '../../utils/clipboard';
   import { dialogControls, dismissOnBackdrop } from '../../utils/dialogBackdrop';
@@ -49,7 +49,7 @@
   let anchor: { field: HTMLElement; top: number } | 'end' | null = null;
   let navigationState: DetailNavigationState = { busy: false, position: null, total: 0, error: '' };
   let navigationScope: DetailResultScope | null = null;
-  $: detailFileName = $projectDetail?.project.meta.source_file_name || $projectDetail?.project.meta.name || 'Row details';
+  $: detailFileName = displayName($projectDetail?.project.meta.source_file_name || $projectDetail?.project.meta.name || 'Row details');
   const resultScopeKey = derived(
     [viewGeneration, appliedFilters, sortKey, sortDirection, resultAnnotationVersion, externalAnnotationRevision],
     values => JSON.stringify(values),

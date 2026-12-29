@@ -1,7 +1,13 @@
-import { visibleLabel } from "../ipcValues.ts";
+import { displayName, visibleLabel } from "../ipcValues.ts";
 
 type LogName = { id: string; name: string };
 export type ProjectTab = LogName & { sourcePath: string | null; temporary?: boolean };
+
+export function logTitle(log: LogName, labels: ReadonlyMap<string, string>) {
+  const name = displayName(log.name);
+  const suffix = labels.get(log.id)?.slice(log.name.length) ?? "";
+  return { name, suffix, label: name + suffix };
+}
 
 export function shortLogLabel({ name, id }: LogName): string {
   return `${name} [${id.slice(0, 8)}]`;

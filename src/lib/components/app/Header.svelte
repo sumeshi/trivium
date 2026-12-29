@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { displayName } from '../../ipcValues';
   import Icon from '../Icon.svelte';
   import { createEventDispatcher, tick } from 'svelte';
   import type { LoadProjectResponse } from '../../types';
@@ -141,7 +142,7 @@
         class="header-button sha-button"
         on:click={() => void copySha()}
         aria-label="Copy full SHA-256"
-        title={`${sourcePath || fileName}\nSHA-256: ${meta.source_sha256}\nCopy full hash`}
+        title={`${displayName(sourcePath || fileName)}\nSHA-256: ${meta.source_sha256}\nCopy full hash`}
       >
         {shortSha(meta.source_sha256)}
       </button>
@@ -205,7 +206,7 @@
           Reload saved project
         </button>
         {#if sourcePath}
-          <button type="button" class="menu-action" title={sourcePath}
+          <button type="button" class="menu-action" title={displayName(sourcePath)}
             on:click={() => { dismissOptions(); void copyWithFeedback(sourcePath, 'Source path'); }}>
             <Icon name="copy" size={14} />
             Copy source path

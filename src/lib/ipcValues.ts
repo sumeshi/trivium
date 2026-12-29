@@ -31,7 +31,7 @@ export function jsonLiteralKind(value: string): CellKind | undefined {
 }
 
 // Keep joiners and variation selectors intact for text shaping and emoji.
-const hidden = /[\p{Bidi_Control}\u200b\u2060\ufeff\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u;
+const hidden = /[\p{Bidi_Control}\u00ad\u200b\u2060-\u2064\ufeff\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u;
 const allHidden = new RegExp(hidden.source, "gu");
 
 export function escapeControls(text: string): string {
@@ -46,6 +46,10 @@ export function quoteValue(value: string | readonly string[]): string {
 
 export function quoteIfHidden(text: string): string {
   return hidden.test(text) ? quoteValue(text) : text;
+}
+
+export function displayName(text: string): string {
+  return exactValueLabel(text, "");
 }
 
 /** Escape literal markers and the quotes used to distinguish them. */

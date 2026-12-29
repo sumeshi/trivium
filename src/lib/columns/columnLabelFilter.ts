@@ -1,16 +1,31 @@
 import type { ColumnMeta } from "../generated/engine";
-import { exactValueLabel, quoteValue, visibleLabel } from "../ipcValues.ts";
+import { displayName, exactValueLabel, quoteValue, visibleLabel } from "../ipcValues.ts";
+
+class ColumnLabels extends Map<string, string> {
+  readonly originals = new Map<string, string>();
+}
+
+export function originalColumnLabel(labels: ReadonlyMap<string, string>, id: string): string {
+  const original = labels instanceof ColumnLabels ? labels.originals.get(id) : undefined;
+  return original ?? labels.get(id) ?? id;
+}
 
 export function columnLabelList(columns: readonly string[], labels: ReadonlyMap<string, string>): string {
   return columns.map(column => {
-    const name = labels.get(column) ?? column;
+    const name = originalColumnLabel(labels, column);
     return /[,"]/.test(name) || /^all (?:data )?columns$/i.test(name)
       ? quoteValue(name) : exactValueLabel(name, '""');
   }).join(", ");
 }
 
-export function columnPickerLabels(columns: readonly ColumnMeta[]) {
-  return new Map(columns.map(({ id, label }) => [id, label]));
+export function columnPickerLabels(columns: readonly Pick<ColumnMeta, "id" | "label">[]) {
+  const labels = new ColumnLabels();
+  for (const { id, label } of columns) {
+    const text = displayName(label);
+    labels.set(id, text);
+    if (text !== label) labels.originals.set(id, label);
+  }
+  return labels;
 }
 
 export function columnOptions(columns: readonly string[], value: string, expanded: boolean) {
@@ -27,8 +42,11 @@ export function filterColumnLabels(
   // search. Escaping keeps column lookup literal.
   const literal = query.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const matcher = new RegExp(literal, "iu");
+  const originals = labels instanceof ColumnLabels ? labels.originals : undefined;
   return columns.filter(column => {
     const label = labels.get(column) ?? column;
-    return matcher.test(label) || (literal.includes(" ") && matcher.test(visibleLabel(label)));
+    const original = originals?.get(column);
+    return matcher.test(label) || (original !== undefined && matcher.test(original))
+      || (literal.includes(" ") && matcher.test(visibleLabel(original ?? label)));
   });
 }

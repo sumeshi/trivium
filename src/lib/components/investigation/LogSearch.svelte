@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { displayName } from '../../ipcValues';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import type { Backend } from '../../backend';
   import type { LogLiteral, OpenLogsPayload } from '../../generated/engine';
@@ -49,11 +50,12 @@
     <thead><tr><th>Log</th><th class="count">Matches</th><th class="open" aria-label="Open results"></th></tr></thead>
     <tbody>
       {#each targets as log (log.id)}
-        <LogResultRow result={results.get(log.id)} name={log.name} kind="matches">
-          <td>{log.name}</td>
+        {@const name = displayName(log.name)}
+        <LogResultRow result={results.get(log.id)} {name} kind="matches">
+          <td>{name}</td>
           <td slot="action" let:input class="open">
             {#if input?.expectedCount}
-              <PanelAction icon="open" label={`Open matches from ${log.name} in a new tab`}
+              <PanelAction icon="open" label={`Open matches from ${name} in a new tab`}
                 on:click={() => dispatch('submit', { projectId, logs: [input] })} />
             {/if}
           </td>

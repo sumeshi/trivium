@@ -141,7 +141,7 @@ mockIPC((command,args)=>{
 const save=(kind,id,fail)=>{
   let attached=true;
   return saveProjectFile({
-    kind,projectId:id,sourceName:"security.csv",suggestedName:id,
+    kind,projectId:id,sourceName:"secu\u200brity.csv",suggestedName:id,
     isCurrent:()=>attached,
     write:async()=>{attached=false;if(fail)throw Error("Disk full");},
   });
@@ -149,9 +149,9 @@ const save=(kind,id,fail)=>{
 await save("preset","a",true);
 await save("importReport","b",false);
 assert.deepEqual(forgotten,["a"]);
-assert.deepEqual(get(toast),{message:"Could not save preset for security.csv [a]. Disk full",tone:"error"});
+assert.deepEqual(get(toast),{message:'Could not save preset for "secu\\u200brity.csv" [a]. Disk full',tone:"error"});
 mock.timers.tick(3200);
-assert.deepEqual(get(toast),{message:"Exported import report for security.csv [b].",tone:"success"});
+assert.deepEqual(get(toast),{message:'Exported import report for "secu\\u200brity.csv" [b].',tone:"success"});
 mock.timers.tick(3200);
 assert.equal(get(toast),null);
 mock.timers.reset();clearMocks();

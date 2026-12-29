@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
+import { detailCopyRow } from "../table/rowDetails.ts";
 import { columnLabelList, columnPickerLabels, filterColumnLabels } from "./columnLabelFilter.ts";
 
 const columns = ["c1", "c2", "c3", "RawName"];
@@ -14,6 +15,21 @@ test("inline column lists distinguish literal headings from separators and place
   for (const name of ["event, user", '"event"', "user ", "user  name", "user\nname", "All data columns", ""]) {
     assert.equal(columnLabelList(["a", "b"], new Map([["b", name]])), "a, " + JSON.stringify(name));
   }
+});
+
+test("hidden characters in a heading stay visible without changing lookup or copy", () => {
+  const raw = "ho\u200bst";
+  const shown = '"ho\\u200bst"';
+  const names = ["host", raw, shown, " " + shown, "ho\\u200bst"];
+  const ids = names.map((_, i) => "c" + i);
+  const labels = columnPickerLabels(ids.map((id, i) => ({ id, label: names[i] })));
+  assert.equal(labels.get("c1"), shown);
+  assert.equal(new Set(labels.values()).size, names.length);
+  assert.equal(columnLabelList(["c1"], labels), shown);
+  assert.deepEqual(filterColumnLabels(ids, labels, raw), ["c1"]);
+  assert.deepEqual(filterColumnLabels(["c0", "c1"], labels, shown), ["c1"]);
+  const c1 = { text: "ok", kind: "string", truncated: false, length: 2 } as const;
+  assert.equal(detailCopyRow(["c1"], labels, { c1 }), raw + ": ok");
 });
 
 test("column selection folds Unicode case like scoped search", () => {

@@ -1,3 +1,4 @@
+import { displayName } from "../ipcValues.ts";
 import { selectionTarget } from "../table/selection.ts";
 import { formatCount } from "../utils/formatCount.ts";
 import { get, writable } from "svelte/store";
@@ -65,12 +66,12 @@ export function createProjectExports(
       const result = await backend.exportProject({ ...args, requestId });
       const warnings = result.warnings.length ? ` ${result.warnings.join(" ")}` : "";
       const count = formatCount(result.rows, "row");
-      notify(`Exported ${count} to CSV for ${sourceName}.${warnings}`, "success");
+      notify(`Exported ${count} to CSV for ${displayName(sourceName)}.${warnings}`, "success");
       completed = true;
     } catch (error) {
       if (!isJobCancelled(error)) {
         const detail = errorMessage(error, "");
-        const message = `Failed to export CSV for ${sourceName}.`;
+        const message = `Failed to export CSV for ${displayName(sourceName)}.`;
         notify(detail ? `${message} ${detail}` : message, "error");
       }
     } finally {
@@ -90,7 +91,7 @@ export function createProjectExports(
     } catch (error) {
       if (!get(pending).some(item => item.requestId === requestId)) return;
       setCancelling(false);
-      notifyCancelError(`Could not cancel CSV export for ${task.sourceName}. ${errorMessage(error)}`, "error");
+      notifyCancelError(`Could not cancel CSV export for ${displayName(task.sourceName)}. ${errorMessage(error)}`, "error");
     }
   }
 

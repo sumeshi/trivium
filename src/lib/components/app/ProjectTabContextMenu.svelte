@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { displayName } from '../../ipcValues';
   import { dismissOnLayoutChange } from '../../utils/popoverPosition';
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import PanelAction from '../PanelAction.svelte';
@@ -69,9 +70,9 @@
 <div class="popover project-tab-context-menu" bind:this={menu} use:dismissOnLayoutChange={close} role="menu" aria-label={`Tab actions: ${label}`}
   style={`left: ${left}px; top: ${top}px;`} tabindex="-1" on:keydown={keydown}>
   <div class="tab-menu-header" role="presentation">
-    <span class="tab-menu-label" title={sourcePath || label}>{label}</span>
+    <span class="tab-menu-label" title={sourcePath ? displayName(sourcePath) : label}>{label}</span>
     {#if sourcePath}
-      <PanelAction icon="copy" role="menuitem" label="Copy source path" title={`Copy source path\n${sourcePath}`}
+      <PanelAction icon="copy" role="menuitem" label="Copy source path" title={`Copy source path\n${displayName(sourcePath)}`}
         {disabled} on:click={copyPath} />
     {/if}
   </div>

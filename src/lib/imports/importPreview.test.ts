@@ -225,16 +225,16 @@ component.$inject_state({expanded:false});await tick();component.$destroy();
 test('the picker and preview retain source positions when duplicate columns are excluded', () => runSvelteTest(String.raw`
 const Preview=await compileHeadless('app/ImportPreview');
 const {createImportPreview}=await import('./src/lib/imports/importPreview.ts');
-const sources=['time','ip','ip','ip','column 6',''];
+const sources=['time','ip','ip','ip','column 6','','i\u200bp'];
 const selection={sources,excluded:[[0,'time'],[2,'ip']]};
-const backend={previewImport:async()=>({columnSources:sources,columnLabels:{1:'ip (column 2)',2:'ip (column 3)',3:'ip (column 4)',5:'column 6 (unnamed)'},columns:['ip','ip','column 6','column 6'],rows:[],warnings:[]})};
+const backend={previewImport:async()=>({columnSources:sources,columnLabels:{1:'ip (column 2)',2:'ip (column 3)',3:'ip (column 4)',5:'column 6 (unnamed)'},columns:['ip','ip','column 6','column 6','i\u200bp'],rows:[],warnings:[]})};
 const component=await mountHeadless(Preview,{preview:createImportPreview(backend),path:'events.csv',selection,
   options:{encoding:'auto',hasHeaders:true,recover:false}});
 component.$inject_state({expanded:true});await tick();await new Promise(r=>setImmediate(r));await tick();
 const {headings,labels}=component.$capture_state();
-assert.equal(component.$capture_state().previewLabel,'Preview import (4/6 columns)');
-assert.deepEqual(headings,['ip (column 2)','ip (column 4)','column 6','column 6 (unnamed)']);
-assert.deepEqual(headings,['1','3','4','5'].map(id=>labels.get(id)));
+assert.equal(component.$capture_state().previewLabel,'Preview import (5/7 columns)');
+assert.deepEqual(headings,['ip (column 2)','ip (column 4)','column 6','column 6 (unnamed)','"i\\u200bp"']);
+assert.deepEqual(headings,['1','3','4','5','6'].map(id=>labels.get(id)));
 component.$destroy();
 `));
 

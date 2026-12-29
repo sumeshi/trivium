@@ -33,7 +33,8 @@
   import { initTheme } from './lib/appearance/theme';
   import { initTableTextSize } from './lib/appearance/tableTextSize';
   import { isSourceLog } from './lib/analysis/logs';
-  import { logLabels, type ProjectTab } from './lib/utils/logLabels';
+  import { displayName } from './lib/ipcValues';
+  import { logLabels, logTitle, type ProjectTab } from './lib/utils/logLabels';
   import { createProjectController, type NavigationMode } from './lib/stores/projects';
   import { formatCount } from './lib/utils/formatCount';
   import { errorMessage } from './lib/errors';
@@ -52,7 +53,7 @@
     canNavigate: mode => !tabCloseBusy && canLeaveView(mode),
     beforeLeave: () => activeView?.captureViewport(),
     hasDraft: id => !!bulkEdit(id)?.draft,
-    confirmDuplicate: (name, existing) => confirm(`“${name}” has the same SHA-256 as “${existing}”. Open it in a separate tab?
+    confirmDuplicate: (name, existing) => confirm(`“${displayName(name)}” has the same SHA-256 as “${displayName(existing)}”. Open it in a separate tab?
 
 The project stays in Recent either way.`,
       { title: 'Matching log', okLabel: 'Open anyway', cancelLabel: 'Keep closed' }),
@@ -257,7 +258,7 @@ The project stays in Recent either way.`,
     for (const id of ids) {
       const edit = bulkEdit(id);
       if (!edit?.draft || (edit.busy && canWait)) continue;
-      const name = tabName(id);
+      const name = displayName(tabName(id));
       return edit.busy ? 'Wait for the bulk edit in ' + name + ' to finish.'
         : 'Apply or discard the bulk edit in ' + name + ' before closing.';
     }
@@ -278,12 +279,12 @@ The project stays in Recent either way.`,
   };
 
   const viewSaveMessage = (message: string, projectId: string) =>
-    `Could not save view settings for ${tabName(projectId)}. ${message}`;
+    `Could not save view settings for ${displayName(tabName(projectId))}. ${message}`;
 
   const notifyViewSave: ViewSaveNotice = (message, projectId, kind) => {
     if (appDestroyed) return;
     const warning = kind === 'conflict'
-      ? `View settings for ${tabName(projectId)} changed elsewhere. Closing will discard local view changes. Reopen the tab to resume saving.`
+      ? `View settings for ${displayName(tabName(projectId))} changed elsewhere. Closing will discard local view changes. Reopen the tab to resume saving.`
       : undefined;
     if (warning && tabSaveCheck?.targets.has(projectId)) {
       tabSaveCheck.warnings.push(warning);
@@ -371,7 +372,7 @@ The project stays in Recent either way.`,
         else if (result.cancelled) showToast('Import stopped. Remaining files are still selected.');
         else {
           showToast(result.imported.length === 1
-            ? `Imported ${result.imported[0].meta.name}` : `Imported ${result.imported.length} files`);
+            ? `Imported ${displayName(result.imported[0].meta.name)}` : `Imported ${result.imported.length} files`);
           if (owner !== null) closeSidebar(owner);
         }
         await tick();
@@ -398,7 +399,8 @@ The project stays in Recent either way.`,
     const selected = new Set(ids);
     const targets = $projects
       .filter(({ meta, temporary }) => !temporary && selected.has(meta.id) && !$deletingProjectIds.has(meta.id))
-      .map(({ meta }) => ({ id: meta.id, name: recentLabels.get(meta.id) || meta.source_file_name || meta.name }));
+      .map(({ meta }) => ({ id: meta.id, name: recentLabels.has(meta.id)
+        ? logTitle(meta, recentLabels).label : displayName(meta.source_file_name || meta.name) }));
     if (!targets.length || !canRetireTabs(targets.map(item => item.id))) return;
     deleteCandidates = targets;
   };
@@ -866,10 +868,10 @@ The project stays in Recent either way.`,
     {/if}
     {#each $pendingExports as task (task.requestId)}
       <div class="background-progress">
-        <span role="status" title={task.sourceName}>
-          {task.cancelling ? 'Cancelling CSV export…' : 'Exporting CSV…'} {task.sourceName}
+        <span role="status" title={displayName(task.sourceName)}>
+          {task.cancelling ? 'Cancelling CSV export…' : 'Exporting CSV…'} {displayName(task.sourceName)}
         </span>
-        <button type="button" aria-label={`Cancel CSV export for ${task.sourceName}`} disabled={task.cancelling}
+        <button type="button" aria-label={`Cancel CSV export for ${displayName(task.sourceName)}`} disabled={task.cancelling}
           on:click={() => void projectExports.cancel(task.requestId)}>Cancel</button>
       </div>
     {/each}
