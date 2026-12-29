@@ -3,6 +3,7 @@ import type { WorkspaceController } from "../workspace/controller";
 import { columnLabelList } from "../columns/columnLabelFilter.ts";
 import { describeAppliedFilters, summaryField, type SummaryField } from "../filters/appliedFilterSummary.ts";
 import { emptyFilters } from "../filters/searchScope.ts";
+import { exactValueLabel, listItemLabel } from "../ipcValues.ts";
 import { presetTree } from "../stores/condition.ts";
 import { displayColumnOrder } from "../columns/columnLayoutActions.ts";
 import { clampDataWidth } from "../table/state.ts";
@@ -25,17 +26,19 @@ export function presetPreview(preset: PresetData, labels: ReadonlyMap<string, st
   }, labels);
   const field = (label: string, fallback: string) =>
     summary.filters.find(item => item.label === label) ?? summaryField(label, fallback);
-  const names = (ids: string[]) => columnLabelList(ids, labels);
+  const names = (ids: string[], emptyLabel?: string) => columnLabelList(ids, labels, emptyLabel);
   const items: SummaryField[] = [];
   if (filters) {
-    items.push(summaryField("Search", filters.search || "None"), summaryField("Search in", names(filters.searchColumns) || "All columns"),
+    const search = field("Search", "");
+    if (!search.fullValue) search.value = exactValueLabel(search.value, "None");
+    items.push(search, summaryField("Search in", names(filters.searchColumns, "All columns")),
       field("Flags", "All"), field("Bookmarks", "All rows"));
   }
-  items.push(summaryField("Patterns", preset.patterns?.map(pattern => pattern.name).join(", ") || "None"),
+  items.push(summaryField("Patterns", preset.patterns?.map(pattern => listItemLabel(pattern.name, "None")).join(", ") || "None"),
     field("Rules", "None"),
-    summaryField("Hidden columns", names(preset.hiddenColumns) || "None"),
+    summaryField("Hidden columns", names(preset.hiddenColumns, "None")),
     summaryField("Sort", sortKey ? `${names([sortKey])} ${sortDirection === "desc" ? "↓" : "↑"}` : "None"));
-  if (columnOrder) items.push(summaryField("Column order", names(columnOrder) || "Source order"));
+  if (columnOrder) items.push(summaryField("Column order", names(columnOrder, "Source order")));
   if (columnWidths) {
     const widths = Object.entries(columnWidths).map(([id, width]) => `${names([id])} ${clampDataWidth(width)}px`);
     items.push(summaryField("Column widths", widths.join(", ") || "Default"));

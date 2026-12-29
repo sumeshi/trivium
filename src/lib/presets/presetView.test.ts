@@ -2,17 +2,21 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
 import { applyPresetView, changedPresetLayout, presetPreview } from "./presetView.ts";
+import { columnPickerLabels } from "../columns/columnLabelFilter.ts";
 import { createWorkspaceController } from "../workspace/controller.ts";
 import { MAX_DATA_WIDTH, MIN_DATA_WIDTH } from "../table/state.ts";
+
+function previewFields(items: ReturnType<typeof presetPreview>) {
+  return Object.fromEntries(items.map(({ label, value }) => [label, value]));
+}
 
 test("the preview distinguishes omitted settings from explicit resets and shows grouped rules", () => {
   const labels = new Map([["c1", "Name"], ["c2", "Address"]]);
   const base = { version: "0.8.0", hiddenColumns: [], sortKey: null, sortDirection: null, unknown_columns: [] };
-  const fields = (items: ReturnType<typeof presetPreview>) => Object.fromEntries(items.map(({ label, value }) => [label, value]));
-  assert.deepEqual(fields(presetPreview(base, labels, ["c1"])), {
+  assert.deepEqual(previewFields(presetPreview(base, labels, ["c1"])), {
     Patterns: "None", Rules: "None", "Hidden columns": "None", Sort: "None",
   });
-  const summary = fields(presetPreview({
+  const summary = previewFields(presetPreview({
     ...base, patterns: [{ id: "login", name: "Login", pattern: "login" }],
     sortKey: "c1", sortDirection: "desc", hiddenColumns: ["c2"], columnOrder: [], columnWidths: { c1: 1, c2: 5000 },
     filters: { search: "test", searchColumns: ["c2"], flagFilter: "critical", bookmarkedOnly: true },
@@ -26,6 +30,30 @@ test("the preview distinguishes omitted settings from explicit resets and shows 
     Patterns: "Login", Rules: '(Name = "abc" OR Address contains "xyz")', "Hidden columns": "Address", Sort: "Name ↓",
     "Column order": "Source order", "Column widths": `Name ${MIN_DATA_WIDTH}px, Address ${MAX_DATA_WIDTH}px`,
   });
+});
+
+test("preset previews distinguish literal searches and names from resets and list separators", () => {
+  const labels = columnPickerLabels([
+    { id: "a", label: "None" }, { id: "b", label: "Source order" }, { id: "c", label: "All columns" },
+  ]);
+  const preview = (search: string, names: string[] = []) => previewFields(presetPreview({
+    version: "0.9.0", unknown_columns: [], sortKey: null, sortDirection: null,
+    filters: { search, searchColumns: ["c"], flagFilter: "all", bookmarkedOnly: false },
+    hiddenColumns: ["a"], columnOrder: ["b"],
+    patterns: names.map((name, i) => ({ id: String(i), name, pattern: "test" })),
+  }, labels, []));
+  assert.equal(preview("").Search, "None");
+  assert.equal(preview("\t".repeat(65536)).Search, "None");
+  const literal = preview("None", ["None"]);
+  assert.equal(literal.Search, '"None"');
+  assert.equal(literal.Patterns, '"None"');
+  assert.equal(literal["Hidden columns"], '"None"');
+  assert.equal(literal["Column order"], '"Source order"');
+  assert.equal(literal["Search in"], '"All columns"');
+  for (const search of ['"None"', " None ", "two  spaces"]) {
+    assert.equal(preview(search).Search, JSON.stringify(search));
+  }
+  assert.equal(preview("", ["A, B", "C"]).Patterns, '"A, B", C');
 });
 
 test("preset previews defer large lists until expanded and retain quoted values in order", () => {

@@ -52,6 +52,10 @@ export function displayName(text: string): string {
   return exactValueLabel(text, "");
 }
 
+export function listItemLabel(name: string, reservedLabel?: string): string {
+  return /[,"]/.test(name) ? quoteValue(name) : exactValueLabel(name, '""', reservedLabel);
+}
+
 /** Escape literal markers and the quotes used to distinguish them. */
 export function displayString(text: string, missing = "—"): string {
   return text === "null" || text === missing || text.startsWith('"') ? quoteValue(text) : quoteIfHidden(text);

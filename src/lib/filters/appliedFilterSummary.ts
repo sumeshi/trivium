@@ -48,7 +48,7 @@ export function describeCondition(
     const all = node.columns.length > 0 && node.columns.length === labels.size
       && sameColumnOrder(node.columns, [...labels.keys()]);
     const pattern = all ? `${node.format.name} (all data columns)`
-      : `${columnLabelList(node.columns, labels) || "No columns"} matches ${node.format.name}`;
+      : `${columnLabelList(node.columns, labels, "No columns")} matches ${node.format.name}`;
     const expression = node.equals === undefined ? pattern : `${pattern} = ${quote(node.equals, preview)}`;
     return node.negated ? `NOT (${expression})` : expression;
   }
@@ -56,11 +56,11 @@ export function describeCondition(
     const expression = `Tag is ${quote(node.tag, preview)}`;
     return node.negated ? `NOT (${expression})` : expression;
   }
-  let column: string;
-  if (node.column) column = columnLabelList([node.column], labels);
-  else if (node.op === "contains") column = "Any search column";
-  else if ((searchColumns.length || labels.size) === 1) column = "Search column";
-  else column = searchColumns.length ? "Search columns joined with spaces" : "All columns joined with spaces in source order";
+  let scope: string;
+  if (node.op === "contains") scope = "Any search column";
+  else if ((searchColumns.length || labels.size) === 1) scope = "Search column";
+  else scope = searchColumns.length ? "Search columns joined with spaces" : "All columns joined with spaces in source order";
+  const column = node.column ? columnLabelList([node.column], labels, scope) : scope;
   const summary = preview && valueListSummary(node.values);
   if (preview && summary) preview.shortened = true;
   const values = summary ?? node.values.map(value => quote(value, preview)).join(", ");
@@ -92,7 +92,7 @@ export function describeAppliedFilters(
   const hasSearch = Boolean(normalizeSearchText(filters.search));
   if (hasSearch) result.push(summaryField("Search", filters.search));
   if (usesSearchScope(filters.search, condition, qualified)) {
-    result.push(summaryField("Search in", columnLabelList(filters.searchColumns, labels) || "All data columns"));
+    result.push(summaryField("Search in", columnLabelList(filters.searchColumns, labels, "All data columns")));
   }
   const selectedFlags = parseFlagFilter(filters.flagFilter);
   if (selectedFlags && selectedFlags.length < FLAG_FILTER_VALUES.length) {

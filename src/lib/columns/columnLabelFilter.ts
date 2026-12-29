@@ -1,5 +1,5 @@
 import type { ColumnMeta } from "../generated/engine";
-import { displayName, exactValueLabel, quoteValue, visibleLabel } from "../ipcValues.ts";
+import { displayName, listItemLabel, quoteValue, visibleLabel } from "../ipcValues.ts";
 
 class ColumnLabels extends Map<string, string> {
   readonly originals = new Map<string, string>();
@@ -10,12 +10,11 @@ export function originalColumnLabel(labels: ReadonlyMap<string, string>, id: str
   return original ?? labels.get(id) ?? id;
 }
 
-export function columnLabelList(columns: readonly string[], labels: ReadonlyMap<string, string>): string {
+export function columnLabelList(columns: readonly string[], labels: ReadonlyMap<string, string>, emptyLabel = ""): string {
   return columns.map(column => {
     const name = originalColumnLabel(labels, column);
-    return /[,"]/.test(name) || /^all (?:data )?columns$/i.test(name)
-      ? quoteValue(name) : exactValueLabel(name, '""');
-  }).join(", ");
+    return /^all (?:data )?columns$/i.test(name) ? quoteValue(name) : listItemLabel(name, emptyLabel);
+  }).join(", ") || emptyLabel;
 }
 
 export function columnPickerLabels(columns: readonly Pick<ColumnMeta, "id" | "label">[]) {

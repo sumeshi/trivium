@@ -47,6 +47,7 @@ test("pattern summaries abbreviate only a complete source-ordered column list", 
   assert.equal(describeCondition({ ...rule, negated: true, equals: "192.0.2.1" }, labels),
     'NOT (IPv4 (all data columns) = "192.0.2.1")');
   assert.equal(describeCondition({ ...rule, columns: [] }, new Map()), "No columns matches IPv4");
+  assert.equal(describeCondition({ ...rule, columns: ["c1"] }, new Map(labels).set("c1", "No columns")), '"No columns" matches IPv4');
   assert.equal(describeCondition({ ...rule, columns: ["c1"] }, labels), "Host matches IPv4");
   assert.equal(describeCondition({ ...rule, columns: ["c2", "c1", "c3"] }, labels), "Timestamp, Host, Message matches IPv4");
   assert.equal(describeCondition({ ...rule, columns: ["c1", "c2", "old"] }, labels), "Host, Timestamp, old matches IPv4");
@@ -92,6 +93,9 @@ test("unscoped contains reads individual cells while comparisons join columns in
   assert.match(describeAppliedFilters({ ...base(), condition }, labels).text, /joined with spaces in source order/);
   assert.equal(describeAppliedFilters({ ...base(), searchColumns: ["c1"], condition: rule }, labels).text,
     'Search in: Host  /  Rules: Search column = "alpha beta"');
+  const names = new Map([["a", "Any search column"], ["b", "Search column"]]);
+  assert.equal(describeCondition({ ...rule, column: "a", op: "contains" }, names), '"Any search column" contains "alpha beta"');
+  assert.equal(describeCondition({ ...rule, column: "b" }, names, ["a"]), '"Search column" = "alpha beta"');
 });
 
 test("a comma inside one heading cannot look like multiple search columns", () => {

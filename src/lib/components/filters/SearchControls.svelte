@@ -24,7 +24,7 @@
   let popoverAbove = false;
   let popoverBounds = '';
   $: columns = $projectDetail?.columns ?? [];
-  $: selectedNames = columnLabelList($searchColumns, $columnLabels) || 'all data columns';
+  $: selectedNames = columnLabelList($searchColumns, $columnLabels, 'all data columns');
   $: scopeLabel = $searchColumns.length === 0 ? 'All columns' : $searchColumns.length === 1
     ? selectedNames : `${$searchColumns.length} columns`;
   $: scopeTriggerLabel = `Choose search columns: ${scopeLabel}`;
