@@ -7,7 +7,7 @@ use polars::prelude::{
 
 use crate::jobs::JobContext;
 
-use super::ProjectBatchReader;
+use super::{ProjectBatch, ProjectBatchReader};
 
 /// Taking string and binary views shares the source buffers. Retain only selected values
 /// before accumulating page batches, so sparse pages release unrelated values.
@@ -98,7 +98,8 @@ pub fn read_page_rows_dataframe_with_job(
         return Ok(output);
     }
     let mut pending = sorted.as_ref();
-    while let Some(part) = reader.next_selected_frame(&mut pending, job)? {
+    while let Some((batch, selected)) = reader.next_selected(&mut pending, job)? {
+        let part = batch.selected_frame(selected)?;
         output.vstack_mut(&part)?;
     }
     if matches!(sorted, Cow::Borrowed(_)) {
@@ -117,23 +118,16 @@ pub fn read_page_rows_dataframe_with_job(
     Ok(output.take(&order)?)
 }
 
-impl ProjectBatchReader {
-    /// Gather just the selected rows in one source batch, releasing unrelated buffers.
-    pub(crate) fn next_selected_frame(
-        &mut self,
-        pending: &mut &[usize],
-        job: &JobContext,
-    ) -> Result<Option<DataFrame>> {
-        let Some((batch, selected)) = self.next_selected(pending, job)? else {
-            return Ok(None);
-        };
-        if selected.len() == batch.frame.height() {
-            return Ok(Some(batch.frame));
+impl ProjectBatch {
+    /// Gather selected source IDs in this batch, releasing unrelated buffers.
+    pub(crate) fn selected_frame(self, selected: &[usize]) -> Result<DataFrame> {
+        if selected.len() == self.frame.height() {
+            return Ok(self.frame);
         }
         let indices = UInt32Chunked::from_iter_values(
             "take".into(),
-            selected.iter().map(|row| (row - batch.offset) as u32),
+            selected.iter().map(|row| (row - self.offset) as u32),
         );
-        compact_page_values(batch.frame.take(&indices)?).map(Some)
+        compact_page_values(self.frame.take(&indices)?)
     }
 }

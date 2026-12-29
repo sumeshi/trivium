@@ -1,3 +1,5 @@
+use std::cell::OnceCell;
+
 use polars::prelude::{DataFrame, DataType, Series};
 
 use crate::{
@@ -23,7 +25,7 @@ enum ColumnData<'a> {
         source: &'a AnalysisSource,
         field: &'a ColumnMeta,
         projection: Vec<String>,
-        cached: Option<DataFrame>,
+        replay: OnceCell<Option<DataFrame>>,
     },
 }
 
@@ -122,7 +124,7 @@ impl<'a> AnalysisColumn<'a> {
                 source,
                 field,
                 projection,
-                cached,
+                replay,
             } => {
                 let mut batch =
                     |frame: &DataFrame, rows: &mut dyn Iterator<Item = (usize, usize)>| {
@@ -134,6 +136,7 @@ impl<'a> AnalysisColumn<'a> {
                         )?;
                         visit(series, tags.as_deref(), rows)
                     };
+                let capture = replay.get().is_none() && positions.is_none();
                 let mut all = source.rows.iter().enumerate();
                 let mut selected =
                     positions.map(|indices| indices.map(|pos| (pos, source.rows.at(pos))));
@@ -141,8 +144,13 @@ impl<'a> AnalysisColumn<'a> {
                     Some(rows) => rows,
                     None => &mut all,
                 };
-                if let Some(frame) = cached {
+                if let Some(Some(frame)) = replay.get() {
                     batch(frame, rows)?;
+                } else if capture {
+                    let ids = source.rows.page(0..source.rows.len());
+                    let frame =
+                        visit_and_cache(source.selected_reader(projection)?, &ids, job, batch)?;
+                    let _ = replay.set(frame);
                 } else {
                     source.visit_batches(projection, rows.map(|(_, id)| id), job, batch)?;
                 }
@@ -152,37 +160,44 @@ impl<'a> AnalysisColumn<'a> {
     }
 }
 
-/// Even a short selection can span many large row groups.
-fn cache_selection(
+/// Feed the first pass directly. Overflow only disables subsequent in-memory replays.
+fn visit_and_cache(
     mut reader: ProjectBatchReader,
     mut ids: &[usize],
     job: &JobContext,
+    mut visit: impl FnMut(
+        &DataFrame,
+        &mut dyn Iterator<Item = (usize, usize)>,
+    ) -> Result<bool, AppError>,
 ) -> Result<Option<DataFrame>, AppError> {
     const REPLAY_BYTES: usize = 8 * 1024 * 1024;
-    // Check full columns before decoding. Sparse selections can still fit
-    // even when their source groups are much larger.
-    if ids.len() == reader.total_rows()
+    let frame = reader.empty_frame()?;
+    // Polars excludes the 16-byte Arrow string and binary views from its payload size.
+    let mut bytes = ids.len().saturating_mul(frame.width()).saturating_mul(16);
+    let large_column = ids.len() == reader.total_rows()
         && reader
             .projected_uncompressed_bytes()
-            .is_some_and(|bytes| bytes > REPLAY_BYTES)
-    {
-        return Ok(None);
-    }
-    let mut output = reader.empty_frame()?;
-    // Polars counts payload bytes but excludes the 16-byte Arrow string and binary views.
-    let mut bytes = ids.len().saturating_mul(output.width()).saturating_mul(16);
-    if bytes > REPLAY_BYTES {
-        return Ok(None);
-    }
-    while let Some(part) = reader.next_selected_frame(&mut ids, job)? {
-        bytes = bytes.saturating_add(part.estimated_size());
-        if bytes > REPLAY_BYTES {
+            .is_some_and(|size| size > REPLAY_BYTES);
+    let mut output = (!large_column && bytes <= REPLAY_BYTES).then_some(frame);
+    while let Some((batch, selected)) = reader.next_selected(&mut ids, job)? {
+        let mut rows = selected.iter().map(|&row| (row - batch.offset, row));
+        if !visit(&batch.frame, &mut rows)? {
             return Ok(None);
         }
-        output.vstack_mut(&part).map_err(anyhow::Error::from)?;
+        if let Some(frame) = &mut output {
+            let part = batch.selected_frame(selected)?;
+            bytes = bytes.saturating_add(part.estimated_size());
+            if bytes > REPLAY_BYTES {
+                output = None;
+            } else {
+                frame.vstack_mut(&part).map_err(anyhow::Error::from)?;
+            }
+        }
     }
-    output.rechunk_mut();
-    Ok(Some(output))
+    if let Some(frame) = &mut output {
+        frame.rechunk_mut();
+    }
+    Ok(output)
 }
 
 impl AnalysisSource {
@@ -198,8 +213,23 @@ impl AnalysisSource {
         job.check_cancelled()?;
         let field = self.meta.require_column(column)?;
         let datetime_format = self.meta.datetime_format(column)?;
-        let datetime = as_datetime || datetime_format.is_some();
-        // Explicit datetime parsing uses the stored value regardless of its JSON type.
+        let known = if as_datetime || datetime_format.is_some() {
+            Some(ColumnKind::Datetime)
+        } else {
+            // String and float profiles may contain a more specific type after filtering.
+            super::cached_column_kind(&self.revision.path, column)
+                .ok()
+                .flatten()
+                .filter(|kind| {
+                    self.rows.len() == self.meta.total_records
+                        || matches!(
+                            kind,
+                            ColumnKind::Datetime | ColumnKind::Int | ColumnKind::Null
+                        )
+                })
+        };
+        job.check_cancelled()?;
+        let datetime = known == Some(ColumnKind::Datetime);
         let projection = if datetime {
             vec![field.id.clone()]
         } else {
@@ -207,28 +237,25 @@ impl AnalysisSource {
         };
         // Reuse original text for inference and endpoint labels. Histograms cache parsed times.
         let reuse_values = !datetime || matches!(datetime_use, DatetimeUse::WithLabels);
-        let cached = if reuse_values
+        let replay = if reuse_values
             && (self.rows.explicit().is_some() || self.rows.len() <= PROJECT_BATCH_ROWS)
         {
-            let ids = self.rows.page(0..self.rows.len());
-            cache_selection(self.selected_reader(&projection)?, &ids, job)?
+            OnceCell::new()
         } else {
-            None
+            OnceCell::from(None)
         };
-        job.check_cancelled()?;
         let input = AnalysisColumn {
             data: ColumnData::Project {
                 source: &self,
                 field,
                 projection,
-                cached,
+                replay,
             },
             datetime_format,
         };
-        let kind = if datetime {
-            ColumnKind::Datetime
-        } else {
-            self.infer_column_kind(&input, job)?
+        let kind = match known {
+            Some(kind) => kind,
+            None => self.infer_column_kind(&input, job)?,
         };
         let result = analyze(&input, kind);
         job.check_cancelled()?;
@@ -241,19 +268,6 @@ impl AnalysisSource {
         column: &AnalysisColumn<'_>,
         job: &JobContext,
     ) -> Result<ColumnKind, AppError> {
-        if self.rows.len() == self.meta.total_records {
-            if let ColumnData::Project {
-                field,
-                cached: None,
-                ..
-            } = &column.data
-            {
-                if let Ok(Some(kind)) = super::cached_column_kind(&self.revision.path, &field.id) {
-                    job.check_cancelled()?;
-                    return Ok(kind);
-                }
-            }
-        }
         let mut inferred = KindFlags::default();
         let mut null_dtype = false;
         column.batches(job, None, |series, tags, rows| {

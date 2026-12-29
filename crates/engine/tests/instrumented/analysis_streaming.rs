@@ -321,9 +321,15 @@ fn dense_time_and_histogram_scans_respect_exclusions_and_source_ids_across_batch
 
     // A filtered-out source row is the only evidence of this column's type.
     scope["column"] = common::id(&ids, "sparse").into();
+    reset_project_read_stats();
     let result = ops::histogram::histogram(&store, serde_json::from_value(scope).unwrap()).unwrap();
     assert_eq!(result.kind, "datetime");
     assert_eq!(result.missing, 2 * PROJECT_BATCH_ROWS as u64);
+    assert_eq!(
+        project_read_stats().decoded_rows,
+        result.missing,
+        "reuse the datetime profile for a filtered column"
+    );
 }
 
 #[test]
@@ -355,9 +361,15 @@ fn datetime_analysis_reads_json_type_tags_only_for_inference() {
         );
         project_read_stats().column_bytes
     };
-    let inferred = read(false);
     let explicit = read(true);
-    assert!(explicit > 0 && explicit < inferred);
+    assert!(explicit > 0);
+    assert_eq!(
+        read(false),
+        explicit,
+        "a matching profile skips JSON type tags"
+    );
+    trivium_engine::storage::remove_setting(&store.project_dir(&id), "column_profile").unwrap();
+    assert!(read(false) > explicit, "inference needs the JSON tags");
     save_datetime_format(
         &store,
         DateTimeFormatRequest {
@@ -468,7 +480,10 @@ fn dense_and_sparse_histograms_reuse_compact_hits_and_stream_wide_values() {
         let (wide_counts, wide) = histogram("wide", false);
         assert_eq!(counts, wide_counts);
         assert_eq!(project_page_reads(), 0);
-        assert!(wide.decoded_rows > rows as u64, "{wide:?}");
+        assert!(
+            wide.decoded_rows > rows as u64 && wide.decoded_rows <= 2 * rows as u64,
+            "the first scan must still count towards the two passes when the cache overflows: {wide:?}"
+        );
         assert!(wide.max_batch_rows <= PROJECT_BATCH_ROWS as u64);
         // Explicit datetime parsing can replay invalid timestamps without retaining the text.
         let (_, timeline) = histogram("wide", true);
