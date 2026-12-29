@@ -18,12 +18,12 @@ use crate::{
         query::{scope_rows, QuerySpec, ResultRequest},
         row_set::SelectionMode,
     },
-    project_io::INTERNAL_SOURCE_RECORD,
+    project_io::{INTERNAL_SOURCE_RECORD, PROJECT_BATCH_ROWS},
     store::ProjectsStore,
     value_utils::{anyvalue_text, json_kind},
 };
 use anyhow::Context;
-use polars::prelude::{CsvWriter, DataFrame, IdxCa, IdxSize, NewChunkedArray, SerWriter};
+use polars::prelude::{Column, CsvWriter, DataFrame, IdxCa, IdxSize, NewChunkedArray, SerWriter};
 use serde::{Deserialize, Serialize};
 use std::{io::Write, path::Path};
 use uuid::Uuid;
@@ -216,9 +216,23 @@ fn write_source(
     let preserve_missing = source.meta.source_format.as_deref() == Some("csv");
     let mut missing = MissingFields::default();
     let rows = write_atomically(destination, job, validate, |workspace, writer| {
-        let mut reader = source.selected_reader(&projection)?;
         write_headers(writer, &headers)?;
         job.report_progress(1, Some(3), Some("Writing CSV".into()));
+        // SQLite can scan annotations in either direction. Keep arbitrary orders on
+        // the source-order scan to avoid one indexed lookup per output row.
+        if columns.is_empty() && reordered.is_none_or(|ids| ids.is_sorted_by(|a, b| a > b)) {
+            let mut written = 0;
+            while written < source.rows.len() {
+                job.check_cancelled()?;
+                let end = (written + PROJECT_BATCH_ROWS).min(source.rows.len());
+                let ids = source.rows.page(written..end);
+                let (count, output) = annotations::read_columns(tx.as_ref(), &ids, &plan, job)?;
+                write_columns(writer, output, None, None, job)?;
+                written += count;
+            }
+            return Ok(written);
+        }
+        let mut reader = source.selected_reader(&projection)?;
         let mut pending = source.rows.iter().enumerate().peekable();
         let mut ranks = reordered
             .map(|ids| {
@@ -279,30 +293,16 @@ fn write_source(
                 for field in &fields {
                     output.push(super::csv_fields::export_column(&selected, field, types)?);
                 }
-                let mut frame =
-                    DataFrame::new_infer_height(output).context("failed to build export batch")?;
-                let missing = preserve_missing.then_some(&mut missing);
-                if let Some(sorter) = &mut sorter {
-                    RecordSink::new(sorter, &batch_ranks[start..end], job).encode(|sink| {
-                        write_batch(
-                            sink,
-                            &mut frame,
-                            missing,
-                            job,
-                            "failed to encode sorted CSV batch",
-                        )
-                    })?;
-                } else {
-                    write_checked_csv(&mut *writer, |writer| {
-                        write_batch(
-                            writer,
-                            &mut frame,
-                            missing,
-                            job,
-                            "failed to write CSV batch",
-                        )
-                    })?;
-                }
+                let ordered = sorter
+                    .as_mut()
+                    .map(|sorter| (sorter, &batch_ranks[start..end]));
+                write_columns(
+                    writer,
+                    output,
+                    ordered,
+                    preserve_missing.then_some(&mut missing),
+                    job,
+                )?;
                 start = end;
                 job.check_cancelled()?;
             }
@@ -352,6 +352,38 @@ fn write_headers(writer: &mut impl Write, headers: &[String]) -> Result<(), AppE
         csv.flush().context("failed to flush CSV header")?;
         Ok(())
     })
+}
+
+fn write_columns(
+    writer: &mut impl Write,
+    columns: Vec<Column>,
+    ordered: Option<(&mut ExternalSorter, &[usize])>,
+    missing: Option<&mut MissingFields>,
+    job: &JobContext,
+) -> Result<(), AppError> {
+    let mut frame = DataFrame::new_infer_height(columns).context("failed to build export batch")?;
+    if let Some((sorter, ranks)) = ordered {
+        RecordSink::new(sorter, ranks, job).encode(|sink| {
+            write_batch(
+                sink,
+                &mut frame,
+                missing,
+                job,
+                "failed to encode sorted CSV batch",
+            )
+        })?;
+    } else {
+        write_checked_csv(writer, |writer| {
+            write_batch(
+                writer,
+                &mut frame,
+                missing,
+                job,
+                "failed to write CSV batch",
+            )
+        })?;
+    }
+    Ok(())
 }
 
 fn write_batch(

@@ -174,28 +174,43 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
         reads.column_bytes < 2_000_000,
         "only id/rank chunks should decode: {reads:?}"
     );
-    reset_project_read_stats();
-    let selected = root.path().join("selected.csv");
-    let first = query.rows[0].row_index;
-    let result = ops::export::export_project(
-        &store,
-        ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: selected.to_string_lossy().into(),
-            scope: Some("selected".into()),
-            spec,
-            columns: Some(Vec::new()),
-            row_indices: Some(vec![first, first]),
-            include_annotations: Some(true),
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        result.rows, 1,
-        "selection deduplicates source IDs and supports annotation-only output"
-    );
-    assert_eq!(project_read_stats().decoded_rows, 1);
+    // The same sort can yield source order, reverse order or neither after selection.
+    for (name, expected) in [
+        ("ascending", &[3, 9999][..]),
+        ("descending", &[19998, 9999]),
+        ("mixed", &[3, 19998, 9999]),
+    ] {
+        let selected = root.path().join(format!("{name}.csv"));
+        let mut rows = expected.to_vec();
+        rows.reverse();
+        rows.push(expected[0]);
+        reset_project_read_stats();
+        let result = ops::export::export_project(
+            &store,
+            ExportProjectPayload {
+                scope: Some("selected".into()),
+                spec: spec.clone(),
+                columns: Some(Vec::new()),
+                row_indices: Some(rows),
+                ..common::export_payload(id, &selected)
+            },
+        )
+        .unwrap();
+        assert_eq!(result.rows, expected.len());
+        if name != "mixed" {
+            assert_eq!(project_read_stats().decoded_rows, 0, "{name}");
+        }
+        let mut csv = csv::Reader::from_path(&selected).unwrap();
+        let notes: Vec<_> = csv
+            .records()
+            .map(|row| row.unwrap()[3].to_string())
+            .collect();
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|id| memos[&format!("row-{id}")].as_str())
+            .collect();
+        assert_eq!(notes, expected);
+    }
 }
 
 #[test]
