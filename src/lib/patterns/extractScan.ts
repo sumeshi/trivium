@@ -1,6 +1,6 @@
 import { get, writable } from 'svelte/store';
 import { errorMessage } from '../errors.ts';
-import type { JobInfo, JobProgress, ProjectSummary } from '../types';
+import type { JobInfo, JobProgress, RecentProject } from '../types';
 import type { ExtractBackend, ExtractIntent, ExtractPending } from './extractTypes';
 
 export interface ExtractScanState {
@@ -25,7 +25,7 @@ export function createExtractScan(
     void backend.cancelRequest(pending.requestId).catch(() => {});
   };
 
-  async function start(input: ExtractIntent): Promise<ProjectSummary | null> {
+  async function start(input: ExtractIntent): Promise<RecentProject | null> {
     if (disposed) return null;
     if (get(state).pending) throw new Error('An extraction is already running. Cancel it before starting another.');
     if (!input.request.columns.length) throw new Error('Choose at least one data column.');
@@ -34,7 +34,7 @@ export function createExtractScan(
     const requestId = crypto.randomUUID();
     state.set({ error: null, pending: { ...intent, requestId,
       jobId: null, done: 0, total: null, message: 'Scanning…' } });
-    let result: ProjectSummary;
+    let result: RecentProject;
     try {
       result = await backend.extractValues({ ...intent.request, requestId });
     } catch (error) {

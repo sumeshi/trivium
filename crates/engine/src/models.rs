@@ -93,8 +93,8 @@ impl ProjectMeta {
 }
 
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
-pub struct ProjectSummary {
-    pub meta: ProjectMeta,
+pub struct ProjectSummary<M = ProjectMeta> {
+    pub meta: M,
 }
 
 #[derive(Debug, Serialize, ts_rs::TS)]
@@ -104,9 +104,63 @@ pub struct ProjectWarning {
 }
 
 #[derive(Debug, Serialize, ts_rs::TS)]
-pub struct ProjectListing {
-    pub projects: Vec<ProjectSummary>,
+pub struct ProjectListing<M = ProjectMeta> {
+    pub projects: Vec<ProjectSummary<M>>,
     pub warnings: Vec<ProjectWarning>,
+}
+
+/// Fields used by Recent, the tab strip and duplicate confirmation.
+#[derive(Debug, Serialize, ts_rs::TS)]
+pub struct RecentMeta {
+    pub id: Uuid,
+    pub name: String,
+    pub description: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub total_records: usize,
+    pub flagged_records: usize,
+    pub source_sha256: Option<String>,
+    pub source_file_name: Option<String>,
+    pub source_path: Option<String>,
+    pub created_with_version: String,
+}
+
+pub type RecentProject = ProjectSummary<RecentMeta>;
+
+impl From<ProjectSummary> for RecentProject {
+    fn from(project: ProjectSummary) -> Self {
+        Self {
+            meta: project.meta.into(),
+        }
+    }
+}
+
+impl From<ProjectMeta> for RecentMeta {
+    fn from(meta: ProjectMeta) -> Self {
+        Self {
+            id: meta.id,
+            name: meta.name,
+            description: meta.description,
+            created_at: meta.created_at,
+            total_records: meta.total_records,
+            flagged_records: meta.flagged_records,
+            source_sha256: meta.source_sha256,
+            source_file_name: meta.source_file_name,
+            source_path: meta.source_path,
+            created_with_version: meta.created_with_version,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ts_rs::TS)]
+pub struct LogColumn {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Serialize, ts_rs::TS)]
+pub struct LogSchema {
+    pub columns: Vec<LogColumn>,
+    pub column_kinds: HashMap<String, String>,
 }
 
 /// Rebuildable view settings for one project.

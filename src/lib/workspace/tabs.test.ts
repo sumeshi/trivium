@@ -316,7 +316,8 @@ test("saving one field preserves independently refreshed metadata in Recent", as
   assert.deepEqual(get(controller.state).projectDetail?.column_kinds, { c1: "datetime", c2: "datetime" });
   controller.updateSummary({ projectId: "a", description: "Edited" });
   assert.equal(recent().flagged_records, 25);
-  assert.deepEqual(recent().datetime_formats, datetimeFormats);
+  assert.ok(!("datetime_formats" in recent()));
+  assert.deepEqual(get(controller.state).projectDetail?.project.meta.datetime_formats, datetimeFormats);
   const before = get(controller.state).projectDetail;
   controller.updateSummary({ projectId: "a", flagged: 0 });
   assert.equal(recent().flagged_records, 0);

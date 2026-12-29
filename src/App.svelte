@@ -807,8 +807,7 @@ The project stays in Recent either way.`,
               on:openLogResults={event => openLogResults(event.detail)}
               canSearchLogs={tabs.some(isSourceLog)}
               getOpenLogs={() => tabs.map(({ id, temporary }) => ({
-                id, name: tabName(id), temporary,
-                columnsMeta: projectsById.get(id)!.meta.columns, view: sessions.get(id)?.view,
+                id, name: tabName(id), temporary, view: sessions.get(id)?.view,
               }))}
               {backend}
               closing={closing || !closeReady || tabSaveCheck?.targets.has($projectState.selectedProjectId) === true}

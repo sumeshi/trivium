@@ -72,7 +72,7 @@ def _import(web, path: Path, total: int, created: list[dict]) -> dict:
     assert meta["total_records"] == total
     assert meta["source_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest(), meta
     web.applied(projectId=meta["id"])
-    return meta
+    return web.command("load_project", {"projectId": meta["id"]}, request=True)["project"]["meta"]
 
 
 def _values(web, meta: dict) -> list[list[str | None]]:

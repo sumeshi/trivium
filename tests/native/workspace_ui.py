@@ -79,7 +79,7 @@ IPC_COMMANDS = frozenset({
     "preview_datetime_format", "save_datetime_format", "cancel_operation_request",
     "list_formats", "save_format", "delete_format", "extract_values",
     "import_wallpaper", "load_wallpaper", "clear_wallpaper", "save_theme_profile",
-    "list_projects", "create_project", "delete_project", "project_exists", "load_project", "load_column_kinds", "query_project_rows",
+    "list_projects", "create_project", "delete_project", "project_exists", "load_project", "load_log_schema", "query_project_rows",
     "locate_project_row", "get_cell", "get_row_cells", "get_row_time_columns", "get_comparison_rows", "cancel_request_jobs",
     "save_iocs", "import_iocs", "export_iocs", "update_flag", "export_project", "save_project_description",
     "column_stats", "histogram", "group_tree", "open_group_csv", "open_nearby_csv", "count_log", "open_logs_csv",

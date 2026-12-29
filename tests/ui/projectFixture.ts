@@ -1,0 +1,15 @@
+import type { LoadProjectResponse, RecentProject } from "../../src/lib/types.ts";
+
+export function summary(id: string, name = id): RecentProject {
+  return { meta: {
+    id, name, source_file_name: name, description: null, source_sha256: null, source_path: null,
+    created_with_version: "0.9.0", created_at: "2026-11-15", total_records: 2, flagged_records: 0,
+  } };
+}
+
+export function detail({ meta }: RecentProject): LoadProjectResponse {
+  return {
+    project: { meta: { ...meta, source_format: null, source_size: null, has_json_types: false, columns: [] } },
+    columns: [], column_max_chars: {}, column_kinds: {}, iocs: [],
+  };
+}

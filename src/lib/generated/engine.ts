@@ -172,9 +172,12 @@ has_json_types: boolean, columns: Array<ColumnMeta>,
  * Materialized JSON parents and retained children, deepest first.
  */
 json_parents?: Array<JsonParent>, datetime_formats?: { [key in string]?: string }, };
-export type ProjectSummary = { meta: ProjectMeta, };
+export type RecentMeta = { id: string, name: string, description: string | null, created_at: string, total_records: number, flagged_records: number, source_sha256: string | null, source_file_name: string | null, source_path: string | null, created_with_version: string, };
+export type ProjectSummary<M = ProjectMeta> = { meta: M, };
+export type LogColumn = { id: string, label: string, };
+export type LogSchema = { columns: Array<LogColumn>, column_kinds: { [key in string]?: string }, };
 export type ProjectWarning = { project_id: string | null, message: string, };
-export type ProjectListing = { projects: Array<ProjectSummary>, warnings: Array<ProjectWarning>, };
+export type ProjectListing<M = ProjectMeta> = { projects: Array<ProjectSummary<M>>, warnings: Array<ProjectWarning>, };
 export type GroupSortKey = "count" | "name";
 export type GroupSortDirection = "asc" | "desc";
 export type SavedGroupNode = { label: string, valueKind?: CellKind, quoted?: boolean, range?: GroupTimeRange, };
@@ -241,7 +244,7 @@ export type IocEntry = { flag: string, tag: string, query: string, cell?: IocCel
 pendingApply?: boolean, };
 export type ExpectedIocs = Array<IocEntry> | string;
 export type IocLoadError = { message: string, revision: string, };
-export type LoadProjectResponse = { project: ProjectSummary, read_only?: boolean,
+export type LoadProjectResponse = { project: ProjectSummary<ProjectMeta>, read_only?: boolean,
 /**
  * Data column ids in source order.
  */

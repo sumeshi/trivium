@@ -6,7 +6,7 @@ import type { OpenLogsPayload } from '../generated/engine';
 import { createExtractScan } from '../patterns/extractScan.ts';
 import type { ExtractIntent } from '../patterns/extractTypes';
 import type { createProjectController } from '../stores/projects';
-import type { ProjectSummary } from '../types';
+import type { RecentProject } from '../types';
 import { showToast } from '../utils/toast.ts';
 import { acceptSave } from './saveDrain.ts';
 
@@ -49,7 +49,7 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
     return true;
   }
 
-  async function publish(result: ProjectSummary, source: Pending | null) {
+  async function publish(result: RecentProject, source: Pending | null) {
     const id = result.meta.id;
     if (nav.closing() || (source && (get(pending) !== source || !checkSources(source.dependencies)))) {
       await backend.deleteProject(id);
@@ -80,7 +80,7 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
     } catch (error) { report(errorMessage(error, 'Could not start extraction.')); }
   }
 
-  async function open(args: OpenGroupCsvArgs | OpenLogsPayload | NearbyIntent, label: Pending['label'], generate: (id: string) => Promise<ProjectSummary>) {
+  async function open(args: OpenGroupCsvArgs | OpenLogsPayload | NearbyIntent, label: Pending['label'], generate: (id: string) => Promise<RecentProject>) {
     const { projectId } = args;
     const dependencies = new Set([projectId, ...analysisSourceIds(args)]);
     if (nav.editsBlocked() || !checkSources(dependencies)) return;

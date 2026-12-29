@@ -27,7 +27,7 @@ def verify_bookmarks(web, data: dict, root: Path, report: dict) -> None:
         writer.writerow(["source_id", "score", "cohort"])
         writer.writerows((f"r-{number:07d}", number, "keep" if number % 2 == 0 else "drop")
                          for number in range(1, 513))
-    case = web.command("create_project", {"path": str(source)})["meta"]
+    case = web.create_project_with_details(source)["meta"]
     key = case["id"]
     score = next(column["id"] for column in case["columns"] if column["source"] == "score")
     lower_bookmarks = list(range(102, 0, -2))

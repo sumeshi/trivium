@@ -5,26 +5,25 @@ import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { createBackend, type Backend, type CreateProjectArgs } from '../backend.ts';
 import { createProjectController } from '../stores/projects.ts';
 import { defaultImportOptions, delimiterLabel, importNeedsAttention, importReportSummary } from './importOptions.ts';
-import type { ImportOptions, ImportReport, LoadProjectResponse, ProjectListing, ProjectSummary } from '../types';
+import type { ImportOptions, ImportReport, ProjectListing, RecentProject } from '../types';
+import { detail, summary } from '../../../tests/ui/projectFixture.ts';
 import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 
 function fixture(onCreate?: (args: CreateProjectArgs) => void) {
   const calls: CreateProjectArgs[] = [];
-  const projects: ProjectSummary[] = [];
+  const projects: RecentProject[] = [];
   let failure = false;
   const backend = {
     createProject: async (args: CreateProjectArgs) => {
       calls.push(structuredClone(args));
       onCreate?.(args);
       if (failure) throw new Error('Unreadable source record');
-      const project: ProjectSummary = { meta: { description: null, source_sha256: null, source_file_name: null, source_format: null, source_size: null, source_path: null, created_with_version: "0.8.0", has_json_types: false, columns: [], id: String(projects.length), name: args.path!,
-        created_at: '2026-11-26', total_records: 2, flagged_records: 0 } };
+      const project = summary(String(projects.length), args.path!);
       projects.push(project);
       return project;
     },
     listProjects: async (): Promise<ProjectListing> => ({ projects, warnings: [] }),
-    loadProject: async (id: string): Promise<LoadProjectResponse> => ({ project: projects.find(p => p.meta.id === id)!,
-      columns: [], column_max_chars: {}, column_kinds: {}, iocs: [] }),
+    loadProject: async (id: string) => detail(projects.find(p => p.meta.id === id)!),
   } as Backend;
   return { controller: createProjectController(backend), calls, fail: (next: boolean) => { failure = next; } };
 }

@@ -36,8 +36,8 @@ assert.equal(pendingSearch().length,1);
 assert.equal(get(workspace.appliedFilters).search,'');
 const snapshot=project.snapshotSession();
 const {configureLog}=await import('./src/lib/analysis/logs.ts');
-const log=await configureLog(backend,{id:snapshot.projectId,view:snapshot.view,
-  columnsMeta:detail.columns.map(id=>({id,label:id}))},detail.column_kinds);
+const log=await configureLog(backend,{id:snapshot.projectId,view:snapshot.view},
+  {columns:detail.columns.map(id=>({id,label:id})),column_kinds:detail.column_kinds});
 assert.equal(log.filters.search,'allowed');
 assert.deepEqual(log.filters.searchColumns,['c2']);
 assert.deepEqual(log.filters.condition,get(workspace.conditionPayload));

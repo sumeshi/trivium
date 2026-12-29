@@ -7,8 +7,8 @@ import { waitForWorkspaceSave } from "../workspace/session.ts";
 import { effectiveSearchColumns, emptyFilters, queryFilters } from "../filters/searchScope.ts";
 import type { RowSnapshot } from "../table/selection";
 import type { Backend } from "../backend";
-import type { ColumnMeta, LogInput, LogLiteral } from "../generated/engine";
-import type { LoadProjectResponse, ViewState } from "../types";
+import type { LogInput, LogLiteral, LogSchema } from "../generated/engine";
+import type { ViewState } from "../types";
 import { columnPickerLabels } from "../columns/columnLabelFilter.ts";
 import { displayColumnOrder } from "../columns/columnLayoutActions.ts";
 import { datetimeAnalysisColumns } from "./analysisColumns.ts";
@@ -20,7 +20,6 @@ export type { RowTarget } from "../generated/engine";
 export interface OpenLog {
   id: string;
   name: string;
-  columnsMeta: ColumnMeta[];
   view?: ViewState;
   matchCount?: number;
   temporary?: boolean;
@@ -51,8 +50,8 @@ export async function scanLogs<T extends OpenLog, R>(
 }
 
 export async function configureLog(api: Pick<Backend, "loadViewState">, log: OpenLog,
-  kinds: LoadProjectResponse["column_kinds"]) {
-  const ids = log.columnsMeta.map(c => c.id);
+  schema: LogSchema) {
+  const ids = schema.columns.map(c => c.id);
   let state = log.view;
   const unavailable = "Open this tab first to review its saved settings.";
   if (!state && !log.temporary) {
@@ -71,10 +70,10 @@ export async function configureLog(api: Pick<Backend, "loadViewState">, log: Ope
   const filters = view ? queryFilters({
     ...view, searchColumns, condition,
   }) : emptyFilters();
-  const labels = columnPickerLabels(log.columnsMeta);
+  const labels = columnPickerLabels(schema.columns);
   const columns = displayColumnOrder(ids, view?.columnOrder ?? []);
   const hidden = new Set(view?.hiddenColumns);
-  const times = datetimeAnalysisColumns(columns, kinds);
+  const times = datetimeAnalysisColumns(columns, schema.column_kinds);
   const visibleTime = times.inferred.find(id => !hidden.has(id));
   let events: { time: string; columns: string[] } | undefined;
   return {

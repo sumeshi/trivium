@@ -4,20 +4,20 @@ import { errorMessage, isJobCancelled } from "../errors.ts";
 import { visibleLabel } from "../ipcValues.ts";
 import { logLabels } from "../utils/logLabels.ts";
 import type { Backend, DateTimeFormatEdit } from "../backend";
-import type { ImportOptions, IocEntry, LoadProjectResponse, ProjectListing, ProjectSummary } from "../types";
+import type { ImportOptions, IocEntry, LoadProjectResponse, ProjectListing, RecentProject } from "../types";
 import { createImportPreview } from "../imports/importPreview.ts";
 import {
   columnLayout, createColumnPool, defaultImportOptions, importFileName, isCsvSource,
   recheckedSelection, withImportColumns, type ImportColumns,
 } from "../imports/importOptions.ts";
 
-type MetadataPatch = Partial<Pick<ProjectSummary["meta"], "description" | "flagged_records" | "datetime_formats">>;
+type MetadataPatch = Partial<Pick<RecentProject["meta"], "description" | "flagged_records">>;
 type ListEdits = { patches: Map<string, MetadataPatch>; removed: Set<string> };
-type OpenHashes = Map<string, ProjectSummary["meta"]>;
+type OpenHashes = Map<string, RecentProject["meta"]>;
 
-export type WorkspaceProject = ProjectSummary & { temporary?: true };
+export type WorkspaceProject = RecentProject & { temporary?: true };
 
-function dateTimeKinds(detail: LoadProjectResponse, formats: MetadataPatch["datetime_formats"]) {
+function dateTimeKinds(detail: LoadProjectResponse, formats: LoadProjectResponse["project"]["meta"]["datetime_formats"]) {
   const kinds = { ...detail.column_kinds, ...detail.inferred_column_kinds };
   const inferred: LoadProjectResponse["column_kinds"] = {};
   for (const id of Object.keys(formats ?? {})) {
@@ -29,7 +29,7 @@ function dateTimeKinds(detail: LoadProjectResponse, formats: MetadataPatch["date
   return { column_kinds: kinds, inferred_column_kinds: inferred };
 }
 
-function patchSummary(project: WorkspaceProject, patch?: MetadataPatch): WorkspaceProject {
+function patchSummary<T extends RecentProject>(project: T, patch?: MetadataPatch): T {
   if (!patch || (Object.keys(patch) as (keyof MetadataPatch)[]).every(key => project.meta[key] === patch[key])) return project;
   return { ...project, meta: { ...project.meta, ...patch } };
 }
@@ -68,7 +68,7 @@ export interface ProjectImportFailure {
 }
 
 export interface ProjectImportResult {
-  imported: ProjectSummary[];
+  imported: RecentProject[];
   failures: ProjectImportFailure[];
   cancelled: boolean;
   openError?: string;
@@ -354,7 +354,7 @@ export function createProjectController(backend: Backend, {
     return read;
   }
 
-  function rememberHash(hashes: OpenHashes, { meta }: ProjectSummary) {
+  function rememberHash(hashes: OpenHashes, { meta }: RecentProject) {
     const hash = meta.source_sha256;
     if (hash) hashes.set(hash, meta);
   }
@@ -368,7 +368,7 @@ export function createProjectController(backend: Backend, {
     return hashes;
   }
 
-  function duplicatePrompt(hashes: OpenHashes, { meta }: ProjectSummary) {
+  function duplicatePrompt(hashes: OpenHashes, { meta }: RecentProject) {
     const hash = meta.source_sha256;
     const match = hash && hashes.get(hash);
     if (!match || !confirmDuplicate) return;
@@ -438,10 +438,10 @@ export function createProjectController(backend: Backend, {
   }
 
   /** A generated CSV is already imported; opening it needs no second import. */
-  async function adoptTemporaryProject(summary: ProjectSummary, activate = true) {
+  async function adoptTemporaryProject(summary: RecentProject, activate = true) {
     const id = summary.meta.id;
     if (disposed) { await backend.deleteProject(id); return; }
-    const snapshot = { ...structuredClone(summary), temporary: true as const };
+    const snapshot = { meta: { ...summary.meta }, temporary: true as const };
     state.update(value => ({ ...value, projects: [snapshot, ...value.projects.filter(project => project.meta.id !== id)],
       openProjectIds: value.openProjectIds.includes(id) ? value.openProjectIds : [...value.openProjectIds, id] }));
     if (activate) await selectProject(id);
@@ -497,7 +497,7 @@ export function createProjectController(backend: Backend, {
     const paths = [...current.pendingFilePaths];
     const importOptions = { ...current.pendingImportOptions };
     const result: ProjectImportResult = { imported: [], failures: [], cancelled: false };
-    const tabs = new Map<string, ProjectSummary>();
+    const tabs = new Map<string, RecentProject>();
     let published = 0, publishedProjects = 0;
     // Publish the first file immediately, then double the batch size to bound list copies.
     function publish() {
@@ -708,7 +708,9 @@ export function createProjectController(backend: Backend, {
     return { adjacentLoadFailed };
   }
 
-  function patchActiveProject(projectId: string | undefined, patch: MetadataPatch) {
+  function updateSummary(payload: { projectId?: string; flagged: number } | { projectId: string; description: string | null }) {
+    const { projectId } = payload;
+    const patch = "flagged" in payload ? { flagged_records: payload.flagged } : { description: payload.description };
     const value = get(state);
     const { projectDetail: detail, selectedProjectId: id } = value;
     if (!detail || !id || (projectId && projectId !== id)) return;
@@ -721,15 +723,9 @@ export function createProjectController(backend: Backend, {
     if (project === detail.project && updated === listed) return;
     state.set({
       ...value,
-      projectDetail: project === detail.project ? detail : { ...detail, project,
-        ...("datetime_formats" in patch && dateTimeKinds(detail, patch.datetime_formats)) },
+      projectDetail: project === detail.project ? detail : { ...detail, project },
       projects: updated && updated !== listed ? value.projects.map(item => item === listed ? updated : item) : value.projects,
     });
-  }
-
-  function updateSummary(payload: { projectId?: string; flagged: number } | { projectId: string; description: string | null }) {
-    patchActiveProject(payload.projectId, "flagged" in payload
-      ? { flagged_records: payload.flagged } : { description: payload.description });
   }
 
   function dispose() {
@@ -760,7 +756,13 @@ export function createProjectController(backend: Backend, {
     const read = detailRead;
     const { datetimeFormats } = await backend.saveDateTimeFormat(edit);
     if (disposed || read !== detailRead) return;
-    patchActiveProject(edit.projectId, { datetime_formats: datetimeFormats ?? undefined });
+    const detail = get(state).projectDetail;
+    if (detail?.project.meta.id !== edit.projectId) return;
+    const formats = datetimeFormats ?? undefined;
+    const meta = { ...detail.project.meta, datetime_formats: formats };
+    state.update(value => ({ ...value, projectDetail: {
+      ...detail, project: { meta }, ...dateTimeKinds(detail, formats),
+    } }));
   }
 
   return {

@@ -246,23 +246,26 @@ impl ProjectsStore {
     }
 
     pub fn try_all(&self) -> Result<Vec<ProjectMeta>> {
-        let (projects, warnings) = self.scan_projects()?;
+        let mut projects = Vec::new();
+        let warnings = self.scan_projects(|meta| projects.push(meta))?;
         if let Some(warning) = warnings.first() {
             bail!("{}", warning.message);
         }
         Ok(projects)
     }
 
-    pub(crate) fn scan_projects(&self) -> Result<(Vec<ProjectMeta>, Vec<ProjectWarning>)> {
+    pub(crate) fn scan_projects(
+        &self,
+        mut visit: impl FnMut(ProjectMeta),
+    ) -> Result<Vec<ProjectWarning>> {
         let root = self.checked_projects_root()?;
         self.cleanup_staging_workspaces();
         self.cleanup_temporary_leases();
-        let mut projects = Vec::new();
         let mut warnings = Vec::new();
         for entry in fs::read_dir(root)? {
             let entry = entry?;
             match read_saved_case(&entry) {
-                Ok(Some(meta)) => projects.push(meta),
+                Ok(Some(meta)) => visit(meta),
                 Ok(None) => (),
                 // A concurrent delete moves the whole directory out of projects.
                 Err(_) if matches!(entry.path().try_exists(), Ok(false)) => continue,
@@ -278,7 +281,7 @@ impl ProjectsStore {
                 }),
             }
         }
-        Ok((projects, warnings))
+        Ok(warnings)
     }
 
     pub fn try_find(&self, id: &Uuid) -> Result<Option<ProjectMeta>> {

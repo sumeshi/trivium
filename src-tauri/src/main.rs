@@ -82,7 +82,7 @@ fn main() {
             export_import_report,
             delete_project,
             project_exists,
-            load_column_kinds,
+            load_log_schema,
             load_project,
             save_project_description,
             preview_datetime_format,

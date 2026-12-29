@@ -41,32 +41,32 @@ const savedView: ViewState = {
 };
 
 test("unvisited tabs use saved filters and visibility without silently widening an unreadable view", async () => {
-  const kinds = { time: "datetime" } as const;
-  const tab = { id: "a", name: "a", columnsMeta: columns("time", "ip", "user") };
+  const schema = { columns: columns("time", "ip", "user"), column_kinds: { time: "datetime" } };
+  const tab = { id: "a", name: "a" };
   let status: LoadViewStateResult["status"] = "ok";
   const api = { loadViewState: async () => ({ status, revision: "1", state: status === "ok" ? savedView : null }) };
-  const log = await configureLog(api, tab, kinds);
+  const log = await configureLog(api, tab, schema);
   assert.deepEqual(log.eventColumns(), ["user", "ip"]);
   assert.deepEqual([...log.hidden], ["ip"]);
   assert.deepEqual(log.filters, { search: "alice", searchColumns: ["user"], flagFilter: "critical", bookmarkedOnly: true, condition: null });
   status = "missing";
-  assert.equal((await configureLog(api, tab, kinds)).filterSummary.active, false);
+  assert.equal((await configureLog(api, tab, schema)).filterSummary.active, false);
   status = "unreadable";
-  await assert.rejects(configureLog(api, tab, kinds), /saved settings/);
+  await assert.rejects(configureLog(api, tab, schema), /saved settings/);
   const temporary = await configureLog({ loadViewState: async () => assert.fail("temporary tabs have no saved view") },
-    { ...tab, temporary: true }, kinds);
+    { ...tab, temporary: true }, schema);
   assert.equal(temporary.enabled, false);
   assert.equal(temporary.filterSummary.active, false);
 });
 
 test("configureLog drops idle search columns but keeps them for an unscoped rule", async () => {
-  const kinds = {} as const;
-  const tab = { id: "a", name: "a", columnsMeta: columns("c1", "c2") };
+  const schema = { columns: columns("c1", "c2"), column_kinds: {} };
+  const tab = { id: "a", name: "a" };
   const idleView: ViewState = { ...savedView, columnOrder: ["c1", "c2"], hiddenColumns: [], search: "",
     searchColumns: ["c2"], flagFilter: "all", bookmarkedOnly: false, condition: null };
   const idle = await configureLog({
     loadViewState: async () => ({ status: "ok", revision: "1", state: idleView }),
-  }, tab, kinds);
+  }, tab, schema);
   assert.deepEqual(idle.filters.searchColumns, []);
   assert.equal(idle.filterSummary.active, false);
 
@@ -78,16 +78,16 @@ test("configureLog drops idle search columns but keeps them for an unscoped rule
   };
   const ruled = await configureLog({
     loadViewState: async () => ({ status: "ok", revision: "1", state: unscopedView }),
-  }, tab, kinds);
+  }, tab, schema);
   assert.deepEqual(ruled.filters.searchColumns, ["c2"]);
   assert.equal(ruled.filterSummary.active, true);
 });
 
 test("timeline prefers a visible timestamp and leaves logs with only hidden timestamps unchecked", async () => {
-  const kinds = { sent: "datetime", received: "datetime" } as const;
-  const tab = { id: "a", name: "vpn", columnsMeta: columns("sent", "received", "message"), view: { ...savedView, searchColumns: [], columnOrder: undefined, hiddenColumns: ["sent"] } };
+  const schema = { columns: columns("sent", "received", "message"), column_kinds: { sent: "datetime", received: "datetime" } };
+  const tab = { id: "a", name: "vpn", view: { ...savedView, searchColumns: [], columnOrder: undefined, hiddenColumns: ["sent"] } };
   const api = { loadViewState: async () => assert.fail("use the open tab") };
-  const log = await configureLog(api, tab, kinds);
+  const log = await configureLog(api, tab, schema);
   assert.equal(log.time, "received");
   assert.equal(log.enabled, true);
   assert.deepEqual(log.times, { inferred: ["sent", "received"], other: ["message"] });
@@ -99,10 +99,10 @@ test("timeline prefers a visible timestamp and leaves logs with only hidden time
   assert.deepEqual(log.eventColumns(), ["received", "message"]);
   assert.deepEqual(tab.view.hiddenColumns, ["sent"]);
   tab.view.hiddenColumns.push("received");
-  const hidden = await configureLog(api, tab, kinds);
+  const hidden = await configureLog(api, tab, schema);
   assert.equal(hidden.enabled, false);
   assert.equal(hidden.time, "sent");
-  const mixed = await configureLog(api, tab, { sent: "string" });
+  const mixed = await configureLog(api, tab, { ...schema, column_kinds: { sent: "string" } });
   assert.equal(mixed.enabled, false);
   assert.equal(mixed.time, "");
   assert.deepEqual(mixed.times.other, ["sent", "received", "message"]);
@@ -206,7 +206,7 @@ test("comparison retains the full text when an edit exceeds the detailed diff bu
 
 test("cross-log searches keep their initial scope and merge only hits even as tabs open", () => runSvelteTest(String.raw`
 globalThis.__workspace={createReadScope:()=>({run:(_key,_api,work)=>work('id'),dispose(){}})};
-const logs=['empty','temporary','error','first','last'].map(id=>({id,name:id,columnsMeta:[],temporary:id==='temporary'}));
+const logs=['empty','temporary','error','first','last'].map(id=>({id,name:id,temporary:id==='temporary'}));
 const reads=[];
 const backend={countLog:async ({projectId})=>{
   reads.push(projectId);
@@ -219,7 +219,7 @@ let merged;
 panel.$on('merge',e=>merged=e.detail);
 try {
   await new Promise(resolve=>setImmediate(resolve));await tick();
-  panel.$set({logs:[...logs,{id:'added',name:'added',columnsMeta:[]}]});
+  panel.$set({logs:[...logs,{id:'added',name:'added'}]});
   await tick();
   const state=panel.$capture_state();
   assert.deepEqual(reads,['empty','error','first','last']);
@@ -234,11 +234,14 @@ try {
 
 test("timeline isolates unavailable logs and only recounts changed sources", () => runSvelteTest(String.raw`
 const reads = [];
-const detail = id => ({project:{meta:{id}},columns:['t','u','host','client','msg','ip','id','os'],column_kinds:{t:'datetime',u:'datetime'}});
+const schema = {columns:['t','u','host','client','msg','ip','id','os'].map(id=>({id,label:id})),column_kinds:{t:'datetime',u:'datetime'}};
+const detail = id => ({project:{meta:{id,columns:schema.columns}},column_kinds:schema.column_kinds});
+const loaded=[];
 const backend = {
-  loadColumnKinds: async id => {
+  loadLogSchema: async id => {
+    loaded.push(id);
     if(id==='broken') throw Error('cannot open');
-    return detail(id).column_kinds;
+    return schema;
   },
   countLog: async ({projectId, time}) => {
     reads.push(projectId);
@@ -246,7 +249,7 @@ const backend = {
     return {expectedCount:projectId==='last'?0:2};
   },
 };
-const logs=['first','broken','retry','last'].map(id=>({id,name:id,columnsMeta:detail(id).columns.map(id=>({id,label:id})),view:{
+const logs=['first','broken','retry','last'].map(id=>({id,name:id,view:{
   hiddenColumns:[],columnWidths:{},logicalRow:0,sortKey:null,sortDirection:"asc",
   search:'',flagFilter:'all',bookmarkedOnly:false,searchColumns:[],condition:null,
 }}));
@@ -267,6 +270,7 @@ try {
   await new Promise(resolve=>setImmediate(resolve));await tick();
   assert.equal(typeof timer,'function','mounting the timeline loads sources and schedules counts');
   await timer();await tick();
+  assert.deepEqual(loaded,['broken','retry','last']);
   assert.deepEqual(state().unavailable,[{name:'broken',error:'cannot open'}]);
   const renderRow=await renderTemplate('investigation/LogResultRow');
   const failed=renderRow({result:state().preview.get('retry'),name:'retry',kind:'events'});
@@ -307,20 +311,21 @@ test('changing another log keeps the current count, while changing its own scope
 const {createOwnedRequests}=await import('./src/lib/workspace/requests.ts');
 globalThis.__workspace={createReadScope:createOwnedRequests};
 const kinds={sent:'datetime',received:'datetime'};
-const logs=['a','b'].map(id=>({id,name:id,columnsMeta:Object.keys(kinds).map(id=>({id,label:id})),view:{
+const columns=Object.keys(kinds).map(id=>({id,label:id}));
+const logs=['a','b'].map(id=>({id,name:id,view:{
   hiddenColumns:[],columnWidths:{},logicalRow:0,sortKey:null,sortDirection:'asc',
   search:'vpn',flagFilter:'all',bookmarkedOnly:false,searchColumns:[],condition:null,
 }}));
 const reads=[],cancelled=[];
 const backend={
-  loadColumnKinds:async()=>kinds,
+  loadLogSchema:async()=>({columns,column_kinds:kinds}),
   countLog:args=>new Promise(resolve=>reads.push({...args,resolve})),
   cancelRequest:async id=>cancelled.push(id),
 };
 let timer;
 globalThis.setTimeout=fn=>{timer=fn;};
 const panel=await mountHeadless(await compileHeadless('investigation/LogOptions'),{
-  projectDetail:{project:{meta:{id:'a'}},column_kinds:kinds},logs,backend,
+  projectDetail:{project:{meta:{id:'a',columns}},column_kinds:kinds},logs,backend,
 });
 const state=panel.$capture_state;
 const change=async(id,patch)=>{

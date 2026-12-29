@@ -3,7 +3,7 @@ use tauri::State;
 use crate::{commands::job::run_job_with_request, state::AppState};
 use trivium_engine::{
     jobs::JobKind,
-    models::ProjectSummary,
+    models::RecentProject,
     ops::extract::{self, ExtractPayload},
 };
 
@@ -14,11 +14,11 @@ pub async fn extract_values(
     state: State<'_, AppState>,
     payload: ExtractPayload,
     request_id: Option<String>,
-) -> Result<ProjectSummary, String> {
+) -> Result<RecentProject, String> {
     let store = state.projects.clone();
     let project = Some(payload.project_id);
     run_job_with_request(app, JobKind::Analysis, project, request_id, move |job| {
-        extract::extract_values(&store, payload, &job)
+        extract::extract_values(&store, payload, &job).map(RecentProject::from)
     })
     .await
 }

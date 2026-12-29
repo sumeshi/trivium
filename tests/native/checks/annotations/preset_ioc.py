@@ -164,7 +164,7 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
     source = root / f"preset-ioc-{uuid.uuid4().hex[:8]}.csv"
     source.write_text("host,message,score\nalpha,beacon,1\nbeta,clear,2\ngamma,beacon,3\n", encoding="utf-8")
     original_source = source.read_bytes()
-    case = web.command("create_project", {"path": str(source)})
+    case = web.create_project_with_details(source)
     project_id = case["meta"]["id"]
     columns = case["meta"]["columns"]
     ids = {column["source"]: column["id"] for column in columns}

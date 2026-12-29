@@ -32,7 +32,8 @@ import type {
   QuerySpec,
   TimeAnalysis,
   ProjectRow,
-  ProjectSummary,
+  ProjectListing,
+  RecentProject,
   ViewState,
   ImportOptions,
   ImportPreview,
@@ -336,7 +337,7 @@ class NativeBackend {
     );
   }
 
-  extractValues(args: Wire.ExtractPayload & RequestOwned): Promise<ProjectSummary> {
+  extractValues(args: Wire.ExtractPayload & RequestOwned): Promise<RecentProject> {
     return this.openAnalysisCsv("extract_values", args, "Extraction");
   }
 
@@ -344,25 +345,25 @@ class NativeBackend {
     command: "extract_values" | "open_group_csv" | "open_nearby_csv" | "open_logs_csv",
     args: (Wire.ExtractPayload | OpenGroupCsvArgs | NearbyIntent | Wire.OpenLogsPayload) & RequestOwned,
     label: AnnotationReadLabel,
-  ): Promise<ProjectSummary> {
+  ): Promise<RecentProject> {
     const { requestId, ...payload } = structuredClone(args);
     const sources = analysisSourceIds(payload);
     return this.pendingAnalysisReads.run(requestId, signal => {
-      const read = () => invokeOwned<ProjectSummary>(command, { payload }, { requestId })
+      const read = () => invokeOwned<RecentProject>(command, { payload }, { requestId })
         .catch(error => rethrowConflict(signal?.aborted ? [] : sources, error));
       return queueAnnotationRead(sources, read, label, signal);
     });
   }
 
-  listProjects(): Promise<Wire.ProjectListing> {
+  listProjects(): Promise<ProjectListing> {
     return invoke("list_projects");
   }
 
-  createProject(args: CreateProjectArgs): Promise<ProjectSummary> {
+  createProject(args: CreateProjectArgs): Promise<RecentProject> {
     if (!args.path) {
       return Promise.reject(new Error("Path is required to create a project."));
     }
-    return acceptSave(() => invokeOwned<ProjectSummary>("create_project", {
+    return acceptSave(() => invokeOwned<RecentProject>("create_project", {
       payload: {
         path: args.path,
         description: args.description ?? null,
@@ -424,8 +425,8 @@ class NativeBackend {
     });
   }
 
-  loadColumnKinds(projectId: string, requestId?: string): Promise<LoadProjectResponse["column_kinds"]> {
-    return invoke("load_column_kinds", { request: { projectId }, requestId });
+  loadLogSchema(projectId: string, requestId?: string): Promise<Wire.LogSchema> {
+    return invoke("load_log_schema", { request: { projectId }, requestId });
   }
 
   loadProject(projectId: string, requestId?: string): Promise<LoadProjectResponse> {
@@ -518,7 +519,7 @@ class NativeBackend {
     return invokePayload("group_tree", args);
   }
 
-  openGroupCsv(args: OpenGroupCsvArgs): Promise<ProjectSummary> {
+  openGroupCsv(args: OpenGroupCsvArgs): Promise<RecentProject> {
     return this.openAnalysisCsv("open_group_csv", args, "Grouping");
   }
 
@@ -529,11 +530,11 @@ class NativeBackend {
     });
   }
 
-  openLogsCsv(args: Wire.OpenLogsPayload & RequestOwned): Promise<ProjectSummary> {
+  openLogsCsv(args: Wire.OpenLogsPayload & RequestOwned): Promise<RecentProject> {
     return this.openAnalysisCsv("open_logs_csv", args, "Log results");
   }
 
-  openNearbyCsv(args: NearbyIntent & RequestOwned): Promise<ProjectSummary> {
+  openNearbyCsv(args: NearbyIntent & RequestOwned): Promise<RecentProject> {
     return this.openAnalysisCsv("open_nearby_csv", args, "Nearby events");
   }
 

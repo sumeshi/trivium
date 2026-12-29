@@ -376,7 +376,7 @@ def verify_ioc_line_endings(web, root: Path, return_to: str, report: dict) -> No
     source = root / f"ioc-line-endings-{uuid.uuid4().hex[:8]}.jsonl"
     original, expected, decoy = "first\r\nsecond", "first\r\nsecondx", "first\nsecondx"
     source.write_text("".join(json.dumps({"message": text}) + "\n" for text in [expected, decoy, original]))
-    owner = web.command("create_project", {"path": str(source)})["meta"]
+    owner = web.create_project_with_details(source)["meta"]
     project_id, column = owner["id"], owner["columns"][0]["id"]
     rule = {"flag": "critical", "tag": original, "query": "", "cell": {"column": column, "value": original}}
     web.command("save_iocs", {"projectId": project_id, "entries": [{**rule, "pendingApply": True}], "expected": []})
@@ -443,7 +443,7 @@ def verify_cell_iocs(web, data, root: Path, evidence: Path, report: dict, picker
         out.writerow(["source_id", "message", "other", "cohort"])
         out.writerows([["r0", raw, "decoy", "keep"], ["r1", raw + " suffix", "decoy", "keep"],
                        ["r2", "ordinary", raw, "keep"], ["r3", raw, "decoy", "hide"]])
-    case = web.command("create_project", {"path": str(source)})
+    case = web.create_project_with_details(source)
     owner = case["meta"]["id"]
     ids = {column["source"]: column["id"] for column in case["meta"]["columns"]}
     rows = lambda: web.command("query_project_rows", {"projectId": owner, "offset": 0, "limit": 10})["rows"]

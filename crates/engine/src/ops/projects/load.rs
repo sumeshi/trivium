@@ -6,7 +6,7 @@ use crate::{
     error::AppError,
     ioc::read_ioc_rules,
     jobs::JobContext,
-    models::{LoadProjectResponse, ProjectSummary},
+    models::{LoadProjectResponse, LogColumn, LogSchema, ProjectSummary},
     store::ProjectsStore,
 };
 
@@ -20,16 +20,27 @@ pub fn load_project(
     load_project_with_job(store, request, &JobContext::none())
 }
 
-pub fn load_column_kinds_with_job(
+pub fn load_log_schema_with_job(
     store: &ProjectsStore,
     project_id: Uuid,
     job: &JobContext,
-) -> Result<HashMap<String, String>, AppError> {
+) -> Result<LogSchema, AppError> {
     job.check_cancelled()?;
     let mut data = store.open_project_data(&project_id)?;
     let (profile, _) = load_profile(&mut data, job)?;
     data.db.finish_read()?;
-    Ok(effective_kinds(&data.meta, profile.kinds))
+    Ok(LogSchema {
+        column_kinds: effective_kinds(&data.meta, profile.kinds),
+        columns: data
+            .meta
+            .columns
+            .into_iter()
+            .map(|column| LogColumn {
+                id: column.id,
+                label: column.label,
+            })
+            .collect(),
+    })
 }
 
 pub fn load_project_with_job(

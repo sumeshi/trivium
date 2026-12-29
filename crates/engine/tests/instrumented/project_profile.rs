@@ -15,7 +15,7 @@ use trivium_engine::{
     ops::projects::{
         create_project,
         datetime_format::{save_datetime_format, DateTimeFormatRequest},
-        load_column_kinds_with_job, load_project_with_job, ProjectRequest,
+        list_recent_projects, load_log_schema_with_job, load_project_with_job, ProjectRequest,
     },
     project_io::{
         project_full_reads, project_read_stats, reset_project_read_counters, PROJECT_BATCH_ROWS,
@@ -54,6 +54,10 @@ fn fresh_import_metadata_and_kinds_never_decode_rows() {
     assert!(profile.get("signature").is_some());
     for _ in 0..2 {
         reset_project_read_counters();
+        let recent = list_recent_projects(&store).unwrap();
+        assert!(recent.warnings.is_empty());
+        assert_eq!(recent.projects[0].meta.id, meta.id);
+        assert_eq!(project_read_stats().decoded_rows, 0);
         let loaded = load_project_with_job(
             &store,
             ProjectRequest {
@@ -74,10 +78,13 @@ fn fresh_import_metadata_and_kinds_never_decode_rows() {
         assert_eq!(loaded.column_kinds[&meta.columns[2].id], "datetime");
         assert_eq!(project_read_stats().decoded_rows, 0);
         assert_eq!(project_full_reads(), 0);
-        assert_eq!(
-            load_column_kinds_with_job(&store, meta.id, &JobContext::none()).unwrap(),
-            loaded.column_kinds
-        );
+        let schema = load_log_schema_with_job(&store, meta.id, &JobContext::none()).unwrap();
+        assert_eq!(schema.column_kinds, loaded.column_kinds);
+        assert!(schema
+            .columns
+            .iter()
+            .map(|c| (&c.id, &c.label))
+            .eq(meta.columns.iter().map(|c| (&c.id, &c.label))));
         assert_eq!(project_read_stats().decoded_rows, 0);
     }
 }
@@ -97,7 +104,9 @@ fn classifications_merge_across_real_import_batches() {
     drop(writer);
     let meta = import(&store, &path);
     reset_project_read_counters();
-    let kinds = load_column_kinds_with_job(&store, meta.id, &JobContext::none()).unwrap();
+    let kinds = load_log_schema_with_job(&store, meta.id, &JobContext::none())
+        .unwrap()
+        .column_kinds;
     for (column, expected) in meta
         .columns
         .iter()

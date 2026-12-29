@@ -61,7 +61,9 @@ def verify_recent_batch(web, root: Path, evidence: Path) -> None:
     web.results(1)
     saved = {item["meta"]["source_file_name"]: item["meta"] for item in web.saved_projects()}
     projects = [saved[path.name] for path in sources]
-    assert [[c["label"] for c in meta["columns"]] for meta in projects] == [
+    assert all("columns" not in meta and "import_report" not in meta for meta in projects)
+    schemas = [web.command("load_log_schema", {"projectId": meta["id"]}, request=True) for meta in projects]
+    assert [[c["label"] for c in schema["columns"]] for schema in schemas] == [
         ["Time", "EventID", "User"], ["Time", "EventID", "User"], ["Time", "Host", "User", "Raw"]]
     for meta in projects[:2]:
         web.tab(meta["id"])

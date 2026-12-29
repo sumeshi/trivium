@@ -54,7 +54,7 @@ pub use nearby::open_nearby_csv;
 pub use preferences::{read_preference, write_preference};
 pub use preset::{load_preset, save_preset};
 pub use projects::{
-    create_project, delete_project, list_projects, load_column_kinds, load_project,
+    create_project, delete_project, list_projects, load_log_schema, load_project,
     open_projects_folder, preview_datetime_format, project_exists, save_datetime_format,
     save_project_description,
 };

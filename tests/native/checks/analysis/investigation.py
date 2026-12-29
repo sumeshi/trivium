@@ -37,11 +37,11 @@ def verify_investigation(web, data, root, evidence):
         path.write_text(header + "\n" + "".join(
             f"2026-01-01T00:00:00.00000000{n}Z,{user},{agent}{tail}\n" for n, user, agent in records
         ), encoding="utf-8")
-        cases.append(web.command("create_project", {"path": str(path)})["meta"])
+        cases.append(web.create_project_with_details(path)["meta"])
     first, second = cases
     undated = root / f"vpn-{uuid.uuid4().hex}.csv"
     undated.write_text(f"account,ip,mixed\n{token},192.0.2.1,2026-01-02T00:00:00Z\nother,192.0.2.2,invalid\n", encoding="utf-8")
-    vpn = web.command("create_project", {"path": str(undated)})["meta"]
+    vpn = web.create_project_with_details(undated)["meta"]
     cases.append(vpn)
     open_project(web, vpn["name"])
     web.results(2)
@@ -316,7 +316,7 @@ def verify_investigation(web, data, root, evidence):
     path = root / "comparison.jsonl"
     path.write_text("".join(json.dumps({"value": "x" * 257 + str(i), "host": {"name": "A"} if i < 9 else "B",
                                        "status": True if i == 0 else "true"}) + "\n" for i in range(10)), encoding="utf-8")
-    case = web.command("create_project", {"path": str(path)})["meta"]
+    case = web.create_project_with_details(path)["meta"]
     cases.append(case)
     open_project(web, case["name"])
     web.results(10)

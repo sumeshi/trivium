@@ -6,19 +6,12 @@ import { createBackend } from "../backend.ts";
 import type { Backend, CreateProjectArgs } from "../backend.ts";
 import { acceptSave, flushAllSaves, reopenSaveAdmission } from "../workspace/saveDrain.ts";
 import { createProjectController } from "../stores/projects.ts";
-import type { LoadProjectResponse, ProjectListing, ProjectSummary } from "../types.ts";
+import type { ProjectListing, RecentProject } from "../types.ts";
+import { detail, summary } from "../../../tests/ui/projectFixture.ts";
 
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
-function summary(id: string): ProjectSummary {
-  return { meta: { description: null, source_sha256: null, source_format: null, source_size: null, source_path: null, created_with_version: "0.8.0", has_json_types: false, columns: [], id, name: id, source_file_name: id, created_at: "2026-11-15",
-    total_records: 2, flagged_records: 0 } };
-}
-function detail(project: ProjectSummary): LoadProjectResponse {
-  return { project, columns: [], column_max_chars: {}, column_kinds: {},
-    iocs: [] };
-}
 function fixture(create: (args: CreateProjectArgs) => Promise<void> = async () => {}, canAutoNavigate?: () => boolean) {
-  const projects: ProjectSummary[] = [];
+  const projects: RecentProject[] = [];
   const calls: CreateProjectArgs[] = [], loaded: string[] = [];
   let lists = 0;
   const backend = {
@@ -503,7 +496,7 @@ test("normal close drains the whole accepted batch through the actual native bac
   const first = Promise.withResolvers<void>(), second = Promise.withResolvers<void>();
   const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
   Object.defineProperty(globalThis, "window", { value: {}, configurable: true, writable: true });
-  const calls: string[] = [], projects: ProjectSummary[] = [];
+  const calls: string[] = [], projects: RecentProject[] = [];
   mockIPC(async (command, args) => {
     if (command === "create_project") {
       const path = (args as { payload: { path: string } }).payload.path;

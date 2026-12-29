@@ -665,7 +665,9 @@ fn calendar_regrouping_recognizes_only_the_generated_missing_label() {
     let days = |id, column| payload(id, vec![column], vec![GroupGranularity::Day]);
     let column = &exact.columns[0].id;
     let kinds = || {
-        ops::projects::load_column_kinds_with_job(&store, exact.id, &JobContext::none()).unwrap()
+        ops::projects::load_log_schema_with_job(&store, exact.id, &JobContext::none())
+            .unwrap()
+            .column_kinds
     };
     assert_eq!(kinds()[column], "datetime");
     trivium_engine::storage::remove_setting(&store.project_dir(&exact.id), "column_profile")
@@ -700,8 +702,9 @@ fn calendar_regrouping_recognizes_only_the_generated_missing_label() {
     let id = common::import(&store, &mixed_path);
     let ids = common::column_ids(&store, id);
     let mixed = exact_group(&store, id, &[&ids["/ts"]]);
-    let kinds =
-        ops::projects::load_column_kinds_with_job(&store, mixed.id, &JobContext::none()).unwrap();
+    let kinds = ops::projects::load_log_schema_with_job(&store, mixed.id, &JobContext::none())
+        .unwrap()
+        .column_kinds;
     assert_eq!(kinds[&mixed.columns[0].id], "string");
     let key = &mixed.columns[0].id;
     let diff = ops::diff::diff_projects(

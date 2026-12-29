@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::{
     error::AppError,
     jobs::JobContext,
-    models::{ProjectListing, ProjectMeta, ProjectSummary, ProjectWarning},
+    models::{ProjectListing, ProjectMeta, ProjectSummary, ProjectWarning, RecentMeta},
     project_io::project_data_schema,
     store::{ProjectsStore, StagingLease},
 };
@@ -25,7 +25,7 @@ mod temporary;
 #[cfg(feature = "test-support")]
 mod test_support;
 
-pub use load::{load_column_kinds_with_job, load_project, load_project_with_job};
+pub use load::{load_log_schema_with_job, load_project, load_project_with_job};
 pub(super) use profile::cached_column_kind;
 use profile::save_import_profile;
 pub use temporary::{discard_owned_results, is_temporary_project};
@@ -126,9 +126,17 @@ pub struct ImportRequest {
 
 /// Lists saved projects ordered by creation time (newest first).
 pub fn list_projects(store: &ProjectsStore) -> Result<ProjectListing, AppError> {
-    let (metas, mut warnings) = store.scan_projects()?;
-    let mut result = Vec::with_capacity(metas.len());
-    for meta in metas {
+    list_with(store)
+}
+
+pub fn list_recent_projects(store: &ProjectsStore) -> Result<ProjectListing<RecentMeta>, AppError> {
+    list_with(store)
+}
+
+fn list_with<M: From<ProjectMeta>>(store: &ProjectsStore) -> Result<ProjectListing<M>, AppError> {
+    let mut projects = Vec::new();
+    let mut invalid = Vec::new();
+    let mut warnings = store.scan_projects(|meta| {
         if is_temporary_project(store, &meta.id) {
             if let Err(error) = temporary::reap_abandoned(store, meta.id) {
                 eprintln!(
@@ -136,13 +144,13 @@ pub fn list_projects(store: &ProjectsStore) -> Result<ProjectListing, AppError> 
                     meta.id
                 );
             }
-            continue;
+            return;
         }
         let directory = store.project_dir(&meta.id);
         match project_data_schema(&directory.join("data.parquet"), &meta) {
-            Ok(_) => result.push(ProjectSummary { meta }),
+            Ok(_) => projects.push((meta.created_at, M::from(meta))),
             Err(_) if matches!(directory.try_exists(), Ok(false)) => (),
-            Err(error) => warnings.push(ProjectWarning {
+            Err(error) => invalid.push(ProjectWarning {
                 project_id: Some(meta.id),
                 message: format!(
                     "Cannot verify saved case {}.{} Its files were preserved. {error:#}",
@@ -151,10 +159,14 @@ pub fn list_projects(store: &ProjectsStore) -> Result<ProjectListing, AppError> 
                 ),
             }),
         }
-    }
-    result.sort_by_key(|summary| std::cmp::Reverse(summary.meta.created_at));
+    })?;
+    warnings.extend(invalid);
+    projects.sort_by_key(|(created_at, _)| std::cmp::Reverse(*created_at));
     Ok(ProjectListing {
-        projects: result,
+        projects: projects
+            .into_iter()
+            .map(|(_, meta)| ProjectSummary { meta })
+            .collect(),
         warnings,
     })
 }

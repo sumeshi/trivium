@@ -11,7 +11,9 @@ use crate::commands::storage_worker::{
 use crate::state::AppState;
 use trivium_engine::error::AppError;
 use trivium_engine::jobs::JobKind;
-use trivium_engine::models::{LoadProjectResponse, ProjectListing, ProjectSummary};
+use trivium_engine::models::{
+    LoadProjectResponse, LogSchema, ProjectListing, RecentMeta, RecentProject,
+};
 use trivium_engine::ops;
 use trivium_engine::ops::projects::datetime_format::{
     self, DateTimeFormatPreview, DateTimeFormatRequest, DateTimeFormatSetting,
@@ -20,10 +22,12 @@ use trivium_engine::ops::projects::{CreateProjectPayload, ProjectRequest};
 
 /// Lists saved projects ordered by creation time (newest first).
 #[tauri::command]
-pub async fn list_projects(state: State<'_, AppState>) -> Result<ProjectListing, String> {
+pub async fn list_projects(
+    state: State<'_, AppState>,
+) -> Result<ProjectListing<RecentMeta>, String> {
     let store = state.projects.clone();
     run_storage_read(uuid::Uuid::nil(), move || {
-        ops::projects::list_projects(&store)
+        ops::projects::list_recent_projects(&store)
     })
     .await
 }
@@ -67,7 +71,7 @@ pub async fn create_project(
     state: State<'_, AppState>,
     payload: CreateProjectPayload,
     request_id: Option<String>,
-) -> Result<ProjectSummary, ImportFailure> {
+) -> Result<RecentProject, ImportFailure> {
     let store = state.projects.clone();
     run_job_with_request(app.clone(), JobKind::Import, None, request_id, move |job| {
         let imported = super::source_access::data_path(&app, &payload.path).and_then(|source| {
@@ -84,7 +88,7 @@ pub async fn create_project(
                     message: error.to_string(),
                 }))
             }
-            result => result.map(Ok),
+            result => result.map(RecentProject::from).map(Ok),
         }
     })
     .await
@@ -129,19 +133,19 @@ pub async fn project_exists(
 }
 
 #[tauri::command]
-pub async fn load_column_kinds(
+pub async fn load_log_schema(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     request: ProjectRequest,
     request_id: Option<String>,
-) -> Result<std::collections::HashMap<String, String>, String> {
+) -> Result<LogSchema, String> {
     let store = state.projects.clone();
     run_job_with_request(
         app,
         JobKind::Load,
         Some(request.project_id),
         request_id,
-        move |job| ops::projects::load_column_kinds_with_job(&store, request.project_id, &job),
+        move |job| ops::projects::load_log_schema_with_job(&store, request.project_id, &job),
     )
     .await
 }

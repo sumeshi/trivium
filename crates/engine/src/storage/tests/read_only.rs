@@ -66,7 +66,7 @@ fn a_closed_wal_project_in_a_read_only_directory_needs_no_sidecars() {
 #[test]
 fn copied_read_only_case_rebuilds_its_profile_without_enabling_edits() {
     use crate::error::AppError;
-    use crate::ops::projects::{load_column_kinds_with_job, load_project, ProjectRequest};
+    use crate::ops::projects::{load_log_schema_with_job, load_project, ProjectRequest};
 
     let fixture = Fixture::new();
     let (store, id) = fixture.import_csv("id,event\n1,reviewed\n");
@@ -97,7 +97,9 @@ fn copied_read_only_case_rebuilds_its_profile_without_enabling_edits() {
     assert_eq!(loaded.column_kinds[&loaded.columns[0]], "int");
     assert_eq!(loaded.column_max_chars[&loaded.columns[1]], 8);
     assert_eq!(
-        load_column_kinds_with_job(&store, id, &JobContext::none()).unwrap(),
+        load_log_schema_with_job(&store, id, &JobContext::none())
+            .unwrap()
+            .column_kinds,
         loaded.column_kinds
     );
     assert_eq!(

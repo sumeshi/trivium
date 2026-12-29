@@ -39,8 +39,10 @@
     const failed: typeof unavailable = [];
     await scanLogs(logs, current, async log => {
       const active = log.id === projectDetail.project.meta.id;
-      const kinds = active ? projectDetail.column_kinds : await reads.run('schema', backend, id => backend.loadColumnKinds(log.id, id));
-      return configureLog(backend, log, kinds);
+      const schema = active
+        ? { columns: projectDetail.project.meta.columns, column_kinds: projectDetail.column_kinds }
+        : await reads.run('schema', backend, id => backend.loadLogSchema(log.id, id));
+      return configureLog(backend, log, schema);
     }, (_, source) => result.push(source), (log, error) => failed.push({ name: log.name, error }));
     if (!current()) return;
     sources = result;

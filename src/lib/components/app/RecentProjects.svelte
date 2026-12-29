@@ -5,11 +5,11 @@
   import { formatCount } from '../../utils/formatCount';
   import { focusIfLost } from '../../utils/keyboard';
   import { shortSha } from '../../imports/importOptions';
-  import type { ProjectSummary } from '../../types';
+  import type { RecentProject } from '../../types';
   import ReloadAction from '../ReloadAction.svelte';
   import PanelAction from '../PanelAction.svelte';
 
-  export let projects: ProjectSummary[];
+  export let projects: RecentProject[];
   export let recentLabels: ReadonlyMap<string, string>;
   export let selectedProjectId: string | null;
   export let deleteErrors: ReadonlyMap<string, string>;

@@ -5,7 +5,7 @@
   import PanelAction from '../PanelAction.svelte';
   import { beforeUpdate, createEventDispatcher, tick } from 'svelte';
   import { fade, fly } from 'svelte/transition';
-  import type { ImportOptions as ImportOptionsData, ProjectSummary } from '../../types';
+  import type { ImportOptions as ImportOptionsData, RecentProject } from '../../types';
   import type { createImportPreview } from '../../imports/importPreview';
   import ImportOptions from './ImportOptions.svelte';
   import ImportPreview from './ImportPreview.svelte';
@@ -16,7 +16,7 @@
 
   const dispatch = createEventDispatcher();
 
-  export let projects: ProjectSummary[];
+  export let projects: RecentProject[];
   export let recentLabels = new Map<string, string>();
   export let preview: ReturnType<typeof createImportPreview>;
   export let active = true;

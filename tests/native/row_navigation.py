@@ -172,6 +172,11 @@ class WebView:
         assert value["ok"], (name, value)
         return value.get("result")
 
+    def create_project_with_details(self, source: Path) -> dict[str, Any]:
+        meta = self.command("create_project", {"path": str(source)})["meta"]
+        assert "columns" not in meta and "import_report" not in meta
+        return self.command("load_project", {"projectId": meta["id"]}, request=True)["project"]
+
     def saved_projects(self) -> list[dict[str, Any]]:
         listing = self.command("list_projects")
         assert not listing["warnings"], listing["warnings"]

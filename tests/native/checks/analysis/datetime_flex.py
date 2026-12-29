@@ -17,7 +17,7 @@ def _verify_custom_datetime_format(web, root: Path) -> None:
     raw = ["4/5/26 1:03:28 PM", "4/4/26 12:00:10 AM", "unknown"]
     original = f"Time,Message\n{raw[0]},second\n{raw[1]},first\n{raw[2]},unparsed\n"
     source.write_bytes(original.encode("utf-8"))
-    meta = web.command("create_project", {"path": str(source)})["meta"]
+    meta = web.create_project_with_details(source)["meta"]
     project_id, column = meta["id"], meta["columns"][0]["id"]
     popup = ".datetime-format-dialog"
     pattern = "M/d/yy h:mm:ss a"
