@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::analysis::AGGREGATION_LIMITS;
 use crate::error::AppError;
-use crate::export::atomic::{validate_destination, write_atomically, PublishMode};
+use crate::export::atomic::PreparedOutput;
 use crate::export::write_checked_csv;
 use crate::import::csv::MAX_CSV_COLUMNS;
 use crate::jobs::JobContext;
@@ -101,6 +101,11 @@ pub fn diff_projects_with_job(
     let fields_a = a.resolve_columns(requested.iter().copied(), "A")?;
     let (b, source_b) = open(&payload.project_id_b)?;
     let fields_b = b.resolve_columns(requested.iter().copied(), "B")?;
+    let destination = payload
+        .destination
+        .as_deref()
+        .map(|path| PreparedOutput::prepare(Path::new(path), store, payload.allow_overwrite, job))
+        .transpose()?;
 
     let mut accum = KeyAccum::new();
     count_keys(&a, &source_a, &fields_a, 0, &mut accum, job)?;
@@ -170,14 +175,8 @@ pub fn diff_projects_with_job(
         source_a.verify()?;
         source_b.verify()
     };
-    if let Some(destination) = payload.destination {
-        let path = PathBuf::from(destination);
-        let validate = || {
-            let mode = validate_destination(&path, store, payload.allow_overwrite)?;
-            verify_sources()?;
-            Ok(mode)
-        };
-        write_diff_csv(&entries, &names_a, typed, &path, job, validate)?;
+    if let Some(destination) = destination {
+        write_diff_csv(&entries, &names_a, typed, destination, job, verify_sources)?;
     } else {
         verify_sources()?;
     }
@@ -312,11 +311,11 @@ fn write_diff_csv(
     entries: &[DiffEntry],
     key_names: &[String],
     typed: bool,
-    destination: &Path,
+    destination: PreparedOutput<'_>,
     job: &JobContext,
-    validate: impl Fn() -> Result<PublishMode, AppError>,
+    verify_sources: impl Fn() -> Result<(), AppError>,
 ) -> Result<(), AppError> {
-    write_atomically(destination, job, validate, |_, output| {
+    destination.write(job, verify_sources, |_, output| {
         write_checked_csv(output, |output| {
             let mut writer = csv::WriterBuilder::new()
                 .has_headers(true)

@@ -1,6 +1,6 @@
 use super::{
     annotations,
-    atomic::{validate_destination, write_atomically, PublishMode},
+    atomic::PreparedOutput,
     csv_fields::{CsvRecord, MissingFields},
     csv_record_limit::write_checked_csv,
     headers::data_headers,
@@ -113,10 +113,15 @@ pub fn export_project_with_job(
             )))
         }
     };
-    let destination = Path::new(&payload.destination);
     let input = AnalysisInput::open(store, payload.project_id, job)?;
     let meta = input.meta.clone();
     let output = plan_columns(&meta, payload.columns.as_deref(), include_annotations)?;
+    let destination = PreparedOutput::prepare(
+        Path::new(&payload.destination),
+        store,
+        payload.allow_overwrite,
+        job,
+    )?;
     input.with_matches(
         spec,
         MatchScope::Table(expected),
@@ -130,11 +135,6 @@ pub fn export_project_with_job(
                 include_annotations.then_some(read.tx),
                 output,
                 destination,
-                || {
-                    let mode = validate_destination(destination, store, payload.allow_overwrite)?;
-                    source.verify_revision()?;
-                    Ok(mode)
-                },
                 job,
             )
         },
@@ -214,8 +214,7 @@ fn write_source(
     source: &AnalysisSource,
     tx: Option<rusqlite::Transaction<'_>>,
     output: ExportColumns<'_>,
-    destination: &Path,
-    validate: impl Fn() -> Result<PublishMode, AppError>,
+    destination: PreparedOutput<'_>,
     job: &JobContext,
 ) -> Result<ExportResult, AppError> {
     let ExportColumns {
@@ -242,7 +241,8 @@ fn write_source(
         .filter(|ids| !ids.is_sorted_by(|a, b| a > b));
     let preserve_missing = source.meta.source_format.as_deref() == Some("csv");
     let mut missing = MissingFields::default();
-    let rows = write_atomically(destination, job, validate, |workspace, writer| {
+    let verify = || source.verify_revision();
+    let rows = destination.write(job, verify, |workspace, writer| {
         write_headers(writer, &headers)?;
         job.report_progress(1, Some(3), Some("Writing CSV".into()));
         if columns.is_empty() && unordered.is_none() {

@@ -1,5 +1,5 @@
 //! Shared atomic output transaction and source-evidence guard.
-use crate::{error::AppError, jobs::JobContext};
+use crate::{error::AppError, jobs::JobContext, store::ProjectsStore};
 use anyhow::Context;
 use std::{
     fs::{self, File},
@@ -7,7 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(crate) use super::destination::{validate_destination, PublishMode};
+pub(crate) use super::destination::validate_destination;
+use super::destination::{recheck_destination, PublishMode};
 
 #[cfg(feature = "test-support")]
 type AfterWriteHook = Box<dyn FnMut(&Path) + Send>;
@@ -35,8 +36,53 @@ impl Drop for Workspace {
     }
 }
 
-/// All intermediate files live in one sibling directory, removed on error,
-/// cancellation, or success. The destination changes only after flush/sync.
+pub(crate) struct PreparedOutput<'a> {
+    path: &'a Path,
+    store: &'a ProjectsStore,
+    allow_overwrite: bool,
+    approved: PublishMode,
+}
+
+impl<'a> PreparedOutput<'a> {
+    pub fn prepare(
+        path: &'a Path,
+        store: &'a ProjectsStore,
+        allow_overwrite: bool,
+        job: &JobContext,
+    ) -> Result<Self, AppError> {
+        job.check_cancelled()?;
+        let approved = validate_destination(path, store, allow_overwrite)?;
+        Ok(Self {
+            path,
+            store,
+            allow_overwrite,
+            approved,
+        })
+    }
+
+    pub fn write<T>(
+        self,
+        job: &JobContext,
+        verify_sources: impl Fn() -> Result<(), AppError>,
+        write: impl FnOnce(&Path, &mut BufWriter<File>) -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        job.check_cancelled()?;
+        recheck_destination(self.path, self.store, self.allow_overwrite, &self.approved)?;
+        verify_sources()?;
+        publish(
+            self.path,
+            job,
+            self.approved,
+            || {
+                let mode = validate_destination(self.path, self.store, self.allow_overwrite)?;
+                verify_sources()?;
+                Ok(mode)
+            },
+            write,
+        )
+    }
+}
+
 pub(crate) fn write_atomically<T>(
     destination: &Path,
     job: &JobContext,
@@ -45,6 +91,18 @@ pub(crate) fn write_atomically<T>(
 ) -> Result<T, AppError> {
     job.check_cancelled()?;
     let approved = validate()?;
+    publish(destination, job, approved, validate, write)
+}
+
+/// All intermediate files live in one sibling directory, removed on error,
+/// cancellation, or success. The destination changes only after flush/sync.
+fn publish<T>(
+    destination: &Path,
+    job: &JobContext,
+    approved: PublishMode,
+    validate: impl FnOnce() -> Result<PublishMode, AppError>,
+    write: impl FnOnce(&Path, &mut BufWriter<File>) -> Result<T, AppError>,
+) -> Result<T, AppError> {
     let parent = destination
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

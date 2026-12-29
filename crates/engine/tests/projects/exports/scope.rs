@@ -515,6 +515,70 @@ fn destination_equal_to_source_evidence_is_always_rejected() {
 }
 
 #[test]
+fn export_and_diff_check_overwrite_consent_before_processing_rows() {
+    use trivium_engine::{
+        error::AppError,
+        ops::diff::{diff_projects_with_job, DiffProjectsPayload},
+    };
+
+    let (directory, store) = common::workspace();
+    let root = directory.path();
+    let id = create(&store, root);
+    let key = common::id(&common::column_ids(&store, id), "id");
+    let destination = root.join("existing.csv");
+    for diff in [false, true] {
+        for allow_overwrite in [false, true] {
+            fs::write(&destination, b"previous output").unwrap();
+            let target = destination.clone();
+            let job = JobContext::with_job(
+                queue_job(JobKind::Export, Some(id)).unwrap(),
+                Some(Arc::new(move |progress| {
+                    if matches!(
+                        progress.message.as_deref(),
+                        Some("Evaluating query rows" | "Comparing project keys")
+                    ) {
+                        fs::write(&target, b"edited while processing").unwrap();
+                    }
+                })),
+            );
+            let error = if diff {
+                diff_projects_with_job(
+                    &store,
+                    DiffProjectsPayload {
+                        project_id_a: id,
+                        project_id_b: id,
+                        key_columns: vec![key.clone()],
+                        destination: Some(destination.to_string_lossy().into_owned()),
+                        allow_overwrite,
+                    },
+                    &job,
+                )
+                .unwrap_err()
+            } else {
+                export_project_with_job(
+                    &store,
+                    ExportProjectPayload {
+                        spec: search_spec(key.clone()),
+                        allow_overwrite,
+                        ..common::export_payload(id, &destination)
+                    },
+                    &job,
+                )
+                .unwrap_err()
+            };
+            if allow_overwrite {
+                assert!(error.to_string().contains("output changed"), "{error}");
+                assert_eq!(fs::read(&destination).unwrap(), b"edited while processing");
+            } else {
+                assert!(matches!(error, AppError::OverwriteRequired(_)), "{error}");
+                assert_eq!(fs::read(&destination).unwrap(), b"previous output");
+            }
+            assert!(export_workspaces(root).is_empty());
+        }
+    }
+}
+
+#[test]
 fn failed_finalize_keeps_the_existing_destination_and_removes_the_export_workspace() {
     let _lock = EXPORT_HOOK_LOCK
         .lock()

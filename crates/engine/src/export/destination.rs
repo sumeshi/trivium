@@ -70,6 +70,31 @@ pub(crate) fn validate_destination(
     allow_overwrite: bool,
 ) -> Result<PublishMode, AppError> {
     let current = existing_output(destination, store)?;
+    publish_mode(destination, store, allow_overwrite, current)
+}
+
+/// Recheck the path and file after row processing. Both approval and final
+/// publication also scan original evidence and managed files for aliases.
+pub(super) fn recheck_destination(
+    destination: &Path,
+    store: &ProjectsStore,
+    allow_overwrite: bool,
+    approved: &PublishMode,
+) -> Result<(), AppError> {
+    checked_paths(destination, store)?;
+    let current = selected_stamp(destination).map_err(|_| output_changed())?;
+    if publish_mode(destination, store, allow_overwrite, current)? != *approved {
+        return Err(output_changed());
+    }
+    Ok(())
+}
+
+fn publish_mode(
+    destination: &Path,
+    store: &ProjectsStore,
+    allow_overwrite: bool,
+    current: Option<SourceStamp>,
+) -> Result<PublishMode, AppError> {
     if let Some(selection) = &store.selected_output {
         selection.check(destination, &current)?;
     }
@@ -88,8 +113,11 @@ pub(crate) fn validate_destination(
 /// Managed case and configuration trees are not export directories. Desktop
 /// preference paths are configured explicitly or detected from the desktop
 /// workspace layout; an ordinary CLI store's parent stays usable.
-fn existing_output(output: &Path, store: &ProjectsStore) -> Result<Option<SourceStamp>, AppError> {
-    let (directories, files) = store.managed_output_paths();
+fn checked_paths(
+    output: &Path,
+    store: &ProjectsStore,
+) -> Result<(PathBuf, Vec<PathBuf>), AppError> {
+    let (mut directories, files) = store.managed_output_paths();
     let destination_path = canonical_path(output).context("failed to resolve output path")?;
     for directory in &directories {
         let path = canonical_path(directory).context("failed to resolve managed storage")?;
@@ -103,6 +131,12 @@ fn existing_output(output: &Path, store: &ProjectsStore) -> Result<Option<Source
             return Err(managed_error());
         }
     }
+    directories.extend(files);
+    Ok((destination_path, directories))
+}
+
+fn existing_output(output: &Path, store: &ProjectsStore) -> Result<Option<SourceStamp>, AppError> {
+    let (destination_path, mut pending) = checked_paths(output, store)?;
     let destination = match regular_file_identity(output) {
         Ok(identity) => identity,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -132,8 +166,6 @@ fn existing_output(output: &Path, store: &ProjectsStore) -> Result<Option<Source
     {
         return Err(source_evidence_error());
     }
-    let mut pending = directories;
-    pending.extend(files);
     let mut visited = HashSet::new();
     while let Some(path) = pending.pop() {
         // Managed storage is protected by identity, not by following links into
