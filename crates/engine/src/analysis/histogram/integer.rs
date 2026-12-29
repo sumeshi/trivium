@@ -130,7 +130,7 @@ pub(super) fn histogram(
         ));
     }
     if range.is_none() {
-        input.visit(job, |cell| {
+        input.visit_for_replay(job, |cell| {
             if let Some(value) = int_point(cell.series, cell.row, cell.tag) {
                 range = Some(match range {
                     Some((min, max)) => (min.min(value), max.max(value)),

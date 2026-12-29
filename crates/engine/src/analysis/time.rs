@@ -12,7 +12,9 @@ use crate::analysis::{
     temporal::{datetime_value_nanos, datetime_value_present},
 };
 use crate::{
-    error::AppError, jobs::JobContext, ops::analysis_data::AnalysisColumn,
+    error::AppError,
+    jobs::JobContext,
+    ops::analysis_data::{AnalysisColumn, ColumnCell},
     value_utils::anyvalue_to_search_string,
 };
 
@@ -177,7 +179,7 @@ pub(crate) fn analyze_series_with_job(
     let mut labels = split_ties.then(Vec::new);
     let mut label_bytes = 0usize;
     let mut position = 0;
-    input.visit(job, |cell| {
+    let collect = |cell: ColumnCell<'_>| {
         let value = cell.series.get(cell.row).ok();
         if let Some(nanos) = value.as_ref().and_then(|v| datetime_value_nanos(v, format)) {
             let row = if let Some(labels) = &mut labels {
@@ -200,7 +202,12 @@ pub(crate) fn analyze_series_with_job(
         }
         position += 1;
         Ok(())
-    })?;
+    };
+    if split_ties {
+        input.visit(job, collect)?;
+    } else {
+        input.visit_for_replay(job, collect)?;
+    }
     let mut events = sorted_events(events, labels.as_deref(), job)?;
     let mut budget = SpanBudget::default();
     let gaps = gaps(&events, gap_seconds, job, &mut budget).map_err(AppError::InvalidInput)?;

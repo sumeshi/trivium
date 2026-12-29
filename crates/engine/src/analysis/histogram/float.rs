@@ -83,7 +83,7 @@ fn extents(
     job: &JobContext,
 ) -> Result<Option<(Point, Point)>, AppError> {
     let mut bounds: Option<(Point, Point)> = None;
-    input.visit(job, |cell| {
+    input.visit_for_replay(job, |cell| {
         let retained = bounds
             .as_ref()
             .map_or(0, |(min, max)| min.bytes() + max.bytes());

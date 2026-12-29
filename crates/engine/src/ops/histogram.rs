@@ -8,7 +8,7 @@ use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::store::ProjectsStore;
 
-use super::analysis_data::{AnalysisSource, DatetimeUse};
+use super::analysis_data::AnalysisSource;
 use super::query::{QuerySpec, ResultRequest};
 
 #[derive(Debug, Deserialize, ts_rs::TS)]
@@ -84,23 +84,17 @@ pub fn histogram_with_job(
         .as_ref()
         .map(|range| (range.min.as_str(), range.max.as_str()));
     let snapshot = source.annotation_version;
-    source.analyze_column(
-        &projection[0],
-        payload.as_datetime,
-        DatetimeUse::TimestampsOnly,
-        job,
-        |column, kind| {
-            let mut result = HistogramSpec {
-                column: &projection[0],
-                kind,
-                buckets: payload.buckets as usize,
-                range,
-                focus: payload.focus,
-                tag_breakdown: payload.tag_breakdown,
-            }
-            .build(column, &flags, job)?;
-            result.annotation_snapshot = Some(snapshot);
-            Ok(result)
-        },
-    )
+    source.analyze_column(&projection[0], payload.as_datetime, job, |column, kind| {
+        let mut result = HistogramSpec {
+            column: &projection[0],
+            kind,
+            buckets: payload.buckets as usize,
+            range,
+            focus: payload.focus,
+            tag_breakdown: payload.tag_breakdown,
+        }
+        .build(column, &flags, job)?;
+        result.annotation_snapshot = Some(snapshot);
+        Ok(result)
+    })
 }

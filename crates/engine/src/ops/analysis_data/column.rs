@@ -11,7 +11,7 @@ use crate::{
     value_utils::{json_kind, CellColumns},
 };
 
-use super::{analysis_values, AnalysisSource, DatetimeUse};
+use super::{analysis_values, AnalysisSource};
 
 /// Replay the chosen column in source order without expanding dense selections.
 pub(crate) struct AnalysisColumn<'a> {
@@ -27,6 +27,12 @@ enum ColumnData<'a> {
         projection: Vec<String>,
         replay: OnceCell<Option<DataFrame>>,
     },
+}
+
+enum Scan<'a> {
+    Stream,
+    ForReplay,
+    Positions(&'a mut dyn Iterator<Item = usize>),
 }
 
 pub(crate) struct ColumnCell<'a> {
@@ -62,9 +68,26 @@ impl<'a> AnalysisColumn<'a> {
     pub(crate) fn visit(
         &self,
         job: &JobContext,
+        visit: impl FnMut(ColumnCell<'_>) -> Result<(), String>,
+    ) -> Result<(), AppError> {
+        self.visit_cells(job, Scan::Stream, visit)
+    }
+
+    pub(crate) fn visit_for_replay(
+        &self,
+        job: &JobContext,
+        visit: impl FnMut(ColumnCell<'_>) -> Result<(), String>,
+    ) -> Result<(), AppError> {
+        self.visit_cells(job, Scan::ForReplay, visit)
+    }
+
+    fn visit_cells(
+        &self,
+        job: &JobContext,
+        scan: Scan<'_>,
         mut visit: impl FnMut(ColumnCell<'_>) -> Result<(), String>,
     ) -> Result<(), AppError> {
-        self.batches(job, None, |series, tags, rows| {
+        self.batches(job, scan, |series, tags, rows| {
             for (position, (row, source)) in rows.enumerate() {
                 if position.is_multiple_of(1024) {
                     job.check_cancelled()?;
@@ -92,7 +115,7 @@ impl<'a> AnalysisColumn<'a> {
     ) -> Result<(), AppError> {
         let mut positions = items.iter().map(position);
         let mut pending = items.iter();
-        self.batches(job, Some(&mut positions), |series, _, rows| {
+        self.batches(job, Scan::Positions(&mut positions), |series, _, rows| {
             for (index, ((row, _), item)) in rows.zip(&mut pending).enumerate() {
                 if index.is_multiple_of(1024) {
                     job.check_cancelled()?;
@@ -106,7 +129,7 @@ impl<'a> AnalysisColumn<'a> {
     fn batches(
         &self,
         job: &JobContext,
-        positions: Option<&mut dyn Iterator<Item = usize>>,
+        scan: Scan<'_>,
         mut visit: impl FnMut(
             &Series,
             Option<&[u8]>,
@@ -114,6 +137,11 @@ impl<'a> AnalysisColumn<'a> {
         ) -> Result<bool, AppError>,
     ) -> Result<(), AppError> {
         job.check_cancelled()?;
+        let (positions, for_replay) = match scan {
+            Scan::Stream => (None, false),
+            Scan::ForReplay => (None, true),
+            Scan::Positions(indices) => (Some(indices), false),
+        };
         match &self.data {
             ColumnData::Series(series, rows) => {
                 let mut all = 0..rows.len();
@@ -136,7 +164,7 @@ impl<'a> AnalysisColumn<'a> {
                         )?;
                         visit(series, tags.as_deref(), rows)
                     };
-                let capture = replay.get().is_none() && positions.is_none();
+                let capture = for_replay && replay.get().is_none();
                 let mut all = source.rows.iter().enumerate();
                 let mut selected =
                     positions.map(|indices| indices.map(|pos| (pos, source.rows.at(pos))));
@@ -205,7 +233,6 @@ impl AnalysisSource {
         mut self,
         column: &str,
         as_datetime: bool,
-        datetime_use: DatetimeUse,
         job: &JobContext,
         analyze: impl FnOnce(&AnalysisColumn<'_>, ColumnKind) -> Result<T, AppError>,
     ) -> Result<T, AppError> {
@@ -235,11 +262,7 @@ impl AnalysisSource {
         } else {
             CellColumns::projection(&self.meta, [field])
         };
-        // Reuse original text for inference and endpoint labels. Histograms cache parsed times.
-        let reuse_values = !datetime || matches!(datetime_use, DatetimeUse::WithLabels);
-        let replay = if reuse_values
-            && (self.rows.explicit().is_some() || self.rows.len() <= PROJECT_BATCH_ROWS)
-        {
+        let replay = if self.rows.explicit().is_some() || self.rows.len() <= PROJECT_BATCH_ROWS {
             OnceCell::new()
         } else {
             OnceCell::from(None)
@@ -270,7 +293,7 @@ impl AnalysisSource {
     ) -> Result<ColumnKind, AppError> {
         let mut inferred = KindFlags::default();
         let mut null_dtype = false;
-        column.batches(job, None, |series, tags, rows| {
+        column.batches(job, Scan::ForReplay, |series, tags, rows| {
             null_dtype = series.dtype() == &DataType::Null;
             let rows = rows.map(|(row, _)| row);
             if let Some(tags) = tags {
@@ -295,34 +318,80 @@ impl AnalysisSource {
     }
 }
 
-#[test]
-fn a_replayed_column_cannot_publish_results_after_its_source_is_replaced() {
-    use super::QuerySpec;
-    use crate::{ops::projects::create_project, store::ProjectsStore};
+#[cfg(test)]
+mod tests {
+    use super::super::QuerySpec;
+    use super::*;
+    use crate::{
+        analysis::histogram::HistogramSpec, models::ProjectMeta, ops::projects::create_project,
+        store::ProjectsStore,
+    };
     use std::fs;
 
-    let root = tempfile::tempdir().unwrap();
-    let csv = root.path().join("events.csv");
-    let values = "2025-01-01T00:00:00Z\n".repeat(PROJECT_BATCH_ROWS + 1);
-    fs::write(&csv, format!("ts\n{values}")).unwrap();
-    let store = ProjectsStore::new(root.path().to_owned()).unwrap();
-    let payload = serde_json::from_value(serde_json::json!({"path": csv})).unwrap();
-    let meta = create_project(&store, payload).unwrap().meta;
-    let job = JobContext::none();
-    let source = AnalysisSource::open(&store, meta.id, QuerySpec::default(), None, &job).unwrap();
-    let path = source.revision.path.clone();
-    let result = source.analyze_column(
-        &meta.columns[0].id,
-        true,
-        DatetimeUse::WithLabels,
-        &job,
-        |input, _| {
-            input.visit(&job, |_| Ok(()))?;
-            let replacement = root.path().join("replacement.parquet");
-            fs::copy(&path, &replacement).unwrap();
-            fs::rename(replacement, &path).unwrap();
-            input.visit_positions(&job, &[0], |&position| position, |_, _, _| Ok(()))
-        },
-    );
-    assert!(matches!(result, Err(AppError::Conflict(_))));
+    fn import(csv: &str) -> (tempfile::TempDir, ProjectsStore, ProjectMeta) {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("events.csv");
+        fs::write(&path, csv).unwrap();
+        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+        let payload = serde_json::from_value(serde_json::json!({"path": path})).unwrap();
+        let meta = create_project(&store, payload).unwrap().meta;
+        (root, store, meta)
+    }
+
+    fn retained(input: &AnalysisColumn<'_>) -> bool {
+        let ColumnData::Project { replay, .. } = &input.data else {
+            unreachable!()
+        };
+        matches!(replay.get(), Some(Some(_)))
+    }
+
+    #[test]
+    fn numeric_histograms_only_retain_known_values_for_automatic_bounds() {
+        let (_root, store, meta) = import("int,float\n1,1.5\n2,2.5\n");
+        let job = JobContext::none();
+        for column in &meta.columns {
+            for range in [None, Some(("0", "3"))] {
+                let source =
+                    AnalysisSource::open(&store, meta.id, QuerySpec::default(), None, &job)
+                        .unwrap();
+                source
+                    .analyze_column(&column.id, false, &job, |input, kind| {
+                        let histogram = HistogramSpec {
+                            column: &column.id,
+                            kind,
+                            buckets: 1,
+                            range,
+                            focus: false,
+                            tag_breakdown: false,
+                        }
+                        .build(input, &Default::default(), &job)?;
+                        assert_eq!(histogram.buckets[0].count, 2);
+                        assert_eq!(retained(input), range.is_none());
+                        Ok(())
+                    })
+                    .unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_replayed_column_cannot_publish_results_after_its_source_is_replaced() {
+        for (rows, cached) in [(2, true), (PROJECT_BATCH_ROWS + 1, false)] {
+            let values = "2025-01-01T00:00:00Z\n".repeat(rows);
+            let (root, store, meta) = import(&format!("ts\n{values}"));
+            let job = JobContext::none();
+            let source =
+                AnalysisSource::open(&store, meta.id, QuerySpec::default(), None, &job).unwrap();
+            let path = source.revision.path.clone();
+            let result = source.analyze_column(&meta.columns[0].id, true, &job, |input, _| {
+                input.visit_for_replay(&job, |_| Ok(()))?;
+                assert_eq!(retained(input), cached);
+                let replacement = root.path().join("replacement.parquet");
+                fs::copy(&path, &replacement).unwrap();
+                fs::rename(replacement, &path).unwrap();
+                input.visit_positions(&job, &[0], |&position| position, |_, _, _| Ok(()))
+            });
+            assert!(matches!(result, Err(AppError::Conflict(_))));
+        }
+    }
 }

@@ -1,7 +1,7 @@
 //! Shared immutable-data/query snapshot for analysis and export entry points.
 
 mod column;
-pub(crate) use column::AnalysisColumn;
+pub(crate) use column::{AnalysisColumn, ColumnCell};
 
 use std::collections::{HashMap, HashSet};
 
@@ -46,11 +46,6 @@ pub(crate) struct AnalysisSource {
     pub qualified_search: bool,
     pub annotation_version: storage::AnnotationVersion,
     snapshot: storage::DatabaseSnapshot,
-}
-
-pub(super) enum DatetimeUse {
-    TimestampsOnly,
-    WithLabels,
 }
 
 /// Table actions guard the displayed rows. Timeline previews guard the final events.

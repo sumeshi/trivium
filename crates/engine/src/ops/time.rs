@@ -6,7 +6,7 @@ use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::store::ProjectsStore;
 
-use super::analysis_data::{AnalysisSource, DatetimeUse};
+use super::analysis_data::AnalysisSource;
 use super::query::{QuerySpec, ResultRequest};
 
 #[derive(Debug, Deserialize, ts_rs::TS)]
@@ -73,23 +73,17 @@ pub fn time_analysis_with_job(
         job,
     )?;
     let projection = source.columns(std::slice::from_ref(&payload.column), "time analysis")?;
-    source.analyze_column(
-        &projection[0],
-        payload.as_datetime,
-        DatetimeUse::WithLabels,
-        job,
-        |column, kind| {
-            analyze_series_with_job(
-                &projection[0],
-                column,
-                payload.gap_seconds,
-                payload.session_minutes,
-                payload.burst_window_seconds,
-                payload.burst_min,
-                kind,
-                column.datetime_format.as_ref(),
-                job,
-            )
-        },
-    )
+    source.analyze_column(&projection[0], payload.as_datetime, job, |column, kind| {
+        analyze_series_with_job(
+            &projection[0],
+            column,
+            payload.gap_seconds,
+            payload.session_minutes,
+            payload.burst_window_seconds,
+            payload.burst_min,
+            kind,
+            column.datetime_format.as_ref(),
+            job,
+        )
+    })
 }
