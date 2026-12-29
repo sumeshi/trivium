@@ -10,6 +10,7 @@
   import { COMPARE_OPS } from '../../stores/condition';
   import { tagLabel } from '../../filters/tagSearch';
   import { exactValueLabel, previewLabel } from '../../ipcValues';
+  import { keepNavigationFocus } from "../../utils/keyboard";
   import { useWorkspace } from "../../workspace/context";
   const {
     columnLabels, addCondition, addGroup, moveNode, patchCondition, patchTagCondition, removeNode,
@@ -63,6 +64,19 @@
     if (!button.isConnected || (document.activeElement !== document.body && document.activeElement !== button)) return;
     reveal(button.disabled ? alternate : button);
   }
+
+  function remove(event: MouseEvent) {
+    const button = event.currentTarget as HTMLButtonElement;
+    removeNode(node.id);
+    if (document.activeElement !== button) return;
+    const list = button.closest(".group-children");
+    if (!list) return;
+    const siblings = list.querySelectorAll(":scope > .condition-branch");
+    const field = (at: number) => siblings[at]?.querySelector<HTMLElement>("select, input");
+    const fallback = field(index + 1) ?? field(index - 1)
+      ?? list.closest(".condition-group")?.querySelector<HTMLButtonElement>(".group-add");
+    void keepNavigationFocus(button, fallback);
+  }
 </script>
 
 {#snippet actions()}
@@ -75,7 +89,7 @@
     on:click={() => move(1)} aria-label={`Move ${kind} down`} title={`Move ${kind} down`}>
     <Icon name="moveDown" size={14} />
   </button>
-  <button type="button" class="branch-icon" on:click={() => removeNode(node.id)}
+  <button type="button" class="branch-icon" on:click={remove}
     aria-label={`Remove ${kind}`} title={`Remove ${kind}`}>
     <Icon name="close" size={14} />
   </button>

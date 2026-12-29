@@ -460,6 +460,11 @@ def verify_condition_buttons(web, evidence: Path, report: dict) -> None:
         assert focus["name"] == "Add condition" and focus["visible"] and focus["outline"] >= 2, focus
         web.screenshot(evidence / "condition-add-buttons.png")
         report["condition_buttons"] = {"buttons": buttons, "keyboard_focus": focus, "compact_rules": rules}
+        web.named("Add condition", ".condition-editor", keyboard=True)
+        web.named("Add group", ".condition-editor", keyboard=True)
+        for remove, target in [("Remove condition", "Combine conditions"), ("Remove group", "Add condition")]:
+            web.named(remove, ".condition-editor", keyboard=True)
+            assert web.script("return document.activeElement.getAttribute('aria-label');") == target
     except Exception:
         web.screenshot(evidence / "condition-buttons-failure.png")
         raise
