@@ -63,10 +63,7 @@ impl RowSet {
 
     pub fn reordered(&self) -> Option<&[usize]> {
         match self {
-            Self::Ids {
-                ids,
-                source_order: false,
-            } => Some(ids),
+            Self::Ids { ids, source_order } if !source_order => Some(ids),
             _ => None,
         }
     }
@@ -200,46 +197,71 @@ impl RowSet {
     }
 
     pub fn reconcile(&self, ids: &[usize], job: &JobContext) -> Result<Vec<usize>, AppError> {
+        self.matching_ids(ids, SelectionMode::Reconcile, job)
+    }
+
+    /// Refreshes may drop stale IDs. Writes must match every requested ID.
+    fn matching_ids(
+        &self,
+        ids: &[usize],
+        mode: SelectionMode,
+        job: &JobContext,
+    ) -> Result<Vec<usize>, AppError> {
         job.check_cancelled()?;
-        if let &[id] = ids {
-            return Ok(self.position(id, job)?.map(|_| id).into_iter().collect());
-        }
-        if let Self::Ids {
-            ids: rows,
-            source_order,
-        } = self
-        {
-            // Scan once for a custom display order or a large selection.
-            if !source_order || ids.len() > rows.len() / 4 {
-                return select_explicit(ids, rows, SelectionMode::Reconcile, job);
+        let exclude = matches!(mode, SelectionMode::Exclude);
+        let count = if exclude {
+            self.len().saturating_sub(ids.len())
+        } else {
+            self.len().min(ids.len())
+        };
+        let mut selected = Vec::with_capacity(count);
+        // Keep display order for custom sorts and scan large selections only once.
+        let scan =
+            exclude || ids.len() > 1 && (self.reordered().is_some() || ids.len() > self.len() / 4);
+        let stale = if let Some(rows) = self.explicit().filter(|_| scan) {
+            let mut unchecked: std::collections::HashSet<_> = ids.iter().copied().collect();
+            for (position, &id) in rows.iter().enumerate() {
+                if !exclude && unchecked.is_empty() {
+                    break;
+                }
+                if position.is_multiple_of(4096) {
+                    job.check_cancelled()?;
+                }
+                if unchecked.remove(&id) != exclude {
+                    selected.push(id);
+                }
             }
+            !unchecked.is_empty()
+        } else {
+            for chunk in ids.chunks(4096) {
+                job.check_cancelled()?;
+                for &id in chunk {
+                    if self.position(id, job)?.is_some() {
+                        selected.push(id);
+                    }
+                }
+            }
+            let missing = selected.len() != ids.len();
+            selected.sort_unstable();
+            selected.dedup();
+            missing
+        };
+        if stale && !matches!(mode, SelectionMode::Reconcile) {
+            return Err(AppError::StaleResult(SELECTION_CHANGED));
         }
-        let mut selected = Vec::with_capacity(ids.len().min(self.len()));
-        for chunk in ids.chunks(4096) {
-            job.check_cancelled()?;
-            selected.extend(
-                chunk
-                    .iter()
-                    .copied()
-                    .filter(|&id| self.source_position(id).is_some()),
-            );
-        }
-        selected.sort_unstable();
-        selected.dedup();
         Ok(selected)
     }
 
     pub(crate) fn select(
         &mut self,
-        rows: Vec<usize>,
+        mut rows: Vec<usize>,
         mode: SelectionMode,
         job: &JobContext,
     ) -> Result<(), AppError> {
-        job.check_cancelled()?;
         match self {
             Self::Range { total, excluded } => {
+                job.check_cancelled()?;
                 let stale = || AppError::StaleResult(SELECTION_CHANGED);
-                let mut rows = rows;
                 rows.sort_unstable();
                 rows.dedup();
                 if let Some(index) = rows.last().filter(|&&id| id >= *total) {
@@ -266,7 +288,7 @@ impl RowSet {
                     *self = Self::indexed(rows, true);
                 }
             }
-            Self::Ids { ids, .. } => *self = select_explicit(&rows, ids, mode, job)?.into(),
+            Self::Ids { .. } => *self = self.matching_ids(&rows, mode, job)?.into(),
         }
         Ok(())
     }
@@ -284,37 +306,6 @@ impl SelectionMode {
             unfiltered: super::query::is_unconditional_page(spec),
         }
     }
-}
-
-/// Refreshes may drop stale IDs. Writes must match every requested ID.
-fn select_explicit(
-    selected: &[usize],
-    result: &[usize],
-    mode: SelectionMode,
-    job: &JobContext,
-) -> Result<Vec<usize>, AppError> {
-    let count = match mode {
-        SelectionMode::Exclude => result.len().saturating_sub(selected.len()),
-        _ => selected.len().min(result.len()),
-    };
-    let mut rows = Vec::with_capacity(count);
-    let exclude = matches!(mode, SelectionMode::Exclude);
-    let mut unchecked: std::collections::HashSet<_> = selected.iter().copied().collect();
-    for (position, &id) in result.iter().enumerate() {
-        if !exclude && unchecked.is_empty() {
-            break;
-        }
-        if position.is_multiple_of(4096) {
-            job.check_cancelled()?;
-        }
-        if unchecked.remove(&id) != exclude {
-            rows.push(id);
-        }
-    }
-    if !unchecked.is_empty() && !matches!(mode, SelectionMode::Reconcile) {
-        return Err(AppError::StaleResult(SELECTION_CHANGED));
-    }
-    Ok(rows)
 }
 
 /// A compact membership bitmap, independent of the result's display order.
@@ -484,6 +475,16 @@ fn restored_order_preserves_display_order_and_selection_across_bitmap_boundaries
         assert!(source.iter().eq(ids.iter().copied()));
         assert!(displayed.iter().eq(ids.iter().rev().copied()));
         for (rows, first, last) in [(&source, 0, total - 1), (&displayed, total - 1, 0)] {
+            let mut selected = rows.clone();
+            let include = || SelectionMode::Include { unfiltered: false };
+            selected
+                .select(vec![last, first, last], include(), &job)
+                .unwrap();
+            assert!(selected.iter().eq([first, last]));
+            assert!(matches!(
+                rows.clone().select(vec![last, total], include(), &job),
+                Err(AppError::StaleResult(_))
+            ));
             assert_eq!(rows.position(last, &job).unwrap(), Some(count - 1));
             assert_eq!(rows.reconcile(&[last], &job).unwrap(), [last]);
             assert!(rows.reconcile(&[total], &job).unwrap().is_empty());
