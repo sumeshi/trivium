@@ -1136,12 +1136,13 @@ test("narrowing a column window reuses settled pages but recovers unfinished or 
     await settle(); calls[0].resolve(); await first;
     workspace.viewportHeight.set(160);
     workspace.scrollTop.set(PAGE_SIZE * get(workspace.rowHeight));
-    workspace.columnWindow.set([columns[0], columns[59], columns[70]]);
+    workspace.columnWindow.set({ rendered: [columns[0], columns[59], columns[70]], fixedCount: 1 });
     await settle();
+    assert.deepEqual(calls[1].args.pageColumns, [ids[0], ...ids.slice(32, 96)]);
     if (state === "ready") calls[1].resolve();
     if (state === "failed") calls[1].reject("Read failed");
     await settle();
-    workspace.columnWindow.set([columns[0], columns[70]]);
+    workspace.columnWindow.set({ rendered: [columns[0], columns[70]], fixedCount: 1 });
     await settle();
     assert.equal(calls.length, state === "ready" ? 2 : 3, state);
     if (state === "pending") calls[1].reject("Retired");

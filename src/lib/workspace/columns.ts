@@ -111,11 +111,11 @@ export function createWorkspaceColumns(projectDetail: Readable<LoadProjectRespon
 
   const visibleColumns = derived([orderedColumns, hiddenColumns], ([ordered, hidden]) =>
     ordered.filter(column => !hidden.has(column)));
-  const columnWindow = writable<readonly TableColumn[]>([]);
+  const columnWindow = writable({ rendered: [] as readonly TableColumn[], fixedCount: 0 });
   const pageColumnWindow = createPageColumnWindow();
   let projection: string[] = [];
-  const pageColumns = derived([visibleColumns, columnWindow], ([visible, rendered], set) => {
-    const next = pageColumnWindow(visible, rendered);
+  const pageColumns = derived([visibleColumns, columnWindow], ([visible, { rendered, fixedCount }], set) => {
+    const next = pageColumnWindow(visible, rendered, fixedCount);
     if (next === projection || sameColumnOrder(next, projection)) return;
     projection = next;
     set(next);

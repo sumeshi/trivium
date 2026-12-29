@@ -107,15 +107,20 @@ export function visibleTableColumns(
 
 export function createPageColumnWindow() {
   let prefetched = new Set<string>();
-  return (visible: string[], rendered: readonly TableColumn[]): string[] => {
+  return (visible: string[], rendered: readonly TableColumn[], fixedCount = 0): string[] => {
     if (visible.length <= FULL_COLUMN_LIMIT) {
       prefetched.clear();
       return visible;
     }
-    const blocks = new Set(rendered.map(column => Math.floor(column.index / COLUMN_BLOCK)));
-    if (!blocks.size) blocks.add(0);
-    const next = [...blocks].sort((a, b) => a - b).flatMap(block =>
-      visible.slice(block * COLUMN_BLOCK, (block + 1) * COLUMN_BLOCK));
+    // Prefetch neighbors only for columns that can scroll. Rendered indexes are in display order.
+    const next = visible.slice(0, rendered.length ? fixedCount : COLUMN_BLOCK);
+    let end = next.length;
+    for (const { index } of rendered) {
+      if (index < end) continue;
+      const start = Math.floor(index / COLUMN_BLOCK) * COLUMN_BLOCK;
+      next.push(...visible.slice(Math.max(start, end), start + COLUMN_BLOCK));
+      end = start + COLUMN_BLOCK;
+    }
 
     // Hiding a column need not pull in a new neighbor while all mounted cells are covered.
     if (rendered.length && rendered.every(({ index }) => index >= visible.length || prefetched.has(visible[index]))) {

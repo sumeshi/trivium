@@ -186,7 +186,7 @@
       [focusedColumnId, columnDrag?.columnId ?? null, resizingColumnId]);
     if (next !== renderedColumns) {
       renderedColumns = next;
-      columnWindow.set(next);
+      columnWindow.set({ rendered: next, fixedCount: frozenViewport.overflow ? 0 : columnLayout.frozenCount });
     }
   }
   $: effectiveTableWidth = Math.max(columnLayout.width, $tableWidth);
