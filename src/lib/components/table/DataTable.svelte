@@ -818,7 +818,7 @@
         <div class="header-cell sticky-memo note-heading" class:sticky={annotationLayout.pinNote}
           class:frozenDataEdge={lastFrozen === null}>
           <span class="note-label">Note</span>
-          <ColumnResizeHandle label="Note" width={annotationLayout.noteWidth} minWidth={MIN_MEMO_WIDTH} maxWidth={annotationLayout.maxNoteWidth}
+          <ColumnResizeHandle label="Note" width={$noteColumnWidth} minWidth={MIN_MEMO_WIDTH} maxWidth={annotationLayout.maxNoteWidth}
             tabIndex={0} on:focusin={(event) => revealHeaderControl(event.target as HTMLElement, null)}
             on:resize={(event) => noteColumnWidth.set(event.detail.width)}
             on:fit={() => fitColumn(null)} on:keydown={noteResizeKeydown} />

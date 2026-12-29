@@ -27,5 +27,18 @@ try{
  handle.$capture_state().keydown({...key('ArrowLeft'),shiftKey:true});
  assert.equal(events.at(-1),179);
  assert.equal(prevented,3);
+ handle.$set({width:600,maxWidth:452});await tick();
+ events.length=0;
+ const clipped=handle.$capture_state();
+ clipped.begin(mouse);clipped.finish();
+ clipped.keydown(key('ArrowRight'));
+ assert.deepEqual(events,[],'clicking a clipped handle or reaching its limit preserves the saved width');
+ clipped.begin(mouse);
+ listeners.get('mousemove')({...mouse,clientX:0});
+ frame();
+ assert.deepEqual(events,[422]);
+ handle.$set({width:422});await tick();
+ clipped.keydown(key('Escape'));
+ assert.deepEqual(events,[422,600],'cancel restores the preference beyond the visible limit');
 }finally{handle.$destroy();}
 `));
