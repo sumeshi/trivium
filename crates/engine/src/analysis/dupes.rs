@@ -75,29 +75,23 @@ impl DuplicateIndex {
         self,
         duplicates: bool,
         job: &JobContext,
-    ) -> Result<(usize, impl Iterator<Item = usize> + '_), AppError> {
+    ) -> Result<(usize, Vec<u64>), AppError> {
         let Self {
-            repeated: repeated_bits,
-            rows,
-            ..
+            mut repeated, rows, ..
         } = self;
-        let mut repeated = 0usize;
-        for (position, word) in repeated_bits.iter().enumerate() {
-            if position.is_multiple_of(1024) {
+        let mut count = 0;
+        for (index, word) in repeated.iter_mut().enumerate() {
+            if index.is_multiple_of(1024) {
                 job.check_cancelled()?;
             }
-            repeated += word.count_ones() as usize;
+            if !duplicates {
+                let valid = (rows - index * 64).min(64);
+                *word = !*word & (u64::MAX >> (64 - valid));
+            }
+            count += word.count_ones() as usize;
         }
         job.check_cancelled()?;
-        let total = if duplicates {
-            repeated
-        } else {
-            rows - repeated
-        };
-        let selected = (0..rows)
-            .take_while(move |id| !id.is_multiple_of(1024) || !job.is_cancelled())
-            .filter(move |&id| (repeated_bits[id / 64] & (1 << (id % 64)) != 0) == duplicates);
-        Ok((total, selected))
+        Ok((count, repeated))
     }
 }
 
@@ -105,6 +99,10 @@ impl DuplicateIndex {
 mod tests {
     use super::*;
     use polars::prelude::{DataFrame, NamedFrom, Series};
+
+    fn marked(words: &[u64]) -> impl Iterator<Item = usize> + '_ {
+        (0..words.len() * 64).filter(|&id| words[id / 64] & (1 << (id % 64)) != 0)
+    }
 
     impl DuplicateIndex {
         fn push(
@@ -187,7 +185,7 @@ mod tests {
                 .filter(|id| [0, 2, 64, 127, 129].contains(id) == duplicates)
                 .collect::<Vec<_>>();
             assert_eq!(total, expected.len());
-            assert_eq!(rows.collect::<Vec<_>>(), expected);
+            assert_eq!(marked(&rows).collect::<Vec<_>>(), expected);
         }
     }
 
@@ -200,7 +198,7 @@ mod tests {
         index.push(&[&repeated], 0, &job).unwrap();
         let (total, rows) = index.finish(true, &job).unwrap();
         assert_eq!(total, 200);
-        assert_eq!(rows.skip(198).collect::<Vec<_>>(), [198, 199]);
+        assert_eq!(marked(&rows).skip(198).collect::<Vec<_>>(), [198, 199]);
 
         let distinct = Series::new("key".into(), [key.as_str(), &"b".repeat(1024)]);
         let mut index = DuplicateIndex::with_budget(2, 4096).unwrap();
@@ -236,7 +234,7 @@ mod tests {
             let (total, rows) = index.finish(true, &job).unwrap();
             assert_eq!(total, 2);
             assert_eq!(
-                rows.collect::<Vec<_>>(),
+                marked(&rows).collect::<Vec<_>>(),
                 [usize::from(first), ids.len() + 1]
             );
             Ok::<_, AppError>(())

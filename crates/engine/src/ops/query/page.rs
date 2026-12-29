@@ -1,12 +1,11 @@
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, ops::Range};
 
 use polars::prelude::*;
 
-use super::result_cache;
+use super::{result_cache, RowSet, SelectedRows};
 use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::models::{ColumnMeta, ProjectMeta, ProjectRow};
-use crate::ops::rows::{check_all_size, RowPage};
 use crate::search::trim_search_text;
 use crate::source_identity::DataRevision;
 use crate::value_utils::{CellColumns, ProjectCells};
@@ -57,80 +56,81 @@ pub(crate) fn page_projection<'a>(
 }
 
 const ANALYSIS_COUNT_MISMATCH: &str = "Analysis page does not match the selected row count.";
-// A page backed by a bitmap can stream even when the cache could hold all IDs.
-const MAX_ANALYSIS_ID_BYTES: usize = 64 * 1024 * 1024;
+const MAX_ANALYSIS_IDS: usize = 64 * 1024 * 1024 / size_of::<usize>();
 
-fn collect_bounded_analysis_ids<I: Iterator<Item = usize>>(
-    total: usize,
-    columns: usize,
-    selected: I,
-) -> Result<Vec<usize>, AppError> {
-    check_all_size(total, columns)?;
-    Ok(selected.take(total + 1).collect())
+pub(in crate::ops) enum AnalysisIds {
+    Ordered(Vec<usize>),
+    Bitmap {
+        rows: usize,
+        count: usize,
+        words: Vec<u64>,
+    },
 }
 
-pub(in crate::ops) fn analysis_page_ids<I: Iterator<Item = usize>>(
+impl AnalysisIds {
+    fn len(&self) -> usize {
+        match self {
+            Self::Ordered(ids) => ids.len(),
+            Self::Bitmap { count, .. } => *count,
+        }
+    }
+
+    fn page(
+        self,
+        range: Range<usize>,
+        budget: usize,
+        job: &JobContext,
+    ) -> Result<(Vec<usize>, Option<RowSet>), AppError> {
+        let result = match self {
+            Self::Ordered(ids) => {
+                if ids.len() >= budget {
+                    return Ok((ids[range].to_vec(), None));
+                }
+                RowSet::from(ids)
+            }
+            Self::Bitmap { rows, count, words } => {
+                // Only materialize the smaller side. If neither fits, stream the requested page.
+                let stored = count.min(rows - count);
+                let stream = stored >= budget;
+                let excluded = !stream && stored < count;
+                let wanted = if stream { range.clone() } else { 0..stored };
+                let ids = SelectedRows::bitmap_ids(&words, rows, excluded, wanted.clone(), job)?;
+                if ids.len() != wanted.len() {
+                    return Err(AppError::Message(ANALYSIS_COUNT_MISMATCH.into()));
+                }
+                if stream {
+                    return Ok((ids, None));
+                }
+                RowSet::ordered(rows, ids, excluded)
+            }
+        };
+        Ok((result.page(range).into_owned(), Some(result)))
+    }
+}
+
+pub(in crate::ops) fn analysis_ids(
     revision: &DataRevision,
     meta: &ProjectMeta,
     selection: &impl serde::Serialize,
-    page: &RowPage,
+    range: impl FnOnce(usize) -> Result<Range<usize>, AppError>,
     job: &JobContext,
-    resolve: impl FnOnce() -> Result<(usize, I), AppError>,
+    resolve: impl FnOnce() -> Result<AnalysisIds, AppError>,
 ) -> Result<(usize, Vec<usize>), AppError> {
     let key = result_cache::analysis_cache_key(meta, revision, selection);
     if let Some(cached) = key.as_ref().and_then(result_cache::cache_lookup) {
         let total = cached.ids.len();
-        return Ok((total, cached.ids.page(page.range(total)?).into_owned()));
+        return Ok((total, cached.ids.page(range(total)?).into_owned()));
     }
-    let (total, selected) = resolve()?;
+    let selected = resolve()?;
     job.check_cancelled()?;
-    let range = page.range(total)?;
-    let mismatch = || AppError::Message(ANALYSIS_COUNT_MISMATCH.into());
-    let Some(key) = key.filter(|_| total < MAX_ANALYSIS_ID_BYTES / size_of::<usize>()) else {
-        let ids: Vec<_> = selected.skip(range.start).take(range.len()).collect();
-        job.check_cancelled()?;
-        if ids.len() != range.len() {
-            return Err(mismatch());
-        }
-        return Ok((total, ids));
-    };
-    let ids: Vec<_> = selected.collect();
+    let total = selected.len();
+    let budget = if key.is_some() { MAX_ANALYSIS_IDS } else { 0 };
+    let (requested, cached) = selected.page(range(total)?, budget, job)?;
     job.check_cancelled()?;
-    if ids.len() != total {
-        return Err(mismatch());
+    if let (Some(key), Some(rows)) = (key, cached) {
+        result_cache::cache_store(key, result_cache::CachedResult::new(rows, 0, None))?;
     }
-    let requested = ids[range].to_vec();
-    result_cache::cache_store(key, result_cache::CachedResult::new(ids, 0, None))?;
     Ok((total, requested))
-}
-
-pub(in crate::ops) fn analysis_all_ids<I: Iterator<Item = usize>>(
-    revision: &DataRevision,
-    meta: &ProjectMeta,
-    selection: &impl serde::Serialize,
-    columns: usize,
-    job: &JobContext,
-    resolve: impl FnOnce() -> Result<(usize, I), AppError>,
-) -> Result<Arc<Vec<usize>>, AppError> {
-    let key = result_cache::analysis_cache_key(meta, revision, selection);
-    if let Some(cached) = key.as_ref().and_then(result_cache::cache_lookup) {
-        check_all_size(cached.ids.len(), columns)?;
-        return Ok(cached.ids.into_ids());
-    }
-    let (total, selected) = resolve()?;
-    job.check_cancelled()?;
-    let ids = collect_bounded_analysis_ids(total, columns, selected)?;
-    job.check_cancelled()?;
-    if ids.len() != total {
-        return Err(AppError::Message(ANALYSIS_COUNT_MISMATCH.into()));
-    }
-    let Some(key) = key else {
-        return Ok(Arc::new(ids));
-    };
-    let cached = result_cache::CachedResult::new(ids, 0, None);
-    let ids = cached.ids.clone().into_ids();
-    result_cache::cache_store(key, cached)?;
-    Ok(ids)
 }
 
 pub(super) fn fill_page_rows(
@@ -156,17 +156,37 @@ mod tests {
     use crate::ops::query::{QueryFilters, QuerySpec};
 
     #[test]
-    fn oversized_all_results_fail_before_collecting_ids() {
-        assert!(check_all_size(100_000, 1).is_ok());
-        let error = collect_bounded_analysis_ids(
-            100_001,
-            1,
-            std::iter::from_fn(|| -> Option<usize> {
-                panic!("oversized result must not materialize ids")
-            }),
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains("Result exceeds 200,000"));
+    fn analysis_pages_budget_stored_ids_and_keep_the_requested_order() {
+        let job = JobContext::none();
+        let rows = MAX_ANALYSIS_IDS;
+        let all = AnalysisIds::Bitmap {
+            rows,
+            count: rows,
+            words: vec![u64::MAX; rows / 64],
+        };
+        let (last, cache) = all.page(rows - 2..rows, MAX_ANALYSIS_IDS, &job).unwrap();
+        assert_eq!(last, [rows - 2, rows - 1]);
+        assert_eq!(cache.unwrap().heap_bytes(), 0);
+
+        let bitmap = || AnalysisIds::Bitmap {
+            rows: 68,
+            count: 66,
+            words: vec![u64::MAX - 1, 0b1101],
+        };
+        let (page, cache) = bitmap().page(62..66, 3, &job).unwrap();
+        assert_eq!(page, [63, 64, 66, 67]);
+        let cache = cache.unwrap();
+        assert_eq!(cache.heap_bytes(), 2 * size_of::<usize>());
+        assert_eq!(&*cache.page(62..66), page);
+        let (streamed, cache) = bitmap().page(62..66, 2, &job).unwrap();
+        assert_eq!(streamed, page);
+        assert!(cache.is_none());
+
+        let (page, cache) = AnalysisIds::Ordered(vec![2, 0, 1])
+            .page(0..2, 4, &job)
+            .unwrap();
+        assert_eq!(page, [2, 0]);
+        assert_eq!(cache.unwrap().at(2), 1);
     }
 
     #[test]

@@ -41,7 +41,7 @@ use crate::{
     store::{ProjectData, ProjectsStore},
 };
 
-pub(super) use self::page::{analysis_all_ids, analysis_page_ids, is_unconditional_page};
+pub(super) use self::page::{analysis_ids, is_unconditional_page, AnalysisIds};
 use super::{
     row_set::{RowSet, SelectedRows},
     rows::{PageMode, PageRows, RowPage},

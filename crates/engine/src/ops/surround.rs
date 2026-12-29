@@ -14,7 +14,7 @@ use anyhow::Context;
 pub use super::rows::AnalysisRowsResponse as SurroundingRowsResponse;
 use super::{
     analysis_data::analysis_values,
-    query::cancellable_order,
+    query::{cancellable_order, AnalysisIds},
     rows::{AnalysisPage, AnalysisRequest, AnalysisScope},
 };
 
@@ -113,7 +113,7 @@ fn surrounding_rows_read(
             payload.count,
             job,
         )?;
-        Ok((rows.len(), rows.into_iter()))
+        Ok(AnalysisIds::Ordered(rows))
     };
     scope.read(store, &meta, &revision, &key, job, resolve)
 }

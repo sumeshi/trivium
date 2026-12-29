@@ -9,7 +9,10 @@ use crate::store::{ProjectData, ProjectsStore};
 use crate::value_utils::{json_kind, CellColumns};
 
 pub use super::rows::AnalysisRowsResponse as DupesResponse;
-use super::rows::{AnalysisPage, AnalysisRequest, AnalysisScope};
+use super::{
+    query::AnalysisIds,
+    rows::{AnalysisPage, AnalysisRequest, AnalysisScope},
+};
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, ts_rs::TS)]
 #[serde(rename_all = "lowercase")]
@@ -95,7 +98,8 @@ fn duplicate_rows_read(
     let resolve = || {
         let mut keys =
             ProjectBatchReader::open(&revision.path, &projection).map_err(AppError::from)?;
-        let mut index = DuplicateIndex::new(keys.total_rows())?;
+        let rows = keys.total_rows();
+        let mut index = DuplicateIndex::new(rows)?;
         while let Some(batch) = keys.next_with_job(job) {
             let batch = batch.map_err(AppError::from)?;
             let columns = CellColumns::with_types(
@@ -112,8 +116,8 @@ fn duplicate_rows_read(
         }
         drop(keys);
         job.check_cancelled()?;
-        let (total, selected) = index.finish(payload.mode == DupeMode::Duplicates, job)?;
-        Ok((total, selected.take(total)))
+        let (count, words) = index.finish(payload.mode == DupeMode::Duplicates, job)?;
+        Ok(AnalysisIds::Bitmap { rows, count, words })
     };
     let key = ("dupes", payload.mode, &projection);
     scope.read(store, &meta, &revision, &key, job, resolve)

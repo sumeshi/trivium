@@ -35,10 +35,7 @@ impl RowSet {
     }
 
     pub fn all(total: usize) -> Self {
-        Self::Range {
-            total,
-            excluded: Arc::default(),
-        }
+        Self::ordered(total, Vec::new(), true)
     }
 
     pub fn matches(ids: Vec<usize>, total: usize, job: &JobContext) -> Result<Self, AppError> {
@@ -61,10 +58,7 @@ impl RowSet {
             start = id + 1;
         }
         excluded.extend(start..total);
-        Ok(Self::Range {
-            total,
-            excluded: Arc::new(excluded),
-        })
+        Ok(Self::ordered(total, excluded, true))
     }
 
     pub fn reordered(&self) -> Option<&[usize]> {
@@ -87,14 +81,18 @@ impl RowSet {
         };
         let dense = ids.len() > total / 2;
         let ordered = SelectedRows::ordered_ids(total, ids, dense, job)?;
-        Ok(if dense {
+        Ok(Self::ordered(total, ordered, dense))
+    }
+
+    pub(super) fn ordered(total: usize, ids: Vec<usize>, excluded: bool) -> Self {
+        if excluded {
             Self::Range {
                 total,
-                excluded: Arc::new(ordered),
+                excluded: Arc::new(ids),
             }
         } else {
-            Self::indexed(ordered, true)
-        })
+            Self::indexed(ids, true)
+        }
     }
 
     pub fn heap_bytes(&self) -> usize {
@@ -413,24 +411,47 @@ impl SelectedRows {
             return super::query::source_order(ids, job);
         }
         let words = Self::bitmap(total, ids, complement, job)?;
-        let mut ordered = Vec::with_capacity(if complement {
+        let count = if complement {
             total - ids.len()
         } else {
             ids.len()
-        });
-        for (index, mut word) in words.into_iter().enumerate() {
+        };
+        Self::bitmap_ids(&words, total, false, 0..count, job)
+    }
+
+    /// Skip whole words when a large, uncached selection needs only a late page.
+    pub(super) fn bitmap_ids(
+        words: &[u64],
+        total: usize,
+        complement: bool,
+        range: Range<usize>,
+        job: &JobContext,
+    ) -> Result<Vec<usize>, AppError> {
+        let mut ids = Vec::with_capacity(range.len());
+        let mut skip = range.start;
+        for (index, &bits) in words.iter().enumerate() {
             if index.is_multiple_of(64) {
                 job.check_cancelled()?;
             }
-            while word != 0 {
+            if ids.len() == range.len() {
+                break;
+            }
+            let mut word = if complement { !bits } else { bits };
+            if skip > 0 && skip >= word.count_ones() as usize {
+                skip -= word.count_ones() as usize;
+                continue;
+            }
+            while word != 0 && ids.len() < range.len() {
                 let id = index * 64 + word.trailing_zeros() as usize;
-                if id < total {
-                    ordered.push(id);
+                if skip > 0 {
+                    skip -= 1;
+                } else if id < total {
+                    ids.push(id);
                 }
                 word &= word - 1;
             }
         }
-        Ok(ordered)
+        Ok(ids)
     }
 
     pub fn contains(&self, id: usize) -> bool {

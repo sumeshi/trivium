@@ -58,7 +58,7 @@ const MAX_ALL_ITEMS: usize = 200_000;
 const MAX_ALL_BYTES: usize = 64 * 1024 * 1024;
 const ALL_TOO_LARGE: &str = "Result exceeds 200,000 rows plus cells or 64 MiB of text. Use offset and limit or reduce pageColumns.";
 
-pub(super) fn check_all_size(total: usize, columns: usize) -> Result<(), AppError> {
+fn check_all_size(total: usize, columns: usize) -> Result<(), AppError> {
     if total > MAX_ALL_ITEMS / (1 + columns) {
         return Err(AppError::InvalidInput(ALL_TOO_LARGE.into()));
     }
@@ -71,14 +71,14 @@ pub(super) enum AnalysisScope {
 }
 
 impl AnalysisScope {
-    pub(super) fn read<I: Iterator<Item = usize>>(
+    pub(super) fn read(
         self,
         store: &ProjectsStore,
         meta: &ProjectMeta,
         revision: &DataRevision,
         selection: &impl Serialize,
         job: &JobContext,
-        resolve: impl FnOnce() -> Result<(usize, I), AppError>,
+        resolve: impl FnOnce() -> Result<super::query::AnalysisIds, AppError>,
     ) -> Result<AnalysisRowsResponse, AppError> {
         job.check_cancelled()?;
         let request = match &self {
@@ -92,26 +92,16 @@ impl AnalysisScope {
             request.limit,
             PageMode::Bounded,
         )?;
-        let read = |ids: &[usize]| self.read_rows(store, meta, &revision.path, &page, ids, job);
-        let (total, rows) = match self {
-            Self::Page(_) => {
-                let (total, ids) = super::query::analysis_page_ids(
-                    revision, meta, selection, &page, job, resolve,
-                )?;
-                (total, read(&ids)?)
-            }
+        let range = |total| match self {
+            Self::Page(_) => page.range(total),
             Self::All => {
-                let ids = super::query::analysis_all_ids(
-                    revision,
-                    meta,
-                    selection,
-                    page.visible.len(),
-                    job,
-                    resolve,
-                )?;
-                (ids.len(), read(&ids)?)
+                check_all_size(total, page.visible.len())?;
+                Ok(0..total)
             }
         };
+        let (total, ids) =
+            super::query::analysis_ids(revision, meta, selection, range, job, resolve)?;
+        let rows = self.read_rows(store, meta, &revision.path, &page, &ids, job)?;
         revision.verify()?;
         Ok(AnalysisRowsResponse {
             rows,
@@ -397,6 +387,8 @@ fn text_bytes(row: &ProjectRow) -> usize {
 #[test]
 fn wide_columns_reduce_only_the_default_response_size() {
     let page = PageMode::Bounded;
+    assert!(check_all_size(100_000, 1).is_ok());
+    assert!(check_all_size(100_001, 1).is_err());
     assert_eq!(page.count(1024, None, 250).unwrap(), 97);
     assert_eq!(page.count(1, None, 250).unwrap(), 250);
     assert!(page.count(1024, Some(98), 250).is_err());
