@@ -35,5 +35,11 @@ assert.equal(state.columnSortLabel('Message',undefined,'asc'),'Message, sorted a
 assert.equal(state.columnSortLabel('Message',undefined,'desc'),'Message, sorted descending');
 assert.equal(state.columnSortLabel('Message','base64-parts','asc'),'Message (Base64 in text), sorted ascending');
 assert.equal(state.columnSortLabel('Time','+09:00','desc'),'Time (UTC+09:00), sorted descending');
+const whole={kind:'string',text:'%41%E3%81',truncated:false};
+const prefix={...whole,truncated:true};
+for (const cells of [[whole,prefix],[prefix,whole]]) {
+ const rows=[...cells,whole].map((c2,position)=>({position,row:{cells:{c2}}}));
+ assert.deepEqual(state.decodeSamples('c2',rows,0,rows.length),cells,'a truncated escape and an identical complete value decode differently');
+}
 table.$destroy();workspace.dispose();
 `));

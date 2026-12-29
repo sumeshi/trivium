@@ -84,4 +84,7 @@ test('long row details show a bounded decoded preview and mark the cutoff', () =
   assert.equal(decodeText(token + 'YWJj', 'base64'), 'abc'.repeat(limit / 4) + '…');
   assert.ok(decodeText('key=SGVsbG8= ' + token, 'base64-parts')?.startsWith('key=Hello abc'));
   assert.equal(decodeText('%20' + token, 'percent'), ' ' + token.slice(0, limit - 3) + '…');
+  const prefix = 'a'.repeat(limit - 4);
+  assert.equal(decodeText('%41' + prefix + '😃z', 'percent'), 'A' + prefix + '…');
+  assert.equal(decodeText('%41' + prefix.slice(1) + '😃z', 'percent'), 'A' + prefix.slice(1) + '😃…');
 });

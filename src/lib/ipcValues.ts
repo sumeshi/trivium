@@ -22,10 +22,14 @@ export function displayString(text: string, missing = "—"): string {
 
 const LABEL_EDGE = 256;
 
+export function previewPrefix(text: string, limit: number): string {
+  return text.slice(0, limit).replace(/[\uD800-\uDBFF]$/u, "");
+}
+
 /** Bound single-line layout while keeping identifiers at both ends and whole UTF-16 pairs. */
 export function previewLabel(text: string): string {
   if (text.length <= LABEL_EDGE * 2) return text;
-  const start = text.slice(0, LABEL_EDGE).replace(/[\uD800-\uDBFF]$/u, "");
+  const start = previewPrefix(text, LABEL_EDGE);
   const end = text.slice(-LABEL_EDGE).replace(/^[\uDC00-\uDFFF]/u, "");
   return `${start}…${end}`;
 }

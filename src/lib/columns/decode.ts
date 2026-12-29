@@ -1,3 +1,5 @@
+import { previewPrefix } from '../ipcValues.ts';
+
 export type DecodeFormat = 'base64' | 'base64-parts' | 'percent';
 
 export function isDecodeFormat(value: unknown): value is DecodeFormat {
@@ -31,7 +33,8 @@ function base64(token: string, truncated: boolean): string | null {
       const canonical = btoa(raw);
       if (token !== canonical && token !== canonical.replace(/=+$/, '')) return null;
     }
-    const bytes = Uint8Array.from(raw, byte => byte.charCodeAt(0));
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
     const decoder = new TextDecoder(looksUtf16LE(bytes) ? 'utf-16le' : 'utf-8', { fatal: true });
     return readable(decoder.decode(bytes, { stream: partial }));
   } catch {
@@ -66,7 +69,7 @@ const PREVIEW_LIMIT = 64 * 1024;
 export function decodeText(value: string, format: DecodeFormat, truncated = false): string | null {
   if (!value) return null;
   if (value.length <= PREVIEW_LIMIT) return decode(value, format, truncated);
-  const prefix = decode(value.slice(0, PREVIEW_LIMIT), format, true);
+  const prefix = decode(previewPrefix(value, PREVIEW_LIMIT), format, true);
   return prefix === null ? null : prefix + '…';
 }
 

@@ -339,6 +339,8 @@
     return field?.state === 'loaded' ? field.value : undefined;
   };
   const labelFor = (column: string) => $columnLabels.get(column) ?? column;
+  const detailText = (value: GetCellResult, decoded?: string) =>
+    displayText(decoded === undefined ? value : { ...value, text: decoded }, 'detail').replace(/\r\n?/g, '\n');
   const filterTip = (value: GetCellResult) => {
     if (value.kind === 'null') return 'Null cannot be used as an exact text filter.';
     if (value.kind === 'missing') return 'This field is missing; it has no filter value.';
@@ -495,12 +497,11 @@
                   {:else if value}
                     {@const format = $columnFormats[column]}
                     {@const decoded = isDecodeFormat(format) ? formatColumnCell(value, format).decoded : undefined}
-                    {@const original = displayText(value, "detail").replace(/\r\n?/g, '\n')}
-                    <pre class="row-field-value">{decoded ?? original}</pre>
+                    <pre class="row-field-value">{detailText(value, decoded)}</pre>
                     {#if decoded !== undefined}
                       <details>
                         <summary>Original value</summary>
-                        <pre class="row-field-value">{original}</pre>
+                        <pre class="row-field-value">{detailText(value)}</pre>
                       </details>
                     {/if}
                   {:else}

@@ -99,6 +99,13 @@ assert.deepEqual(definitions.map(match=>match.slice(1)),[
 ]);
 assert.match(html,/<pre [^>]*>"null"<\/pre>/);
 assert.doesNotMatch(html,/aria-label="Copy (Absent|Nullable|Empty)"/);
+for(const [format,text] of [['base64','bnVsbA=='],['percent','%6E%75%6C%6C']]){
+  workspace.columnFormatPreferences.set({focus:format});
+  expandedCell.set({...target,row:{...target.row,cells:fullRow(text)}});
+  const detail=render({});
+  assert.match(detail,/<pre [^>]*>"null"<\/pre>/);
+  assert.ok(detail.includes(text));
+}
 `));
 
 test('End follows late field values unless the user has already moved away', () => runSvelteTest(fixture + String.raw`
