@@ -71,22 +71,38 @@ pub(super) fn histogram(
     };
     let mut full_min = i128::MAX;
     let mut full_max = i128::MIN;
-    let mut cached = Vec::new();
+    // Automatic bounds and late top tags can both require another pass.
+    let cache = input.len() <= CACHED_TIMESTAMPS && (explicit.is_none() || spec.tag_breakdown);
+    let mut cached = Vec::with_capacity(if cache { input.len() } else { 0 });
+    let mut points =
+        |visit: &mut dyn FnMut(usize, Timestamp) -> Result<(), String>| -> Result<(), AppError> {
+            if cached.is_empty() {
+                input.visit(job, |cell| {
+                    let point = read(cell.series, cell.row);
+                    if cache {
+                        cached.push(point);
+                    }
+                    visit(cell.source, point)
+                })
+            } else {
+                debug_assert_eq!(cached.len(), input.len());
+                for (position, (row, &point)) in input.source_rows().zip(&cached).enumerate() {
+                    if position.is_multiple_of(1024) {
+                        job.check_cancelled()?;
+                    }
+                    visit(row, point).map_err(AppError::InvalidInput)?;
+                }
+                job.check_cancelled()
+            }
+        };
+
     let mut suggested = None;
     let mut bounds = explicit;
     if explicit.is_none() {
-        let cache = input.len() <= CACHED_TIMESTAMPS;
-        if cache {
-            cached.reserve_exact(input.len());
-        }
         let mut sample = Vec::new();
         let mut random = 0x4d595df4d0f33173u64;
         let mut valid = 0;
-        input.visit(job, |cell| {
-            let point = read(cell.series, cell.row);
-            if cache {
-                cached.push(point);
-            }
+        points(&mut |_, point| {
             let Timestamp::Value(nanos) = point else {
                 return Ok(());
             };
@@ -116,21 +132,6 @@ pub(super) fn histogram(
         }
     }
 
-    let points =
-        |visit: &mut dyn FnMut(usize, Timestamp) -> Result<(), String>| -> Result<(), AppError> {
-            if cached.is_empty() {
-                input.visit(job, |cell| visit(cell.source, read(cell.series, cell.row)))
-            } else {
-                debug_assert_eq!(cached.len(), input.len());
-                for (position, (row, &point)) in input.source_rows().zip(&cached).enumerate() {
-                    if position.is_multiple_of(1024) {
-                        job.check_cancelled()?;
-                    }
-                    visit(row, point).map_err(AppError::InvalidInput)?;
-                }
-                job.check_cancelled()
-            }
-        };
     let bins = bounds.map(|(min, max)| IntegerBins::new(min, max, spec.buckets));
     let mut output = bins.as_ref().map_or_else(
         || super::empty_buckets(spec.buckets),

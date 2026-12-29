@@ -389,7 +389,7 @@ fn sparse_analysis_skips_unselected_groups_and_keeps_original_annotations() {
         )
         .unwrap();
     }
-    let scope = serde_json::json!({"projectId": project_id, "column": project.meta.columns[0].id,
+    let mut scope = serde_json::json!({"projectId": project_id, "column": project.meta.columns[0].id,
         "bookmarkedOnly": true, "buckets": 2, "tagBreakdown": true});
     reset_project_read_stats();
     let result = histogram(&store, serde_json::from_value(scope.clone()).unwrap()).unwrap();
@@ -410,7 +410,7 @@ fn sparse_analysis_skips_unselected_groups_and_keeps_original_annotations() {
     reset_project_read_stats();
     let analysis = time_analysis(
         &store,
-        serde_json::from_value::<TimeAnalysisPayload>(scope).unwrap(),
+        serde_json::from_value::<TimeAnalysisPayload>(scope.clone()).unwrap(),
     )
     .unwrap();
     assert_eq!(
@@ -422,6 +422,30 @@ fn sparse_analysis_skips_unselected_groups_and_keeps_original_annotations() {
         [1, 1]
     );
     assert_eq!(project_read_stats(), reads);
+
+    // A seventh tag that ranks first needs a replay, even with explicit bounds.
+    common::annotate(
+        &store,
+        project_id,
+        0,
+        AnnotationPatch {
+            tags: Some((0..6).map(|i| format!("z{i}")).collect()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    scope["buckets"] = trivium_engine::analysis::histogram::MAX_HISTOGRAM_BUCKETS.into();
+    scope["asDatetime"] = true.into();
+    scope["range"] = serde_json::json!({"min":"2026-01-01T00:00:00Z","max":"2026-01-01T01:00:00Z"});
+    reset_project_read_stats();
+    let result = histogram(&store, serde_json::from_value(scope).unwrap()).unwrap();
+    let tags = result.tags.unwrap();
+    assert_eq!(tags.series[0].tag, "later");
+    assert_eq!(tags.series[0].counts.last(), Some(&1));
+    assert_eq!(
+        project_read_stats().decoded_row_groups,
+        reads.decoded_row_groups
+    );
 }
 
 #[test]
