@@ -204,6 +204,25 @@ assert.equal(get(workspace.scrollTop),40000,'native clamping must not replace th
 stop();table.$destroy();workspace.dispose();
 `));
 
+test('native Tab reveals the next row without scaling the browser scroll twice', () => runSvelteTest(viewportSetup + String.raw`
+const {workspace,table,old}=await fixture();
+workspace.totalFilteredRows.set(1_000_000);await settle();
+const {trackTabPress,trackFocus,handleScroll}=table.$capture_state();
+const cell=new HTMLElement();
+const checkbox=Object.assign(new HTMLElement(),{
+ closest:selector=>selector==='.data-row'?{dataset:{position:'10',rowIndex:'99'}}:null,
+});
+old.contains=target=>target===cell||target===checkbox;
+trackTabPress({key:'Tab',target:cell});
+old.scrollTop=160; // The browser centers the next row before focusin.
+trackFocus({target:checkbox});
+handleScroll({currentTarget:old});
+flushFrames();await settle();
+const {focusStart,focusEnd}=table.$capture_state().windowGeometry;
+assert.deepEqual([focusStart,focusEnd],[1,11]);
+table.$destroy();workspace.dispose();
+`));
+
 test('only departing row controls release focus and their offscreen column block', () => runSvelteTest(viewportSetup + String.raw`
 import {normalizeRow} from './src/lib/table/state.ts';
 const {workspace,table,old,resize}=await fixture();

@@ -90,7 +90,7 @@
   let cellMenu: CellMenuState | null = null;
   let nearbyDialog: CellMenuState | null = null;
   let restoringTableFocus = false;
-  let pendingTab: { event: KeyboardEvent; top?: number } | null = null;
+  let pendingTab: { event: KeyboardEvent; top: number; entering: boolean } | null = null;
   let columnMenu: (ColumnOwner & { x: number; y: number }) | null = null;
   let columnDialog: (ColumnOwner & { kind: 'datetime' | 'decode' }) | null = null;
   let dateTimeEditor: DateTimeFormatDialog | undefined;
@@ -647,13 +647,21 @@
     syncHorizontal(body.scrollLeft + delta);
   };
 
+  function revealFocusedRow(body: HTMLDivElement, position: number, from = body.scrollTop) {
+    const top = scrollTopToRevealRow(position, from, effectiveTotalRows, body.clientHeight, $rowHeight);
+    if (top !== body.scrollTop) {
+      body.scrollTop = top;
+      queueScroll(body);
+    }
+  }
+
   const clearTabFocus = () => { pendingTab = null; };
   const trackTabPress = (event: KeyboardEvent) => {
-    if (!isTabKey(event) || event.altKey || event.ctrlKey || event.metaKey) return;
-    // WebKitGTK can focus a row button via Tab without applying :focus-visible.
     const body = $bodyScrollEl;
-    const entering = body && event.target instanceof Node && (event.target === body || !body.contains(event.target));
-    pendingTab = { event, top: entering ? body.scrollTop : undefined };
+    if (!body || !isTabKey(event) || event.altKey || event.ctrlKey || event.metaKey) return;
+    // WebKitGTK can focus a row button via Tab without applying :focus-visible.
+    const entering = event.target === body || !(event.target instanceof Element && body.contains(event.target));
+    pendingTab = { event, top: body.scrollTop, entering };
     requestAnimationFrame(clearTabFocus);
   };
 
@@ -663,11 +671,13 @@
     const pending = pendingTab;
     pendingTab = null;
     const body = $bodyScrollEl;
-    if (pending?.top !== undefined && !pending.event.defaultPrevented && !restoringTableFocus
-      && body?.contains(target) && target.closest('.data-row')) {
-      // Browser Tab may already have scrolled to the edge of the render buffer.
-      body.scrollTop = pending.top;
-      if (enterRows(pending.event.shiftKey, target)) return;
+    if (pending && !pending.event.defaultPrevented && !restoringTableFocus && body?.contains(target)) {
+      // Native Tab scrolls in physical pixels before focusin, even on a compressed viewport.
+      const row = target.closest<HTMLElement>('.data-row');
+      if (row && pending.entering) {
+        body.scrollTop = pending.top;
+        if (enterRows(pending.event.shiftKey, target)) return;
+      } else if (row) revealFocusedRow(body, Number(row.dataset.position), pending.top);
     }
     if (!annotationLayout.pinNote && !restoringTableFocus && target instanceof HTMLElement
       && target.matches('.memo-button, .row-tags-button') && (pending || target.matches(':focus-visible'))) {
@@ -688,11 +698,7 @@
       const body = $bodyScrollEl;
       const cell = columnElement(body, id, `.data-row[data-position="${destination}"] > [data-column-id]`);
       if (!body || !cell) return;
-      const top = scrollTopToRevealRow(destination, body.scrollTop, effectiveTotalRows, body.clientHeight, $rowHeight);
-      if (top !== body.scrollTop) {
-        body.scrollTop = top;
-        queueScroll(body);
-      }
+      revealFocusedRow(body, destination);
       restoreTableFocus(cell);
       return;
     }
