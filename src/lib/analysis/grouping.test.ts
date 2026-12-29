@@ -686,7 +686,7 @@ try{
 }finally{conditions.dispose();}
 `));
 
-test("history restores exact group Rules on drawer reopen until a later explicit hierarchy change", () => runSvelteTest(groupFixture + String.raw`
+test("history keeps restored group Rules through additions and removes only edited levels", () => runSvelteTest(groupFixture + String.raw`
 const original={kind:'or',children:[{column:'gate',op:'eq',values:['keep'],negated:false},{column:'gate',op:'eq',values:['other'],negated:false}]};
 conditions.conditionTree.set(presetCondition(original));
 conditions.addFilterCondition('tenant','eq','manual');
@@ -705,6 +705,10 @@ try{
  history.goBack();const restored=get(history.historyRestore);
  conditions.conditionTree.set(structuredClone(restored.tree));conditions.restoreGroupFilter(restored.groupFilter);await flush();
  assert.deepEqual(get(conditions.conditionPayload),selected);
+ await panel.$capture_state().addLevel('gate');await flush();
+ assert.deepEqual(get(conditions.conditionPayload),selected,'adding a different level preserves the restored path');
+ panel.$capture_state().removeLevel('gate');await flush();
+ assert.deepEqual(get(conditions.conditionPayload),selected,'removing an unrelated level preserves the restored path');
  panel.$destroy();panel=await mountHeadless(Panel,{groupColumns:columns.slice(0,2)});await flush();
  assert.deepEqual(get(conditions.conditionPayload),selected,'mounting with shorter configured levels must preserve exact historical Rules');
  assert.equal(get(conditions.groupSelection).path.length,3);
@@ -787,7 +791,7 @@ try{
  assert.deepEqual(get(conditions.conditionPayload),original);
  assert.deepEqual(state().groupColumns,[]);assert.equal(state().tree,null);
  panel.$set({groupColumns:['host']});await flush();state().applyPath(path);await flush();
- panel.$set({groupColumns:['time'],granularities:{time:'day'}});await flush();
+ await state().replaceColumn(0,'time');await flush();
  assert.deepEqual(get(conditions.conditionPayload),original,'Changed group levels retire the former path');
  assert.deepEqual(state().groupColumns,['time']);
 }finally{panel.$destroy();conditions.dispose();}

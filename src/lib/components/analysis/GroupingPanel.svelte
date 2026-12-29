@@ -47,10 +47,7 @@
   let error = "";
   let loading = false;
   let refreshRevision = 0;
-  let previousGrouping = "";
   let changingPath = false;
-  let previousColumns: string[] = [];
-  let previousGranularities: GroupGranularity[] = [];
 
   const links = createObservationLinks();
   onDestroy(() => { links.invalidate(); treeRead.dispose(); });
@@ -61,20 +58,6 @@
   $: availableColumns = columns.filter((name) => !groupColumns.includes(name));
   $: atLimit = groupLevelsFull(groupColumns);
   $: selectedGranularities = selectedGroupGranularities(groupColumns, granularities);
-  $: groupingKey = JSON.stringify([projectId, groupColumns, selectedGranularities]);
-  $: if (groupingKey !== previousGrouping) {
-    const selection = get(groupSelection);
-    if (selection && previousGrouping) {
-      let keep = 0;
-      while (keep < selection.columns.length && selection.columns[keep] === groupColumns[keep]
-        && (previousColumns[keep] !== groupColumns[keep]
-          || previousGranularities[keep] === selectedGranularities[keep])) keep++;
-      if (keep < selection.path.length) void selectPath(keep);
-    }
-    previousGrouping = groupingKey;
-    previousColumns = [...groupColumns];
-    previousGranularities = [...selectedGranularities];
-  }
   $: requestKey = analysisKey($projectDetail, $appliedFilterKey, $analysisQuery, $resultAnnotationVersion,
     [groupColumns, selectedGranularities, effectiveTimeColumn, refreshRevision]);
   $: treeRead.update(projectId && groupColumns.length ? $backend : null, resultReady && !changingPath, requestKey, (api, run) => {
@@ -95,9 +78,21 @@
 
   $: if (!treeReady) links.invalidate();
 
-  function setLevels(levels: string[]) {
+  function setLevels(levels: string[], settings = pruneGroupGranularities(levels, granularities)) {
+    // History can restore a path from a different hierarchy. Only trim levels we actually edit.
+    const selected = get(groupSelection);
+    if (selected) {
+      const next = selectedGroupGranularities(levels, settings);
+      for (const [index, column] of selected.columns.entries()) {
+        if (groupColumns[index] !== column) break;
+        if (levels[index] !== column || next[index] !== selectedGranularities[index]) {
+          void selectPath(index);
+          break;
+        }
+      }
+    }
     groupColumns = levels;
-    granularities = pruneGroupGranularities(levels, granularities);
+    granularities = settings;
   }
 
   const levelSelect = (index = -1) =>
@@ -150,14 +145,15 @@
   }
 
   function ungroupAll(event?: MouseEvent) {
-    setLevels([]);
+    groupColumns = [];
+    granularities = {};
     void selectPath(0);
     void restoreGroupingFocus(event, -1);
   }
 
   async function changeGranularity(name: string, index: number, value: GroupGranularity, control: HTMLElement) {
     const hadFocus = document.activeElement === control;
-    granularities = { ...granularities, [name]: value };
+    setLevels(groupColumns, { ...granularities, [name]: value });
     if (!hadFocus) return;
     await tick();
     if (!control.isConnected && panel?.isConnected && groupColumns[index] === name) {
