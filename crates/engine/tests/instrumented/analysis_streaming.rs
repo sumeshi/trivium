@@ -268,6 +268,46 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
 }
 
 #[test]
+fn sparse_actions_limit_cold_reads_without_caching_a_partial_result() {
+    use serde_json::{from_value, json};
+    use trivium_engine::error::AppError;
+
+    let _guard = common::serial();
+    let (root, store) = common::workspace();
+    let path = root.path().join("events.csv");
+    let last = PROJECT_BATCH_ROWS * 2;
+    std::fs::write(
+        &path,
+        format!("value\nskip\n{}keep-a\n", "keep-z\n".repeat(last - 1)),
+    )
+    .unwrap();
+    let id = common::import(&store, &path);
+    let column = common::id(&common::column_ids(&store, id), "value");
+    let mut request = json!({
+        "projectId": id, "search": "keep", "sortKey": column, "sortDirection": "asc",
+        "target": "selection", "rowIndices": [1, last, 1], "memo": "review"
+    });
+    let preview = |args| ops::bulk::bulk_preview(&store, from_value(args).unwrap());
+    reset_project_read_stats();
+    let cold = preview(request.clone()).unwrap();
+    assert_eq!(cold.count, 2);
+    assert_eq!(project_read_stats().decoded_rows, 2);
+
+    request["rowIndices"] = json!([0, last]);
+    assert!(matches!(
+        preview(request.clone()),
+        Err(AppError::StaleResult(_))
+    ));
+    request["rowIndices"] = json!([1, last]);
+    let page = common::page(&store, id, from_value(request.clone()).unwrap(), 0, 2);
+    assert_eq!(page.total_filtered_rows, last);
+    assert_eq!(page.rows[0].row_index, last);
+    reset_project_read_stats();
+    assert_eq!(preview(request).unwrap().preview_token, cold.preview_token);
+    assert_eq!(project_read_stats().decoded_rows, 0);
+}
+
+#[test]
 fn stats_skip_a_cold_sort_and_reuse_a_cached_sorted_selection() {
     let _guard = common::serial();
     let (root, store) = common::workspace();

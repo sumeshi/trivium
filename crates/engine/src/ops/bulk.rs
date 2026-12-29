@@ -104,7 +104,7 @@ fn resolve_bulk_target(
             spec.validate_filter()?;
             open()?.resolve(QuerySpec::default(), MatchScope::Table(None))?
         }
-        "selection" => open()?.selection(spec, ids, expected)?,
+        "selection" => open()?.resolve(spec, MatchScope::Selected(expected, ids))?,
         "filtered" | "filteredExcept" => {
             let mut source = open()?.resolve(spec, MatchScope::Table(expected))?;
             if payload.target == "filteredExcept" {

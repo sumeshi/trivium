@@ -245,7 +245,7 @@ pub fn get_comparison_rows(
     let meta = input.meta.clone();
     let ignored = meta.column_set(&payload.ignored_columns)?;
     let (snapshot, order) = if selected {
-        let source = input.selection(payload.spec, rows.clone(), expected)?;
+        let source = input.resolve(payload.spec, MatchScope::Selected(expected, rows.clone()))?;
         (source, Arc::new(rows))
     } else {
         let mut source = input.resolve(payload.spec, MatchScope::Table(expected))?;

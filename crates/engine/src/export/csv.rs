@@ -17,7 +17,6 @@ use crate::{
     ops::{
         analysis_data::{AnalysisInput, AnalysisSource, MatchScope},
         query::{scope_rows, QuerySpec, ResultRequest},
-        row_set::SelectionMode,
     },
     project_io::{INTERNAL_SOURCE_RECORD, PROJECT_BATCH_ROWS},
     store::ProjectsStore,
@@ -99,13 +98,13 @@ pub fn export_project_with_job(
     job.report_progress(0, Some(3), Some("Resolving export rows".into()));
     let mut spec = payload.spec;
     let include_annotations = payload.include_annotations.unwrap_or(true);
-    let selection = match scope {
-        "selected" => Some(SelectionMode::include(&spec)),
-        "filteredExcept" => Some(SelectionMode::Exclude),
-        "filtered" => None,
+    let (target, excluded) = match scope {
+        "selected" => (MatchScope::Selected(expected, rows), None),
+        "filteredExcept" => (MatchScope::Table(expected), Some(rows)),
+        "filtered" => (MatchScope::Table(expected), None),
         "all" => {
             spec.filters = Default::default();
-            None
+            (MatchScope::Table(None), None)
         }
         other => {
             return Err(AppError::InvalidInput(format!(
@@ -122,23 +121,18 @@ pub fn export_project_with_job(
         payload.allow_overwrite,
         job,
     )?;
-    input.with_matches(
-        spec,
-        MatchScope::Table(expected),
-        None,
-        |mut source, read| {
-            if let Some(mode) = selection {
-                source.rows.select(rows, mode, job)?;
-            }
-            write_source(
-                &source,
-                include_annotations.then_some(read.tx),
-                output,
-                destination,
-                job,
-            )
-        },
-    )
+    input.with_matches(spec, target, None, |mut source, read| {
+        if let Some(rows) = excluded {
+            source.exclude_rows(rows, job)?;
+        }
+        write_source(
+            &source,
+            include_annotations.then_some(read.tx),
+            output,
+            destination,
+            job,
+        )
+    })
 }
 
 struct ExportColumns<'a> {

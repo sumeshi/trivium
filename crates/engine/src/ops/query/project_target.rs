@@ -106,24 +106,91 @@ pub(in crate::ops) struct QueryScope<'a> {
     pub within: Option<&'a CachedResult>,
 }
 
-/// Aggregates can reuse a displayed result but need only membership on a cache miss.
-pub(in crate::ops) fn aggregate_rows(
-    store: &ProjectsStore,
-    meta: &ProjectMeta,
-    revision: &DataRevision,
-    mut spec: QuerySpec,
-    read: &storage::AnnotationRead<'_>,
-    job: &JobContext,
-) -> Result<CachedResult, AppError> {
-    if spec.sort_key.is_some() {
-        let key = population_key(revision, meta, &spec, Some(read.state.version), None);
-        if let Some(result) = key.as_ref().and_then(result_cache::cache_lookup_if_present) {
-            return Ok(result);
-        }
-        spec.sort_key = None;
-        spec.sort_direction = None;
+pub(in crate::ops) struct AnalysisQuery<'a> {
+    pub store: &'a ProjectsStore,
+    pub meta: &'a ProjectMeta,
+    pub revision: &'a DataRevision,
+    pub read: &'a storage::AnnotationRead<'a>,
+    pub job: &'a JobContext,
+}
+
+impl AnalysisQuery<'_> {
+    fn cached(&self, spec: &QuerySpec) -> Option<CachedResult> {
+        let key = population_key(
+            self.revision,
+            self.meta,
+            spec,
+            Some(self.read.state.version),
+            None,
+        )?;
+        result_cache::cache_lookup_if_present(&key)
     }
-    Ok(ordered_rows(store, meta, revision, &spec, read, None, job)?.1)
+
+    pub fn ordered(
+        &self,
+        spec: &QuerySpec,
+        within: Option<&CachedResult>,
+    ) -> Result<CachedResult, AppError> {
+        ordered_rows(
+            self.store,
+            self.meta,
+            self.revision,
+            spec,
+            self.read,
+            within,
+            self.job,
+        )
+        .map(|(_, result)| result)
+    }
+
+    /// Aggregates need only membership on a cache miss.
+    pub fn aggregate(&self, mut spec: QuerySpec) -> Result<CachedResult, AppError> {
+        if spec.sort_key.is_some() {
+            if let Some(result) = self.cached(&spec) {
+                return Ok(result);
+            }
+            spec.sort_key = None;
+            spec.sort_direction = None;
+        }
+        self.ordered(&spec, None)
+    }
+
+    /// Only the full query can verify a displayed result token.
+    pub fn selected(
+        &self,
+        spec: &QuerySpec,
+        rows: Vec<usize>,
+        expected: Option<&str>,
+    ) -> Result<RowSet, AppError> {
+        use crate::ops::row_set::SelectionMode;
+        let mode = SelectionMode::include(spec);
+        let total = self.meta.total_records;
+        let mut ids = if expected.is_none()
+            && rows.len() <= super::sparse_limit(total)
+            && !is_unconditional_page(spec)
+        {
+            let Some(cached) = self.cached(spec) else {
+                let mut ids = RowSet::all(total);
+                ids.select(rows, mode, self.job)?;
+                // A tokenless base keeps partial results out of the shared query cache.
+                let base = CachedResult::new(ids, 0, None);
+                let subset = self.ordered(spec, Some(&base))?;
+                if subset.ids.len() != base.ids.len() {
+                    return Err(AppError::StaleResult(
+                        crate::error::messages::SELECTION_CHANGED,
+                    ));
+                }
+                return Ok(subset.ids);
+            };
+            cached.ids
+        } else {
+            let result = self.ordered(spec, None)?;
+            crate::ops::analysis_data::check_result(result.result_token.as_deref(), expected)?;
+            result.ids
+        };
+        ids.select(rows, mode, self.job)?;
+        Ok(ids)
+    }
 }
 
 /// A literal search can narrow the population before the user's filters run.

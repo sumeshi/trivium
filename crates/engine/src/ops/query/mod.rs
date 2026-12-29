@@ -17,7 +17,7 @@ pub use locate::{
 };
 pub(crate) use page::page_projection;
 pub(super) use project_target::{
-    aggregate_rows, hash_row_ids, ordered_rows, resolve_ordered, resolve_population, QueryPlan,
+    hash_row_ids, ordered_rows, resolve_ordered, resolve_population, AnalysisQuery, QueryPlan,
     QueryScope,
 };
 #[cfg(feature = "test-support")]
