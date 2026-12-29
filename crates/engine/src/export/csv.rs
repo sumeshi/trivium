@@ -13,8 +13,9 @@ use crate::{
     error::AppError,
     import::csv::validate_width,
     jobs::JobContext,
+    models::{ColumnMeta, ProjectMeta},
     ops::{
-        analysis_data::{AnalysisSource, MatchScope},
+        analysis_data::{AnalysisInput, AnalysisSource, MatchScope},
         query::{scope_rows, QuerySpec, ResultRequest},
         row_set::SelectionMode,
     },
@@ -113,13 +114,13 @@ pub fn export_project_with_job(
         }
     };
     let destination = Path::new(&payload.destination);
-    AnalysisSource::open_matching(
-        store,
-        payload.project_id,
+    let input = AnalysisInput::open(store, payload.project_id, job)?;
+    let meta = input.meta.clone();
+    let output = plan_columns(&meta, payload.columns.as_deref(), include_annotations)?;
+    input.with_matches(
         spec,
         MatchScope::Table(expected),
         None,
-        job,
         |mut source, read| {
             if let Some(mode) = selection {
                 source.rows.select(rows, mode, job)?;
@@ -127,7 +128,7 @@ pub fn export_project_with_job(
             write_source(
                 &source,
                 include_annotations.then_some(read.tx),
-                payload.columns.as_deref(),
+                output,
                 destination,
                 || {
                     let mode = validate_destination(destination, store, payload.allow_overwrite)?;
@@ -140,19 +141,22 @@ pub fn export_project_with_job(
     )
 }
 
-fn write_source(
-    source: &AnalysisSource,
-    tx: Option<rusqlite::Transaction<'_>>,
+struct ExportColumns<'a> {
+    fields: Vec<&'a ColumnMeta>,
+    columns: Vec<String>,
+    headers: Vec<String>,
+    plan: Vec<annotations::PlannedColumn>,
+    warnings: Vec<String>,
+}
+
+fn plan_columns<'a>(
+    meta: &'a ProjectMeta,
     requested: Option<&[String]>,
-    destination: &Path,
-    validate: impl Fn() -> Result<PublishMode, AppError>,
-    job: &JobContext,
-) -> Result<ExportResult, AppError> {
-    let include_annotations = tx.is_some();
-    let (columns, data_headers): (Vec<_>, Vec<_>) = data_headers(&source.meta, requested)?
-        .into_iter()
-        .map(|(column, header)| (column.id.clone(), header.to_owned()))
-        .unzip();
+    include_annotations: bool,
+) -> Result<ExportColumns<'a>, AppError> {
+    let (fields, data_headers): (Vec<_>, Vec<_>) =
+        data_headers(meta, requested)?.into_iter().unzip();
+    let columns: Vec<_> = fields.iter().map(|field| field.id.clone()).collect();
     if columns.is_empty() && !include_annotations {
         return Err(AppError::InvalidInput(
             "Select at least one output column.".into(),
@@ -160,7 +164,7 @@ fn write_source(
     }
     let mut warnings = Vec::new();
     if !include_annotations {
-        let annotations = crate::annotation_columns::annotation_sources(&source.meta);
+        let annotations = crate::annotation_columns::annotation_sources(meta);
         if annotations.known.iter().any(|id| columns.contains(id)) {
             warnings.push("Original Trivium annotation columns are still included. They may contain previous memos, flags, tags or bookmarks. Exclude those columns to omit them.".into());
         }
@@ -168,25 +172,24 @@ fn write_source(
             warnings.push("Some included columns may contain older Trivium annotations. Review these columns before sharing.".into());
         }
     }
-    if !columns.is_empty() && source.meta.is_json() {
+    if !columns.is_empty() && meta.is_json() {
         warnings.push("CSV does not preserve JSON types. Nulls, missing fields and empty strings all export as empty fields.".into());
     }
-    if !source
-        .meta
+    if !meta
         .incomplete_json_parents(&columns.iter().map(String::as_str).collect())
         .is_empty()
     {
         warnings.push("Excluded fields may still appear inside exported JSON parent columns. Review those columns before sharing.".into());
     }
     let plan = if include_annotations {
-        annotations::plan_annotation_columns(&source.meta, &columns, &mut warnings)
+        annotations::plan_annotation_columns(meta, &columns, &mut warnings)
     } else {
         Vec::new()
     };
     let headers = plan
         .iter()
         .map(|column| column.header.clone())
-        .chain(data_headers)
+        .chain(data_headers.into_iter().map(str::to_owned))
         .collect::<Vec<_>>();
     validate_width(
         headers.len(),
@@ -198,6 +201,30 @@ fn write_source(
             "{error} Select fewer columns or keep existing leading Trivium annotation blocks intact."
         ))
     })?;
+    Ok(ExportColumns {
+        fields,
+        columns,
+        headers,
+        plan,
+        warnings,
+    })
+}
+
+fn write_source(
+    source: &AnalysisSource,
+    tx: Option<rusqlite::Transaction<'_>>,
+    output: ExportColumns<'_>,
+    destination: &Path,
+    validate: impl Fn() -> Result<PublishMode, AppError>,
+    job: &JobContext,
+) -> Result<ExportResult, AppError> {
+    let ExportColumns {
+        fields,
+        columns,
+        headers,
+        plan,
+        mut warnings,
+    } = output;
     let mut projection = if columns.is_empty() {
         vec![INTERNAL_SOURCE_RECORD.to_owned()]
     } else {
@@ -208,10 +235,6 @@ fn write_source(
     if typed_width.is_some() {
         projection.push(crate::project_io::INTERNAL_JSON_TYPES.to_owned());
     }
-    let fields = columns
-        .iter()
-        .map(|id| source.meta.require_column(id))
-        .collect::<Result<Vec<_>, _>>()?;
     // Both Parquet and SQLite can stream monotonically selected IDs in either direction.
     let unordered = source
         .rows

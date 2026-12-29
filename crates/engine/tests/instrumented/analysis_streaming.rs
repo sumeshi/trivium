@@ -19,6 +19,47 @@ use trivium_engine::{
 };
 
 #[test]
+fn invalid_output_columns_fail_before_resolving_filtered_rows() {
+    use serde_json::{from_value, json};
+    use trivium_engine::{
+        error::AppError,
+        ops::rows::{reset_resolve_count, resolve_count},
+    };
+
+    let _guard = common::serial();
+    let (root, store) = common::workspace();
+    let path = root.path().join("events.csv");
+    std::fs::write(&path, "event\nlogin\n").unwrap();
+    let id = common::import(&store, &path);
+    let job = JobContext::none();
+    let column = json!({"projectId":id, "search":"login", "column":"missing"});
+    let group = json!({"projectId":id, "search":"login", "groupColumns":["missing"]});
+    let compare = json!({"projectId":id, "search":"login", "scope":"selected",
+        "rowIndices":[0], "ignoredColumns":["missing"]});
+    let extract = json!({"projectId":id, "search":"login", "columns":["missing"],
+        "format":{"id":"word","name":"Word","pattern":"[a-z]+"}});
+    let dest = root.path().join("export.csv");
+    let export =
+        json!({"projectId":id, "search":"login", "columns":["missing"], "destination":dest});
+
+    reset_resolve_count();
+    let errors = [
+        ops::stats::column_stats(&store, from_value(column.clone()).unwrap()).err(),
+        ops::histogram::histogram(&store, from_value(column.clone()).unwrap()).err(),
+        ops::time::time_analysis(&store, from_value(column).unwrap()).err(),
+        ops::group::group_tree(&store, from_value(group).unwrap()).err(),
+        ops::cell::get_comparison_rows(&store, from_value(compare).unwrap(), &job).err(),
+        ops::extract::extract_values(&store, from_value(extract).unwrap(), &job).err(),
+        ops::export::export_project(&store, from_value(export).unwrap()).err(),
+    ];
+    for error in errors {
+        assert!(matches!(error, Some(AppError::NotFound(_))), "{error:?}");
+    }
+    assert_eq!(resolve_count(), 0);
+    assert!(!dest.exists());
+}
+
+#[test]
 fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_columns() {
     let _guard = common::serial();
     let root = tempfile::tempdir().unwrap();

@@ -8,7 +8,7 @@ use crate::jobs::JobContext;
 use crate::store::ProjectsStore;
 use crate::value_utils::{json_kind, CellColumns};
 
-use super::analysis_data::{analysis_values, AnalysisSource, MatchScope};
+use super::analysis_data::{analysis_values, AnalysisInput, MatchScope};
 use super::query::{QuerySpec, ResultRequest};
 
 #[derive(Debug, Deserialize, ts_rs::TS)]
@@ -70,14 +70,13 @@ fn column_stats_with_limits(
 ) -> Result<ColumnStats, AppError> {
     let request = request.into();
     let payload = request.action;
-    let source = AnalysisSource::open(
-        store,
-        payload.project_id,
+    let input = AnalysisInput::open(store, payload.project_id, job)?;
+    let meta = input.meta.clone();
+    let field = meta.require_column(&payload.column)?;
+    let source = input.resolve(
         payload.spec,
         MatchScope::Aggregate(request.expected_result_token.as_deref()),
-        job,
     )?;
-    let field = source.meta.require_column(&payload.column)?;
     let (mut reader, selected) =
         source.aggregate_reader(&CellColumns::projection(&source.meta, [field]), job)?;
     let hint = if source.meta.datetime_pattern(&field.id).is_some() {

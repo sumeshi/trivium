@@ -17,7 +17,7 @@ use crate::source_identity::DataRevision;
 use crate::store::ProjectsStore;
 use crate::value_utils::{anyvalue_text, json_kind};
 
-use super::analysis_data::{AnalysisSource, MatchScope};
+use super::analysis_data::{AnalysisInput, MatchScope};
 use super::query::{QuerySpec, ResultRequest};
 
 mod output;
@@ -120,7 +120,7 @@ fn build_tree(
     expected_datetime_formats: BTreeMap<String, Option<String>>,
     job: &JobContext,
     output: Output,
-) -> Result<(ProjectMeta, DataRevision, GroupTreeResponse), AppError> {
+) -> Result<(std::sync::Arc<ProjectMeta>, DataRevision, GroupTreeResponse), AppError> {
     let payload = request.action;
     let requested: Vec<String> = payload
         .group_columns
@@ -149,17 +149,9 @@ fn build_tree(
         Output::Preview(predicate) => (predicate, SecondsFormat::AutoSi),
         Output::Csv => (None, SecondsFormat::Nanos),
     };
-    let source = AnalysisSource::open_matching(
-        store,
-        payload.project_id,
-        payload.spec,
-        MatchScope::Table(request.expected_result_token.as_deref()),
-        exact_match,
-        job,
-        |source, _| Ok(source),
-    )?;
-    super::derived_csv::check_datetime_formats(&source.meta, &expected_datetime_formats)?;
-    let resolved = source.columns(&requested, "group columns")?;
+    let input = AnalysisInput::open(store, payload.project_id, job)?;
+    super::derived_csv::check_datetime_formats(&input.meta, &expected_datetime_formats)?;
+    let resolved = input.columns(&requested, "group columns")?;
     let unique: std::collections::HashSet<_> = resolved.iter().collect();
     if unique.len() != resolved.len() {
         return Err(AppError::InvalidInput(
@@ -168,12 +160,14 @@ fn build_tree(
     }
     let time_column = payload
         .time_column
-        .map(|column| {
-            source
-                .columns(&[column], "time column")
-                .map(|mut columns| columns.pop().expect("one resolved time column"))
-        })
+        .map(|column| input.column(&column, "time column"))
         .transpose()?;
+    let source = input.with_matches(
+        payload.spec,
+        MatchScope::Table(request.expected_result_token.as_deref()),
+        exact_match,
+        |source, _| Ok(source),
+    )?;
     let time_format = time_column
         .as_deref()
         .map(|name| source.meta.datetime_format(name))

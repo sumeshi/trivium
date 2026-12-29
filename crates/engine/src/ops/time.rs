@@ -6,7 +6,7 @@ use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::store::ProjectsStore;
 
-use super::analysis_data::{AnalysisSource, MatchScope};
+use super::analysis_data::{AnalysisInput, MatchScope};
 use super::query::{QuerySpec, ResultRequest};
 
 #[derive(Debug, Deserialize, ts_rs::TS)]
@@ -65,17 +65,15 @@ pub fn time_analysis_with_job(
 ) -> Result<TimeAnalysis, AppError> {
     let request = request.into();
     let payload = request.action;
-    let source = AnalysisSource::open(
-        store,
-        payload.project_id,
+    let input = AnalysisInput::open(store, payload.project_id, job)?;
+    let name = input.column(&payload.column, "time analysis")?;
+    let source = input.resolve(
         payload.spec,
         MatchScope::Aggregate(request.expected_result_token.as_deref()),
-        job,
     )?;
-    let projection = source.columns(std::slice::from_ref(&payload.column), "time analysis")?;
-    source.analyze_column(&projection[0], payload.as_datetime, job, |column, kind| {
+    source.analyze_column(&name, payload.as_datetime, job, |column, kind| {
         analyze_series_with_job(
-            &projection[0],
+            &name,
             column,
             payload.gap_seconds,
             payload.session_minutes,

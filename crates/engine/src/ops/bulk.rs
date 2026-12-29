@@ -13,7 +13,7 @@ use crate::{
 
 use super::query::{hash_row_ids, scope_rows, QuerySpec, ResultRequest};
 use super::{
-    analysis_data::{AnalysisSource, MatchScope},
+    analysis_data::{AnalysisInput, AnalysisSource, MatchScope},
     row_set::RowSet,
 };
 
@@ -98,28 +98,15 @@ fn resolve_bulk_target(
     )
     .map_err(anyhow::Error::from)?;
     let spec = std::mem::take(&mut payload.spec);
+    let open = || AnalysisInput::open(store, payload.project_id, job);
     let source = match payload.target.as_str() {
         "all" => {
             spec.validate_filter()?;
-            AnalysisSource::open(
-                store,
-                payload.project_id,
-                QuerySpec::default(),
-                MatchScope::Table(None),
-                job,
-            )?
+            open()?.resolve(QuerySpec::default(), MatchScope::Table(None))?
         }
-        "selection" => {
-            AnalysisSource::open_selection(store, payload.project_id, spec, ids, expected, job)?
-        }
+        "selection" => open()?.selection(spec, ids, expected)?,
         "filtered" | "filteredExcept" => {
-            let mut source = AnalysisSource::open(
-                store,
-                payload.project_id,
-                spec,
-                MatchScope::Table(expected),
-                job,
-            )?;
+            let mut source = open()?.resolve(spec, MatchScope::Table(expected))?;
             if payload.target == "filteredExcept" {
                 source.exclude_rows(ids, job)?;
             }

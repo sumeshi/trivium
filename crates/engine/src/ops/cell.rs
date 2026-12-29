@@ -9,7 +9,7 @@ use std::{
     sync::Arc,
 };
 
-use super::analysis_data::{result_changed, AnalysisSource, MatchScope};
+use super::analysis_data::{result_changed, AnalysisInput, MatchScope};
 use super::query::{scope_rows, QuerySpec};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -233,42 +233,35 @@ pub fn get_comparison_rows(
     };
     let expected = payload.expected_result_token.as_deref();
     let rows = scope_rows(&payload.scope, payload.row_indices, expected)?;
-    let (snapshot, order) = match payload.scope.as_str() {
+    let selected = match payload.scope.as_str() {
         "selected" => {
             check_count(rows.len())?;
-            let source = AnalysisSource::open_selection(
-                store,
-                payload.project_id,
-                payload.spec,
-                rows.clone(),
-                expected,
-                job,
-            )?;
-            (source, Arc::new(rows))
+            true
         }
-        "filtered" | "filteredExcept" => {
-            let mut source = AnalysisSource::open(
-                store,
-                payload.project_id,
-                payload.spec,
-                MatchScope::Table(expected),
-                job,
-            )?;
-            if Some(source.rows.len()) != payload.total
-                || source.result_token != payload.expected_result_token
-            {
-                return Err(result_changed());
-            }
-            if payload.scope == "filteredExcept" {
-                source.exclude_rows(rows, job)?;
-            }
-            check_count(source.rows.len())?;
-            let order = source.rows.clone().into_ids();
-            (source, order)
-        }
+        "filtered" | "filteredExcept" => false,
         _ => return Err(AppError::InvalidInput("Unknown comparison scope.".into())),
     };
-    let meta = &snapshot.meta;
+    let input = AnalysisInput::open(store, payload.project_id, job)?;
+    let meta = input.meta.clone();
+    let ignored = meta.column_set(&payload.ignored_columns)?;
+    let (snapshot, order) = if selected {
+        let source = input.selection(payload.spec, rows.clone(), expected)?;
+        (source, Arc::new(rows))
+    } else {
+        let mut source = input.resolve(payload.spec, MatchScope::Table(expected))?;
+        if Some(source.rows.len()) != payload.total
+            || source.result_token != payload.expected_result_token
+        {
+            return Err(result_changed());
+        }
+        if payload.scope == "filteredExcept" {
+            source.exclude_rows(rows, job)?;
+        }
+        check_count(source.rows.len())?;
+        let order = source.rows.clone().into_ids();
+        (source, order)
+    };
+    let meta = meta.as_ref();
     let mut ids = order.to_vec();
     ids.sort_unstable();
     if ids.windows(2).any(|pair| pair[0] == pair[1]) {
@@ -277,13 +270,13 @@ pub fn get_comparison_rows(
     if ids.last().is_some_and(|&id| id >= meta.total_records) {
         return Err(AppError::NotFound("Row not found.".into()));
     }
-    let ignored = meta.column_set(&payload.ignored_columns)?;
     let fields: Vec<_> = meta
         .columns
         .iter()
         .filter(|c| !ignored.contains(c.id.as_str()))
         .collect();
     if fields.is_empty() {
+        snapshot.verify_revision()?;
         return Ok(order
             .iter()
             .map(|&index| ComparedRow {

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    analysis_data::{AnalysisSource, MatchScope},
+    analysis_data::{AnalysisInput, AnalysisSource, MatchScope},
     derived_csv::{self, check_datetime_formats, open_csv, CsvOptions, GeneratedWorkspace},
     query::{QueryFilters, QuerySpec},
 };
@@ -86,8 +86,7 @@ impl LogQuery {
 
     fn resolve<T>(
         &self,
-        store: &ProjectsStore,
-        job: &JobContext,
+        input: AnalysisInput<'_>,
         finish: impl FnOnce(AnalysisSource, rusqlite::Transaction<'_>) -> Result<T, AppError>,
     ) -> Result<T, AppError> {
         let spec = QuerySpec {
@@ -103,13 +102,10 @@ impl LogQuery {
                 negated: false,
             })
         });
-        AnalysisSource::open_matching(
-            store,
-            self.project_id,
+        input.with_matches(
             spec,
             MatchScope::Log(&self.literal),
             valid_time,
-            job,
             |source, read| finish(source, read.tx),
         )
     }
@@ -120,8 +116,10 @@ pub fn count_log(
     query: LogQuery,
     job: &JobContext,
 ) -> Result<LogCount, AppError> {
-    let source = query.resolve(store, job, |source, _| Ok(source))?;
-    let time = query.time_column(&source.meta)?;
+    let input = AnalysisInput::open(store, query.project_id, job)?;
+    let meta = input.meta.clone();
+    let time = query.time_column(&meta)?;
+    let source = query.resolve(input, |source, _| Ok(source))?;
     source.verify_revision()?;
     Ok(LogCount {
         qualified_search: source.qualified_search,
@@ -134,11 +132,8 @@ pub fn count_log(
 }
 
 impl LogInput {
-    fn check_preview<'a>(
-        &self,
-        source: &'a AnalysisSource,
-    ) -> Result<Option<&'a ColumnMeta>, AppError> {
-        let time = self.query.time_column(&source.meta)?;
+    fn check_time<'a>(&self, meta: &'a ProjectMeta) -> Result<Option<&'a ColumnMeta>, AppError> {
+        let time = self.query.time_column(meta)?;
         if time
             .iter()
             .map(|col| &col.id)
@@ -148,7 +143,11 @@ impl LogInput {
                 "The time column changed. Preview the timeline again.".into(),
             ));
         }
-        check_datetime_formats(&source.meta, &self.count.expected_datetime_formats)?;
+        check_datetime_formats(meta, &self.count.expected_datetime_formats)?;
+        Ok(time)
+    }
+
+    fn check_matches(&self, source: &AnalysisSource) -> Result<(), AppError> {
         super::analysis_data::check_result(
             source.result_token.as_deref(),
             self.count.expected_result_token.as_deref(),
@@ -158,7 +157,7 @@ impl LogInput {
                 "The matches changed. Run the search again.".into(),
             ));
         }
-        Ok(time)
+        Ok(())
     }
 }
 
@@ -170,8 +169,10 @@ pub fn open_logs_csv(
     let logs = payload.logs;
     if let [log] = logs.as_slice() {
         if log.query.time.is_none() {
-            return log.query.resolve(store, job, |source, tx| {
-                log.check_preview(&source)?;
+            let input = AnalysisInput::open(store, log.query.project_id, job)?;
+            log.check_time(&input.meta)?;
+            return log.query.resolve(input, |source, tx| {
+                log.check_matches(&source)?;
                 if source.rows.len() == 0 {
                     source.verify_revision()?;
                     return Err(AppError::Message("No matching events.".into()));
@@ -190,11 +191,15 @@ pub fn open_logs_csv(
     let mut sources = LogSourceTable::default();
     let mut remaining = derived_csv::RESULT_BYTES;
     for log in &logs {
-        let source = log.query.resolve(store, job, |source, _| Ok(source))?;
-        revisions.push(source.revision.clone());
-        let Some(time) = log.check_preview(&source)? else {
+        let input = AnalysisInput::open(store, log.query.project_id, job)?;
+        let meta = input.meta.clone();
+        let Some(time) = log.check_time(&meta)? else {
             return Err(AppError::Message("Choose a timestamp for each log.".into()));
         };
+        let fields = event::Fields::new(&meta, time, &log.fields)?;
+        let source = log.query.resolve(input, |source, _| Ok(source))?;
+        log.check_matches(&source)?;
+        revisions.push(source.revision.clone());
         if source.rows.len() == 0 {
             source.verify_revision()?;
             continue;
@@ -210,7 +215,6 @@ pub fn open_logs_csv(
             None
         };
         let format = source.meta.datetime_format(&time.id)?;
-        let fields = event::Fields::new(&source.meta, time, &log.fields)?;
         history = history.max(fields.history);
         let start = event_count;
         source.visit_batches(

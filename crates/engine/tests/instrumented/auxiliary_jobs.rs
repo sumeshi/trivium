@@ -99,25 +99,30 @@ fn duplicate_scan_cancels_at_batch_boundary_before_full_row_payloads() {
 }
 
 #[test]
-fn diff_scan_cancels_before_reading_the_second_project_or_replacing_output() {
+fn diff_checks_both_schemas_before_scanning_and_cancels_before_replacing_output() {
     let _guard = common::serial();
     let data = Fixture::new();
     let output = data.root.path().join("existing.csv");
     fs::write(&output, "previous report").unwrap();
+    let short = data.root.path().join("short.csv");
+    fs::write(&short, "key\nabc\n").unwrap();
+    let other = common::import(&data.store, &short);
+    let request = |project_id_b| DiffProjectsPayload {
+        allow_overwrite: true,
+        project_id_a: data.id,
+        project_id_b,
+        key_columns: vec![data.time.clone()],
+        destination: Some(output.to_string_lossy().into()),
+    };
+    reset_project_read_counters();
+    let error = ops::diff::diff_projects(&data.store, request(other)).unwrap_err();
+    assert!(error.to_string().contains("project B"));
+    assert_eq!(project_read_stats().decoded_rows, 0);
+
     reset_project_read_counters();
     let context = cancel_after_first_batch();
-    let error = ops::diff::diff_projects_with_job(
-        &data.store,
-        DiffProjectsPayload {
-            allow_overwrite: false,
-            project_id_a: data.id,
-            project_id_b: data.id,
-            key_columns: vec![data.key.clone()],
-            destination: Some(output.to_string_lossy().into()),
-        },
-        &context,
-    )
-    .unwrap_err();
+    let error =
+        ops::diff::diff_projects_with_job(&data.store, request(data.id), &context).unwrap_err();
     assert_cancelled_after_one_batch(error);
     assert_eq!(fs::read_to_string(output).unwrap(), "previous report");
     assert!(fs::read_dir(data.root.path()).unwrap().all(|entry| !entry

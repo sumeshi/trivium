@@ -5,7 +5,7 @@ use crate::{
     formats::{CompiledFormat, FormatInput, FormatRows, FormatSource, PrimitiveSink},
     jobs::JobContext,
     ops::{
-        analysis_data::{AnalysisSource, MatchScope},
+        analysis_data::{AnalysisInput, AnalysisSource, MatchScope},
         derived_csv::safe_name,
         query::QuerySpec,
     },
@@ -56,20 +56,15 @@ pub(super) fn build(
         ExtractScope::All => (QuerySpec::default(), None),
         ExtractScope::Filtered => (payload.spec, payload.expected_result_token),
     };
-    let source = AnalysisSource::open(
-        store,
-        payload.project_id,
-        spec,
-        MatchScope::Aggregate(expected.as_deref()),
-        job,
-    )?;
-    let mut columns = source.columns(&payload.columns, "extraction columns")?;
+    let input = AnalysisInput::open(store, payload.project_id, job)?;
+    let mut columns = input.columns(&payload.columns, "extraction columns")?;
     let mut unique = std::collections::HashSet::new();
     if columns.iter().any(|column| !unique.insert(column.as_str())) {
         return Err(AppError::Message(
             "Choose each extraction column only once.".into(),
         ));
     }
+    let source = input.resolve(spec, MatchScope::Aggregate(expected.as_deref()))?;
     let history = AnnotationHistory::selected(&source.meta, |id| unique.contains(id.as_str()));
     let formats = FormatSource::new(&source.meta, &source.revision.path, &unique)?;
     let input = formats.prepare(&mut columns)?;

@@ -173,22 +173,24 @@ impl ProjectMeta {
             .collect()
     }
 
+    pub(crate) fn resolve_column(&self, id: &str, label: &str) -> Result<&ColumnMeta, AppError> {
+        if id.trim().is_empty() {
+            return Err(AppError::InvalidInput(
+                "Column IDs must not be empty.".into(),
+            ));
+        }
+        self.column(id).ok_or_else(|| {
+            AppError::NotFound(format!("Column '{id}' not found in project {label}."))
+        })
+    }
+
     pub(crate) fn resolve_columns<'a>(
         &self,
         ids: impl IntoIterator<Item = &'a str>,
         label: &str,
     ) -> Result<Vec<&ColumnMeta>, AppError> {
         ids.into_iter()
-            .map(|id| {
-                if id.trim().is_empty() {
-                    return Err(AppError::InvalidInput(
-                        "Column IDs must not be empty.".into(),
-                    ));
-                }
-                self.column(id).ok_or_else(|| {
-                    AppError::NotFound(format!("Column '{id}' not found in project {label}."))
-                })
-            })
+            .map(|id| self.resolve_column(id, label))
             .collect()
     }
 

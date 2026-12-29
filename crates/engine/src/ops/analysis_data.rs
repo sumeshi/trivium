@@ -3,7 +3,10 @@
 mod column;
 pub(crate) use column::{AnalysisColumn, ColumnCell};
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use polars::prelude::{DataFrame, Series};
 use uuid::Uuid;
@@ -39,7 +42,7 @@ pub(super) fn analysis_values<'a>(
 }
 
 pub(crate) struct AnalysisSource {
-    pub meta: ProjectMeta,
+    pub meta: Arc<ProjectMeta>,
     pub revision: DataRevision,
     pub rows: RowSet,
     pub result_token: Option<String>,
@@ -66,50 +69,71 @@ pub(super) fn check_result(actual: Option<&str>, expected: Option<&str>) -> Resu
     Ok(())
 }
 
-impl AnalysisSource {
-    pub fn open_selection(
-        store: &ProjectsStore,
+/// Resolve operation-specific columns before evaluating a filter or sort.
+pub(crate) struct AnalysisInput<'a> {
+    store: &'a ProjectsStore,
+    job: &'a JobContext,
+    pub meta: Arc<ProjectMeta>,
+    revision: DataRevision,
+    db: storage::ProjectDatabase,
+}
+
+impl<'a> AnalysisInput<'a> {
+    pub fn open(
+        store: &'a ProjectsStore,
         project_id: Uuid,
+        job: &'a JobContext,
+    ) -> Result<Self, AppError> {
+        job.check_cancelled()?;
+        let ProjectData {
+            meta, revision, db, ..
+        } = store.open_project_data(&project_id)?;
+        Ok(Self {
+            store,
+            job,
+            meta: Arc::new(meta),
+            revision,
+            db,
+        })
+    }
+
+    pub fn selection(
+        self,
         spec: QuerySpec,
         rows: Vec<usize>,
         expected: Option<&str>,
-        job: &JobContext,
-    ) -> Result<Self, AppError> {
+    ) -> Result<AnalysisSource, AppError> {
         let selection = SelectionMode::include(&spec);
-        let mut source = Self::open(store, project_id, spec, MatchScope::Table(expected), job)?;
+        let job = self.job;
+        let mut source = self.resolve(spec, MatchScope::Table(expected))?;
         source.rows.select(rows, selection, job)?;
         Ok(source)
     }
 
-    pub fn open(
-        store: &ProjectsStore,
-        project_id: Uuid,
+    pub fn resolve(
+        self,
         spec: QuerySpec,
         scope: MatchScope<'_>,
-        job: &JobContext,
-    ) -> Result<Self, AppError> {
-        Self::open_matching(store, project_id, spec, scope, None, job, |source, _| {
-            Ok(source)
-        })
+    ) -> Result<AnalysisSource, AppError> {
+        self.with_matches(spec, scope, None, |source, _| Ok(source))
     }
 
     /// Finish any annotation reads in the same snapshot that determined membership.
-    pub(crate) fn open_matching<T>(
-        store: &ProjectsStore,
-        project_id: Uuid,
+    pub(crate) fn with_matches<T>(
+        self,
         mut spec: QuerySpec,
         scope: MatchScope<'_>,
         extra: Option<crate::condition::Node>,
-        job: &JobContext,
-        finish: impl FnOnce(Self, storage::AnnotationRead<'_>) -> Result<T, AppError>,
+        finish: impl FnOnce(AnalysisSource, storage::AnnotationRead<'_>) -> Result<T, AppError>,
     ) -> Result<T, AppError> {
-        job.check_cancelled()?;
-        let ProjectData {
+        let Self {
+            store,
+            job,
             meta,
             revision,
             mut db,
-            ..
-        } = store.open_project_data(&project_id)?;
+        } = self;
+        job.check_cancelled()?;
         let qualified_search = spec.resolve_search_labels(&meta.columns)?;
         // Keep internal predicates outside the user's condition budget.
         if extra.as_ref().is_some_and(|node| node.reads_tags()) {
@@ -180,7 +204,7 @@ impl AnalysisSource {
         };
         read.snapshot.verify()?;
         finish(
-            Self {
+            AnalysisSource {
                 snapshot: read.snapshot.clone(),
                 revision,
                 meta,
@@ -193,6 +217,16 @@ impl AnalysisSource {
         )
     }
 
+    pub fn column(&self, id: &str, label: &str) -> Result<String, AppError> {
+        Ok(self.meta.resolve_column(id, label)?.id.clone())
+    }
+
+    pub fn columns(&self, requested: &[String], label: &str) -> Result<Vec<String>, AppError> {
+        requested.iter().map(|id| self.column(id, label)).collect()
+    }
+}
+
+impl AnalysisSource {
     pub(crate) fn verify_revision(&self) -> Result<(), AppError> {
         self.snapshot.verify()?;
         self.revision.verify()
@@ -233,15 +267,6 @@ impl AnalysisSource {
         job: &JobContext,
     ) -> Result<HashMap<usize, FlagEntry>, AppError> {
         scoped_annotations(read, self.meta.total_records, Some(&self.rows), fields, job)
-    }
-
-    pub fn columns(&self, requested: &[String], label: &str) -> Result<Vec<String>, AppError> {
-        Ok(self
-            .meta
-            .resolve_columns(requested.iter().map(String::as_str), label)?
-            .into_iter()
-            .map(|field| field.id.clone())
-            .collect())
     }
 
     pub(super) fn source_column_kind(

@@ -12,7 +12,7 @@ use crate::export::atomic::{validate_destination, write_atomically, PublishMode}
 use crate::export::write_checked_csv;
 use crate::import::csv::MAX_CSV_COLUMNS;
 use crate::jobs::JobContext;
-use crate::models::CellKind;
+use crate::models::{CellKind, ColumnMeta, ProjectMeta};
 use crate::project_io::ProjectBatchReader;
 use crate::source_identity::DataRevision;
 use crate::store::{ProjectData, ProjectsStore};
@@ -92,10 +92,20 @@ pub fn diff_projects_with_job(
         )));
     }
 
+    let open = |id| -> Result<_, AppError> {
+        job.check_cancelled()?;
+        let ProjectData { meta, revision, .. } = store.open_project_data(id)?;
+        Ok((meta, revision))
+    };
+    let (a, source_a) = open(&payload.project_id_a)?;
+    let fields_a = a.resolve_columns(requested.iter().copied(), "A")?;
+    let (b, source_b) = open(&payload.project_id_b)?;
+    let fields_b = b.resolve_columns(requested.iter().copied(), "B")?;
+
     let mut accum = KeyAccum::new();
-    let (names_a, source_a) =
-        count_keys(store, &payload.project_id_a, &requested, 0, &mut accum, job)?;
-    let (_, source_b) = count_keys(store, &payload.project_id_b, &requested, 1, &mut accum, job)?;
+    count_keys(&a, &source_a, &fields_a, 0, &mut accum, job)?;
+    count_keys(&b, &source_b, &fields_b, 1, &mut accum, job)?;
+    let names_a: Vec<_> = fields_a.into_iter().map(|c| c.id.clone()).collect();
 
     let mut typed = accum.typed;
     let remaining_bytes = accum.remaining_bytes;
@@ -250,19 +260,18 @@ impl KeyAccum {
 }
 
 fn count_keys(
-    store: &ProjectsStore,
-    id: &Uuid,
-    requested: &[&str],
+    meta: &ProjectMeta,
+    revision: &DataRevision,
+    fields: &[&ColumnMeta],
     side: usize,
     accum: &mut KeyAccum,
     job: &JobContext,
-) -> Result<(Vec<String>, DataRevision), AppError> {
+) -> Result<(), AppError> {
     job.check_cancelled()?;
-    let ProjectData { meta, revision, .. } = store.open_project_data(id)?;
-    let fields = meta.resolve_columns(requested.iter().copied(), ["A", "B"][side])?;
-    let projection = CellColumns::projection(&meta, fields.iter().copied());
+    let projection = CellColumns::projection(meta, fields.iter().copied());
     let mut reader = ProjectBatchReader::open(&revision.path, &projection)?;
-    accum.typed |= json_kind::column(&meta).is_some();
+    revision.verify()?;
+    accum.typed |= json_kind::column(meta).is_some();
     let column_bytes = fields
         .iter()
         .map(|c| 2 * (c.id.len() + size_of::<(String, Value)>() + 64))
@@ -274,7 +283,7 @@ fn count_keys(
         let columns = CellColumns::with_types(
             &batch.frame,
             fields.iter().copied(),
-            json_kind::typed_width(&meta),
+            json_kind::typed_width(meta),
         )?;
         for row in 0..batch.frame.height() {
             if row % 1024 == 0 {
@@ -296,8 +305,7 @@ fn count_keys(
             Some("Comparing project keys".into()),
         );
     }
-    job.check_cancelled()?;
-    Ok((fields.iter().map(|c| c.id.clone()).collect(), revision))
+    job.check_cancelled()
 }
 
 fn write_diff_csv(

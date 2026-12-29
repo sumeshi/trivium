@@ -20,7 +20,7 @@ use crate::{
 };
 
 use super::{
-    analysis_data::{AnalysisSource, MatchScope},
+    analysis_data::{AnalysisInput, AnalysisSource, MatchScope},
     derived_csv,
     query::QuerySpec,
     surround::{surrounding_indices, SurroundMode},
@@ -48,13 +48,10 @@ pub fn open_nearby_csv(
     if payload.minutes == 0 {
         return Err(AppError::Message("Choose a positive time window.".into()));
     }
-    AnalysisSource::open_matching(
-        store,
-        payload.project_id,
+    AnalysisInput::open(store, payload.project_id, job)?.with_matches(
         QuerySpec::default(),
         MatchScope::Table(None),
         None,
-        job,
         |mut snapshot, read| {
             let source = &snapshot.meta;
             derived_csv::check_datetime_formats(source, &payload.expected_datetime_formats)?;

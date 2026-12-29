@@ -8,7 +8,7 @@ use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::store::ProjectsStore;
 
-use super::analysis_data::AnalysisSource;
+use super::analysis_data::{AnalysisInput, MatchScope};
 use super::query::{QuerySpec, ResultRequest};
 
 #[derive(Debug, Deserialize, ts_rs::TS)]
@@ -60,21 +60,19 @@ pub fn histogram_with_job(
     let request = request.into();
     let payload = request.action;
     validate_bucket_count(payload.buckets as usize).map_err(AppError::InvalidInput)?;
-    let (source, projection, flags) = AnalysisSource::open_matching(
-        store,
-        payload.project_id,
+    let input = AnalysisInput::open(store, payload.project_id, job)?;
+    let name = input.column(&payload.column, "histogram")?;
+    let (source, flags) = input.with_matches(
         payload.spec,
-        super::analysis_data::MatchScope::Aggregate(request.expected_result_token.as_deref()),
+        MatchScope::Aggregate(request.expected_result_token.as_deref()),
         None,
-        job,
         |source, read| {
-            let projection = source.columns(std::slice::from_ref(&payload.column), "histogram")?;
             let fields = crate::storage::AnnotationFields::Filter {
                 tags: payload.tag_breakdown,
                 bookmarks: false,
             };
             let flags = source.annotations(&read, fields, job)?;
-            Ok((source, projection, flags))
+            Ok((source, flags))
         },
     )?;
     let range = payload
@@ -82,9 +80,9 @@ pub fn histogram_with_job(
         .as_ref()
         .map(|range| (range.min.as_str(), range.max.as_str()));
     let snapshot = source.annotation_version;
-    source.analyze_column(&projection[0], payload.as_datetime, job, |column, kind| {
+    source.analyze_column(&name, payload.as_datetime, job, |column, kind| {
         let mut result = HistogramSpec {
-            column: &projection[0],
+            column: &name,
             kind,
             buckets: payload.buckets as usize,
             range,

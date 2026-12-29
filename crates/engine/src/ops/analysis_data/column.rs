@@ -324,7 +324,7 @@ impl AnalysisSource {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{MatchScope, QuerySpec};
+    use super::super::{AnalysisInput, MatchScope, QuerySpec};
     use super::*;
     use crate::{
         analysis::histogram::HistogramSpec, models::ProjectMeta, ops::projects::create_project,
@@ -355,14 +355,10 @@ mod tests {
         let job = JobContext::none();
         for column in &meta.columns {
             for range in [None, Some(("0", "3"))] {
-                let source = AnalysisSource::open(
-                    &store,
-                    meta.id,
-                    QuerySpec::default(),
-                    MatchScope::Aggregate(None),
-                    &job,
-                )
-                .unwrap();
+                let source = AnalysisInput::open(&store, meta.id, &job)
+                    .unwrap()
+                    .resolve(QuerySpec::default(), MatchScope::Aggregate(None))
+                    .unwrap();
                 source
                     .analyze_column(&column.id, false, &job, |input, kind| {
                         let histogram = HistogramSpec {
@@ -389,14 +385,10 @@ mod tests {
             let values = "2025-01-01T00:00:00Z\n".repeat(rows);
             let (root, store, meta) = import(&format!("ts\n{values}"));
             let job = JobContext::none();
-            let source = AnalysisSource::open(
-                &store,
-                meta.id,
-                QuerySpec::default(),
-                MatchScope::Aggregate(None),
-                &job,
-            )
-            .unwrap();
+            let source = AnalysisInput::open(&store, meta.id, &job)
+                .unwrap()
+                .resolve(QuerySpec::default(), MatchScope::Aggregate(None))
+                .unwrap();
             let path = source.revision.path.clone();
             let result = source.analyze_column(&meta.columns[0].id, true, &job, |input, _| {
                 input.visit_for_replay(&job, |_| Ok(()))?;
