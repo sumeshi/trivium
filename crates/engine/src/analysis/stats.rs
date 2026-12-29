@@ -90,13 +90,17 @@ pub(crate) struct StatsAccumulator {
 
 impl StatsAccumulator {
     pub fn new(column: &str, dtype: &DataType) -> Self {
-        Self::with_limits(column, dtype, AGGREGATION_LIMITS)
+        Self::with_limits(column, dtype_kind(dtype), AGGREGATION_LIMITS)
     }
 
-    pub(crate) fn with_limits(column: &str, dtype: &DataType, limits: AggregationLimits) -> Self {
+    pub(crate) fn with_limits(
+        column: &str,
+        hinted: Option<ColumnKind>,
+        limits: AggregationLimits,
+    ) -> Self {
         Self {
             column: column.into(),
-            hinted: dtype_kind(dtype),
+            hinted,
             flags: KindFlags::default(),
             counts: HashMap::new(),
             missing: 0,

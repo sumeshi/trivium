@@ -280,9 +280,9 @@ fn stats_histogram_and_time_analysis_infer_types_from_the_same_filtered_rows() {
     fs::write(
         &path,
         [
-            json!({"time":"2026-11-14T00:00:00.000000001Z","n":1,"status":"keep"}),
-            json!({"time":"2026-11-14T00:00:01.000000002Z","n":2,"status":"keep"}),
-            json!({"time":"not-a-time","n":"not-a-number","status":"drop"}),
+            json!({"time":"2026-11-14T00:00:00.000000001Z","n":1,"fraction":1,"status":"keep"}),
+            json!({"time":"2026-11-14T00:00:01.000000002Z","n":2,"fraction":2,"status":"keep"}),
+            json!({"time":"not-a-time","n":"not-a-number","fraction":1.5,"status":"drop"}),
             json!({"time":null,"n":null,"status":"keep"}),
             json!({"status":"keep"}),
         ]
@@ -300,7 +300,7 @@ fn stats_histogram_and_time_analysis_infer_types_from_the_same_filtered_rows() {
         ops::rows::query_project_rows(&store, serde_json::from_value(params.clone()).unwrap())
             .unwrap();
     assert_eq!(query.total_filtered_rows, 4);
-    for (name, kind) in [("/time", "datetime"), ("/n", "int")] {
+    for (name, kind) in [("/time", "datetime"), ("/n", "int"), ("/fraction", "int")] {
         params["column"] = json!(common::id(&columns, name));
         let stats =
             ops::stats::column_stats(&store, serde_json::from_value(params.clone()).unwrap())

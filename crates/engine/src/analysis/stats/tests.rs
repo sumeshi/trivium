@@ -3,11 +3,7 @@ use polars::prelude::{AnyValue, NamedFrom, TimeUnit, TimeZone};
 use std::sync::Arc;
 
 fn accumulator(distinct: usize, bytes: usize) -> StatsAccumulator {
-    StatsAccumulator::with_limits(
-        "value",
-        &DataType::String,
-        AggregationLimits { distinct, bytes },
-    )
+    StatsAccumulator::with_limits("value", None, AggregationLimits { distinct, bytes })
 }
 fn observe(stats: &mut StatsAccumulator, values: &[Option<&str>]) -> Result<(), AppError> {
     let series = Series::new("value".into(), values);
@@ -232,7 +228,7 @@ fn formatted_numeric_repeats_fit_the_exact_budget_too() {
     let series = Series::new("value".into(), &[17i64, 17]);
     let mut probe = StatsAccumulator::with_limits(
         "value",
-        series.dtype(),
+        dtype_kind(series.dtype()),
         AggregationLimits {
             distinct: 2,
             bytes: usize::MAX,
@@ -241,7 +237,7 @@ fn formatted_numeric_repeats_fit_the_exact_budget_too() {
     probe.observe(&series, 0..1, &JobContext::none()).unwrap();
     let mut stats = StatsAccumulator::with_limits(
         "value",
-        series.dtype(),
+        dtype_kind(series.dtype()),
         AggregationLimits {
             distinct: 2,
             bytes: probe.accounted_bytes(),

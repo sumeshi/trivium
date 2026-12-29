@@ -2,7 +2,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::analysis::stats::{ColumnStats, StatsAccumulator};
-use crate::analysis::{AggregationLimits, AGGREGATION_LIMITS};
+use crate::analysis::{infer::dtype_kind, AggregationLimits, ColumnKind, AGGREGATION_LIMITS};
 use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::store::ProjectsStore;
@@ -80,12 +80,12 @@ fn column_stats_with_limits(
     let field = source.meta.require_column(&payload.column)?;
     let (mut reader, selected) =
         source.aggregate_reader(&CellColumns::projection(&source.meta, [field]), job)?;
-    let empty = reader.empty_frame().map_err(AppError::from)?;
-    let dtype = empty
-        .column(&field.id)
-        .map_err(anyhow::Error::from)?
-        .dtype();
-    let mut stats = StatsAccumulator::with_limits(&field.id, dtype, limits);
+    let hint = if source.meta.datetime_pattern(&field.id).is_some() {
+        Some(ColumnKind::Datetime)
+    } else {
+        dtype_kind(analysis_values(&reader.empty_frame()?, field)?.dtype())
+    };
+    let mut stats = StatsAccumulator::with_limits(&field.id, hint, limits);
     while let Some(batch) = reader.next_with_job(job) {
         let batch = batch.map_err(AppError::from)?;
         let tags = json_kind::Types::bind(&batch.frame, json_kind::typed_width(&source.meta))?;
@@ -100,14 +100,7 @@ fn column_stats_with_limits(
     let needs_source_kind =
         source.rows.len() < source.meta.total_records && stats.needs_source_kind();
     let mut result = stats.finish(payload.rare_max, job)?;
-    if source
-        .meta
-        .datetime_formats
-        .as_ref()
-        .is_some_and(|formats| formats.contains_key(&field.id))
-    {
-        result.kind = "datetime".into();
-    } else if needs_source_kind {
+    if needs_source_kind {
         result.kind = source.source_column_kind(&field.id, job)?.as_str().into();
     }
     source.verify_revision()?;

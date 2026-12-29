@@ -69,26 +69,25 @@ impl ProjectMeta {
         format!(" Created with Trivium {}.", self.created_with_version)
     }
 
+    pub(crate) fn datetime_pattern(&self, column: &str) -> Option<&str> {
+        self.datetime_formats
+            .as_ref()?
+            .get(column)
+            .map(String::as_str)
+    }
+
     pub(crate) fn datetime_patterns<'a>(
         &self,
         columns: impl Iterator<Item = &'a String>,
     ) -> BTreeMap<String, Option<String>> {
         columns
-            .map(|id| {
-                let pattern = self
-                    .datetime_formats
-                    .as_ref()
-                    .and_then(|formats| formats.get(id));
-                (id.clone(), pattern.cloned())
-            })
+            .map(|id| (id.clone(), self.datetime_pattern(id).map(str::to_owned)))
             .collect()
     }
 
     pub(crate) fn datetime_format(&self, column: &str) -> Result<Option<DateTimeFormat>, AppError> {
-        self.datetime_formats
-            .as_ref()
-            .and_then(|formats| formats.get(column))
-            .map(|pattern| DateTimeFormat::compile(pattern))
+        self.datetime_pattern(column)
+            .map(DateTimeFormat::compile)
             .transpose()
     }
 }
