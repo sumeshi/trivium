@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
 
-import { estimatePageBytes, fittedPageSize, selectEvictions } from "./pageCache.ts";
+import { estimatePageBytes, fittedPageSize, projectedPageSize, projectedReadLimit, selectEvictions } from "./pageCache.ts";
 import type { PageCacheEntry } from "./pageCache.ts";
 import type { CachedRow } from "./state.ts";
 import { applyAnnotationEntry, normalizeRow, PAGE_SIZE } from "./state.ts";
@@ -35,6 +35,12 @@ test("estimatePageBytes counts the rendered cell strings", () => {
   const bytes = estimatePageBytes([rowWithText(text)]);
   // The conservative estimate counts both text views, plus row overhead.
   assert.ok(bytes >= 20_000);
+});
+
+test("only cached pages round down to an aligned row count", () => {
+  const columns = Array.from({ length: 256 }, (_, index) => String(index));
+  assert.equal(projectedReadLimit(columns), 31);
+  assert.equal(projectedPageSize(columns, {}), 25);
 });
 
 test("page estimates count exact datetime metadata once per retained cell", () => {

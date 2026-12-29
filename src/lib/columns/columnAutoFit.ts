@@ -1,5 +1,5 @@
 import { columnBadge, formatColumnCell, type ColumnDisplayFormat } from './columnDisplay.ts';
-import { projectedPageSize } from '../table/pageCache.ts';
+import { projectedReadLimit } from '../table/pageCache.ts';
 import { clampDataWidth, MAX_DATA_WIDTH, type CachedRow } from '../table/state.ts';
 import { previewText } from '../ipcValues.ts';
 import type { ProjectRow } from '../types';
@@ -30,10 +30,11 @@ function textMeasure(root: HTMLElement) {
 function visibleRows(viewport: HTMLElement) {
   const top = viewport.getBoundingClientRect().top + viewport.clientTop;
   const bottom = top + viewport.clientHeight;
-  return [...viewport.querySelectorAll<HTMLElement>('.data-row:not(.loading)[data-row-index]')].filter(row => {
+  const rows = [...viewport.querySelectorAll<HTMLElement>('.data-row')].filter(row => {
     const bounds = row.getBoundingClientRect();
     return bounds.bottom > top && bounds.top < bottom;
   });
+  return rows.some(row => row.dataset.rowIndex === undefined) ? [] : rows;
 }
 
 function headerControls(heading: HTMLElement, sort: HTMLElement) {
@@ -44,9 +45,10 @@ function headerControls(heading: HTMLElement, sort: HTMLElement) {
 // A small rounding allowance keeps fractional glyph bounds off the ellipsis edge.
 const fitted = (width: number) => Math.ceil(width + 2);
 
-function renderedWidths(rows: HTMLElement[], headings: HTMLElement[], missing?: Set<string>) {
+function renderedWidths(rows: HTMLElement[], headings: HTMLElement[]) {
   const text = textMeasure(headings[0]);
   const widths = new Map<string, number>();
+  const missing = new Set<string>();
   for (const heading of headings) {
     const sort = heading.querySelector<HTMLElement>('.column-sort')!;
     const title = sort.querySelector<HTMLElement>('.column-heading-title')!;
@@ -61,21 +63,23 @@ function renderedWidths(rows: HTMLElement[], headings: HTMLElement[], missing?: 
       const id = cell.dataset.columnId!;
       const width = widths.get(id);
       if (width === undefined) continue;
-      if (cell.getAttribute('aria-disabled') === 'true') missing?.add(id);
+      if (cell.getAttribute('aria-disabled') === 'true') missing.add(id);
       else widths.set(id, Math.max(width, text(cell.querySelector('.cell-text')) + box(cell)));
     }
   }
-  return widths;
+  return { widths, missing };
 }
 
 /** Double-click and Enter fit one rendered column without fetching values. */
 export function visibleColumnWidth(
   viewport: HTMLElement, heading: HTMLElement, columnId: string | null, minimum: number, maximum: number,
-): number {
+): number | undefined {
   const rows = visibleRows(viewport);
+  if (!rows.length) return;
   if (columnId !== null) {
-    const width = renderedWidths(rows, [heading]).get(columnId)!;
-    return Math.min(maximum, Math.max(minimum, fitted(width)));
+    const { widths, missing } = renderedWidths(rows, [heading]);
+    if (missing.has(columnId)) return;
+    return Math.min(maximum, Math.max(minimum, fitted(widths.get(columnId)!)));
   }
   const text = textMeasure(heading);
   let width = box(heading) + text(heading.querySelector('.note-label'));
@@ -119,8 +123,7 @@ export async function visibleColumnWidths({ viewport, header, columns, labels, f
   const headings = [...header.querySelectorAll<HTMLElement>('.column-heading[data-column-id]')]
     .filter(heading => visible.has(heading.dataset.columnId!));
   if (!rows.length || !headings.length) return;
-  const missing = new Set<string>();
-  const widths = renderedWidths(rows, headings, missing);
+  const { widths, missing } = renderedWidths(rows, headings);
   for (const [id, width] of widths) widths.set(id, clampDataWidth(fitted(width)));
   const virtual = columns.filter(id => !widths.has(id) || missing.has(id));
   if (!virtual.length) return widths;
@@ -175,7 +178,7 @@ export async function visibleColumnWidths({ viewport, header, columns, labels, f
   const batchSize = 256;
   for (let column = 0; column < deferred.length; column += batchSize) {
     const batch = deferred.slice(column, column + batchSize);
-    const pageSize = projectedPageSize(batch, {});
+    const pageSize = projectedReadLimit(batch);
     for (let start = 0; start < samples.length;) {
       const offset = samples[start].position;
       let end = start + 1;

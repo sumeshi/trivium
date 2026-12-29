@@ -493,6 +493,7 @@
     if (!heading) return;
     const width = visibleColumnWidth(body, heading, columnId,
       columnId === null ? MIN_MEMO_WIDTH : MIN_DATA_WIDTH, columnId === null ? annotationLayout.maxNoteWidth : MAX_DATA_WIDTH);
+    if (width === undefined) return;
     if (columnId === null) noteColumnWidth.set(width);
     else columnWidths.resize([[columnId, width]]);
   };

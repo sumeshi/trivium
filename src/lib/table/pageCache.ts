@@ -12,18 +12,18 @@ const PREVIEW_CHARS = 256;
 const PAGE_TARGET_BYTES = PAGE_CACHE_MAX_BYTES / 4;
 
 /** Leave room for a viewport crossing a boundary and its two neighbors. */
-export function projectedPageSize(columns: readonly string[], widths: Record<string, number>): number {
+export function projectedReadLimit(columns: readonly string[], widths: Record<string, number> = {}): number {
   let rowBytes = ROW_OVERHEAD_BYTES;
   for (const column of columns) {
     const width = widths[column] ?? PREVIEW_CHARS;
     rowBytes += 2 * Math.min(width, PREVIEW_CHARS) + 1;
   }
-  return alignedPageSize(PAGE_SIZE, rowBytes);
+  return Math.max(1, Math.min(PAGE_SIZE, Math.floor(PAGE_TARGET_BYTES / rowBytes)));
 }
 
-function alignedPageSize(limit: number, rowBytes: number): number {
-  let size = Math.max(1, Math.min(limit, Math.floor(PAGE_TARGET_BYTES / rowBytes)));
-  while (size > 1 && limit % size !== 0) size--;
+export function projectedPageSize(columns: readonly string[], widths: Record<string, number>): number {
+  let size = projectedReadLimit(columns, widths);
+  while (size > 1 && PAGE_SIZE % size !== 0) size--;
   return size;
 }
 

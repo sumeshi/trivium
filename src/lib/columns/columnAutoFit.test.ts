@@ -28,7 +28,8 @@ const heading = (columnId, width, sorted) => {
   return { ...element({ '.column-sort': sort, '.column-actions-trigger': actions }), dataset: { columnId } };
 };
 const headers = [heading('a', 10, false), heading('b', 122, true)];
-const header = { querySelectorAll: () => headers, scrollLeft: 0 };
+const header = { querySelectorAll: () => headers, scrollLeft: 0,
+  querySelector: () => element({ '.note-label': { width: 32 } }) };
 const cell = (columnId, width) => ({
   ...element({ '.cell-text': { ...element(), width } }, { paddingLeft: '12px', paddingRight: '12px' }),
   dataset: { columnId }, getAttribute: () => null,
@@ -98,6 +99,14 @@ const project = await mountHeadless(await compileHeadless('ProjectView'), { proj
 await settle();
 const { workspace } = project.$capture_state();
 const { table, errors, fit, trigger } = await open(workspace);
+const before = get(workspace.columnWidths);
+delete rows[0].dataset.rowIndex;
+table.$capture_state().fitColumn(null);
+table.$capture_state().fitColumn('a');
+assert.equal(get(workspace.columnWidths.note), 199, 'an unloaded visible row keeps the Note width');
+assert.equal(get(workspace.columnWidths), before);
+rows[0].dataset.rowIndex = 8;
+delete rows[1].dataset.rowIndex; // Unloaded overscan does not affect visible rows.
 table.$capture_state().fitColumn('a');
 assert.equal(get(workspace.columnWidths).get('a'), 175);
 await fit();
@@ -154,6 +163,8 @@ workspace.backend.set({ cancelRequest: async () => 0, queryProjectRows: async ar
 } });
 const { table, errors, fit, trigger } = await open(workspace, headers[1]);
 body.scrollLeft = header.scrollLeft = 410;
+table.$capture_state().fitColumn('a');
+assert.equal(get(workspace.columnWidths).get('a'), 410, 'single-column fit waits for the new horizontal window');
 await fit();
 assert.equal(calls.length, 1);
 const { offset, limit, sortKey, search, pageColumns } = calls[0];
