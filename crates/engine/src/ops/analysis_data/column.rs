@@ -176,8 +176,12 @@ impl<'a> AnalysisColumn<'a> {
                     batch(frame, rows)?;
                 } else if capture {
                     let ids = source.rows.page(0..source.rows.len());
-                    let frame =
-                        visit_and_cache(source.selected_reader(projection)?, &ids, job, batch)?;
+                    let frame = visit_and_cache(
+                        source.selected_reader(projection, job)?,
+                        &ids,
+                        job,
+                        batch,
+                    )?;
                     let _ = replay.set(frame);
                 } else {
                     source.visit_batches(projection, rows.map(|(_, id)| id), job, batch)?;

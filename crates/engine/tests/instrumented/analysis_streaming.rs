@@ -28,6 +28,8 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
         .unwrap();
     const ROWS: usize = 20001;
     for row in 0..ROWS {
+        // Interleave forward and reverse runs so selecting even rows restores a monotone order.
+        let rank = if row % 2 == 0 { row } else { ROWS + 1 - row };
         csv.write_record([
             format!("row-{row}"),
             if row % 3 == 0 {
@@ -35,7 +37,7 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
             } else {
                 "drop".into()
             },
-            format!("{:05}", (row * 3571) % ROWS),
+            format!("{rank:05}"),
             format!(
                 "2024-01-{:02}T00:{:02}:{:02}.{:09}",
                 if row % 20 == 0 { 21 } else { 1 },
@@ -175,11 +177,14 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
         "only id/rank chunks should decode: {reads:?}"
     );
     // The same sort can yield source order, reverse order or neither after selection.
-    for (name, expected, with_data) in [
-        ("ascending", &[3, 9999][..], false),
-        ("descending", &[19998, 9999], false),
-        ("descending-data", &[19998, 19992, 9999], true),
-        ("mixed", &[3, 19998, 9999], false),
+    let dense: Vec<_> = (0..ROWS).step_by(6).rev().collect();
+    for (name, expected, decode_limit) in [
+        ("ascending", &[3, 9999][..], None),
+        ("descending", &[19998, 9999], None),
+        // Two nearby hits share at most one seven-row span, plus the distant hit.
+        ("descending-data", &[19998, 19992, 9999], Some(8)),
+        ("descending-dense", &dense, Some(stats_reads.decoded_rows)),
+        ("mixed", &[3, 19998, 9999], None),
     ] {
         let selected = root.path().join(format!("{name}.csv"));
         let mut rows = expected.to_vec();
@@ -191,7 +196,7 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
             ExportProjectPayload {
                 scope: Some("selected".into()),
                 spec: spec.clone(),
-                columns: Some(if with_data {
+                columns: Some(if decode_limit.is_some() {
                     vec![common::id(&ids, "id")]
                 } else {
                     Vec::new()
@@ -202,9 +207,8 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
         )
         .unwrap();
         assert_eq!(result.rows, expected.len());
-        if with_data {
-            // The two nearby hits share at most one seven-row span, plus the distant hit.
-            assert!(project_read_stats().decoded_rows <= 8);
+        if let Some(limit) = decode_limit {
+            assert!(project_read_stats().decoded_rows <= limit);
         } else if name != "mixed" {
             assert_eq!(project_read_stats().decoded_rows, 0, "{name}");
         }
@@ -214,7 +218,7 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
             let row = records.next().unwrap().unwrap();
             let key = format!("row-{id}");
             assert_eq!(&row[3], memos.get(&key).map_or("", String::as_str));
-            if with_data {
+            if decode_limit.is_some() {
                 assert_eq!(&row[6], key);
             }
         }

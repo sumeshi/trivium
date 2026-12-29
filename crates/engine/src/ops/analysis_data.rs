@@ -203,7 +203,7 @@ impl AnalysisSource {
             &mut dyn Iterator<Item = (usize, usize)>,
         ) -> Result<bool, AppError>,
     ) -> Result<(), AppError> {
-        let mut reader = self.selected_reader(projection)?;
+        let mut reader = self.selected_reader(projection, job)?;
         let mut ids = ids.peekable();
         while let Some(first) = ids.next() {
             let page = reader.batch_at_row(first, job)?;
@@ -278,19 +278,25 @@ impl AnalysisSource {
     ) -> Result<(ProjectBatchReader, SelectedRows), AppError> {
         job.check_cancelled()?;
         let selected = SelectedRows::new(self.meta.total_records, &self.rows, job)?;
-        let reader = self.reader(columns, Some((&selected, job)))?;
+        let reader = self.reader(columns, Some(&selected), job)?;
         Ok((reader, selected))
     }
 
-    pub fn selected_reader(&self, columns: &[String]) -> Result<ProjectBatchReader, AppError> {
-        self.reader(columns, None)
+    pub fn selected_reader(
+        &self,
+        columns: &[String],
+        job: &JobContext,
+    ) -> Result<ProjectBatchReader, AppError> {
+        self.reader(columns, None, job)
     }
 
     fn reader(
         &self,
         columns: &[String],
-        bitmap: Option<(&SelectedRows, &JobContext)>,
+        selected: Option<&SelectedRows>,
+        job: &JobContext,
     ) -> Result<ProjectBatchReader, AppError> {
+        job.check_cancelled()?;
         let mut seen = HashSet::new();
         let projection: Vec<_> = columns
             .iter()
@@ -299,26 +305,29 @@ impl AnalysisSource {
             .collect();
         let path = &self.revision.path;
         let total = self.meta.total_records;
-        let reader = match (&self.rows, bitmap) {
-            (RowSet::Range { excluded, .. }, _) => {
+        let reader = match &self.rows {
+            RowSet::Range { excluded, .. } => {
                 ProjectBatchReader::excluding(path, &projection, excluded)
             }
-            (RowSet::Ids { ids, .. }, _) if ids.len() >= total => {
+            RowSet::Ids { ids, .. } if ids.len() >= total => {
                 ProjectBatchReader::open(path, &projection)
             }
-            (
-                RowSet::Ids {
-                    ids,
-                    source_order: true,
-                },
-                _,
-            ) => ProjectBatchReader::for_sorted_rows(path, &projection, ids),
-            (RowSet::Ids { ids, .. }, Some((selected, job)))
-                if SelectedRows::prefer_bitmap(total, ids.len()) =>
-            {
+            RowSet::Ids {
+                ids,
+                source_order: true,
+            } => ProjectBatchReader::for_sorted_rows(path, &projection, ids),
+            RowSet::Ids { ids, .. } if SelectedRows::prefer_bitmap(total, ids.len()) => {
+                let temporary;
+                let selected = match selected {
+                    Some(existing) => existing,
+                    None => {
+                        temporary = SelectedRows::from_ids(total, ids, job)?;
+                        &temporary
+                    }
+                };
                 ProjectBatchReader::for_bitmap(path, &projection, |rows| selected.spans(rows), job)
             }
-            (RowSet::Ids { ids, .. }, _) => ProjectBatchReader::for_rows(path, &projection, ids),
+            RowSet::Ids { ids, .. } => ProjectBatchReader::for_rows(path, &projection, ids),
         };
         reader.map_err(AppError::from)
     }

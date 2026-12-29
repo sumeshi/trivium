@@ -234,7 +234,7 @@ fn write_source(
             }
             return Ok(written);
         }
-        let mut reader = source.selected_reader(&projection)?;
+        let mut reader = source.selected_reader(&projection, job)?;
         let mut pending = source.rows.iter().peekable();
         let mut ranks = unordered
             .map(|ids| {
