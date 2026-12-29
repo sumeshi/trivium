@@ -213,7 +213,7 @@ mod tests {
         crate::jobs::request_cancel(guard.id());
         let job = JobContext::with_job(guard, None);
         let index = DuplicateIndex::with_budget(64, 4096).unwrap();
-        let error = index.finish(true, &job).err().expect("cancelled finish");
+        let error = index.finish(true, &job).expect_err("cancelled finish");
         assert_eq!(error.to_string(), "Cancelled.");
     }
 
