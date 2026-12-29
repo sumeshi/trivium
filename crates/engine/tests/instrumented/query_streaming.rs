@@ -5,7 +5,7 @@ use trivium_engine::ops::rows::QueryFilters;
 
 use trivium_engine::{
     annotation::AnnotationPatch,
-    condition::{Condition, Node, Op},
+    condition::{Condition, Node, Op, TagCondition},
     import::csv::DEFAULT_BATCH_ROWS,
     jobs::{queue_job, request_cancel, JobContext, JobKind},
     ops::{
@@ -256,7 +256,8 @@ fn streaming_search_matches_full_frame_across_batch_boundaries_and_annotation_re
     // Many unrelated flags must not force a full scan for sparse bookmarks.
     let path = fixture.store.database_path(&fixture.id);
     let mut flags = load_flags(&path).unwrap();
-    let safe = flags[&(PROJECT_BATCH_ROWS - 1)].clone();
+    let mut safe = flags[&(PROJECT_BATCH_ROWS - 1)].clone();
+    safe.tags.clear();
     flags.extend((1..ROWS / 16).map(|row| (row, safe.clone())));
     save_flags(&path, &flags).unwrap();
     let frame =
@@ -276,6 +277,13 @@ fn streaming_search_matches_full_frame_across_batch_boundaries_and_annotation_re
         sort_direction: Some("desc".into()),
     };
     for spec in [
+        QuerySpec {
+            filters: QueryFilters {
+                search: Some("@tag:review".into()),
+                ..Default::default()
+            },
+            ..sorted(None, "all")
+        },
         sorted(None, "all"),
         sorted(Some("keep @tag:review"), "critical"),
         sorted(Some("keep"), "suspicious"),
@@ -295,6 +303,24 @@ fn streaming_search_matches_full_frame_across_batch_boundaries_and_annotation_re
         }),
         common::filtered(QueryFilters {
             search: Some("-@tag:review".into()),
+            ..Default::default()
+        }),
+        common::filtered(QueryFilters {
+            condition: Some(Node::Tag(TagCondition {
+                tag: "review".into(),
+                negated: true,
+            })),
+            flag_filter: Some("safe|none".into()),
+            ..Default::default()
+        }),
+        common::filtered(QueryFilters {
+            search: Some("@tag:REVIEW|other".into()),
+            condition: Some(Node::Tag(TagCondition {
+                tag: "REVIEW".into(),
+                negated: true,
+            })),
+            flag_filter: Some("critical".into()),
+            bookmarked_only: Some(true),
             ..Default::default()
         }),
         common::filtered(QueryFilters {
@@ -333,7 +359,7 @@ fn streaming_search_matches_full_frame_across_batch_boundaries_and_annotation_re
         if spec.sort_key.is_some() {
             assert!(
                 reads.decoded_rows < ROWS as u64 / 2,
-                "sparse bookmarks scanned the source: {reads:?}"
+                "sparse annotation filter scanned the source: {reads:?}"
             );
             if reference.filtered.is_empty() {
                 assert_eq!(reads.decoded_rows, 0);

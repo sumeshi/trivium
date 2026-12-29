@@ -39,7 +39,7 @@ pub(super) fn resolve_batches(
         .map(|rows| rows.in_source_order(total_rows, job))
         .transpose()?;
     if source.is_none() {
-        let direct = columns.is_empty() && !matcher.prepared.has_predicate();
+        let direct = columns.is_empty();
         if let Some((rows, flagged)) = matcher.sparse_annotations(total_rows, direct, job)? {
             if direct || rows.len() == 0 {
                 evaluated(total_rows)?;

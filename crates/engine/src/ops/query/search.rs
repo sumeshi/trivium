@@ -176,8 +176,8 @@ impl PreparedQuery {
         columns
     }
 
-    pub(super) fn has_predicate(&self) -> bool {
-        self.node.is_some()
+    pub(super) fn predicate(&self) -> Option<&PreparedNode> {
+        self.node.as_ref()
     }
 
     pub(super) fn evaluate(

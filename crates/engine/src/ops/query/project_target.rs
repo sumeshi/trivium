@@ -343,6 +343,7 @@ pub(in crate::ops) fn resolve_ordered(
         };
         prepared.configure_project_formats(meta, &scope.revision.path, columns)?;
         let mut projection = prepared.projection();
+        let annotations_only = projection.is_empty();
         let sort = if let Some(sort_key) = spec
             .sort_key
             .as_deref()
@@ -371,6 +372,7 @@ pub(in crate::ops) fn resolve_ordered(
             &projection,
             RowMatcher {
                 prepared: &prepared,
+                annotations_only,
                 flags,
                 filter,
             },

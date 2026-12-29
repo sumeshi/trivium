@@ -182,6 +182,7 @@ impl AnnotationFilter {
 
 pub(super) struct RowMatcher<'a> {
     pub prepared: &'a PreparedQuery,
+    pub annotations_only: bool,
     pub flags: &'a HashMap<usize, FlagEntry>,
     pub filter: AnnotationFilter,
 }
@@ -194,9 +195,27 @@ impl RowMatcher<'_> {
         direct: bool,
         job: &JobContext,
     ) -> Result<Option<(RowSet, usize)>, AppError> {
-        let excluded = self.filter.accepts(None);
+        let unannotated = self.filter.accepts(None);
         // Only build exclusions when they are guaranteed to be the smaller set.
-        if excluded && (!direct || self.flags.len() >= total.div_ceil(2)) {
+        if unannotated && (!self.annotations_only || self.flags.len() >= total.div_ceil(2)) {
+            return Ok(None);
+        }
+        // Sorting may still need a column after tag-only membership is known.
+        let bound = self
+            .prepared
+            .predicate()
+            .filter(|_| self.annotations_only)
+            .map(|node| node.bind_columns(&|_| unreachable!("empty query projection")));
+        let matches_tags = |tags: &[String]| match &bound {
+            Some(node) => {
+                node.eval_with_source(&[], &[], None, tags, Default::default(), &mut || {
+                    job.check_cancelled()
+                })
+            }
+            None => Ok(true),
+        };
+        let excluded = unannotated && matches_tags(&[])?;
+        if excluded && !direct {
             return Ok(None);
         }
         let limit = if direct {
@@ -213,7 +232,7 @@ impl RowMatcher<'_> {
             if id >= total {
                 continue;
             }
-            let accepted = self.filter.accepts(Some(entry));
+            let accepted = self.filter.accepts(Some(entry)) && matches_tags(&entry.tags)?;
             annotated += usize::from(accepted && entry.is_flagged());
             if accepted != excluded {
                 if ids.len() == limit {
@@ -235,21 +254,22 @@ impl RowMatcher<'_> {
         job: &JobContext,
     ) -> Result<usize, AppError> {
         // Only look up annotations before text matching when they can rule out unannotated rows.
-        let annotation_eligible = if self.prepared.has_predicate() && !self.filter.accepts(None) {
-            let mut eligible = Vec::with_capacity(frame.height());
-            for index in 0..frame.height() {
-                if index.is_multiple_of(1024) {
-                    job.check_cancelled()?;
+        let annotation_eligible =
+            if self.prepared.predicate().is_some() && !self.filter.accepts(None) {
+                let mut eligible = Vec::with_capacity(frame.height());
+                for index in 0..frame.height() {
+                    if index.is_multiple_of(1024) {
+                        job.check_cancelled()?;
+                    }
+                    eligible.push(
+                        candidates.is_none_or(|rows| rows[index])
+                            && self.filter.accepts(self.flags.get(&(row_offset + index))),
+                    );
                 }
-                eligible.push(
-                    candidates.is_none_or(|rows| rows[index])
-                        && self.filter.accepts(self.flags.get(&(row_offset + index))),
-                );
-            }
-            Some(eligible)
-        } else {
-            None
-        };
+                Some(eligible)
+            } else {
+                None
+            };
         let eligible = annotation_eligible.as_deref().or(candidates);
         let mask = self
             .prepared
