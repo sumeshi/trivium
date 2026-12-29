@@ -13,7 +13,10 @@
   import { datetimeAnalysisColumns } from "../../analysis/analysisColumns";
   import { columnUtcOffset, formatDateTimeInColumn } from "../../columns/columnDisplay";
   import { showToast } from "../../utils/toast";
-  import { createGroupOrder, GROUP_GRANULARITIES, GROUP_PAGE_SIZE, groupDisplayValue, groupRowsPage, isMissingGroup, MAX_GROUP_LEVELS, pruneGroupGranularities, selectedGroupGranularities } from "../../analysis/grouping";
+  import {
+    addGroupColumn, createGroupOrder, GROUP_GRANULARITIES, GROUP_PAGE_SIZE, groupDisplayValue, groupLevelsFull,
+    groupRowsPage, isMissingGroup, MAX_GROUP_LEVELS, pruneGroupGranularities, selectedGroupGranularities,
+  } from "../../analysis/grouping";
   import type { GroupGranularity, GroupSortDirection, GroupSortKey } from "../../analysis/grouping";
   import type { GroupTreeArgs, OpenGroupCsvArgs } from "../../backend";
   import type { GroupTreeNode, GroupTreeResponse } from "../../types";
@@ -56,6 +59,7 @@
   $: effectiveTimeColumn = columns.includes(timeColumn) ? timeColumn : "";
   $: projectId = $projectDetail?.project.meta.id ?? "";
   $: availableColumns = columns.filter((name) => !groupColumns.includes(name));
+  $: atLimit = groupLevelsFull(groupColumns);
   $: selectedGranularities = selectedGroupGranularities(groupColumns, granularities);
   $: groupingKey = JSON.stringify([projectId, groupColumns, selectedGranularities]);
   $: if (groupingKey !== previousGrouping) {
@@ -96,16 +100,6 @@
     granularities = pruneGroupGranularities(levels, granularities);
   }
 
-  export async function groupByColumn(columnId: string): Promise<void> {
-    if (!columns.includes(columnId) || groupColumns.includes(columnId)) return;
-    if (groupColumns.length >= MAX_GROUP_LEVELS) {
-      error = `Use up to ${MAX_GROUP_LEVELS} group levels. Remove a level before adding another.`;
-      return;
-    }
-    setLevels([...groupColumns, columnId]);
-    await tick();
-  }
-
   const levelSelect = (index = -1) =>
     panel?.querySelector<HTMLSelectElement>(index < 0 ? "#group-next-column" : `#group-level-${index}`);
 
@@ -137,9 +131,12 @@
   }
 
   async function addLevel(column: string) {
+    const levels = addGroupColumn(columns, groupColumns, column);
+    if (!levels || levels === groupColumns) return;
     const select = levelSelect();
     const hadFocus = select?.contains(document.activeElement);
-    await groupByColumn(column);
+    setLevels(levels);
+    await tick();
     if (!hadFocus || select?.isConnected || !panel?.isConnected) return;
     const next = levelSelect();
     const nextFocus = next?.disabled ? levelSelect(groupColumns.length - 1) : next;
@@ -276,6 +273,11 @@
       </button>
     </div>
   </div>
+  {#if atLimit}
+    <p id="group-limit" class="group-hint" role="status" tabindex="-1">
+      All {MAX_GROUP_LEVELS} group levels are in use. Remove a level to add another.
+    </p>
+  {/if}
   {#if groupColumns.length > 0}
     <ol class="group-levels" aria-label="Group levels">
       {#each groupColumns as name, index (name)}
@@ -316,7 +318,7 @@
     {#key groupColumns.length}
       <ColumnSelect id="group-next-column" value="" aria-label="Group column"
         columns={availableColumns} labels={$columnLabels} choose={addLevel}
-        disabled={availableColumns.length === 0 || groupColumns.length >= MAX_GROUP_LEVELS}>
+        disabled={availableColumns.length === 0 || atLimit}>
         <option value="" disabled>Add level…</option>
       </ColumnSelect>
     {/key}
@@ -366,7 +368,7 @@
       </div>
     </div>
     {#if treeScope?.timeColumn && tree.nodes.length}
-      <p class="group-time-scope">First and last observed in current results (UTC{columnUtcOffset(timeFormat) ?? ""})</p>
+      <p class="group-hint">First and last observed in current results (UTC{columnUtcOffset(timeFormat) ?? ""})</p>
     {/if}
     {#if tree.nodes.length === 0}<p class="group-summary">No groups in the current result.</p>{/if}
     <div class="group-tree" bind:this={results} class:paged={presentation.pages > 1} class:with-time={Boolean(treeScope?.timeColumn)} aria-label="Group results">
@@ -492,7 +494,7 @@
   .path-column { color: var(--muted); }
   .group-count { padding-right: 5px; overflow: hidden; text-overflow: ellipsis; text-align: right; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
   .group-result-heading > .group-count { font-size: inherit; }
-  .group-time-scope { margin: 0; color: var(--muted); font-size: 10px; }
+  .group-hint { margin: 0; color: var(--muted); font-size: 10px; }
   .group-occurrence, .group-no-time { padding: 3px 4px; font-variant-numeric: tabular-nums; font-size: 10px; text-align: left; }
   .group-occurrence { min-width: 0; min-height: 25px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; border-radius: 3px; background: transparent; color: var(--fg); }
   .group-date, .group-no-time { color: var(--muted); }

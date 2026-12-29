@@ -1,10 +1,11 @@
 import type { GroupTreeNode } from "../types";
 import type { EditorCondition } from "../stores/condition";
 import type * as Wire from "../generated/engine";
+import { MAX_GROUP_LEVELS } from "../generated/engine.ts";
 import { literalRules } from "../filters/conditionFilters.ts";
 import { exactValueLabel } from "../ipcValues.ts";
 
-export { MAX_GROUP_LEVELS } from "../generated/engine.ts";
+export { MAX_GROUP_LEVELS };
 export const GROUP_PAGE_SIZE = 100;
 export type GroupGranularity = Wire.GroupGranularity;
 export type GroupSortKey = Wire.GroupSortKey;
@@ -35,6 +36,14 @@ export const GROUP_GRANULARITIES = [
   ["exact", "Exact"], ["year", "Year (UTC)"], ["month", "Month (UTC)"],
   ["day", "Day (UTC)"], ["hour", "Hour (UTC)"], ["minute", "Minute (UTC)"],
 ] as const satisfies readonly (readonly [GroupGranularity, string])[];
+
+export const groupLevelsFull = (levels: readonly string[]) => levels.length >= MAX_GROUP_LEVELS;
+
+export function addGroupColumn(columns: readonly string[], levels: string[], column: string) {
+  if (!columns.includes(column)) return;
+  if (levels.includes(column) || groupLevelsFull(levels)) return levels;
+  return [...levels, column];
+}
 
 export function pruneGroupGranularities(
   columns: readonly string[], settings: Readonly<Record<string, GroupGranularity>>,

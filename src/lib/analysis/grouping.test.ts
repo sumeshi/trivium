@@ -609,6 +609,38 @@ const setUp=(columns,column_kinds,groupTree=async request=>({columns:request.gro
 const Panel=await compileHeadless('analysis/GroupingPanel');
 `;
 
+test("the grouping limit survives aggregation and still permits focusing existing levels", () => runSvelteTest(groupFixture + String.raw`
+const { MAX_GROUP_LEVELS } = await import('./src/lib/analysis/grouping.ts');
+const columns = Array.from({length: MAX_GROUP_LEVELS + 1}, (_, i) => 'field' + i);
+const full = columns.slice(0, MAX_GROUP_LEVELS);
+setUp(columns, {});
+const tools = await mountHeadless(await compileHeadless('filters/FilterControls'), {
+  groupSession: {columns: full.slice(0, -1)},
+});
+const focused = [];
+tools.$inject_state({drawerEl: {querySelector: selector => ({focus: () => focused.push(selector)})}});
+await tools.openGroupingForColumn(full.at(-1), true);
+await tools.openGroupingForColumn(full[1], true);
+await tools.openGroupingForColumn(columns.at(-1), true);
+assert.deepEqual(focused, ['#group-level-' + (MAX_GROUP_LEVELS - 1), '#group-level-1', '#group-limit']);
+assert.deepEqual(tools.snapshotGrouping().columns, full);
+const panel = await mountHeadless(Panel, {groupColumns: full});
+const state = () => panel.$capture_state();
+await state().addLevel(columns.at(-1));
+await flush();
+assert.deepEqual(state().tree.columns, full);
+assert.equal(state().atLimit, true);
+state().removeLevel(full[0]);
+await flush();
+assert.equal(state().atLimit, false);
+await state().addLevel(columns.at(-1));
+await flush();
+assert.deepEqual(state().tree.columns, columns.slice(1));
+panel.$destroy();
+tools.$destroy();
+conditions.dispose();
+`));
+
 test("Remove level and Ungroup all clear their owned filters while local Back keeps the hierarchy", () => runSvelteTest(groupFixture + String.raw`
 const original={kind:'or',children:[{column:'gate',op:'eq',values:['keep'],negated:false},{column:'gate',op:'eq',values:['other'],negated:false}]};
 conditions.conditionTree.set(presetCondition(original));

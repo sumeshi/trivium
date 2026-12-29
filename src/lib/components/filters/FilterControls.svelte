@@ -6,7 +6,7 @@
   import { FLAG_FILTER_OPTIONS } from '../../table/state';
   import { appendEmptyColumnRule } from '../../filters/appliedFilterSummary';
   import ColumnPicker from './ColumnPicker.svelte';
-  import { MAX_GROUP_LEVELS } from '../../analysis/grouping';
+  import { addGroupColumn } from '../../analysis/grouping';
   import type { GroupGranularity, GroupPanelSettings, SavedGroupPanel, GroupSortDirection, GroupSortKey } from '../../analysis/grouping';
   import type { FlagFilterSelection } from '../../types';
   import { checkedFlags, isUnrestrictedFlagFilter, toggleFlagFilter } from '../../filters/flagFilters';
@@ -77,7 +77,6 @@
   let drawerEl: HTMLDivElement | null = null;
   let drawerContentEl: HTMLDivElement | undefined;
   let searchControls: SearchControls | undefined;
-  let groupingPanel: GroupingPanel | undefined;
   let iocPanel: IocRulesPanel | undefined;
   let presetControls: PresetControls | undefined;
   let groupColumns: string[] = [];
@@ -223,18 +222,16 @@
     drawerEl?.querySelector<HTMLTextAreaElement>(`[data-condition-id="${ruleId}"]`)?.focus();
   }
   export async function openGroupingForColumn(columnId: string, keyboard = false): Promise<void> {
-    if (!$projectDetail?.columns.includes(columnId) || !selectTool('groups')) return;
+    const levels = addGroupColumn($projectDetail?.columns ?? [], groupColumns, columnId);
+    if (!levels || !selectTool('groups')) return;
     // Set the requested levels before mounting, so reopening the panel does
     // not start an aggregation for its old levels followed by a second one.
-    if (!groupColumns.includes(columnId) && groupColumns.length < MAX_GROUP_LEVELS) {
-      groupColumns = [...groupColumns, columnId];
-    }
+    if (levels !== groupColumns) groupColumns = levels;
     await tick();
-    await groupingPanel?.groupByColumn(columnId);
-    if (keyboard && activeTool === 'groups') {
-      const index = Math.max(0, groupColumns.indexOf(columnId));
-      drawerEl?.querySelector<HTMLSelectElement>(`#group-level-${index}`)?.focus();
-    }
+    if (activeTool !== 'groups') return;
+    const index = groupColumns.indexOf(columnId);
+    if (index < 0) drawerEl?.querySelector<HTMLElement>('#group-limit')?.focus();
+    else if (keyboard) drawerEl?.querySelector<HTMLSelectElement>(`#group-level-${index}`)?.focus();
   }
   export function openBulkEditor() {
     return openTool('bulk');
@@ -454,7 +451,7 @@
               bind:column={analysisInputs.stats.column} bind:histogramMode={analysisInputs.stats.histogramMode}
               bind:rareMax={analysisInputs.stats.rareMax} bind:bucketCount={analysisInputs.stats.bucketCount} />
           {:else if activeTool === 'groups'}
-            <GroupingPanel bind:this={groupingPanel} bind:groupColumns bind:granularities={groupGranularities}
+            <GroupingPanel bind:groupColumns bind:granularities={groupGranularities}
               bind:sortBy={groupSortBy} bind:sortDirection={groupSortDirection} bind:timeColumn={groupTimeColumn}
               {analysisBusy} {resultReady} on:submit on:openResults on:jumpOccurrence={handleGroupJump} />
           {:else if activeTool === 'time'}
