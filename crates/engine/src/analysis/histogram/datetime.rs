@@ -33,7 +33,7 @@ enum Timestamp {
 
 // Reuse parsed timestamps across automatic bounds and counting without
 // retaining an unbounded point vector for large selections.
-const CACHED_TIMESTAMPS: usize = 8 * 1024 * 1024 / size_of::<(usize, Timestamp)>();
+const CACHED_TIMESTAMPS: usize = 8 * 1024 * 1024 / size_of::<Timestamp>();
 
 pub(super) fn histogram(
     spec: HistogramSpec<'_>,
@@ -85,7 +85,7 @@ pub(super) fn histogram(
         input.visit(job, |cell| {
             let point = read(cell.series, cell.row);
             if cache {
-                cached.push((cell.source, point));
+                cached.push(point);
             }
             let Timestamp::Value(nanos) = point else {
                 return Ok(());
@@ -121,7 +121,8 @@ pub(super) fn histogram(
             if cached.is_empty() {
                 input.visit(job, |cell| visit(cell.source, read(cell.series, cell.row)))
             } else {
-                for (position, &(row, point)) in cached.iter().enumerate() {
+                debug_assert_eq!(cached.len(), input.len());
+                for (position, (row, &point)) in input.source_rows().zip(&cached).enumerate() {
                     if position.is_multiple_of(1024) {
                         job.check_cancelled()?;
                     }
@@ -255,26 +256,28 @@ mod tests {
             (CACHED_TIMESTAMPS, entry),
             (CACHED_TIMESTAMPS + 1, excluded),
         ]);
-        let result = HistogramSpec {
-            column: "ts",
-            kind: crate::analysis::ColumnKind::Datetime,
-            buckets: 2,
-            range: None,
-            focus: true,
-            tag_breakdown: true,
+        for (selection, included) in [(&rows[..CACHED_TIMESTAMPS], 1), (&rows[..], 2)] {
+            let result = HistogramSpec {
+                column: "ts",
+                kind: crate::analysis::ColumnKind::Datetime,
+                buckets: 2,
+                range: None,
+                focus: true,
+                tag_breakdown: true,
+            }
+            .build(
+                &AnalysisColumn::series(&series, selection),
+                &flags,
+                &JobContext::none(),
+            )
+            .unwrap();
+            assert!(result.auto_focused);
+            assert_eq!((result.outside, result.missing, result.invalid), (1, 1, 0));
+            assert_eq!(result.buckets[0].flags.safe, included);
+            let tags = result.tags.unwrap();
+            assert_eq!(tags.series.len(), 1);
+            assert_eq!(tags.series[0].tag, "inside");
+            assert_eq!(tags.series[0].counts, [included, 0]);
         }
-        .build(
-            &AnalysisColumn::series(&series, &rows),
-            &flags,
-            &JobContext::none(),
-        )
-        .unwrap();
-        assert!(result.auto_focused);
-        assert_eq!((result.outside, result.missing, result.invalid), (1, 1, 0));
-        assert_eq!(result.buckets[0].flags.safe, 2);
-        let tags = result.tags.unwrap();
-        assert_eq!(tags.series.len(), 1);
-        assert_eq!(tags.series[0].tag, "inside");
-        assert_eq!(tags.series[0].counts, [2, 0]);
     }
 }

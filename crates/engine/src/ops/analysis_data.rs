@@ -48,6 +48,11 @@ pub(crate) struct AnalysisSource {
     snapshot: storage::DatabaseSnapshot,
 }
 
+pub(super) enum DatetimeUse {
+    TimestampsOnly,
+    WithLabels,
+}
+
 /// Table actions guard the displayed rows. Timeline previews guard the final events.
 pub(crate) enum MatchScope<'a> {
     Table { expected: Option<&'a str> },

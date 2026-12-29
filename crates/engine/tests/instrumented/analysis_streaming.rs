@@ -437,9 +437,11 @@ fn dense_and_sparse_histograms_reuse_compact_hits_and_stream_wide_values() {
         let store = ProjectsStore::new(root.path().to_owned()).unwrap();
         let id = common::import(&store, &path);
         let ids = common::column_ids(&store, id);
-        let histogram = |column| {
+        let matches = if sparse { rows / 2 } else { rows };
+        let histogram = |column, as_datetime| {
             let mut query = serde_json::json!({
                 "projectId": id, "column": common::id(&ids, column), "buckets": 5,
+                "asDatetime": as_datetime,
             });
             if sparse {
                 query["search"] = "keep".into();
@@ -450,21 +452,26 @@ fn dense_and_sparse_histograms_reuse_compact_hits_and_stream_wide_values() {
             let payload = serde_json::from_value(query).unwrap();
             reset_project_read_counters();
             let result = ops::histogram::histogram(&store, payload).unwrap();
+            if as_datetime {
+                assert_eq!(result.invalid, matches as u64);
+            }
             let counts = result.buckets.iter().map(|b| b.count).collect::<Vec<_>>();
             (counts, project_read_stats())
         };
-        let (counts, compact) = histogram("short");
-        let matches = if sparse { rows / 2 } else { rows };
+        let (counts, compact) = histogram("short", false);
         assert_eq!(counts.iter().sum::<u64>(), matches as u64);
         // Only the sparse case needs a pass for the filter.
         assert!(
             compact.decoded_rows <= (1 + u64::from(sparse)) * rows as u64,
             "{compact:?}"
         );
-        let (wide_counts, wide) = histogram("wide");
+        let (wide_counts, wide) = histogram("wide", false);
         assert_eq!(counts, wide_counts);
         assert_eq!(project_page_reads(), 0);
         assert!(wide.decoded_rows > rows as u64, "{wide:?}");
         assert!(wide.max_batch_rows <= PROJECT_BATCH_ROWS as u64);
+        // Explicit datetime parsing can replay invalid timestamps without retaining the text.
+        let (_, timeline) = histogram("wide", true);
+        assert!(timeline.decoded_rows <= rows as u64, "{timeline:?}");
     }
 }

@@ -9,7 +9,7 @@ use crate::{
     value_utils::{json_kind, CellColumns},
 };
 
-use super::{analysis_values, AnalysisSource};
+use super::{analysis_values, AnalysisSource, DatetimeUse};
 
 /// Replay the chosen column in source order without expanding dense selections.
 pub(crate) struct AnalysisColumn<'a> {
@@ -46,6 +46,14 @@ impl<'a> AnalysisColumn<'a> {
         match &self.data {
             ColumnData::Series(_, rows) => rows.len(),
             ColumnData::Project { source, .. } => source.rows.len(),
+        }
+    }
+
+    /// The same source IDs, in the same order, as a full visit.
+    pub(crate) fn source_rows(&self) -> Box<dyn Iterator<Item = usize> + '_> {
+        match &self.data {
+            ColumnData::Series(_, rows) => Box::new(rows.iter().copied()),
+            ColumnData::Project { source, .. } => Box::new(source.rows.iter()),
         }
     }
 
@@ -182,6 +190,7 @@ impl AnalysisSource {
         mut self,
         column: &str,
         as_datetime: bool,
+        datetime_use: DatetimeUse,
         job: &JobContext,
         analyze: impl FnOnce(&AnalysisColumn<'_>, ColumnKind) -> Result<T, AppError>,
     ) -> Result<T, AppError> {
@@ -196,7 +205,11 @@ impl AnalysisSource {
         } else {
             CellColumns::projection(&self.meta, [field])
         };
-        let cached = if self.rows.explicit().is_some() || self.rows.len() <= PROJECT_BATCH_ROWS {
+        // Reuse original text for inference and endpoint labels. Histograms cache parsed times.
+        let reuse_values = !datetime || matches!(datetime_use, DatetimeUse::WithLabels);
+        let cached = if reuse_values
+            && (self.rows.explicit().is_some() || self.rows.len() <= PROJECT_BATCH_ROWS)
+        {
             let ids = self.rows.page(0..self.rows.len());
             cache_selection(self.selected_reader(&projection)?, &ids, job)?
         } else {
@@ -284,12 +297,18 @@ fn a_replayed_column_cannot_publish_results_after_its_source_is_replaced() {
     let job = JobContext::none();
     let source = AnalysisSource::open(&store, meta.id, QuerySpec::default(), None, &job).unwrap();
     let path = source.revision.path.clone();
-    let result = source.analyze_column(&meta.columns[0].id, true, &job, |input, _| {
-        input.visit(&job, |_| Ok(()))?;
-        let replacement = root.path().join("replacement.parquet");
-        fs::copy(&path, &replacement).unwrap();
-        fs::rename(replacement, &path).unwrap();
-        input.visit_positions(&job, &[0], |&position| position, |_, _, _| Ok(()))
-    });
+    let result = source.analyze_column(
+        &meta.columns[0].id,
+        true,
+        DatetimeUse::WithLabels,
+        &job,
+        |input, _| {
+            input.visit(&job, |_| Ok(()))?;
+            let replacement = root.path().join("replacement.parquet");
+            fs::copy(&path, &replacement).unwrap();
+            fs::rename(replacement, &path).unwrap();
+            input.visit_positions(&job, &[0], |&position| position, |_, _, _| Ok(()))
+        },
+    );
     assert!(matches!(result, Err(AppError::Conflict(_))));
 }
