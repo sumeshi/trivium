@@ -477,7 +477,7 @@
     return finishColumnChange(columnId);
   };
   const resizeKeydown = (event: KeyboardEvent, columnId: string, index: number) => {
-    if (event.defaultPrevented) { void revealAfterResize(event, columnId); return; }
+    if (event.defaultPrevented) { void revealAfterResize(event.target as HTMLElement, columnId); return; }
     if (event.key === 'Escape') {
       event.preventDefault(); event.stopPropagation(); void focusColumnControl(columnId);
     } else columnTab(event, index);
@@ -504,10 +504,11 @@
   const fitColumns = async () => {
     const body = $bodyScrollEl, header = $headerScrollEl, api = $backend;
     if (!canFitColumns || !body?.isConnected || !header || columnMenu?.projectId !== projectId) return;
+    const { trigger, columnId } = columnMenu;
     closeColumnMenu(true);
     const owner = projectId, generation = $viewGeneration, query = $analysisQuery;
     const layout = columnLayout, formats = $columnFormats, labels = $columnLabels;
-    const top = body.scrollTop, height = body.clientHeight, scale = $tableTextSize;
+    const top = body.scrollTop, left = body.scrollLeft, height = body.clientHeight, scale = $tableTextSize;
     const current = () => !closing && body.isConnected && body === $bodyScrollEl && generation === $viewGeneration
       && owner === projectId && query === $analysisQuery && $resultStatus === 'ready'
       && layout === columnLayout && formats === $columnFormats && labels === $columnLabels
@@ -528,7 +529,10 @@
           return page.rows;
         },
       });
-      if (widths?.size && current()) columnWidths.resize(widths);
+      if (!widths?.size || !current()) return;
+      const follow = body.scrollLeft === left;
+      columnWidths.resize(widths);
+      if (follow) await revealAfterResize(trigger, columnId);
     } catch (error) {
       if (current()) dispatch('notify', { message: errorMessage(error, 'Could not fit columns.'), tone: 'error' });
     } finally {
@@ -599,7 +603,7 @@
       stickyWidth, $bodyScrollEl.scrollLeft, $bodyScrollEl.clientWidth));
   };
 
-  const revealResizeHandle = (handle: HTMLElement, columnId: string | null) => {
+  const revealHeaderControl = (control: HTMLElement, columnId: string | null) => {
     const body = get(bodyScrollEl), header = get(headerScrollEl);
     if ((columnId === null && annotationLayout.pinNote) || !body || !header) return;
     const frozen = columnId !== null && columnLayout.byId.get(columnId)?.frozen;
@@ -607,21 +611,22 @@
     const pinned = columnId !== null && !frozen ? Math.max(stickyWidth, frozenViewport.edge) : stickyWidth;
     const left = viewportStart + pinned;
     const right = viewportStart + body.clientWidth;
-    const rect = handle.getBoundingClientRect();
+    const heading = columnId ? control.closest<HTMLElement>('.column-heading') : null;
+    const target = heading && heading.offsetWidth <= right - left ? heading : control;
+    const rect = target.getBoundingClientRect();
     const delta = rect.left < left ? Math.floor(rect.left - left)
       : rect.right > right ? Math.ceil(rect.right - right) : 0;
     // The browser can scroll the header independently when focusing its handle.
     syncHorizontal((frozen && delta ? frozenViewport.pan : header.scrollLeft) + delta);
   };
 
-  const revealAfterResize = async (event: KeyboardEvent, columnId: string | null) => {
-    const handle = event.target as HTMLElement;
+  const revealAfterResize = async (control: HTMLElement, columnId: string | null) => {
     await tick();
-    if (document.activeElement === handle) revealResizeHandle(handle, columnId);
+    if (document.activeElement === control) revealHeaderControl(control, columnId);
   };
 
   const noteResizeKeydown = (event: KeyboardEvent) => {
-    if (event.defaultPrevented) void revealAfterResize(event, null);
+    if (event.defaultPrevented) void revealAfterResize(event.target as HTMLElement, null);
     else if (isTabKey(event) && !event.shiftKey) columnTab(event, -1);
   };
 
@@ -693,7 +698,7 @@
     const selector = destination === 'resize' ? '.column-resize-handle' : '.column-sort';
     const control = columnElement($headerScrollEl, id)?.querySelector<HTMLElement>(selector);
     if (!control) return;
-    if (destination === 'resize') revealResizeHandle(control, id);
+    if (destination === 'resize') revealHeaderControl(control, id);
     restoreTableFocus(control);
   };
 
@@ -807,7 +812,7 @@
           class:frozenDataEdge={lastFrozen === null}>
           <span class="note-label">Note</span>
           <ColumnResizeHandle label="Note" width={annotationLayout.noteWidth} minWidth={MIN_MEMO_WIDTH} maxWidth={annotationLayout.maxNoteWidth}
-            tabIndex={0} on:focusin={(event) => revealResizeHandle(event.target as HTMLElement, null)}
+            tabIndex={0} on:focusin={(event) => revealHeaderControl(event.target as HTMLElement, null)}
             on:resize={(event) => noteColumnWidth.set(event.detail.width)}
             on:fit={() => fitColumn(null)} on:keydown={noteResizeKeydown} />
         </div>

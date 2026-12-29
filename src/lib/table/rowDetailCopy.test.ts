@@ -140,22 +140,24 @@ globalThis.__workspace.backend.update(api=>({...api,queryProjectRows:({pageColum
   assert.deepEqual(pageColumns,columns.filter(id=>id!=='hidden'));
   return new Promise(resolve=>{release=resolve;});
 }}));
-const makeButton=()=>({isConnected:true,disabled:false,focus(){document.activeElement=this;}});
-for(const outcome of ['enabled','boundary','tabbed']){
+const makeButton=()=>({isConnected:true,disabled:false,matches(){return this.disabled;},focus(){document.activeElement=this;}});
+for(const outcome of ['enabled','boundary','tabbed','missing','disabled']){
  const dialog=await open();
  const next=makeButton(),other=makeButton();
  const fields={...makeButton(),querySelector:()=>null,querySelectorAll:()=>[],getBoundingClientRect:()=>({top:0,bottom:100})};
  dialog.$inject_state({scrollEl:fields});
  next.focus();
  try {
-  const moving=dialog.$capture_state().moveRow(1,{currentTarget:next});
+  const moving=dialog.$capture_state().moveRow(1,next);
   assert.equal(document.activeElement,fields,'busy navigation retains modal focus');
   if(outcome==='boundary')next.disabled=true;
-  if(outcome==='tabbed')other.focus();
+  if(['tabbed','missing','disabled'].includes(outcome))other.focus();
+  if(outcome==='missing')document.activeElement=document.body;
+  if(outcome==='disabled')other.disabled=true;
   release({offset:1,total_filtered_rows:2,annotation_revision:0,rows:[makeTarget(92).row]});
   await moving;
   assert.equal(dialog.$capture_state().$expandedCell.rowIndex,92);
-  assert.equal(document.activeElement,outcome==='enabled'?next:outcome==='boundary'?fields:other);
+  assert.equal(document.activeElement,outcome==='enabled'?next:outcome==='tabbed'?other:fields,outcome);
  } finally {dialog.$destroy();}
 }
 `));

@@ -4,7 +4,7 @@
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { derived, get } from 'svelte/store';
   import { errorMessage } from '../../errors';
-  import { isHistoryShortcut, isTabKey } from '../../utils/keyboard';
+  import { focusIfLost, isHistoryShortcut, isTabKey } from '../../utils/keyboard';
   import { formatColumnCell } from '../../columns/columnDisplay';
   import { isDecodeFormat } from '../../columns/decode';
   import { cellLiteral, displayText, exactKind, type CellLiteral } from '../../ipcValues';
@@ -125,16 +125,15 @@
       dispatch('notify', { message: errorMessage(error, 'Failed to save bookmark.'), tone: 'error' });
     }
   }
-  const moveRow = async (direction: -1 | 1, event: MouseEvent) => {
-    const trigger = event.currentTarget as HTMLButtonElement;
-    const fallback = document.activeElement === trigger ? scrollEl : null;
-    // Loading disables both navigation buttons, which can otherwise drop focus to the page.
-    fallback?.focus({ preventScroll: true });
-    await navigation.move(direction);
+  const moveRow = async (destination: Parameters<typeof navigation.move>[0], trigger?: HTMLButtonElement) => {
+    const pane = scrollEl;
+    // Loading disables the navigation buttons and the next row can remove a focused field.
+    if (!trigger || document.activeElement === trigger) pane?.focus({ preventScroll: true });
+    await navigation.move(destination);
     await tick();
-    if (fallback?.isConnected && document.activeElement === fallback && trigger.isConnected && !trigger.disabled) {
+    if (document.activeElement === pane && trigger?.isConnected && !trigger.disabled) {
       trigger.focus({ preventScroll: true });
-    }
+    } else focusIfLost(pane);
   };
   const blockHistoryShortcut = (event: KeyboardEvent) => {
     if (!$expandedCell || !isHistoryShortcut(event)) return false;
@@ -439,7 +438,7 @@
         <div class="row-detail-navigation">
           <button type="button" class="ghost row-action" aria-label="Previous row" title="Previous row in current results"
             disabled={navigationState.busy || navigationState.position === null || navigationState.position <= 0}
-            on:click={(event) => moveRow(-1, event)}>
+            on:click={(event) => moveRow(-1, event.currentTarget)}>
             <Icon name="previous" />
           </button>
           <span class="row-detail-position" role="status" aria-label="Position in current results" title="Position in current results">
@@ -447,7 +446,7 @@
           </span>
           <button type="button" class="ghost row-action" aria-label="Next row" title="Next row in current results"
             disabled={navigationState.busy || navigationState.position === null || navigationState.position >= navigationState.total - 1}
-            on:click={(event) => moveRow(1, event)}>
+            on:click={(event) => moveRow(1, event.currentTarget)}>
             <Icon name="next" />
           </button>
           <button type="button" class="ghost row-action" aria-label="Bookmark row"
@@ -536,7 +535,7 @@
                   <dd class="observations">
                     <CellObservations projectId={$expandedCell.projectId} {column} value={text} kind={exactKind(value)}
                       resultKey={navigationScope.key}
-                      on:select={event => { scrollEl?.focus({ preventScroll: true }); void navigation.move({ ...event.detail, columnId: column }); }} />
+                      on:select={event => moveRow({ ...event.detail, columnId: column })} />
                   </dd>
                 {/if}
               {/if}

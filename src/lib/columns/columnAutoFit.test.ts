@@ -44,19 +44,24 @@ const rows = [3, 4, 1, 0, 2].map(position => {
 });
 // The first and last loaded rows are overscan. Rows 1 and 3 are partially visible.
 const body = {
-  isConnected: true, scrollTop: 0, scrollLeft: 0, clientHeight: 58, clientTop: 4, clientWidth: 620,
-  getBoundingClientRect: () => ({ top: 36 }), querySelectorAll: () => rows,
+  isConnected: true, scrollTop: 0, scrollLeft: 0, clientHeight: 58, clientTop: 4, clientWidth: 620, clientLeft: 0,
+  getBoundingClientRect: () => ({ top: 36, left: 0 }), querySelectorAll: () => rows,
 };
-const open = async workspace => {
+const open = async (workspace, heading = headers[0]) => {
   globalThis.__workspace = workspace;
   workspace.bodyScrollEl.set(body);
   workspace.headerScrollEl.set(header);
   const table = await mountHeadless(Table);
   const errors = [];
   table.$on('notify', event => errors.push(event.detail.message));
-  const trigger = { isConnected: true, closest: () => headers[0], focus: () => { document.activeElement = trigger; } };
+  const trigger = { isConnected: true, closest: () => heading, focus: () => { document.activeElement = trigger; },
+    getBoundingClientRect() {
+      const { left, width } = table.$capture_state().columnLayout.byId.get(heading.dataset.columnId);
+      return { left: left - header.scrollLeft, right: left + width - header.scrollLeft };
+    },
+  };
   const fit = async () => {
-    table.$inject_state({ columnMenu: { projectId: 'case', columnId: 'a', trigger } });
+    table.$inject_state({ columnMenu: { projectId: 'case', columnId: heading.dataset.columnId, trigger } });
     await tick();
     await table.$capture_state().fitColumns();
   };
@@ -119,6 +124,8 @@ const labels = columns.map(id => ({ id, label: id === 'field0' ? 'w'.repeat(130)
 workspace.projectDetail.set({ project: { meta: { id: 'case', total_records: 10, columns: labels } }, columns, column_kinds: {} });
 workspace.currentProjectId.set('case');
 workspace.columnWidths.initialize(get(workspace.projectDetail));
+workspace.frozenThrough.set('');
+workspace.columnWidths.resize([['a', 410]]);
 workspace.sortKey.set('b');
 workspace.appliedFilters.update(filters => ({ ...filters, search: 'needle' }));
 workspace.totalFilteredRows.set(5);
@@ -145,13 +152,16 @@ workspace.backend.set({ cancelRequest: async () => 0, queryProjectRows: async ar
     row_index, cells: Object.fromEntries(args.pageColumns.map(id => [id, sample(row_index, id)]))
   })) };
 } });
-const { table, errors, fit } = await open(workspace);
+const { table, errors, fit, trigger } = await open(workspace, headers[1]);
+body.scrollLeft = header.scrollLeft = 410;
 await fit();
 assert.equal(calls.length, 1);
 const { offset, limit, sortKey, search, pageColumns } = calls[0];
 assert.deepEqual([offset, limit, sortKey, search], [1, 3, 'b', 'needle']);
 assert.deepEqual(pageColumns, ['a', ...columns.slice(4)], 'a header at maximum width needs no previews');
 const measured = get(workspace.columnWidths);
+assert.equal(document.activeElement, trigger);
+assert.equal(body.scrollLeft, measured.get('a'), 'keep the focused header in view when the preceding column shrinks');
 assert.equal(measured.get('field0'), MAX_DATA_WIDTH);
 assert.equal(measurements.filter(value => value === 'host').length, 1);
 assert.equal(measurements.filter(value => value === 'twelve chars').length, 1);

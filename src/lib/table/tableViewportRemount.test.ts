@@ -24,16 +24,16 @@ workspace.bodyScrollEl.set(body);
 workspace.headerScrollEl.set(header);
 const table = await mountHeadless(await compileHeadless('table/DataTable'));
 table.$inject_state({horizontalScrollEl: footer});await tick();
-const {revealResizeHandle, revealAfterResize, revealRowNoteControl, trackTabPress, clearTabFocus, trackFocus} = table.$capture_state();
+const {revealHeaderControl, revealAfterResize, revealRowNoteControl, trackTabPress, clearTabFocus, trackFocus} = table.$capture_state();
 const offscreen = {getBoundingClientRect: () => ({left: -782, right: -775})};
-revealResizeHandle(offscreen, null);
+revealHeaderControl(offscreen, null);
 assert.deepEqual([body.scrollLeft, header.scrollLeft, footer.scrollLeft, get(workspace.scrollLeft)], [193, 193, 193, 193]);
 
 const narrowed = {getBoundingClientRect: () => ({left: 215, right: 222})};
 document.activeElement = narrowed;
-await revealAfterResize({target:narrowed}, null);
+await revealAfterResize(narrowed, null);
 assert.deepEqual([body.scrollLeft, header.scrollLeft, footer.scrollLeft, get(workspace.scrollLeft)], [183, 183, 183, 183]);
-const stale = revealAfterResize({target:narrowed}, null);
+const stale = revealAfterResize(narrowed, null);
 document.activeElement = null;
 await stale;
 assert.deepEqual([body.scrollLeft, header.scrollLeft, footer.scrollLeft, get(workspace.scrollLeft)], [183, 183, 183, 183]);
@@ -41,7 +41,7 @@ assert.deepEqual([body.scrollLeft, header.scrollLeft, footer.scrollLeft, get(wor
 body.scrollLeft = header.scrollLeft = footer.scrollLeft = 0;
 workspace.scrollLeft.set(0);
 await tick();
-revealResizeHandle({getBoundingClientRect: () => ({left: 418, right: 425})}, null);
+revealHeaderControl({getBoundingClientRect: () => ({left: 418, right: 425})}, null);
 assert.deepEqual([body.scrollLeft, header.scrollLeft, footer.scrollLeft, get(workspace.scrollLeft)], [114, 114, 114, 114]);
 
 const rowNote = Object.assign(new HTMLElement(), {
@@ -71,7 +71,7 @@ body.clientWidth=900;
 workspace.tableWidth.set(body.clientWidth);
 await tick();
 assert.equal(table.$capture_state().annotationLayout.pinNote, true);
-revealResizeHandle(offscreen, null);
+revealHeaderControl(offscreen, null);
 revealRowNoteControl(rowNote);
 assert.deepEqual([body.scrollLeft, header.scrollLeft, footer.scrollLeft, get(workspace.scrollLeft)], [12, 12, 12, 12]);
 
