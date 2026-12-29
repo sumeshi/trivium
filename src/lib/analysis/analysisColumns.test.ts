@@ -22,6 +22,8 @@ test("absence of inferred dates requires an explicit choice instead of analyzing
 test("reopening a datetime panel retains an explicit mixed column and rejects stale columns", () => {
   const columns = ["MixedTime", "KnownTime"];
   const kinds = { MixedTime: "string", KnownTime: "datetime" };
+  assert.equal(initialDatetimeColumn(columns, kinds, null), "KnownTime");
+  assert.equal(initialDatetimeColumn(columns, kinds, ""), "", "an explicitly cleared column stays empty");
   assert.equal(initialDatetimeColumn(columns, kinds, "MixedTime"), "MixedTime");
   assert.equal(initialDatetimeColumn(columns, kinds, "removed"), "KnownTime");
 });

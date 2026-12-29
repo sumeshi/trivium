@@ -7,14 +7,14 @@ const condition={kind:'or',children:[{column:'user',op:'eq',values:['alice'],neg
 const filters={search:'keep',searchColumns:['message'],flagFilter:'all',bookmarkedOnly:true,condition,
  sortKey:'user',sortDirection:'desc',expectedResultToken:'current'};
 const api={groupTree:args=>new Promise(resolve=>pending.push({args,resolve}))};
-globalThis.__workspace={backend:writable(api),analysisQuery:writable(filters),columnFormats:writable({}),
+globalThis.__workspace={backend:writable(api),
+ projectDetail:writable({columns:['ip','ts','received'],column_kinds:{ts:'datetime'}}),analysisQuery:writable(filters),columnFormats:writable({}),
  createReadScope:()=>({run:(_key,api,work)=>work('read'),cancelAll(){},dispose(){}})};
 const Panel=await compileHeadless('table/CellObservations');
 const panel=await mountHeadless(Panel,{projectId:'p',resultKey:'first',column:'ip',value:' 10.1.2.3 '});
 const flush=async()=>{for(let i=0;i<5;i++)await tick();};
 try{
- assert.equal(pending.length,0);
- panel.$set({timeColumn:'ts'});await flush();
+ assert.equal(pending.length,1,'the first datetime column is selected automatically');
  assert.deepEqual(pending[0].args,{...filters,projectId:'p',requestId:'read',groupColumns:['ip'],timeColumn:'ts',
    exactMatch:{column:'ip',op:'eq',values:[' 10.1.2.3 '],negated:false}});
  panel.$set({timeColumn:'received'});await flush();
@@ -32,7 +32,7 @@ try{
  assert.equal(panel.$capture_state().result.count,1);
  panel.$set({resultKey:'changed'});await flush();
  assert.equal(pending[4].args.timeColumn,'received','refresh without resetting the selected time');
- panel.$set({timeColumn:null});await flush();
+ panel.$set({timeColumn:''});await flush();
  assert.equal(panel.$capture_state().result,undefined);
 }finally{panel.$destroy();}
 `));

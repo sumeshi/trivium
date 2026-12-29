@@ -293,23 +293,16 @@ assert.deepEqual(restored.snapshotAnalysisInputs(),edited,'restored inputs are d
 const requests=[];
 workspace.backend.set({timeAnalysis:async args=>{requests.push(args);return {column:args.column,gaps:[],sessions:[],bursts:[],missing:0,invalid:0};}});
 const Panel=await compileHeadless('analysis/TimePanel');
+workspace.filterByRange('recorded','2025-01-01','2025-01-02','time-analysis');
+restored.$capture_state().selectTool('time');
+await tick();
 const panel=await mountHeadless(Panel,{resultReady:true,inputs:restored.snapshotAnalysisInputs().time});
 for(let i=0;i<6;i++){await Promise.resolve();await tick();}
-const {column,gapSeconds,sessionMinutes,burstWindowSeconds,burstMin}=requests.at(-1);
-assert.deepEqual({column,gapSeconds,sessionMinutes,burstWindowSeconds,burstMin},edited.time);
+assert.equal(requests.length,1);
+const {column,gapSeconds,sessionMinutes,burstWindowSeconds,burstMin}=requests[0];
+assert.deepEqual({column,gapSeconds,sessionMinutes,burstWindowSeconds,burstMin},{...edited.time,column:'recorded'},
+ 'the first read uses the restored interval column with the saved settings');
 panel.$destroy();restored.$destroy();workspace.dispose();
-`));
-
-test('a datetime selector only infers a column for an uninitialized or removed selection', () => runSvelteTest(String.raw`
-const {createConditionState}=await import('./src/lib/stores/condition.ts');
-globalThis.__workspace={...createConditionState(),projectDetail:writable({project:{meta:{id:'case'}},columns:['timestamp','other'],
- column_kinds:{timestamp:'datetime',other:'string'}}),columnLabels:writable(new Map())};
-const Select=await compileHeadless('analysis/TimeColumnSelect');
-for(const [selection,expected] of [[null,'timestamp'],['',''],['other','other'],['removed','timestamp']]){
- const control=await mountHeadless(Select,{column:selection,source:'timeline'});
- assert.equal(control.$capture_state().column,expected);
- control.$destroy();
-}
 `));
 
 test('column stats reloads a numeric histogram after visiting a text column', () => runSvelteTest(String.raw`

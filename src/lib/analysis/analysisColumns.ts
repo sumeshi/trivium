@@ -6,7 +6,7 @@ export function datetimeAnalysisColumns(columns: readonly string[], kinds: Recor
   };
 }
 
-export function initialDatetimeColumn(columns: readonly string[], kinds: Record<string, string> = {}, preferred = ""): string {
-  if (columns.includes(preferred)) return preferred;
+export function initialDatetimeColumn(columns: readonly string[], kinds: Record<string, string> = {}, preferred: string | null = null): string {
+  if (preferred === "" || (preferred && columns.includes(preferred))) return preferred;
   return columns.find((column) => kinds[column] === "datetime") ?? "";
 }

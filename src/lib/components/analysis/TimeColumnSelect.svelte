@@ -1,10 +1,10 @@
 <script lang="ts">
   import { createEventDispatcher, tick } from "svelte";
-  import { datetimeAnalysisColumns, initialDatetimeColumn } from "../../analysis/analysisColumns";
+  import { datetimeAnalysisColumns } from "../../analysis/analysisColumns";
   import ColumnSelect from "../filters/ColumnSelect.svelte";
   import TimeColumnOptions from "./TimeColumnOptions.svelte";
   import { useWorkspace } from "../../workspace/context";
-  const { activePeriod, conditionTree, columnLabels, projectDetail, removeNode } = useWorkspace();
+  const { activePeriod, columnLabels, projectDetail, removeNode } = useWorkspace();
   const dispatch = createEventDispatcher<{ submit: void }>();
 
   export let column: string | null = null;
@@ -14,11 +14,6 @@
 
   $: columns = $projectDetail?.columns ?? [];
   $: kinds = $projectDetail?.column_kinds ?? {};
-  $: projectId = $projectDetail?.project.meta.id ?? "";
-  $: saved = source && activePeriod(source, $conditionTree)?.column;
-  $: if (projectId && (saved || column !== "")) {
-    column = initialDatetimeColumn(columns, kinds, saved ?? column ?? "");
-  }
 
   const selectColumn = async (next: string) => {
     const period = source && activePeriod(source);

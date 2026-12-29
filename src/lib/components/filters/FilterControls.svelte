@@ -25,6 +25,7 @@
   import ExtractPanel from '../patterns/ExtractPanel.svelte';
   import IocRulesPanel from '../annotations/IocRulesPanel.svelte';
   import type { ExtractPanelState, ExtractPending } from '../../patterns/extractTypes';
+  import { initialDatetimeColumn } from '../../analysis/analysisColumns';
   import { initialAnalysisInputs } from '../../analysis/analysisInputs';
   import type { AnalysisInputs } from '../../analysis/analysisInputs';
   import type { RowJump } from "../../analysis/observationLinks";
@@ -102,6 +103,14 @@
       activeTool = 'extract';
       rememberedTools.filters = 'extract';
     }
+  }
+  // Resolve the column before the mounted panel starts its first read.
+  $: if ($projectDetail && (activeTool === 'timeline' || activeTool === 'time')) {
+    const source = activeTool === 'timeline' ? 'timeline' : 'time-analysis';
+    const saved = workspace.activePeriod(source, $conditionTree);
+    const current = analysisInputs[activeTool].column;
+    const column = initialDatetimeColumn($projectDetail.columns, $projectDetail.column_kinds, saved?.column ?? current);
+    if (column !== current) analysisInputs[activeTool].column = column;
   }
   $: if (analysisProjectId !== groupingProjectId || groupSession !== restoredGrouping) {
     groupingProjectId = analysisProjectId;

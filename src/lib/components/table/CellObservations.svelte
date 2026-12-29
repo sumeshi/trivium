@@ -1,6 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy } from 'svelte';
   import { get } from 'svelte/store';
+  import { initialDatetimeColumn } from '../../analysis/analysisColumns';
   import { createObservationLinks, type RowJump } from '../../analysis/observationLinks';
   import { formatDateTimeInColumn } from '../../columns/columnDisplay';
   import { createPanelRequest } from '../../panelRequest';
@@ -16,7 +17,7 @@
   export let value: string;
   export let kind: CellKind | undefined = undefined;
 
-  const { backend, analysisQuery, requestAnnotationRefresh, columnFormats, createReadScope } = useWorkspace();
+  const { backend, projectDetail, analysisQuery, requestAnnotationRefresh, columnFormats, createReadScope } = useWorkspace();
   const reads = createReadScope();
   const links = createObservationLinks();
   const dispatch = createEventDispatcher<{ select: RowJump }>();
@@ -47,6 +48,7 @@
     );
   }
 
+  $: if ($projectDetail) timeColumn = initialDatetimeColumn($projectDetail.columns, $projectDetail.column_kinds, timeColumn);
   $: if (resultKey) lookup($analysisQuery, timeColumn, projectId, column, exactMatch(column, value, kind));
 </script>
 
