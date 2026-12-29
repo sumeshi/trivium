@@ -20,11 +20,11 @@ pub(super) fn resolve_batches(
     cached_order: Option<&RowSet>,
     mut sort: Option<(BatchSort<'_>, Option<&str>)>,
     job: &JobContext,
-) -> Result<(Vec<usize>, usize), AppError> {
+) -> Result<(RowSet, usize), AppError> {
     #[cfg(feature = "test-support")]
     super::test_support::record_resolution();
     if cached_order.is_some_and(|rows| rows.len() == 0) {
-        return Ok((Vec::new(), 0));
+        return Ok((RowSet::from(Vec::new()), 0));
     }
     let evaluated = |done: usize| {
         job.report_progress(
@@ -40,17 +40,12 @@ pub(super) fn resolve_batches(
         .transpose()?;
     if source.is_none() {
         let direct = columns.is_empty() && !matcher.prepared.has_predicate();
-        let limit = if direct {
-            total_rows / 2
-        } else {
-            super::sparse_limit(total_rows)
-        };
-        if let Some((ids, flagged)) = matcher.sparse_annotations(total_rows, limit, job)? {
-            if direct || ids.is_empty() {
+        if let Some((rows, flagged)) = matcher.sparse_annotations(total_rows, direct, job)? {
+            if direct || rows.len() == 0 {
                 evaluated(total_rows)?;
-                return Ok((ids, flagged));
+                return Ok((rows, flagged));
             }
-            source = Some(RowSet::from(ids));
+            source = Some(rows);
         }
     }
     let excluded = match &source {
@@ -132,7 +127,10 @@ pub(super) fn resolve_batches(
         }
     }
     job.check_cancelled()?;
-    Ok((filtered, annotated_filtered))
+    Ok((
+        RowSet::matches(filtered, total_rows, job)?,
+        annotated_filtered,
+    ))
 }
 
 /// Source-order cached IDs are sorted. Select a batch without scanning the

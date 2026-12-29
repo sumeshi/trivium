@@ -298,6 +298,10 @@ fn streaming_search_matches_full_frame_across_batch_boundaries_and_annotation_re
             ..Default::default()
         }),
         common::filtered(QueryFilters {
+            flag_filter: Some("critical|none".into()),
+            ..Default::default()
+        }),
+        common::filtered(QueryFilters {
             search: Some("keep".into()),
             search_columns: Some(vec![cohort.clone()]),
             flag_filter: Some("critical|none".into()),

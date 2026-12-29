@@ -42,10 +42,10 @@ pub struct ResolvedProjectTarget {
 
 pub(in crate::ops) fn hash_row_ids(
     mut hash: Sha256,
-    ids: &[usize],
+    ids: impl Iterator<Item = usize>,
     job: &JobContext,
 ) -> Result<String, AppError> {
-    for (position, &id) in ids.iter().enumerate() {
+    for (position, id) in ids.enumerate() {
         if position.is_multiple_of(4096) {
             job.check_cancelled()?;
         }
@@ -298,7 +298,7 @@ pub(in crate::ops) fn resolve_ordered(
         job.report_progress(1, Some(3), Some("Evaluating query".into()));
         #[cfg(feature = "test-support")]
         crate::project_io::record_column_read_projection(&projection);
-        let (filtered, annotated_filtered) = resolve_batches(
+        let (rows, annotated_filtered) = resolve_batches(
             &scope.revision.path,
             total_rows,
             &projection,
@@ -332,11 +332,10 @@ pub(in crate::ops) fn resolve_ordered(
             let mut hash = Sha256::new();
             hash.update(project_id.as_bytes());
             hash.update(scope.revision.identity);
-            Some(hash_row_ids(hash, &filtered, job)?)
+            Some(hash_row_ids(hash, rows.iter(), job)?)
         } else {
             None
         };
-        let rows = RowSet::matches(filtered, total_rows, job)?;
         let mut result = CachedResult::new(rows, annotated_filtered, version);
         if annotations && key.is_some() {
             result.track_membership(filter, tags, total_rows, job)?;

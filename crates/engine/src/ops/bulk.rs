@@ -133,9 +133,9 @@ fn resolve_bulk_target(
         RowSet::Range { total, excluded } => {
             hash.update(b"all");
             hash.update((*total as u64).to_le_bytes());
-            hash_row_ids(hash, excluded, job)?
+            hash_row_ids(hash, excluded.iter().copied(), job)?
         }
-        RowSet::Ids { ids, .. } => hash_row_ids(hash, ids, job)?,
+        RowSet::Ids { ids, .. } => hash_row_ids(hash, ids.iter().copied(), job)?,
     };
     source.verify_revision()?;
     Ok(BulkTarget { source, token })

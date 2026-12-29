@@ -7,7 +7,7 @@ use crate::condition::{Condition, Node, Op};
 use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::models::FlagEntry;
-use crate::ops::row_set::SelectedRows;
+use crate::ops::row_set::{RowSet, SelectedRows};
 
 use super::search::PreparedQuery;
 
@@ -187,34 +187,43 @@ pub(super) struct RowMatcher<'a> {
 }
 
 impl RowMatcher<'_> {
-    // Annotation IDs can narrow the search only if unannotated rows cannot match.
+    // A direct filter only needs the IDs that differ from an unannotated row.
     pub(super) fn sparse_annotations(
         &self,
         total: usize,
-        limit: usize,
+        direct: bool,
         job: &JobContext,
-    ) -> Result<Option<(Vec<usize>, usize)>, AppError> {
-        if self.filter.accepts(None) {
+    ) -> Result<Option<(RowSet, usize)>, AppError> {
+        let excluded = self.filter.accepts(None);
+        // Only build exclusions when they are guaranteed to be the smaller set.
+        if excluded && (!direct || self.flags.len() >= total.div_ceil(2)) {
             return Ok(None);
         }
+        let limit = if direct {
+            total / 2
+        } else {
+            super::sparse_limit(total)
+        };
         let mut ids = Vec::new();
         let mut annotated = 0;
         for (position, (&id, entry)) in self.flags.iter().enumerate() {
             if position.is_multiple_of(1024) {
                 job.check_cancelled()?;
             }
-            if id < total && self.filter.accepts(Some(entry)) {
+            if id >= total {
+                continue;
+            }
+            let accepted = self.filter.accepts(Some(entry));
+            annotated += usize::from(accepted && entry.is_flagged());
+            if accepted != excluded {
                 if ids.len() == limit {
                     return Ok(None);
                 }
                 ids.push(id);
-                annotated += usize::from(entry.is_flagged());
             }
         }
-        Ok(Some((
-            SelectedRows::ordered_ids(total, &ids, false, job)?,
-            annotated,
-        )))
+        let ids = SelectedRows::ordered_ids(total, &ids, false, job)?;
+        Ok(Some((RowSet::ordered(total, ids, excluded), annotated)))
     }
 
     pub(super) fn append_matching_rows(
