@@ -69,6 +69,7 @@ fn nearby_csv_keeps_unnamed_headers_null_fields_and_existing_ioc_bindings() {
     )
     .unwrap();
 
+    let project_id = project.id;
     for depth in 0..2 {
         let timestamp = project
             .columns
@@ -115,6 +116,7 @@ fn nearby_csv_keeps_unnamed_headers_null_fields_and_existing_ioc_bindings() {
         assert!(!report.recover);
 
         let rows = common::rows(&store, project.id);
+        super::assert_origins(&rows, project_id, &[1, 0, 2]);
         let old_trace = &project.columns[depth].id;
         let named = &project.columns[3 + depth].id;
         let tail = &project.columns[4 + depth].id;

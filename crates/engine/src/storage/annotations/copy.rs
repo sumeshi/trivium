@@ -2,18 +2,20 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use crate::{jobs::JobContext, models::FlagEntry, project_io::PROJECT_BATCH_ROWS};
+use crate::{
+    jobs::JobContext, models::FlagEntry, ops::row_set::RowSet, project_io::PROJECT_BATCH_ROWS,
+};
 
 use super::{
-    advance_revision, annotation_write, commit_project_write, connection, read_entry,
-    visit_page_flags_on, write_entry, AnnotationFields, SCAN_RATIO,
+    advance_revision, annotation_write, commit_project_write, connection, write_entry,
+    AnnotationPages,
 };
 
 /// Copy annotations into an empty result in display order. Missing entries
 /// still occupy an output row, including in reordered time windows.
 pub(crate) fn copy_annotations(
     source: &rusqlite::Transaction<'_>,
-    rows: &[usize],
+    rows: &RowSet,
     destination: &Path,
     job: &JobContext,
 ) -> Result<()> {
@@ -21,7 +23,7 @@ pub(crate) fn copy_annotations(
     if !source.prepare("SELECT 1 FROM annotations")?.exists([])? {
         return Ok(());
     }
-    let sparse = sparse_ids(source, rows)?;
+    let pages = AnnotationPages::new(source, rows.interleaved())?;
     let mut db = connection(destination)?;
     let (tx, _) = annotation_write(&mut db)?;
     let mut position = 0usize;
@@ -47,19 +49,9 @@ pub(crate) fn copy_annotations(
         position += 1;
         Ok(true)
     };
-    if let Some(ids) = sparse {
-        for &id in rows {
-            let entry = if ids.binary_search(&id).is_ok() {
-                read_entry(source, id)?
-            } else {
-                None
-            };
-            copy(id, entry)?;
-        }
-    } else {
-        for page in rows.chunks(PROJECT_BATCH_ROWS) {
-            visit_page_flags_on(source, page, AnnotationFields::Full, &mut copy)?;
-        }
+    for start in (0..rows.len()).step_by(PROJECT_BATCH_ROWS) {
+        let page = rows.page(start..(start + PROJECT_BATCH_ROWS).min(rows.len()));
+        pages.visit(&page, &mut copy)?;
     }
     if copied {
         advance_revision(&tx, flagged)?;
@@ -69,19 +61,4 @@ pub(crate) fn copy_annotations(
     drop(db);
     progress(position);
     Ok(())
-}
-
-// Interleaved events otherwise require one query per row, even for absent notes.
-fn sparse_ids(source: &rusqlite::Transaction<'_>, rows: &[usize]) -> Result<Option<Vec<usize>>> {
-    if rows.is_sorted() || rows.is_sorted_by(|a, b| a > b) {
-        return Ok(None);
-    }
-    let limit = (rows.len() / SCAN_RATIO).min(PROJECT_BATCH_ROWS);
-    let ids = source
-        .prepare("SELECT row_id FROM annotations ORDER BY row_id")?
-        .query_map([], |row| row.get::<_, i64>(0))?
-        .take(limit + 1)
-        .map(|id| Ok(usize::try_from(id?)?))
-        .collect::<Result<Vec<_>>>()?;
-    Ok((ids.len() <= limit).then_some(ids))
 }

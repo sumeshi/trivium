@@ -226,6 +226,13 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
         ("descending-data", &[19998, 19992, 9999], Some(8)),
         ("descending-dense", &dense, Some(stats_reads.decoded_rows)),
         ("mixed", &[3, 19998, 9999], None),
+        (
+            "mixed-sparse",
+            &[
+                3, 19998, 9, 19992, 15, 19986, 21, 19980, 27, 19974, 33, 19968, 9999,
+            ],
+            None,
+        ),
     ] {
         let selected = root.path().join(format!("{name}.csv"));
         let mut rows = expected.to_vec();

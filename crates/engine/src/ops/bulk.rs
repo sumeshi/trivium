@@ -11,7 +11,7 @@ use crate::{
     store::ProjectsStore,
 };
 
-use super::query::{hash_row_ids, scope_rows, QuerySpec, ResultRequest};
+use super::query::{scope_rows, QuerySpec, ResultRequest};
 use super::{
     analysis_data::{AnalysisInput, AnalysisSource, MatchScope},
     row_set::RowSet,
@@ -135,17 +135,11 @@ fn resolve_bulk_target(
     };
     hash.update(source.revision.identity);
     hash.update(source.annotation_version.to_bytes());
-    let token = match &source.rows {
-        // Without exclusions the result token already covers every target row.
-        _ if payload.target == "filtered" && source.result_token.is_some() => {
-            format!("{:x}", hash.finalize())
-        }
-        RowSet::Range { total, excluded } => {
-            hash.update(b"all");
-            hash.update((*total as u64).to_le_bytes());
-            hash_row_ids(hash, excluded.iter().copied(), job)?
-        }
-        RowSet::Ids { ids, .. } => hash_row_ids(hash, ids.iter().copied(), job)?,
+    // Without exclusions the result token already covers every target row.
+    let token = if payload.target == "filtered" && source.result_token.is_some() {
+        format!("{:x}", hash.finalize())
+    } else {
+        source.rows.token(hash, job)?
     };
     source.verify_revision()?;
     Ok(BulkTarget { source, token })
@@ -209,7 +203,7 @@ pub fn bulk_update_with_job(
     let source = target.source;
     apply_bulk_patch(
         &store.database_path(&edit.project_id),
-        source.rows.iter(),
+        source.rows,
         &edit.patch,
         source.annotation_version,
         job,

@@ -8,13 +8,15 @@ use crate::{
     error::{messages, AppError, BulkUndoRejection},
     jobs::JobContext,
     models::BulkApplied,
+    ops::row_set::RowSet,
+    project_io::PROJECT_BATCH_ROWS,
     source_identity::DataRevision,
 };
 
 use super::{
     annotations::{
-        connection, flagged_count_delta, read_entry, read_stored_entry, write_stored_entry,
-        StoredEntry,
+        annotation_ids_from, connection, flagged_count_delta, read_entry, read_stored_entry,
+        sparse_annotation_ids, write_stored_entry, StoredEntry,
     },
     sqlite::{advance_revision, annotation_write, commit_annotation_write, AnnotationVersion},
 };
@@ -29,11 +31,43 @@ fn checkpoint(job: &JobContext, index: usize) -> Result<()> {
     Ok(())
 }
 
+fn visit_bulk_rows(
+    tx: &rusqlite::Transaction<'_>,
+    rows: &RowSet,
+    patch: &AnnotationPatch,
+    job: &JobContext,
+    mut visit: impl FnMut(usize) -> Result<()>,
+) -> Result<()> {
+    // Only narrow a validated target if the edit leaves an unannotated row empty.
+    if apply_annotation_patch(None, patch).is_some() {
+        return rows.iter().try_for_each(visit);
+    }
+    if let RowSet::Range { total, .. } = rows {
+        let mut start = 0;
+        while start < *total {
+            job.check_cancelled()?;
+            let ids = annotation_ids_from(tx, start, PROJECT_BATCH_ROWS)?;
+            let Some(&last) = ids.last() else { break };
+            start = last + 1;
+            for id in ids {
+                if rows.contains(id) {
+                    visit(id)?;
+                }
+            }
+        }
+        return Ok(());
+    }
+    if let Some(ids) = sparse_annotation_ids(tx, rows.len())? {
+        return rows.reconcile(&ids, job)?.into_iter().try_for_each(visit);
+    }
+    rows.iter().try_for_each(visit)
+}
+
 /// Previous/applied entries live on disk. Neither undo nor its validation
 /// retains a vector proportional to the number of changed annotations.
 pub(crate) fn apply_bulk_patch(
     path: &Path,
-    rows: impl IntoIterator<Item = usize, IntoIter: ExactSizeIterator>,
+    rows: RowSet,
     patch: &AnnotationPatch,
     expected_version: AnnotationVersion,
     job: &JobContext,
@@ -58,7 +92,7 @@ pub(crate) fn apply_bulk_patch(
 
 pub(super) fn apply_bulk_patch_with_limit(
     path: &Path,
-    rows: impl IntoIterator<Item = usize, IntoIter: ExactSizeIterator>,
+    rows: RowSet,
     patch: &AnnotationPatch,
     expected_version: AnnotationVersion,
     job: &JobContext,
@@ -66,9 +100,7 @@ pub(super) fn apply_bulk_patch_with_limit(
     source: &DataRevision,
 ) -> Result<BulkApplied> {
     job.check_cancelled().map_err(anyhow::Error::new)?;
-    let rows = rows.into_iter();
-    let total = rows.len();
-    if total == 0 {
+    if rows.len() == 0 {
         return Ok(BulkApplied {
             updated: 0,
             revision: expected_version.revision,
@@ -80,12 +112,14 @@ pub(super) fn apply_bulk_patch_with_limit(
     if state.version != expected_version {
         return Err(AppError::StalePreview(messages::PREVIEW_ANNOTATIONS_CHANGED).into());
     }
+    let total = rows.len();
     let mut add_undo =
         tx.prepare("INSERT INTO bulk_undo(row_id,previous_entry,applied_entry) VALUES(?1,?2,?3)")?;
     let mut changed = 0usize;
     let mut undo_bytes = 0usize;
     let mut delta = 0i64;
-    for (position, index) in rows.enumerate() {
+    let mut position = 0usize;
+    visit_bulk_rows(&tx, &rows, patch, job, |index| {
         if position > 0 && position.is_multiple_of(256) {
             job.report_progress(
                 position as u64,
@@ -94,11 +128,12 @@ pub(super) fn apply_bulk_patch_with_limit(
             );
         }
         checkpoint(job, position)?;
+        position += 1;
         let stored = read_stored_entry(&tx, index)?;
         let previous = stored.as_ref().map(|entry| &entry.value);
         let next = apply_annotation_patch(previous, patch);
         if previous == next.as_ref() {
-            continue;
+            return Ok(());
         }
         // Keep the previous operation until a real change replaces it.
         // Budget/cancellation failures still roll this transaction back.
@@ -121,7 +156,8 @@ pub(super) fn apply_bulk_patch_with_limit(
         add_undo.execute(params![i64::try_from(index)?, previous_json, applied_json])?;
         write_stored_entry(&tx, index, applied.as_ref())?;
         changed += 1;
-    }
+        Ok(())
+    })?;
     drop(add_undo);
     let version = if changed > 0 {
         let version = advance_revision(&tx, delta)?.version;

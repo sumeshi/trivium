@@ -3,12 +3,8 @@ use std::collections::HashSet;
 use polars::prelude::{Column, NamedFrom, Series};
 
 use crate::{
-    annotation_columns::ANNOTATION_COLUMNS,
-    error::AppError,
-    flags::recognized_flag_value,
-    jobs::JobContext,
-    models::ProjectMeta,
-    storage::{visit_page_flags_on, AnnotationFields},
+    annotation_columns::ANNOTATION_COLUMNS, error::AppError, flags::recognized_flag_value,
+    jobs::JobContext, models::ProjectMeta, storage::AnnotationPages,
 };
 
 pub(crate) struct PlannedColumn {
@@ -51,13 +47,13 @@ pub(crate) fn plan_annotation_columns(
 /// Read a prefix of this source batch. Finish the current row even if its
 /// annotation alone exceeds the target size.
 pub(super) fn read_columns(
-    tx: Option<&rusqlite::Transaction<'_>>,
+    pages: Option<&AnnotationPages<'_>>,
     rows: &[usize],
     planned: &[PlannedColumn],
     job: &JobContext,
 ) -> Result<(usize, Vec<Column>), AppError> {
     const BATCH_BYTES: usize = 8 * 1024 * 1024;
-    let Some(tx) = tx else {
+    let Some(pages) = pages else {
         return Ok((rows.len(), Vec::new()));
     };
     let mut safe = Vec::with_capacity(rows.len());
@@ -67,7 +63,7 @@ pub(super) fn read_columns(
     let mut tags = Vec::with_capacity(rows.len());
     let mut bookmarked = Vec::with_capacity(rows.len());
     let mut bytes = 0;
-    visit_page_flags_on(tx, rows, AnnotationFields::Full, |_, entry| {
+    pages.visit(rows, |_, entry| {
         if memo.len().is_multiple_of(1024) {
             job.check_cancelled()?;
         }

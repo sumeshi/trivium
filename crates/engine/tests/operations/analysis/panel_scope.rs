@@ -792,7 +792,6 @@ fn nearby_rows_keep_original_targets_after_closing_the_filtered_timeline() {
     use ops::nearby::{open_nearby_csv, OpenNearbyCsvPayload};
     use ops::projects::{delete_project, ProjectRequest};
     use ops::rows::{query_project_rows_with_projection, QueryRowsPayload};
-    use trivium_engine::models::RowTarget;
 
     let (_root, store, project_id, ids) = setup();
     let job = JobContext::none();
@@ -831,13 +830,7 @@ fn nearby_rows_keep_original_targets_after_closing_the_filtered_timeline() {
         &job,
     )
     .unwrap();
-    assert_eq!(
-        page.rows.iter().map(|row| row.origin).collect::<Vec<_>>(),
-        [3, 5].map(|row_index| Some(RowTarget {
-            project_id,
-            row_index
-        }))
-    );
+    super::assert_origins(&page.rows, project_id, &[3, 5]);
 
     let query = || LogQuery {
         project_id: nearby.meta.id,
@@ -858,15 +851,9 @@ fn nearby_rows_keep_original_targets_after_closing_the_filtered_timeline() {
     .unwrap();
     let columns = common::column_ids(&store, merged.meta.id);
     let rows = common::rows(&store, merged.meta.id);
-    assert_eq!(rows.len(), 3);
-    for (row, row_index) in rows.iter().zip([2, 3, 5]) {
-        assert_eq!(
-            row.origin,
-            Some(RowTarget {
-                project_id,
-                row_index
-            })
-        );
+    let selected = [2, 3, 5];
+    super::assert_origins(&rows, project_id, &selected);
+    for (row, row_index) in rows.iter().zip(selected) {
         assert_eq!(common::cell_text(row, &columns["Source"]), Some("events"));
         assert_eq!(
             common::cell_text(row, &columns["Row"]),
@@ -989,7 +976,10 @@ fn opening_matches_copies_the_annotations_that_selected_the_rows() {
     use trivium_engine::jobs::{queue_job, JobKind, ProgressFn};
 
     let (_root, store, project_id, _) = setup();
-    bookmark(&store, project_id, 0);
+    let selected = [0, 1, 4, 5];
+    for index in selected {
+        bookmark(&store, project_id, index);
+    }
     let query = LogQuery {
         project_id,
         time: None,
@@ -1001,7 +991,7 @@ fn opening_matches_copies_the_annotations_that_selected_the_rows() {
     };
     let preview = LogCount {
         qualified_search: false,
-        expected_count: 1,
+        expected_count: selected.len(),
         expected_result_token: None,
         expected_datetime_formats: Default::default(),
     };
@@ -1024,7 +1014,9 @@ fn opening_matches_copies_the_annotations_that_selected_the_rows() {
     let job = JobContext::with_job(guard, Some(change));
     let result = open_logs_csv(&store, timeline_input(query, preview, vec![]), &job).unwrap();
     assert!(!common::rows(&store, project_id)[0].bookmarked);
-    assert!(common::rows(&store, result.meta.id)[0].bookmarked);
+    let rows = common::rows(&store, result.meta.id);
+    assert!(rows.iter().all(|row| row.bookmarked));
+    super::assert_origins(&rows, project_id, &selected);
 }
 
 #[test]

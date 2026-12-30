@@ -6,6 +6,18 @@ fn registered_case() -> (Fixture, DataRevision) {
     (fixture, evidence)
 }
 
+fn apply_flags(fixture: &Fixture, evidence: &DataRevision, rows: RowSet, flag: &str) {
+    apply_bulk_patch(
+        &fixture.flags(),
+        rows,
+        &patch(flag),
+        annotation_version(fixture.path()).unwrap(),
+        &JobContext::none(),
+        evidence,
+    )
+    .unwrap();
+}
+
 fn undo_count(path: &Path) -> Result<usize> {
     let mut db = existing_annotation_connection(path)?;
     Ok(undo_bulk_patch(&mut db, &data_revision(path)?, None, &JobContext::none())?.updated)
@@ -21,16 +33,7 @@ fn durable_undo_survives_reopen_and_preserves_unrelated_edits() {
         return;
     }
     let (fixture, evidence) = registered_case();
-    let version = load_flag_snapshot(&fixture.flags()).unwrap().1;
-    apply_bulk_patch(
-        &fixture.flags(),
-        [1, 2],
-        &patch("critical"),
-        version,
-        &JobContext::none(),
-        &evidence,
-    )
-    .unwrap();
+    apply_flags(&fixture, &evidence, vec![1, 2].into(), "critical");
     patch_flag_atomic(&fixture.flags(), 9, &patch("safe")).unwrap();
     // A separate process has no access to the writer's memory or connections.
     let status = std::process::Command::new(std::env::current_exe().unwrap())
@@ -57,17 +60,7 @@ fn reviewed_undo_rejects_a_replaced_operation_without_consuming_it() {
     let (fixture, evidence) = registered_case();
     let path = fixture.flags();
     let version = || annotation_version(fixture.path()).unwrap();
-    let apply = |row| {
-        apply_bulk_patch(
-            &path,
-            [row],
-            &patch("safe"),
-            version(),
-            &JobContext::none(),
-            &evidence,
-        )
-        .unwrap()
-    };
+    let apply = |row| apply_flags(&fixture, &evidence, vec![row].into(), "safe");
     apply(1);
     let reviewed = version();
     apply(3);
@@ -99,16 +92,7 @@ fn reviewed_undo_rejects_a_replaced_operation_without_consuming_it() {
 #[test]
 fn undo_conflicts_and_budget_errors_keep_the_previous_undo() {
     let (fixture, evidence) = registered_case();
-    let version = load_flag_snapshot(&fixture.flags()).unwrap().1;
-    apply_bulk_patch(
-        &fixture.flags(),
-        [0, 1],
-        &patch("safe"),
-        version,
-        &JobContext::none(),
-        &evidence,
-    )
-    .unwrap();
+    apply_flags(&fixture, &evidence, RowSet::all(2), "safe");
     let version = annotation_version(fixture.path()).unwrap();
     let too_large = AnnotationPatch {
         memo: Some(Some("x".repeat(512))),
@@ -116,7 +100,7 @@ fn undo_conflicts_and_budget_errors_keep_the_previous_undo() {
     };
     assert!(undo::apply_bulk_patch_with_limit(
         &fixture.flags(),
-        [2],
+        vec![2].into(),
         &too_large,
         version,
         &JobContext::none(),
@@ -145,16 +129,7 @@ fn undo_conflicts_and_budget_errors_keep_the_previous_undo() {
 #[test]
 fn cancelling_after_a_batch_rolls_back_annotations_revision_and_undo() {
     let (fixture, evidence) = registered_case();
-    let version = load_flag_snapshot(&fixture.flags()).unwrap().1;
-    apply_bulk_patch(
-        &fixture.flags(),
-        [900],
-        &patch("safe"),
-        version,
-        &JobContext::none(),
-        &evidence,
-    )
-    .unwrap();
+    apply_flags(&fixture, &evidence, vec![900].into(), "safe");
     let guard = jobs::queue_job(JobKind::Mutation, None).unwrap();
     let context = JobContext::with_job(
         guard,
@@ -166,7 +141,7 @@ fn cancelling_after_a_batch_rolls_back_annotations_revision_and_undo() {
     let version = annotation_version(fixture.path()).unwrap();
     assert!(apply_bulk_patch(
         &fixture.flags(),
-        0..800,
+        RowSet::all(800),
         &patch("critical"),
         version,
         &context,
@@ -192,7 +167,7 @@ fn unchanged_bulk_patches_keep_the_previous_undo_and_revision_without_writes() {
     assert_eq!(
         apply_bulk_patch(
             &fixture.flags(),
-            [1, 2],
+            vec![1, 2].into(),
             &applied,
             version,
             &JobContext::none(),
@@ -223,7 +198,7 @@ fn unchanged_bulk_patches_keep_the_previous_undo_and_revision_without_writes() {
     ] {
         let result = undo::apply_bulk_patch_with_limit(
             &fixture.flags(),
-            rows,
+            rows.into(),
             &unchanged,
             before.1,
             &JobContext::none(),
@@ -239,6 +214,54 @@ fn unchanged_bulk_patches_keep_the_previous_undo_and_revision_without_writes() {
     assert_eq!(undo_count(&fixture.flags()).unwrap(), 2);
     assert!(load_flags(&fixture.flags()).unwrap().is_empty());
     assert_eq!(count_flagged(&fixture.flags()).unwrap(), 0);
+}
+
+#[test]
+fn sparse_bulk_removals_respect_exclusions_across_id_batches_and_undo() -> Result<()> {
+    use crate::project_io::PROJECT_BATCH_ROWS;
+    let (fixture, evidence) = registered_case();
+    let path = fixture.flags();
+    let count = PROJECT_BATCH_ROWS + 1;
+    let apply = |rows, patch: &AnnotationPatch, job: &JobContext| {
+        apply_bulk_patch(
+            &path,
+            rows,
+            patch,
+            annotation_version(fixture.path())?,
+            job,
+            &evidence,
+        )
+    };
+    let job = JobContext::none();
+    assert_eq!(
+        apply(RowSet::all(count), &patch("safe"), &job)?.updated,
+        count
+    );
+    let keep = PROJECT_BATCH_ROWS - 1;
+    let target = RowSet::Range {
+        total: count * 4,
+        excluded: Arc::new(vec![keep]),
+    };
+    assert_eq!(apply(target, &patch(""), &job)?.updated, count - 1);
+    assert_eq!(count_flagged(&path)?, 1);
+    assert_eq!(load_flag(&path, keep)?.unwrap().flag, "safe");
+    let missing = AnnotationPatch {
+        remove_tags: vec!["absent".into()],
+        ..Default::default()
+    };
+    let ids: Vec<_> = (0..count * 4).rev().collect();
+    let sparse = JobContext::with_job(
+        jobs::queue_job(JobKind::Mutation, None)?,
+        Some(Arc::new(|event| {
+            assert!(event.done <= 1, "visited empty rows")
+        })),
+    );
+    for target in [RowSet::all(count * 4), ids.into()] {
+        assert_eq!(apply(target, &missing, &sparse)?.updated, 0);
+    }
+    assert_eq!(undo_count(&path)?, count - 1);
+    assert_eq!(count_flagged(&path)?, count);
+    Ok(())
 }
 
 #[test]
@@ -263,7 +286,7 @@ fn mixed_bulk_undo_budgets_and_restores_only_the_changed_bytes() -> Result<()> {
     let apply = |limit| {
         undo::apply_bulk_patch_with_limit(
             &path,
-            [1, 2],
+            vec![1, 2].into(),
             &patch("safe"),
             version,
             &JobContext::none(),
@@ -303,17 +326,8 @@ fn mixed_bulk_undo_budgets_and_restores_only_the_changed_bytes() -> Result<()> {
 #[test]
 fn replacing_all_flags_clears_bulk_undo_even_when_values_match() {
     let (fixture, evidence) = registered_case();
-    let version = load_flag_snapshot(&fixture.flags()).unwrap().1;
     let flags = HashMap::from([(1, entry("critical")), (2, entry("safe"))]);
-    apply_bulk_patch(
-        &fixture.flags(),
-        [1],
-        &patch("critical"),
-        version,
-        &JobContext::none(),
-        &evidence,
-    )
-    .unwrap();
+    apply_flags(&fixture, &evidence, vec![1].into(), "critical");
     save_flags(&fixture.flags(), &flags).unwrap();
     let error = undo_count(&fixture.flags()).unwrap_err();
     assert_eq!(
@@ -326,17 +340,8 @@ fn replacing_all_flags_clears_bulk_undo_even_when_values_match() {
 #[test]
 fn cancelling_an_unchanged_bulk_scan_preserves_the_old_undo() {
     let (fixture, evidence) = registered_case();
-    let rows = 0..800;
-    let version = load_flag_snapshot(&fixture.flags()).unwrap().1;
-    apply_bulk_patch(
-        &fixture.flags(),
-        rows.clone(),
-        &patch("critical"),
-        version,
-        &JobContext::none(),
-        &evidence,
-    )
-    .unwrap();
+    let rows = RowSet::all(800);
+    apply_flags(&fixture, &evidence, rows.clone(), "critical");
     let before = load_flag_snapshot(&fixture.flags()).unwrap();
     let guard = jobs::queue_job(JobKind::Mutation, None).unwrap();
     let context = JobContext::with_job(
@@ -369,7 +374,7 @@ fn replacement_while_waiting_for_a_write_lock_rejects_single_edits_and_undo() {
     let job = JobContext::none();
     apply_bulk_patch(
         &path,
-        [0],
+        RowSet::all(1),
         &patch("safe"),
         load_flag_snapshot(&path).unwrap().1,
         &job,

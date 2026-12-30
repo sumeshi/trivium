@@ -12,6 +12,7 @@ use crate::{
     annotation::AnnotationPatch,
     jobs::{self, JobContext, JobKind},
     models::{FlagEntry, ProjectMeta, UpdateFlagResponse},
+    ops::row_set::RowSet,
     source_identity::DataRevision,
     store::ProjectsStore,
 };
@@ -210,12 +211,13 @@ fn copying_result_annotations_preserves_positions_and_rolls_back_on_a_late_error
         [],
     )
     .unwrap();
-    assert!(copy_annotations(&tx, &rows, &result.flags(), &job).is_err());
+    assert!(copy_annotations(&tx, &rows.clone().into(), &result.flags(), &job).is_err());
     assert!(load_flags(&result.flags()).unwrap().is_empty());
     assert_eq!(annotation_version(result.path()).unwrap().revision, 0);
 
     annotations::write_entry(&tx, 0, Some(&entry(""))).unwrap();
     rows[2] = last;
+    let rows = rows.into();
     let guard = jobs::queue_job(JobKind::Analysis, None).unwrap();
     let cancel = JobContext::with_job(
         guard,

@@ -23,6 +23,7 @@ use super::{
     analysis_data::{AnalysisInput, AnalysisSource, MatchScope},
     derived_csv,
     query::QuerySpec,
+    row_set::RowSet,
     surround::{surrounding_indices, SurroundMode},
 };
 
@@ -74,7 +75,7 @@ pub fn open_nearby_csv(
                 timestamp_label,
                 payload.minutes,
             );
-            snapshot.rows = rows.into();
+            snapshot.rows = RowSet::matches(rows, source.total_records, job)?;
             open_source_rows(
                 store,
                 &snapshot,
@@ -97,7 +98,7 @@ pub(super) fn open_source_rows(
 ) -> Result<ProjectSummary, AppError> {
     let source = &snapshot.meta;
     crate::import::check_generated_columns(source.columns.len() + 1)?;
-    let rows = snapshot.rows.clone().into_ids();
+    let rows = &snapshot.rows;
     let input = store.row_origins(&source.id);
     let mut origins = Vec::new();
     if let Some(parent) = &input {
@@ -105,7 +106,7 @@ pub(super) fn open_source_rows(
             if position.is_multiple_of(1024) {
                 job.check_cancelled()?;
             }
-            origins.push(parent.row(*original)?);
+            origins.push(parent.row(original)?);
         }
     }
     let json = source.is_json();
@@ -122,7 +123,6 @@ pub(super) fn open_source_rows(
     let selected = SourceRows {
         store,
         snapshot,
-        rows: &rows,
         job,
     };
     let mut result = if json {
@@ -140,14 +140,13 @@ pub(super) fn open_source_rows(
                 selected.write(
                     output,
                     &[INTERNAL_ORIGINAL.to_owned()],
-                    |writer, batch, ranks| {
+                    |writer, batch, rows| {
                         let originals = batch
                             .frame
                             .column(INTERNAL_ORIGINAL)
                             .context("failed to read nearby original records")?;
-                        for &rank in ranks {
+                        for (_, id) in rows {
                             job.check_cancelled()?;
-                            let id = rows[rank];
                             write_json_record(writer, &key, originals, id - batch.offset, id)?;
                         }
                         Ok(())
@@ -170,12 +169,12 @@ pub(super) fn open_source_rows(
         )?
     };
     derived_csv::inherit_fields(&mut result, source, source_columns, job)?;
-    crate::storage::copy_annotations(&tx, &rows, &store.database_path(&result.meta.id), job)?;
+    crate::storage::copy_annotations(&tx, rows, &store.database_path(&result.meta.id), job)?;
     snapshot.verify_revision()?;
     let origins = if let Some(parent) = input {
         parent.remap(origins)
     } else {
-        RowOrigins::selection(source, &snapshot.revision, rows)
+        RowOrigins::selection(source, &snapshot.revision, rows.clone())
     };
     store.attach_origins(&result.meta.id, origins)?;
     result.publish(job, [&snapshot.revision])
@@ -232,7 +231,6 @@ fn write_json_record(
 struct SourceRows<'a> {
     store: &'a ProjectsStore,
     snapshot: &'a AnalysisSource,
-    rows: &'a [usize],
     job: &'a JobContext,
 }
 
@@ -257,10 +255,10 @@ impl SourceRows<'_> {
         let mut columns = source.column_ids();
         let mut types = json_kind::column(source).map(|column| {
             columns.push(column.to_owned());
-            vec![Vec::new(); self.rows.len()]
+            vec![Vec::new(); self.snapshot.rows.len()]
         });
         let mut record = crate::export::CsvRecord::default();
-        self.write(output, &columns, |writer, batch, ranks| {
+        self.write(output, &columns, |writer, batch, selected| {
             let fields = source
                 .columns
                 .iter()
@@ -274,9 +272,8 @@ impl SourceRows<'_> {
                 .collect::<anyhow::Result<Vec<_>>>()?;
             let tags = json_kind::Types::bind(&batch.frame, json_kind::typed_width(source))?;
             let mut csv = builder.from_writer(writer);
-            for &rank in ranks {
+            for (rank, original) in selected {
                 self.job.check_cancelled()?;
-                let original = self.rows[rank];
                 let index = original - batch.offset;
                 if let (Some(rows), json_kind::Row::Tags(bytes)) = (&mut types, tags.row(index)?) {
                     rows[rank].push(json_kind::CSV);
@@ -303,9 +300,13 @@ impl SourceRows<'_> {
         &self,
         output: &mut dyn Write,
         columns: &[String],
-        mut encode: impl FnMut(&mut dyn Write, &ProjectBatch, &[usize]) -> Result<(), AppError>,
+        mut encode: impl FnMut(
+            &mut dyn Write,
+            &ProjectBatch,
+            &mut dyn Iterator<Item = (usize, usize)>,
+        ) -> Result<(), AppError>,
     ) -> Result<(), AppError> {
-        let rows = self.rows;
+        let rows = &self.snapshot.rows;
         let job = self.job;
         let mut reader = self.snapshot.selected_reader(columns, job)?;
         let progress = |written: usize| {
@@ -315,33 +316,36 @@ impl SourceRows<'_> {
                 Some("Preparing result rows".into()),
             );
         };
-        let mut positions = Vec::new();
         let mut written = 0;
-        if self.snapshot.rows.reordered().is_none() || reader.can_stream_in_order(rows, job)? {
-            while let Some(&first) = rows.get(written) {
-                let batch = reader.batch_at_row(first, job)?;
-                let range = batch.offset..batch.offset + batch.frame.height();
-                positions.clear();
-                while rows.get(written).is_some_and(|row| range.contains(row)) {
-                    positions.push(written);
-                    written += 1;
+        let interleaved = match rows.interleaved() {
+            Some(ids) if !reader.can_stream_in_order(ids, job)? => ids,
+            _ => {
+                let mut pending = rows.iter().peekable();
+                while let Some(first) = pending.next() {
+                    let batch = reader.batch_at_row(first, job)?;
+                    encode(
+                        output,
+                        &batch,
+                        &mut (written..).zip(batch.ordered_ids(first, &mut pending)),
+                    )?;
+                    written = rows.len() - pending.len();
+                    progress(written);
                 }
-                encode(output, &batch, &positions)?;
-                progress(written);
+                return Ok(());
             }
-            return Ok(());
-        }
+        };
         // Interleaved timestamps would repeatedly decode the same batches.
         // Encode in source order, then merge the records by their output positions.
         let workspace = derived_csv::GeneratedWorkspace::new(self.store)?;
         let mut ranks = RowRanks::new(
             reader.total_rows(),
-            rows,
+            interleaved,
             &workspace.path.join("ranks"),
             job,
         )?;
         let mut sorter = ExternalSorter::new(&workspace.path.join("records"))?;
         let mut remaining = derived_csv::RESULT_BYTES;
+        let mut positions = Vec::new();
         while let Some(batch) = reader.next_with_job(job) {
             let batch = batch?;
             positions.clear();
@@ -357,7 +361,8 @@ impl SourceRows<'_> {
             if self.snapshot.meta.is_json() {
                 sink = sink.json_lines();
             }
-            let bytes = sink.encode(|writer| encode(writer, &batch, &positions))?;
+            let mut selected = positions.iter().map(|&rank| (rank, interleaved[rank]));
+            let bytes = sink.encode(|writer| encode(writer, &batch, &mut selected))?;
             remaining = remaining
                 .checked_sub(bytes)
                 .ok_or_else(derived_csv::result_too_large)?;

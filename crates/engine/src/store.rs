@@ -12,6 +12,7 @@ use uuid::Uuid;
 use crate::{
     error::AppError,
     models::{ProjectMeta, ProjectWarning},
+    ops::row_set::RowSet,
     project_io::project_data_schema,
     source_identity::DataRevision,
     storage::{self, PROJECT_DATABASE},
@@ -55,12 +56,12 @@ pub(crate) struct RowOrigin {
 }
 
 enum OriginRows {
-    Selection(Arc<Vec<usize>>),
+    Selection(RowSet),
     Mapped(Vec<RowOrigin>),
 }
 
 impl RowOrigins {
-    pub fn selection(source: &ProjectMeta, revision: &DataRevision, rows: Arc<Vec<usize>>) -> Self {
+    pub fn selection(source: &ProjectMeta, revision: &DataRevision, rows: RowSet) -> Self {
         let name = source.source_file_name.as_ref().unwrap_or(&source.name);
         Self {
             sources: Arc::from([OriginSource {
@@ -88,9 +89,9 @@ impl RowOrigins {
 
     pub fn row(&self, index: usize) -> Result<RowOrigin> {
         match &self.rows {
-            OriginRows::Selection(rows) => rows.get(index).map(|&row_index| RowOrigin {
+            OriginRows::Selection(rows) => (index < rows.len()).then(|| RowOrigin {
                 source: 0,
-                row_index,
+                row_index: rows.at(index),
             }),
             OriginRows::Mapped(rows) => rows.get(index).copied(),
         }

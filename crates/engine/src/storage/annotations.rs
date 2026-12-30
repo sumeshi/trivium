@@ -17,7 +17,10 @@ use super::sqlite::{
 };
 
 mod copy;
+mod pages;
 pub(crate) use copy::copy_annotations;
+pub(crate) use pages::AnnotationPages;
+pub(super) use pages::{annotation_ids_from, sparse_annotation_ids};
 
 pub(crate) fn connection(path: &Path) -> Result<super::sqlite::ProjectDatabase> {
     connect_existing(project_dir(path)?)

@@ -40,20 +40,6 @@ pub struct ResolvedProjectTarget {
     pub annotation_version: AnnotationVersion,
 }
 
-pub(in crate::ops) fn hash_row_ids(
-    mut hash: Sha256,
-    ids: impl Iterator<Item = usize>,
-    job: &JobContext,
-) -> Result<String, AppError> {
-    for (position, id) in ids.enumerate() {
-        if position.is_multiple_of(4096) {
-            job.check_cancelled()?;
-        }
-        hash.update((id as u64).to_le_bytes());
-    }
-    Ok(format!("{:x}", hash.finalize()))
-}
-
 #[cfg(feature = "test-support")]
 pub fn resolve_project_target(
     store: &ProjectsStore,
@@ -418,7 +404,7 @@ pub(in crate::ops) fn resolve_ordered(
             let mut hash = Sha256::new();
             hash.update(project_id.as_bytes());
             hash.update(scope.revision.identity);
-            Some(hash_row_ids(hash, rows.iter(), job)?)
+            Some(rows.token(hash, job)?)
         } else {
             None
         };

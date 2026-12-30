@@ -1,6 +1,29 @@
 use super::*;
 
 #[test]
+fn a_larger_replacement_cannot_supply_rows_outside_the_project() {
+    for ids in [vec![0, 1, 2, 3], vec![0, 1, 3], vec![3, 1]] {
+        assert!(matches!(
+            RowSet::matches(ids, 3, &JobContext::none()),
+            Err(AppError::StaleResult(_))
+        ));
+    }
+}
+
+#[test]
+fn dense_result_tokens_agree_across_query_paths_and_bind_exclusions_and_order() {
+    let job = JobContext::none();
+    let token = |rows: RowSet| rows.token(Sha256::new(), &job).unwrap();
+    let scanned = |ids| token(RowSet::matches(ids, 5, &job).unwrap());
+    let direct = token(RowSet::ordered(5, vec![2], true));
+    assert_eq!(direct, scanned(vec![0, 1, 3, 4]));
+    assert_ne!(direct, scanned(vec![0, 2, 3, 4]));
+    assert_ne!(direct, scanned(vec![4, 3, 1, 0]));
+    assert_ne!(direct, token(RowSet::ordered(6, vec![2], true)));
+    assert_ne!(direct, scanned(vec![2]));
+}
+
+#[test]
 fn bitmap_spans_skip_empty_words_and_clip_both_edges() {
     let rows =
         SelectedRows::from_ids(201, &[0, 3, 63, 128, 191, 195, 200], &JobContext::none()).unwrap();

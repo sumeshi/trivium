@@ -1,5 +1,7 @@
 use std::{borrow::Cow, ops::Range, sync::Arc};
 
+use sha2::{Digest, Sha256};
+
 use crate::{
     error::{messages::SELECTION_CHANGED, AppError},
     jobs::JobContext,
@@ -40,6 +42,15 @@ impl RowSet {
 
     pub fn matches(ids: Vec<usize>, total: usize, job: &JobContext) -> Result<Self, AppError> {
         let source_order = ids.is_sorted();
+        // A scan may have opened a replacement file after the project metadata was read.
+        let last = if source_order {
+            ids.last()
+        } else {
+            ids.iter().max()
+        };
+        if ids.len() > total || last.is_some_and(|&id| id >= total) {
+            return Err(AppError::StaleResult(SELECTION_CHANGED));
+        }
         if !source_order || ids.len() <= total / 2 {
             return Ok(Self::indexed(ids, source_order));
         }
@@ -66,6 +77,11 @@ impl RowSet {
             Self::Ids { ids, source_order } if !source_order => Some(ids),
             _ => None,
         }
+    }
+
+    pub fn interleaved(&self) -> Option<&[usize]> {
+        self.reordered()
+            .filter(|ids| !ids.is_sorted_by(|a, b| a > b))
     }
 
     /// Restore source order without changing the cached display order.
@@ -98,6 +114,25 @@ impl RowSet {
             Self::Ids { ids, .. } => ids,
         };
         buffer.capacity() * size_of::<usize>()
+    }
+
+    /// Bind membership and display order without expanding a dense result.
+    pub(super) fn token(&self, mut hash: Sha256, job: &JobContext) -> Result<String, AppError> {
+        let ids = match self {
+            Self::Range { total, excluded } => {
+                hash.update(b"all");
+                hash.update((*total as u64).to_le_bytes());
+                excluded
+            }
+            Self::Ids { ids, .. } => ids,
+        };
+        for chunk in ids.chunks(4096) {
+            job.check_cancelled()?;
+            for &id in chunk {
+                hash.update((id as u64).to_le_bytes());
+            }
+        }
+        Ok(format!("{:x}", hash.finalize()))
     }
 
     pub fn len(&self) -> usize {

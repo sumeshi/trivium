@@ -19,6 +19,7 @@ use crate::{
         query::{scope_rows, QuerySpec, ResultRequest},
     },
     project_io::{INTERNAL_SOURCE_RECORD, PROJECT_BATCH_ROWS},
+    storage::AnnotationPages,
     store::ProjectsStore,
     value_utils::{anyvalue_text, json_kind},
 };
@@ -229,23 +230,26 @@ fn write_source(
         projection.push(crate::project_io::INTERNAL_JSON_TYPES.to_owned());
     }
     // Both Parquet and SQLite can stream monotonically selected IDs in either direction.
-    let unordered = source
-        .rows
-        .reordered()
-        .filter(|ids| !ids.is_sorted_by(|a, b| a > b));
+    let unordered = source.rows.interleaved();
     let preserve_missing = source.meta.source_format.as_deref() == Some("csv");
     let mut missing = MissingFields::default();
     let verify = || source.verify_revision();
     let rows = destination.write(job, verify, |workspace, writer| {
         write_headers(writer, &headers)?;
         job.report_progress(1, Some(3), Some("Writing CSV".into()));
-        if columns.is_empty() && unordered.is_none() {
+        let pages = tx
+            .as_ref()
+            .map(|tx| AnnotationPages::new(tx, unordered.filter(|_| columns.is_empty())))
+            .transpose()?;
+        if columns.is_empty()
+            && (unordered.is_none() || pages.as_ref().is_some_and(AnnotationPages::is_sparse))
+        {
             let mut written = 0;
             while written < source.rows.len() {
                 job.check_cancelled()?;
                 let end = (written + PROJECT_BATCH_ROWS).min(source.rows.len());
                 let ids = source.rows.page(written..end);
-                let (count, output) = annotations::read_columns(tx.as_ref(), &ids, &plan, job)?;
+                let (count, output) = annotations::read_columns(pages.as_ref(), &ids, &plan, job)?;
                 write_columns(writer, output, None, None, job)?;
                 written += count;
             }
@@ -290,7 +294,7 @@ fn write_source(
             let mut start = 0;
             while start < ids.len() {
                 let (count, mut output) =
-                    annotations::read_columns(tx.as_ref(), &ids[start..], &plan, job)?;
+                    annotations::read_columns(pages.as_ref(), &ids[start..], &plan, job)?;
                 let end = start + count;
                 let rows = &ids[start..end];
                 let (&first, &last) = rows
