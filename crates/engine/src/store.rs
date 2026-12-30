@@ -294,6 +294,22 @@ impl ProjectsStore {
         Ok((data.meta, data.schema))
     }
 
+    pub(crate) fn open_table_data(
+        &self,
+        id: &Uuid,
+        expected_formats: Option<&std::collections::BTreeMap<String, String>>,
+    ) -> Result<ProjectData, AppError> {
+        let data = self.open_project_data(id)?;
+        if let Some(expected) = expected_formats {
+            if !data.meta.datetime_formats.iter().flatten().eq(expected) {
+                return Err(AppError::Conflict(
+                    crate::error::messages::DATETIME_FORMATS_CHANGED.into(),
+                ));
+            }
+        }
+        Ok(data)
+    }
+
     pub(crate) fn open_project_data(&self, id: &Uuid) -> Result<ProjectData, AppError> {
         let (meta, db) = self
             .open_project(id)

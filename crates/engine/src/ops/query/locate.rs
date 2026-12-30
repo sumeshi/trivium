@@ -45,16 +45,18 @@ pub fn locate_project_row(
 /// Resolve a position and snapshot without materializing a page.
 pub fn locate_project_row_with_job(
     store: &ProjectsStore,
-    mut payload: LocateRowPayload,
+    request: impl Into<super::ResultRequest<LocateRowPayload>>,
     job: &JobContext,
 ) -> Result<LocateRowResponse, AppError> {
     job.check_cancelled()?;
+    let request = request.into();
+    let mut payload = request.action;
     let crate::store::ProjectData {
         meta,
         revision,
         mut db,
         ..
-    } = store.open_project_data(&payload.project_id)?;
+    } = store.open_table_data(&payload.project_id, request.table_formats.as_ref())?;
     payload.spec.resolve_search_labels(&meta.columns)?;
     job.report_progress(0, Some(3), Some("Reading project metadata".into()));
     let total_rows = meta.total_records;

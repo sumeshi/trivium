@@ -248,6 +248,7 @@ fn grouping_exact_match_tokens_replay_against_the_base_result() {
             time_column: None,
         },
         expected_result_token: token,
+        table_formats: None,
     };
     let first = group_tree_with_job(
         &store,

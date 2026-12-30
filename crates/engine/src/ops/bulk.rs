@@ -111,6 +111,7 @@ fn resolve_bulk_target(
     store: &ProjectsStore,
     payload: &mut BulkAnnotatePayload,
     expected: Option<&str>,
+    formats: Option<&std::collections::BTreeMap<String, String>>,
     job: &JobContext,
 ) -> Result<BulkTarget, AppError> {
     job.check_cancelled()?;
@@ -124,7 +125,7 @@ fn resolve_bulk_target(
     )
     .map_err(anyhow::Error::from)?;
     let spec = std::mem::take(&mut payload.spec);
-    let open = || AnalysisInput::open(store, payload.project_id, job);
+    let open = || AnalysisInput::open_table(store, payload.project_id, formats, job);
     let source = match payload.target.as_str() {
         "all" => {
             spec.validate_filter()?;
@@ -173,6 +174,7 @@ pub fn bulk_preview_with_job(
         store,
         &mut request.action,
         request.expected_result_token.as_deref(),
+        request.table_formats.as_ref(),
         job,
     )?;
     Ok(BulkCount {
@@ -203,6 +205,7 @@ pub fn bulk_update_with_job(
         store,
         &mut edit,
         request.expected_result_token.as_deref(),
+        request.table_formats.as_ref(),
         job,
     )?;
     if preview_token != target.token {

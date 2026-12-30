@@ -231,7 +231,7 @@ def _details(web, project_id: str, filename: str, columns: dict[str, str], first
         assert copied and all(value == expected_row for value in copied), [len(value) for value in copied]
         reads = [entry for entry in web.trace(after=before) if entry["name"] == "get_row_cells"]
         assert len(reads) == 1 and reads[0]["requestId"] and "result" in reads[0], reads
-        assert reads[0]["request"] == {"projectId": project_id, "rowIndex": 0}, reads
+        assert reads[0]["request"] == {"projectId": project_id, "rowIndex": 0, "tableFormats": {}}, reads
         assert web.script("return !!document.querySelector('.row-detail-dialog');")
         for label, expected in (("message", message), ("huge", "18446744073709551615")):
             before = len(web.script("return window.__detailCopyAudit.values;"))

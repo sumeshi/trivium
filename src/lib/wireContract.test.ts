@@ -40,11 +40,12 @@ test("backend payloads keep wire keys, explicit clearing, and omitted patch fiel
   });
   try {
     const backend = createBackend();
-    await backend.queryProjectRows(uiRequest);
+    const tableFormats = { c1: "dd/MM/yyyy" };
+    await backend.queryProjectRows({ ...uiRequest, tableFormats });
     const queryCall = calls.shift()!;
     assert.equal(queryCall.command, "query_project_rows");
     assert.deepEqual(JSON.parse(JSON.stringify(queryCall.args)), {
-      requestId: "owner", pageColumns: ["c1"], selectedRowIds: [3], payload: wireRequest,
+      requestId: "owner", pageColumns: ["c1"], selectedRowIds: [3], payload: { ...wireRequest, tableFormats },
     });
 
     await backend.queryProjectRows({ ...query, projectId: "case", requestId: "defaults" });

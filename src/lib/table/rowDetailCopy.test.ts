@@ -261,7 +261,7 @@ try {
   const copying=copy();
   const duplicate=copy();
   assert.equal(dialog.isCopyingAllFields(),true);
-  assert.deepEqual(requests,[{projectId:'case-a',rowIndex:91,requestId:'detail-copy-owner'}]);
+  assert.deepEqual(requests,[{projectId:'case-a',rowIndex:91,requestId:'detail-copy-owner',tableFormats:{}}]);
   assert.deepEqual(copied,[]);
   const values=fullRow('literal "quotes"');
   pending[0].resolve(values);

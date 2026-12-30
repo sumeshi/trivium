@@ -3,6 +3,7 @@ import { readSnapshot, sameSnapshot } from "../annotations/annotationVersions.ts
 import type { Backend } from "../backend";
 import type { WorkspaceController } from "./controller";
 import type { ContextPage, WorkspaceQuery } from "./query";
+import { tableFormats } from "../table/state.ts";
 import { readScrollTop, writeScrollTop } from "../table/tableViewport.ts";
 import { clampRow, logicalRowAt, scrollTopForRow } from "../table/virtualScroll.ts";
 import { errorMessage } from "../errors.ts";
@@ -102,7 +103,7 @@ export function createWorkspaceNavigation(
     const readOriginal = (pageColumns: string[]) => queries.runLookup(isCurrent, requestId =>
       options.backend.queryProjectRows({
         ...emptyFilters(), projectId, requestId, sortKey: null, sortDirection: "asc",
-        offset: rowIndex, limit: 1, pageColumns,
+        offset: rowIndex, limit: 1, pageColumns, tableFormats: tableFormats(get(workspace.projectDetail)),
       }));
     location.set(null);
     try {
@@ -112,7 +113,7 @@ export function createWorkspaceNavigation(
         // A cancelled or failed search has no positions. Read the source row directly.
         const fresh = workspace.beginAnnotationRead(projectId);
         const result = status === "unavailable" ? null : await queries.runLookup(isCurrent, requestId =>
-          options.backend.locateProjectRow({ ...contextQuery, projectId, rowIndex, requestId }));
+          options.backend.locateProjectRow({ ...contextQuery, projectId, rowIndex, requestId, tableFormats: tableFormats(get(workspace.projectDetail)) }));
         if (result === undefined || !isCurrent()) return;
         if (result && !fresh(readSnapshot(result))) continue;
         const position = result?.position ?? null;

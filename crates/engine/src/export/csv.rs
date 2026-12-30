@@ -112,7 +112,12 @@ pub fn export_project_with_job(
             )))
         }
     };
-    let input = AnalysisInput::open(store, payload.project_id, job)?;
+    let input = AnalysisInput::open_table(
+        store,
+        payload.project_id,
+        request.table_formats.as_ref(),
+        job,
+    )?;
     let meta = input.meta.clone();
     let output = plan_columns(&meta, payload.columns.as_deref(), include_annotations)?;
     let destination = PreparedOutput::prepare(

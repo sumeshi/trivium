@@ -30,6 +30,8 @@ pub use test_support::{
     ResolvedProjectTarget, ResolvedTarget,
 };
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -84,6 +86,8 @@ pub struct ResultRequest<T> {
     pub action: T,
     #[serde(rename = "expectedResultToken")]
     pub expected_result_token: Option<String>,
+    #[serde(rename = "tableFormats")]
+    pub table_formats: Option<BTreeMap<String, String>>,
 }
 
 impl<T> From<T> for ResultRequest<T> {
@@ -91,6 +95,7 @@ impl<T> From<T> for ResultRequest<T> {
         Self {
             action,
             expected_result_token: None,
+            table_formats: None,
         }
     }
 }
@@ -158,13 +163,13 @@ pub fn query_project_rows_with_projection(
     page_columns: Option<&[String]>,
     job: &JobContext,
 ) -> Result<QueryRowsResponse, AppError> {
-    query_project_rows_with_selection(store, payload, page_columns, None, job)
+    query_project_rows_with_selection(store, payload.into(), page_columns, None, job)
 }
 
 /// Include the intersection with an existing table selection in the same result snapshot.
 pub fn query_project_rows_with_selection(
     store: &ProjectsStore,
-    payload: QueryRowsPayload,
+    payload: ResultRequest<QueryRowsPayload>,
     page_columns: Option<&[String]>,
     selected_row_ids: Option<&[usize]>,
     job: &JobContext,
@@ -186,7 +191,14 @@ pub fn query_project_rows_bounded(
     page_columns: Option<&[String]>,
     job: &JobContext,
 ) -> Result<QueryRowsResponse, AppError> {
-    query_rows(store, payload, page_columns, None, PageMode::Bounded, job)
+    query_rows(
+        store,
+        payload.into(),
+        page_columns,
+        None,
+        PageMode::Bounded,
+        job,
+    )
 }
 
 // Scattered ID lookups must save enough sequential reads to cover the seeks.
@@ -196,20 +208,21 @@ fn sparse_limit(population: usize) -> usize {
 
 fn query_rows(
     store: &ProjectsStore,
-    mut payload: QueryRowsPayload,
+    request: ResultRequest<QueryRowsPayload>,
     page_columns: Option<&[String]>,
     selected_row_ids: Option<&[usize]>,
     mode: PageMode,
     job: &JobContext,
 ) -> Result<QueryRowsResponse, AppError> {
     job.check_cancelled()?;
+    let mut payload = request.action;
     job.report_progress(0, Some(3), Some("Reading project metadata".into()));
     let ProjectData {
         meta,
         revision,
         mut db,
         ..
-    } = store.open_project_data(&payload.project_id)?;
+    } = store.open_table_data(&payload.project_id, request.table_formats.as_ref())?;
     let qualified_search = payload.spec.resolve_search_labels(&meta.columns)?;
     let total_rows = meta.total_records;
     let page = RowPage::new(&meta, page_columns, payload.offset, payload.limit, mode)?;

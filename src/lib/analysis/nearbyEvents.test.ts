@@ -122,7 +122,8 @@ workspace.backend.set({
   getRowTimeColumns: args => { calls.push(args); return new Promise(done => { resolve = done; }); },
   cancelRequest: async owner => { cancelled.push(owner); return 1; },
 });
-workspace.projectDetail.set({project: {meta: {id: 'case', total_records: 2}},
+const formats = { Sent: 'dd/MM/yyyy HH:mm:ss' };
+workspace.projectDetail.set({project: {meta: {id: 'case', total_records: 2, datetime_formats: formats}},
   columns: ['Created', 'Sent', 'Received', 'Message'],
   column_max_chars: {}, iocs: [],
   column_kinds: {Created: 'datetime', Sent: 'datetime', Received: 'datetime', Message: 'string'}});
@@ -148,7 +149,7 @@ for (const [cancel, loadedValid] of [[false, false], [true, false], [false, true
   assert.equal(calls.length, 1);
   const {requestId, ...request} = calls.shift();
   assert.ok(requestId);
-  assert.deepEqual(request, {projectId: 'case', rowIndex: 1, columnIds: ['Sent', 'Received']});
+  assert.deepEqual(request, {projectId: 'case', rowIndex: 1, columnIds: ['Sent', 'Received'], tableFormats: formats});
   dialog.$capture_state().submit();
   assert.deepEqual(intents, [], 'a lookup in progress cannot dispatch an intent');
   if (cancel) dialog.$capture_state().cancel();

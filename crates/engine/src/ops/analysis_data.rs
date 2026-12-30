@@ -4,7 +4,7 @@ mod column;
 pub(crate) use column::{AnalysisColumn, ColumnCell};
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
 };
 
@@ -85,10 +85,19 @@ impl<'a> AnalysisInput<'a> {
         project_id: Uuid,
         job: &'a JobContext,
     ) -> Result<Self, AppError> {
+        Self::open_table(store, project_id, None, job)
+    }
+
+    pub fn open_table(
+        store: &'a ProjectsStore,
+        project_id: Uuid,
+        formats: Option<&BTreeMap<String, String>>,
+        job: &'a JobContext,
+    ) -> Result<Self, AppError> {
         job.check_cancelled()?;
         let ProjectData {
             meta, revision, db, ..
-        } = store.open_project_data(&project_id)?;
+        } = store.open_table_data(&project_id, formats)?;
         Ok(Self {
             store,
             job,

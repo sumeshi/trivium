@@ -1,7 +1,12 @@
-import type { FlagEntry, FlagSymbol, JsonParent, ProjectRow } from "../types";
+import type { FlagEntry, FlagSymbol, JsonParent, LoadProjectResponse, ProjectRow } from "../types";
 import type { RowSnapshot } from "./selection";
 import { buildCellCaches } from "../ipcValues.ts";
 import { ROW_HEIGHT } from "./virtualScroll.ts";
+
+// An empty map explicitly expects automatic parsing on every column.
+export function tableFormats(detail: LoadProjectResponse | null) {
+  return detail?.project.meta.datetime_formats ?? {};
+}
 
 export const FLAG_OPTIONS = [
   { value: "critical", label: "Critical", hint: "!", tone: "critical" },

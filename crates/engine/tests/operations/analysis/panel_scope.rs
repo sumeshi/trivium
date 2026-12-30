@@ -196,6 +196,19 @@ fn panels_check_the_ordered_table_before_narrowing_to_an_observation() {
     time().unwrap();
     group_csv().unwrap();
 
+    let mut stale = args.clone();
+    stale["tableFormats"] = json!({&ids["ts"]: "dd/MM/yyyy"});
+    let error = ops::histogram::histogram_with_job(
+        &store,
+        from_value::<ResultRequest<HistogramPayload>>(stale).unwrap(),
+        &job,
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        trivium_engine::error::messages::DATETIME_FORMATS_CHANGED
+    );
+
     // Membership changed, but the count and the observed value's rows did not.
     set_bookmark(&store, id, 2, false);
     bookmark(&store, id, 3);

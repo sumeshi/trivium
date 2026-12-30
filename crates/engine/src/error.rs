@@ -127,6 +127,8 @@ impl From<AppError> for String {
 pub mod messages {
     pub const PREVIEW_TARGET_CHANGED: &str = "Target changed; preview again.";
     pub const PREVIEW_ANNOTATIONS_CHANGED: &str = "Annotations changed; preview again.";
+    pub const DATETIME_FORMATS_CHANGED: &str =
+        "Date/time settings changed. Reopen the project and try again.";
     pub const CURRENT_RESULTS_CHANGED: &str =
         "The current results changed. Refresh the table and try again.";
     pub const SELECTION_CHANGED: &str =

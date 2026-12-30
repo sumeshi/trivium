@@ -17,7 +17,7 @@ import {
 import {
   emptyFilters, effectiveSearchColumns, filterIdentity, orderSearchColumns, queryFilters, sameColumnOrder,
 } from "../filters/searchScope.ts";
-import { flagCountDelta, normalizeFlag, normalizeRow, applyAnnotationEntry } from "../table/state.ts";
+import { flagCountDelta, normalizeFlag, normalizeRow, applyAnnotationEntry, tableFormats } from "../table/state.ts";
 import type { CachedRow, MemoEditorTarget } from "../table/state";
 
 export interface AnnotationSaveOptions {
@@ -160,15 +160,21 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     ([pending, status]) => pending ? "pending" : status,
   );
   const resultToken = writable<string | undefined>();
+  const formatKey = derived(projectDetail, detail => JSON.stringify(tableFormats(detail)));
+  const tableQuery = derived(
+    [appliedFilters, sortKey, sortDirection, formatKey],
+    ([filters, sortKey, sortDirection]) => ({
+      ...filters, sortKey, sortDirection, tableFormats: tableFormats(get(projectDetail)),
+    }),
+  );
   const analysisQuery = derived(
-    [appliedFilters, sortKey, sortDirection, resultToken],
-    ([filters, sortKey, sortDirection, expectedResultToken]) => ({ ...filters, sortKey, sortDirection, expectedResultToken }),
+    [tableQuery, resultToken], ([query, expectedResultToken]) => ({ ...query, expectedResultToken }),
   );
   // Refreshing a query temporarily clears the token, even for identical results.
   const confirmedRows = derived([resultStatus, resultToken, totalFilteredRows], ([status, token, total], set) => {
     if (status === "ready") set(JSON.stringify([token, total]));
   }, "");
-  const queryError = writable<{ message: string; page: number; cancelled?: true } | null>(null);
+  const queryError = writable<{ message: string; page: number; cancelled?: true; reload?: true } | null>(null);
   /** Flagged rows in the current result, including pending edits. */
   const filteredFlaggedCount = writable(0);
   const pendingPageCount = writable(0);
@@ -590,7 +596,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     bookmarkedOnly,
     appliedFilters,
     appliedFilterKey: derived(appliedFilters, () => appliedFilters.identity.signature),
-    analysisQuery,
+    tableQuery, analysisQuery,
     scopedFilters,
     prepareQuery,
     querySignature,

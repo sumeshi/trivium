@@ -16,6 +16,7 @@
   import type { DetailNavigationState, DetailResultScope } from '../../table/rowDetailsNavigation';
   import type { DetailField, DetailTarget } from '../../table/rowDetails';
   import type { GetCellResult } from '../../backend';
+  import { tableFormats } from '../../table/state';
   import { useWorkspace } from '../../workspace/context';
   import BookmarkIcon from '../annotations/BookmarkIcon.svelte';
   import CellObservations from './CellObservations.svelte';
@@ -63,7 +64,7 @@
       const api = $backend;
       if (!api) return Promise.reject(new Error('Row is unavailable.'));
       return navigationReads.run('locate', api, (requestId) => api.locateProjectRow({
-        projectId: scope.projectId, ...scope.query, rowIndex, requestId,
+        projectId: scope.projectId, ...scope.query, rowIndex, requestId, tableFormats: tableFormats($projectDetail),
       }));
     },
     prepareDetailRead: (projectId, columnId) => prepareDetailRead(projectId, columnId, visibleFocus),
@@ -71,7 +72,7 @@
       const api = $backend;
       if (!api) return Promise.reject(new Error('Row is unavailable.'));
       return navigationReads.run('adjacent', api, (requestId) => api.queryProjectRows({
-        projectId: scope.projectId, ...scope.query, offset, limit, pageColumns, requestId,
+        projectId: scope.projectId, ...scope.query, offset, limit, pageColumns, requestId, tableFormats: tableFormats($projectDetail),
       }));
     },
     cancel: () => navigationReads.cancelAll(),
@@ -82,7 +83,7 @@
     const api = get(backend);
     if (!api) return Promise.reject(new Error('Field value is unavailable.'));
     return reads.run(columnIds ? 'fields' : 'copy-row', api, requestId =>
-      api.getRowCells({ projectId, rowIndex, requestId, ...(columnIds && { columnIds }) }));
+      api.getRowCells({ projectId, rowIndex, requestId, tableFormats: tableFormats($projectDetail), ...(columnIds && { columnIds }) }));
   };
 
   const details = createRowDetails({

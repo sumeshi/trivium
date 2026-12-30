@@ -12,7 +12,7 @@
   export let jumpReady = true;
 
   const workspace = useWorkspace();
-  const { appliedFilters, backend, bookmarkedOnly, currentProjectId, sortKey, sortDirection } = workspace;
+  const { backend, bookmarkedOnly, currentProjectId, tableQuery } = workspace;
   const reads = workspace.createReadScope();
   const dispatch = createEventDispatcher<{ close: void; jump: number }>();
   const pageSize = 50;
@@ -28,10 +28,8 @@
 
   $: spec = $currentProjectId ? {
     projectId: $currentProjectId,
-    ...$appliedFilters,
+    ...$tableQuery,
     bookmarkedOnly: true,
-    sortKey: $sortKey,
-    sortDirection: $sortDirection,
     pageColumns: [],
   } satisfies QueryProjectRowsArgs : null;
   $: version = $currentProjectId ? $annotationVersions[$currentProjectId]?.all ?? 0 : 0;

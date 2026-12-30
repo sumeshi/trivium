@@ -824,6 +824,27 @@ test("paging after an external bookmark change refreshes positions and selected 
   workspace.dispose();
 });
 
+test("changing date formats in another window invalidates every cached page", async () => {
+  const { workspace, queries, calls } = queryStateSetup();
+  const first = queries.requestPage(0);
+  await settle();
+  assert.deepEqual(calls[0].args.tableFormats, {});
+  calls[0].resolve();
+  await first;
+  assert.equal(get(workspace.rowsCache).size, 1);
+  const next = queries.requestPage(1);
+  await settle();
+  calls[1].reject(ERROR_MESSAGES.datetimeFormatsChanged);
+  await next;
+  assert.equal(get(workspace.queryError)?.reload, true);
+  assert.equal(get(workspace.resultStatus), "unavailable");
+  assert.equal(get(workspace.rowsCache).size, 0);
+  queries.ensureRangeLoaded(0, 10);
+  await settle();
+  assert.equal(calls.length, 2);
+  workspace.dispose();
+});
+
 test("an initial query failure has an unknown result count and a persistent reason until explicit Retry", async () => {
   const { workspace, queries, calls, notices } = queryStateSetup();
   const initial = queries.requestPage(4);

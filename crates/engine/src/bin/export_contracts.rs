@@ -175,6 +175,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "memoConflict": AppError::MemoConflict.to_string(),
         "previewTargetChanged": messages::PREVIEW_TARGET_CHANGED,
         "previewAnnotationsChanged": messages::PREVIEW_ANNOTATIONS_CHANGED,
+        "datetimeFormatsChanged": messages::DATETIME_FORMATS_CHANGED,
         "currentResultsChanged": messages::CURRENT_RESULTS_CHANGED,
         "selectionChanged": messages::SELECTION_CHANGED,
         "cancelled": messages::CANCELLED,

@@ -292,7 +292,7 @@ assert.equal(view.canAutoNavigate(),false);
 choose('/chosen/source.csv');await started;
 assert.deepEqual(exports,[{args:{projectId:'source-case',destination:'/chosen/source.csv',scope:'filtered',
   search:'',searchColumns:[],condition:null,flagFilter:'all',bookmarkedOnly:false,sortKey:null,sortDirection:'asc',
-  columns:['c1'],includeAnnotations:false,allowOverwrite:true},name:'source.csv [12345678]'}]);
+  tableFormats:{},columns:['c1'],includeAnnotations:false,allowOverwrite:true},name:'source.csv [12345678]'}]);
 assert.equal(view.canAutoNavigate(),true,'a running background export no longer holds tab navigation');
 finish();await exporting;
 state.openExportDialog();await tick();

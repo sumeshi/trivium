@@ -5,12 +5,12 @@
 //! values without reading the whole frame.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
 };
 
 use super::analysis_data::{result_changed, AnalysisInput, MatchScope};
-use super::query::{scope_rows, QuerySpec};
+use super::query::{scope_rows, QuerySpec, ResultRequest};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -58,16 +58,18 @@ pub fn get_cell(
     store: &ProjectsStore,
     payload: GetCellPayload,
 ) -> Result<GetCellResponse, AppError> {
-    get_cell_with_job(store, payload, &JobContext::none())
+    get_cell_with_job(store, payload.into(), &JobContext::none())
 }
 
 pub fn get_cell_with_job(
     store: &ProjectsStore,
-    payload: GetCellPayload,
+    request: ResultRequest<GetCellPayload>,
     job: &JobContext,
 ) -> Result<GetCellResponse, AppError> {
     job.check_cancelled()?;
-    let ProjectData { meta, revision, .. } = store.open_project_data(&payload.project_id)?;
+    let payload = request.action;
+    let ProjectData { meta, revision, .. } =
+        store.open_table_data(&payload.project_id, request.table_formats.as_ref())?;
     let column = meta.require_column(&payload.column_id)?;
     let mut cells = read_cell_row(&revision, &meta, payload.row_index, &[column], job, |row| {
         row.row_cells(0, None)
@@ -81,34 +83,36 @@ pub fn get_row_cells(
     store: &ProjectsStore,
     payload: GetRowCellsPayload,
 ) -> Result<GetRowCellsResponse, AppError> {
-    get_row_cells_with_job(store, payload, &JobContext::none())
+    get_row_cells_with_job(store, payload.into(), &JobContext::none())
 }
 
 /// Reads the requested data cells in one projection and interprets the original record once.
 pub fn get_row_cells_with_job(
     store: &ProjectsStore,
-    payload: GetRowCellsPayload,
+    request: ResultRequest<GetRowCellsPayload>,
     job: &JobContext,
 ) -> Result<GetRowCellsResponse, AppError> {
-    read_requested_row(store, payload, job, |row| row.row_cells(0, None))
+    read_requested_row(store, request, job, |row| row.row_cells(0, None))
 }
 
 pub fn get_row_time_columns(
     store: &ProjectsStore,
-    payload: GetRowCellsPayload,
+    request: ResultRequest<GetRowCellsPayload>,
     job: &JobContext,
 ) -> Result<Vec<String>, AppError> {
-    read_requested_row(store, payload, job, |row| row.row_time_columns(0))
+    read_requested_row(store, request, job, |row| row.row_time_columns(0))
 }
 
 fn read_requested_row<T>(
     store: &ProjectsStore,
-    payload: GetRowCellsPayload,
+    request: ResultRequest<GetRowCellsPayload>,
     job: &JobContext,
     read: impl FnOnce(&CellColumns<'_>) -> Result<T, AppError>,
 ) -> Result<T, AppError> {
     job.check_cancelled()?;
-    let ProjectData { meta, revision, .. } = store.open_project_data(&payload.project_id)?;
+    let payload = request.action;
+    let ProjectData { meta, revision, .. } =
+        store.open_table_data(&payload.project_id, request.table_formats.as_ref())?;
     let requested = payload
         .column_ids
         .as_ref()
@@ -142,6 +146,7 @@ pub struct ComparisonRows {
     #[serde(default)]
     pub ignored_columns: HashSet<String>,
     pub expected_result_token: Option<String>,
+    pub table_formats: Option<BTreeMap<String, String>>,
     pub total: Option<usize>,
     #[serde(flatten)]
     pub spec: QuerySpec,
@@ -241,7 +246,12 @@ pub fn get_comparison_rows(
         "filtered" | "filteredExcept" => false,
         _ => return Err(AppError::InvalidInput("Unknown comparison scope.".into())),
     };
-    let input = AnalysisInput::open(store, payload.project_id, job)?;
+    let input = AnalysisInput::open_table(
+        store,
+        payload.project_id,
+        payload.table_formats.as_ref(),
+        job,
+    )?;
     let meta = input.meta.clone();
     let ignored = meta.column_set(&payload.ignored_columns)?;
     let (snapshot, order) = if selected {
@@ -363,7 +373,7 @@ fn row_details_reject_a_replaced_source_even_when_the_contents_match() {
         row_index: 0,
         column_ids: None,
     };
-    let result = read_requested_row(&store, request, &JobContext::none(), |row| {
+    let result = read_requested_row(&store, request.into(), &JobContext::none(), |row| {
         let cells = row.row_cells(0, None)?;
         fs::rename(replacement, path).unwrap();
         Ok(cells)

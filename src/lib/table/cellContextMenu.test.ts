@@ -213,7 +213,7 @@ for(const kind of ['null','missing']){
 for(const outcome of ['success','empty','failed','missing','null','truncated','closed','destroyed','other-project','other-row']){
  projectDetail.set({project:{meta:{id:'case'}}});let resolve,reject;
  const pending=new Promise((yes,no)=>{resolve=yes;reject=no;});let requests=0;
- read=args=>{requests++;assert.deepEqual(args,{projectId:'case',rowIndex:91,columnId:'c000002',requestId:'owned-read'});return pending;};
+ read=args=>{requests++;assert.deepEqual(args,{projectId:'case',rowIndex:91,columnId:'c000002',requestId:'owned-read',tableFormats:{}});return pending;};
  const menu=await mountHeadless(Menu,{...props,preview:{text:'preview only',kind:'string',truncated:true}});const events=[],notices=[];
  menu.$on('iocRule',event=>events.push(event.detail));menu.$on('notify',event=>notices.push(event.detail));
  const creating=menu.$capture_state().createIocRule();assert.equal(requests,1);
@@ -270,7 +270,7 @@ typed.$destroy();conditions.conditionTree.set(rootGroup());
 for(const raw of ['https://example.com/path','-test','alpha|beta','@tag:review','  padded  ',
  'x'.repeat(256)+'evidence:alpha | "keep\r\nvalue"\n-exclude']) {
  read=async args=>{
-  assert.deepEqual(args,{projectId:'case',rowIndex:91,columnId:'c000002',requestId:'owned-read'});
+  assert.deepEqual(args,{projectId:'case',rowIndex:91,columnId:'c000002',requestId:'owned-read',tableFormats:{}});
   return {kind:'string',text:raw,truncated:false,length:raw.length};
  };
  const menu=await mountHeadless(Menu,{...props,preview:{text:raw.slice(0,256),kind:'string',truncated:raw.length>256}});

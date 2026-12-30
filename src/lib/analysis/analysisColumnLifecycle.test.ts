@@ -128,7 +128,8 @@ try {
   const {requestId,...args}=request.args;
   const {requestId:oldRequestId,...oldArgs}=previous.args;
   assert.notEqual(requestId,oldRequestId);
-  assert.deepEqual(args,oldArgs,request.kind+' keeps the same inputs and query');
+  assert.deepEqual(oldArgs.tableFormats,{});
+  assert.deepEqual(args,{...oldArgs,tableFormats:{other:'%d/%m/%Y'}},request.kind+' uses the new date format');
   request.resolve(result(request.kind,1));
  }
  await flush();

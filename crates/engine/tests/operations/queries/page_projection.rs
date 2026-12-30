@@ -122,7 +122,7 @@ fn selection_membership_uses_the_full_current_annotation_snapshot() {
     set_flag(0, "critical");
     set_flag(2, "critical");
 
-    let payload = || {
+    let payload = || -> ops::rows::QueryRowsPayload {
         serde_json::from_value(json!({
             "projectId": meta.id, "flagFilter": "critical",
             "offset": 1, "limit": 1, "sortKey": meta.columns[0].id, "sortDirection": "desc"
@@ -132,7 +132,7 @@ fn selection_membership_uses_the_full_current_annotation_snapshot() {
     let query = || {
         ops::rows::query_project_rows_with_selection(
             &store,
-            payload(),
+            payload().into(),
             Some(&[]),
             Some(&[0, 1, 2]),
             &JobContext::none(),

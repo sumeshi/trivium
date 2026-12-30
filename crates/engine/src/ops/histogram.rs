@@ -60,7 +60,12 @@ pub fn histogram_with_job(
     let request = request.into();
     let payload = request.action;
     validate_bucket_count(payload.buckets as usize).map_err(AppError::InvalidInput)?;
-    let input = AnalysisInput::open(store, payload.project_id, job)?;
+    let input = AnalysisInput::open_table(
+        store,
+        payload.project_id,
+        request.table_formats.as_ref(),
+        job,
+    )?;
     let name = input.column(&payload.column, "histogram")?;
     let (source, flags) = input.with_matches(
         payload.spec,

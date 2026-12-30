@@ -4,6 +4,7 @@
   import { get } from 'svelte/store';
   import { NEARBY_DURATIONS } from '../../analysis/nearbyEvents';
   import type { NearbyIntent, NearbyMinutes } from '../../analysis/nearbyEvents';
+  import { tableFormats } from '../../table/state';
   import { useWorkspace } from '../../workspace/context';
 
   export let projectId: string;
@@ -36,7 +37,7 @@
     reads = createReadScope();
     try {
       const valid = await reads.run('nearby-time-column', api, requestId => api.getRowTimeColumns({
-        projectId, rowIndex, columnIds: unloadedTimeColumns, requestId,
+        projectId, rowIndex, columnIds: unloadedTimeColumns, requestId, tableFormats: tableFormats($projectDetail),
       }));
       if (!active || get(projectDetail)?.project.meta.id !== projectId) return;
       availableColumns = new Set([...availableColumns, ...valid]);

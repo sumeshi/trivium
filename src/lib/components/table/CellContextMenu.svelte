@@ -7,6 +7,8 @@
   import { menuItemIndex } from '../../utils/keyboard';
   import { writeClipboard } from '../../utils/clipboard';
   import { fitsSearchLimit, normalizeSearchText } from '../../filters/searchScope';
+  import { tableFormats } from '../../table/state';
+  import { ERROR_MESSAGES, errorMessage } from '../../errors';
   import { useWorkspace } from "../../workspace/context";
   const { backend, projectDetail, addFilterCondition, createReadScope } = useWorkspace();
 
@@ -118,7 +120,7 @@
       if (!preview?.truncated) return { value: copyText(preview), kind: exactKind(preview), current };
       const api = $backend;
       if (!api) throw new Error('The full cell value is unavailable.');
-      const full = await reads.run('cell', api, requestId => api.getCell({ ...owner, requestId }));
+      const full = await reads.run('cell', api, requestId => api.getCell({ ...owner, requestId, tableFormats: tableFormats($projectDetail) }));
       if (!current()) return;
       if (full.truncated || full.kind === 'null' || full.kind === 'missing' || typeof full.text !== 'string') {
         throw new Error('The full cell value is unavailable.');
@@ -127,7 +129,9 @@
     } catch (error) {
       if (!current()) return;
       console.error(error);
-      dispatch('notify', { message: 'Failed to load the full cell value.', tone: 'error' });
+      const message = errorMessage(error) === ERROR_MESSAGES.datetimeFormatsChanged
+        ? ERROR_MESSAGES.datetimeFormatsChanged : 'Failed to load the full cell value.';
+      dispatch('notify', { message, tone: 'error' });
       close(shouldRestoreFocus(keyboard));
     }
   };

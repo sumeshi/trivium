@@ -663,7 +663,7 @@ export type JobInfo = { id: number, kind: JobKind, projectId: string | null,
  */
 requestId?: string, };
 export type JobProgress = { id: number, kind: JobKind, done: number, total: number | null, message: string | null, };
-export type ExportRequest = { expectedResultToken?: string | null, projectId: string, destination: string, allowOverwrite?: boolean, scope?: string | null,
+export type ExportRequest = { expectedResultToken?: string | null, tableFormats?: { [key in string]?: string } | null, projectId: string, destination: string, allowOverwrite?: boolean, scope?: string | null,
 /**
  * Output only these base columns (derived trivium columns are kept).
  */
@@ -676,8 +676,8 @@ rowIndices?: Array<number> | null,
  * Whether to add the derived annotation columns.
  */
 includeAnnotations?: boolean | null, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
-export type GroupTreeRequest = { expectedResultToken?: string | null, projectId: string, groupColumns: Array<string>, groupGranularities?: Array<GroupGranularity>, timeColumn?: string | null, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
-export type BulkPreviewRequest = { expectedResultToken?: string | null, projectId: string,
+export type GroupTreeRequest = { expectedResultToken?: string | null, tableFormats?: { [key in string]?: string } | null, projectId: string, groupColumns: Array<string>, groupGranularities?: Array<GroupGranularity>, timeColumn?: string | null, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
+export type BulkPreviewRequest = { expectedResultToken?: string | null, tableFormats?: { [key in string]?: string } | null, projectId: string,
 /**
  * "selection" | "filtered" | "filteredExcept" | "all"
  */
@@ -711,7 +711,7 @@ remove_tags?: Array<string>,
  * `None` keeps the stored bookmark state; `Some(false)` clears it.
  */
 bookmarked?: boolean | null, };
-export type BulkApplyRequest = { expectedResultToken?: string | null, previewToken: string, projectId: string,
+export type BulkApplyRequest = { expectedResultToken?: string | null, tableFormats?: { [key in string]?: string } | null, previewToken: string, projectId: string,
 /**
  * "selection" | "filtered" | "filteredExcept" | "all"
  */
@@ -752,6 +752,7 @@ export const ERROR_MESSAGES = {
   "memoConflict": "The saved note changed. Review it before saving again.",
   "previewTargetChanged": "Target changed; preview again.",
   "previewAnnotationsChanged": "Annotations changed; preview again.",
+  "datetimeFormatsChanged": "Date/time settings changed. Reopen the project and try again.",
   "currentResultsChanged": "The current results changed. Refresh the table and try again.",
   "selectionChanged": "Selected rows are no longer in the current result. Select again.",
   "cancelled": "Cancelled.",

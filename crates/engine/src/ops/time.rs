@@ -65,7 +65,12 @@ pub fn time_analysis_with_job(
 ) -> Result<TimeAnalysis, AppError> {
     let request = request.into();
     let payload = request.action;
-    let input = AnalysisInput::open(store, payload.project_id, job)?;
+    let input = AnalysisInput::open_table(
+        store,
+        payload.project_id,
+        request.table_formats.as_ref(),
+        job,
+    )?;
     let name = input.column(&payload.column, "time analysis")?;
     let source = input.resolve(
         payload.spec,

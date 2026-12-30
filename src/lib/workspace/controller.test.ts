@@ -431,7 +431,7 @@ test("choosing a bookmark clears only the bookmark filter and opens the row in c
   const [{ requestId, ...lookup }] = lookups;
   assert.equal(typeof requestId, "string");
   assert.deepEqual(lookup, {
-    projectId: "bookmark-context", rowIndex: 100, search: "needle", searchColumns: ["c1"],
+    projectId: "bookmark-context", rowIndex: 100, tableFormats: {}, search: "needle", searchColumns: ["c1"],
     flagFilter: "critical", condition: get(workspace.conditionPayload),
     sortKey: "c1", sortDirection: "desc", bookmarkedOnly: false,
   });

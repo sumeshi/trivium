@@ -366,6 +366,7 @@
   const closeCell = () => expandedCell.set(null);
 
   const submitSearch = async (event?: CustomEvent<void>) => {
+    if (event?.type === 'retry' && get(queryError)?.reload) return dispatch('refresh');
     const projectId = $currentProjectId;
     submitFor = projectId;
     await tick();

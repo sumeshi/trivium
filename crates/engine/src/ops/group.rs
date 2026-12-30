@@ -149,7 +149,12 @@ fn build_tree(
         Output::Preview(predicate) => (predicate, SecondsFormat::AutoSi),
         Output::Csv => (None, SecondsFormat::Nanos),
     };
-    let input = AnalysisInput::open(store, payload.project_id, job)?;
+    let input = AnalysisInput::open_table(
+        store,
+        payload.project_id,
+        request.table_formats.as_ref(),
+        job,
+    )?;
     super::derived_csv::check_datetime_formats(&input.meta, &expected_datetime_formats)?;
     let resolved = input.columns(&requested, "group columns")?;
     let unique: std::collections::HashSet<_> = resolved.iter().collect();

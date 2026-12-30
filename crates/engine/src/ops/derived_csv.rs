@@ -31,7 +31,7 @@ pub(super) fn check_datetime_formats(
         let current = source.datetime_formats.as_ref().and_then(|f| f.get(id));
         if current != pattern.as_ref() {
             return Err(AppError::Conflict(
-                "Date/time settings changed. Reopen the project and try again.".into(),
+                crate::error::messages::DATETIME_FORMATS_CHANGED.into(),
             ));
         }
     }

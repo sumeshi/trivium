@@ -117,8 +117,15 @@ export interface SaveViewStateArgs {
 
 export type ExportScope = "all" | "filtered" | "filteredExcept" | "selected";
 
-export interface ExportProjectArgs extends Partial<QuerySpec>, RequestOwned {
+interface TableRead extends RequestOwned {
+  tableFormats?: Wire.ProjectMeta["datetime_formats"];
+}
+
+interface ResultCheck extends TableRead {
   expectedResultToken?: string;
+}
+
+export interface ExportProjectArgs extends Partial<QuerySpec>, ResultCheck {
   projectId: string;
   destination?: string;
   /** Explicit approval to replace an existing output file. */
@@ -165,7 +172,7 @@ export interface LoadPresetArgs {
   source: string;
 }
 
-export type AnalysisQuery = QuerySpec & { expectedResultToken?: string };
+export type AnalysisQuery = QuerySpec & Omit<ResultCheck, keyof RequestOwned>;
 export type ColumnStatsArgs = Omit<Wire.ColumnStatsPayload, keyof QuerySpec> & AnalysisQuery & RequestOwned;
 
 type AnalysisRequest<T> = Omit<T, keyof QuerySpec> & Partial<AnalysisQuery> & RequestOwned;
@@ -174,7 +181,7 @@ export type HistogramArgs = AnalysisRequest<Wire.HistogramPayload>;
 
 export type TimeAnalysisArgs = AnalysisRequest<Wire.TimeAnalysisPayload>;
 
-export interface QueryProjectRowsArgs extends QuerySpec, RequestOwned {
+export interface QueryProjectRowsArgs extends QuerySpec, TableRead {
   projectId: string;
   offset?: number;
   limit?: number;
@@ -186,22 +193,21 @@ export interface QueryProjectRowsArgs extends QuerySpec, RequestOwned {
 
 type ProjectRowId = Pick<Wire.LocateRowPayload, "projectId" | "rowIndex">;
 
-export type LocateProjectRowArgs = ProjectRowId & QuerySpec & RequestOwned;
+export type LocateProjectRowArgs = ProjectRowId & QuerySpec & TableRead;
 
 export type LocateProjectRowResponse = Wire.LocateRowResponse;
 export type QueryProjectRowsResponse = Omit<Wire.QueryRowsResponse, "rows"> & { rows: ProjectRow[] };
 
-export type GetCellArgs = Wire.GetCellPayload & RequestOwned;
+export type GetCellArgs = Wire.GetCellPayload & TableRead;
 
 /** Full cell value from `getCell`; `text` is never a list preview. */
 export type GetCellResult = Wire.Cell;
-export type GetRowCellsArgs = ProjectRowId & RequestOwned & { columnIds?: readonly string[] };
-type ComparisonRows = RequestOwned & QuerySpec & {
+export type GetRowCellsArgs = ProjectRowId & TableRead & { columnIds?: readonly string[] };
+type ComparisonRows = ResultCheck & QuerySpec & {
   projectId: string;
   ignoredColumns?: string[];
   scope: ExportScope;
   rowIndices?: number[];
-  expectedResultToken?: string;
   total?: number;
 };
 export type GetRowCellsResult = Record<string, GetCellResult>;
@@ -215,8 +221,7 @@ export interface OpenGroupCsvArgs extends GroupRequest {
   groupSortDirection: Wire.GroupSortDirection;
 }
 
-export interface BulkAnnotateArgs extends AnnotationPatch, Partial<QuerySpec>, RequestOwned {
-  expectedResultToken?: string;
+export interface BulkAnnotateArgs extends AnnotationPatch, Partial<QuerySpec>, ResultCheck {
   projectId: string;
   target: Wire.BulkPreviewRequest["target"];
   rowIndices?: number[];
@@ -273,9 +278,10 @@ function rethrowConflict(projectIds: readonly string[], error: unknown): never {
 }
 
 function invokeResult<T>(
-  command: string, payload: Record<string, unknown>, args: RequestOwned & { projectId: string; expectedResultToken?: string },
+  command: string, payload: Record<string, unknown>, args: ResultCheck & { projectId: string },
 ): Promise<T> {
   if (args.expectedResultToken) payload.expectedResultToken = args.expectedResultToken;
+  if (args.tableFormats) payload.tableFormats = args.tableFormats;
   return invokeOwned<T>(command, { payload }, args).catch(error => rethrowConflict([args.projectId], error));
 }
 
@@ -494,6 +500,7 @@ class NativeBackend {
         projectId: args.projectId,
         offset: args.offset ?? null,
         limit: args.limit ?? null,
+        ...(args.tableFormats && { tableFormats: args.tableFormats }),
         ...queryFields(args),
       },
     }, args);

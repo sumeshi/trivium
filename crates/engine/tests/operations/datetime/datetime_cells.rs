@@ -123,6 +123,26 @@ fn custom_datetime_keys_match_in_page_and_full_cells_without_rewriting_values() 
         (None, "null", None, None),
         (None, "missing", None, None),
     ];
+    let job = trivium_engine::jobs::JobContext::none();
+    for stale in [json!({}), json!({&timestamp: "MM/dd/yyyy"})] {
+        let args =
+            json!({"projectId":meta.id, "tableFormats":stale, "rowIndex":0, "columnId":timestamp});
+        let page = ops::rows::query_project_rows_with_selection(
+            &store,
+            serde_json::from_value(args.clone()).unwrap(),
+            None,
+            None,
+            &job,
+        );
+        let cell =
+            ops::cell::get_cell_with_job(&store, serde_json::from_value(args).unwrap(), &job);
+        for error in [page.unwrap_err(), cell.unwrap_err()] {
+            assert_eq!(
+                error.to_string(),
+                trivium_engine::error::messages::DATETIME_FORMATS_CHANGED
+            );
+        }
+    }
     let time_columns = |row_index, column_ids| {
         ops::cell::get_row_time_columns(
             &store,
@@ -130,8 +150,9 @@ fn custom_datetime_keys_match_in_page_and_full_cells_without_rewriting_values() 
                 project_id: meta.id,
                 row_index,
                 column_ids: Some(column_ids),
-            },
-            &trivium_engine::jobs::JobContext::none(),
+            }
+            .into(),
+            &job,
         )
         .unwrap()
     };

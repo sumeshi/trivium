@@ -4,8 +4,8 @@ import { confirmAnnotationPage, readSnapshot, type AnnotationSnapshot } from "..
 import type { QueryFilters, QuerySpec } from "../types";
 import type { RowSelection } from "../table/selection";
 import { fittedPageSize, projectedPageSize } from "../table/pageCache.ts";
-import { PREFETCH_PAGES, normalizeRow } from "../table/state.ts";
-import { errorMessage, isJobLimitError } from "../errors.ts";
+import { PREFETCH_PAGES, normalizeRow, tableFormats } from "../table/state.ts";
+import { ERROR_MESSAGES, errorMessage, isJobLimitError } from "../errors.ts";
 import { readScrollTop, setHorizontalPosition, writeScrollTop } from "../table/tableViewport.ts";
 import { logicalRowAt } from "../table/virtualScroll.ts";
 import { beginPageTiming } from "../table/renderPerformance.ts";
@@ -78,7 +78,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   let deferredPrefetch: { page: number; viewport?: PrefetchViewport } | null = null;
   let previousStart: number | null = null;
   let direction = 1;
-  const failedPages = new Map<number, { message: string }>();
+  const failedPages = new Map<number, { message: string; reload?: true }>();
   let cancelledPage: number | null = null;
   const hasResult = () => get(workspace.appliedResultStatus) === "ready";
   const pageReadsPaused = () => cancelledPage !== null;
@@ -88,7 +88,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       return;
     }
     const last = [...failedPages].at(-1);
-    workspace.queryError.set(last ? { page: last[0], message: last[1].message } : null);
+    workspace.queryError.set(last ? { page: last[0], ...last[1] } : null);
   };
 
   const discardStaleWaiters = () => {
@@ -210,7 +210,8 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
 
   async function readPage(args: QueryProjectRowsArgs): Promise<PageRead> {
     const summary = options.beginSummary?.(args.projectId);
-    return { page: await options.backend.queryProjectRows(args), summary };
+    const page = await options.backend.queryProjectRows({ ...args, tableFormats: tableFormats(get(workspace.projectDetail)) });
+    return { page, summary };
   }
 
   function beginPageRead(projectId: string) {
@@ -384,7 +385,13 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       } catch (error) {
         if (isCurrent() && !request.cancelled) {
           const message = errorMessage(error, "Failed to load rows.");
-          const failure = { message };
+          const reload = message === ERROR_MESSAGES.datetimeFormatsChanged;
+          if (reload) {
+            cancel();
+            resetCache();
+            invalidateSelection();
+          }
+          const failure = reload ? { message, reload: true as const } : { message };
           for (const index of pages) {
             if (index === page || wantedPages.has(index)) failedPages.set(index, failure);
           }

@@ -152,6 +152,7 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
                     tag_breakdown: false,
                 },
                 expected_result_token,
+                table_formats: None,
             },
             &JobContext::none(),
         )

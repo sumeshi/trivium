@@ -889,7 +889,7 @@
         {/if}
         {#if $queryError || $appliedResultStatus === 'pending'}
           <button type="button" on:click={() => $queryError ? dispatch('retry') : dispatch('cancelSearch')}>
-            {$queryError ? 'Retry' : 'Cancel search'}
+            {$queryError?.reload ? 'Reload saved project' : $queryError ? 'Retry' : 'Cancel search'}
           </button>
         {/if}
       </div>

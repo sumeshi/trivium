@@ -4,6 +4,7 @@ use crate::commands::job::run_job_with_request;
 use crate::state::AppState;
 use trivium_engine::jobs::JobKind;
 use trivium_engine::ops;
+use trivium_engine::ops::rows::ResultRequest;
 use trivium_engine::ops::rows::{
     LocateRowPayload, LocateRowResponse, QueryRowsPayload, QueryRowsResponse,
 };
@@ -15,13 +16,13 @@ use trivium_engine::ops::rows::{
 pub async fn query_project_rows(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-    payload: QueryRowsPayload,
+    payload: ResultRequest<QueryRowsPayload>,
     request_id: Option<String>,
     page_columns: Option<Vec<String>>,
     selected_row_ids: Option<Vec<usize>>,
 ) -> Result<QueryRowsResponse, String> {
     let store = state.projects.clone();
-    let project_id = Some(payload.project_id);
+    let project_id = Some(payload.action.project_id);
     run_job_with_request(app, JobKind::Query, project_id, request_id, move |job| {
         ops::rows::query_project_rows_with_selection(
             &store,
@@ -39,11 +40,11 @@ pub async fn query_project_rows(
 pub async fn locate_project_row(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-    payload: LocateRowPayload,
+    payload: ResultRequest<LocateRowPayload>,
     request_id: Option<String>,
 ) -> Result<LocateRowResponse, String> {
     let store = state.projects.clone();
-    let project_id = Some(payload.project_id);
+    let project_id = Some(payload.action.project_id);
     run_job_with_request(app, JobKind::Query, project_id, request_id, move |job| {
         ops::rows::locate_project_row_with_job(&store, payload, &job)
     })
