@@ -2,10 +2,11 @@ use std::{collections::HashSet, ops::Range};
 
 use polars::prelude::*;
 
-use super::{result_cache, RowSet, SelectedRows};
+use super::{result_cache, RowSet};
 use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::models::{ColumnMeta, ProjectMeta, ProjectRow};
+use crate::ops::row_set::SelectedRows;
 use crate::search::trim_search_text;
 use crate::source_identity::DataRevision;
 use crate::value_utils::{CellColumns, ProjectCells};

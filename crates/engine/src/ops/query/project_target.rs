@@ -71,7 +71,7 @@ pub fn resolve_project_target(
     let total_rows = meta.total_records;
     let flags = Arc::new(flags);
     let annotated_total = super::target::count_flagged_rows(&flags, total_rows);
-    let (key, result) = resolve_population(
+    let (key, mut result) = resolve_population(
         store,
         &meta,
         &spec,
@@ -82,14 +82,19 @@ pub fn resolve_project_target(
         },
         job,
     )?;
-    let annotated_filtered =
-        result.filtered_flag_count(key.as_ref(), version, total_rows, annotated_total, || {
+    let annotated_filtered = result.filtered_flag_count(
+        key.as_ref(),
+        version,
+        total_rows,
+        annotated_total,
+        |result| {
             Ok(result
                 .ids
                 .iter()
                 .filter(|index| flags.get(index).is_some_and(FlagEntry::is_flagged))
                 .count())
-        })?;
+        },
+    )?;
     revision.verify()?;
     Ok(ResolvedProjectTarget {
         ids: result.ids.into_ids(),

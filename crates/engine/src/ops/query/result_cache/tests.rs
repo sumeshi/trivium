@@ -23,7 +23,7 @@ fn result(rows: usize) -> CachedResult {
 fn known_flag_counts_skip_the_recount_after_an_edit() {
     for (rows, flagged, expected) in [(0, 2, 0), (3, 0, 0), (3, 4, 3), (4, 2, 2)] {
         let count = result(rows)
-            .filtered_flag_count(None, version(1), 4, flagged, || panic!("unexpected scan"))
+            .filtered_flag_count(None, version(1), 4, flagged, |_| panic!("unexpected scan"))
             .unwrap();
         assert_eq!(count, expected);
     }
@@ -35,7 +35,7 @@ fn single_edits_advance_only_known_counts_without_scanning_reordered_results() {
     for (rev, row, delta, expected) in [(1, 1, 1, 1), (2, 2, 1, 1), (3, 1, -1, 0)] {
         cached.apply_flag_delta(version(rev - 1), version(rev), row, delta);
         let count = cached
-            .filtered_flag_count(None, version(rev), 4, 1, || panic!("unexpected scan"))
+            .filtered_flag_count(None, version(rev), 4, 1, |_| panic!("unexpected scan"))
             .unwrap();
         assert_eq!(count, expected);
     }
@@ -46,6 +46,37 @@ fn single_edits_advance_only_known_counts_without_scanning_reordered_results() {
     sorted.apply_flag_delta(version(0), version(1), 1, 0);
     sorted.apply_flag_delta(version(1), version(2), 1, -1);
     assert_eq!(sorted.annotation_version, Some(version(1)));
+}
+
+#[test]
+fn recount_reuses_reordered_membership_only_when_the_index_fits() {
+    let key = key(Uuid::new_v4(), "sorted");
+    for total in [8, 8192] {
+        let entry = CachedResult::new(vec![3, 1], 0, None);
+        let mut snapshot = entry.clone();
+        snapshot
+            .index_reordered(total, &crate::jobs::JobContext::none())
+            .unwrap();
+        let bytes = entry_bytes(&key, &snapshot);
+        for budget in [bytes, bytes - 1] {
+            let mut cache = ResultCache::new(1, budget);
+            cache.insert(key.clone(), entry.clone());
+            cache.refresh_filtered_count(&key, &snapshot, version(1), 1);
+            let mut updated = cache.get(&key).unwrap();
+            assert_eq!(cache.stats().total_bytes, entry_bytes(&key, &updated));
+            assert!(cache.stats().total_bytes <= budget);
+            updated.apply_flag_delta(version(1), version(2), 2, 1);
+            updated.apply_flag_delta(version(2), version(3), 1, -1);
+            let expected = if budget == bytes { (3, 0) } else { (1, 1) };
+            assert_eq!(
+                (
+                    updated.annotation_version.unwrap().revision,
+                    updated.annotated_filtered
+                ),
+                expected
+            );
+        }
+    }
 }
 
 #[test]
@@ -286,9 +317,9 @@ fn late_annotation_count_refresh_cannot_roll_back_a_newer_snapshot_or_copy_ids()
     let entry = result(8);
     let ids = entry.ids.clone();
     let bytes = entry_bytes(&key, &entry);
-    cache.insert(key.clone(), entry);
-    cache.refresh_filtered_count(&key, None, version(3), 1);
-    cache.refresh_filtered_count(&key, None, version(2), 99);
+    cache.insert(key.clone(), entry.clone());
+    cache.refresh_filtered_count(&key, &entry, version(3), 1);
+    cache.refresh_filtered_count(&key, &entry, version(2), 99);
     let refreshed = cache.get(&key).unwrap();
     assert_eq!(
         (
@@ -299,9 +330,9 @@ fn late_annotation_count_refresh_cannot_roll_back_a_newer_snapshot_or_copy_ids()
     );
     assert!(std::sync::Arc::ptr_eq(
         &ids.into_ids(),
-        &refreshed.ids.into_ids()
+        &refreshed.ids.clone().into_ids()
     ));
-    cache.refresh_filtered_count(&key, Some(version(3)), version(1), 0);
+    cache.refresh_filtered_count(&key, &refreshed, version(1), 0);
     let restored = cache.get(&key).unwrap();
     assert_eq!(
         (restored.annotation_version, restored.annotated_filtered),

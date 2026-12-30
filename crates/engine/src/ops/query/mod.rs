@@ -44,7 +44,7 @@ use crate::{
 
 pub(super) use self::page::{analysis_ids, is_unconditional_page, AnalysisIds};
 use super::{
-    row_set::{RowSet, SelectedRows},
+    row_set::RowSet,
     rows::{PageMode, PageRows, RowPage},
 };
 
@@ -277,8 +277,7 @@ fn query_rows(
                     },
                     job,
                 )?;
-                db =
-                    crate::storage::existing_annotation_connection(&store.database_path(&meta.id))?;
+                db = storage::existing_annotation_connection(&store.database_path(&meta.id))?;
                 result
             }
         };
@@ -331,28 +330,22 @@ fn query_rows(
 
     // Resolve annotation-dependent membership and hydrate the page in one
     // SQLite snapshot. Only the displayed rows need full notes and tags.
-    let (key, result) = if let Some(resolved) = data_result {
+    let (key, mut result) = if let Some(resolved) = data_result {
         resolved
     } else {
         ordered_rows(store, &meta, &revision, &payload.spec, &read, None, job)?
     };
     job.check_cancelled()?;
-    let row_ids = result.ids.page(page.range(result.ids.len())?);
+    let range = page.range(result.ids.len())?;
+    let annotated_filtered = result.filtered_flag_count(
+        key.as_ref(),
+        version,
+        total_rows,
+        annotated_total,
+        |result| result.recount_flags(&read, total_rows, job),
+    )?;
+    let row_ids = result.ids.page(range);
     let prepared = page.prepare(store, &meta, &row_ids, &read.tx, job)?;
-    let annotated_filtered =
-        result.filtered_flag_count(key.as_ref(), version, total_rows, annotated_total, || {
-            let count = match result.ids.explicit() {
-                Some(ids) if ids.len() <= sparse_limit(annotated_total) => {
-                    storage::count_flags_at(&read.tx, ids, job)?
-                }
-                _ => {
-                    let selected = SelectedRows::new(total_rows, &result.ids, job)?;
-                    storage::count_matching_flags_on(&read.tx, |id| selected.contains(id), job)?
-                }
-            };
-            read.snapshot.verify()?;
-            Ok(count)
-        })?;
     drop(read);
     db.finish_read()?;
     let rows = read_page(&row_ids, prepared)?;

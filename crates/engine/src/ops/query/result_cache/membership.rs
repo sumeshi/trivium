@@ -7,38 +7,47 @@ use crate::{
     jobs::JobContext,
     models::AnnotationChange,
     ops::{
-        query::{source_order, target::AnnotationFilter},
+        query::{source_order, sparse_limit, target::AnnotationFilter},
         row_set::SelectedRows,
     },
-    storage::{AnnotationVersion, CommittedAnnotation},
+    storage::{self, AnnotationVersion, CommittedAnnotation},
 };
 
 #[derive(Debug, Clone)]
 pub(super) struct Membership {
     filter: AnnotationFilter,
     tags: Option<Arc<TagPredicate>>,
-    index: Option<Arc<Index>>,
 }
 
 #[derive(Debug)]
-enum Index {
+pub(super) enum Index {
     Bitmap(SelectedRows),
     Sparse(Vec<usize>),
 }
 
 impl Membership {
     pub(super) fn heap_bytes(&self) -> usize {
-        let tags = self.tags.as_ref().map_or(0, |tags| {
+        self.tags.as_ref().map_or(0, |tags| {
             2 * size_of::<usize>() + size_of::<TagPredicate>() + tags.heap_bytes()
-        });
-        tags + self.index.as_deref().map_or(0, |index| {
-            2 * size_of::<usize>()
-                + size_of::<Index>()
-                + match index {
-                    Index::Bitmap(rows) => rows.heap_bytes(),
-                    Index::Sparse(ids) => ids.capacity() * size_of::<usize>(),
-                }
         })
+    }
+}
+
+impl Index {
+    pub(super) fn heap_bytes(&self) -> usize {
+        2 * size_of::<usize>()
+            + size_of::<Self>()
+            + match self {
+                Self::Bitmap(rows) => rows.heap_bytes(),
+                Self::Sparse(ids) => ids.capacity() * size_of::<usize>(),
+            }
+    }
+
+    fn contains(&self, row: usize) -> bool {
+        match self {
+            Self::Bitmap(rows) => rows.contains(row),
+            Self::Sparse(ids) => ids.binary_search(&row).is_ok(),
+        }
     }
 }
 
@@ -54,22 +63,54 @@ impl CachedResult {
             return Ok(());
         }
         // Only mixed predicates can need the old match to decide a tag edit.
-        let index = match self.ids.reordered() {
-            Some(ids) if tags.as_ref().is_some_and(|tag| tag.reads_source()) => {
-                Some(Arc::new(if SelectedRows::prefer_bitmap(total, ids.len()) {
-                    Index::Bitmap(SelectedRows::from_ids(total, ids, job)?)
-                } else {
-                    Index::Sparse(source_order(ids, job)?)
-                }))
-            }
-            _ => None,
-        };
-        self.membership = Some(Membership {
-            filter,
-            tags,
-            index,
-        });
+        if tags.as_ref().is_some_and(|tag| tag.reads_source()) {
+            self.index_reordered(total, job)?;
+        }
+        self.membership = Some(Membership { filter, tags });
         Ok(())
+    }
+
+    pub(super) fn index_reordered(
+        &mut self,
+        total: usize,
+        job: &JobContext,
+    ) -> Result<(), AppError> {
+        if let Some(ids) = self.ids.reordered().filter(|_| self.index.is_none()) {
+            self.index = Some(Arc::new(if SelectedRows::prefer_bitmap(total, ids.len()) {
+                Index::Bitmap(SelectedRows::from_ids(total, ids, job)?)
+            } else {
+                Index::Sparse(source_order(ids, job)?)
+            }));
+        }
+        Ok(())
+    }
+
+    pub(in crate::ops::query) fn recount_flags(
+        &mut self,
+        read: &storage::AnnotationRead<'_>,
+        total: usize,
+        job: &JobContext,
+    ) -> anyhow::Result<usize> {
+        let flags = read.state.flagged_count;
+        let count = if let Some(ids) = self
+            .ids
+            .explicit()
+            .filter(|ids| ids.len() <= sparse_limit(flags))
+        {
+            storage::count_flags_at(&read.tx, ids, job)?
+        } else {
+            self.index_reordered(total, job)?;
+            if let Some(index) = &self.index {
+                storage::count_matching_flags_on(&read.tx, |id| index.contains(id), job)?
+            } else if flags <= sparse_limit(self.ids.len()) {
+                storage::count_matching_flags_on(&read.tx, |id| self.ids.contains(id), job)?
+            } else {
+                let rows = SelectedRows::new(total, &self.ids, job)?;
+                storage::count_matching_flags_on(&read.tx, |id| rows.contains(id), job)?
+            }
+        };
+        read.snapshot.verify()?;
+        Ok(count)
     }
 
     /// Never scan display-ordered IDs under the shared result-cache lock.
@@ -77,10 +118,7 @@ impl CachedResult {
         if self.ids.reordered().is_none() {
             return Some(self.ids.contains(row));
         }
-        Some(match self.membership.as_ref()?.index.as_deref()? {
-            Index::Bitmap(rows) => rows.contains(row),
-            Index::Sparse(ids) => ids.binary_search(&row).is_ok(),
-        })
+        Some(self.index.as_ref()?.contains(row))
     }
 
     pub(super) fn membership_changed(

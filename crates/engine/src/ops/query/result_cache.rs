@@ -19,7 +19,7 @@ use uuid::Uuid;
 use super::target::{is_unrestricted_flag_filter, QuerySpec};
 
 mod membership;
-use membership::Membership;
+use membership::{Index, Membership};
 mod refinement;
 pub(crate) use refinement::CachedRefinement;
 use refinement::Clauses;
@@ -35,6 +35,7 @@ const ENTRY_OVERHEAD_BYTES: usize =
 #[derive(Debug, Clone)]
 pub(crate) struct CachedResult {
     membership: Option<Membership>,
+    index: Option<std::sync::Arc<Index>>,
     pub ids: RowSet,
     pub annotated_filtered: usize,
     pub result_token: Option<String>,
@@ -51,6 +52,7 @@ impl CachedResult {
     ) -> Self {
         Self {
             membership: None,
+            index: None,
             ids: ids.into(),
             annotated_filtered,
             result_token: None,
@@ -59,12 +61,12 @@ impl CachedResult {
     }
 
     pub(super) fn filtered_flag_count(
-        &self,
+        &mut self,
         key: Option<&QueryCacheKey>,
         version: AnnotationVersion,
         total_rows: usize,
         annotated_total: usize,
-        recount: impl FnOnce() -> anyhow::Result<usize>,
+        recount: impl FnOnce(&mut Self) -> anyhow::Result<usize>,
     ) -> anyhow::Result<usize> {
         if self.ids.len() == total_rows {
             return Ok(annotated_total);
@@ -77,15 +79,12 @@ impl CachedResult {
         } else if annotated_total == total_rows {
             self.ids.len()
         } else {
-            recount()?
+            recount(self)?
         };
         if let Some(key) = key {
-            global_cache().lock().refresh_filtered_count(
-                key,
-                self.annotation_version,
-                version,
-                filtered,
-            );
+            global_cache()
+                .lock()
+                .refresh_filtered_count(key, self, version, filtered);
         }
         Ok(filtered)
     }
@@ -94,6 +93,7 @@ impl CachedResult {
 fn entry_bytes(key: &QueryCacheKey, result: &CachedResult) -> usize {
     ENTRY_OVERHEAD_BYTES
         .saturating_add(result.ids.heap_bytes())
+        .saturating_add(result.index.as_deref().map_or(0, Index::heap_bytes))
         .saturating_add(result.membership.as_ref().map_or(0, Membership::heap_bytes))
         .saturating_add(key.data_revision.path.as_os_str().len())
         .saturating_add(key.spec.heap_bytes())
@@ -246,15 +246,25 @@ impl ResultCache {
     fn refresh_filtered_count(
         &mut self,
         key: &QueryCacheKey,
-        previous: Option<AnnotationVersion>,
+        snapshot: &CachedResult,
         version: AnnotationVersion,
         filtered: usize,
     ) {
-        if let Some((_, result)) = self.entries.iter_mut().find(|(known, _)| known == key) {
-            // A restored copy can have a lower counter. Replace only the snapshot we read.
-            if result.annotation_version == previous {
-                result.annotation_version = Some(version);
-                result.annotated_filtered = filtered;
+        let Some((_, result)) = self.entries.iter_mut().find(|(known, _)| known == key) else {
+            return;
+        };
+        // A restored copy can have a lower counter. Replace only the snapshot we read.
+        if result.annotation_version != snapshot.annotation_version {
+            return;
+        }
+        result.annotation_version = Some(version);
+        result.annotated_filtered = filtered;
+        // A count refresh must not displace a cached query.
+        if let Some(index) = snapshot.index.as_ref().filter(|_| result.index.is_none()) {
+            let bytes = index.heap_bytes();
+            if bytes <= self.max_bytes - self.total_bytes {
+                self.total_bytes += bytes;
+                result.index = Some(index.clone());
             }
         }
     }
