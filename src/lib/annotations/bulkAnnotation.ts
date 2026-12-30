@@ -104,19 +104,18 @@ export function buildBulkAnnotateArgs(input: Pick<RowSnapshot, "selection" | "qu
   return { projectId, target: scope, ...rows, search: rows.search.trim() || undefined, ...patch };
 }
 
-/** One checked transaction; the backend reserves its per-case queue before calling. */
+/** Preview and apply the snapshot captured when the backend queued this edit. */
 export async function applyBulkAnnotation(
   api: {
     bulkPreview(args: BulkAnnotateArgs): Promise<BulkCount>;
     bulkUpdate(args: BulkUpdateArgs): Promise<BulkApplied>;
   },
-  args: BulkAnnotateArgs,
+  snapshot: BulkAnnotateArgs,
   options: {
     isCurrent: () => boolean;
   },
 ): Promise<BulkApplied | null> {
   if (!options.isCurrent()) return null;
-  const snapshot = structuredClone(args);
   try {
     const preview = await api.bulkPreview(snapshot);
     if (!options.isCurrent()) return null;

@@ -4,7 +4,10 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { createBackend } from "../backend.ts";
 import { flushAllSaves } from "../workspace/saveDrain.ts";
 import { get } from "svelte/store";
-import { annotationVersions, confirmAnnotationPage, forgetAnnotationVersion, invalidateAnnotationAnalyses } from "./annotationVersions.ts";
+import {
+  annotationVersions, captureAnnotationReview, confirmAnnotationPage, flagCountChanges,
+  forgetAnnotationVersion, invalidateAnnotationAnalyses,
+} from "./annotationVersions.ts";
 import type { BulkAnnotateArgs, BulkUndoArgs, UpdateFlagArgs } from "../backend.ts";
 
 const turn = () => new Promise<void>(done => setImmediate(done));
@@ -62,6 +65,33 @@ test("a stale bulk preview refreshes the results without blocking a retry, expor
       assert.deepEqual(await apply(), { updated: 1 });
       await api.exportProject({ projectId, destination: "/synthetic/result.csv" });
       await flushAllSaves();
+    });
+    forgetAnnotationVersion(projectId);
+  }
+});
+
+test("late annotation replies preserve the page already reviewed, including a restored copy", async () => {
+  for (const operation of ["edit", "unchanged", "apply", "empty", "undo"]) {
+    const projectId = `late-${operation}`;
+    const start = { revision: 2, generation: "original" };
+    const reply = { revision: 3, generation: "saved" };
+    const page = { revision: operation === "edit" ? 4 : 2, generation: "other" };
+    invalidateAnnotationAnalyses(projectId, start);
+    confirmAnnotationPage(projectId, start);
+    await withBackend(command => {
+      if (command === "bulk_preview" && operation !== "empty") return { count: 1, annotation_snapshot: start, previewToken: "ok" };
+      invalidateAnnotationAnalyses(projectId, page);
+      confirmAnnotationPage(projectId, page);
+      if (command === "bulk_preview") return { count: 0, annotation_snapshot: reply };
+      if (command === "update_flag") return { ...reply, flaggedRecords: 1, previousGeneration: start.generation,
+        change: operation === "edit" ? { previousFlag: "", flag: "safe" } : null };
+      return { ...reply, updated: 1 };
+    }, async api => {
+      if (operation === "edit" || operation === "unchanged") await api.updateFlag({ projectId, rowIndex: 0, flag: "safe" });
+      else if (operation === "undo") await api.bulkUndo({ projectId });
+      else await api.bulkApply({ projectId, target: "all", flag: "safe" }, () => true);
+      assert.deepEqual(captureAnnotationReview(projectId)(), page);
+      assert.equal(get(flagCountChanges)?.flagged, undefined, "Recent must not reuse the late count");
     });
     forgetAnnotationVersion(projectId);
   }
@@ -173,31 +203,67 @@ test("the whole Apply follows earlier edits and precedes export and later edits,
   });
 });
 
-test("an Apply freezes case, selection and patch before it waits for another save", async () => {
+test("Apply keeps the same case, selection and patch through the queue and preview", async () => {
   const held = Promise.withResolvers<void>();
+  const preview = Promise.withResolvers<void>();
   const payloads: Record<string, unknown>[] = [];
   await withBackend(async (command, args) => {
     const p = (args as { payload: Record<string, unknown> }).payload;
     if (command === "update_flag") { await held.promise; return { entry: { flag: "safe" }, revision: 1, flaggedRecords: 1 }; }
     payloads.push(p);
-    return command === "bulk_preview" ? { count: 1, annotation_snapshot: { revision: 0 }, previewToken: "captured" } : { updated: 1 };
+    if (command === "bulk_preview") {
+      await preview.promise;
+      return { count: 1, annotation_snapshot: { revision: 0 }, previewToken: "captured" };
+    }
+    assert.equal(command, "bulk_update");
+    return { updated: 1 };
   }, async api => {
     const first = api.updateFlag({ projectId: "apply-captured", rowIndex: 0, flag: "safe" });
     const args: BulkAnnotateArgs = { projectId: "apply-captured", target: "selection", rowIndices: [2], add_tags: ["original"],
-      condition: { column: "c1", op: "eq", values: ["source"], negated: false } };
+      searchColumns: ["c1"], condition: { column: "c1", op: "eq", values: ["source"], negated: false } };
     const applying = api.bulkApply(args, () => true);
     args.projectId = "other"; args.rowIndices!.push(99); args.add_tags!.push("changed");
+    held.resolve(); await first; await turn();
+    assert.equal(payloads.length, 1);
+    args.searchColumns!.push("c2");
     (args.condition as { values: string[] }).values[0] = "changed";
-    held.resolve(); await Promise.all([first, applying]);
+    preview.resolve();
+    assert.deepEqual(await applying, { updated: 1 });
     assert.equal(payloads.length, 2);
     assert.equal(Object.hasOwn(payloads[0], "previewToken"), false);
     assert.equal(payloads[1].previewToken, "captured");
     for (const p of payloads) {
       assert.equal(p.projectId, "apply-captured"); assert.deepEqual(p.rowIndices, [2]);
+      assert.deepEqual(p.searchColumns, ["c1"]);
       assert.deepEqual(p.add_tags, ["original"]);
       assert.deepEqual(p.condition, { column: "c1", op: "eq", values: ["source"], negated: false });
     }
   });
+});
+
+test("IOC Apply saves, previews and applies the same rule even if the draft changes", async () => {
+  const projectId = "ioc-snapshot";
+  const rule = { query: "host:evil | beacon", flag: "critical", tag: "C2" };
+  const commands: string[] = [];
+  await withBackend((command, args) => {
+    commands.push(command);
+    const { payload } = args as { payload: Record<string, unknown> };
+    assert.equal(payload.projectId, projectId);
+    if (command === "save_iocs") return assert.deepEqual(payload.entries, [rule]);
+    assert.equal(payload.search, rule.query);
+    assert.equal(payload.flag, rule.flag);
+    assert.deepEqual(payload.add_tags, [rule.tag]);
+    if (command === "bulk_preview") return { count: 2, annotation_snapshot: { revision: 0 }, previewToken: "checked" };
+    assert.equal(payload.previewToken, "checked");
+    return { updated: 2 };
+  }, async api => {
+    const draft = { ...rule };
+    const applying = api.applyIocRule({ projectId, entries: [draft], expected: [], index: 0, saveDefinitions: true }, () => {});
+    draft.flag = "safe"; draft.query = "different"; draft.tag = "different";
+    assert.equal((await applying).updated, 2);
+    assert.deepEqual(commands, ["save_iocs", "bulk_preview", "bulk_update"]);
+  });
+  forgetAnnotationVersion(projectId);
 });
 
 test("a stale queued Apply skips both native stages and does not block a subsequent export", async () => {
@@ -245,7 +311,7 @@ test("empty bulk and IOC previews reconcile external changes without writing or 
 test("rejections in either bulk stage leave export and close available", async () => {
   for (const [stage, rejection] of [
     ["bulk_preview", "Project not found."],
-    ["bulk_update", "Bulk annotation exceeds the configured undo budget."],
+    ["bulk_update", "This edit is too large to undo. Select fewer rows."],
   ]) {
     await withBackend(command => {
       if (command === stage) throw { rejection };

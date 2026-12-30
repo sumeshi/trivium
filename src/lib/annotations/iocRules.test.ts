@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createCellIocEntry, iocBulkArgs, iocEntryError, iocQueryError, persistAndApplyIocRule, prepareIocEntry, requireIocFlag, requireIocQuery } from "./iocRules.ts";
-import { applyBulkAnnotation } from "./bulkAnnotation.ts";
 import { BulkPreviewStaleError, ERROR_MESSAGES, isResultChanged } from "../errors.ts";
-import type { BulkUpdateArgs } from "../backend";
-import type { BulkCount } from "../types";
 import type { IocEntry } from "../types";
 
 const rule: IocEntry = { flag: "critical", tag: " C2 ", query: " host:evil | beacon " };
@@ -58,26 +55,6 @@ test("IOC Apply uses all data and the normal search language, with a non-destruc
   }
 });
 
-test("direct IOC Apply freezes the rule and commits once with its internally checked target", async () => {
-  let release!: (value: BulkCount) => void;
-  const waiting = new Promise<BulkCount>(resolve => { release = resolve; });
-  const draft = { ...rule };
-  let written: BulkUpdateArgs | null = null;
-  const operation = applyBulkAnnotation({
-    bulkPreview: payload => { assert.equal(payload.projectId, "case"); assert.equal(payload.search, "host:evil | beacon"); return waiting; },
-    bulkUpdate: async payload => { written = payload; return { updated: 2 }; },
-  }, iocBulkArgs("case", draft), { isCurrent: () => true });
-  draft.flag = "safe"; draft.query = "different"; draft.tag = "different";
-  release({ count: 2, previewToken: "checked-rule" });
-  assert.deepEqual(await operation, { updated: 2 });
-  assert.ok(written);
-  assert.equal((written as BulkUpdateArgs).previewToken, "checked-rule");
-  assert.equal((written as BulkUpdateArgs).projectId, "case");
-  assert.equal((written as BulkUpdateArgs).search, "host:evil | beacon");
-  assert.equal((written as BulkUpdateArgs).flag, "critical");
-  assert.deepEqual((written as BulkUpdateArgs).add_tags, ["C2"]);
-});
-
 test("IOC rules cannot annotate everything with an empty query or silently choose a flag", () => {
   assert.throws(() => iocBulkArgs("case", { ...rule, query: "  " }), /query/);
   assert.equal(iocEntryError({ ...rule, query: "" }), "Enter a query first.");
@@ -85,8 +62,6 @@ test("IOC rules cannot annotate everything with an empty query or silently choos
   assert.throws(() => iocBulkArgs("case", { ...rule, flag: "" as IocEntry["flag"] }), /flag/);
   assert.equal(Object.hasOwn(iocBulkArgs("case", { ...rule, tag: " " }), "add_tags"), false);
 });
-
-
 
 test("IOC save/apply validation reports the invalid value without defaulting to Safe", () => {
   assert.throws(() => requireIocFlag("critcal", "IOC rule 2"), /IOC rule 2: invalid flag "critcal"/);

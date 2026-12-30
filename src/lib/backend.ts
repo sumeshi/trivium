@@ -6,8 +6,8 @@ import type { FormatDefinition, FormatCatalog, FormatCatalogEntry } from "./patt
 import type { ComparedRow } from "./analysis/compare";
 import type { NearbyIntent } from "./analysis/nearbyEvents";
 import {
-  captureAnnotationReview, conditionTags, forgetAnnotationVersion, markAnnotationsChanged, markBulkAnnotationsChanged,
-  observeUnchangedWrite, sameSnapshot,
+  captureAnnotationReview, conditionTags, currentAnnotationVersion, forgetAnnotationVersion,
+  markAnnotationsChanged, markBulkAnnotationsChanged, observeUnchangedWrite, sameSnapshot,
 } from "./annotations/annotationVersions.ts";
 import { acceptSave, trackAcceptedSave } from "./workspace/saveDrain.ts";
 import { waitForWorkspaceSave } from "./workspace/session.ts";
@@ -543,7 +543,7 @@ class NativeBackend {
     const { projectId } = args;
     const preview = await invokeResult<Wire.BulkCount>("bulk_preview", bulkFields(args), args);
     // Empty targets skip the write, so this is the only snapshot we will receive.
-    if (preview.count === 0) observeUnchangedWrite(projectId, preview.annotation_snapshot);
+    if (preview.count === 0) observeUnchangedWrite(projectId, preview.annotation_snapshot, expected);
     else if (!sameSnapshot(preview.annotation_snapshot, expected)) {
       markBulkAnnotationsChanged(projectId);
       throw new StorageRejectedError("Annotations changed. Review the current rows before applying again.");
@@ -644,6 +644,7 @@ class NativeBackend {
       matchedGeneration: tagFilter.matchedGeneration,
     };
     return queueAnnotationWrite(snapshot.projectId, async () => {
+      const before = currentAnnotationVersion(snapshot.projectId);
       const { change, tagMatchChanged, ...result } = await invoke<Wire.UpdateFlagResponse>("update_flag", {
         payload: {
           projectId: snapshot.projectId,
@@ -656,9 +657,9 @@ class NativeBackend {
       if (change) {
         // A queued edit may complete after the user has applied a different filter.
         const event = tagMatchChanged === false ? { ...change, unchangedTagsFor: tagFilter?.filters } : change;
-        markAnnotationsChanged(snapshot.projectId, event, result);
+        markAnnotationsChanged(snapshot.projectId, event, result, before);
       } else {
-        observeUnchangedWrite(snapshot.projectId, result);
+        observeUnchangedWrite(snapshot.projectId, result, before);
       }
       return { ...result, changed: Boolean(change) };
     }, {

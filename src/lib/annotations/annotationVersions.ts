@@ -39,8 +39,16 @@ export function sameSnapshot(a: AnnotationSnapshot, b: AnnotationSnapshot): bool
   return a.revision === b.revision && a.generation === b.generation;
 }
 
-export function followsSnapshot(previous: AnnotationSnapshot, edit: AnnotationCommit): boolean {
+function followsSnapshot(previous: AnnotationSnapshot, edit: AnnotationCommit): boolean {
   return previous.revision + 1 === edit.revision && previous.generation === edit.previousGeneration;
+}
+
+// A page may already include this edit, or a different copy of the project.
+export function classifyAnnotationReply(
+  before: AnnotationSnapshot, latest: AnnotationSnapshot, reply: AnnotationCommit, changed: boolean,
+) {
+  const ownEdit = changed && followsSnapshot(latest, reply);
+  return { ownEdit, current: ownEdit || sameSnapshot(before, latest) || sameSnapshot(reply, latest) };
 }
 
 type Versions = AnnotationSnapshot & { all: number; flags: number; tags: number; review: number | null };
@@ -51,6 +59,8 @@ const flagCounts = writable<{ projectId: string; flagged?: number } | null>(null
 export const flagCountChanges = { subscribe: flagCounts.subscribe };
 const changes = writable<AnnotationEvent | null>(null);
 export const annotationChanges = { subscribe: changes.subscribe };
+
+export const currentAnnotationVersion = (projectId: string) => get(versions)[projectId] ?? initialVersion;
 
 // Auxiliary reads invalidate caches, but only a published table page confirms an external version.
 export function confirmAnnotationPage(projectId: string, snapshot: AnnotationSnapshot): void {
@@ -63,10 +73,9 @@ export function confirmAnnotationPage(projectId: string, snapshot: AnnotationSna
 
 // While waiting in the write queue, only earlier local edits may advance the reviewed version.
 export function captureAnnotationReview(projectId: string): () => AnnotationSnapshot | null {
-  const current = () => get(versions)[projectId] ?? initialVersion;
-  const reviewed = current();
+  const reviewed = currentAnnotationVersion(projectId);
   return () => {
-    const latest = current();
+    const latest = currentAnnotationVersion(projectId);
     if (reviewed.review === null) return null;
     const { revision, generation } = latest.review === reviewed.review ? latest : reviewed;
     return { revision, generation };
@@ -96,40 +105,46 @@ export function invalidateAnnotationAnalyses(projectId: string, snapshot?: Annot
   }
 }
 
-function publish(event: AnnotationEvent, snapshot?: AnnotationCommit, impact?: Impact): void {
+function publish(event: AnnotationEvent, snapshot?: AnnotationCommit, impact?: Impact, before?: AnnotationSnapshot): void {
   const { projectId } = event;
   writes.set(projectId, annotationWriteVersion(projectId) + 1);
+  if (before && snapshot && !classifyAnnotationReply(before, currentAnnotationVersion(projectId), snapshot, !!impact).current) {
+    // Recheck membership and totals without publishing a superseded write's snapshot.
+    invalidateAnnotationAnalyses(projectId);
+    changes.set({ projectId, kind: "bulk" });
+    return;
+  }
   invalidateAnnotationAnalyses(projectId, snapshot, impact);
   changes.set(event);
 }
 
-export function markAnnotationsChanged(projectId: string, change?: RowChange, snapshot?: AnnotationCommit): void {
+export function markAnnotationsChanged(projectId: string, change?: RowChange, snapshot?: AnnotationCommit, before?: AnnotationSnapshot): void {
   publish({ projectId, kind: "single", change }, snapshot, change && {
     flags: change.previousFlag !== change.flag,
     tags: change.tagsChanged,
     count: flagCountDelta(change.previousFlag, change.flag) !== 0,
-  });
+  }, before);
 }
 
 /** Another writer may already have applied the requested changes. */
-export function observeUnchangedWrite(projectId: string, snapshot: AnnotationCommit): void {
-  if (!sameSnapshot(get(versions)[projectId] ?? initialVersion, snapshot)) {
-    publish({ projectId, kind: "bulk" }, snapshot);
+export function observeUnchangedWrite(projectId: string, snapshot: AnnotationCommit, before?: AnnotationSnapshot): void {
+  if (!sameSnapshot(currentAnnotationVersion(projectId), snapshot)) {
+    publish({ projectId, kind: "bulk" }, snapshot, undefined, before);
   }
 }
 
 export function markBulkAnnotationsChanged(
   projectId: string, result?: BulkApplied, expected?: AnnotationSnapshot, patch?: AnnotationPatch,
 ): void {
-  if (result?.updated === 0) return observeUnchangedWrite(projectId, result);
+  if (result?.updated === 0) return observeUnchangedWrite(projectId, result, expected);
   const event = { projectId, kind: "bulk" } as const;
   if (!result?.updated || !expected || result.revision !== expected.revision + 1) {
-    return publish(event, result);
+    return publish(event, result, undefined, expected);
   }
   const flags = !patch || patch.flag != null;
   publish(event, { ...result, previousGeneration: expected.generation }, {
     flags, tags: !patch || editsTags(patch), count: flags,
-  });
+  }, expected);
 }
 
 export function forgetAnnotationVersion(projectId: string): void {

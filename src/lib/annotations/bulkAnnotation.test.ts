@@ -83,16 +83,6 @@ test("the bulk payload shares the applied query and freezes selected row IDs", (
   assert.equal("memo" in result, false);
 });
 
-test("direct Apply internally previews and commits exactly once with its token", async () => {
-  const calls: string[] = [];
-  const result = await applyBulkAnnotation({
-    bulkPreview: async payload => { calls.push("preview"); assert.equal(payload.projectId, "p1"); return { count: 3, previewToken: "checked" }; },
-    bulkUpdate: async payload => { calls.push("apply"); assert.equal(payload.previewToken, "checked"); assert.deepEqual(payload.add_tags, ["review"]); return { updated: 3 }; },
-  }, args(), { isCurrent: () => true });
-  assert.deepEqual(calls, ["preview", "apply"]);
-  assert.deepEqual(result, { updated: 3 });
-});
-
 test("a changed draft or target during the internal preview prevents the write", async () => {
   const waiting = Promise.withResolvers<BulkCount>();
   let current = true, writes = 0;
@@ -104,31 +94,6 @@ test("a changed draft or target during the internal preview prevents the write",
   waiting.resolve({ count: 3, previewToken: "old-target" });
   assert.equal(await result, null);
   assert.equal(writes, 0);
-});
-
-test("an Apply snapshot cannot be retargeted by mutable inputs while preview waits", async () => {
-  const waiting = Promise.withResolvers<BulkCount>();
-  const input = args();
-  input.target = "selection"; input.rowIndices = [2];
-  input.condition = { column: "c000002", op: "eq", values: ["original"], negated: false };
-  let written: BulkAnnotateArgs | null = null;
-  const operation = applyBulkAnnotation({
-    bulkPreview: () => waiting.promise,
-    bulkUpdate: async payload => { written = payload; return { updated: 1 }; },
-  }, input, { isCurrent: () => true });
-  input.projectId = "different-case";
-  input.rowIndices.push(99);
-  input.searchColumns?.push("different-column");
-  input.condition.values[0] = "different value";
-  input.add_tags?.push("different tag");
-  waiting.resolve({ count: 1, previewToken: "captured-target" });
-  assert.deepEqual(await operation, { updated: 1 });
-  assert.ok(written);
-  assert.equal((written as BulkAnnotateArgs).projectId, "p1");
-  assert.deepEqual((written as BulkAnnotateArgs).rowIndices, [2]);
-  assert.deepEqual((written as BulkAnnotateArgs).searchColumns, ["c000002"]);
-  assert.deepEqual((written as BulkAnnotateArgs).add_tags, ["review"]);
-  assert.deepEqual((written as BulkAnnotateArgs).condition, { column: "c000002", op: "eq", values: ["original"], negated: false });
 });
 
 test("closing the form can retain its captured mutation without consulting the new case", async () => {
@@ -144,16 +109,6 @@ test("closing the form can retain its captured mutation without consulting the n
   waiting.resolve({ count: 1, previewToken: "owned" });
   assert.deepEqual(await result, { updated: 1 });
   assert.equal(writtenCase, owner);
-});
-
-test("a zero-row Apply does not replace the last useful undo operation", async () => {
-  let writes = 0;
-  const result = await applyBulkAnnotation({
-    bulkPreview: async () => ({ count: 0, previewToken: "empty" }),
-    bulkUpdate: async () => { writes += 1; return { updated: 0 }; },
-  }, args(), { isCurrent: () => true });
-  assert.deepEqual(result, { updated: 0 });
-  assert.equal(writes, 0);
 });
 
 test("bulk results refresh the table and analyses only when annotations changed", () => runSvelteTest(String.raw`

@@ -10,7 +10,7 @@ import { tableRowHeight } from "../appearance/tableTextSize.ts";
 import { queueSaveError } from "../utils/toast.ts";
 import { annotationChangeAffectsResult } from "./annotations.ts";
 import {
-  annotationVersions, annotationWriteVersion, editsTags, followsSnapshot, invalidateAnnotationAnalyses,
+  annotationVersions, annotationWriteVersion, classifyAnnotationReply, editsTags, invalidateAnnotationAnalyses,
   sameSnapshot, type AnnotationSnapshot, type RowChange,
 } from "../annotations/annotationVersions.ts";
 import {
@@ -431,8 +431,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
       });
       if (!isCurrent()) return false;
       const committed = { revision: updated.revision, generation: updated.generation };
-      const ownEdit = updated.changed && followsSnapshot(lastSnapshot, updated);
-      const current = before === lastSnapshot || sameSnapshot(committed, lastSnapshot) || ownEdit;
+      const { ownEdit, current } = classifyAnnotationReply(before, lastSnapshot, updated, updated.changed);
       if (current) {
         state.confirmed = annotationEntry(updated.entry);
         state.snapshot = committed;
