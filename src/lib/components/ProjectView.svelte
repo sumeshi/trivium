@@ -95,7 +95,7 @@
   const {
     goBack, goForward, historyRestore, setHistoryProject, projectDetail: projectDetailStore, backend: backendStore,
     visibleColumns, columnLabels, isExporting,
-    totalRows, totalFilteredRows, resultStatus, queryError, flaggedCount,
+    totalRows, totalFilteredRows, resultStatus, queryError,
     expandedCell, memoEditor, scrollLeft, pendingJump,
     bodyScrollEl, currentProjectId,
     viewGeneration, invalidateViewRequests, rowSelection, selectedCount, appliedFilters, sortKey, sortDirection,
@@ -324,7 +324,6 @@
     }
     expandedCell.set(null);
     memoEditor.set(null);
-    flaggedCount.set(detail.project.meta.flagged_records);
     // The saved logical row is authoritative; the pixel offset derived from the
     // project total is only an estimate until the first page returns the
     // filtered count.

@@ -136,7 +136,6 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     clearResultCount();
     workspace.totalRows.set(get(workspace.projectDetail)?.project.meta.total_records ?? 0);
     workspace.resultToken.set(undefined);
-    workspace.flaggedCount.set(0);
     workspace.filteredFlaggedCount.set(0);
   };
   const waitBackoff = (request: PageRequest, delay: number) => new Promise<void>((resolve) => {
@@ -360,7 +359,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                   workspace.pageSize.set(size);
                 }
                 workspace.registerLoadedPage(workspace.pageAt(response.offset), response.offset, rows);
-                workspace.applyAnnotationCounts(response.annotated_total, response.annotated_filtered);
+                workspace.applyFilteredFlagCount(response.annotated_filtered);
                 confirmAnnotationPage(projectId, snapshot);
                 request.observers?.forEach(observe => observe(response));
                 timing?.mark("published");

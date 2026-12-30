@@ -47,7 +47,7 @@ const Dialog=await compileHeadless('table/ExpandedCellDialog');
 async function open(rowIndex=91){
   workspace.currentProjectId.set('case-a');
   workspace.observeAnnotations({ revision: 0 });
-  workspace.applyAnnotationCounts(0,0);
+  workspace.applyFilteredFlagCount(0);
   projectDetail.set({project:{meta:{id:'case-a'}},columns});
   expandedCell.set(makeTarget(rowIndex));
   const dialog=await mountHeadless(Dialog);

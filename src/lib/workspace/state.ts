@@ -168,9 +168,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     if (status === "ready") set(JSON.stringify([token, total]));
   }, "");
   const queryError = writable<{ message: string; page: number; cancelled?: true } | null>(null);
-  /** Annotated rows in the whole project. */
-  const flaggedCount = writable(0);
-  /** Annotated rows inside the current result set. */
+  /** Flagged rows in the current result, including pending edits. */
   const filteredFlaggedCount = writable(0);
   const pendingPageCount = writable(0);
   const pages = createWorkspacePages(() => virtualWindow(
@@ -302,20 +300,17 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     return applyAnnotationEntry(row, entry);
   }
 
-  function pendingFlagDelta(filtered = false, snapshot?: AnnotationSnapshot): number {
-    if (!pendingAnnotations.size) return 0;
-    const scopeKey = filtered ? annotationScopeKey() : undefined;
-    let delta = 0;
+  function applyFilteredFlagCount(filtered: number): void {
+    const scopeKey = pendingAnnotations.size ? annotationScopeKey() : undefined;
     for (const state of pendingAnnotations.values()) {
-      if (scopeKey !== undefined && state.scopeKey !== scopeKey) continue;
       const change = flagCountDelta(state.confirmed.flag, state.displayedFlag);
       if (!change) continue;
       // A newer page can count a committed edit without returning its row.
       // Trust those counts until the outstanding saves settle, then recount.
-      if (snapshot && !sameSnapshot(snapshot, state.snapshot)) needsAnnotationRefresh = true;
-      else delta += change;
+      if (!sameSnapshot(lastSnapshot, state.snapshot)) needsAnnotationRefresh = true;
+      else if (state.scopeKey === scopeKey) filtered += change;
     }
-    return delta;
+    filteredFlaggedCount.set(Math.max(0, filtered));
   }
 
   function beginAnnotationRead(projectId: string) {
@@ -350,12 +345,6 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   // Auxiliary reads can discover changes without delivering a new table page.
   function refreshAnnotations(snapshot: AnnotationSnapshot, verifiedToken?: string) {
     if (observeAnnotations(snapshot, { verifiedToken })) requestAnnotationRefresh();
-  }
-
-  /** Backend counts describe committed annotations; add only outstanding changes. */
-  function applyAnnotationCounts(total: number, filtered: number): void {
-    flaggedCount.set(Math.max(0, total + pendingFlagDelta(false, lastSnapshot)));
-    filteredFlaggedCount.set(Math.max(0, filtered + pendingFlagDelta(true, lastSnapshot)));
   }
 
   function detailForRow(rowIndex: number) {
@@ -395,11 +384,8 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     if (!get(rowsCache).has(rowIndex) && get(largePages).has(currentVisiblePage())) {
       needsAnnotationRefresh = true;
     }
-    if (delta !== 0) {
-      flaggedCount.update((value) => Math.max(0, value + delta));
-      if (state.scopeKey === annotationScopeKey()) {
-        filteredFlaggedCount.update((value) => Math.max(0, value + delta));
-      }
+    if (delta !== 0 && state.scopeKey === annotationScopeKey()) {
+      filteredFlaggedCount.update((value) => Math.max(0, value + delta));
     }
   }
 
@@ -453,12 +439,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
       }
       state.patches.delete(snapshot);
       publishAnnotation(rowIndex, state);
-      if (current) {
-        if (observeAnnotations(committed, { ownEdit })) {
-          needsAnnotationRefresh = true;
-        }
-        flaggedCount.set(Math.max(0, updated.flaggedRecords + pendingFlagDelta()));
-      }
+      if (current && observeAnnotations(committed, { ownEdit })) needsAnnotationRefresh = true;
       // A changed result may contain this row outside its loaded pages. Let the
       // existing query path recount it instead of guessing result membership.
       if (state.scopeKey !== annotationScopeKey() || !current) needsAnnotationRefresh = true;
@@ -626,7 +607,6 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     resultToken,
     confirmedRows,
     queryError,
-    flaggedCount,
     filteredFlaggedCount,
     positionToRowIndex,
     rowSelection,
@@ -641,7 +621,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     expandedCell,
     memoEditor,
     saveAnnotation,
-    applyAnnotationCounts,
+    applyFilteredFlagCount,
     annotationSnapshot: () => lastSnapshot,
     beginAnnotationRead,
     beginPanelRead(projectId: string, verifiedToken?: string) {

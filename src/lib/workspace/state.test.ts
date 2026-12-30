@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { setImmediate as settle } from "node:timers/promises";
 import { get } from "svelte/store";
 import type { Backend, UpdateFlagArgs, UpdateFlagResult } from "../backend.ts";
-import type { FlagEntry, LoadProjectResponse, ProjectRow } from "../types.ts";
+import type { FlagEntry, ProjectRow } from "../types.ts";
+import { workspaceDetail } from "../../../tests/ui/projectFixture.ts";
 import { queueAnnotationWrite } from "../annotations/annotationWrites.ts";
 import { errorMessage } from "../errors.ts";
 import { normalizeRow } from "../table/state.ts";
@@ -16,8 +17,7 @@ function row(id = 2, entry = baseline): ProjectRow {
 function setup(id: string, entries = new Map([[2, { ...baseline }]]), tabName?: (id: string) => string) {
   const errors: string[] = [];
   const workspace = createWorkspaceState((message) => errors.push(message), tabName);
-  const detail = { project: { meta: { id } } } as LoadProjectResponse;
-  workspace.projectDetail.set(detail);
+  workspace.projectDetail.set(workspaceDetail(id, 250));
   workspace.currentProjectId.set(id);
   const gates: PromiseWithResolvers<void>[] = [];
   let revision = 0;
@@ -35,7 +35,7 @@ function setup(id: string, entries = new Map([[2, { ...baseline }]]), tabName?: 
   } } as Backend);
   workspace.registerLoadedPage(0, 0, [...entries].map(([id, entry]) => normalizeRow(row(id, entry))));
   const initialCount = [...entries.values()].filter((entry) => Boolean(entry.flag)).length;
-  workspace.applyAnnotationCounts(initialCount, initialCount);
+  workspace.applyFilteredFlagCount(initialCount);
   return { workspace, entries, errors, gates };
 }
 function assertAnnotation(state: ReturnType<typeof setup>, flag: string, count: number) {
@@ -44,7 +44,6 @@ function assertAnnotation(state: ReturnType<typeof setup>, flag: string, count: 
   assert.equal(cached.memo, baseline.memo);
   assert.deepEqual(cached.tags, baseline.tags);
   assert.equal(cached.bookmarked, baseline.bookmarked);
-  assert.equal(get(state.workspace.flaggedCount), count);
   assert.equal(get(state.workspace.filteredFlaggedCount), count);
 }
 
@@ -103,7 +102,7 @@ test("row details reconcile bookmarks outside the page cache without changing a 
 test("a newer detail invalidates old table pages and refreshes once, including result membership", () => {
   const { workspace } = setup("external");
   workspace.observeAnnotations({ revision: 1 });
-  workspace.applyAnnotationCounts(0, 0);
+  workspace.applyFilteredFlagCount(0);
   workspace.appliedFilters.update(filters => ({ ...filters, bookmarkedOnly: true }));
   workspace.appliedResultStatus.set("ready");
   workspace.toggleRowSelection(2);
@@ -173,7 +172,6 @@ for (const noteFirst of [true, false]) {
         assert.equal(cached.bookmarked, noteSucceeds ? draft.bookmarked : baseline.bookmarked);
         assert.equal(cached.memo, persisted.memo);
         assert.equal(cached.flag, persisted.flag);
-        assert.equal(get(state.workspace.flaggedCount), flagSucceeds ? 1 : 0);
         assert.equal(get(state.workspace.filteredFlaggedCount), flagSucceeds ? 1 : 0);
         state.workspace.dispose();
       });
@@ -181,18 +179,16 @@ for (const noteFirst of [true, false]) {
   }
 }
 
-test("counts include other rows' pending flags while successes publish committed counts", async () => {
+test("the displayed count includes pending flags on other rows until they settle", async () => {
   const state = setup("flag-cross-row", new Map([[2, { ...baseline }], [3, { ...baseline }]]));
   const first = state.workspace.setFlag(get(state.workspace.rowsCache).get(2)!, "safe");
   const last = state.workspace.setFlag(get(state.workspace.rowsCache).get(3)!, "critical");
-  assert.equal(get(state.workspace.flaggedCount), 2);
+  assert.equal(get(state.workspace.filteredFlaggedCount), 2);
   state.gates[0].resolve(); await first;
-  assert.equal(get(state.workspace.flaggedCount), 2);
   assert.equal(get(state.workspace.filteredFlaggedCount), 2);
   state.gates[1].reject(new Error("save failed")); await last;
   assert.equal(get(state.workspace.rowsCache).get(2)?.flag, "safe");
   assert.equal(get(state.workspace.rowsCache).get(3)?.flag, "");
-  assert.equal(get(state.workspace.flaggedCount), 1);
   assert.equal(get(state.workspace.filteredFlaggedCount), 1);
   state.workspace.dispose();
 });
@@ -223,7 +219,7 @@ test("page publication retains pending flags, counts, and the confirmed rollback
   const state = setup("flag-page-pending");
   const first = state.workspace.setFlag(get(state.workspace.rowsCache).get(2)!, "safe");
   const last = state.workspace.setFlag(get(state.workspace.rowsCache).get(2)!, "critical");
-  state.workspace.applyAnnotationCounts(0, 0);
+  state.workspace.applyFilteredFlagCount(0);
   state.workspace.registerLoadedPage(0, 0, [normalizeRow(row())]);
   assertAnnotation(state, "critical", 1);
   state.gates[0].reject(new Error("save failed")); await first;
@@ -234,7 +230,7 @@ test("page publication retains pending flags, counts, and the confirmed rollback
 
 test("a pending second flag edit does not count a row that left the same filter", async () => {
   const critical = { ...baseline, flag: "critical" };
-  const { workspace, gates } = setup("flag-membership", new Map([[2, critical], [3, critical]]));
+  const { workspace, gates, entries } = setup("flag-membership", new Map([[2, critical], [3, critical]]));
   workspace.appliedFilters.update(filters => ({ ...filters, flagFilter: "critical" }));
   workspace.resultToken.set("both");
   workspace.observeAnnotations({ revision: 0 });
@@ -246,12 +242,12 @@ test("a pending second flag edit does not count a row that left the same filter"
 
   workspace.resultToken.set("remaining");
   workspace.registerLoadedPage(0, 0, [normalizeRow(row(3, critical))]);
-  workspace.applyAnnotationCounts(1, 1);
+  workspace.applyFilteredFlagCount(1);
   assert.equal(get(workspace.filteredFlaggedCount), 1);
   gates[1].resolve();
   await safe;
   assert.equal(get(workspace.filteredFlaggedCount), 1);
-  assert.equal(get(workspace.flaggedCount), 2);
+  assert.equal(entries.get(2)?.flag, "safe");
   assert.equal(get(workspace.annotationRefreshRequested), 1);
   workspace.dispose();
 });
@@ -265,27 +261,25 @@ test("saving a note opened before a bulk edit cannot count a row outside the ref
   entries.set(2, { ...baseline, flag: "critical" });
   workspace.observeAnnotations({ revision: 1 });
   workspace.resultToken.set("empty");
-  workspace.applyAnnotationCounts(1, 0);
+  workspace.applyFilteredFlagCount(0);
 
   const save = workspace.saveAnnotation(id, opened, { memo: "new note" });
   gates[0].resolve();
   await save;
   assert.equal(get(workspace.filteredFlaggedCount), 0);
-  assert.equal(get(workspace.flaggedCount), 1);
+  assert.equal(entries.get(2)?.flag, "critical");
   assert.equal(get(workspace.annotationRefreshRequested), 1);
   workspace.dispose();
 });
 
-test("a failed save after a filter change adjusts project counts without subtracting from new results", async () => {
+test("a failed save after a filter change does not subtract from new results", async () => {
   const state = setup("flag-scope-change");
   const save = state.workspace.setFlag(get(state.workspace.rowsCache).get(2)!, "critical");
   state.workspace.appliedFilters.set({ ...get(state.workspace.appliedFilters), search: "new scope" });
-  state.workspace.applyAnnotationCounts(0, 0);
-  assert.equal(get(state.workspace.flaggedCount), 1);
-  assert.equal(get(state.workspace.filteredFlaggedCount), 0);
+  state.workspace.applyFilteredFlagCount(1);
+  assert.equal(get(state.workspace.filteredFlaggedCount), 1);
   state.gates[0].reject(new Error("save failed")); await save;
-  assert.equal(get(state.workspace.flaggedCount), 0);
-  assert.equal(get(state.workspace.filteredFlaggedCount), 0);
+  assert.equal(get(state.workspace.filteredFlaggedCount), 1);
   state.workspace.dispose();
 });
 
@@ -300,18 +294,18 @@ for (const success of [true, false]) {
       else {
         state.workspace.invalidateViewRequests();
         if (change === "project") {
-          state.workspace.projectDetail.set({ project: { meta: { id: "other" } } } as LoadProjectResponse);
+          state.workspace.projectDetail.set(workspaceDetail("other", 250));
           state.workspace.currentProjectId.set("other");
         }
         state.workspace.rowsCache.set(new Map([[2, normalizeRow(row(2, { ...baseline, flag: "suspicious" }))]]));
-        state.workspace.flaggedCount.set(42);
+        state.workspace.filteredFlaggedCount.set(42);
       }
       if (success) state.gates[0].resolve(); else state.gates[0].reject(new Error("save failed"));
       await saving;
       if (change === "dispose") assert.equal(get(state.workspace.rowsCache).size, 0);
       else {
         assert.equal(get(state.workspace.rowsCache).get(2)?.flag, "suspicious");
-        assert.equal(get(state.workspace.flaggedCount), 42);
+        assert.equal(get(state.workspace.filteredFlaggedCount), 42);
       }
       assert.deepEqual(state.errors, success ? [] : [`Failed to save flag for origin.csv [${id}].`]);
       assert.equal(state.entries.get(2)?.flag, success ? "critical" : "");
@@ -355,7 +349,7 @@ test("recreating the same filter object preserves pending filtered counts withou
   const state = setup("flag-same-scope");
   const save = state.workspace.setFlag(get(state.workspace.rowsCache).get(2)!, "critical");
   state.workspace.appliedFilters.set(structuredClone(get(state.workspace.appliedFilters)));
-  state.workspace.applyAnnotationCounts(0, 0);
+  state.workspace.applyFilteredFlagCount(0);
   assert.equal(get(state.workspace.filteredFlaggedCount), 1);
   state.gates[0].resolve(); await save;
   assertAnnotation(state, "critical", 1);
@@ -372,7 +366,7 @@ for (const succeeds of [true, false]) {
     state.workspace.positionToRowIndex.set(new Map());
     // Production publishes fresh rows before reconciling committed counts.
     state.workspace.registerLoadedPage(0, 0, [normalizeRow(row())]);
-    state.workspace.applyAnnotationCounts(0, 0);
+    state.workspace.applyFilteredFlagCount(0);
     assertAnnotation(state, "critical", 1);
     if (succeeds) state.gates[0].resolve(); else state.gates[0].reject(new Error("save failed"));
     await save;
@@ -389,18 +383,16 @@ for (const initialFlag of ["", "critical"]) {
     ]));
     const before = initialFlag ? 2 : 1, after = initialFlag ? 1 : 2;
     workspace.observeAnnotations({ revision: 0 });
-    workspace.applyAnnotationCounts(before, before);
+    workspace.applyFilteredFlagCount(before);
     const saving = workspace.setFlag(get(workspace.rowsCache).get(2)!, "critical");
-    workspace.applyAnnotationCounts(before, before);
+    workspace.applyFilteredFlagCount(before);
     assert.equal(get(workspace.filteredFlaggedCount), after);
     workspace.observeAnnotations({ revision: 1 });
     workspace.registerLoadedPage(1, 250, [normalizeRow(row(250))]);
-    workspace.applyAnnotationCounts(after, after);
-    assert.equal(get(workspace.flaggedCount), after);
+    workspace.applyFilteredFlagCount(after);
     assert.equal(get(workspace.filteredFlaggedCount), after);
     gates[0].resolve();
     await saving;
-    assert.equal(get(workspace.flaggedCount), after);
     assert.equal(get(workspace.filteredFlaggedCount), after);
     assert.equal(get(workspace.annotationRefreshRequested), 1);
     workspace.dispose();
@@ -418,7 +410,7 @@ for (const externalFlag of ["critical", ""]) {
     const external = { ...baseline, flag: externalFlag, memo: "external note", tags: ["bulk"], bookmarked: false };
     state.entries.set(2, external);
     state.workspace.registerLoadedPage(0, 0, [normalizeRow(row(2, external))]);
-    state.workspace.applyAnnotationCounts(externalFlag ? 1 : 0, externalFlag ? 1 : 0);
+    state.workspace.applyFilteredFlagCount(externalFlag ? 1 : 0);
     assert.equal(get(state.workspace.rowsCache).get(2)?.memo, "draft");
     assert.equal(get(state.workspace.rowsCache).get(2)?.flag, externalFlag);
     assert.deepEqual(get(state.workspace.rowsCache).get(2)?.tags, ["bulk"]);
@@ -428,7 +420,6 @@ for (const externalFlag of ["critical", ""]) {
     assert.equal(cached.memo, external.memo);
     assert.deepEqual(cached.tags, external.tags);
     assert.equal(cached.bookmarked, false);
-    assert.equal(get(state.workspace.flaggedCount), externalFlag ? 1 : 0);
     assert.equal(get(state.workspace.filteredFlaggedCount), externalFlag ? 1 : 0);
     state.workspace.dispose();
   });
@@ -451,17 +442,15 @@ for (const externalFlag of ["critical", ""]) {
     state.entries.set(2, external);
     state.workspace.observeAnnotations({ revision: 2 });
     state.workspace.registerLoadedPage(0, 0, [normalizeRow(row(2, external))]);
-    state.workspace.applyAnnotationCounts(externalFlag ? 1 : 0, externalFlag ? 1 : 0);
+    state.workspace.applyFilteredFlagCount(externalFlag ? 1 : 0);
     oldReply.resolve({ entry: { ...baseline, flag: "safe" }, revision: 1, changed: true, flaggedRecords: 1 });
     await saving;
     assert.equal(get(state.workspace.rowsCache).get(2)?.flag, externalFlag);
     assert.equal(get(state.workspace.rowsCache).get(2)?.memo, "draft");
-    assert.equal(get(state.workspace.flaggedCount), externalFlag ? 1 : 0);
     assert.equal(get(state.workspace.filteredFlaggedCount), externalFlag ? 1 : 0);
     noteReply.reject(new Error("disk full")); await note;
     assert.equal(get(state.workspace.rowsCache).get(2)?.flag, externalFlag);
     assert.equal(get(state.workspace.rowsCache).get(2)?.memo, external.memo);
-    assert.equal(get(state.workspace.flaggedCount), externalFlag ? 1 : 0);
     assert.equal(get(state.workspace.filteredFlaggedCount), externalFlag ? 1 : 0);
     assert.equal(get(state.workspace.annotationRefreshRequested), 1);
     state.workspace.dispose();

@@ -122,7 +122,7 @@ test("a late annotation remains persisted by its backend but cannot repopulate a
   await updating;
   assert.equal(get(a.workspace.rowsCache).size, 0);
   assert.equal(get(b.workspace.rowsCache).get(2)?.cells.c1.text, "B");
-  assert.equal(get(b.workspace.flaggedCount), 0);
+  assert.equal(get(b.workspace.filteredFlaggedCount), 0);
   b.workspace.dispose();
 });
 
@@ -874,7 +874,7 @@ test("a late page cannot erase a successful annotation after its old cache page 
   await settle();
   assert.equal(pages.length, 2);
   assert.equal(get(workspace.rowsCache).has(2), false);
-  assert.equal(get(workspace.flaggedCount), 1, "a discarded page cannot publish its stale counts");
+  assert.equal(get(workspace.filteredFlaggedCount), 1, "a discarded page cannot publish its stale count");
   pages[1].resolve({ ...response(0, [{ ...row(2), flag: "critical" }]), annotated_total: 1, annotated_filtered: 1, annotation_revision: 1 });
   await loading;
   assert.equal(get(workspace.rowsCache).get(2)?.flag, "critical");
@@ -1014,11 +1014,16 @@ for (const succeeds of [false, true]) {
 
 test("annotation changes during viewport restoration retry before row and flag publication", async () => {
   const projectId = "annotation-restore-race", restoring = Promise.withResolvers<void>();
+  const summaries: number[] = [];
   let calls = 0, restores = 0;
   const { workspace, queries } = setup({ queryProjectRows: async () => {
     calls += 1;
-    return { ...response(0, [{ ...row(2), flag: calls === 1 ? "" : "critical" }]), annotated_total: calls - 1, annotation_revision: calls - 1 };
-  } }, projectId, 5199, { restoreViewport: async () => { if (++restores === 1) await restoring.promise; } });
+    return { ...response(0, [{ ...row(2), flag: calls === 1 ? "" : "critical" }]),
+      annotated_total: calls - 1, annotated_filtered: calls - 1, annotation_revision: calls - 1 };
+  } }, projectId, 5199, {
+    restoreViewport: async () => { if (++restores === 1) await restoring.promise; },
+    beginSummary: () => count => summaries.push(count),
+  });
   const loading = queries.applyFilters(filters(), false, true);
   await settle();
   markAnnotationsChanged(projectId);
@@ -1026,7 +1031,8 @@ test("annotation changes during viewport restoration retry before row and flag p
   await loading;
   assert.equal(calls, 2);
   assert.equal(get(workspace.rowsCache).get(2)?.flag, "critical");
-  assert.equal(get(workspace.flaggedCount), 1);
+  assert.equal(get(workspace.filteredFlaggedCount), 1);
+  assert.deepEqual(summaries, [1], "the obsolete count never reaches Recent");
   workspace.dispose(); forgetAnnotationVersion(projectId);
 });
 
@@ -1095,12 +1101,11 @@ for (const included of [true, false]) {
     await queries.applyFilters(filters("a different query"), true, true);
     assert.equal(requests, 1);
     assert.equal(get(workspace.rowsCache).has(2), false);
-    assert.equal(get(workspace.flaggedCount), 1);
+    assert.deepEqual(summaries, [0], "pending flags do not change Recent");
     assert.equal(get(workspace.filteredFlaggedCount), 0, "membership is unknown until committed recount");
     mutation.resolve({ entry: { flag: "critical", memo: null, tags: [], bookmarked: false }, revision: 1, changed: true, flaggedRecords: 1 });
     await saving; await settle();
     assert.equal(requests, 2);
-    assert.equal(get(workspace.flaggedCount), 1);
     assert.equal(get(workspace.filteredFlaggedCount), included ? 1 : 0);
     assert.deepEqual(summaries, [0, 1], "only committed counts reach Recent");
     assert.equal(get(workspace.rowsCache).has(2), false, "recount cannot repopulate an offscreen row");
@@ -1148,15 +1153,15 @@ test("an older durable annotation page retries even when no frontend annotation 
   await settle();
   await workspace.setFlag(get(workspace.rowsCache).get(2)!, "critical");
   pages[0].resolve({ ...response(0, [{ ...row(2), flag: "safe" }]),
-    annotated_total: 1, annotated_filtered: 1, annotation_revision: 1 });
+    annotated_total: 2, annotated_filtered: 2, annotation_revision: 1 });
   await settle();
   assert.equal(pages.length, 2);
   assert.equal(get(workspace.rowsCache).get(2)?.flag, "critical");
+  assert.equal(get(workspace.filteredFlaggedCount), 1);
   pages[1].resolve({ ...response(0, [{ ...row(2), flag: "critical" }]),
     annotated_total: 1, annotated_filtered: 1, annotation_revision: 2 });
   await loading;
   assert.equal(get(workspace.rowsCache).get(2)?.flag, "critical");
-  assert.equal(get(workspace.flaggedCount), 1);
   assert.equal(get(workspace.filteredFlaggedCount), 1);
   workspace.dispose();
 });
