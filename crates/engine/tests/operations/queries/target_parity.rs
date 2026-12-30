@@ -12,7 +12,9 @@ use uuid::Uuid;
 
 use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::condition::{Condition, Node, Op};
-use trivium_engine::ops::bulk::{bulk_preview, bulk_update, BulkAnnotatePayload};
+use trivium_engine::ops::bulk::{
+    bulk_preview, bulk_undo, bulk_update, BulkAnnotatePayload, BulkUndoPayload,
+};
 use trivium_engine::ops::export::{export_project, ExportProjectPayload};
 use trivium_engine::ops::rows::{
     locate_project_row, query_project_rows, LocateRowPayload, QueryRowsPayload, QuerySpec,
@@ -246,24 +248,37 @@ fn filtered_exceptions_apply_by_original_id_to_both_export_and_bulk() {
 }
 
 #[test]
-fn unfiltered_exceptions_bind_the_preview_and_skip_each_excluded_row_once() {
-    let (_root, store, id, _) = setup();
-    let mut bulk = bulk_payload(id, QuerySpec::default());
-    bulk.target = "filteredExcept".into();
-    bulk.patch.flag = Some("critical".into());
-    bulk.row_indices = Some(vec![20]);
-    assert!(bulk_preview(&store, bulk.clone()).is_err());
-    bulk.row_indices = Some(vec![19, 1, 6, 0, 6]);
-    let preview = bulk_preview(&store, bulk.clone()).unwrap();
-    assert_eq!(preview.count, 16);
-    let mut bulk = bulk.with_preview(preview.preview_token);
-    bulk.edit.row_indices = Some(vec![0, 1, 5, 19]);
-    assert!(bulk_update(&store, bulk.clone()).is_err());
-    bulk.edit.row_indices = Some(vec![0, 1, 6, 19]);
-    assert_eq!(bulk_update(&store, bulk).unwrap().updated, 16);
-    let mut critical = QuerySpec::default();
-    critical.filters.flag_filter = Some("critical".into());
-    assert_eq!(query_ids(&store, id, critical), (2..19).collect::<Vec<_>>());
+fn dense_exceptions_bind_the_preview_and_skip_each_excluded_row_once() {
+    let (_root, store, id, ids) = setup();
+    let mut sorted = spec(&ids);
+    sorted.filters = QueryFilters {
+        search: Some("-id:r18".into()),
+        ..Default::default()
+    };
+    let original = load_flags(&store.database_path(&id)).unwrap();
+    for (query, invalid, end) in [(QuerySpec::default(), 20, 19), (sorted, 18, 18)] {
+        let mut bulk = bulk_payload(id, query);
+        bulk.target = "filteredExcept".into();
+        bulk.patch.flag = Some("critical".into());
+        bulk.row_indices = Some(vec![invalid]);
+        assert!(bulk_preview(&store, bulk.clone()).is_err());
+        bulk.row_indices = Some(vec![19, 1, 6, 0, 6]);
+        let preview = bulk_preview(&store, bulk.clone()).unwrap();
+        assert_eq!(preview.count, end - 3);
+        let mut bulk = bulk.with_preview(preview.preview_token);
+        bulk.edit.row_indices = Some(vec![0, 1, 5, 19]);
+        assert!(bulk_update(&store, bulk.clone()).is_err());
+        bulk.edit.row_indices = Some(vec![0, 1, 6, 19]);
+        assert_eq!(bulk_update(&store, bulk).unwrap().updated, end - 3);
+        let mut critical = QuerySpec::default();
+        critical.filters.flag_filter = Some("critical".into());
+        assert_eq!(
+            query_ids(&store, id, critical),
+            (2..end).collect::<Vec<_>>()
+        );
+        bulk_undo(&store, BulkUndoPayload { project_id: id }).unwrap();
+        assert_eq!(load_flags(&store.database_path(&id)).unwrap(), original);
+    }
 }
 
 #[test]

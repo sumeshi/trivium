@@ -89,7 +89,7 @@ fn resolve_bulk_target(
 ) -> Result<BulkTarget, AppError> {
     job.check_cancelled()?;
     payload.patch.validate()?;
-    let ids = scope_rows(&payload.target, payload.row_indices.take(), expected)?;
+    let mut ids = scope_rows(&payload.target, payload.row_indices.take(), expected)?;
     let mut hash = Sha256::new();
     hash.update(payload.project_id.as_bytes());
     serde_json::to_writer(
@@ -107,12 +107,23 @@ fn resolve_bulk_target(
         "selection" => open()?.resolve(spec, MatchScope::Selected(expected, ids))?,
         "filtered" | "filteredExcept" => {
             let mut source = open()?.resolve(spec, MatchScope::Table(expected))?;
-            // Bind the reviewed order before treating a complete table as a range.
-            let total = source.meta.total_records;
-            if source.rows.len() == total && source.rows.reordered().is_some() {
-                if let Some(token) = &source.result_token {
-                    hash.update(token);
+            if let Some(token) = &source.result_token {
+                // Bind display order before discarding it for a compact bulk write.
+                hash.update(token);
+                let total = source.meta.total_records;
+                let count = source.rows.len();
+                let dense = total - total / 4;
+                if count == total {
                     source.rows = RowSet::all(total);
+                } else if source.rows.reordered().is_some() && count >= dense && !ids.is_empty() {
+                    // Deduplicate only if duplicates could change the representation.
+                    if ids.len() > count - dense {
+                        ids.sort_unstable();
+                        ids.dedup();
+                    }
+                    if ids.len() <= count - dense {
+                        source.rows = source.rows.in_source_order(total, job)?;
+                    }
                 }
             }
             if payload.target == "filteredExcept" {
@@ -125,6 +136,10 @@ fn resolve_bulk_target(
     hash.update(source.revision.identity);
     hash.update(source.annotation_version.to_bytes());
     let token = match &source.rows {
+        // Without exclusions the result token already covers every target row.
+        _ if payload.target == "filtered" && source.result_token.is_some() => {
+            format!("{:x}", hash.finalize())
+        }
         RowSet::Range { total, excluded } => {
             hash.update(b"all");
             hash.update((*total as u64).to_le_bytes());
