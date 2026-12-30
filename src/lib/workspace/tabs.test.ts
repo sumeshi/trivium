@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
-import { queueAnnotationWrite } from "../annotations/annotationWrites.ts";
 import { createProjectController } from "../stores/projects.ts";
 import { saveWorkspaceView, waitForWorkspaceSave } from "./session.ts";
 import type { Backend } from "../backend.ts";
@@ -341,6 +340,30 @@ test("a late datetime reset cannot replace a reopened tab's column kinds", async
   controller.dispose();
 });
 
+test("Recent and the active tab share the newest description in either reply order", async () => {
+  for (const detailFirst of [false, true]) {
+    for (const newerDetail of [false, true]) {
+      const list = Promise.withResolvers<ProjectListing>();
+      const read = Promise.withResolvers<LoadProjectResponse>();
+      const { controller } = fixture({ listProjects: () => list.promise, loadProject: () => read.promise });
+      const item = summary("a");
+      item.meta.description = "From Recent";
+      const loaded = detail("a");
+      loaded.project.meta.description = "From detail";
+      const opening = newerDetail ? undefined : controller.selectProject("a");
+      const listing = controller.loadProjects();
+      const active = opening ?? controller.selectProject("a");
+      const finishList = () => { list.resolve({ projects: [item], warnings: [] }); return listing; };
+      const finishRead = () => { read.resolve(loaded); return active; };
+      for (const finish of detailFirst ? [finishRead, finishList] : [finishList, finishRead]) await finish();
+      const expected = newerDetail ? "From detail" : "From Recent";
+      assert.equal(get(controller.state).projects[0].meta.description, expected);
+      assert.equal(get(controller.state).projectDetail?.project.meta.description, expected);
+      controller.dispose();
+    }
+  }
+});
+
 test("Recent accepts counts from a newer page but never from an older page, in either reply order", async () => {
   for (const pageFirst of [true, false]) {
     for (const newerPage of [false, true]) {
@@ -359,34 +382,6 @@ test("Recent accepts counts from a newer page but never from an older page, in e
       assert.equal(get(controller.state).projects[0].meta.flagged_records, newerPage ? 1 : 2);
       controller.dispose();
     }
-  }
-});
-
-test("Recent reads after earlier saves without following later edits or temporary tabs", async () => {
-  const { controller } = fixture();
-  await controller.loadProjects();
-  await controller.adoptTemporaryProject(summary("temp"), false);
-  const reply = Promise.withResolvers<void>();
-  const hold = Promise.withResolvers<void>();
-  const earlier = queueAnnotationWrite("a", async () => {
-    await reply.promise;
-    controller.updateSummary({ projectId: "a", flagged: 1 });
-  });
-  const temporary = queueAnnotationWrite("temp", () => hold.promise);
-  const listing = controller.loadProjects(true);
-  const later = queueAnnotationWrite("a", () => hold.promise);
-  try {
-    reply.resolve();
-    await earlier;
-    await new Promise(resolve => setImmediate(resolve));
-    const state = get(controller.state);
-    assert.equal(state.isLoadingProjects, false);
-    assert.equal(state.projects.find(p => p.meta.id === "a")?.meta.flagged_records, 0,
-      "a newer on-disk count supersedes the delayed save reply");
-  } finally {
-    hold.resolve();
-    await Promise.all([temporary, later, listing]);
-    controller.dispose();
   }
 });
 
@@ -702,7 +697,8 @@ test("an unreadable adjacent case does not prevent deleting the closed target an
 test("partial discovery shows readable cases and preserves an open unreadable case until a clean refresh", async () => {
   const warning = { project_id: "b", message: "Cannot read /projects/b: invalid database" };
   let listing: ProjectListing = { projects: [summary("a")], warnings: [warning] };
-  const { controller } = fixture({ listProjects: async () => listing });
+  const pending = Promise.withResolvers<LoadProjectResponse>();
+  const { controller } = fixture({ listProjects: async () => listing, loadProject: () => pending.promise });
   const refresh = async () => {
     await controller.loadProjects(true);
     return get(controller.state);
@@ -712,9 +708,15 @@ test("partial discovery shows readable cases and preserves an open unreadable ca
   assert.deepEqual(startup.projectWarnings, [warning]);
   listing = { projects: [summary("a"), summary("b")], warnings: [] };
   assert.deepEqual((await refresh()).projectWarnings, []);
-  await controller.selectProject("b");
-  const before = get(controller.state).projectDetail;
+  const opening = controller.selectProject("b");
   listing = { projects: [summary("c")], warnings: [warning] };
+  await refresh();
+  const loaded = detail("b");
+  loaded.project.meta.description = "New";
+  pending.resolve(loaded);
+  await opening;
+  const before = get(controller.state).projectDetail;
+  assert.equal(before?.project.meta.description, "New");
   const partial = await refresh();
   assert.deepEqual(partial.projects.map(project => project.meta.id), ["c", "b"]);
   assert.deepEqual(partial.openProjectIds, ["b"]);

@@ -291,6 +291,36 @@ await link;
 assert.deepEqual(jumps,[['b',4,true]]);
 `));
 
+test('Recent can open another tab during a held write and rechecks an overlapping count', () => runAppTest(String.raw`
+const entered=Promise.withResolvers(), reply=Promise.withResolvers();
+let count=0;
+mockIPC(async (command,args)=>{
+  if(command==='update_flag'){
+    entered.resolve();
+    await reply.promise;
+    return {flaggedRecords:1,revision:1,entry:{flag:'safe',tags:[],memo:null,bookmarked:false},
+      change:{previousFlag:'',flag:'safe',bookmarked:false,bookmarkChanged:false,tagsChanged:false}};
+  }
+  if(command==='list_projects')return {projects:[{meta:{...summary('a').meta,flagged_records:count}},summary('b')],warnings:[]};
+  if(command==='load_project')return detail(args.request.projectId);
+  if(command==='cancel_request_jobs')return;
+  throw Error(command);
+});
+await state.handleSelectProject('a');
+const saving=state.backend.updateFlag({projectId:'a',rowIndex:0,flag:'safe'});
+await entered.promise;
+const refresh=state.refreshRecent();
+await nextTurn();
+assert.equal(get(state.projectState).isLoadingProjects,false);
+await refresh;
+await state.handleSelectProject('b');
+app.$inject_state({sidebarOpen:true});await tick();
+count=2;
+reply.resolve();await saving;await nextTurn();await tick();
+assert.equal(get(state.projectState).selectedProjectId,'b');
+assert.equal(app.$capture_state().recentProjects.find(p=>p.meta.id==='a').meta.flagged_records,2);
+`));
+
 test('Recent shows committed flag counts after tab changes without scanning the project list', () => runAppTest(String.raw`
 await state.handleSelectProject('a');
 const {annotationVersions,invalidateAnnotationAnalyses,confirmAnnotationPage,markBulkAnnotationsChanged}=await import('./src/lib/annotations/annotationVersions.ts');

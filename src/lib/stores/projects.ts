@@ -1,5 +1,4 @@
 import { derived, get, writable } from "svelte/store";
-import { pendingAnnotationWrite } from "../annotations/annotationWrites.ts";
 import { createOwnedRequests } from "../workspace/requests.ts";
 import { errorMessage, isJobCancelled } from "../errors.ts";
 import { visibleLabel } from "../ipcValues.ts";
@@ -33,6 +32,15 @@ function dateTimeKinds(detail: LoadProjectResponse, formats: LoadProjectResponse
 function patchSummary<T extends RecentProject>(project: T, patch?: MetadataPatch): T {
   if (!patch || (Object.keys(patch) as (keyof MetadataPatch)[]).every(key => project.meta[key] === patch[key])) return project;
   return { ...project, meta: { ...project.meta, ...patch } };
+}
+
+function withListedDescription(value: ProjectsState): ProjectsState {
+  const detail = value.projectDetail;
+  if (!detail) return value;
+  const listed = value.projects.find(item => item.meta.id === detail.project.meta.id);
+  if (!listed || listed.temporary) return value;
+  const project = patchSummary(detail.project, { description: listed.meta.description });
+  return project === detail.project ? value : { ...value, projectDetail: { ...detail, project } };
 }
 
 function remainingWarnings(warnings: ProjectListing["warnings"], removed: ReadonlySet<string>) {
@@ -129,6 +137,7 @@ export function createProjectController(backend: Backend, {
   }
 
   let listGeneration = 0;
+  let activeListing = 0;
   let pendingListEdits: ListEdits | null = null;
   let importRequestId: string | null = null;
   let refreshDuringImport: (() => void) | null = null;
@@ -267,21 +276,11 @@ export function createProjectController(backend: Backend, {
     if (get(state).projectsLoaded && !force) return;
     refreshDuringImport?.();
     const edits = { patches: new Map<string, MetadataPatch>(), removed: new Set<string>() };
+    listGeneration++;
     pendingListEdits = edits;
     state.update((value) => ({ ...value, isLoadingProjects: true, projectWarnings: [] }));
     let replacement: Promise<boolean> | undefined;
     try {
-      const pending: Promise<void>[] = [];
-      for (const project of get(state).projects) {
-        if (project.temporary) continue;
-        const write = pendingAnnotationWrite(project.meta.id);
-        if (write) pending.push(write);
-      }
-      if (pending.length) await Promise.all(pending);
-      if (pendingListEdits !== edits) return;
-      // The upcoming disk read already includes any commits received while waiting.
-      edits.patches.clear();
-      listGeneration++;
       const listing = await backend.listProjects();
       if (pendingListEdits !== edits) return;
       replacement = applyListing(listing, edits);
@@ -311,6 +310,9 @@ export function createProjectController(backend: Backend, {
       ...temporary,
     ];
     const discovered = new Set(projects.map(project => project.meta.id));
+    const listedActive = current.selectedProjectId !== null && discovered.has(current.selectedProjectId)
+      && !temporaryIds.has(current.selectedProjectId);
+    if (listedActive) activeListing = listGeneration;
     // A draft may have been started while Recent was reading the directory.
     for (const id of current.openProjectIds) {
       if (!discovered.has(id) && (hasDraft(id) || (id === current.selectedProjectId && !canNavigate("automatic")))) {
@@ -328,7 +330,8 @@ export function createProjectController(backend: Backend, {
     if (current.selectedProjectId !== null && !discovered.has(current.selectedProjectId)) {
       return transition(openProjectIds[0] ?? null, update).ready;
     }
-    state.set({ ...current, ...update });
+    const next = { ...current, ...update };
+    state.set(listedActive ? withListedDescription(next) : next);
   }
 
   function transition(projectId: string | null, update: TabUpdate = {}) {
@@ -351,11 +354,15 @@ export function createProjectController(backend: Backend, {
   }
 
   function readDetail(projectId: string): Promise<boolean> {
+    const generation = listGeneration;
     const isCurrent = (): boolean => !disposed && detailRead === read && get(state).selectedProjectId === projectId;
     const read: Promise<boolean> = reads.runUntilCancelled("detail", backend, requestId => backend.loadProject(projectId, requestId))
       .then(loaded => {
         if (!loaded || !isCurrent()) return false;
-        state.update(value => ({ ...value, projectDetail: loaded, isLoadingDetail: false, detailError: "" }));
+        const next = { ...get(state), projectDetail: loaded, isLoadingDetail: false, detailError: "" };
+        state.set(generation < activeListing
+          ? withListedDescription(next)
+          : withSummary(next, projectId, { description: loaded.project.meta.description }, generation));
         return true;
       }, error => {
         if (!isCurrent()) return false;
@@ -732,11 +739,15 @@ export function createProjectController(backend: Backend, {
   }
 
   function updateSummary(payload: { projectId: string; flagged: number } | { projectId: string; description: string | null }) {
-    const id = payload.projectId;
     const patch = "flagged" in payload ? { flagged_records: payload.flagged } : { description: payload.description };
     const value = get(state);
+    const next = withSummary(value, payload.projectId, patch, listGeneration);
+    if (next !== value) state.set(next);
+  }
+
+  function withSummary(value: ProjectsState, id: string, patch: MetadataPatch, generation: number) {
     // Even an unchanged value may supersede an older listing still in flight.
-    const patches = pendingListEdits?.patches;
+    const patches = generation === listGeneration ? pendingListEdits?.patches : undefined;
     patches?.set(id, { ...patches.get(id), ...patch });
     let { projectDetail } = value;
     if (projectDetail?.project.meta.id === id) {
@@ -745,11 +756,11 @@ export function createProjectController(backend: Backend, {
     }
     const listed = value.projects.find(item => item.meta.id === id);
     const updated = listed && patchSummary(listed, patch);
-    if (projectDetail === value.projectDetail && updated === listed) return;
-    state.set({
+    if (projectDetail === value.projectDetail && updated === listed) return value;
+    return {
       ...value, projectDetail,
       projects: updated && updated !== listed ? value.projects.map(item => item === listed ? updated : item) : value.projects,
-    });
+    };
   }
 
   function dispose() {

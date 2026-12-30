@@ -323,6 +323,7 @@ class PendingRequests {
 }
 
 class NativeBackend {
+  private recentReads = 0;
   private readonly pendingAnalysisReads = new PendingRequests();
   private readonly pendingExports = new PendingRequests();
 
@@ -357,6 +358,7 @@ class NativeBackend {
   }
 
   listProjects(): Promise<ProjectListing> {
+    this.recentReads++;
     return invoke("list_projects");
   }
 
@@ -645,6 +647,7 @@ class NativeBackend {
     };
     return queueAnnotationWrite(snapshot.projectId, async () => {
       const before = currentAnnotationVersion(snapshot.projectId);
+      const recent = this.recentReads;
       const { change, tagMatchChanged, ...result } = await invoke<Wire.UpdateFlagResponse>("update_flag", {
         payload: {
           projectId: snapshot.projectId,
@@ -654,12 +657,14 @@ class NativeBackend {
           ...fields,
         },
       }).catch(error => rethrowConflict([snapshot.projectId], error));
+      // A concurrent listing may already contain a later commit. Let Recent recheck the count.
+      const commit = recent === this.recentReads ? result : { ...result, flaggedRecords: undefined };
       if (change) {
         // A queued edit may complete after the user has applied a different filter.
         const event = tagMatchChanged === false ? { ...change, unchangedTagsFor: tagFilter?.filters } : change;
-        markAnnotationsChanged(snapshot.projectId, event, result, before);
+        markAnnotationsChanged(snapshot.projectId, event, commit, before);
       } else {
-        observeUnchangedWrite(snapshot.projectId, result, before);
+        observeUnchangedWrite(snapshot.projectId, commit, before);
       }
       return { ...result, changed: Boolean(change) };
     }, {
