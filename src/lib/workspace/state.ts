@@ -182,7 +182,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   } = pages;
 
   function registerLoadedPage(page: number, offset: number, rows: CachedRow[]): void {
-    const reconciled = rows.map(row => reconcileRow(row, true));
+    const reconciled = pendingAnnotations.size ? rows.map(row => reconcileRow(row, true)) : rows;
     registerPage(page, offset, reconciled);
     const detail = get(expandedCell);
     if (detail) {
@@ -253,28 +253,27 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
 
   interface PendingAnnotation {
     confirmed: FlagEntry;
-    patches: Map<number, AnnotationPatch>;
+    patches: Set<AnnotationPatch>;
     displayedFlag: string;
     snapshot: AnnotationSnapshot;
     scopeKey?: string;
   }
   // Retain only annotation fields for rows with outstanding saves, never row data.
   const pendingAnnotations = new Map<number, PendingAnnotation>();
-  let annotationSequence = 0;
   let lastSnapshot: AnnotationSnapshot = { revision: -1 };
   const annotationRefreshRequested = writable(0);
   const requestAnnotationRefresh = () => annotationRefreshRequested.update(value => value + 1);
   let needsAnnotationRefresh = false;
   const annotationBlockedPages = new Set<number>();
 
-  function annotationEntry(row: CachedRow): FlagEntry {
-    return { flag: normalizeFlag(row.flag), memo: row.memo,
-      tags: [...(row.tags ?? [])], bookmarked: row.bookmarked ?? false };
+  function annotationEntry(entry: FlagEntry | null): FlagEntry {
+    return { flag: normalizeFlag(entry?.flag), memo: entry?.memo ?? "",
+      tags: [...(entry?.tags ?? [])], bookmarked: entry?.bookmarked ?? false };
   }
 
   function pendingEntry(state: PendingAnnotation): FlagEntry {
-    let entry = { ...state.confirmed };
-    for (const { add_tags, remove_tags, ...patch } of state.patches.values()) {
+    let entry = state.confirmed;
+    for (const { add_tags, remove_tags, ...patch } of state.patches) {
       entry = { ...entry, ...patch };
       if (add_tags?.length) {
         const tags = [...entry.tags];
@@ -416,19 +415,17 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     if (!state) {
       const open = detailForRow(rowIndex);
       const cached = get(rowsCache).get(rowIndex);
-      const baseline = open?.row ?? cached ?? row;
+      const confirmed = annotationEntry(open?.row ?? cached ?? row);
       state = {
-        confirmed: annotationEntry(baseline),
-        patches: new Map(), displayedFlag: normalizeFlag(baseline.flag),
+        confirmed, patches: new Set(), displayedFlag: confirmed.flag,
         snapshot: open?.annotationSnapshot ?? lastSnapshot,
         // An editor may still hold a row that has left the result.
         scopeKey: cached ? annotationScopeKey() : undefined,
       };
       pendingAnnotations.set(rowIndex, state);
     }
-    const sequence = ++annotationSequence;
     const snapshot = structuredClone(patch);
-    state.patches.set(sequence, snapshot);
+    state.patches.add(snapshot);
     publishAnnotation(rowIndex, state);
     const isCurrent = () => !disposed && get(viewGeneration) === generation
       && get(projectDetail)?.project.meta.id === projectId && pendingAnnotations.get(rowIndex) === state;
@@ -451,11 +448,10 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
       const ownEdit = updated.changed && followsSnapshot(lastSnapshot, updated);
       const current = before === lastSnapshot || sameSnapshot(committed, lastSnapshot) || ownEdit;
       if (current) {
-        state.confirmed = { flag: normalizeFlag(updated.entry?.flag), memo: updated.entry?.memo ?? "",
-          tags: [...(updated.entry?.tags ?? [])], bookmarked: updated.entry?.bookmarked ?? false };
+        state.confirmed = annotationEntry(updated.entry);
         state.snapshot = committed;
       }
-      state.patches.delete(sequence);
+      state.patches.delete(snapshot);
       publishAnnotation(rowIndex, state);
       if (current) {
         if (observeAnnotations(committed, { ownEdit })) {
@@ -469,7 +465,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
       return true;
     } catch (error) {
       if (isCurrent()) {
-        state.patches.delete(sequence);
+        state.patches.delete(snapshot);
         publishAnnotation(rowIndex, state);
         if (!options.isAttached || options.isAttached()) throw error;
       }

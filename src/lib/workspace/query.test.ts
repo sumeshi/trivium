@@ -3,7 +3,8 @@ import { test, type TestContext } from "node:test";
 import { setImmediate as settle } from "node:timers/promises";
 import { get, type Readable } from "svelte/store";
 import type { Backend, LocateProjectRowResponse, QueryProjectRowsArgs, QueryProjectRowsResponse } from "../backend.ts";
-import type { LoadProjectResponse } from "../types.ts";
+import { workspaceDetail } from "../../../tests/ui/projectFixture.ts";
+import { emptyFilters } from "../filters/searchScope.ts";
 import { PAGE_SIZE } from "../table/state.ts";
 import { tableColumnLayout } from "../columns/columnWindow.ts";
 import { createWorkspaceController } from "./controller.ts";
@@ -16,38 +17,48 @@ import { applyPresetView } from "../presets/presetView.ts";
 
 const TOTAL = PAGE_SIZE * 100;
 
-function setup(columns = ["c1"]) {
-  const calls: Array<{ page: number; args: QueryProjectRowsArgs; resolve: (matching?: number[], token?: string, readsTags?: boolean) => void }> = [];
+function textCell(text: string) {
+  return { kind: "string" as const, text, length: Array.from(text).length, truncated: false };
+}
+
+function queryFixture(id: string, columns: string[], queryProjectRows: Backend["queryProjectRows"], hidden: string[] = []) {
   const notices: string[] = [], cancelled: string[] = [];
-  let active = 0, maximumActive = 0;
   const backend = {
-    queryProjectRows: (args: QueryProjectRowsArgs) => {
-      const offset = args.offset ?? 0;
-      active += 1;
-      maximumActive = Math.max(maximumActive, active);
-      return new Promise<QueryProjectRowsResponse>((resolve) => {
-        let resolved = false;
-        calls.push({ page: offset / PAGE_SIZE, args, resolve: (matching, result_token, reads_tags) => {
-          if (resolved) return;
-          resolved = true;
-          active -= 1;
-          resolve({ offset, result_token, reads_tags, rows: [{ row_index: offset, cells: { c1: { truncated: false, length: Array.from(String(offset)).length,  kind: "string", text: String(offset) } },
-            flag: "", memo: "", tags: [], bookmarked: false }], total_rows: TOTAL,
-            total_filtered_rows: TOTAL, annotated_total: 0, annotated_filtered: 0, annotation_revision: 0,
-            ...(matching ? { matching_selected_row_ids: matching } : {}) });
-        } });
-      });
-    },
-    cancelRequest: async (id: string) => { cancelled.push(id); return 1; },
+    queryProjectRows,
+    cancelRequest: async (requestId: string) => { cancelled.push(requestId); return 1; },
   } as Backend;
   const workspace = createWorkspaceController();
-  workspace.currentProjectId.set("queue-test");
-  workspace.projectDetail.set({ project: { meta: { id: "queue-test", total_records: TOTAL } },
-    columns } as unknown as LoadProjectResponse);
-  const queries = createWorkspaceQuery(workspace, { backend, isReady: () => true,
-    restoreViewport: async () => {},
-    notify: (message) => notices.push(message) });
-  queries.initialize({ search: "", flagFilter: "all", bookmarkedOnly: false, searchColumns: [], condition: null });
+  workspace.currentProjectId.set(id);
+  workspace.projectDetail.set({ ...workspaceDetail(id, TOTAL), columns });
+  workspace.hiddenColumns.set(new Set(hidden));
+  const queries = createWorkspaceQuery(workspace, {
+    backend, isReady: () => true, restoreViewport: async () => {}, notify: message => notices.push(message),
+  });
+  queries.initialize(emptyFilters());
+  return { workspace, queries, backend, notices, cancelled };
+}
+
+function setup(columns = ["c1"]) {
+  const calls: Array<{ page: number; args: QueryProjectRowsArgs; resolve: (matching?: number[], token?: string, readsTags?: boolean) => void }> = [];
+  let active = 0, maximumActive = 0;
+  const { workspace, queries, notices, cancelled } = queryFixture("queue-test", columns, args => {
+    const offset = args.offset ?? 0;
+    active += 1;
+    maximumActive = Math.max(maximumActive, active);
+    return new Promise<QueryProjectRowsResponse>(resolve => {
+      let resolved = false;
+      calls.push({ page: offset / PAGE_SIZE, args, resolve: (matching, result_token, reads_tags) => {
+        if (resolved) return;
+        resolved = true;
+        active -= 1;
+        const cells = { c1: textCell(String(offset)) };
+        resolve({ offset, result_token, reads_tags, rows: [{ row_index: offset, cells,
+          flag: "", memo: "", tags: [], bookmarked: false }], total_rows: TOTAL,
+          total_filtered_rows: TOTAL, annotated_total: 0, annotated_filtered: 0, annotation_revision: 0,
+          ...(matching ? { matching_selected_row_ids: matching } : {}) });
+      } });
+    });
+  });
   workspace.totalFilteredRows.set(TOTAL);
   const show = (page: number) => queries.ensureRangeLoaded(page * PAGE_SIZE, page * PAGE_SIZE + 40);
   const pages = () => calls.map((call) => call.page);
@@ -633,28 +644,22 @@ test("a stale annotation prefetch yields its slot to the current visible page in
 
 function queryStateSetup(columns = ["c1"], hiddenColumns: string[] = []) {
   const calls: Array<{ args: QueryProjectRowsArgs; resolve: (count?: number, revision?: number, rowShift?: number, matching?: number[]) => void; reject: (message: string) => void }> = [];
-  const notices: string[] = [], cancelled: string[] = [];
-  const workspace = createWorkspaceController();
-  workspace.currentProjectId.set("query-state");
-  workspace.projectDetail.set({ project: { meta: { id: "query-state", total_records: TOTAL } },
-    columns } as unknown as LoadProjectResponse);
-  workspace.hiddenColumns.set(new Set(hiddenColumns));
-  const backend = { queryProjectRows: (args: QueryProjectRowsArgs) => new Promise<QueryProjectRowsResponse>((resolve, reject) => {
+  const state = queryFixture("query-state", columns, args => new Promise((resolve, reject) => {
     calls.push({ args, reject: message => reject(new Error(message)), resolve: (count = TOTAL, revision = 0, rowShift = 0, matching) => {
       const offset = args.offset ?? 0;
-      resolve({ offset, rows: count > offset ? [{ row_index: offset + rowShift, cells: Object.fromEntries((args.pageColumns ?? columns)
-        .map(column => [column, { truncated: false, length: Array.from(column === "c1" ? args.search || "source" : column + " source").length,  kind: "string", text: column === "c1" ? args.search || "source" : column + " source" }])),
+      const cells = Object.fromEntries((args.pageColumns ?? columns).map(column => {
+        const text = column === "c1" ? args.search || "source" : column + " source";
+        return [column, textCell(text)];
+      }));
+      resolve({ offset, rows: count > offset ? [{ row_index: offset + rowShift, cells,
         flag: "", memo: "", tags: [], bookmarked: Boolean(args.bookmarkedOnly) }] : [], total_rows: TOTAL,
         total_filtered_rows: count, annotated_total: 0, annotated_filtered: 0, annotation_revision: revision,
         ...(args.bookmarkedOnly ? { result_token: "rows-" + revision } : {}),
         ...(matching ? { matching_selected_row_ids: matching } : {}) });
     } });
-  }), cancelRequest: async (requestId: string) => { cancelled.push(requestId); return 1; } } as unknown as Backend;
-  const queries = createWorkspaceQuery(workspace, { backend, isReady: () => true,
-    restoreViewport: async () => {}, notify: message => notices.push(message) });
-  const filters = (search = "") => ({ search, flagFilter: "all" as const, bookmarkedOnly: false, searchColumns: [], condition: null });
-  queries.initialize(filters());
-  return { workspace, queries, backend, calls, notices, cancelled, filters };
+  }), hiddenColumns);
+  const filters = (search = "") => ({ ...emptyFilters(), search });
+  return { ...state, calls, filters };
 }
 
 function queryPayload(args: QueryProjectRowsArgs) {

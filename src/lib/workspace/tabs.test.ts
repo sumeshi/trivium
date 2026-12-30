@@ -5,15 +5,10 @@ import { createProjectController } from "../stores/projects.ts";
 import { saveWorkspaceView, waitForWorkspaceSave } from "./session.ts";
 import type { Backend } from "../backend.ts";
 import type { LoadProjectResponse, ProjectListing, ProjectSummary, ViewState } from "../types.ts";
+import { workspaceDetail } from "../../../tests/ui/projectFixture.ts";
 
-function summary(id: string): ProjectSummary {
-  return { meta: { description: null, source_sha256: null, source_format: null, source_size: null, source_path: null, created_with_version: "0.8.0", has_json_types: false, columns: [], id, name: id, source_file_name: `${id}.csv`, created_at: "2026-11-11",
-    total_records: 100, flagged_records: 0 } };
-}
-
-function detail(id: string): LoadProjectResponse {
-  return { project: summary(id), columns: ["c1"], column_max_chars: {}, column_kinds: {}, iocs: [] };
-}
+const detail = (id: string) => workspaceDetail(id, 100, `${id}.csv`);
+const summary = (id: string) => detail(id).project;
 
 function fixture(overrides: Partial<Backend> = {}) {
   let deleted = 0;

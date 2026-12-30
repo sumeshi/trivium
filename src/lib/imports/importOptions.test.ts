@@ -75,37 +75,95 @@ test('one import batch snapshots its recovery choices and keeps CSV header setti
   f.controller.dispose();
 });
 
-test('a failed recovery import keeps its choices for retry and explicit reset clears them', async () => {
-  const f = fixture();
-  f.controller.setPendingFiles(['/evidence/broken.csv']);
-  const options: ImportOptions = { encoding: 'utf-16le', hasHeaders: false, recover: true };
-  f.controller.setPendingImportOptions(options);
-  f.fail(true);
-  const failed = await f.controller.createProjects();
-  assert.equal(failed.failures.length, 1);
-  assert.deepEqual(get(f.controller.state).pendingImportOptions, options);
-  f.fail(false);
-  await f.controller.createProjects();
-  assert.deepEqual(f.calls.at(-1)?.importOptions, options);
-  assert.deepEqual(get(f.controller.state).pendingImportOptions, defaultImportOptions());
-  f.controller.dispose();
+test('annotation restoration is opt-in for CSV and never carried to another selected file', async () => {
+  const { controller, calls } = fixture();
+  assert.equal(get(controller.state).pendingRestoreAnnotations, false);
+  controller.setPendingRestoreAnnotations(true);
+  assert.equal(get(controller.state).pendingRestoreAnnotations, false);
+  controller.setPendingFiles(['/source/ordinary.csv']);
+  await controller.createProjects();
+  assert.equal(calls.at(-1)?.restoreAnnotations, false);
+  controller.setPendingFiles(['C:\\export.CSV']);
+  controller.setPendingRestoreAnnotations(true);
+  assert.equal(get(controller.state).pendingRestoreAnnotations, true);
+  await controller.createProjects();
+  assert.equal(calls.at(-1)?.restoreAnnotations, true);
+  assert.equal(get(controller.state).pendingRestoreAnnotations, false);
+  for (const next of ['/source/other.csv', '/source/data.json', '/source/data.jsonl', '/source/data.ndjson']) {
+    controller.setPendingFiles(['/source/export.csv']);
+    controller.setPendingRestoreAnnotations(true);
+    controller.setPendingFiles([next]);
+    assert.equal(get(controller.state).pendingRestoreAnnotations, false);
+    if (!next.endsWith('.csv')) controller.setPendingRestoreAnnotations(true);
+    await controller.createProjects();
+    assert.equal(calls.at(-1)?.restoreAnnotations, false);
+  }
+  controller.dispose();
 });
 
-test('native creation passes the explicit import options and leaves older callers defaulted by the engine', async () => {
+test('failed imports retain the selected options for retry, while reset and disposal clear them', async () => {
+  const { controller, calls, fail } = fixture();
+  const path = '/source/export.csv';
+  const initial = get(controller.state);
+  const options: ImportOptions = { encoding: 'utf-16le', hasHeaders: false, recover: true };
+  for (const restore of [false, true]) {
+    controller.setPendingFiles([path]);
+    if (restore) controller.setPendingRestoreAnnotations(true);
+    else controller.setPendingImportOptions(options);
+    const expected = restore ? defaultImportOptions() : options;
+    fail(true);
+    const failed = await controller.createProjects();
+    assert.equal(failed.failures.length, 1);
+    assert.equal(failed.failures[0].message, 'Unreadable source record');
+    const pending = get(controller.state);
+    assert.deepEqual(pending.pendingFilePaths, [path]);
+    assert.deepEqual(pending.pendingImportOptions, expected);
+    assert.equal(pending.pendingRestoreAnnotations, restore);
+    fail(false);
+    await controller.createProjects();
+    assert.deepEqual(calls.at(-1)?.importOptions, expected);
+    assert.equal(calls.at(-1)?.restoreAnnotations, restore);
+    assert.deepEqual(get(controller.state).pendingImportOptions, defaultImportOptions());
+  }
+  for (const clear of [controller.resetPending, controller.dispose]) {
+    controller.setPendingFiles([path]);
+    controller.setPendingRestoreAnnotations(true);
+    controller.pendingDescription.set('review');
+    clear();
+    assert.equal(get(controller.state).pendingRestoreAnnotations, false);
+    assert.equal(get(controller.pendingDescription), '');
+  }
+  assert.deepEqual(get(controller.state), initial);
+});
+
+test('native import and preview forward explicit options and leave restoration off by default', async () => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
   Object.defineProperty(globalThis, 'window', { value: {}, configurable: true });
-  const payloads: Record<string, unknown>[] = [];
+  const calls: { command: string; payload: Record<string, unknown> }[] = [];
   mockIPC((command, args) => {
-    assert.equal(command, 'create_project');
-    payloads.push((args as { payload: Record<string, unknown> }).payload);
+    const { payload } = args as { payload: Record<string, unknown> };
+    calls.push({ command, payload });
     return {};
   });
   try {
     const backend = createBackend();
+    const path = '/source/export.csv';
+    for (const restoreAnnotations of [undefined, true, false]) {
+      await backend.createProject({ path, delimiter: '\t', restoreAnnotations });
+      await backend.previewImport({ path, restoreAnnotations });
+      assert.deepEqual(calls.map(call => call.command), ['create_project', 'preview_import']);
+      const [created, preview] = calls.splice(0);
+      assert.equal(created.payload.path, path);
+      assert.equal(created.payload.delimiter, '\t');
+      assert.equal(created.payload.restore_annotations, restoreAnnotations === true);
+      assert.equal(preview.payload.restore_annotations, restoreAnnotations || undefined);
+    }
+    const importOptions: ImportOptions = { encoding: 'utf-8', hasHeaders: true, recover: true };
     await backend.createProject({ path: '/evidence/log.jsonl' });
-    assert.equal(Object.hasOwn(payloads[0], 'importOptions'), false);
-    await backend.createProject({ path: '/evidence/log.jsonl', importOptions: { encoding: 'utf-8', hasHeaders: true, recover: true } });
-    assert.deepEqual(payloads[1].importOptions, { encoding: 'utf-8', hasHeaders: true, recover: true });
+    await backend.createProject({ path: '/evidence/log.jsonl', importOptions });
+    assert.deepEqual(calls.map(call => call.command), ['create_project', 'create_project']);
+    assert.equal(Object.hasOwn(calls[0].payload, 'importOptions'), false);
+    assert.deepEqual(calls[1].payload.importOptions, importOptions);
   } finally {
     clearMocks();
     if (previous) Object.defineProperty(globalThis, 'window', previous);

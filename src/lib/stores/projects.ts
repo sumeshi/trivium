@@ -83,6 +83,22 @@ function retainFiles<T>(settings: ReadonlyMap<string, T>, paths: readonly string
   return retained;
 }
 
+function importDraft(pendingFilePaths: string[] = [], pendingDelimiters = new Map<string, string>()) {
+  return {
+    pendingFilePaths, pendingDelimiters, pendingColumns: new Map<string, ImportColumns>(),
+    pendingImportOptions: defaultImportOptions(), pendingRestoreAnnotations: false, importFailures: [],
+  };
+}
+
+function initialProjectsState(): ProjectsState {
+  return {
+    projects: [], openProjectIds: [], selectedProjectId: null, projectDetail: null,
+    deletingProjectIds: new Set(), projectWarnings: [], detailError: "", reloadView: false,
+    isLoadingProjects: false, isLoadingDetail: false, projectsLoaded: false,
+    creating: false, cancellingImport: false, ...importDraft(),
+  };
+}
+
 export type NavigationMode = "automatic" | "explicit";
 
 interface ProjectNavigation {
@@ -117,14 +133,7 @@ export function createProjectController(backend: Backend, {
   let refreshDuringImport: (() => void) | null = null;
   const pendingDescription = writable("");
   const importProgress = writable<{ index: number; total: number; fileName: string } | null>(null);
-  const state = writable<ProjectsState>({
-    projects: [], openProjectIds: [], selectedProjectId: null, projectDetail: null,
-    isLoadingProjects: false, deletingProjectIds: new Set(), projectWarnings: [], isLoadingDetail: false, creating: false, cancellingImport: false,
-    projectsLoaded: false, detailError: "", reloadView: false, pendingFilePaths: [],
-    pendingDelimiters: new Map(), pendingColumns: new Map(), pendingRestoreAnnotations: false,
-    pendingImportOptions: defaultImportOptions(),
-    importFailures: [],
-  });
+  const state = writable(initialProjectsState());
   // Svelte republishes objects even when an unrelated import setting changes.
   function collection<K extends "projects" | "openProjectIds" | "deletingProjectIds">(key: K) {
     let previous: ProjectsState[K];
@@ -243,23 +252,13 @@ export function createProjectController(backend: Backend, {
     preview.reset();
     const pendingFilePaths = [...new Set(paths.filter((path) => path.length > 0))];
     state.update((value) => ({
-      ...value, pendingFilePaths,
-      pendingDelimiters: retainFiles(value.pendingDelimiters, pendingFilePaths),
-      pendingColumns: new Map(),
-      pendingImportOptions: defaultImportOptions(),
-      pendingRestoreAnnotations: false, importFailures: [],
+      ...value, ...importDraft(pendingFilePaths, retainFiles(value.pendingDelimiters, pendingFilePaths)),
     }));
   }
 
   function resetPending() {
     pendingDescription.set("");
-    columnReads.cancelAll();
-    preview.reset();
-    state.update((value) => ({
-      ...value, pendingFilePaths: [],
-      pendingDelimiters: new Map(), pendingColumns: new Map(), pendingRestoreAnnotations: false, importFailures: [],
-      pendingImportOptions: defaultImportOptions(),
-    }));
+    setPendingFiles([]);
   }
 
   async function loadProjects(force = false) {
@@ -752,13 +751,8 @@ export function createProjectController(backend: Backend, {
     preview.dispose();
     columnReads.dispose();
     importProgress.set(null);
-    state.update((value) => ({
-      ...value, projects: [], projectWarnings: [], openProjectIds: [], selectedProjectId: null,
-      projectDetail: null, isLoadingProjects: false, deletingProjectIds: new Set(), isLoadingDetail: false, detailError: "", reloadView: false,
-      pendingFilePaths: [], pendingDelimiters: new Map(), pendingColumns: new Map(), pendingRestoreAnnotations: false,
-      pendingImportOptions: defaultImportOptions(),
-      creating: false, cancellingImport: false, importFailures: [],
-    }));
+    pendingDescription.set("");
+    state.set(initialProjectsState());
   }
 
   function updateIocs(projectId: string, entries: readonly IocEntry[]) {

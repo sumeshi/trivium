@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
 import type { Backend, LocateProjectRowResponse, QueryProjectRowsArgs, QueryProjectRowsResponse, UpdateFlagResult } from "../backend.ts";
-import type { LoadProjectResponse, ProjectRow, QueryFilters } from "../types.ts";
+import type { ProjectRow, QueryFilters } from "../types.ts";
 import { normalizeRow, PAGE_SIZE } from "../table/state.ts";
 import { createWorkspaceController } from "./controller.ts";
 import { createWorkspaceQuery } from "./query.ts";
@@ -13,15 +13,10 @@ import { annotationVersions, markAnnotationsChanged, markBulkAnnotationsChanged,
 import { maxScrollTop, virtualWindow } from "../table/virtualScroll.ts";
 import { estimatePageBytes } from "../table/pageCache.ts";
 import { createWorkspaceView } from "./view.ts";
+import { workspaceDetail as detail } from "../../../tests/ui/projectFixture.ts";
 
 const filters = (search = ""): QueryFilters => ({ search, flagFilter: "all", bookmarkedOnly: false, searchColumns: [], condition: null });
-function detail(id: string, total = 5199): LoadProjectResponse {
-  return {
-    project: { meta: { description: null, source_sha256: null, source_file_name: null, source_format: null, source_size: null, source_path: null, created_with_version: "0.8.0", has_json_types: false, columns: [], id, name: id, created_at: "2026-11-11", total_records: total, flagged_records: 0 } },
-    columns: ["c1"], column_max_chars: {}, column_kinds: {},
-    iocs: [],
-  };
-}
+
 function row(id: number, text = String(id)): ProjectRow {
   return { row_index: id, cells: { c1: { kind: "string", text, truncated: false, length: [...text].length } }, flag: "", memo: "", tags: [], bookmarked: false };
 }
@@ -1209,7 +1204,7 @@ test("a source jump reads a hidden row without changing filters or applying a st
       return read.promise;
     },
   });
-  workspace.projectDetail.set({ ...detail("a"), columns: ["hidden", "c2", "c1"] });
+  workspace.projectDetail.set({ ...detail("a", 5199), columns: ["hidden", "c2", "c1"] });
   workspace.columnOrder.set(["hidden", "c1", "c2"]);
   workspace.hiddenColumns.set(new Set(["hidden"]));
   workspace.search.set("restricted");

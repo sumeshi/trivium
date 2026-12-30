@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
 import type { Backend } from "../backend.ts";
-import type { LoadProjectResponse, LoadViewStateResult, ViewState } from "../types.ts";
+import type { LoadViewStateResult, ViewState } from "../types.ts";
 import { createWorkspaceController } from "./controller.ts";
 import { createWorkspaceView } from "./view.ts";
 import { restoreView } from "./viewStateMapping.ts";
@@ -10,11 +10,10 @@ import { normalizeRow } from "../table/state.ts";
 import { ERROR_MESSAGES } from "../errors.ts";
 import { flushAllSaves } from "./saveDrain.ts";
 import type { SavedGroupPanel } from "../analysis/grouping.ts";
+import { workspaceDetail } from "../../../tests/ui/projectFixture.ts";
 
-function detail(id: string): LoadProjectResponse {
-  return { project: { meta: { description: null, source_sha256: null, source_file_name: null, source_format: null, source_size: null, source_path: null, created_with_version: "0.8.0", has_json_types: false, columns: [], id, name: id, created_at: "2026", total_records: 5199, flagged_records: 0 } }, columns: ["c1"], column_max_chars: {},
-    column_kinds: {}, iocs: [] };
-}
+const detail = (id: string) => workspaceDetail(id, 5199);
+
 function saved(search = "restored"): ViewState {
   return { search, searchColumns: ["c1"], flagFilter: "critical", bookmarkedOnly: true,
     condition: { type: "group", id: "root", kind: "and", collapsed: false, children: [] },

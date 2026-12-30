@@ -13,3 +13,10 @@ export function detail({ meta }: RecentProject): LoadProjectResponse {
     columns: [], column_max_chars: {}, column_kinds: {}, iocs: [],
   };
 }
+
+export function workspaceDetail(id: string, total: number, fileName: string | null = null): LoadProjectResponse {
+  const project = summary(id);
+  project.meta.source_file_name = fileName;
+  project.meta.total_records = total;
+  return { ...detail(project), columns: ["c1"] };
+}
