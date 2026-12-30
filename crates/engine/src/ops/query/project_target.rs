@@ -1,10 +1,6 @@
 use std::collections::HashMap;
-#[cfg(feature = "test-support")]
-use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
-#[cfg(feature = "test-support")]
-use uuid::Uuid;
 
 use super::{
     labels::unknown_sort_column,
@@ -28,68 +24,6 @@ use crate::{
 
 #[cfg(test)]
 mod tests;
-
-/// An operation-scoped snapshot. Only IDs/counts enter the bounded result
-/// cache; full annotation snapshots live only as long as the caller needs them.
-#[cfg(feature = "test-support")]
-pub struct ResolvedProjectTarget {
-    pub ids: Arc<Vec<usize>>,
-    pub annotated_total: usize,
-    pub annotated_filtered: usize,
-    pub flags: Arc<HashMap<usize, FlagEntry>>,
-    pub annotation_version: AnnotationVersion,
-}
-
-#[cfg(feature = "test-support")]
-pub fn resolve_project_target(
-    store: &ProjectsStore,
-    project_id: Uuid,
-    spec: &QuerySpec,
-    job: &JobContext,
-) -> Result<ResolvedProjectTarget, AppError> {
-    job.check_cancelled()?;
-    let crate::store::ProjectData { meta, revision, .. } = store.open_project_data(&project_id)?;
-    job.check_cancelled()?;
-    let mut spec = spec.clone();
-    spec.resolve_search_labels(&meta.columns)?;
-    job.check_cancelled()?;
-    let (flags, version) = storage::load_flag_snapshot(&store.database_path(&meta.id))?;
-    let total_rows = meta.total_records;
-    let flags = Arc::new(flags);
-    let annotated_total = super::target::count_flagged_rows(&flags, total_rows);
-    let (key, mut result) = resolve_population(
-        store,
-        &meta,
-        &spec,
-        QueryScope {
-            revision: &revision,
-            annotations: Some((&flags, version)),
-            within: None,
-        },
-        job,
-    )?;
-    let annotated_filtered = result.filtered_flag_count(
-        key.as_ref(),
-        version,
-        total_rows,
-        annotated_total,
-        |result| {
-            Ok(result
-                .ids
-                .iter()
-                .filter(|index| flags.get(index).is_some_and(FlagEntry::is_flagged))
-                .count())
-        },
-    )?;
-    revision.verify()?;
-    Ok(ResolvedProjectTarget {
-        ids: result.ids.into_ids(),
-        annotated_total,
-        annotated_filtered,
-        flags,
-        annotation_version: version,
-    })
-}
 
 pub(in crate::ops) struct QueryScope<'a> {
     pub revision: &'a DataRevision,
@@ -154,31 +88,30 @@ impl AnalysisQuery<'_> {
         expected: Option<&str>,
     ) -> Result<RowSet, AppError> {
         use crate::ops::row_set::SelectionMode;
-        let mode = SelectionMode::include(spec);
+        let unfiltered = is_unconditional_page(spec);
+        let mode = SelectionMode::Include { unfiltered };
         let total = self.meta.total_records;
-        let mut ids = if expected.is_none()
-            && rows.len() <= super::sparse_limit(total)
-            && !is_unconditional_page(spec)
-        {
-            let Some(cached) = self.cached(spec) else {
-                let mut ids = RowSet::all(total);
-                ids.select(rows, mode, self.job)?;
-                // A tokenless base keeps partial results out of the shared query cache.
-                let base = CachedResult::new(ids, 0, None);
-                let subset = self.ordered(spec, Some(&base))?;
-                if subset.ids.len() != base.ids.len() {
-                    return Err(AppError::StaleResult(
-                        crate::error::messages::SELECTION_CHANGED,
-                    ));
-                }
-                return Ok(subset.ids);
+        let mut ids =
+            if expected.is_none() && rows.len() <= super::sparse_limit(total) && !unfiltered {
+                let Some(cached) = self.cached(spec) else {
+                    let mut ids = RowSet::all(total);
+                    ids.select(rows, mode, self.job)?;
+                    // A tokenless base keeps partial results out of the shared query cache.
+                    let base = CachedResult::new(ids, 0, None);
+                    let subset = self.ordered(spec, Some(&base))?;
+                    if subset.ids.len() != base.ids.len() {
+                        return Err(AppError::StaleResult(
+                            crate::error::messages::SELECTION_CHANGED,
+                        ));
+                    }
+                    return Ok(subset.ids);
+                };
+                cached.ids
+            } else {
+                let result = self.ordered(spec, None)?;
+                crate::ops::analysis_data::check_result(result.result_token.as_deref(), expected)?;
+                result.ids
             };
-            cached.ids
-        } else {
-            let result = self.ordered(spec, None)?;
-            crate::ops::analysis_data::check_result(result.result_token.as_deref(), expected)?;
-            result.ids
-        };
         ids.select(rows, mode, self.job)?;
         Ok(ids)
     }

@@ -200,9 +200,7 @@ fn csv_and_jsonl_preserve_raw_values_and_share_cached_ids_without_mixing_annotat
         assert_eq!(unfiltered.ids.len(), if extension == "csv" { 2 } else { 4 });
 
         let scoped = condition(time, Op::Gt, "2026-11-07T16:02:03.000000001Z");
-        // This result is still among the two cached entries from the loop.
         let before = resolve_project_target(&store, id, &scoped, &job).unwrap();
-        assert_eq!(before.annotated_filtered, 0);
         common::annotate(&store, id, 1, AnnotationPatch {
                 flag: Some("critical".into()),
                 bookmarked: Some(true),
@@ -210,8 +208,7 @@ fn csv_and_jsonl_preserve_raw_values_and_share_cached_ids_without_mixing_annotat
             }).unwrap();
         let after = resolve_project_target(&store, id, &scoped, &job).unwrap();
         assert!(Arc::ptr_eq(&before.ids, &after.ids), "data-only query reran after annotation edit");
-        assert!(before.flags.is_empty(), "an old snapshot changed underneath its caller");
-        assert_eq!(after.flags.get(&1).unwrap().flag, "critical");
+        assert_eq!((before.annotated_total, before.annotated_filtered), (0, 0));
         assert_eq!((after.annotated_total, after.annotated_filtered), (1, 1));
         assert!(after.annotation_version.revision > before.annotation_version.revision);
 
@@ -220,16 +217,17 @@ fn csv_and_jsonl_preserve_raw_values_and_share_cached_ids_without_mixing_annotat
                 flag_filter: Some("critical".into()),
                 ..Default::default()
             });
-        let target = resolve_project_target(&store, id, &flagged, &job).unwrap();
-        assert_eq!(&*target.ids, &[1]);
+        let target = common::query(&store, id, flagged.clone());
+        assert_eq!(target.rows.len(), 1);
+        assert_eq!(target.rows[0].row_index, 1);
         assert!(!last_column_read_projection().contains(&common::id(&columns, if extension == "csv" { "big" } else { "/big" })), "annotation-only membership decoded an unrelated column");
         common::annotate(&store, id, 1, AnnotationPatch {
                 flag: Some("safe".into()),
                 ..Default::default()
             }).unwrap();
-        let changed = resolve_project_target(&store, id, &flagged, &job).unwrap();
-        assert!(changed.ids.is_empty(), "annotation-dependent IDs were reused after an edit");
-        assert_eq!(target.flags.get(&1).unwrap().flag, "critical");
+        let changed = common::query(&store, id, flagged);
+        assert!(changed.rows.is_empty(), "annotation-dependent IDs were reused after an edit");
+        assert_eq!(target.rows[0].flag, "critical");
         root.close().unwrap();
     }
 }

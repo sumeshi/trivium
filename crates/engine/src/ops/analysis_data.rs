@@ -28,7 +28,7 @@ use super::{
     logs::LogLiteral,
     projects::cached_column_kind,
     query::{self, QueryScope, QuerySpec},
-    row_set::{RowSet, SelectedRows, SelectionMode},
+    row_set::{RowIndex, RowSet, SelectedRows, SelectionMode},
 };
 
 pub(super) fn analysis_values<'a>(
@@ -387,14 +387,8 @@ pub(super) fn scoped_annotations(
             })?);
         }
     }
-    if let Some(range @ RowSet::Range { .. }) = rows {
-        return Ok(storage::load_matching_flags_on(tx, fields, |id| {
-            job.check_cancelled()?;
-            Ok(range.contains(id))
-        })?);
-    }
     let selected = rows
-        .map(|rows| SelectedRows::new(total, rows, job))
+        .map(|rows| RowIndex::new(total, rows, job))
         .transpose()?;
     Ok(storage::load_matching_flags_on(tx, fields, |id| {
         job.check_cancelled()?;

@@ -109,14 +109,6 @@ impl QuerySpec {
     }
 }
 
-#[cfg(feature = "test-support")]
-pub(super) fn count_flagged_rows(flags: &HashMap<usize, FlagEntry>, total_rows: usize) -> usize {
-    flags
-        .iter()
-        .filter(|(index, entry)| **index < total_rows && entry.is_flagged())
-        .count()
-}
-
 const UNFLAGGED: u8 = 8;
 const ALL_FLAGS: u8 = 1 | 2 | 4 | UNFLAGGED;
 

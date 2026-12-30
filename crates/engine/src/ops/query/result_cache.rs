@@ -8,10 +8,11 @@ use std::{collections::BTreeMap, mem::size_of, path::Path, sync::OnceLock};
 
 use crate::{
     error::AppError,
+    jobs::JobContext,
     models::ProjectMeta,
-    ops::row_set::RowSet,
+    ops::row_set::{RowIndex, RowSet},
     source_identity::DataRevision,
-    storage::{AnnotationVersion, CommittedAnnotation},
+    storage::{AnnotationRead, AnnotationVersion, CommittedAnnotation},
 };
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -19,7 +20,7 @@ use uuid::Uuid;
 use super::target::{is_unrestricted_flag_filter, QuerySpec};
 
 mod membership;
-use membership::{Index, Membership};
+use membership::Membership;
 mod refinement;
 pub(crate) use refinement::CachedRefinement;
 use refinement::Clauses;
@@ -35,7 +36,7 @@ const ENTRY_OVERHEAD_BYTES: usize =
 #[derive(Debug, Clone)]
 pub(crate) struct CachedResult {
     membership: Option<Membership>,
-    index: Option<std::sync::Arc<Index>>,
+    index: Option<std::sync::Arc<RowIndex>>,
     pub ids: RowSet,
     pub annotated_filtered: usize,
     pub result_token: Option<String>,
@@ -61,6 +62,22 @@ impl CachedResult {
     }
 
     pub(super) fn filtered_flag_count(
+        &mut self,
+        key: Option<&QueryCacheKey>,
+        read: &AnnotationRead<'_>,
+        total_rows: usize,
+        job: &JobContext,
+    ) -> anyhow::Result<usize> {
+        self.count_or_refresh(
+            key,
+            read.state.version,
+            total_rows,
+            read.state.flagged_count,
+            |result| result.recount_flags(read, total_rows, job),
+        )
+    }
+
+    fn count_or_refresh(
         &mut self,
         key: Option<&QueryCacheKey>,
         version: AnnotationVersion,
@@ -90,10 +107,14 @@ impl CachedResult {
     }
 }
 
+fn index_bytes(index: &RowIndex) -> usize {
+    2 * size_of::<usize>() + size_of::<RowIndex>() + index.heap_bytes()
+}
+
 fn entry_bytes(key: &QueryCacheKey, result: &CachedResult) -> usize {
     ENTRY_OVERHEAD_BYTES
         .saturating_add(result.ids.heap_bytes())
-        .saturating_add(result.index.as_deref().map_or(0, Index::heap_bytes))
+        .saturating_add(result.index.as_deref().map_or(0, index_bytes))
         .saturating_add(result.membership.as_ref().map_or(0, Membership::heap_bytes))
         .saturating_add(key.data_revision.path.as_os_str().len())
         .saturating_add(key.spec.heap_bytes())
@@ -261,7 +282,7 @@ impl ResultCache {
         result.annotated_filtered = filtered;
         // A count refresh must not displace a cached query.
         if let Some(index) = snapshot.index.as_ref().filter(|_| result.index.is_none()) {
-            let bytes = index.heap_bytes();
+            let bytes = index_bytes(index);
             if bytes <= self.max_bytes - self.total_bytes {
                 self.total_bytes += bytes;
                 result.index = Some(index.clone());

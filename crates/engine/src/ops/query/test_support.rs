@@ -1,12 +1,19 @@
 use super::{
     search::PreparedQuery,
     sort::sort_row_indices,
-    target::{count_flagged_rows, QuerySpec, RowMatcher},
+    target::{QuerySpec, RowMatcher},
 };
-use crate::{error::AppError, jobs::JobContext, models::FlagEntry};
+use crate::{
+    error::AppError, jobs::JobContext, models::FlagEntry, storage::AnnotationVersion,
+    store::ProjectsStore,
+};
 use polars::prelude::DataFrame;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc,
+};
+use uuid::Uuid;
 
 static RESOLVE_COUNT: AtomicU64 = AtomicU64::new(0);
 
@@ -75,6 +82,48 @@ pub fn resolve_target(
     Ok(ResolvedTarget {
         filtered,
         annotated_filtered,
-        annotated_total: count_flagged_rows(flags, df.height()),
+        annotated_total: flags
+            .iter()
+            .filter(|(index, entry)| **index < df.height() && entry.is_flagged())
+            .count(),
+    })
+}
+
+pub struct ResolvedProjectTarget {
+    pub ids: Arc<Vec<usize>>,
+    pub annotated_total: usize,
+    pub annotated_filtered: usize,
+    pub annotation_version: AnnotationVersion,
+}
+
+pub fn resolve_project_target(
+    store: &ProjectsStore,
+    project_id: Uuid,
+    spec: &QuerySpec,
+    job: &JobContext,
+) -> Result<ResolvedProjectTarget, AppError> {
+    job.check_cancelled()?;
+    let mut project = store.open_project_data(&project_id)?;
+    let mut spec = spec.clone();
+    spec.resolve_search_labels(&project.meta.columns)?;
+    let read = project.db.read_annotations()?;
+    let (key, mut result) = super::ordered_rows(
+        store,
+        &project.meta,
+        &project.revision,
+        &spec,
+        &read,
+        None,
+        job,
+    )?;
+    let annotated_filtered =
+        result.filtered_flag_count(key.as_ref(), &read, project.meta.total_records, job)?;
+    read.snapshot.verify()?;
+    project.revision.verify()?;
+    Ok(ResolvedProjectTarget {
+        ids: result.ids.into_ids(),
+        annotated_total: read.state.flagged_count,
+        annotated_filtered,
+        annotation_version: read.state.version,
     })
 }

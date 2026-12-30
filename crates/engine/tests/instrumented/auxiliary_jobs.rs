@@ -26,7 +26,8 @@ use trivium_engine::{
 };
 use uuid::Uuid;
 
-const FIXTURE_ROWS: usize = PROJECT_BATCH_ROWS * 3 + 17;
+const FIXTURE_ROWS: usize = PROJECT_BATCH_ROWS + 17;
+const WIDE_COLUMNS: usize = 100;
 
 struct Fixture {
     root: tempfile::TempDir,
@@ -37,10 +38,12 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
-        let root = tempfile::tempdir().unwrap();
-        let source = root.path().join("source.csv");
+        Self::with_rows(FIXTURE_ROWS)
+    }
+
+    fn with_rows(rows: usize) -> Self {
         let mut csv = String::from("key,time,extra\n");
-        for index in 0..FIXTURE_ROWS {
+        for index in 0..rows {
             csv.push_str(&format!(
                 "key-{},2025-01-01T00:00:00.{:09}Z,hidden-{}\n",
                 index % 5,
@@ -48,8 +51,26 @@ impl Fixture {
                 index
             ));
         }
+        Self::import(csv)
+    }
+
+    fn wide(rows: usize) -> Self {
+        let mut csv = String::from("time,key");
+        const EXTRA: usize = WIDE_COLUMNS - 2;
+        for column in 0..EXTRA {
+            csv.push_str(&format!(",c{column}"));
+        }
+        let cells = ",x".repeat(EXTRA);
+        for row in 0..rows {
+            csv.push_str(&format!("\n2025-01-01T00:00:00.{row:09}Z,same{cells}"));
+        }
+        Self::import(csv)
+    }
+
+    fn import(csv: String) -> Self {
+        let (root, store) = common::workspace();
+        let source = root.path().join("source.csv");
         fs::write(&source, csv).unwrap();
-        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
         let id = common::import(&store, &source);
         let ids = common::column_ids(&store, id);
         Self {
@@ -135,14 +156,14 @@ fn diff_checks_both_schemas_before_scanning_and_cancels_before_replacing_output(
 #[test]
 fn surrounding_scan_cancels_before_sort_or_wide_row_reads() {
     let _guard = common::serial();
-    let data = Fixture::new();
+    let data = Fixture::with_rows(2 * PROJECT_BATCH_ROWS + 17);
     reset_project_read_counters();
     let context = cancel_after_first_batch();
     let error = ops::surround::surrounding_rows_with_job(
         &data.store,
         SurroundingRowsPayload {
             project_id: data.id,
-            row_index: 12_000,
+            row_index: PROJECT_BATCH_ROWS + PROJECT_BATCH_ROWS / 2,
             column: data.time.clone(),
             mode: SurroundMode::Neighbors,
             count: 5,
@@ -255,44 +276,27 @@ fn bounded_duplicate_scan_preserves_ids_and_hidden_cells_across_batches() {
 #[test]
 fn non_paged_analysis_helpers_apply_a_total_result_budget() {
     let _guard = common::serial();
-    let root = tempfile::tempdir().unwrap();
-    let source = root.path().join("wide.csv");
-    let extra_columns = 98;
-    let rows = 2001;
-    let mut header = vec!["key".to_owned()];
-    header.extend((0..extra_columns).map(|index| format!("c{index}")));
-    let mut csv = header.join(",");
-    csv.push('\n');
-    for _ in 0..rows {
-        csv.push_str("same");
-        for _ in 0..extra_columns {
-            csv.push_str(",x");
-        }
-        csv.push('\n');
-    }
-    fs::write(&source, csv).unwrap();
-    let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
-    let id = common::import(&store, &source);
-    let key = common::id(&common::column_ids(&store, id), "key");
+    let rows = 200_000 / (1 + WIDE_COLUMNS) + 1;
+    let data = Fixture::wide(rows);
     let payload = || DupesPayload {
-        project_id: id,
-        columns: vec![key.clone()],
+        project_id: data.id,
+        columns: vec![data.key.clone()],
         mode: DupeMode::Duplicates,
     };
-    let error = ops::dupes::duplicate_rows(&store, payload()).unwrap_err();
+    let error = ops::dupes::duplicate_rows(&data.store, payload()).unwrap_err();
     assert!(error.to_string().contains("Result exceeds"), "{error}");
 
     // A bounded page for one projected column may populate the shared ID cache
     // above the full-result budget; the cached read_all path must reject it too.
     clear_result_cache();
     let page = ops::dupes::duplicate_rows_page(
-        &store,
+        &data.store,
         AnalysisRequest {
             selection: payload(),
             page: AnalysisPage {
                 offset: Some(0),
                 limit: Some(1),
-                page_columns: Some(vec![key.clone()]),
+                page_columns: Some(vec![data.key.clone()]),
             },
         },
         &JobContext::none(),
@@ -300,7 +304,7 @@ fn non_paged_analysis_helpers_apply_a_total_result_budget() {
     .unwrap();
     assert_eq!(page.rows.len(), 1);
     assert_eq!(page.total, rows);
-    let cached = ops::dupes::duplicate_rows(&store, payload()).unwrap_err();
+    let cached = ops::dupes::duplicate_rows(&data.store, payload()).unwrap_err();
     assert!(cached.to_string().contains("Result exceeds"), "{cached}");
     clear_result_cache();
 }
@@ -308,36 +312,14 @@ fn non_paged_analysis_helpers_apply_a_total_result_budget() {
 #[test]
 fn non_paged_analysis_helpers_return_results_above_one_page_cap() {
     let _guard = common::serial();
-    let root = tempfile::tempdir().unwrap();
-    let source = root.path().join("wide.csv");
-    let extra_columns = 98;
-    let rows = 1001;
-    let column_count = extra_columns + 2;
-    assert!(rows > 100_000 / (1 + column_count));
-
-    let mut header = vec!["time".to_owned(), "key".to_owned()];
-    header.extend((0..extra_columns).map(|index| format!("c{index}")));
-    let mut csv = header.join(",");
-    csv.push('\n');
-    for row in 0..rows {
-        csv.push_str(&format!("2025-01-01T00:00:00.{row:09}Z,same"));
-        for _ in 0..extra_columns {
-            csv.push_str(",x");
-        }
-        csv.push('\n');
-    }
-    fs::write(&source, csv).unwrap();
-    let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
-    let id = common::import(&store, &source);
-    let columns = common::column_ids(&store, id);
-    let key = common::id(&columns, "key");
-    let time = common::id(&columns, "time");
+    let rows = 100_000 / (1 + WIDE_COLUMNS) + 1;
+    let data = Fixture::wide(rows);
 
     let duplicates = ops::dupes::duplicate_rows(
-        &store,
+        &data.store,
         DupesPayload {
-            project_id: id,
-            columns: vec![key],
+            project_id: data.id,
+            columns: vec![data.key],
             mode: DupeMode::Duplicates,
         },
     )
@@ -349,11 +331,11 @@ fn non_paged_analysis_helpers_return_results_above_one_page_cap() {
     assert_eq!(duplicates.rows.last().unwrap().row_index, rows - 1);
 
     let neighbors = ops::surround::surrounding_rows(
-        &store,
+        &data.store,
         SurroundingRowsPayload {
-            project_id: id,
+            project_id: data.id,
             row_index: 0,
-            column: time,
+            column: data.time,
             mode: SurroundMode::Neighbors,
             count: u64::MAX,
         },

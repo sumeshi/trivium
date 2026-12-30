@@ -7,8 +7,8 @@ use crate::{
     jobs::JobContext,
     models::AnnotationChange,
     ops::{
-        query::{source_order, sparse_limit, target::AnnotationFilter},
-        row_set::SelectedRows,
+        query::{sparse_limit, target::AnnotationFilter},
+        row_set::{RowIndex, SelectedRows},
     },
     storage::{self, AnnotationVersion, CommittedAnnotation},
 };
@@ -19,35 +19,11 @@ pub(super) struct Membership {
     tags: Option<Arc<TagPredicate>>,
 }
 
-#[derive(Debug)]
-pub(super) enum Index {
-    Bitmap(SelectedRows),
-    Sparse(Vec<usize>),
-}
-
 impl Membership {
     pub(super) fn heap_bytes(&self) -> usize {
         self.tags.as_ref().map_or(0, |tags| {
             2 * size_of::<usize>() + size_of::<TagPredicate>() + tags.heap_bytes()
         })
-    }
-}
-
-impl Index {
-    pub(super) fn heap_bytes(&self) -> usize {
-        2 * size_of::<usize>()
-            + size_of::<Self>()
-            + match self {
-                Self::Bitmap(rows) => rows.heap_bytes(),
-                Self::Sparse(ids) => ids.capacity() * size_of::<usize>(),
-            }
-    }
-
-    fn contains(&self, row: usize) -> bool {
-        match self {
-            Self::Bitmap(rows) => rows.contains(row),
-            Self::Sparse(ids) => ids.binary_search(&row).is_ok(),
-        }
     }
 }
 
@@ -75,17 +51,13 @@ impl CachedResult {
         total: usize,
         job: &JobContext,
     ) -> Result<(), AppError> {
-        if let Some(ids) = self.ids.reordered().filter(|_| self.index.is_none()) {
-            self.index = Some(Arc::new(if SelectedRows::prefer_bitmap(total, ids.len()) {
-                Index::Bitmap(SelectedRows::from_ids(total, ids, job)?)
-            } else {
-                Index::Sparse(source_order(ids, job)?)
-            }));
+        if self.index.is_none() && self.ids.reordered().is_some() {
+            self.index = Some(Arc::new(RowIndex::new(total, &self.ids, job)?));
         }
         Ok(())
     }
 
-    pub(in crate::ops::query) fn recount_flags(
+    pub(super) fn recount_flags(
         &mut self,
         read: &storage::AnnotationRead<'_>,
         total: usize,
@@ -102,7 +74,9 @@ impl CachedResult {
             self.index_reordered(total, job)?;
             if let Some(index) = &self.index {
                 storage::count_matching_flags_on(&read.tx, |id| index.contains(id), job)?
-            } else if flags <= sparse_limit(self.ids.len()) {
+            } else if flags <= sparse_limit(self.ids.len())
+                || !SelectedRows::prefer_bitmap(total, self.ids.len())
+            {
                 storage::count_matching_flags_on(&read.tx, |id| self.ids.contains(id), job)?
             } else {
                 let rows = SelectedRows::new(total, &self.ids, job)?;

@@ -19,15 +19,16 @@ pub(crate) use page::page_projection;
 pub(super) use project_target::{
     ordered_rows, resolve_ordered, resolve_population, AnalysisQuery, QueryPlan, QueryScope,
 };
-#[cfg(feature = "test-support")]
-pub use project_target::{resolve_project_target, ResolvedProjectTarget};
 pub(crate) use result_cache::{cache_after_edit, cache_remove_project};
 pub use result_cache::{clear_result_cache, result_cache_stats, ResultCacheStats};
 pub(super) use sort::source_order;
 pub(crate) use sort::{apply_order, cancellable_order};
 pub use target::{QueryFilters, QuerySpec};
 #[cfg(feature = "test-support")]
-pub use test_support::{reset_resolve_count, resolve_count, resolve_target, ResolvedTarget};
+pub use test_support::{
+    reset_resolve_count, resolve_count, resolve_project_target, resolve_target,
+    ResolvedProjectTarget, ResolvedTarget,
+};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -336,13 +337,7 @@ fn query_rows(
     };
     job.check_cancelled()?;
     let range = page.range(result.ids.len())?;
-    let annotated_filtered = result.filtered_flag_count(
-        key.as_ref(),
-        version,
-        total_rows,
-        annotated_total,
-        |result| result.recount_flags(&read, total_rows, job),
-    )?;
+    let annotated_filtered = result.filtered_flag_count(key.as_ref(), &read, total_rows, job)?;
     let row_ids = result.ids.page(range);
     let prepared = page.prepare(store, &meta, &row_ids, &read.tx, job)?;
     drop(read);

@@ -23,7 +23,7 @@ fn result(rows: usize) -> CachedResult {
 fn known_flag_counts_skip_the_recount_after_an_edit() {
     for (rows, flagged, expected) in [(0, 2, 0), (3, 0, 0), (3, 4, 3), (4, 2, 2)] {
         let count = result(rows)
-            .filtered_flag_count(None, version(1), 4, flagged, |_| panic!("unexpected scan"))
+            .count_or_refresh(None, version(1), 4, flagged, |_| panic!("unexpected scan"))
             .unwrap();
         assert_eq!(count, expected);
     }
@@ -35,7 +35,7 @@ fn single_edits_advance_only_known_counts_without_scanning_reordered_results() {
     for (rev, row, delta, expected) in [(1, 1, 1, 1), (2, 2, 1, 1), (3, 1, -1, 0)] {
         cached.apply_flag_delta(version(rev - 1), version(rev), row, delta);
         let count = cached
-            .filtered_flag_count(None, version(rev), 4, 1, |_| panic!("unexpected scan"))
+            .count_or_refresh(None, version(rev), 4, 1, |_| panic!("unexpected scan"))
             .unwrap();
         assert_eq!(count, expected);
     }

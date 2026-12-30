@@ -56,7 +56,7 @@ impl Fixture {
             row,
             AnnotationPatch {
                 flag: Some(flag.into()),
-                memo: Some(Some(format!("Note <row-{row}>"))),
+                memo: Some(Some(format!("Checked row {row} as {flag}"))),
                 tags: Some(tags.iter().map(|tag| (*tag).into()).collect()),
                 bookmarked: Some(bookmarked),
                 ..Default::default()
@@ -122,23 +122,44 @@ fn data_only_cached_pages_keep_current_annotations_and_distinct_counts() {
         search: Some("NAME:keep".into()),
         ..Default::default()
     });
+    let initial = fixture.query(QuerySpec::default());
+    assert_eq!(
+        initial.annotation_revision,
+        trivium_engine::storage::project_revision(&fixture.store.project_dir(&fixture.id)).unwrap()
+    );
+    let first = fixture.annotate(0, "critical", false, &[]);
+    let unfiltered = fixture.query(QuerySpec::default());
+    assert_eq!(unfiltered.annotation_revision, first.revision);
+    assert_eq!(unfiltered.rows[0].flag, "critical");
+    assert_eq!(
+        (unfiltered.annotated_total, unfiltered.annotated_filtered),
+        (1, 1)
+    );
+
     reset_resolve_count();
-    assert_eq!(row_ids(&fixture.query(spec.clone())), [0, 2, 4, 5]);
-    assert_eq!(resolve_count(), 1);
-    fixture.annotate(0, "safe", true, &["review"]);
+    let check = |revision, total, flag: &str, memo: &str| {
+        for _ in 0..2 {
+            let response = fixture.query(spec.clone());
+            assert_eq!(row_ids(&response), [0, 2, 4, 5]);
+            assert_eq!(response.annotation_revision, revision);
+            assert_eq!(
+                (response.annotated_total, response.annotated_filtered),
+                (total, 1)
+            );
+            let row = &response.rows[0];
+            assert_eq!(row.flag, flag);
+            assert_eq!(row.memo.as_deref(), Some(memo));
+            if flag == "safe" {
+                assert_eq!(row.tags, ["review"]);
+                assert!(row.bookmarked);
+            }
+        }
+    };
+    check(first.revision, 1, "critical", "Checked row 0 as critical");
+    let inside = fixture.annotate(0, "safe", true, &["review"]);
+    check(inside.revision, 1, "safe", "Checked row 0 as safe");
     let outside = fixture.annotate(1, "critical", false, &[]);
-    for response in [fixture.query(spec.clone()), fixture.query(spec.clone())] {
-        assert_eq!(row_ids(&response), [0, 2, 4, 5]);
-        assert_eq!(response.annotation_revision, outside.revision);
-        assert_eq!(
-            (response.annotated_total, response.annotated_filtered),
-            (2, 1)
-        );
-        assert_eq!(response.rows[0].flag, "safe");
-        assert_eq!(response.rows[0].memo.as_deref(), Some("Note <row-0>"));
-        assert_eq!(response.rows[0].tags, ["review"]);
-        assert!(response.rows[0].bookmarked);
-    }
+    check(outside.revision, 2, "safe", "Checked row 0 as safe");
     assert_eq!(
         resolve_count(),
         1,
@@ -147,7 +168,10 @@ fn data_only_cached_pages_keep_current_annotations_and_distinct_counts() {
     let reopened = ProjectsStore::new(fixture.root.path().to_owned()).unwrap();
     let response = common::page(&reopened, fixture.id, spec, 0, 1);
     assert_eq!(response.annotation_revision, outside.revision);
-    assert_eq!(response.rows[0].memo.as_deref(), Some("Note <row-0>"));
+    assert_eq!(
+        response.rows[0].memo.as_deref(),
+        Some("Checked row 0 as safe")
+    );
 }
 
 #[test]

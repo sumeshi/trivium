@@ -44,6 +44,11 @@ fn restored_order_preserves_display_order_and_selection_across_bitmap_boundaries
         assert!(source.iter().eq(ids.iter().copied()));
         assert!(displayed.iter().eq(ids.iter().rev().copied()));
         for (rows, first, last) in [(&source, 0, total - 1), (&displayed, total - 1, 0)] {
+            let index = RowIndex::new(total, rows, &job).unwrap();
+            assert!((0..=total)
+                .filter(|&id| index.contains(id))
+                .eq(ids.iter().copied()));
+            assert!(index.heap_bytes() <= count.min(total.div_ceil(64)) * size_of::<u64>());
             for repeats in [1, 3] {
                 let mut request = [last, first, last].repeat(repeats);
                 let mut selected = rows.clone();
