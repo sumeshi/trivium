@@ -5,13 +5,22 @@ use crate::{error::AppError, jobs::JobContext, ops::query::source_order};
 
 /// An auxiliary index for repeated lookups without changing the display order.
 #[derive(Debug)]
-pub(in crate::ops) enum RowIndex {
+pub(crate) enum RowIndex {
     Bitmap(SelectedRows),
     Ordered(RowSet),
     Sparse(Vec<usize>),
 }
 
 impl RowIndex {
+    pub fn from_sorted(ids: Vec<usize>, job: &JobContext) -> Result<Self, AppError> {
+        if let Some(end) = ids.last().and_then(|id| id.checked_add(1)) {
+            if SelectedRows::prefer_bitmap(end, ids.len()) {
+                return Ok(Self::Bitmap(SelectedRows::from_ids(end, &ids, job)?));
+            }
+        }
+        Ok(Self::Sparse(ids))
+    }
+
     pub fn new(total: usize, rows: &RowSet, job: &JobContext) -> Result<Self, AppError> {
         Ok(match rows {
             RowSet::Ids { ids, .. } if SelectedRows::prefer_bitmap(total, ids.len()) => {
@@ -45,7 +54,7 @@ impl RowIndex {
 /// A compact membership bitmap, independent of the result's display order.
 /// No bitmap is allocated when the result includes every source row.
 #[derive(Debug)]
-pub(in crate::ops) struct SelectedRows {
+pub(crate) struct SelectedRows {
     words: Option<Vec<u64>>,
     total: usize,
 }

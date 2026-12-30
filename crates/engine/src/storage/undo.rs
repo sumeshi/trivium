@@ -8,7 +8,7 @@ use crate::{
     error::{messages, AppError, BulkUndoRejection},
     jobs::JobContext,
     models::BulkApplied,
-    ops::row_set::RowSet,
+    ops::row_set::{RowIndex, RowSet},
     project_io::PROJECT_BATCH_ROWS,
     source_identity::DataRevision,
 };
@@ -22,7 +22,7 @@ use super::{
 };
 
 /// Maximum retained serialized undo payload per project (one operation).
-pub const MAX_BULK_UNDO_BYTES: usize = 2 * 1024 * 1024 * 1024;
+const MAX_BULK_UNDO_BYTES: usize = 2 * 1024 * 1024 * 1024;
 
 fn checkpoint(job: &JobContext, index: usize) -> Result<()> {
     if index.is_multiple_of(256) {
@@ -45,8 +45,7 @@ fn visit_bulk_rows(
     if let RowSet::Range { total, .. } = rows {
         let mut start = 0;
         while start < *total {
-            job.check_cancelled()?;
-            let ids = annotation_ids_from(tx, start, PROJECT_BATCH_ROWS)?;
+            let ids = annotation_ids_from(tx, start, PROJECT_BATCH_ROWS, job)?;
             let Some(&last) = ids.last() else { break };
             start = last + 1;
             for id in ids {
@@ -57,10 +56,20 @@ fn visit_bulk_rows(
         }
         return Ok(());
     }
-    if let Some(ids) = sparse_annotation_ids(tx, rows.len())? {
+    let Some(ids) = sparse_annotation_ids(tx, rows.len(), job)? else {
+        return rows.iter().try_for_each(visit);
+    };
+    if ids.is_empty() || rows.reordered().is_none() {
         return rows.reconcile(&ids, job)?.into_iter().try_for_each(visit);
     }
-    rows.iter().try_for_each(visit)
+    let index = RowIndex::from_sorted(ids, job)?;
+    for (position, id) in rows.iter().enumerate() {
+        checkpoint(job, position)?;
+        if index.contains(id) {
+            visit(id)?;
+        }
+    }
+    Ok(())
 }
 
 /// Previous/applied entries live on disk. Neither undo nor its validation
@@ -73,21 +82,15 @@ pub(crate) fn apply_bulk_patch(
     job: &JobContext,
     source: &DataRevision,
 ) -> Result<BulkApplied> {
-    let limit = super::settings::load_setting(
-        path.parent()
-            .ok_or_else(|| anyhow::anyhow!("Project directory missing"))?,
-        "bulk_undo_limit_bytes",
-    )?
-    .map(|value| {
-        value
-            .as_u64()
-            .and_then(|value| usize::try_from(value).ok())
-            .filter(|limit| *limit > 0)
-            .ok_or_else(|| anyhow::anyhow!("Invalid bulk undo byte budget"))
-    })
-    .transpose()?
-    .unwrap_or(MAX_BULK_UNDO_BYTES);
-    apply_bulk_patch_with_limit(path, rows, patch, expected_version, job, limit, source)
+    apply_bulk_patch_with_limit(
+        path,
+        rows,
+        patch,
+        expected_version,
+        job,
+        MAX_BULK_UNDO_BYTES,
+        source,
+    )
 }
 
 pub(super) fn apply_bulk_patch_with_limit(
@@ -148,9 +151,10 @@ pub(super) fn apply_bulk_patch_with_limit(
             .saturating_add(previous_json.map_or(0, String::len))
             .saturating_add(applied_json.map_or(0, String::len));
         if undo_bytes > max_bytes {
-            return Err(AppError::InvalidInput(format!(
-                "Bulk annotation exceeds the configured undo budget ({max_bytes} bytes); select fewer rows or increase bulk_undo_limit_bytes."
-            )).into());
+            return Err(AppError::InvalidInput(
+                "This edit is too large to undo. Select fewer rows.".into(),
+            )
+            .into());
         }
         add_undo.execute(params![i64::try_from(index)?, previous_json, applied_json])?;
         write_stored_entry(&tx, index, applied.as_ref())?;

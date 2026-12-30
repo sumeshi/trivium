@@ -257,7 +257,7 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
         assert_eq!(result.rows, expected.len());
         if let Some(limit) = decode_limit {
             assert!(project_read_stats().decoded_rows <= limit);
-        } else if name != "mixed" {
+        } else {
             assert_eq!(project_read_stats().decoded_rows, 0, "{name}");
         }
         let mut csv = csv::Reader::from_path(&selected).unwrap();

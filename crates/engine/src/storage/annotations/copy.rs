@@ -23,7 +23,7 @@ pub(crate) fn copy_annotations(
     if !source.prepare("SELECT 1 FROM annotations")?.exists([])? {
         return Ok(());
     }
-    let pages = AnnotationPages::new(source, rows.interleaved())?;
+    let pages = AnnotationPages::new(source, rows.interleaved(), job)?;
     let mut db = connection(destination)?;
     let (tx, _) = annotation_write(&mut db)?;
     let mut position = 0usize;

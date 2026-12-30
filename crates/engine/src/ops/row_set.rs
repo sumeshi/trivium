@@ -3,7 +3,8 @@ use std::{borrow::Cow, ops::Range, sync::Arc};
 use sha2::{Digest, Sha256};
 
 mod membership;
-pub(super) use membership::{RowIndex, SelectedRows};
+pub(crate) use membership::RowIndex;
+pub(super) use membership::SelectedRows;
 
 use crate::{
     error::{messages::SELECTION_CHANGED, AppError},

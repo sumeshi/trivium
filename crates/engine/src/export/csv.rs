@@ -18,7 +18,7 @@ use crate::{
         analysis_data::{AnalysisInput, AnalysisSource, MatchScope},
         query::{scope_rows, QuerySpec, ResultRequest},
     },
-    project_io::{INTERNAL_SOURCE_RECORD, PROJECT_BATCH_ROWS},
+    project_io::PROJECT_BATCH_ROWS,
     storage::AnnotationPages,
     store::ProjectsStore,
     value_utils::{anyvalue_text, json_kind},
@@ -219,11 +219,7 @@ fn write_source(
         plan,
         mut warnings,
     } = output;
-    let mut projection = if columns.is_empty() {
-        vec![INTERNAL_SOURCE_RECORD.to_owned()]
-    } else {
-        columns.clone()
-    };
+    let mut projection = columns.clone();
     let typed_width = json_kind::typed_width(&source.meta)
         .filter(|_| !source.meta.is_json() && !columns.is_empty());
     if typed_width.is_some() {
@@ -239,11 +235,9 @@ fn write_source(
         job.report_progress(1, Some(3), Some("Writing CSV".into()));
         let pages = tx
             .as_ref()
-            .map(|tx| AnnotationPages::new(tx, unordered.filter(|_| columns.is_empty())))
+            .map(|tx| AnnotationPages::new(tx, unordered.filter(|_| columns.is_empty()), job))
             .transpose()?;
-        if columns.is_empty()
-            && (unordered.is_none() || pages.as_ref().is_some_and(AnnotationPages::is_sparse))
-        {
+        if columns.is_empty() {
             let mut written = 0;
             while written < source.rows.len() {
                 job.check_cancelled()?;

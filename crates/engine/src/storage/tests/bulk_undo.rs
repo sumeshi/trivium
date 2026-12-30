@@ -256,17 +256,23 @@ fn sparse_bulk_removals_respect_exclusions_across_id_batches_and_undo() -> Resul
         remove_tags: vec!["absent".into()],
         ..Default::default()
     };
-    let ids: Vec<_> = (0..count * 4).rev().collect();
+    let ids: RowSet = (count - 1..count * 5).rev().collect::<Vec<_>>().into();
     let sparse = JobContext::with_job(
         jobs::queue_job(JobKind::Mutation, None)?,
         Some(Arc::new(|event| {
             assert!(event.done <= 1, "visited empty rows")
         })),
     );
-    for target in [RowSet::all(count * 4), ids.into()] {
+    for target in [RowSet::all(count * 4), ids.clone()] {
         assert_eq!(apply(target, &missing, &sparse)?.updated, 0);
     }
     assert_eq!(undo_count(&path)?, count - 1);
+    assert_eq!(count_flagged(&path)?, count);
+
+    // More than a batch of annotations exist, but only the last is selected.
+    assert_eq!(apply(ids, &patch(""), &sparse)?.updated, 1);
+    assert!(load_flag(&path, count - 1)?.is_none());
+    assert_eq!(undo_count(&path)?, 1);
     assert_eq!(count_flagged(&path)?, count);
     Ok(())
 }
@@ -306,7 +312,7 @@ fn mixed_bulk_undo_budgets_and_restores_only_the_changed_bytes() -> Result<()> {
     assert!(apply(bytes - 1)
         .unwrap_err()
         .to_string()
-        .contains("undo budget"));
+        .contains("too large to undo"));
     assert_eq!(saved()?, original);
     assert_eq!(apply(bytes)?.updated, 1);
     assert_eq!(project_revision(fixture.path())?, version.revision + 1);
