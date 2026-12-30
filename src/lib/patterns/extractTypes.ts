@@ -8,7 +8,9 @@ export interface ExtractPanelState {
   selectedColumns: string[] | null;
   scope: 'all' | 'filtered';
 }
-export interface ExtractPending extends ExtractIntent {
+export interface ExtractPending {
+  projectId: string;
+  sourceName: string;
   requestId: string;
   jobId: number | null;
   done: number;

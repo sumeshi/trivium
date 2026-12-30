@@ -6,7 +6,7 @@ const Progress=await compileHeadless('app/ExtractionProgress');
 const timers=new Map();let nextTimer=0,cancelled=0;
 globalThis.setTimeout=(callback,delay)=>{assert.equal(delay,150);const id=++nextTimer;timers.set(id,callback);return id;};
 globalThis.clearTimeout=id=>timers.delete(id);
-const pending=id=>({requestId:id,sourceName:'source.csv',request:{projectId:'source'},jobId:null,done:0,total:null,message:'Scanning…'});
+const pending=id=>({requestId:id,sourceName:'source.csv',projectId:'source',jobId:null,done:0,total:null,message:'Scanning…'});
 const progress=await mountHeadless(Progress,{pending:pending('quick')});
 progress.$on('cancel',()=>cancelled++);
 assert.equal(progress.$capture_state().visible,false);

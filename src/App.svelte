@@ -414,7 +414,7 @@ The project stays in Recent either way.`,
     if (targets.length > 1) tabCloseBusy = true;
     try {
       await acceptSave(async () => {
-        if ($extractState.pending && ids.includes($extractState.pending.request.projectId)) extractions.cancel();
+        if ($extractState.pending && ids.includes($extractState.pending.projectId)) extractions.cancel();
         cancelAnalysisTab(ids);
         const { failures, adjacentLoadFailed } = await projectController.deleteProjects(ids, tick, () =>
           !close.isBlocked() && !deleteCandidates && !activeView?.unsavedDraftMessage() && canLeaveView('automatic'));
@@ -641,7 +641,7 @@ The project stays in Recent either way.`,
       await acceptSave(async () => {
         if (warnings.length) return;
         cancelAnalysisTab(targets);
-        if (batch && (!keepProjectId || ids.has($extractState.pending?.request.projectId ?? ''))) extractions.cancel();
+        if (batch && $extractState.pending && (!keepProjectId || ids.has($extractState.pending.projectId))) extractions.cancel();
         // Finish every targeted save before switching or removing any tab.
         const active = $projectState.selectedProjectId;
         targets.sort((a, b) => Number(b === active) - Number(a === active));
@@ -711,7 +711,7 @@ The project stays in Recent either way.`,
 
   onMount(() => {
     void startCloseListener();
-    void listenToJobEvents({ onStarted: extractions.started, onProgress: extractions.progress, onFinished: extractions.finished })
+    void listenToJobEvents(extractions)
       .then(stop => { if (appDestroyed) stop(); else stopExtractJobs = stop; })
       .catch(() => { if (!appDestroyed) showToast('Could not track extraction progress.', 'error'); });
     void getCurrentWebview().listen<FileDropEvent>('trivium:file-drop', event => fileDrop.handle(event.payload))

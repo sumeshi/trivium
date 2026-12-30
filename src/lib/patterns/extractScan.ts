@@ -8,7 +8,7 @@ export interface ExtractScanState {
   error: { projectId: string; message: string } | null;
 }
 
-/** Keep only the in-flight request. Completed CSVs use normal project tabs. */
+/** Keep progress for the active scan. Completed CSVs use normal project tabs. */
 export function createExtractScan(
   backend: ExtractBackend,
   notify: (message: string) => void = () => {},
@@ -25,22 +25,22 @@ export function createExtractScan(
     void backend.cancelRequest(pending.requestId).catch(() => {});
   };
 
-  async function start(input: ExtractIntent): Promise<RecentProject | null> {
+  async function start({ request, sourceName }: ExtractIntent): Promise<RecentProject | null> {
     if (disposed) return null;
     if (get(state).pending) throw new Error('An extraction is already running. Cancel it before starting another.');
-    if (!input.request.columns.length) throw new Error('Choose at least one data column.');
-    const intent = structuredClone(input);
+    if (!request.columns.length) throw new Error('Choose at least one data column.');
+    const { projectId } = request;
     const ticket = ++revision;
     const requestId = crypto.randomUUID();
-    state.set({ error: null, pending: { ...intent, requestId,
+    state.set({ error: null, pending: { projectId, sourceName, requestId,
       jobId: null, done: 0, total: null, message: 'Scanning…' } });
     let result: RecentProject;
     try {
-      result = await backend.extractValues({ ...intent.request, requestId });
+      result = await backend.extractValues({ ...request, requestId });
     } catch (error) {
       if (!disposed && ticket === revision) {
         const message = errorMessage(error, 'Extraction failed.');
-        state.set({ pending: null, error: { projectId: intent.request.projectId, message } });
+        state.set({ pending: null, error: { projectId, message } });
         notify(message);
       }
       return null;
@@ -69,7 +69,6 @@ export function createExtractScan(
       updatePending(value => ({ ...value, done: progress.done, total: progress.total,
         message: progress.message || 'Scanning…' }));
     },
-    finished(_job: JobInfo) { /* The owned IPC result completes the scan. */ },
     dispose() { if (disposed) return; cancel(); disposed = true; },
   };
 }

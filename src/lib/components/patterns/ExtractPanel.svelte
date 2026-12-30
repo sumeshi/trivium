@@ -43,10 +43,10 @@
       return;
     }
     columnMenuOpen = false;
-    dispatch('extract', structuredClone({
+    dispatch('extract', {
       sourceName: detail.project.meta.source_file_name || detail.project.meta.name,
       request: { projectId: detail.project.meta.id, columns: selected, format, scope, ...rows.query },
-    }));
+    });
   };
 </script>
 

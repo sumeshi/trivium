@@ -1,29 +1,26 @@
 import { test } from 'node:test';
 import { runSvelteTest } from '../../tests/ui/headlessSvelte.ts';
 
-test('job event listeners deliver started, progress, and finished payloads until disposed', () => runSvelteTest(String.raw`
+test('job event listeners deliver start and progress until disposed', () => runSvelteTest(String.raw`
 const { mockIPC, clearMocks } = await import('@tauri-apps/api/mocks');
 const { emit } = await import('@tauri-apps/api/event');
 const { listenToJobEvents } = await import('./src/lib/jobEvents.ts');
 const events = [];
 mockIPC(command => { throw Error('Unexpected IPC ' + command); }, { shouldMockEvents: true });
 const dispose = await listenToJobEvents({
-  onStarted: job => events.push(['started', job.id, job.requestId]),
-  onProgress: progress => events.push(['progress', progress.id, progress.done, progress.total, progress.message]),
-  onFinished: job => events.push(['finished', job.id]),
+  started: job => events.push(['started', job.id, job.requestId]),
+  progress: progress => events.push(['progress', progress.id, progress.done, progress.total, progress.message]),
 });
 const job = { id: 7, kind: 'extract', projectId: 'case', requestId: 'owner' };
 await emit('trivium:job-started', job);
 await emit('trivium:job-progress', { id: 7, kind: 'extract', done: 2, total: 5, message: 'Scanning' });
-await emit('trivium:job-finished', job);
 assert.deepEqual(events, [
   ['started', 7, 'owner'],
   ['progress', 7, 2, 5, 'Scanning'],
-  ['finished', 7],
 ]);
 dispose();
 await emit('trivium:job-progress', { id: 7, kind: 'extract', done: 3, total: 5, message: null });
-assert.equal(events.length, 3, 'disposed listeners must not receive later events');
+assert.equal(events.length, 2, 'disposed listeners must not receive later events');
 clearMocks();
 `));
 

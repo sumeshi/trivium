@@ -19,22 +19,6 @@ function backend(overrides: Partial<ExtractBackend> = {}): ExtractBackend {
     deleteProject: async () => {}, cancelRequest: async () => 1, ...overrides };
 }
 
-test('a scan freezes its applied query and returns a normal CSV project without retaining results', async () => {
-  const pending = Promise.withResolvers<ProjectSummary>();
-  let wire: Parameters<ExtractBackend['extractValues']>[0] | null = null;
-  const scan = createExtractScan(backend({ extractValues: args => { wire = args; return pending.promise; } }));
-  const input = intent();
-  const operation = scan.start(input);
-  input.request.search = 'changed'; input.request.columns.push('c2'); input.request.format.pattern = 'changed';
-  assert.equal(wire!.search, 'host:ws01');
-  assert.deepEqual(wire!.columns, ['c1']);
-  assert.equal(wire!.format.pattern, '[0-9.]+');
-  pending.resolve(summary('ready'));
-  assert.equal((await operation)!.meta.id, 'ready');
-  assert.deepEqual(get(scan.state), { pending: null, error: null });
-  scan.dispose();
-});
-
 test('a cancelled late CSV is removed before completion and cannot overwrite a newer scan', async () => {
   const old = Promise.withResolvers<ProjectSummary>();
   const fresh = Promise.withResolvers<ProjectSummary>();

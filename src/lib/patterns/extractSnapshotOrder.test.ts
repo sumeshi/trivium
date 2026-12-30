@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
+import { get } from 'svelte/store';
 import { createBackend } from '../backend.ts';
 import { flushAllSaves } from '../workspace/saveDrain.ts';
+import { createExtractScan } from './extractScan.ts';
 import type { ExtractPayload } from './extractTypes';
 
 const turn = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -17,7 +19,7 @@ async function usingBackend(handler: Parameters<typeof mockIPC>[0], run: (backen
   finally { clearMocks(); if (previous) Object.defineProperty(globalThis, 'window', previous); else Reflect.deleteProperty(globalThis, 'window'); }
 }
 
-test('extraction freezes its request after earlier annotations and before later writes', async () => {
+test('extraction freezes its request before waiting for earlier annotations and precedes later writes', async () => {
   const saving = Promise.withResolvers<void>(), scanning = Promise.withResolvers<void>();
   const order: string[] = [];
   await usingBackend(async (command, wire) => {
@@ -27,6 +29,7 @@ test('extraction freezes its request after earlier annotations and before later 
       order.push(String(payload.flag)); return { entry: { flag: payload.flag }, revision: 1, flaggedRecords: 1 };
     }
     assert.equal(command, 'extract_values');
+    assert.equal(payload.projectId, 'extract-snapshot');
     assert.equal(payload.search, 'original');
     assert.deepEqual(payload.columns, ['c1']);
     assert.equal((payload.format as { pattern: string }).pattern, 'match');
@@ -36,13 +39,18 @@ test('extraction freezes its request after earlier annotations and before later 
       flagged_records: 0 } };
   }, async backend => {
     const first = backend.updateFlag({ projectId: 'extract-snapshot', rowIndex: 0, flag: 'safe' });
-    const args = { ...request('extract-snapshot'), requestId: 'scan-owner' };
-    const scan = backend.extractValues(args);
+    const args = request('extract-snapshot');
+    const scanner = createExtractScan(backend);
+    const scan = scanner.start({ sourceName: 'source.csv', request: args });
     const later = backend.updateFlag({ projectId: 'extract-snapshot', rowIndex: 0, flag: 'critical' });
-    args.search = 'changed'; args.columns[0] = 'c2'; args.format.pattern = 'changed';
+    args.projectId = 'other'; args.search = 'changed'; args.columns[0] = 'c2'; args.format.pattern = 'changed';
+    assert.equal(get(scanner.state).pending?.projectId, 'extract-snapshot');
     await turn(); assert.deepEqual(order, []);
     saving.resolve(); await first; await turn(); assert.deepEqual(order, ['safe', 'scan']);
-    scanning.resolve(); await Promise.all([scan, later]);
+    scanning.resolve();
+    assert.equal((await scan)?.meta.id, 'snapshot');
+    assert.deepEqual(get(scanner.state), { pending: null, error: null });
+    await later;
     assert.deepEqual(order, ['safe', 'scan', 'critical']);
     await flushAllSaves();
   });
