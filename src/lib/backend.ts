@@ -6,7 +6,8 @@ import type { FormatDefinition, FormatCatalog, FormatCatalogEntry } from "./patt
 import type { ComparedRow } from "./analysis/compare";
 import type { NearbyIntent } from "./analysis/nearbyEvents";
 import {
-  captureAnnotationReview, conditionTags, forgetAnnotationVersion, markAnnotationsChanged, markBulkAnnotationsChanged, sameSnapshot,
+  captureAnnotationReview, conditionTags, forgetAnnotationVersion, markAnnotationsChanged, markBulkAnnotationsChanged,
+  observeUnchangedWrite, sameSnapshot,
 } from "./annotations/annotationVersions.ts";
 import { acceptSave, trackAcceptedSave } from "./workspace/saveDrain.ts";
 import { waitForWorkspaceSave } from "./workspace/session.ts";
@@ -542,7 +543,7 @@ class NativeBackend {
     const { projectId } = args;
     const preview = await invokeResult<Wire.BulkCount>("bulk_preview", bulkFields(args), args);
     // Empty targets skip the write, so this is the only snapshot we will receive.
-    if (preview.count === 0) markBulkAnnotationsChanged(projectId, { updated: 0, ...preview.annotation_snapshot });
+    if (preview.count === 0) observeUnchangedWrite(projectId, preview.annotation_snapshot);
     else if (!sameSnapshot(preview.annotation_snapshot, expected)) {
       markBulkAnnotationsChanged(projectId);
       throw new StorageRejectedError("Annotations changed. Review the current rows before applying again.");
@@ -561,13 +562,13 @@ class NativeBackend {
   private performBulkApply(args: BulkAnnotateArgs, isCurrent: () => boolean, expected: Wire.AnnotationVersion): Promise<BulkApplied | null> {
     return applyBulkAnnotation({
       bulkPreview: payload => this.bulkPreview(payload, expected),
-      bulkUpdate: payload => this.performBulkUpdate(payload),
+      bulkUpdate: payload => this.performBulkUpdate(payload, expected),
     }, args, { isCurrent });
   }
 
-  private async performBulkUpdate(args: BulkUpdateArgs): Promise<BulkApplied> {
+  private async performBulkUpdate(args: BulkUpdateArgs, expected: Wire.AnnotationVersion): Promise<BulkApplied> {
     const result = await invokeResult<Wire.BulkApplied>("bulk_update", { ...bulkFields(args), previewToken: args.previewToken }, args);
-    markBulkAnnotationsChanged(args.projectId, result);
+    markBulkAnnotationsChanged(args.projectId, result, expected, args);
     return result;
   }
 
@@ -577,7 +578,7 @@ class NativeBackend {
       const result = await invokeOwned<Wire.BulkApplied>("bulk_undo", {
         payload: { projectId: snapshot.projectId }, expectedAnnotations,
       }, snapshot).catch(error => rethrowConflict([snapshot.projectId], error));
-      markBulkAnnotationsChanged(snapshot.projectId, result);
+      markBulkAnnotationsChanged(snapshot.projectId, result, expectedAnnotations);
       return result;
     });
   }
@@ -656,6 +657,8 @@ class NativeBackend {
         // A queued edit may complete after the user has applied a different filter.
         const event = tagMatchChanged === false ? { ...change, unchangedTagsFor: tagFilter?.filters } : change;
         markAnnotationsChanged(snapshot.projectId, event, result);
+      } else {
+        observeUnchangedWrite(snapshot.projectId, result);
       }
       return { ...result, changed: Boolean(change) };
     }, {

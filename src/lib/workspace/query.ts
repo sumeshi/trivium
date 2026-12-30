@@ -564,7 +564,8 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   };
 
   const stopAnnotationRefresh = workspace.annotationRefreshRequested.subscribe((sequence) => {
-    if (sequence > 0 && !disposed && options.isReady()) void requestPage(viewportPage(), true);
+    if (sequence <= 0 || disposed || !options.isReady() || get(workspace.pendingFilters)?.annotations) return;
+    void requestPage(viewportPage(), true);
   });
   const stopProjectionRefresh = workspace.pageColumns.subscribe(columns => {
     const projectId = get(workspace.currentProjectId);

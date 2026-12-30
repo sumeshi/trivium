@@ -10,7 +10,7 @@ import { tableRowHeight } from "../appearance/tableTextSize.ts";
 import { queueSaveError } from "../utils/toast.ts";
 import { annotationChangeAffectsResult } from "./annotations.ts";
 import {
-  annotationVersions, annotationWriteVersion, followsSnapshot, invalidateAnnotationAnalyses,
+  annotationVersions, annotationWriteVersion, editsTags, followsSnapshot, invalidateAnnotationAnalyses,
   sameSnapshot, type AnnotationSnapshot, type RowChange,
 } from "../annotations/annotationVersions.ts";
 import {
@@ -429,12 +429,11 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     try {
       const api = get(backend);
       if (!api) throw new Error("Backend is not available.");
-      const editsTags = snapshot.tags || snapshot.add_tags || snapshot.remove_tags;
       const filters = get(appliedFilters);
       const before = lastSnapshot;
       const updated = await api.updateFlag({
         projectId, rowIndex, ...snapshot,
-        ...(editsTags && tagUsage?.filters === filters && tagUsage.readsTags ? {
+        ...(editsTags(snapshot) && tagUsage?.filters === filters && tagUsage.readsTags ? {
           tagFilter: {
             filters, matchedGeneration: get(rowsCache).has(rowIndex) ? before.generation : undefined,
           },

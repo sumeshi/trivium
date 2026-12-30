@@ -1,6 +1,6 @@
 import { get, writable } from "svelte/store";
 import { flagCountDelta } from "../table/state.ts";
-import type { AnnotationChange, AnnotationVersion, BulkApplied, GroupKind, QueryRowsResponse, TagCondition } from "../generated/engine";
+import type { AnnotationChange, AnnotationPatch, AnnotationVersion, BulkApplied, GroupKind, QueryRowsResponse, TagCondition } from "../generated/engine";
 import type { ConditionNode, QueryFilters } from "../types";
 
 export type RowChange = AnnotationChange & { unchangedTagsFor?: QueryFilters };
@@ -24,7 +24,12 @@ type AnnotationEvent = { projectId: string } & (
 // Revisions are ordered only within one copy of a project. A restored copy can
 // have a smaller revision, or the same revision with a different generation.
 export type AnnotationSnapshot = AnnotationVersion;
-type AnnotationCommit = AnnotationSnapshot & { previousGeneration?: string; updated?: number };
+type AnnotationCommit = AnnotationSnapshot & { previousGeneration?: string };
+type Impact = { flags: boolean; tags: boolean; count: boolean };
+
+export function editsTags(patch: AnnotationPatch): boolean {
+  return patch.tags != null || !!patch.add_tags?.length || !!patch.remove_tags?.length;
+}
 
 export function readSnapshot(page: Pick<QueryRowsResponse, "annotation_revision" | "annotation_generation">): AnnotationSnapshot {
   return { revision: page.annotation_revision, generation: page.annotation_generation };
@@ -73,40 +78,56 @@ const writes = new Map<string, number>();
 export const annotationWriteVersion = (projectId: string) => writes.get(projectId) ?? 0;
 
 // A commit and its refreshed page can arrive in either order, even across tabs.
-export function invalidateAnnotationAnalyses(projectId: string, snapshot?: AnnotationCommit, change?: AnnotationChange): void {
+export function invalidateAnnotationAnalyses(projectId: string, snapshot?: AnnotationCommit, impact?: Impact): void {
   const current = get(versions);
   const last = current[projectId] ?? initialVersion;
   if (snapshot && sameSnapshot(last, snapshot)) return;
-  const local = snapshot && (change ? followsSnapshot(last, snapshot)
-    : snapshot.updated && snapshot.revision === last.revision + 1);
-  const unknown = !change || (snapshot && !local);
+  const known = impact && (!snapshot || followsSnapshot(last, snapshot));
   const { revision, generation } = snapshot ?? last;
   const all = last.all + 1;
-  const countChanged = unknown || flagCountDelta(change.previousFlag, change.flag) !== 0;
   versions.set({ ...current, [projectId]: {
-    revision, generation, all, review: !snapshot || local ? last.review : null,
-    flags: unknown || change.flag !== change.previousFlag ? all : last.flags,
-    tags: unknown || change.tagsChanged ? all : last.tags,
+    revision, generation, all, review: !snapshot || known ? last.review : null,
+    flags: !known || impact.flags ? all : last.flags,
+    tags: !known || impact.tags ? all : last.tags,
   } });
   // The first read establishes a baseline. Writes and conflicts can precede that read.
-  if (countChanged && (current[projectId] || writes.has(projectId))) flagCounts.set({ projectId });
+  if ((!known || impact.count) && (current[projectId] || writes.has(projectId))) flagCounts.set({ projectId });
 }
 
-function publish(event: AnnotationEvent, snapshot?: AnnotationCommit): void {
+function publish(event: AnnotationEvent, snapshot?: AnnotationCommit, impact?: Impact): void {
   const { projectId } = event;
   writes.set(projectId, annotationWriteVersion(projectId) + 1);
-  invalidateAnnotationAnalyses(projectId, snapshot, event.kind === "single" ? event.change : undefined);
+  invalidateAnnotationAnalyses(projectId, snapshot, impact);
   changes.set(event);
 }
 
 export function markAnnotationsChanged(projectId: string, change?: RowChange, snapshot?: AnnotationCommit): void {
-  publish({ projectId, kind: "single", change }, snapshot);
+  publish({ projectId, kind: "single", change }, snapshot, change && {
+    flags: change.previousFlag !== change.flag,
+    tags: change.tagsChanged,
+    count: flagCountDelta(change.previousFlag, change.flag) !== 0,
+  });
 }
 
 /** Another writer may already have applied the requested changes. */
-export function markBulkAnnotationsChanged(projectId: string, result?: BulkApplied): void {
-  if (result?.updated === 0 && sameSnapshot(get(versions)[projectId] ?? initialVersion, result)) return;
-  publish({ projectId, kind: "bulk" }, result);
+export function observeUnchangedWrite(projectId: string, snapshot: AnnotationSnapshot): void {
+  if (!sameSnapshot(get(versions)[projectId] ?? initialVersion, snapshot)) {
+    publish({ projectId, kind: "bulk" }, snapshot);
+  }
+}
+
+export function markBulkAnnotationsChanged(
+  projectId: string, result?: BulkApplied, expected?: AnnotationSnapshot, patch?: AnnotationPatch,
+): void {
+  if (result?.updated === 0) return observeUnchangedWrite(projectId, result);
+  const event = { projectId, kind: "bulk" } as const;
+  if (!result?.updated || !expected || result.revision !== expected.revision + 1) {
+    return publish(event, result);
+  }
+  const flags = !patch || patch.flag != null;
+  publish(event, { ...result, previousGeneration: expected.generation }, {
+    flags, tags: !patch || editsTags(patch), count: flags,
+  });
 }
 
 export function forgetAnnotationVersion(projectId: string): void {

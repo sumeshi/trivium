@@ -194,6 +194,8 @@ test("bulk refresh rechecks selected IDs only if the sorted result changes", asy
 
   for (const token of ["sorted", "changed"]) {
     markBulkAnnotationsChanged("queue-test");
+    workspace.requestAnnotationRefresh();
+    assert.equal(get(workspace.pendingPageCount), 0, "the pending annotation query owns the refresh");
     assert.equal(get(workspace.selectionReady), false);
     filters.flush();
     await settle();
