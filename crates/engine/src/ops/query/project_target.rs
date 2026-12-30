@@ -325,7 +325,25 @@ pub(in crate::ops) fn resolve_ordered(
         let tags = prepared.tag_predicates();
         // Validate the complete new query before reusing a narrower cached
         // population. Even an empty cached result must not hide invalid rules.
-        let refinement = key.and_then(|key| result_cache::cache_refinement(key, total_rows));
+        let sort_key = spec
+            .sort_key
+            .as_deref()
+            .filter(|key| !key.trim().is_empty());
+        // Compare cached prefixes with what the full annotation predicate can
+        // decide before reading data. A scoped base must always be respected.
+        let refinement = key.and_then(|key| {
+            let direct = sort_key.is_none() && !prepared.reads_source();
+            let limit = if scope.within.is_none()
+                && ((direct && flags.len() < total_rows.div_ceil(2))
+                    || (flags.len() <= super::sparse_limit(total_rows)
+                        && !filter.may_match(&prepared, None)))
+            {
+                flags.len()
+            } else {
+                total_rows
+            };
+            result_cache::cache_refinement(key, limit)
+        });
         let candidates = match refinement {
             Some(refinement)
                 if prepared.refine(
@@ -343,12 +361,7 @@ pub(in crate::ops) fn resolve_ordered(
         };
         prepared.configure_project_formats(meta, &scope.revision.path, columns)?;
         let mut projection = prepared.projection();
-        let annotations_only = projection.is_empty();
-        let sort = if let Some(sort_key) = spec
-            .sort_key
-            .as_deref()
-            .filter(|key| candidates.is_none() && !key.trim().is_empty())
-        {
+        let sort = if let Some(sort_key) = sort_key.filter(|_| candidates.is_none()) {
             let key = columns
                 .iter()
                 .find(|column| column.eq_ignore_ascii_case(sort_key))
@@ -372,7 +385,6 @@ pub(in crate::ops) fn resolve_ordered(
             &projection,
             RowMatcher {
                 prepared: &prepared,
-                annotations_only,
                 flags,
                 filter,
             },

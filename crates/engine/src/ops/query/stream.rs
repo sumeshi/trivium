@@ -36,10 +36,13 @@ pub(super) fn resolve_batches(
     };
     // Partitioning a batch needs source order, even for a sorted refinement.
     let mut source = cached_order
+        .filter(|rows| rows.len() < total_rows)
         .map(|rows| rows.in_source_order(total_rows, job))
         .transpose()?;
+    let cached_order = cached_order.and_then(RowSet::reordered);
     if source.is_none() {
-        let direct = columns.is_empty();
+        // A full sort supplies display order without restricting membership.
+        let direct = columns.is_empty() && cached_order.is_none();
         if let Some((rows, flagged)) = matcher.sparse_annotations(total_rows, direct, job)? {
             if direct || rows.len() == 0 {
                 evaluated(total_rows)?;
@@ -53,7 +56,6 @@ pub(super) fn resolve_batches(
         _ => None,
     };
     let candidates = source.as_ref().and_then(RowSet::explicit);
-    let cached_order = cached_order.and_then(RowSet::reordered);
     let mut filtered = Vec::new();
     let mut annotated_filtered = 0;
     if columns.is_empty() {

@@ -284,6 +284,14 @@ fn streaming_search_matches_full_frame_across_batch_boundaries_and_annotation_re
             },
             ..sorted(None, "all")
         },
+        QuerySpec {
+            filters: QueryFilters {
+                search: Some("keep @tag:review".into()),
+                search_columns: Some(vec![cohort.clone()]),
+                ..Default::default()
+            },
+            ..sorted(None, "all")
+        },
         sorted(None, "all"),
         sorted(Some("keep @tag:review"), "critical"),
         sorted(Some("keep"), "suspicious"),
@@ -294,6 +302,11 @@ fn streaming_search_matches_full_frame_across_batch_boundaries_and_annotation_re
         }),
         common::filtered(QueryFilters {
             search: Some("keep @tag:review".into()),
+            search_columns: Some(vec![cohort.clone()]),
+            ..Default::default()
+        }),
+        common::filtered(QueryFilters {
+            search: Some("keep|@tag:review".into()),
             search_columns: Some(vec![cohort.clone()]),
             ..Default::default()
         }),
@@ -342,6 +355,11 @@ fn streaming_search_matches_full_frame_across_batch_boundaries_and_annotation_re
         let reference =
             resolve_target(&frame, &spec, &all_columns, &flags, &JobContext::none()).unwrap();
         clear_result_cache();
+        if spec.sort_key.is_some() && spec.filters.bookmarked_only.is_none() {
+            let mut base = spec.clone();
+            base.filters.search = None;
+            resolve_project_target(&fixture.store, fixture.id, &base, &JobContext::none()).unwrap();
+        }
         reset_project_read_counters();
         let target =
             resolve_project_target(&fixture.store, fixture.id, &spec, &JobContext::none()).unwrap();
@@ -356,7 +374,7 @@ fn streaming_search_matches_full_frame_across_batch_boundaries_and_annotation_re
         );
         let reads = project_read_stats();
         assert!(reads.max_batch_rows <= PROJECT_BATCH_ROWS as u64);
-        if spec.sort_key.is_some() {
+        if spec.sort_key.is_some() || spec.filters.search.as_deref() == Some("keep @tag:review") {
             assert!(
                 reads.decoded_rows < ROWS as u64 / 2,
                 "sparse annotation filter scanned the source: {reads:?}"
@@ -499,10 +517,18 @@ fn sorted_search_streams_keys_and_refines_in_display_order_across_batches() {
         result.ids.as_slice(),
         [DEFAULT_BATCH_ROWS, PROJECT_BATCH_ROWS, 1, ROWS - 1]
     );
-    assert_eq!(last_column_read_projection(), [command, rank]);
+    assert_eq!(last_column_read_projection(), [command.clone(), rank]);
     let stats = project_read_stats();
     assert_eq!(stats.decoded_rows, ROWS as u64);
     assert!(stats.max_batch_rows <= PROJECT_BATCH_ROWS as u64);
+
+    clear_result_cache();
+    let mut all = spec.clone();
+    all.filters.search = None;
+    resolve(&all, &JobContext::none()).unwrap();
+    reset_project_read_counters();
+    assert_eq!(resolve(&spec, &JobContext::none()).unwrap().ids, result.ids);
+    assert_eq!(last_column_read_projection(), [command]);
 
     spec.filters.condition = Some(Node::Condition(Condition {
         column: status.clone(),

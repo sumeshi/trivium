@@ -345,8 +345,8 @@ pub(crate) fn cache_lookup(key: &QueryCacheKey) -> Option<CachedResult> {
 
 /// Reuse an already validated conjunction prefix; the caller must validate
 /// the complete new query before allowing any predicates to be skipped.
-pub(crate) fn cache_refinement(key: &QueryCacheKey, total_rows: usize) -> Option<CachedRefinement> {
-    global_cache().lock().refinement(key, total_rows)
+pub(super) fn cache_refinement(key: &QueryCacheKey, limit: usize) -> Option<CachedRefinement> {
+    global_cache().lock().refinement(key, limit)
 }
 
 /// Page/locator preflight counts a ready hit; a miss is counted by the shared

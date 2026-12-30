@@ -21,6 +21,7 @@ pub(crate) struct CachedRefinement {
 #[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub(super) struct Clauses {
     pub(super) options: String,
+    sort_key: Option<String>,
     search: Vec<String>,
     condition: Vec<String>,
     // A condition, even a literal empty AND, requests a result token.
@@ -57,12 +58,12 @@ impl Clauses {
                 .as_deref()
                 .filter(|flag| !is_unrestricted_flag_filter(Some(flag))),
             filters.bookmarked_only.unwrap_or(false),
-            spec.sort_key.as_deref().filter(|key| !key.is_empty()),
             spec.sort_direction.as_deref().unwrap_or("asc"),
         ))
         .ok()?;
         Some(Self {
             options,
+            sort_key: spec.sort_key.clone().filter(|key| !key.is_empty()),
             search: conjunction(search.as_ref())?,
             condition: conjunction(filters.condition.as_ref())?,
             has_condition: filters.condition.is_some(),
@@ -73,6 +74,7 @@ impl Clauses {
         size_of::<Self>()
             + 2 * size_of::<usize>()
             + self.options.capacity()
+            + self.sort_key.as_ref().map_or(0, String::capacity)
             + (self.search.capacity() + self.condition.capacity()) * size_of::<String>()
             + self
                 .search
@@ -89,6 +91,7 @@ impl Clauses {
     fn extends(&self, prefix: &Self) -> bool {
         self.len() > prefix.len()
             && self.options == prefix.options
+            && self.sort_key == prefix.sort_key
             && self.search.starts_with(&prefix.search)
             && self.condition.starts_with(&prefix.condition)
     }
@@ -114,7 +117,7 @@ impl ResultCache {
     pub(super) fn refinement(
         &mut self,
         key: &QueryCacheKey,
-        total_rows: usize,
+        limit: usize,
     ) -> Option<CachedRefinement> {
         let requested_clauses = &key.spec;
         let mut best: Option<(usize, CachedRefinement)> = None;
@@ -130,7 +133,10 @@ impl ResultCache {
             }
             let base_clauses = &base_key.spec;
             if !requested_clauses.extends(base_clauses)
-                || (base_clauses.len() == 0 && result.ids.len() == total_rows)
+                || result.ids.len() > limit
+                || (requested_clauses.sort_key.is_none()
+                    && base_clauses.len() == 0
+                    && result.ids.len() == limit)
             {
                 continue;
             }

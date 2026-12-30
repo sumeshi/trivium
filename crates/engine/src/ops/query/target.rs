@@ -172,6 +172,13 @@ impl AnnotationFilter {
             && self.mask & flag_population(flag).unwrap_or(UNFLAGGED) != 0
     }
 
+    pub(super) fn may_match(self, query: &PreparedQuery, entry: Option<&FlagEntry>) -> bool {
+        self.accepts(entry)
+            && query.predicate().is_none_or(|node| {
+                node.may_match_tags(entry.map_or(&[], |entry| entry.tags.as_slice()))
+            })
+    }
+
     fn accepts(self, entry: Option<&FlagEntry>) -> bool {
         match entry {
             Some(entry) => self.matches(&entry.flag, entry.bookmarked),
@@ -182,7 +189,6 @@ impl AnnotationFilter {
 
 pub(super) struct RowMatcher<'a> {
     pub prepared: &'a PreparedQuery,
-    pub annotations_only: bool,
     pub flags: &'a HashMap<usize, FlagEntry>,
     pub filter: AnnotationFilter,
 }
@@ -195,27 +201,13 @@ impl RowMatcher<'_> {
         direct: bool,
         job: &JobContext,
     ) -> Result<Option<(RowSet, usize)>, AppError> {
-        let unannotated = self.filter.accepts(None);
-        // Only build exclusions when they are guaranteed to be the smaller set.
-        if unannotated && (!self.annotations_only || self.flags.len() >= total.div_ceil(2)) {
+        // An unscoped text predicate on a zero-column log still needs evaluation.
+        if direct && self.prepared.reads_source() {
             return Ok(None);
         }
-        // Sorting may still need a column after tag-only membership is known.
-        let bound = self
-            .prepared
-            .predicate()
-            .filter(|_| self.annotations_only)
-            .map(|node| node.bind_columns(&|_| unreachable!("empty query projection")));
-        let matches_tags = |tags: &[String]| match &bound {
-            Some(node) => {
-                node.eval_with_source(&[], &[], None, tags, Default::default(), &mut || {
-                    job.check_cancelled()
-                })
-            }
-            None => Ok(true),
-        };
-        let excluded = unannotated && matches_tags(&[])?;
-        if excluded && !direct {
+        let excluded = self.filter.may_match(self.prepared, None);
+        // Only store exclusions for a complete annotation-only result.
+        if excluded && (!direct || self.flags.len() >= total.div_ceil(2)) {
             return Ok(None);
         }
         let limit = if direct {
@@ -232,7 +224,7 @@ impl RowMatcher<'_> {
             if id >= total {
                 continue;
             }
-            let accepted = self.filter.accepts(Some(entry)) && matches_tags(&entry.tags)?;
+            let accepted = self.filter.may_match(self.prepared, Some(entry));
             annotated += usize::from(accepted && entry.is_flagged());
             if accepted != excluded {
                 if ids.len() == limit {

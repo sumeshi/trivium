@@ -23,6 +23,34 @@ pub(crate) enum TagPredicate {
     Source,
 }
 
+impl PreparedNode {
+    pub(crate) fn reads_source(&self) -> bool {
+        match self {
+            Self::Tag(_) => false,
+            Self::Group(group) => group.children.iter().any(Self::reads_source),
+            Self::Condition(_) | Self::Format(_) => true,
+        }
+    }
+
+    /// Keep an undecided source predicate eligible until its columns are read.
+    pub(crate) fn may_match_tags(&self, tags: &[String]) -> bool {
+        match self {
+            Self::Tag(tag) => tag.eval(tags),
+            Self::Group(group) => match group.kind {
+                GroupKind::And => group
+                    .children
+                    .iter()
+                    .all(|child| child.may_match_tags(tags)),
+                GroupKind::Or => group
+                    .children
+                    .iter()
+                    .any(|child| child.may_match_tags(tags)),
+            },
+            Self::Condition(_) | Self::Format(_) => true,
+        }
+    }
+}
+
 impl TagPredicate {
     pub(crate) fn project(node: &PreparedNode) -> Self {
         match node {

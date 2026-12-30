@@ -176,6 +176,10 @@ impl PreparedQuery {
         columns
     }
 
+    pub(super) fn reads_source(&self) -> bool {
+        self.node.as_ref().is_some_and(PreparedNode::reads_source)
+    }
+
     pub(super) fn predicate(&self) -> Option<&PreparedNode> {
         self.node.as_ref()
     }

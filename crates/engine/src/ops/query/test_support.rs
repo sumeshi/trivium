@@ -60,7 +60,6 @@ pub fn resolve_target(
     let mut filtered = Vec::new();
     let annotated_filtered = RowMatcher {
         prepared: &prepared,
-        annotations_only: false,
         flags,
         filter: spec.filters.annotation_filter()?,
     }

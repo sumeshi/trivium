@@ -179,6 +179,16 @@ fn root_empty_objects_remain_records_without_a_synthetic_data_column() {
         let loaded_rows = common::rows(&store, loaded.project.meta.id);
         assert_eq!(loaded_rows.len(), 1);
         assert!(loaded_rows[0].cells.is_empty());
+        for (text, count) in [("needle", 0), ("-needle", 1)] {
+            let spec = common::filtered(QueryFilters {
+                search: Some(text.into()),
+                ..Default::default()
+            });
+            assert_eq!(
+                common::query(&store, imported.meta.id, spec).rows.len(),
+                count
+            );
+        }
     }
 }
 
