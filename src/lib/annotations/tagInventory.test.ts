@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 
-test('the tag list stays on a clamped page when the available tags grow again', () => runSvelteTest(String.raw`
+const setup = String.raw`
 const pending = [];
 const backend = {
-  listProjectTags: ({ offset }) => new Promise(resolve => pending.push({ offset, resolve })),
+  listProjectTags: ({ offset }) => new Promise((resolve, reject) => pending.push({ offset, resolve, reject })),
 };
 globalThis.__annotations = writable({});
 globalThis.__workspace = {
@@ -14,9 +14,38 @@ globalThis.__workspace = {
   createReadScope: () => ({ run: (_key, _api, callback) => callback('read'), cancel() {}, dispose() {} }),
 };
 const Panel = await compileHeadless('annotations/TagsPanel');
+const flush = () => new Promise(done => setImmediate(done));
+`;
+
+test('only the active tag list can report an earlier save failure before reading the inventory', () => runSvelteTest(setup + String.raw`
+const { queueAnnotationWrite } = await import('./src/lib/annotations/annotationWrites.ts');
+const write = Promise.withResolvers();
+const failed = assert.rejects(queueAnnotationWrite('case', () => write.promise), /Disk full/);
+const closed = await mountHeadless(Panel);
+await flush();
+assert.equal(pending.length, 0);
+closed.$destroy();
+write.reject(new Error('Disk full'));
+await failed;
+await flush();
+const panel = await mountHeadless(Panel);
+await flush();
+assert.equal(pending.length, 0);
+assert.match(panel.$capture_state().error, /Tags stopped because an annotation could not be saved/);
+document.activeElement = { isConnected: true };
+panel.$capture_state().retry();
+await flush();
+assert.equal(pending.length, 1);
+pending[0].resolve({ offset: 0, total: 0, pageSize: 100, tags: [] });
+await flush();
+assert.equal(panel.$capture_state().error, '');
+assert.equal(panel.$capture_state().inventory.total, 0);
+panel.$destroy();
+`));
+
+test('the tag list stays on a clamped page when the available tags grow again', () => runSvelteTest(setup + String.raw`
 const panel = await mountHeadless(Panel);
 const state = () => panel.$capture_state();
-const flush = async () => { await tick(); await Promise.resolve(); await tick(); };
 const revision = async value => { globalThis.__annotations.set({ case: { tags: value } }); await flush(); };
 const complete = async (index, offset, total) => {
   pending[index].resolve({
@@ -26,6 +55,7 @@ const complete = async (index, offset, total) => {
   await flush();
 };
 
+await flush();
 await complete(0, 0, 201);
 panel.$set({ offset: 100 });
 await flush();
@@ -68,26 +98,14 @@ assert.equal(state().loading, false);
 panel.$destroy();
 `));
 
-test('tag loading errors retain the last page and retry focus belongs to one request', () => runSvelteTest(String.raw`
-const pending = [];
-const backend = {
-  listProjectTags: ({ offset }) => new Promise((resolve, reject) => pending.push({ offset, resolve, reject })),
-};
-globalThis.__annotations = writable({});
-globalThis.__workspace = {
-  backend: writable(backend),
-  currentProjectId: writable('case'),
-  beginPanelRead: () => () => false,
-  createReadScope: () => ({ run: (_key, _api, callback) => callback('read'), cancel() {}, dispose() {} }),
-};
-const Panel = await compileHeadless('annotations/TagsPanel');
+test('tag loading errors retain the last page and retry focus belongs to one request', () => runSvelteTest(setup + String.raw`
 const panel = await mountHeadless(Panel);
 const state = () => panel.$capture_state();
-const flush = async () => { await tick(); await Promise.resolve(); await tick(); };
 const page = (offset, total) => ({
   offset, total, pageSize: 100,
   tags: Array.from({ length: Math.min(100, total - offset) }, (_, index) => ({ tag: 'tag ' + (offset + index), count: 1 })),
 });
+await flush();
 pending[0].resolve(page(0, 201));
 await flush();
 assert.equal(state().inventory.offset, 0);
@@ -150,12 +168,14 @@ await flush();
 pending[5].reject(new Error('Unavailable'));
 await flush();
 freshState().retry();
+await flush();
 pending[6].reject(new Error('Still unavailable'));
 await flush();
 assert.equal(focused, 'retry', 'A repeated retry failure returns focus to Retry');
 focused = '';
 freshState().retry();
 fresh.$inject_state({ pager });
+await flush();
 pending[7].resolve(page(0, 201));
 await flush();
 assert.equal(focused, 'pager', 'Retry finds newly available page controls');

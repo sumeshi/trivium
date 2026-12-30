@@ -3,6 +3,7 @@
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
   import { annotationVersions } from '../../annotations/annotationVersions';
+  import { awaitAnnotationWritesChecked } from '../../annotations/annotationWrites';
   import type { Backend } from '../../backend';
   import { errorMessage } from '../../errors';
   import type { TagInventory } from '../../generated/engine';
@@ -40,6 +41,8 @@
     loading = true;
     error = '';
     try {
+      await awaitAnnotationWritesChecked([projectId], 'Tags', undefined, isCurrent);
+      if (!isCurrent()) return;
       const observe = beginPanelRead(projectId);
       const result = await reads.run('tags', api, requestId =>
         api.listProjectTags({ projectId, offset: requestedOffset, requestId }));
