@@ -45,7 +45,7 @@ function setup(columns = ["c1"]) {
   workspace.projectDetail.set({ project: { meta: { id: "queue-test", total_records: TOTAL } },
     columns } as unknown as LoadProjectResponse);
   const queries = createWorkspaceQuery(workspace, { backend, isReady: () => true,
-    restoreViewport: async () => {}, summary: () => {},
+    restoreViewport: async () => {},
     notify: (message) => notices.push(message) });
   queries.initialize({ search: "", flagFilter: "all", bookmarkedOnly: false, searchColumns: [], condition: null });
   workspace.totalFilteredRows.set(TOTAL);
@@ -651,7 +651,7 @@ function queryStateSetup(columns = ["c1"], hiddenColumns: string[] = []) {
     } });
   }), cancelRequest: async (requestId: string) => { cancelled.push(requestId); return 1; } } as unknown as Backend;
   const queries = createWorkspaceQuery(workspace, { backend, isReady: () => true,
-    restoreViewport: async () => {}, summary: () => {}, notify: message => notices.push(message) });
+    restoreViewport: async () => {}, notify: message => notices.push(message) });
   const filters = (search = "") => ({ search, flagFilter: "all" as const, bookmarkedOnly: false, searchColumns: [], condition: null });
   queries.initialize(filters());
   return { workspace, queries, backend, calls, notices, cancelled, filters };

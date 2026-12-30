@@ -256,6 +256,26 @@ test("a pending second flag edit does not count a row that left the same filter"
   workspace.dispose();
 });
 
+test("saving a note opened before a bulk edit cannot count a row outside the refreshed result", async () => {
+  const id = "note-after-bulk";
+  const { workspace, entries, gates } = setup(id);
+  workspace.appliedFilters.update(filters => ({ ...filters, flagFilter: "none" }));
+  workspace.observeAnnotations({ revision: 0 });
+  const opened = get(workspace.rowsCache).get(2)!;
+  entries.set(2, { ...baseline, flag: "critical" });
+  workspace.observeAnnotations({ revision: 1 });
+  workspace.resultToken.set("empty");
+  workspace.applyAnnotationCounts(1, 0);
+
+  const save = workspace.saveAnnotation(id, opened, { memo: "new note" });
+  gates[0].resolve();
+  await save;
+  assert.equal(get(workspace.filteredFlaggedCount), 0);
+  assert.equal(get(workspace.flaggedCount), 1);
+  assert.equal(get(workspace.annotationRefreshRequested), 1);
+  workspace.dispose();
+});
+
 test("a failed save after a filter change adjusts project counts without subtracting from new results", async () => {
   const state = setup("flag-scope-change");
   const save = state.workspace.setFlag(get(state.workspace.rowsCache).get(2)!, "critical");

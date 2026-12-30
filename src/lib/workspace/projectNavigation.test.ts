@@ -291,14 +291,14 @@ await link;
 assert.deepEqual(jumps,[['b',4,true]]);
 `));
 
-test('Recent shows committed flag counts after tab changes without requerying a hidden project list', () => runAppTest(String.raw`
+test('Recent shows committed flag counts after tab changes without scanning the project list', () => runAppTest(String.raw`
 await state.handleSelectProject('a');
 const {annotationVersions,invalidateAnnotationAnalyses,confirmAnnotationPage,markBulkAnnotationsChanged}=await import('./src/lib/annotations/annotationVersions.ts');
 const generation=crypto.randomUUID();
 const counts={a:0,b:0};
 let flag='';
 let revision=0;
-let lists=0, release, entered;
+let lists=0, release, entered, reading;
 const started=new Promise(resolve=>{entered=resolve;});
 const held=new Promise(resolve=>{release=resolve;});
 mockIPC(async(command,args)=>{
@@ -316,7 +316,9 @@ mockIPC(async(command,args)=>{
  if(command==='delete_project')return;
  if(command==='list_projects'){
   lists++;
-  return {projects:Object.entries(counts).map(([id,count])=>({meta:{...summary(id).meta,flagged_records:count}})),warnings:[]};
+  const projects=Object.entries(counts).map(([id,count])=>({meta:{...summary(id).meta,flagged_records:count}}));
+  await reading?.promise;
+  return {projects,warnings:[]};
  }
  if(command==='load_project') return detail(args.request.projectId);
  if(command==='cancel_request_jobs') return 0;
@@ -344,20 +346,22 @@ assert.equal(lists,0,'saving with Recent closed must not discover all cases');
 app.$inject_state({sidebarOpen:true});await settle();
 assert.equal(recent(),1,'the edited case has its committed count when Recent opens');
 assert.equal(get(state.projectState).selectedProjectId,'b');
-assert.equal(lists,1);
+assert.equal(lists,0);
 app.$inject_state({sidebarOpen:false});await tick();
 app.$inject_state({sidebarOpen:true});await settle();
-assert.equal(lists,1,'opening Recent again with unchanged annotations reuses summaries');
+assert.equal(lists,0,'opening Recent again with unchanged annotations reuses summaries');
 await state.backend.updateFlag({projectId:'a',rowIndex:0,flag:'safe'});await settle();
-assert.equal(lists,1,'changing the flag type keeps the same total');
+assert.equal(lists,0,'changing the flag type keeps the same total');
 const {tabs,tabLabels}=app.$capture_state();
 assert.deepEqual(tabs.map(tab=>tab.id),['a','b']);
-await state.backend.updateFlag({projectId:'a',rowIndex:0,flag:''});await settle();
+await Promise.all(['','critical',''].map(flag=>state.backend.updateFlag({projectId:'a',rowIndex:0,flag})));
+await settle();
+assert.equal(lists,0,'queued edits on an inactive tab publish counts without full scans');
 assert.equal(recent(),0,'an outstanding edit completing with Recent open must update the count');
 assert.equal(app.$capture_state().tabs,tabs);
 assert.equal(app.$capture_state().tabLabels,tabLabels);
 await state.backend.updateFlag({projectId:'a',rowIndex:0,tags:['review']});await settle();
-assert.equal(lists,2,'editing tags leaves flag counts unchanged');
+assert.equal(lists,0,'editing tags leaves flag counts unchanged');
 for(const patch of [{memo:'checked'},{add_tags:['review']},{tags:[]}]){
  const before=get(annotationVersions).a;
  await state.backend.bulkApply({projectId:'a',target:'all',...patch},()=>true);await settle();
@@ -365,31 +369,35 @@ for(const patch of [{memo:'checked'},{add_tags:['review']},{tags:[]}]){
  assert.equal(after.all,before.all+1);
  assert.equal(after.flags,before.flags);
  assert.equal(after.tags,patch.memo ? before.tags : after.all);
- assert.equal(lists,2,'bulk notes and tags leave Recent unchanged');
+ assert.equal(lists,0,'bulk notes and tags leave Recent unchanged');
 }
 app.$inject_state({sidebarOpen:false});await tick();
 await state.projectController.adoptTemporaryProject(summary('temp'),false);
 markBulkAnnotationsChanged('temp');
 await state.handleCloseTab('temp');
 app.$inject_state({sidebarOpen:true});await settle();
-assert.equal(lists,2,'temporary results never affect Recent');
+assert.equal(lists,0,'temporary results never affect Recent');
 counts.a=1;flag='critical';revision++;
 for(let attempt=0;attempt<2;attempt++){
  const result=await state.backend.updateFlag({projectId:'a',rowIndex:0,flag});await settle();
  assert.equal(result.changed,false);
  assert.equal(recent(),1,'another writer already applied the flag in an inactive tab');
- assert.equal(lists,3,'only a previously unseen revision refreshes Recent');
+ assert.equal(lists,0,'an unchanged write also returns the stored count');
 }
 counts.a=0;
+reading=Promise.withResolvers();
 invalidateAnnotationAnalyses('a',{revision:++revision,generation});await settle();
-assert.equal(recent(),0,'a later external change invalidates Recent');
 counts.b=1;
 markBulkAnnotationsChanged('b');await settle();
+markBulkAnnotationsChanged('b');await settle();
+assert.equal(lists,1,'unknown counts wait for the current scan');
+reading.resolve();await settle();
+assert.equal(recent(),0,'a later external change invalidates Recent');
 assert.equal(recent('b'),1,'a conflict before the first page also invalidates Recent');
 state.requestDeleteProjects(['a','b']);
 await state.confirmDeleteProjects();await settle();
 assert.deepEqual(get(state.projectState).projects,[]);
-assert.equal(lists,5,'forgetting deleted projects must not rescan Recent');
+assert.equal(lists,2,'forgetting deleted projects must not rescan Recent');
 `));
 
 test('Recent keeps a missing tab during an edit and selects a neighbor on the next clean refresh', () => runAppTest(String.raw`

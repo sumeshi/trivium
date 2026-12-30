@@ -24,7 +24,7 @@ type AnnotationEvent = { projectId: string } & (
 // Revisions are ordered only within one copy of a project. A restored copy can
 // have a smaller revision, or the same revision with a different generation.
 export type AnnotationSnapshot = AnnotationVersion;
-type AnnotationCommit = AnnotationSnapshot & { previousGeneration?: string };
+type AnnotationCommit = AnnotationSnapshot & { previousGeneration?: string; flaggedRecords?: number };
 type Impact = { flags: boolean; tags: boolean; count: boolean };
 
 export function editsTags(patch: AnnotationPatch): boolean {
@@ -47,7 +47,7 @@ type Versions = AnnotationSnapshot & { all: number; flags: number; tags: number;
 const initialVersion: Versions = { revision: 0, all: 0, flags: 0, tags: 0, review: 0 };
 const versions = writable<Record<string, Versions>>({});
 export const annotationVersions = { subscribe: versions.subscribe };
-const flagCounts = writable<{ projectId: string } | null>(null);
+const flagCounts = writable<{ projectId: string; flagged?: number } | null>(null);
 export const flagCountChanges = { subscribe: flagCounts.subscribe };
 const changes = writable<AnnotationEvent | null>(null);
 export const annotationChanges = { subscribe: changes.subscribe };
@@ -91,7 +91,9 @@ export function invalidateAnnotationAnalyses(projectId: string, snapshot?: Annot
     tags: !known || impact.tags ? all : last.tags,
   } });
   // The first read establishes a baseline. Writes and conflicts can precede that read.
-  if ((!known || impact.count) && (current[projectId] || writes.has(projectId))) flagCounts.set({ projectId });
+  if ((!known || impact.count) && (current[projectId] || writes.has(projectId))) {
+    flagCounts.set({ projectId, flagged: snapshot?.flaggedRecords });
+  }
 }
 
 function publish(event: AnnotationEvent, snapshot?: AnnotationCommit, impact?: Impact): void {
@@ -110,7 +112,7 @@ export function markAnnotationsChanged(projectId: string, change?: RowChange, sn
 }
 
 /** Another writer may already have applied the requested changes. */
-export function observeUnchangedWrite(projectId: string, snapshot: AnnotationSnapshot): void {
+export function observeUnchangedWrite(projectId: string, snapshot: AnnotationCommit): void {
   if (!sameSnapshot(get(versions)[projectId] ?? initialVersion, snapshot)) {
     publish({ projectId, kind: "bulk" }, snapshot);
   }

@@ -1,5 +1,5 @@
 import { get } from "svelte/store";
-import type { Backend, QueryProjectRowsResponse } from "../backend";
+import type { Backend, QueryProjectRowsArgs, QueryProjectRowsResponse } from "../backend";
 import { confirmAnnotationPage, readSnapshot, type AnnotationSnapshot } from "../annotations/annotationVersions.ts";
 import type { QueryFilters, QuerySpec } from "../types";
 import type { RowSelection } from "../table/selection";
@@ -18,13 +18,13 @@ interface QueryOptions {
   backend: Backend;
   isReady: () => boolean;
   restoreViewport: (filteredRowCount: number, isCurrent: () => boolean, position: ResultPosition) => Promise<void>;
-  summary: (committedFlagged: number) => void;
+  beginSummary?: (projectId: string) => (flagged: number) => void;
   notify: (message: string) => void;
 }
 
 type PageObserver = (response: QueryProjectRowsResponse) => void;
-export type ContextPage = {
-  page: QueryProjectRowsResponse;
+type PageRead = { page: QueryProjectRowsResponse; summary?: (flagged: number) => void };
+export type ContextPage = PageRead & {
   position: number;
   projectId: string;
   querySignature: string;
@@ -209,6 +209,11 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     if (get(workspace.selectedCount) > 0 && !get(workspace.selectionNeedsValidation)) invalidateSelection();
   };
 
+  async function readPage(args: QueryProjectRowsArgs): Promise<PageRead> {
+    const summary = options.beginSummary?.(args.projectId);
+    return { page: await options.backend.queryProjectRows(args), summary };
+  }
+
   function beginPageRead(projectId: string) {
     // A forced refresh can join an in-flight page. Only a later read can satisfy it.
     const sequence = get(workspace.annotationRefreshRequested);
@@ -220,7 +225,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     force = false, owner = "explicit", observe, initial, batch, priorSelection,
   }: {
     force?: boolean; owner?: PageRequest["owner"]; observe?: PageObserver;
-    initial?: QueryProjectRowsResponse; batch?: number[];
+    initial?: PageRead; batch?: number[];
     priorSelection?: { token: string; total: number; selected: RowSelection };
   } = {}): Promise<void> => {
     const detail = get(workspace.projectDetail);
@@ -270,17 +275,18 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                   ? { revision: selectionRevision, selected: get(workspace.rowSelection) } : null;
                 const checkByToken = !attempt && priorSelection && selectionToCheck?.selected === priorSelection.selected;
                 timing?.mark("dispatched");
-                const response = initial && !attempt && !selectionToCheck && initialCurrent?.(readSnapshot(initial))
+                const read = initial && !attempt && !selectionToCheck && initialCurrent?.(readSnapshot(initial.page))
                   ? initial : await reads.runUntilCancelled(key, options.backend, (requestId) => {
                     // The column window can narrow while waiting for a slot.
                     request.pageColumns = get(workspace.pageColumns);
-                    return options.backend.queryProjectRows({
+                    return readPage({
                       ...payload, requestId, pageColumns: request.pageColumns,
                       ...(selectionToCheck && !checkByToken && !selectionToCheck.selected.all && selectionToCheck.selected.ids.size
                         ? { selectedRowIds: [...selectionToCheck.selected.ids] } : {}),
                     });
                   });
-                if (!response || request.cancelled || !isCurrent()) return true;
+                if (!read || request.cancelled || !isCurrent()) return true;
+                const { page: response, summary } = read;
                 timing?.mark("responded");
                 const snapshot = readSnapshot(response);
                 const isFresh = () => !request.cancelled && isCurrent() && annotationsCurrent(snapshot);
@@ -360,7 +366,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                 timing?.mark("published");
                 // The first page also reconciles a separately refreshed Recent list.
                 if (firstPage || response.annotated_total !== get(workspace.projectDetail)?.project.meta.flagged_records) {
-                  options.summary(response.annotated_total);
+                  summary?.(response.annotated_total);
                 }
                 timing?.present(isCurrent);
                 return true;
@@ -403,10 +409,10 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     const limit = sizeForProjection();
     const offset = Math.floor(position / limit) * limit;
     const fresh = beginPageRead(projectId);
-    const page = await runLookup(isCurrent, requestId => options.backend.queryProjectRows({
+    const read = await runLookup(isCurrent, requestId => readPage({
       ...query, projectId, requestId, offset, limit, pageColumns,
     }));
-    return page && { page, current: () => fresh(readSnapshot(page)) && pageColumns === get(workspace.pageColumns) };
+    return read && { ...read, current: () => fresh(readSnapshot(read.page)) && pageColumns === get(workspace.pageColumns) };
   };
   const readRowAtPosition = async (position: number) => {
     let delivered: { rowIndex: number | undefined; bookmarked: boolean; snapshot: AnnotationSnapshot } | undefined;
@@ -557,7 +563,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       if (page.result_token === resultToken && page.offset === index * limit && page.rows.length <= limit
           && page.rows[position - page.offset] && page.rows.every(({ cells }) =>
             Object.keys(cells).length === columns.length && columns.every(key => Object.hasOwn(cells, key)))) {
-        return loadPage(index, { force: true, initial: page });
+        return loadPage(index, { force: true, initial: context });
       }
     }
     return loadPage(viewportPage(), { force: true, priorSelection });

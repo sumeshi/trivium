@@ -45,7 +45,7 @@ function setup(api: Partial<Backend> = {}, id = "a", total = 5199,
   workspace.viewportHeight.set(777);
   const errors: string[] = [];
   const queries = createWorkspaceQuery(workspace, {
-    backend, isReady: () => true, restoreViewport: async () => {}, summary: () => {},
+    backend, isReady: () => true, restoreViewport: async () => {},
     notify: (message) => errors.push(message), ...options,
   });
   queries.initialize(filters());
@@ -1093,7 +1093,7 @@ for (const included of [true, false]) {
         return { ...response(args.offset ?? 0, [row(1000)], 1000),
           annotated_total: saved ? 1 : 0, annotated_filtered: saved && included ? 1 : 0, annotation_revision: saved ? 1 : 0 };
       },
-    }, projectId, undefined, { summary: count => summaries.push(count) });
+    }, projectId, undefined, { beginSummary: () => count => summaries.push(count) });
     workspace.observeAnnotations({ revision: 0 });
     workspace.registerLoadedPage(0, 0, [normalizeRow(row(2))]);
     const saving = workspace.setFlag(get(workspace.rowsCache).get(2)!, "critical");

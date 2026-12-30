@@ -256,7 +256,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     patches: Map<number, AnnotationPatch>;
     displayedFlag: string;
     snapshot: AnnotationSnapshot;
-    scopeKey: string;
+    scopeKey?: string;
   }
   // Retain only annotation fields for rows with outstanding saves, never row data.
   const pendingAnnotations = new Map<number, PendingAnnotation>();
@@ -415,12 +415,14 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     let state = pendingAnnotations.get(rowIndex);
     if (!state) {
       const open = detailForRow(rowIndex);
-      const baseline = open?.row ?? get(rowsCache).get(rowIndex) ?? row;
+      const cached = get(rowsCache).get(rowIndex);
+      const baseline = open?.row ?? cached ?? row;
       state = {
         confirmed: annotationEntry(baseline),
         patches: new Map(), displayedFlag: normalizeFlag(baseline.flag),
         snapshot: open?.annotationSnapshot ?? lastSnapshot,
-        scopeKey: annotationScopeKey(),
+        // An editor may still hold a row that has left the result.
+        scopeKey: cached ? annotationScopeKey() : undefined,
       };
       pendingAnnotations.set(rowIndex, state);
     }

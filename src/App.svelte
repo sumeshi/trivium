@@ -452,15 +452,19 @@ The project stays in Recent either way.`,
 
   let recentCountsDirty = false;
   onDestroy(flagCountChanges.subscribe(change => {
-    const project = change && projectsById?.get(change.projectId);
-    if (project && isSourceLog(project)) recentCountsDirty = true;
+    if (!change) return;
+    const { projectId, flagged } = change;
+    const project = projectsById?.get(projectId);
+    if (!project || !isSourceLog(project)) return;
+    if (flagged === undefined) recentCountsDirty = true;
+    else projectController.updateSummary({ projectId, flagged });
   }));
   const refreshRecent = () => projectController.loadProjects(true).catch((error) => {
     console.error(error);
     showToast('Failed to load projects.', 'error');
   });
 
-  $: if (sidebarOpen && !workspaceBlocked && recentCountsDirty) {
+  $: if (sidebarOpen && !workspaceBlocked && recentCountsDirty && !$projectState.isLoadingProjects) {
     recentCountsDirty = false;
     void refreshRecent();
   }
@@ -673,10 +677,6 @@ The project stays in Recent either way.`,
     await closeTargets(targets, restoreFocus, keepProjectId);
   };
 
-  const handleSummaryUpdate = (event: CustomEvent<{ projectId: string; flagged: number }>) => {
-    projectController.updateSummary(event.detail);
-  };
-
   const startCloseListener = async () => {
     if (startingCloseListener || appDestroyed) return;
     startingCloseListener = true;
@@ -825,7 +825,7 @@ The project stays in Recent either way.`,
               onSessionSnapshot={retainUnmountedSession}
               {notifyViewSave} {tabName}
               on:refresh={handleRefreshRequest}
-              on:summary={handleSummaryUpdate}
+              beginSummary={projectController.beginSummary}
               on:iocsSaved={event => projectController.updateIocs(event.detail.projectId, event.detail.entries)}
               on:notify={handleNotify}
               on:extract={(event) => void startExtraction(event.detail)}

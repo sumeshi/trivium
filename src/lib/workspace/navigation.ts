@@ -132,7 +132,7 @@ export function createWorkspaceNavigation(
             return;
           }
           reload = showContext(centeredTop(position), {
-            page, position, projectId, querySignature: contextSignature, resultToken: result.result_token,
+            ...context, position, projectId, querySignature: contextSignature, resultToken: result.result_token,
           });
         } else if (!openContext && result && result.result_token !== get(workspace.resultToken)) {
           // A link can lose ownership during reload. Defer its scroll until the row is verified.

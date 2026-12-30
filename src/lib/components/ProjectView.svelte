@@ -83,6 +83,7 @@
   export let exportPending = false;
   export let runProjectExport: (args: ExportProjectArgs, sourceName: string) => Promise<boolean | void>;
   export let saveDateTimeFormat: SaveDateTimeFormat;
+  export let beginSummary: (projectId: string) => (flagged: number) => void;
 
   const workspace = createWorkspaceController(
     (projectId, entries) => dispatch('iocsSaved', { projectId, entries }),
@@ -104,7 +105,6 @@
   const dispatch = createEventDispatcher<{
     refresh: void;
     notify: { message: string; tone: 'success' | 'error' };
-    summary: { projectId: string; flagged: number };
     extract: ExtractIntent;
     openGroupResults: OpenGroupCsvArgs;
     openNearbyResults: NearbyIntent;
@@ -155,9 +155,7 @@
         setHorizontalPosition(workspace, savedLeft);
       }
     },
-    summary: flagged => {
-      if (initialized && !destroyed) dispatch('summary', { projectId: projectDetail.project.meta.id, flagged });
-    },
+    beginSummary,
     notify: (message) => dispatch('notify', { message, tone: 'error' }),
   });
   const { ensureRangeLoaded } = queries;

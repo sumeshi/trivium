@@ -27,7 +27,7 @@ test('the actual table waits for the first result and reloads unblocked visible 
  const workspace=createWorkspaceController();globalThis.__workspace=workspace;
  workspace.projectDetail.set({project:{meta:{id:'bootstrap',total_records:276}},columns:['c1'],column_max_chars:{c1:4},column_kinds:{c1:'string'},iocs:[],});
  workspace.currentProjectId.set('bootstrap');workspace.backend.set(api);workspace.viewportHeight.set(800);
- const queries=createWorkspaceQuery(workspace,{backend:api,isReady:()=>true,restoreViewport:async()=>{},summary(){},notify(){}});
+ const queries=createWorkspaceQuery(workspace,{backend:api,isReady:()=>true,restoreViewport:async()=>{},notify(){}});
  queries.initialize(filters(''));workspace.totalFilteredRows.set(276);workspace.appliedResultStatus.set('ready');
  workspace.registerLoadedPage(0,0,records(0).map(normalizeRow));workspace.registerLoadedPage(1,250,records(250).map(normalizeRow));
  const table=await mountHeadless(Table,{ensureRangeLoaded:queries.ensureRangeLoaded});
@@ -69,7 +69,7 @@ for (const hideWhileReading of [false, true]) {
  workspace.backend.set(api);
  workspace.viewportHeight.set(800);
  const queries = createWorkspaceQuery(workspace, {backend: api, isReady: () => true, restoreViewport: async () => {},
-   summary() {}, notify() {}});
+   notify() {}});
  queries.initialize({search: 'needle', searchColumns: [], flagFilter: 'critical', bookmarkedOnly: false, condition: null});
  workspace.rowSelection.set({ids:new Set([101])});
  const table = await mountHeadless(Table, {ensureRangeLoaded: queries.ensureRangeLoaded});
@@ -112,7 +112,7 @@ for(const succeeds of [false,true]){
  const workspace=createWorkspaceController();globalThis.__workspace=workspace;
  workspace.projectDetail.set({project:{meta:{id:'case',total_records:276}},columns:['c1'],column_max_chars:{c1:4},column_kinds:{c1:'string'},iocs:[],});
  workspace.currentProjectId.set('case');workspace.backend.set(api);
- const queries=createWorkspaceQuery(workspace,{backend:api,isReady:()=>true,restoreViewport:async()=>{},summary(){},notify(){}});
+ const queries=createWorkspaceQuery(workspace,{backend:api,isReady:()=>true,restoreViewport:async()=>{},notify(){}});
  queries.initialize({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null});
  workspace.appliedResultStatus.set('ready');workspace.totalFilteredRows.set(251);
  const height=get(workspace.rowHeight);workspace.viewportHeight.set(height);workspace.scrollTop.set(maxScrollTop(251,height,height));
@@ -156,7 +156,7 @@ test('horizontal paging preserves all visible rows and retries viewport overflow
  workspace.currentProjectId.set('dense');workspace.backend.set(api);
  workspace.viewportHeight.set(640);workspace.tableWidth.set(1200);
  const queries=createWorkspaceQuery(workspace,{backend:api,isReady:()=>true,restoreViewport:async()=>{},
-   summary(){},notify:assert.fail});
+   notify:assert.fail});
  queries.initialize({search:'!',searchColumns:['c999'],flagFilter:'all',bookmarkedOnly:false,condition:null});
  const table=await mountHeadless(Table,{ensureRangeLoaded:queries.ensureRangeLoaded});
  const state=()=>table.$capture_state();
@@ -214,7 +214,7 @@ test('horizontal paging preserves all visible rows and retries viewport overflow
  const height=get(workspace.rowHeight);
  workspace.viewportHeight.set(5*height);
  const queries=createWorkspaceQuery(workspace,{backend:api,isReady:()=>true,restoreViewport:async()=>{},
-   summary(){},notify:assert.fail});
+   notify:assert.fail});
  queries.initialize({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null});
  const table=await mountHeadless(Table,{ensureRangeLoaded:queries.ensureRangeLoaded});
  await queries.requestPage(0);await settle();
@@ -249,7 +249,7 @@ test('a failed new query clears the previous spacer and placeholder rows from th
  workspace.currentProjectId.set('failed-scope'); workspace.backend.set(api); workspace.viewportHeight.set(800);
  const filters = search => ({search, searchColumns: [], flagFilter: 'all', bookmarkedOnly: false, condition: null});
  const queries = createWorkspaceQuery(workspace, {backend: api, isReady: () => true,
-   restoreViewport: async () => {}, summary() {}, notify() {}});
+   restoreViewport: async () => {}, notify() {}});
  queries.initialize(filters(''));
  const initial = queries.requestPage(0); await settle(); await initial;
  assert.equal(get(workspace.totalFilteredRows), 21);

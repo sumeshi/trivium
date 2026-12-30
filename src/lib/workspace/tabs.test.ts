@@ -286,13 +286,15 @@ test("an import finishing after a user switches tabs does not steal the active t
 test("only changed summaries from the active tab publish project updates", async () => {
   const { controller } = fixture();
   await controller.loadProjects();
+  await controller.selectProject("a");
+  const stale = controller.beginSummary("a");
   await controller.selectProject("b");
   let publications = 0;
   const unsubscribe = controller.state.subscribe(() => publications++);
-  controller.updateSummary({ projectId: "a", flagged: 99 });
-  controller.updateSummary({ projectId: "b", flagged: 0 });
+  stale(99);
+  controller.beginSummary("b")(0);
   assert.equal(publications, 1);
-  controller.updateSummary({ projectId: "b", flagged: 4 });
+  controller.beginSummary("b")(4);
   assert.equal(publications, 2);
   assert.equal(get(controller.state).projectDetail?.project.meta.flagged_records, 4);
   assert.equal(get(controller.state).projects[1].meta.flagged_records, 4);
@@ -341,6 +343,27 @@ test("a late datetime reset cannot replace a reopened tab's column kinds", async
   await saving;
   assert.equal(get(controller.state).projectDetail?.column_kinds.c1, "datetime");
   controller.dispose();
+});
+
+test("Recent accepts counts from a newer page but never from an older page, in either reply order", async () => {
+  for (const pageFirst of [true, false]) {
+    for (const newerPage of [false, true]) {
+      const pending = Promise.withResolvers<ProjectListing>();
+      const { controller } = fixture({ listProjects: () => pending.promise });
+      await controller.selectProject("a");
+      const before = controller.beginSummary("a");
+      const listing = controller.loadProjects(true);
+      const page = newerPage ? controller.beginSummary("a") : before;
+      const item = summary("a");
+      item.meta.flagged_records = 2;
+      if (pageFirst) page(1);
+      pending.resolve({ projects: [item], warnings: [] });
+      await listing;
+      if (!pageFirst) page(1);
+      assert.equal(get(controller.state).projects[0].meta.flagged_records, newerPage ? 1 : 2);
+      controller.dispose();
+    }
+  }
 });
 
 test("Recent keeps edits made during discovery and accepts later refreshes", async () => {

@@ -111,6 +111,7 @@ export function createProjectController(backend: Backend, {
     return () => !disposed && revision === navigationRevision && allowed();
   }
 
+  let listGeneration = 0;
   let pendingListEdits: ListEdits | null = null;
   let importRequestId: string | null = null;
   let refreshDuringImport: (() => void) | null = null;
@@ -266,6 +267,7 @@ export function createProjectController(backend: Backend, {
     if (get(state).projectsLoaded && !force) return;
     refreshDuringImport?.();
     const edits = { patches: new Map<string, MetadataPatch>(), removed: new Set<string>() };
+    listGeneration++;
     pendingListEdits = edits;
     state.update((value) => ({ ...value, isLoadingProjects: true, projectWarnings: [] }));
     let replacement: Promise<boolean> | undefined;
@@ -708,22 +710,34 @@ export function createProjectController(backend: Backend, {
     return { adjacentLoadFailed };
   }
 
-  function updateSummary(payload: { projectId?: string; flagged: number } | { projectId: string; description: string | null }) {
-    const { projectId } = payload;
+  // A page may finish after a newer Recent scan. Only commits always supersede an in-flight scan.
+  function beginSummary(projectId: string) {
+    const generation = listGeneration;
+    const owner = detailRead;
+    return (flagged: number) => {
+      if (generation === listGeneration && owner === detailRead && get(state).selectedProjectId === projectId) {
+        updateSummary({ projectId, flagged });
+      }
+    };
+  }
+
+  function updateSummary(payload: { projectId: string; flagged: number } | { projectId: string; description: string | null }) {
+    const id = payload.projectId;
     const patch = "flagged" in payload ? { flagged_records: payload.flagged } : { description: payload.description };
     const value = get(state);
-    const { projectDetail: detail, selectedProjectId: id } = value;
-    if (!detail || !id || (projectId && projectId !== id)) return;
     // Even an unchanged value may supersede an older listing still in flight.
     const patches = pendingListEdits?.patches;
     patches?.set(id, { ...patches.get(id), ...patch });
-    const project = patchSummary(detail.project, patch);
+    let { projectDetail } = value;
+    if (projectDetail?.project.meta.id === id) {
+      const project = patchSummary(projectDetail.project, patch);
+      if (project !== projectDetail.project) projectDetail = { ...projectDetail, project };
+    }
     const listed = value.projects.find(item => item.meta.id === id);
     const updated = listed && patchSummary(listed, patch);
-    if (project === detail.project && updated === listed) return;
+    if (projectDetail === value.projectDetail && updated === listed) return;
     state.set({
-      ...value,
-      projectDetail: project === detail.project ? detail : { ...detail, project },
+      ...value, projectDetail,
       projects: updated && updated !== listed ? value.projects.map(item => item === listed ? updated : item) : value.projects,
     });
   }
@@ -772,6 +786,6 @@ export function createProjectController(backend: Backend, {
     claimNavigation, navigationGuard, selectProject, closeProjects, refreshSelected, createProjects, cancelImport,
     deleteProject, deleteProjects, adoptTemporaryProject,
     pendingDescription, setPendingDelimiter, setPendingColumns, applyMatchingColumns, setPendingFiles, setPendingRestoreAnnotations, setPendingImportOptions,
-    resetPending, updateSummary,
+    resetPending, beginSummary, updateSummary,
   };
 }
