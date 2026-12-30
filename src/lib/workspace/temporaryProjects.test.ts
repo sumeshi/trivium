@@ -23,7 +23,7 @@ test('generated CSVs open in the ordinary controller and survive Recent refreshe
   const f = fixture();
   await f.controller.loadProjects(); await f.controller.selectProject('source');
   await f.controller.adoptTemporaryProject(summary('extract'), true);
-  f.controller.updateSummary({ projectId: 'extract', flagged: 2 });
+  f.controller.updateFlagCount('extract', 2);
   await f.controller.loadProjects(true);
   const state = get(f.controller.state);
   assert.equal(state.selectedProjectId, 'extract');

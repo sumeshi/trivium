@@ -457,7 +457,7 @@ The project stays in Recent either way.`,
     const project = projectsById?.get(projectId);
     if (!project || !isSourceLog(project)) return;
     if (flagged === undefined) recentCountsDirty = true;
-    else projectController.updateSummary({ projectId, flagged });
+    else projectController.updateFlagCount(projectId, flagged);
   }));
   const refreshRecent = () => projectController.loadProjects(true).catch((error) => {
     console.error(error);
@@ -767,8 +767,8 @@ The project stays in Recent either way.`,
 
   <div class="workspace-surface" inert={sidebarOpen}>
     <Header bind:this={header} {backend} {closing} temporary={activeTemporary} projectDetail={$projectState.projectDetail}
-      on:menuClick={() => { if (!editsBlocked()) sidebarOpen = true; }} on:refreshClick={handleRefreshRequest}
-      on:descriptionSaved={event => projectController.updateSummary(event.detail)} />
+      saveDescription={projectController.saveDescription}
+      on:menuClick={() => { if (!editsBlocked()) sidebarOpen = true; }} on:refreshClick={handleRefreshRequest} />
     <ProjectTabs bind:this={projectTabs} {tabs} {tabLabels} selectedProjectId={$projectState.selectedProjectId}
       busy={tabCloseBusy} {analysisBusy} canOpenTimeline={canOpenTimelineFor}
       on:timeline={(event) => void handleOpenTimeline(event.detail)}

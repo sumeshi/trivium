@@ -5,15 +5,12 @@
   import { modal } from '../../utils/dialogBackdrop';
   import PanelHeader from '../PanelHeader.svelte';
 
-  export let backend: Backend;
+  export let saveDescription: Backend['saveProjectDescription'];
   export let projectId: string;
   export let description: string | null;
   export let closing = false;
 
-  const dispatch = createEventDispatcher<{
-    descriptionSaved: { projectId: string; description: string | null };
-    close: void;
-  }>();
+  const dispatch = createEventDispatcher<{ close: void }>();
   const original = description;
   let draft = original ?? '';
   let field: HTMLTextAreaElement;
@@ -33,8 +30,7 @@
     error = '';
     const value = draft || null;
     try {
-      await backend.saveProjectDescription(projectId, original, value);
-      dispatch('descriptionSaved', { projectId, description: value });
+      await saveDescription(projectId, original, value);
       dispatch('close');
     } catch (reason) {
       error = errorMessage(reason, 'Could not save the description.');

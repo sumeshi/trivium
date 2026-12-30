@@ -17,6 +17,7 @@ function fixture(overrides: Partial<Backend> = {}) {
     listProjects: async () => ({ projects, warnings: [] }),
     loadProject: async (id: string) => detail(id),
     deleteProject: async () => { deleted += 1; },
+    saveProjectDescription: async () => {},
     ...overrides,
   } as Backend;
   return { controller: createProjectController(backend), backend, projects, deleted: () => deleted };
@@ -311,12 +312,12 @@ test("saving one field preserves independently refreshed metadata in Recent", as
   const recent = () => get(controller.state).projects[0].meta;
   assert.equal(recent().description, "From another window");
   assert.deepEqual(get(controller.state).projectDetail?.column_kinds, { c1: "datetime", c2: "datetime" });
-  controller.updateSummary({ projectId: "a", description: "Edited" });
+  await controller.saveDescription("a", "From another window", "Edited");
   assert.equal(recent().flagged_records, 25);
   assert.ok(!("datetime_formats" in recent()));
   assert.deepEqual(get(controller.state).projectDetail?.project.meta.datetime_formats, datetimeFormats);
   const before = get(controller.state).projectDetail;
-  controller.updateSummary({ projectId: "a", flagged: 0 });
+  controller.updateFlagCount("a", 0);
   assert.equal(recent().flagged_records, 0);
   assert.equal(get(controller.state).projectDetail, before);
   controller.dispose();
@@ -364,6 +365,29 @@ test("Recent and the active tab share the newest description in either reply ord
   }
 });
 
+test("a delayed description save cannot undo a later edit read by Recent", async () => {
+  for (const listStartsFirst of [false, true]) {
+    for (const listEndsFirst of [false, true]) {
+      const write = Promise.withResolvers<void>();
+      const listing = Promise.withResolvers<ProjectListing>();
+      const { controller, projects } = fixture({
+        saveProjectDescription: () => write.promise, listProjects: () => listing.promise,
+      });
+      await controller.selectProject("a");
+      const started = listStartsFirst ? controller.loadProjects(true) : undefined;
+      const saving = controller.saveDescription("a", null, "Local");
+      const reading = started ?? controller.loadProjects(true);
+      projects[0].meta.description = "External";
+      const finishList = () => { listing.resolve({ projects, warnings: [] }); return reading; };
+      const finishSave = () => { write.resolve(); return saving; };
+      for (const finish of listEndsFirst ? [finishList, finishSave] : [finishSave, finishList]) await finish();
+      assert.equal(get(controller.state).projects[0].meta.description, "External");
+      assert.equal(get(controller.state).projectDetail?.project.meta.description, "External");
+      controller.dispose();
+    }
+  }
+});
+
 test("Recent accepts counts from a newer page but never from an older page, in either reply order", async () => {
   for (const pageFirst of [true, false]) {
     for (const newerPage of [false, true]) {
@@ -389,10 +413,13 @@ test("Recent keeps edits made during discovery and accepts later refreshes", asy
   const pending = Promise.withResolvers<ProjectListing>();
   const { controller, backend } = fixture({ listProjects: () => pending.promise });
   await controller.selectProject("a");
-  controller.updateSummary({ projectId: "a", flagged: 7 });
+  controller.updateFlagCount("a", 7);
   const read = controller.loadProjects(true);
-  controller.updateSummary({ projectId: "a", description: "Edited" });
-  controller.updateSummary({ projectId: "a", flagged: 7 });
+  const saved = summary("a");
+  saved.meta.description = "Edited";
+  backend.listProjects = async () => ({ projects: [saved, summary("new")], warnings: [] });
+  await controller.saveDescription("a", null, "Edited");
+  controller.updateFlagCount("a", 7);
   pending.resolve({ projects: [summary("a"), summary("new")], warnings: [] });
   await read;
   const [edited, discovered] = get(controller.state).projects;

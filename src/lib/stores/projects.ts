@@ -727,21 +727,37 @@ export function createProjectController(backend: Backend, {
     return { adjacentLoadFailed };
   }
 
-  // A page may finish after a newer Recent scan. Only commits always supersede an in-flight scan.
+  // A page may finish after a newer Recent scan.
   function beginSummary(projectId: string) {
     const generation = listGeneration;
     const owner = detailRead;
     return (flagged: number) => {
       if (generation === listGeneration && owner === detailRead && get(state).selectedProjectId === projectId) {
-        updateSummary({ projectId, flagged });
+        updateFlagCount(projectId, flagged);
       }
     };
   }
 
-  function updateSummary(payload: { projectId: string; flagged: number } | { projectId: string; description: string | null }) {
-    const patch = "flagged" in payload ? { flagged_records: payload.flagged } : { description: payload.description };
+  function updateFlagCount(projectId: string, flagged: number) {
+    updateSummary(projectId, { flagged_records: flagged });
+  }
+
+  async function saveDescription(projectId: string, expected: string | null, description: string | null) {
+    const generation = activeListing;
+    await backend.saveProjectDescription(projectId, expected, description);
+    if (disposed) return;
+    const listed = generation !== activeListing;
+    if (listed && get(state).projectDetail?.project.meta.description !== expected) return;
+    updateSummary(projectId, { description });
+    // An overlapping scan may have read either side of the commit.
+    if (listed || pendingListEdits) {
+      void loadProjects(true).catch(() => { /* Recent reports read failures. */ });
+    }
+  }
+
+  function updateSummary(projectId: string, patch: MetadataPatch) {
     const value = get(state);
-    const next = withSummary(value, payload.projectId, patch, listGeneration);
+    const next = withSummary(value, projectId, patch, listGeneration);
     if (next !== value) state.set(next);
   }
 
@@ -802,6 +818,6 @@ export function createProjectController(backend: Backend, {
     claimNavigation, navigationGuard, selectProject, closeProjects, refreshSelected, createProjects, cancelImport,
     deleteProject, deleteProjects, adoptTemporaryProject,
     pendingDescription, setPendingDelimiter, setPendingColumns, applyMatchingColumns, setPendingFiles, setPendingRestoreAnnotations, setPendingImportOptions,
-    resetPending, beginSummary, updateSummary,
+    resetPending, beginSummary, updateFlagCount, saveDescription,
   };
 }

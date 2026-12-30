@@ -21,8 +21,9 @@ assert.equal(finished,1);
 test('close waits for description writes and preserves the draft after a rejection or failure', () => runAppTest(String.raw`
 const Description = await compileHeadless('app/DescriptionDialog');
 const Header = await compileHeadless('app/Header');
-const dialog = await mountHeadless(Description, { backend: state.backend, projectId: 'a', description: 'before' });
-const header = await mountHeadless(Header, { projectDetail: detail('a'), backend: state.backend });
+const saveDescription = state.projectController.saveDescription;
+const dialog = await mountHeadless(Description, { saveDescription, projectId: 'a', description: 'before' });
+const header = await mountHeadless(Header, { projectDetail: detail('a'), backend: state.backend, saveDescription });
 app.$inject_state({ header });
 header.$inject_state({ descriptionDialog: dialog });
 dialog.$inject_state({ draft: 'after', field: { focus() {} } });

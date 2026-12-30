@@ -18,6 +18,7 @@
   export let closing = false;
   export let projectDetail: LoadProjectResponse | null;
   export let backend: Backend | undefined = undefined;
+  export let saveDescription: Backend['saveProjectDescription'];
 
   const dispatch = createEventDispatcher();
   let menuEl: HTMLDetailsElement;
@@ -224,9 +225,9 @@
 </header>
 
 {#if appearanceOpen}<AppearanceDialog {closing} bind:this={appearanceDialog} on:close={() => { appearanceOpen = false; void restoreHeaderFocus(); }} />{/if}
-{#if descriptionOpen && meta && backend && !temporary}
-  <DescriptionDialog bind:this={descriptionDialog} {backend} {closing} projectId={meta.id} description={meta.description}
-    on:descriptionSaved on:close={() => { descriptionOpen = false; void restoreHeaderFocus(); }} />
+{#if descriptionOpen && meta && !temporary}
+  <DescriptionDialog bind:this={descriptionDialog} {saveDescription} {closing} projectId={meta.id} description={meta.description}
+    on:close={() => { descriptionOpen = false; void restoreHeaderFocus(); }} />
 {/if}
 {#if importReportOpen && meta?.import_report}
   {#key meta.id}
