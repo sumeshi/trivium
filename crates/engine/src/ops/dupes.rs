@@ -117,7 +117,7 @@ fn duplicate_rows_read(
         drop(keys);
         job.check_cancelled()?;
         let (count, words) = index.finish(payload.mode == DupeMode::Duplicates, job)?;
-        Ok(AnalysisIds::Bitmap { rows, count, words })
+        Ok(AnalysisIds::Bitmap { count, words })
     };
     let key = ("dupes", payload.mode, &projection);
     scope.read(store, &meta, &revision, &key, job, resolve)

@@ -60,11 +60,7 @@ const MAX_ANALYSIS_IDS: usize = 64 * 1024 * 1024 / size_of::<usize>();
 
 pub(in crate::ops) enum AnalysisIds {
     Ordered(Vec<usize>),
-    Bitmap {
-        rows: usize,
-        count: usize,
-        words: Vec<u64>,
-    },
+    Bitmap { count: usize, words: Vec<u64> },
 }
 
 impl AnalysisIds {
@@ -77,21 +73,26 @@ impl AnalysisIds {
 
     fn page(
         self,
+        rows: usize,
         range: Range<usize>,
         budget: usize,
         job: &JobContext,
     ) -> Result<(Vec<usize>, Option<RowSet>), AppError> {
+        let count = self.len();
+        let missing = rows
+            .checked_sub(count)
+            .ok_or_else(|| AppError::Message(ANALYSIS_COUNT_MISMATCH.into()))?;
+        let stored = count.min(missing);
+        let stream = stored >= budget;
         let result = match self {
             Self::Ordered(ids) => {
-                if ids.len() >= budget {
+                // A complement can preserve chronological order only in source order.
+                if stream || (count >= budget && !ids.is_sorted()) {
                     return Ok((ids[range].to_vec(), None));
                 }
-                RowSet::from(ids)
+                RowSet::matches(ids, rows, job)?
             }
-            Self::Bitmap { rows, count, words } => {
-                // Only materialize the smaller side. If neither fits, stream the requested page.
-                let stored = count.min(rows - count);
-                let stream = stored >= budget;
+            Self::Bitmap { words, .. } => {
                 let excluded = !stream && stored < count;
                 let wanted = if stream { range.clone() } else { 0..stored };
                 let ids = SelectedRows::bitmap_ids(&words, rows, excluded, wanted.clone(), job)?;
@@ -123,9 +124,10 @@ pub(in crate::ops) fn analysis_ids(
     }
     let selected = resolve()?;
     job.check_cancelled()?;
+    revision.verify()?;
     let total = selected.len();
     let budget = if key.is_some() { MAX_ANALYSIS_IDS } else { 0 };
-    let (requested, cached) = selected.page(range(total)?, budget, job)?;
+    let (requested, cached) = selected.page(meta.total_records, range(total)?, budget, job)?;
     job.check_cancelled()?;
     if let (Some(key), Some(rows)) = (key, cached) {
         result_cache::cache_store(key, result_cache::CachedResult::new(rows, 0, None))?;
@@ -158,35 +160,43 @@ mod tests {
     #[test]
     fn analysis_pages_budget_stored_ids_and_keep_the_requested_order() {
         let job = JobContext::none();
-        let rows = MAX_ANALYSIS_IDS;
-        let all = AnalysisIds::Bitmap {
-            rows,
-            count: rows,
-            words: vec![u64::MAX; rows / 64],
-        };
-        let (last, cache) = all.page(rows - 2..rows, MAX_ANALYSIS_IDS, &job).unwrap();
-        assert_eq!(last, [rows - 2, rows - 1]);
-        assert_eq!(cache.unwrap().heap_bytes(), 0);
+        for all in [
+            AnalysisIds::Ordered((0..64).collect()),
+            AnalysisIds::Bitmap {
+                count: 64,
+                words: vec![u64::MAX],
+            },
+        ] {
+            let (last, cache) = all.page(64, 62..64, 64, &job).unwrap();
+            assert_eq!(last, [62, 63]);
+            assert_eq!(cache.unwrap().heap_bytes(), 0);
+        }
 
-        let bitmap = || AnalysisIds::Bitmap {
-            rows: 68,
-            count: 66,
-            words: vec![u64::MAX - 1, 0b1101],
-        };
-        let (page, cache) = bitmap().page(62..66, 3, &job).unwrap();
-        assert_eq!(page, [63, 64, 66, 67]);
-        let cache = cache.unwrap();
-        assert_eq!(cache.heap_bytes(), 2 * size_of::<usize>());
-        assert_eq!(&*cache.page(62..66), page);
-        let (streamed, cache) = bitmap().page(62..66, 2, &job).unwrap();
-        assert_eq!(streamed, page);
-        assert!(cache.is_none());
+        for budget in [2, 3] {
+            for dense in [
+                AnalysisIds::Ordered((1..68).filter(|&i| i != 65).collect()),
+                AnalysisIds::Bitmap {
+                    count: 66,
+                    words: vec![u64::MAX - 1, 0b1101],
+                },
+            ] {
+                let (page, cache) = dense.page(68, 62..66, budget, &job).unwrap();
+                assert_eq!(page, [63, 64, 66, 67]);
+                assert_eq!(cache.is_some(), budget > 2);
+                if let Some(cache) = cache {
+                    assert_eq!(cache.heap_bytes(), 2 * size_of::<usize>());
+                    assert_eq!(&*cache.page(0..2), [1, 2]);
+                }
+            }
+        }
 
-        let (page, cache) = AnalysisIds::Ordered(vec![2, 0, 1])
-            .page(0..2, 4, &job)
-            .unwrap();
-        assert_eq!(page, [2, 0]);
-        assert_eq!(cache.unwrap().at(2), 1);
+        for budget in [3, 4] {
+            let (page, cache) = AnalysisIds::Ordered(vec![2, 0, 1])
+                .page(3, 0..2, budget, &job)
+                .unwrap();
+            assert_eq!(page, [2, 0]);
+            assert_eq!(cache.map(|rows| rows.at(2)), (budget > 3).then_some(1));
+        }
     }
 
     #[test]
