@@ -38,6 +38,11 @@ export function hasPendingFilterWrites(projectId: string): boolean {
   return (queues.get(projectId)?.filterWrites ?? 0) > 0;
 }
 
+/** Snapshot only the writes already accepted, without consuming save failures. */
+export function pendingAnnotationWrite(projectId: string): Promise<void> | undefined {
+  return queues.get(projectId)?.lastWrite;
+}
+
 export function queueAnnotationWrite<T>(
   projectId: string, write: () => Promise<T>,
   { expectedFailure, affectsFilters = true }: {

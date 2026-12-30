@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
+import { queueAnnotationWrite } from "../annotations/annotationWrites.ts";
 import { createProjectController } from "../stores/projects.ts";
 import { saveWorkspaceView, waitForWorkspaceSave } from "./session.ts";
 import type { Backend } from "../backend.ts";
@@ -358,6 +359,34 @@ test("Recent accepts counts from a newer page but never from an older page, in e
       assert.equal(get(controller.state).projects[0].meta.flagged_records, newerPage ? 1 : 2);
       controller.dispose();
     }
+  }
+});
+
+test("Recent reads after earlier saves without following later edits or temporary tabs", async () => {
+  const { controller } = fixture();
+  await controller.loadProjects();
+  await controller.adoptTemporaryProject(summary("temp"), false);
+  const reply = Promise.withResolvers<void>();
+  const hold = Promise.withResolvers<void>();
+  const earlier = queueAnnotationWrite("a", async () => {
+    await reply.promise;
+    controller.updateSummary({ projectId: "a", flagged: 1 });
+  });
+  const temporary = queueAnnotationWrite("temp", () => hold.promise);
+  const listing = controller.loadProjects(true);
+  const later = queueAnnotationWrite("a", () => hold.promise);
+  try {
+    reply.resolve();
+    await earlier;
+    await new Promise(resolve => setImmediate(resolve));
+    const state = get(controller.state);
+    assert.equal(state.isLoadingProjects, false);
+    assert.equal(state.projects.find(p => p.meta.id === "a")?.meta.flagged_records, 0,
+      "a newer on-disk count supersedes the delayed save reply");
+  } finally {
+    hold.resolve();
+    await Promise.all([temporary, later, listing]);
+    controller.dispose();
   }
 });
 

@@ -1,4 +1,5 @@
 import { derived, get, writable } from "svelte/store";
+import { pendingAnnotationWrite } from "../annotations/annotationWrites.ts";
 import { createOwnedRequests } from "../workspace/requests.ts";
 import { errorMessage, isJobCancelled } from "../errors.ts";
 import { visibleLabel } from "../ipcValues.ts";
@@ -266,11 +267,21 @@ export function createProjectController(backend: Backend, {
     if (get(state).projectsLoaded && !force) return;
     refreshDuringImport?.();
     const edits = { patches: new Map<string, MetadataPatch>(), removed: new Set<string>() };
-    listGeneration++;
     pendingListEdits = edits;
     state.update((value) => ({ ...value, isLoadingProjects: true, projectWarnings: [] }));
     let replacement: Promise<boolean> | undefined;
     try {
+      const pending: Promise<void>[] = [];
+      for (const project of get(state).projects) {
+        if (project.temporary) continue;
+        const write = pendingAnnotationWrite(project.meta.id);
+        if (write) pending.push(write);
+      }
+      if (pending.length) await Promise.all(pending);
+      if (pendingListEdits !== edits) return;
+      // The upcoming disk read already includes any commits received while waiting.
+      edits.patches.clear();
+      listGeneration++;
       const listing = await backend.listProjects();
       if (pendingListEdits !== edits) return;
       replacement = applyListing(listing, edits);
