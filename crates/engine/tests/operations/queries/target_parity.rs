@@ -248,7 +248,7 @@ fn filtered_exceptions_apply_by_original_id_to_both_export_and_bulk() {
 }
 
 #[test]
-fn dense_exceptions_bind_the_preview_and_skip_each_excluded_row_once() {
+fn dense_bulk_writes_respect_filters_and_explicit_exclusions() {
     let (_root, store, id, ids) = setup();
     let mut sorted = spec(&ids);
     sorted.filters = QueryFilters {
@@ -256,6 +256,17 @@ fn dense_exceptions_bind_the_preview_and_skip_each_excluded_row_once() {
         ..Default::default()
     };
     let original = load_flags(&store.database_path(&id)).unwrap();
+    let filtered = bulk_payload(id, sorted.clone());
+    let preview = bulk_preview(&store, filtered.clone()).unwrap();
+    assert_eq!(preview.count, 19);
+    let applied = bulk_update(&store, filtered.with_preview(preview.preview_token)).unwrap();
+    assert_eq!(applied.updated, 18); // Row 12 is already safe.
+    let flags = load_flags(&store.database_path(&id)).unwrap();
+    assert!(!flags.contains_key(&18));
+    assert_eq!(flags[&19].flag, "safe");
+    bulk_undo(&store, BulkUndoPayload { project_id: id }).unwrap();
+    assert_eq!(load_flags(&store.database_path(&id)).unwrap(), original);
+
     for (query, invalid, end) in [(QuerySpec::default(), 20, 19), (sorted, 18, 18)] {
         let mut bulk = bulk_payload(id, query);
         bulk.target = "filteredExcept".into();

@@ -81,6 +81,32 @@ struct BulkTarget {
     token: String,
 }
 
+fn prepare_filtered_rows(
+    source: &mut AnalysisSource,
+    mut excluded: Vec<usize>,
+    job: &JobContext,
+) -> Result<(), AppError> {
+    let total = source.meta.total_records;
+    let count = source.rows.len();
+    let dense = total - total / 4;
+    if count == total {
+        source.rows = RowSet::all(total);
+    } else if source.rows.reordered().is_some() && count >= dense {
+        // Deduplicate only if duplicates could change the representation.
+        if excluded.len() > count - dense {
+            excluded.sort_unstable();
+            excluded.dedup();
+        }
+        if excluded.len() <= count - dense {
+            source.rows = source.rows.in_source_order(total, job)?;
+        }
+    }
+    if !excluded.is_empty() {
+        source.exclude_rows(excluded, job)?;
+    }
+    Ok(())
+}
+
 fn resolve_bulk_target(
     store: &ProjectsStore,
     payload: &mut BulkAnnotatePayload,
@@ -89,7 +115,7 @@ fn resolve_bulk_target(
 ) -> Result<BulkTarget, AppError> {
     job.check_cancelled()?;
     payload.patch.validate()?;
-    let mut ids = scope_rows(&payload.target, payload.row_indices.take(), expected)?;
+    let ids = scope_rows(&payload.target, payload.row_indices.take(), expected)?;
     let mut hash = Sha256::new();
     hash.update(payload.project_id.as_bytes());
     serde_json::to_writer(
@@ -110,24 +136,9 @@ fn resolve_bulk_target(
             if let Some(token) = &source.result_token {
                 // Bind display order before discarding it for a compact bulk write.
                 hash.update(token);
-                let total = source.meta.total_records;
-                let count = source.rows.len();
-                let dense = total - total / 4;
-                if count == total {
-                    source.rows = RowSet::all(total);
-                } else if source.rows.reordered().is_some() && count >= dense && !ids.is_empty() {
-                    // Deduplicate only if duplicates could change the representation.
-                    if ids.len() > count - dense {
-                        ids.sort_unstable();
-                        ids.dedup();
-                    }
-                    if ids.len() <= count - dense {
-                        source.rows = source.rows.in_source_order(total, job)?;
-                    }
-                }
             }
             if payload.target == "filteredExcept" {
-                source.exclude_rows(ids, job)?;
+                prepare_filtered_rows(&mut source, ids, job)?;
             }
             source
         }
@@ -200,7 +211,11 @@ pub fn bulk_update_with_job(
         ));
     }
     job.check_cancelled()?;
-    let source = target.source;
+    let mut source = target.source;
+    if edit.target == "filtered" {
+        // With no exclusions the preview needs only the cached count and token.
+        prepare_filtered_rows(&mut source, Vec::new(), job)?;
+    }
     apply_bulk_patch(
         &store.database_path(&edit.project_id),
         source.rows,
