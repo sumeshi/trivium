@@ -156,11 +156,24 @@ impl AnnotationFields {
 /// Prefer indexed lookups when a scan would examine this many entries per hit.
 pub(crate) const SCAN_RATIO: usize = 4;
 
-pub(crate) fn annotation_count_up_to(
+pub(crate) enum AnnotationAccess {
+    Empty,
+    Scan,
+    Lookup,
+}
+
+pub(crate) fn annotation_access(
     tx: &rusqlite::Transaction<'_>,
     range: std::ops::RangeInclusive<usize>,
-    limit: usize,
-) -> Result<usize> {
+    rows: usize,
+) -> Result<AnnotationAccess> {
+    if rows == 0 {
+        return Ok(AnnotationAccess::Empty);
+    }
+    let limit = rows.saturating_mul(SCAN_RATIO);
+    if range.end() - range.start() < limit - 1 {
+        return Ok(AnnotationAccess::Scan);
+    }
     let mut statement = tx.prepare_cached(
         "SELECT count(*) FROM (SELECT 1 FROM annotations WHERE row_id BETWEEN ?1 AND ?2 LIMIT ?3)",
     )?;
@@ -172,7 +185,13 @@ pub(crate) fn annotation_count_up_to(
         ],
         |row| row.get(0),
     )?;
-    Ok(usize::try_from(count)?)
+    Ok(if count == 0 {
+        AnnotationAccess::Empty
+    } else if usize::try_from(count)? == limit {
+        AnnotationAccess::Lookup
+    } else {
+        AnnotationAccess::Scan
+    })
 }
 
 pub(crate) fn load_matching_flags_on(
@@ -180,6 +199,25 @@ pub(crate) fn load_matching_flags_on(
     fields: AnnotationFields,
     mut include: impl FnMut(usize) -> Result<bool>,
 ) -> Result<HashMap<usize, FlagEntry>> {
+    let mut flags = HashMap::new();
+    visit_matching_flags_on(
+        tx,
+        fields,
+        |id| Ok(include(id)?.then_some(id)),
+        |id, entry| {
+            flags.insert(id, entry);
+            Ok(())
+        },
+    )?;
+    Ok(flags)
+}
+
+pub(crate) fn visit_matching_flags_on(
+    tx: &rusqlite::Transaction<'_>,
+    fields: AnnotationFields,
+    mut select: impl FnMut(usize) -> Result<Option<usize>>,
+    mut visit: impl FnMut(usize, FlagEntry) -> Result<()>,
+) -> Result<()> {
     let sql = if fields.flags_only() {
         "SELECT row_id,entry FROM annotations WHERE flagged=1 ORDER BY row_id"
     } else {
@@ -187,17 +225,16 @@ pub(crate) fn load_matching_flags_on(
     };
     let mut statement = tx.prepare(sql)?;
     let mut rows = statement.query([])?;
-    let mut flags = HashMap::new();
     while let Some(row) = rows.next()? {
         let id = usize::try_from(row.get::<_, i64>(0)?)?;
-        if !include(id)? {
+        let Some(key) = select(id)? else {
             continue;
-        }
+        };
         if let Some(entry) = fields.read(row.get_ref(1)?.as_str()?)? {
-            flags.insert(id, entry);
+            visit(key, entry)?;
         }
     }
-    Ok(flags)
+    Ok(())
 }
 
 pub(crate) fn count_flags_at(
@@ -280,9 +317,11 @@ pub(crate) fn visit_page_flags_on(
     let descending = first > last;
     let before = |a: &usize, b: &usize| if descending { a > b } else { a < b };
     let (low, high) = (first.min(last), first.max(last));
-    let limit = rows.len().saturating_mul(SCAN_RATIO);
     let scan = rows.is_sorted_by(before)
-        && (high - low < limit || annotation_count_up_to(tx, low..=high, limit)? < limit);
+        && !matches!(
+            annotation_access(tx, low..=high, rows.len())?,
+            AnnotationAccess::Lookup
+        );
     let filter = if fields.flags_only() {
         " AND flagged=1"
     } else {

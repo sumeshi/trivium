@@ -156,6 +156,31 @@ fn read_header(input: &mut impl Read) -> Result<Option<(u64, u64)>, AppError> {
     Ok(Some((u64::from_le_bytes(key), u64::from_le_bytes(len))))
 }
 
+fn copy_record(
+    input: &mut dyn BufRead,
+    output: &mut dyn Write,
+    len: u64,
+    job: &JobContext,
+) -> Result<(), AppError> {
+    let mut remaining = len;
+    while remaining > 0 {
+        let buffer = input.fill_buf().context("failed to read sorted record")?;
+        if buffer.is_empty() {
+            return Err(AppError::Message("Truncated sorted record.".into()));
+        }
+        let take = remaining.min(buffer.len().min(COPY_CHUNK_BYTES) as u64) as usize;
+        output
+            .write_all(&buffer[..take])
+            .context("failed to merge sorted record")?;
+        input.consume(take);
+        remaining -= take as u64;
+        if len > COPY_CHUNK_BYTES as u64 {
+            job.check_cancelled()?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) enum SortedRecords {
     Memory {
         bytes: Vec<u8>,
@@ -216,42 +241,54 @@ impl SortedRecords {
             if header {
                 write_header(output, key, len)?;
             }
-            let mut remaining = len;
-            while remaining > 0 {
-                let buffer = input.fill_buf().context("failed to read sorted record")?;
-                if buffer.is_empty() {
-                    return Err(AppError::Message("Truncated sorted record.".into()));
-                }
-                let take = remaining.min(buffer.len().min(COPY_CHUNK_BYTES) as u64) as usize;
-                output
-                    .write_all(&buffer[..take])
-                    .context("failed to merge sorted record")?;
-                input.consume(take);
-                remaining -= take as u64;
-                if len > COPY_CHUNK_BYTES as u64 {
-                    job.check_cancelled()?;
-                }
-            }
+            copy_record(input, output, len, job)?;
             Ok(key)
         })
     }
     pub fn write_in_order(
-        mut self,
-        mut output: &mut dyn Write,
+        self,
+        output: &mut dyn Write,
         rows: usize,
         job: &JobContext,
     ) -> Result<(), AppError> {
-        let mut expected = 0;
-        while let Some(rank) = self.write_next(&mut output, false, job)? {
-            if rank != expected {
+        self.write_filled(output, rows, rows, &[], job)
+    }
+    pub(super) fn write_filled(
+        mut self,
+        output: &mut dyn Write,
+        rows: usize,
+        stored: usize,
+        blank: &[u8],
+        job: &JobContext,
+    ) -> Result<(), AppError> {
+        let fill = |start: u64, end: u64, output: &mut dyn Write| -> Result<(), AppError> {
+            if start > end || end > rows as u64 || (start != end && blank.is_empty()) {
                 return Err(AppError::Message("Invalid export row order.".into()));
             }
-            expected += 1;
+            for position in start..end {
+                if position.is_multiple_of(1024) {
+                    job.check_cancelled()?;
+                }
+                output
+                    .write_all(blank)
+                    .context("failed to write empty annotation")?;
+            }
+            Ok(())
+        };
+        let mut next = 0;
+        let mut written = 0;
+        while let Some(rank) = self.read_next(job, |rank, len, input| {
+            fill(next, rank, output)?;
+            copy_record(input, output, len, job)?;
+            Ok(rank)
+        })? {
+            next = rank + 1;
+            written += 1;
         }
-        if expected as usize != rows {
+        if written != stored {
             return Err(AppError::Message("Missing sorted export rows.".into()));
         }
-        Ok(())
+        fill(next, rows as u64, output)
     }
     pub fn next_rank(&mut self, job: &JobContext) -> Result<Option<(usize, usize)>, AppError> {
         self.read_next(job, |key, len, input| {
@@ -301,6 +338,35 @@ mod tests {
                 .unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn sparse_records_fill_gaps_but_reject_missing_or_invalid_ranks() {
+        let job = JobContext::none();
+        for disk in [false, true] {
+            for (ranks, stored) in [([3, 1], 2), ([3, 1], 3), ([1, 1], 2), ([1, 5], 2)] {
+                let directory = tempfile::tempdir().unwrap();
+                let mut sorter = ExternalSorter::new(&directory.path().join("runs")).unwrap();
+                for rank in ranks {
+                    sorter.push(rank, &[b'A' + rank as u8], &job).unwrap();
+                    if disk {
+                        sorter.flush(&job).unwrap();
+                    }
+                }
+                let mut output = Vec::new();
+                let result =
+                    sorter
+                        .finish(&job)
+                        .unwrap()
+                        .write_filled(&mut output, 5, stored, b"_", &job);
+                if ranks == [3, 1] && stored == 2 {
+                    result.unwrap();
+                    assert_eq!(output, b"_B_D_");
+                } else {
+                    assert!(result.is_err());
+                }
+            }
+        }
     }
 
     #[test]

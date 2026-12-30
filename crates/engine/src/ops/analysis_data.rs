@@ -369,22 +369,16 @@ pub(super) fn scoped_annotations(
         return Ok(HashMap::new());
     }
     let tx = &read.tx;
-    // Probe only enough entries to decide whether indexed lookups beat scanning annotations.
-    use storage::SCAN_RATIO;
-    if let Some(ids) = rows
-        .and_then(RowSet::explicit)
-        .filter(|ids| ids.len() <= total / SCAN_RATIO)
-    {
-        let limit = ids.len() * SCAN_RATIO;
-        let count = storage::annotation_count_up_to(tx, 0..=total.saturating_sub(1), limit)?;
-        if count == 0 {
-            return Ok(HashMap::new());
-        }
-        if count == limit {
-            return Ok(storage::load_page_flags_on(tx, ids, fields, |_| {
-                job.check_cancelled()?;
-                Ok(())
-            })?);
+    if let Some(ids) = rows.and_then(RowSet::explicit) {
+        match storage::annotation_access(tx, 0..=total.saturating_sub(1), ids.len())? {
+            storage::AnnotationAccess::Empty => return Ok(HashMap::new()),
+            storage::AnnotationAccess::Lookup => {
+                return Ok(storage::load_page_flags_on(tx, ids, fields, |_| {
+                    job.check_cancelled()?;
+                    Ok(())
+                })?);
+            }
+            storage::AnnotationAccess::Scan => {}
         }
     }
     let selected = rows

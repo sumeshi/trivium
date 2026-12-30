@@ -11,7 +11,28 @@ pub(crate) enum RowRanks {
         next: Option<(usize, usize)>,
     },
 }
+enum Index {
+    Sparse,
+    Dense,
+    External,
+}
+
+fn index_for(total: usize, count: usize, budget: usize) -> Index {
+    let dense = total <= budget / size_of::<usize>();
+    if count <= budget / 64 && (!dense || count < total / 8) {
+        Index::Sparse
+    } else if dense {
+        Index::Dense
+    } else {
+        Index::External
+    }
+}
+
 impl RowRanks {
+    pub(super) fn would_spill(total: usize, count: usize) -> bool {
+        matches!(index_for(total, count, RANK_BUDGET), Index::External)
+    }
+
     pub fn new(
         total: usize,
         ids: &[usize],
@@ -27,25 +48,28 @@ impl RowRanks {
         job: &JobContext,
         budget: usize,
     ) -> Result<Self, AppError> {
-        if ids.len() < total / 8 && ids.len() <= budget / 64 {
-            let mut map = HashMap::with_capacity(ids.len());
-            for (rank, id) in ids.iter().enumerate() {
-                if rank % 1024 == 0 {
-                    job.check_cancelled()?;
+        match index_for(total, ids.len(), budget) {
+            Index::Sparse => {
+                let mut map = HashMap::with_capacity(ids.len());
+                for (rank, id) in ids.iter().enumerate() {
+                    if rank % 1024 == 0 {
+                        job.check_cancelled()?;
+                    }
+                    map.insert(*id, rank);
                 }
-                map.insert(*id, rank);
+                return Ok(Self::Sparse(map));
             }
-            return Ok(Self::Sparse(map));
-        }
-        if total <= budget / std::mem::size_of::<usize>() {
-            let mut ranks = vec![usize::MAX; total];
-            for (rank, id) in ids.iter().enumerate() {
-                if rank % 1024 == 0 {
-                    job.check_cancelled()?;
+            Index::Dense => {
+                let mut ranks = vec![usize::MAX; total];
+                for (rank, id) in ids.iter().enumerate() {
+                    if rank % 1024 == 0 {
+                        job.check_cancelled()?;
+                    }
+                    ranks[*id] = rank;
                 }
-                ranks[*id] = rank;
+                return Ok(Self::Dense(ranks));
             }
-            return Ok(Self::Dense(ranks));
+            Index::External => {}
         }
         let mut sorter = ExternalSorter::new(directory)?;
         for (rank, id) in ids.iter().enumerate() {

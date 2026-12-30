@@ -18,7 +18,6 @@ use crate::{
         analysis_data::{AnalysisInput, AnalysisSource, MatchScope},
         query::{scope_rows, QuerySpec, ResultRequest},
     },
-    project_io::{INTERNAL_SOURCE_RECORD, PROJECT_BATCH_ROWS},
     storage::AnnotationPages,
     store::ProjectsStore,
     value_utils::{anyvalue_text, json_kind},
@@ -225,43 +224,29 @@ fn write_source(
     if typed_width.is_some() {
         projection.push(crate::project_io::INTERNAL_JSON_TYPES.to_owned());
     }
-    // Both Parquet and SQLite can stream monotonically selected IDs in either direction.
-    let unordered = source.rows.interleaved();
     let preserve_missing = source.meta.source_format.as_deref() == Some("csv");
     let mut missing = MissingFields::default();
     let verify = || source.verify_revision();
     let rows = destination.write(job, verify, |workspace, writer| {
         write_headers(writer, &headers)?;
         job.report_progress(1, Some(3), Some("Writing CSV".into()));
-        // Above one annotation per eight rows, sequential reads and the existing
-        // CSV sorter are cheaper than random SQLite reads in display order.
-        let index_limit = unordered
-            .filter(|_| columns.is_empty())
-            .map(|ids| ids.len() / 8);
+        if columns.is_empty() {
+            return annotations::write_only(
+                source,
+                tx.context("missing annotation snapshot")?,
+                &plan,
+                workspace,
+                writer,
+                job,
+            );
+        }
         let pages = tx
             .as_ref()
-            .map(|tx| AnnotationPages::new(tx, index_limit, job))
+            .map(|tx| AnnotationPages::new(tx, None, job))
             .transpose()?;
-        if columns.is_empty()
-            && (unordered.is_none_or(|ids| ids.len() <= PROJECT_BATCH_ROWS)
-                || pages.as_ref().is_some_and(AnnotationPages::is_sparse))
-        {
-            let mut written = 0;
-            while written < source.rows.len() {
-                job.check_cancelled()?;
-                let end = (written + PROJECT_BATCH_ROWS).min(source.rows.len());
-                let ids = source.rows.page(written..end);
-                let (count, output) = annotations::read_columns(pages.as_ref(), &ids, &plan, job)?;
-                write_columns(writer, output, None, None, job)?;
-                written += count;
-            }
-            return Ok(written);
-        }
-        if projection.is_empty() {
-            projection.push(INTERNAL_SOURCE_RECORD.to_owned());
-        }
         let mut reader = source.selected_reader(&projection, job)?;
         let mut pending = source.rows.iter().peekable();
+        let unordered = source.rows.interleaved();
         let mut ranks = unordered
             .map(|ids| {
                 RowRanks::new(
@@ -378,7 +363,7 @@ fn write_headers(writer: &mut impl Write, headers: &[String]) -> Result<(), AppE
     })
 }
 
-fn write_columns(
+pub(super) fn write_columns(
     writer: &mut impl Write,
     columns: Vec<Column>,
     ordered: Option<(&mut ExternalSorter, &[usize])>,

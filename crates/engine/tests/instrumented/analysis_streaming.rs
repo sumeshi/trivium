@@ -15,6 +15,7 @@ use trivium_engine::{
         project_full_reads, project_page_reads, project_read_stats, reset_project_read_counters,
         reset_project_read_stats, PROJECT_BATCH_ROWS,
     },
+    storage::{load_flags, save_flags},
     store::ProjectsStore,
 };
 
@@ -68,9 +69,16 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
     csv.write_record(["id", "cohort", "rank", "ts", "unused"])
         .unwrap();
     const ROWS: usize = 20001;
+    // Interleave forward and reverse runs so selecting even rows restores a monotone order.
+    let rank_for = |row: usize| {
+        if row.is_multiple_of(2) {
+            row
+        } else {
+            ROWS + 1 - row
+        }
+    };
     for row in 0..ROWS {
-        // Interleave forward and reverse runs so selecting even rows restores a monotone order.
-        let rank = if row % 2 == 0 { row } else { ROWS + 1 - row };
+        let rank = rank_for(row);
         csv.write_record([
             format!("row-{row}"),
             if row % 3 == 0 {
@@ -107,6 +115,17 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
         )
         .unwrap();
     }
+    // Include enough unrelated bookmarks to exercise dense annotation exports.
+    let db = store.database_path(&id);
+    let mut flags = load_flags(&db).unwrap();
+    let bookmark = trivium_engine::models::FlagEntry {
+        bookmarked: true,
+        flag: String::new(),
+        memo: None,
+        tags: Vec::new(),
+    };
+    flags.extend((1..ROWS).step_by(6).map(|id| (id, bookmark.clone())));
+    save_flags(&db, &flags).unwrap();
     let spec = QuerySpec {
         filters: QueryFilters {
             search: Some("keep".into()),
@@ -219,15 +238,29 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
     );
     // The same sort can yield source order, reverse order or neither after selection.
     let dense: Vec<_> = (0..ROWS).step_by(6).rev().collect();
-    for (name, expected, decode_limit) in [
-        ("ascending", &[3, 9999][..], None),
-        ("descending", &[19998, 9999], None),
+    let mut mixed: Vec<_> = (0..ROWS).collect();
+    mixed.sort_unstable_by_key(|&id| std::cmp::Reverse(rank_for(id)));
+    let all = QuerySpec {
+        filters: Default::default(),
+        ..spec.clone()
+    };
+    common::page(&store, id, all.clone(), 0, 1);
+    for (name, spec, expected, decode_limit) in [
+        ("mixed-all", &all, mixed.as_slice(), None),
+        ("ascending", &spec, &[3, 9999][..], None),
+        ("descending", &spec, &[19998, 9999], None),
         // Two nearby hits share at most one seven-row span, plus the distant hit.
-        ("descending-data", &[19998, 19992, 9999], Some(8)),
-        ("descending-dense", &dense, Some(stats_reads.decoded_rows)),
-        ("mixed", &[3, 19998, 9999], None),
+        ("descending-data", &spec, &[19998, 19992, 9999], Some(8)),
+        (
+            "descending-dense",
+            &spec,
+            &dense,
+            Some(stats_reads.decoded_rows),
+        ),
+        ("mixed", &spec, &[3, 19998, 9999], None),
         (
             "mixed-sparse",
+            &spec,
             &[
                 3, 19998, 9, 19992, 15, 19986, 21, 19980, 27, 19974, 33, 19968, 9999,
             ],
@@ -266,6 +299,7 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
             let row = records.next().unwrap().unwrap();
             let key = format!("row-{id}");
             assert_eq!(&row[3], memos.get(&key).map_or("", String::as_str));
+            assert_eq!(&row[5], if id % 6 == 1 { "1" } else { "0" });
             if decode_limit.is_some() {
                 assert_eq!(&row[6], key);
             }

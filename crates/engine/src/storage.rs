@@ -6,9 +6,10 @@ mod undo;
 
 pub(crate) use annotations::connection as existing_annotation_connection;
 pub(crate) use annotations::{
-    annotation_count_up_to, copy_annotations, count_flags_at, count_matching_flags_on,
+    annotation_access, copy_annotations, count_flags_at, count_matching_flags_on,
     load_matching_flags_on, load_page_flags_on, patch_flag_if_current, stage_annotations,
-    visit_page_flags_on, AnnotationFields, AnnotationPages, CommittedAnnotation, SCAN_RATIO,
+    visit_matching_flags_on, visit_page_flags_on, AnnotationAccess, AnnotationFields,
+    AnnotationPages, CommittedAnnotation,
 };
 pub use annotations::{load_flag_snapshot, load_flags, load_page_flag_snapshot};
 #[cfg(any(test, feature = "test-support"))]
