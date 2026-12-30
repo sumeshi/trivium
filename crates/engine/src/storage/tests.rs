@@ -202,7 +202,7 @@ fn copying_result_annotations_preserves_positions_and_rolls_back_on_a_late_error
     let mut db = existing_annotation_connection(&source.flags()).unwrap();
     let tx = db.transaction().unwrap();
     let last = crate::project_io::PROJECT_BATCH_ROWS;
-    let rows: Vec<_> = (0..=last).rev().collect();
+    let mut rows: Vec<_> = (0..=last).rev().collect();
     let job = JobContext::none();
     annotations::write_entry(&tx, last, Some(&entry("safe"))).unwrap();
     tx.execute(
@@ -215,6 +215,7 @@ fn copying_result_annotations_preserves_positions_and_rolls_back_on_a_late_error
     assert_eq!(annotation_version(result.path()).unwrap().revision, 0);
 
     annotations::write_entry(&tx, 0, Some(&entry(""))).unwrap();
+    rows[2] = last;
     let guard = jobs::queue_job(JobKind::Analysis, None).unwrap();
     let cancel = JobContext::with_job(
         guard,
@@ -232,12 +233,12 @@ fn copying_result_annotations_preserves_positions_and_rolls_back_on_a_late_error
     assert!(load_flags(&result.flags()).unwrap().is_empty());
 
     copy_annotations(&tx, &rows, &result.flags(), &job).unwrap();
-    let (flags, count, revision) = load_page_flag_snapshot(&result.flags(), &[0, last]).unwrap();
+    let (flags, count, revision) = load_page_flag_snapshot(&result.flags(), &[0, 2, last]).unwrap();
     assert_eq!(
         flags,
-        HashMap::from([(0, entry("safe")), (last, entry(""))])
+        HashMap::from([(0, entry("safe")), (2, entry("safe")), (last, entry(""))])
     );
-    assert_eq!((count, revision), (1, 1));
+    assert_eq!((count, revision), (2, 1));
 }
 
 #[test]

@@ -14,7 +14,7 @@ use crate::{
     },
     jobs::JobContext,
     models::{ColumnMeta, ProjectMeta, ProjectSummary},
-    project_io::{ProjectBatch, ProjectBatchReader, INTERNAL_ORIGINAL},
+    project_io::{ProjectBatch, INTERNAL_ORIGINAL},
     store::{ProjectsStore, RowOrigins},
     value_utils::{anyvalue_text, json_kind},
 };
@@ -307,7 +307,7 @@ impl SourceRows<'_> {
     ) -> Result<(), AppError> {
         let rows = self.rows;
         let job = self.job;
-        let mut reader = ProjectBatchReader::for_rows(&self.snapshot.revision.path, columns, rows)?;
+        let mut reader = self.snapshot.selected_reader(columns, job)?;
         let progress = |written: usize| {
             job.report_progress(
                 written as u64,
@@ -317,7 +317,7 @@ impl SourceRows<'_> {
         };
         let mut positions = Vec::new();
         let mut written = 0;
-        if rows.is_sorted() || reader.can_stream_in_order(rows, job)? {
+        if self.snapshot.rows.reordered().is_none() || reader.can_stream_in_order(rows, job)? {
             while let Some(&first) = rows.get(written) {
                 let batch = reader.batch_at_row(first, job)?;
                 let range = batch.offset..batch.offset + batch.frame.height();
