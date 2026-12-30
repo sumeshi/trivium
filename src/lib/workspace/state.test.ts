@@ -232,6 +232,30 @@ test("page publication retains pending flags, counts, and the confirmed rollback
   state.workspace.dispose();
 });
 
+test("a pending second flag edit does not count a row that left the same filter", async () => {
+  const critical = { ...baseline, flag: "critical" };
+  const { workspace, gates } = setup("flag-membership", new Map([[2, critical], [3, critical]]));
+  workspace.appliedFilters.update(filters => ({ ...filters, flagFilter: "critical" }));
+  workspace.resultToken.set("both");
+  workspace.observeAnnotations({ revision: 0 });
+  const clicked = get(workspace.rowsCache).get(2)!;
+  const clear = workspace.setFlag(clicked, "critical");
+  const safe = workspace.setFlag(clicked, "safe");
+  gates[0].resolve();
+  await clear;
+
+  workspace.resultToken.set("remaining");
+  workspace.registerLoadedPage(0, 0, [normalizeRow(row(3, critical))]);
+  workspace.applyAnnotationCounts(1, 1);
+  assert.equal(get(workspace.filteredFlaggedCount), 1);
+  gates[1].resolve();
+  await safe;
+  assert.equal(get(workspace.filteredFlaggedCount), 1);
+  assert.equal(get(workspace.flaggedCount), 2);
+  assert.equal(get(workspace.annotationRefreshRequested), 1);
+  workspace.dispose();
+});
+
 test("a failed save after a filter change adjusts project counts without subtracting from new results", async () => {
   const state = setup("flag-scope-change");
   const save = state.workspace.setFlag(get(state.workspace.rowsCache).get(2)!, "critical");

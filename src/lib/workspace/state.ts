@@ -248,6 +248,9 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   } | null>(null);
   const memoEditor = writable<MemoEditorTarget | null>(null);
 
+  // An annotation edit can change matching rows without changing the filters.
+  const annotationScopeKey = () => get(resultToken) ?? appliedFilters.identity.signature;
+
   interface PendingAnnotation {
     confirmed: FlagEntry;
     patches: Map<number, AnnotationPatch>;
@@ -294,7 +297,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     pending.snapshot = lastSnapshot;
     const entry = pendingEntry(pending);
     if (inResult) {
-      pending.scopeKey = appliedFilters.identity.signature;
+      pending.scopeKey = annotationScopeKey();
       pending.displayedFlag = normalizeFlag(entry.flag);
     }
     return applyAnnotationEntry(row, entry);
@@ -302,9 +305,10 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
 
   function pendingFlagDelta(filtered = false, snapshot?: AnnotationSnapshot): number {
     if (!pendingAnnotations.size) return 0;
+    const scopeKey = filtered ? annotationScopeKey() : undefined;
     let delta = 0;
     for (const state of pendingAnnotations.values()) {
-      if (filtered && state.scopeKey !== appliedFilters.identity.signature) continue;
+      if (scopeKey !== undefined && state.scopeKey !== scopeKey) continue;
       const change = flagCountDelta(state.confirmed.flag, state.displayedFlag);
       if (!change) continue;
       // A newer page can count a committed edit without returning its row.
@@ -394,7 +398,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     }
     if (delta !== 0) {
       flaggedCount.update((value) => Math.max(0, value + delta));
-      if (state.scopeKey === appliedFilters.identity.signature) {
+      if (state.scopeKey === annotationScopeKey()) {
         filteredFlaggedCount.update((value) => Math.max(0, value + delta));
       }
     }
@@ -416,7 +420,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
         confirmed: annotationEntry(baseline),
         patches: new Map(), displayedFlag: normalizeFlag(baseline.flag),
         snapshot: open?.annotationSnapshot ?? lastSnapshot,
-        scopeKey: appliedFilters.identity.signature,
+        scopeKey: annotationScopeKey(),
       };
       pendingAnnotations.set(rowIndex, state);
     }
@@ -459,7 +463,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
       }
       // A changed result may contain this row outside its loaded pages. Let the
       // existing query path recount it instead of guessing result membership.
-      if (state.scopeKey !== appliedFilters.identity.signature || !current) needsAnnotationRefresh = true;
+      if (state.scopeKey !== annotationScopeKey() || !current) needsAnnotationRefresh = true;
       return true;
     } catch (error) {
       if (isCurrent()) {
