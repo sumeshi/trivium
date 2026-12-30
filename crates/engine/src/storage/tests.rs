@@ -38,7 +38,14 @@ fn patch_flag_atomic(
     patch: &AnnotationPatch,
 ) -> Result<UpdateFlagResponse> {
     let mut db = existing_annotation_connection(path)?;
-    Ok(patch_flag_if_current(&mut db, &data_revision(path)?, index, patch, None)?.response)
+    Ok(patch_flag_if_current(
+        &mut db,
+        &data_revision(path)?,
+        index,
+        patch,
+        Default::default(),
+    )?
+    .response)
 }
 
 struct Fixture(PathBuf);

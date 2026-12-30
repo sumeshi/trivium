@@ -475,11 +475,7 @@ remove_tags?: Array<string>,
  * `None` keeps the stored bookmark state; `Some(false)` clears it.
  */
 bookmarked?: boolean | null, };
-export type UpdateFlagRequest = {
-/**
- * Omission opts out. Null and empty text both expect no saved note.
- */
-expectedMemo?: string | null, projectId: string, row_index: number,
+export type UpdateFlagRequest = { projectId: string, row_index: number,
 /**
  * `None` keeps the stored flag; `Some("")` clears it.
  */
@@ -504,7 +500,7 @@ remove_tags?: Array<string>,
 /**
  * `None` keeps the stored bookmark state; `Some(false)` clears it.
  */
-bookmarked?: boolean | null, };
+bookmarked?: boolean | null, expectedFlag?: string | null, expectedMemo?: string | null, };
 export type ExportImportReportPayload = { projectId: string, destination: string, allowOverwrite?: boolean, };
 export type PreviewSkippedRecordsPayload = { projectId: string, cursor?: number | null, };
 export type PreviewImportPayload = { path: string, delimiter?: string | null, importOptions?: ImportOptions | null, restore_annotations?: boolean | null, };

@@ -54,11 +54,19 @@ test("backend payloads keep wire keys, explicit clearing, and omitted patch fiel
       payload: { ...wireRequest, offset: null, limit: null },
     });
 
-    await backend.updateFlag({ ...patch, projectId: "case", rowIndex: 3 });
+    const flagBaseline = { value: "safe" as const };
+    await Promise.all([
+      backend.updateFlag({ ...patch, projectId: "case", rowIndex: 3, flag: "", flagBaseline }),
+      backend.updateFlag({ projectId: "case", rowIndex: 3, flag: "critical", flagBaseline }),
+    ]);
     const patchCall = calls.shift()!;
     assert.equal(patchCall.command, "update_flag");
     assert.deepEqual(JSON.parse(JSON.stringify(patchCall.args)), {
-      payload: { projectId: "case", row_index: 3, ...wirePatch },
+      payload: { projectId: "case", row_index: 3, ...wirePatch, flag: "", expectedFlag: "safe" },
+    });
+
+    assert.deepEqual(calls.shift()?.args, {
+      payload: { projectId: "case", row_index: 3, flag: "critical", expectedFlag: "" },
     });
 
     await backend.updateFlag({ projectId: "case", rowIndex: 4, memo: null });

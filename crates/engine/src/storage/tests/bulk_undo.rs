@@ -395,7 +395,7 @@ fn replacement_while_waiting_for_a_write_lock_rejects_single_edits_and_undo() {
         &project.revision,
         0,
         &patch("critical"),
-        None,
+        Default::default(),
     );
     assert!(matches!(edit, Err(AppError::Conflict(_))));
     assert_eq!(load_flag_snapshot(&path).unwrap(), before);

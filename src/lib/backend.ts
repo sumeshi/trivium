@@ -99,6 +99,8 @@ export type AnnotationPatch = Partial<Omit<Wire.AnnotationPatch, "flag" | "tags"
 };
 
 export interface UpdateFlagArgs extends AnnotationPatch, ProjectRowId {
+  /** Shared only by consecutive edits to one flag. Advance it inside the write queue. */
+  flagBaseline?: { value: FlagSymbol | "" };
   expectedMemo?: string | null;
   tagFilter?: { filters: QueryFilters; matchedGeneration?: string };
 }
@@ -638,7 +640,7 @@ class NativeBackend {
   }
 
   async updateFlag(args: UpdateFlagArgs): Promise<UpdateFlagResult> {
-    const { tagFilter, ...edit } = args;
+    const { tagFilter, flagBaseline, ...edit } = args;
     const snapshot = structuredClone(edit);
     const fields = annotationFields(snapshot);
     const predicates = tagFilter && {
@@ -653,10 +655,12 @@ class NativeBackend {
           projectId: snapshot.projectId,
           row_index: snapshot.rowIndex,
           ...(predicates && { tagFilter: predicates }),
-          ...(snapshot.expectedMemo !== undefined ? { expectedMemo: snapshot.expectedMemo } : {}),
+          ...(flagBaseline && { expectedFlag: flagBaseline.value }),
+          ...(snapshot.expectedMemo !== undefined && { expectedMemo: snapshot.expectedMemo }),
           ...fields,
         },
       }).catch(error => rethrowConflict([snapshot.projectId], error));
+      if (flagBaseline && fields.flag !== undefined) flagBaseline.value = fields.flag;
       // A concurrent listing may already contain a later commit. Let Recent recheck the count.
       const commit = recent === this.recentReads ? result : { ...result, flaggedRecords: undefined };
       if (change) {

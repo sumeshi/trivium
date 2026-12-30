@@ -138,6 +138,7 @@ fn generated_contracts_cover_cli_payloads_and_wire_optionality() {
     for field in [
         "row_index: number",
         "expectedMemo?: string | null",
+        "expectedFlag?: string | null",
         "flag?: string | null",
     ] {
         assert!(

@@ -63,6 +63,8 @@ pub enum AppError {
     InvalidIocRules(String),
     #[error("{0}")]
     CatalogRejected(String),
+    #[error("The saved flag changed. Review it before trying again.")]
+    FlagConflict,
     #[error("The saved note changed. Review it before saving again.")]
     MemoConflict,
     #[error("{0}")]
@@ -87,7 +89,7 @@ impl AppError {
             Self::NotFound(_) => ErrorCode::NotFound,
             Self::StaleResult(_) => ErrorCode::StaleResult,
             Self::StalePreview(_) => ErrorCode::StalePreview,
-            Self::Conflict(_) => ErrorCode::Conflict,
+            Self::Conflict(_) | Self::FlagConflict => ErrorCode::Conflict,
             Self::BulkUndoRejected(BulkUndoRejection::NoOperation) => ErrorCode::InvalidInput,
             Self::BulkUndoRejected(_) => ErrorCode::Conflict,
             Self::MemoConflict => ErrorCode::MemoConflict,

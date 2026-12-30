@@ -164,7 +164,7 @@ Exact groups, `dupes`, and `diff` preserve types and whitespace. To filter a typ
 | Method | Fields | Result |
 | --- | --- | --- |
 | `export` | **`projectId`**, **`destination`**, Filters, Sort, `scope`, `rowIndices`, `columns`, `includeAnnotations`, `expectedResultToken`, `allowOverwrite` | CSV file, `rows`, `columns` (headers), `columnIds` (data IDs) |
-| `update_flag` | **`projectId`**, **`row_index`**, Patch, `expectedMemo` | `entry` or `null`, `revision` |
+| `update_flag` | **`projectId`**, **`row_index`**, Patch, `expectedFlag`, `expectedMemo` | `entry` or `null`, `revision` |
 | `bulk_preview` | **`projectId`**, **`target`**, Filters, Sort, Patch, `rowIndices`, `expectedResultToken` | `count`, `previewToken`, `annotation_snapshot` |
 | `bulk_apply` | Same as `bulk_preview` plus **`previewToken`** | `updated`, `revision` |
 | `bulk_undo` | **`projectId`** | `updated`, `revision` |
@@ -208,7 +208,7 @@ Patch fields go directly in `params`. Omitted fields stay unchanged.
 | `add_tags`, `remove_tags` | Arrays of tag names |
 | `tags` | Replace all tags, `[]` to clear |
 
-For a single edit, `update_flag` takes `row_index`. When writing a note, pass its previous text as `expectedMemo` or `null` if absent.
+For a single edit, `update_flag` takes `row_index`. To guard against concurrent edits, pass the previous flag as `expectedFlag` and the previous note as `expectedMemo` for the fields you change. Use `null` for an absent value.
 
 For a bulk edit, preview first. Check `count`, then repeat the same parameters with the returned `previewToken`. Changes to the target or patch require a new preview.
 

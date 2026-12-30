@@ -4,7 +4,7 @@ use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::{
-    annotation::{apply_annotation_patch, AnnotationPatch},
+    annotation::{apply_annotation_patch, AnnotationExpectations, AnnotationPatch},
     error::AppError,
     jobs::JobContext,
     models::{AnnotationChange, FlagEntry, UpdateFlagResponse},
@@ -436,16 +436,11 @@ pub(crate) fn patch_flag_if_current(
     source: &DataRevision,
     index: usize,
     patch: &AnnotationPatch,
-    expected_memo: Option<&str>,
+    expected: AnnotationExpectations,
 ) -> Result<CommittedAnnotation, AppError> {
     let (tx, state) = annotation_write(db)?;
     let previous = read_entry(&tx, index)?;
-    if patch.memo.is_some() {
-        let saved = previous.as_ref().and_then(|entry| entry.memo.as_deref());
-        if expected_memo.is_some_and(|expected| expected != saved.unwrap_or_default()) {
-            return Err(AppError::MemoConflict);
-        }
-    }
+    expected.check(previous.as_ref(), patch)?;
     let entry = apply_annotation_patch(previous.as_ref(), patch);
     let before_tags = previous.as_ref().map_or(&[][..], |v| v.tags.as_slice());
     let after_tags = entry.as_ref().map_or(&[][..], |v| v.tags.as_slice());

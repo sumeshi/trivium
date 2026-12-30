@@ -107,16 +107,12 @@ static METHODS: &[Method] = &[
     ),
     (
         "update_flag",
-        &[PROJECT, ANNOTATION, &["row_index", "expectedMemo"]],
-        |store, params| {
-            operation(
-                store,
-                params,
-                |store, request: ops::flags::UpdateFlagRequest| {
-                    ops::flags::update_annotation_checked(store, request.into())
-                },
-            )
-        },
+        &[
+            PROJECT,
+            ANNOTATION,
+            &["row_index", "expectedMemo", "expectedFlag"],
+        ],
+        |store, params| operation(store, params, ops::flags::update_annotation_checked),
     ),
     (
         "bulk_preview",

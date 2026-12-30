@@ -28,7 +28,7 @@ fn restoring_the_database_rejects_detached_settings_and_annotation_writes() {
         &project.revision,
         0,
         &patch("critical"),
-        None,
+        Default::default(),
     );
     assert!(matches!(edit, Err(AppError::Conflict(_))));
     drop(project);

@@ -1,7 +1,8 @@
 import { derived, get, writable, type Updater } from "svelte/store";
+import { errorMessage, isStorageRejected } from "../errors.ts";
 import { displayName } from "../ipcValues.ts";
 import { createWorkspaceColumns } from "./columns.ts";
-import type { AnnotationPatch, Backend } from "../backend";
+import type { AnnotationPatch, Backend, UpdateFlagArgs } from "../backend";
 import type { FlagEntry, FlagFilterValue, FlagSymbol, LoadProjectResponse, ProjectRow, QueryFilters, ViewState } from "../types";
 import { createWorkspacePages } from "./pages.ts";
 import { emptySelection, selectionCount, toggleRowId } from "../table/selection.ts";
@@ -252,6 +253,7 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   interface PendingAnnotation {
     confirmed: FlagEntry;
     patches: Set<AnnotationPatch>;
+    flagBaseline?: UpdateFlagArgs["flagBaseline"];
     displayedFlag: string;
     snapshot: AnnotationSnapshot;
     scopeKey?: string;
@@ -411,6 +413,9 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
       pendingAnnotations.set(rowIndex, state);
     }
     const snapshot = structuredClone(patch);
+    if (snapshot.flag !== undefined && ![...state.patches].some(edit => edit.flag !== undefined)) {
+      state.flagBaseline = { value: normalizeFlag(row.flag) };
+    }
     state.patches.add(snapshot);
     publishAnnotation(rowIndex, state);
     const isCurrent = () => !disposed && get(viewGeneration) === generation
@@ -427,7 +432,8 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
             filters, matchedGeneration: get(rowsCache).has(rowIndex) ? before.generation : undefined,
           },
         } : {}),
-        ...(snapshot.memo !== undefined ? { expectedMemo: row.memo ?? null } : {}),
+        ...(snapshot.flag !== undefined && { flagBaseline: state.flagBaseline }),
+        ...(snapshot.memo !== undefined && { expectedMemo: row.memo ?? null }),
       });
       if (!isCurrent()) return false;
       const committed = { revision: updated.revision, generation: updated.generation };
@@ -498,9 +504,9 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     const currentRow = get(rowsCache).get(row.row_index) ?? row;
     const nextFlag = normalizeFlag(currentRow.flag) === flag ? "" : flag;
     try {
-      await saveAnnotation(meta.id, row, { flag: nextFlag }, { detachedFailure: failure });
-    } catch {
-      notifyError(failure);
+      await saveAnnotation(meta.id, currentRow, { flag: nextFlag }, { detachedFailure: failure });
+    } catch (error) {
+      notifyError(isStorageRejected(error) ? errorMessage(error) : failure);
     }
   };
 

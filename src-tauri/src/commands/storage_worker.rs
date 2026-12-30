@@ -268,7 +268,10 @@ impl StorageWriteFailure {
             Self::Rejected {
                 message: error.to_string(),
                 // An external edit or Undo may have invalidated the displayed rows.
-                refresh_annotations: matches!(error, AppError::BulkUndoRejected(_)),
+                refresh_annotations: matches!(
+                    error,
+                    AppError::FlagConflict | AppError::BulkUndoRejected(_)
+                ),
             }
         } else {
             Self::Other(error.to_string())

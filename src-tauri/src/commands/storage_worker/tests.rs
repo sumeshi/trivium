@@ -87,6 +87,7 @@ fn expected_rejections_do_not_poison_the_save_failure_ledger() {
         AppError::Other(anyhow::Error::new(AppError::InvalidInput(
             "The date/time format changed.".into(),
         ))),
+        AppError::FlagConflict,
         AppError::MemoConflict,
         AppError::InvalidIocRules("Invalid IOC rule.".into()),
         AppError::BulkUndoRejected(BulkUndoRejection::NoOperation),
@@ -94,7 +95,7 @@ fn expected_rejections_do_not_poison_the_save_failure_ledger() {
         AppError::BulkUndoRejected(BulkUndoRejection::AnnotationChanged),
     ] {
         let expected = match &rejection {
-            AppError::BulkUndoRejected(_) => {
+            AppError::FlagConflict | AppError::BulkUndoRejected(_) => {
                 serde_json::json!({ "rejection": rejection.to_string(), "refreshAnnotations": true })
             }
             _ => serde_json::json!({ "rejection": rejection.to_string() }),

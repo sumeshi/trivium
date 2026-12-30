@@ -2,6 +2,54 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::models::FlagEntry;
 
+/// Omission skips a check. Null and empty text both refer to an absent value.
+#[derive(Debug, Default, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
+pub struct AnnotationExpectations {
+    #[serde(
+        default,
+        rename = "expectedFlag",
+        deserialize_with = "deserialize_double_option"
+    )]
+    #[ts(as = "Option<String>")]
+    pub flag: Option<Option<String>>,
+    #[serde(
+        default,
+        rename = "expectedMemo",
+        deserialize_with = "deserialize_double_option"
+    )]
+    #[ts(as = "Option<String>")]
+    pub memo: Option<Option<String>>,
+}
+
+impl AnnotationExpectations {
+    pub(crate) fn check(
+        &self,
+        saved: Option<&FlagEntry>,
+        patch: &AnnotationPatch,
+    ) -> Result<(), crate::error::AppError> {
+        use crate::error::AppError;
+
+        if let (Some(expected), Some(next)) = (&self.flag, &patch.flag) {
+            let current = saved
+                .and_then(|entry| crate::flags::recognized_flag_value(&entry.flag))
+                .unwrap_or_default();
+            if current != next && current != expected.as_deref().unwrap_or_default() {
+                return Err(AppError::FlagConflict);
+            }
+        }
+        if let (Some(expected), Some(_)) = (&self.memo, &patch.memo) {
+            let current = saved
+                .and_then(|entry| entry.memo.as_deref())
+                .unwrap_or_default();
+            if current != expected.as_deref().unwrap_or_default() {
+                return Err(AppError::MemoConflict);
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Partial update for one row's annotation.
 ///
 /// A missing field keeps the stored value. An explicitly empty value clears it:

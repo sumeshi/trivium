@@ -1783,7 +1783,7 @@ fn displayed_results_guard_bulk_and_export_across_processes() {
 }
 
 #[test]
-fn checked_note_edits_compare_only_the_saved_note_before_changing_any_field() {
+fn single_row_edits_check_only_the_fields_being_replaced_before_applying_the_patch() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("notes.csv");
     fs::write(&source, "item\nalpha\n").unwrap();
@@ -1824,6 +1824,24 @@ fn checked_note_edits_compare_only_the_saved_note_before_changing_any_field() {
     assert!(cleared["entry"]["memo"].is_null());
     assert_eq!(cleared["entry"]["tags"], json!(["other"]));
     assert_eq!(cleared["entry"]["bookmarked"], false);
+    let flagged = writer.call(
+        "update_flag",
+        json!({"projectId":id,"row_index":0,"flag":"critical","expectedFlag":""}),
+    );
+    for expected in [json!("safe"), json!(null)] {
+        let stale = editor.request(
+            "update_flag",
+            json!({"projectId":id,"row_index":0,"expectedFlag":expected,"flag":"","memo":"stale"}),
+        );
+        assert_eq!(stale["error"]["code"], "conflict", "{stale}");
+    }
+    let same = editor.call(
+        "update_flag",
+        json!({"projectId":id,"row_index":0,"expectedFlag":"safe","flag":"critical"}),
+    );
+    assert_eq!(same["revision"], flagged["revision"]);
+    assert!(same["entry"]["memo"].is_null());
+    assert_eq!(same["entry"]["flag"], "critical");
     writer.finish();
     editor.finish();
 }

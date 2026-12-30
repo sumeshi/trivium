@@ -26,7 +26,11 @@ function setup(id: string, entries = new Map([[2, { ...baseline }]]), tabName?: 
     gates.push(gate);
     return queueAnnotationWrite(id, async () => {
       await gate.promise;
-      const { projectId: _, rowIndex, ...patch } = args;
+      const { projectId: _, rowIndex, flagBaseline, expectedMemo, ...patch } = args;
+      if (patch.flag !== undefined) {
+        assert.equal(flagBaseline?.value, entries.get(rowIndex)?.flag ?? "");
+        flagBaseline!.value = patch.flag;
+      }
       const entry = { ...(entries.get(rowIndex) ?? baseline), ...patch };
       entries.set(rowIndex, entry);
       return { entry, revision: ++revision,
