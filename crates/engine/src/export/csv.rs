@@ -18,7 +18,7 @@ use crate::{
         analysis_data::{AnalysisInput, AnalysisSource, MatchScope},
         query::{scope_rows, QuerySpec, ResultRequest},
     },
-    project_io::PROJECT_BATCH_ROWS,
+    project_io::{INTERNAL_SOURCE_RECORD, PROJECT_BATCH_ROWS},
     storage::AnnotationPages,
     store::ProjectsStore,
     value_utils::{anyvalue_text, json_kind},
@@ -237,7 +237,12 @@ fn write_source(
             .as_ref()
             .map(|tx| AnnotationPages::new(tx, unordered.filter(|_| columns.is_empty()), job))
             .transpose()?;
-        if columns.is_empty() {
+        // Large, densely annotated permutations are faster to scan in source order
+        // and sort with the data exporter than to fetch from SQLite one row at a time.
+        if columns.is_empty()
+            && (unordered.is_none_or(|ids| ids.len() <= PROJECT_BATCH_ROWS)
+                || pages.as_ref().is_some_and(AnnotationPages::is_sparse))
+        {
             let mut written = 0;
             while written < source.rows.len() {
                 job.check_cancelled()?;
@@ -248,6 +253,9 @@ fn write_source(
                 written += count;
             }
             return Ok(written);
+        }
+        if projection.is_empty() {
+            projection.push(INTERNAL_SOURCE_RECORD.to_owned());
         }
         let mut reader = source.selected_reader(&projection, job)?;
         let mut pending = source.rows.iter().peekable();

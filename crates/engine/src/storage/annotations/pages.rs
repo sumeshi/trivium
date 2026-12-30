@@ -60,6 +60,10 @@ impl<'a> AnnotationPages<'a> {
         Ok(Self { tx, sparse })
     }
 
+    pub fn is_sparse(&self) -> bool {
+        self.sparse.is_some()
+    }
+
     pub fn visit(
         &self,
         rows: &[usize],
