@@ -361,7 +361,6 @@ pub fn save_flags(path: &Path, flags: &HashMap<usize, FlagEntry>) -> Result<()> 
         [i64::try_from(count)?],
     )?;
     tx.execute("DELETE FROM bulk_undo", [])?;
-    tx.execute("DELETE FROM bulk_undo_state", [])?;
     advance_revision(&tx, 0)?;
     commit_project_write(tx)
 }

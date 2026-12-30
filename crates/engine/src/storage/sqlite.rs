@@ -247,9 +247,6 @@ fn configure(mut db: Connection, allow_initialization: bool) -> Result<Connectio
              CREATE TABLE IF NOT EXISTS bulk_undo (
                 row_id INTEGER PRIMARY KEY, previous_entry TEXT, applied_entry TEXT
              );
-             CREATE TABLE IF NOT EXISTS bulk_undo_state (
-                singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL
-             );
              PRAGMA user_version=1;",
         )?;
         commit_project_write(tx)?;

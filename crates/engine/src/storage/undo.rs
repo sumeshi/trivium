@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use anyhow::Result;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 
 use crate::{
     annotation::{apply_annotation_patch, AnnotationPatch},
@@ -139,7 +139,6 @@ pub(super) fn apply_bulk_patch_with_limit(
         // Budget/cancellation failures still roll this transaction back.
         if changed == 0 {
             tx.execute("DELETE FROM bulk_undo", [])?;
-            tx.execute("DELETE FROM bulk_undo_state", [])?;
         }
         delta += flagged_count_delta(previous, next.as_ref());
         let applied = next.map(StoredEntry::encode).transpose()?;
@@ -160,12 +159,7 @@ pub(super) fn apply_bulk_patch_with_limit(
     })?;
     drop(add_undo);
     let version = if changed > 0 {
-        let version = advance_revision(&tx, delta)?.version;
-        tx.execute(
-            "INSERT INTO bulk_undo_state(singleton,revision) VALUES(1,?1)",
-            [i64::try_from(version.revision)?],
-        )?;
-        version
+        advance_revision(&tx, delta)?.version
     } else {
         expected_version
     };
@@ -188,16 +182,6 @@ pub(crate) fn undo_bulk_patch(
     let (tx, state) = annotation_write(db)?;
     if expected.is_some_and(|version| version != state.version) {
         return Err(AppError::BulkUndoRejected(BulkUndoRejection::ReviewChanged).into());
-    }
-    let exists = tx
-        .query_row(
-            "SELECT revision FROM bulk_undo_state WHERE singleton=1",
-            [],
-            |row| row.get::<_, i64>(0),
-        )
-        .optional()?;
-    if exists.is_none() {
-        return Err(AppError::BulkUndoRejected(BulkUndoRejection::NoOperation).into());
     }
     let mut statement =
         tx.prepare("SELECT row_id,previous_entry,applied_entry FROM bulk_undo ORDER BY row_id")?;
@@ -226,11 +210,13 @@ pub(crate) fn undo_bulk_patch(
         write_stored_entry(&tx, index, previous.as_ref())?;
         count += 1;
     }
+    if count == 0 {
+        return Err(AppError::BulkUndoRejected(BulkUndoRejection::NoOperation).into());
+    }
     drop(entries);
     drop(statement);
     let version = advance_revision(&tx, delta)?.version;
     tx.execute("DELETE FROM bulk_undo", [])?;
-    tx.execute("DELETE FROM bulk_undo_state", [])?;
     job.check_cancelled().map_err(anyhow::Error::new)?;
     commit_annotation_write(tx, source)?;
     Ok(BulkApplied {

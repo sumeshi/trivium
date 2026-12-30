@@ -127,31 +127,38 @@ fn undo_conflicts_and_budget_errors_keep_the_previous_undo() {
 }
 
 #[test]
-fn cancelling_after_a_batch_rolls_back_annotations_revision_and_undo() {
-    let (fixture, evidence) = registered_case();
-    apply_flags(&fixture, &evidence, vec![900].into(), "safe");
-    let guard = jobs::queue_job(JobKind::Mutation, None).unwrap();
-    let context = JobContext::with_job(
-        guard,
-        Some(Arc::new(|progress| {
-            assert!(progress.done >= 256);
-            jobs::request_cancel(progress.id);
-        })),
-    );
-    let version = annotation_version(fixture.path()).unwrap();
-    assert!(apply_bulk_patch(
-        &fixture.flags(),
-        RowSet::all(800),
-        &patch("critical"),
-        version,
-        &context,
-        &evidence,
-    )
-    .is_err());
-    assert_eq!(annotation_version(fixture.path()).unwrap(), version);
-    assert_eq!(count_flagged(&fixture.flags()).unwrap(), 1);
-    assert!(load_flag(&fixture.flags(), 0).unwrap().is_none());
-    assert_eq!(undo_count(&fixture.flags()).unwrap(), 1);
+fn cancelling_a_changed_or_unchanged_batch_preserves_annotations_revision_and_undo() -> Result<()> {
+    for previous in [vec![900].into(), RowSet::all(800)] {
+        let (fixture, evidence) = registered_case();
+        let path = fixture.flags();
+        apply_flags(&fixture, &evidence, previous, "critical");
+        let before = load_flag_snapshot(&path)?;
+        let context = JobContext::with_job(
+            jobs::queue_job(JobKind::Mutation, None)?,
+            Some(Arc::new(|progress| {
+                assert!(progress.done >= 256);
+                jobs::request_cancel(progress.id);
+            })),
+        );
+        let error = apply_bulk_patch(
+            &path,
+            RowSet::all(800),
+            &patch("critical"),
+            before.1,
+            &context,
+            &evidence,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error.downcast_ref(),
+            Some(crate::error::AppError::Cancelled)
+        ));
+        assert_eq!(load_flag_snapshot(&path)?, before);
+        assert_eq!(count_flagged(&path)?, before.0.len());
+        assert_eq!(undo_count(&path)?, before.0.len());
+        assert!(load_flags(&path)?.is_empty());
+    }
+    Ok(())
 }
 
 #[test]
@@ -335,33 +342,6 @@ fn replacing_all_flags_clears_bulk_undo_even_when_values_match() {
         crate::error::BulkUndoRejection::NoOperation.to_string()
     );
     assert_eq!(load_flags(&fixture.flags()).unwrap(), flags);
-}
-
-#[test]
-fn cancelling_an_unchanged_bulk_scan_preserves_the_old_undo() {
-    let (fixture, evidence) = registered_case();
-    let rows = RowSet::all(800);
-    apply_flags(&fixture, &evidence, rows.clone(), "critical");
-    let before = load_flag_snapshot(&fixture.flags()).unwrap();
-    let guard = jobs::queue_job(JobKind::Mutation, None).unwrap();
-    let context = JobContext::with_job(
-        guard,
-        Some(Arc::new(|progress| {
-            jobs::request_cancel(progress.id);
-        })),
-    );
-    assert!(apply_bulk_patch(
-        &fixture.flags(),
-        rows.clone(),
-        &patch("critical"),
-        before.1,
-        &context,
-        &evidence,
-    )
-    .is_err());
-    assert_eq!(load_flag_snapshot(&fixture.flags()).unwrap(), before);
-    assert_eq!(undo_count(&fixture.flags()).unwrap(), rows.len());
-    assert!(load_flags(&fixture.flags()).unwrap().is_empty());
 }
 
 #[test]
