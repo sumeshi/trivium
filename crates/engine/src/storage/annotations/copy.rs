@@ -8,7 +8,7 @@ use crate::{
 
 use super::{
     advance_revision, annotation_write, commit_project_write, connection, write_entry,
-    AnnotationPages,
+    AnnotationPages, SCAN_RATIO,
 };
 
 /// Copy annotations into an empty result in display order. Missing entries
@@ -23,7 +23,8 @@ pub(crate) fn copy_annotations(
     if !source.prepare("SELECT 1 FROM annotations")?.exists([])? {
         return Ok(());
     }
-    let pages = AnnotationPages::new(source, rows.interleaved(), job)?;
+    let index_limit = rows.interleaved().map(|ids| ids.len() / SCAN_RATIO);
+    let pages = AnnotationPages::new(source, index_limit, job)?;
     let mut db = connection(destination)?;
     let (tx, _) = annotation_write(&mut db)?;
     let mut position = 0usize;

@@ -233,12 +233,15 @@ fn write_source(
     let rows = destination.write(job, verify, |workspace, writer| {
         write_headers(writer, &headers)?;
         job.report_progress(1, Some(3), Some("Writing CSV".into()));
+        // Above one annotation per eight rows, sequential reads and the existing
+        // CSV sorter are cheaper than random SQLite reads in display order.
+        let index_limit = unordered
+            .filter(|_| columns.is_empty())
+            .map(|ids| ids.len() / 8);
         let pages = tx
             .as_ref()
-            .map(|tx| AnnotationPages::new(tx, unordered.filter(|_| columns.is_empty()), job))
+            .map(|tx| AnnotationPages::new(tx, index_limit, job))
             .transpose()?;
-        // Large, densely annotated permutations are faster to scan in source order
-        // and sort with the data exporter than to fetch from SQLite one row at a time.
         if columns.is_empty()
             && (unordered.is_none_or(|ids| ids.len() <= PROJECT_BATCH_ROWS)
                 || pages.as_ref().is_some_and(AnnotationPages::is_sparse))

@@ -5,7 +5,7 @@ use crate::{
     jobs::JobContext, models::FlagEntry, ops::row_set::RowIndex, project_io::PROJECT_BATCH_ROWS,
 };
 
-use super::{read_entry, visit_page_flags_on, AnnotationFields, SCAN_RATIO};
+use super::{read_entry, visit_page_flags_on, AnnotationFields};
 
 // Finish reading the IDs before a caller changes rows in the same transaction.
 pub(in crate::storage) fn annotation_ids_from(
@@ -30,12 +30,9 @@ pub(in crate::storage) fn annotation_ids_from(
 
 pub(in crate::storage) fn sparse_annotation_ids(
     tx: &Transaction<'_>,
-    count: usize,
+    limit: usize,
     job: &JobContext,
 ) -> Result<Option<Vec<usize>>> {
-    // Only explicit selections need an index. Bound it by the IDs already held,
-    // independent of the source file size or the largest row number.
-    let limit = count / SCAN_RATIO;
     let ids = annotation_ids_from(tx, 0, limit + 1, job)?;
     Ok((ids.len() <= limit).then_some(ids))
 }
@@ -48,11 +45,11 @@ pub(crate) struct AnnotationPages<'a> {
 impl<'a> AnnotationPages<'a> {
     pub fn new(
         tx: &'a Transaction<'a>,
-        interleaved: Option<&[usize]>,
+        index_limit: Option<usize>,
         job: &JobContext,
     ) -> Result<Self> {
-        let sparse = match interleaved {
-            Some(ids) => sparse_annotation_ids(tx, ids.len(), job)?
+        let sparse = match index_limit {
+            Some(limit) => sparse_annotation_ids(tx, limit, job)?
                 .map(|ids| RowIndex::from_sorted(ids, job))
                 .transpose()?,
             None => None,

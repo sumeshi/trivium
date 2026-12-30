@@ -16,7 +16,7 @@ use crate::{
 use super::{
     annotations::{
         annotation_ids_from, connection, flagged_count_delta, read_entry, read_stored_entry,
-        sparse_annotation_ids, write_stored_entry, StoredEntry,
+        sparse_annotation_ids, write_stored_entry, StoredEntry, SCAN_RATIO,
     },
     sqlite::{advance_revision, annotation_write, commit_annotation_write, AnnotationVersion},
 };
@@ -56,7 +56,7 @@ fn visit_bulk_rows(
         }
         return Ok(());
     }
-    let Some(ids) = sparse_annotation_ids(tx, rows.len(), job)? else {
+    let Some(ids) = sparse_annotation_ids(tx, rows.len() / SCAN_RATIO, job)? else {
         return rows.iter().try_for_each(visit);
     };
     if ids.is_empty() || rows.reordered().is_none() {
