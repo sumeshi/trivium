@@ -2,6 +2,7 @@ import { get } from "svelte/store";
 import type { Backend, QueryProjectRowsResponse } from "../backend";
 import { confirmAnnotationPage, readSnapshot, type AnnotationSnapshot } from "../annotations/annotationVersions.ts";
 import type { QueryFilters, QuerySpec } from "../types";
+import type { RowSelection } from "../table/selection";
 import { fittedPageSize, projectedPageSize } from "../table/pageCache.ts";
 import { PREFETCH_PAGES, normalizeRow } from "../table/state.ts";
 import { errorMessage, isJobLimitError } from "../errors.ts";
@@ -216,10 +217,11 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   }
 
   const loadPage = async (pageIndex: number, {
-    force = false, owner = "explicit", observe, initial, batch,
+    force = false, owner = "explicit", observe, initial, batch, priorSelection,
   }: {
     force?: boolean; owner?: PageRequest["owner"]; observe?: PageObserver;
     initial?: QueryProjectRowsResponse; batch?: number[];
+    priorSelection?: { token: string; total: number; selected: RowSelection };
   } = {}): Promise<void> => {
     const detail = get(workspace.projectDetail);
     if (disposed || !detail || pageReadsPaused()) return;
@@ -266,6 +268,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                 const annotationsCurrent = beginPageRead(projectId);
                 const selectionToCheck = get(workspace.selectionNeedsValidation)
                   ? { revision: selectionRevision, selected: get(workspace.rowSelection) } : null;
+                const checkByToken = !attempt && priorSelection && selectionToCheck?.selected === priorSelection.selected;
                 timing?.mark("dispatched");
                 const response = initial && !attempt && !selectionToCheck && initialCurrent?.(readSnapshot(initial))
                   ? initial : await reads.runUntilCancelled(key, options.backend, (requestId) => {
@@ -273,7 +276,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                     request.pageColumns = get(workspace.pageColumns);
                     return options.backend.queryProjectRows({
                       ...payload, requestId, pageColumns: request.pageColumns,
-                      ...(selectionToCheck && !selectionToCheck.selected.all && selectionToCheck.selected.ids.size
+                      ...(selectionToCheck && !checkByToken && !selectionToCheck.selected.all && selectionToCheck.selected.ids.size
                         ? { selectedRowIds: [...selectionToCheck.selected.ids] } : {}),
                     });
                   });
@@ -302,11 +305,13 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                   clearResultCount();
                   requireSelectionCheck();
                 }
+                const sameResult = checkByToken && priorSelection.token === response.result_token
+                  && priorSelection.total === response.total_filtered_rows;
                 const needsMembershipCheck = () => {
                   if (!get(workspace.selectionNeedsValidation) || response.total_filtered_rows === 0) return false;
                   const currentSelection = get(workspace.rowSelection);
                   return !currentSelection.all && currentSelection.ids.size > 0 && (selectionToCheck?.revision !== selectionRevision
-                    || selectionToCheck.selected !== currentSelection);
+                    || selectionToCheck.selected !== currentSelection || (checkByToken && !sameResult));
                 };
                 if (needsMembershipCheck()) return false;
                 workspace.totalRows.set(response.total_rows);
@@ -320,7 +325,9 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                 if (!isFresh() || needsMembershipCheck()) return false;
                 pendingPosition = undefined;
                 if (get(workspace.selectionNeedsValidation)) {
-                  workspace.reconcileSelection(response.total_filtered_rows, response.result_token, response.matching_selected_row_ids);
+                  if (!sameResult) {
+                    workspace.reconcileSelection(response.total_filtered_rows, response.result_token, response.matching_selected_row_ids);
+                  }
                   workspace.selectionNeedsValidation.set(false);
                 }
                 const firstPage = !hasResult();
@@ -529,6 +536,12 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       const owner = revision;
       return options.restoreViewport(get(workspace.totalFilteredRows), () => !disposed && revision === owner, position);
     }
+    // A bulk refresh can verify an unchanged result without sending every selected ID again.
+    const token = next.signature === signature && hasResult() && get(workspace.pendingFilters)?.annotations
+      && !get(workspace.selectionNeedsValidation) && get(workspace.resultToken);
+    const selected = get(workspace.rowSelection);
+    const priorSelection = token && !selected.all && selected.ids.size
+      ? { token, total: get(workspace.totalFilteredRows), selected } : undefined;
     startQuery(next, undefined, nextPosition(resetScroll, restoredRow));
     if (resetScroll) {
       workspace.scrollTop.set(0);
@@ -547,7 +560,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
         return loadPage(index, { force: true, initial: page });
       }
     }
-    return loadPage(viewportPage(), { force: true });
+    return loadPage(viewportPage(), { force: true, priorSelection });
   };
 
   const stopAnnotationRefresh = workspace.annotationRefreshRequested.subscribe((sequence) => {

@@ -107,6 +107,14 @@ fn resolve_bulk_target(
         "selection" => open()?.resolve(spec, MatchScope::Selected(expected, ids))?,
         "filtered" | "filteredExcept" => {
             let mut source = open()?.resolve(spec, MatchScope::Table(expected))?;
+            // Bind the reviewed order before treating a complete table as a range.
+            let total = source.meta.total_records;
+            if source.rows.len() == total && source.rows.reordered().is_some() {
+                if let Some(token) = &source.result_token {
+                    hash.update(token);
+                    source.rows = RowSet::all(total);
+                }
+            }
             if payload.target == "filteredExcept" {
                 source.exclude_rows(ids, job)?;
             }

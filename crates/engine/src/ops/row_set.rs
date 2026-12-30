@@ -215,9 +215,11 @@ impl RowSet {
             self.len().min(ids.len())
         };
         let mut selected = Vec::with_capacity(count);
-        // Keep display order for custom sorts and scan large selections only once.
-        let scan =
-            exclude || ids.len() > 1 && (self.reordered().is_some() || ids.len() > self.len() / 4);
+        // A few position lookups cost less than hashing each displayed row.
+        const POSITION_LIMIT: usize = 8;
+        let order = self.reordered();
+        let scan = exclude
+            || ids.len() > POSITION_LIMIT && (order.is_some() || ids.len() > self.len() / 4);
         let stale = if let Some(rows) = self.explicit().filter(|_| scan) {
             let mut unchecked: std::collections::HashSet<_> = ids.iter().copied().collect();
             for (position, &id) in rows.iter().enumerate() {
@@ -236,14 +238,19 @@ impl RowSet {
             for chunk in ids.chunks(4096) {
                 job.check_cancelled()?;
                 for &id in chunk {
-                    if self.position(id, job)?.is_some() {
-                        selected.push(id);
+                    if let Some(position) = self.position(id, job)? {
+                        selected.push(if order.is_some() { position } else { id });
                     }
                 }
             }
             let missing = selected.len() != ids.len();
             selected.sort_unstable();
             selected.dedup();
+            if let Some(order) = order {
+                for rank in &mut selected {
+                    *rank = order[*rank];
+                }
+            }
             missing
         };
         if stale && !matches!(mode, SelectionMode::Reconcile) {
@@ -454,44 +461,5 @@ impl SelectedRows {
     }
 }
 
-#[test]
-fn bitmap_spans_skip_empty_words_and_clip_both_edges() {
-    let rows =
-        SelectedRows::from_ids(201, &[0, 3, 63, 128, 191, 195, 200], &JobContext::none()).unwrap();
-    assert!(rows.spans(1..200).eq([3..64, 128..192, 195..196]));
-    assert!(rows.spans(64..128).next().is_none());
-    assert!(rows.spans(63..63).next().is_none());
-    assert_eq!(rows.spans(129..usize::MAX).next_back(), Some(195..201));
-}
-
-#[test]
-fn restored_order_preserves_display_order_and_selection_across_bitmap_boundaries() {
-    let job = JobContext::none();
-    let total = 8193;
-    for count in [2, 128, 129, 4096, 4097, 8192, total] {
-        let ids: Vec<_> = (0..count).map(|i| i * (total - 1) / (count - 1)).collect();
-        let displayed = RowSet::matches(ids.iter().rev().copied().collect(), total, &job).unwrap();
-        let source = displayed.in_source_order(total, &job).unwrap();
-        assert!(source.iter().eq(ids.iter().copied()));
-        assert!(displayed.iter().eq(ids.iter().rev().copied()));
-        for (rows, first, last) in [(&source, 0, total - 1), (&displayed, total - 1, 0)] {
-            let mut selected = rows.clone();
-            let include = || SelectionMode::Include { unfiltered: false };
-            selected
-                .select(vec![last, first, last], include(), &job)
-                .unwrap();
-            assert!(selected.iter().eq([first, last]));
-            assert!(matches!(
-                rows.clone().select(vec![last, total], include(), &job),
-                Err(AppError::StaleResult(_))
-            ));
-            assert_eq!(rows.position(last, &job).unwrap(), Some(count - 1));
-            assert_eq!(rows.reconcile(&[last], &job).unwrap(), [last]);
-            assert!(rows.reconcile(&[total], &job).unwrap().is_empty());
-            assert_eq!(
-                rows.reconcile(&[last, total, first, last], &job).unwrap(),
-                [first, last]
-            );
-        }
-    }
-}
+#[cfg(test)]
+mod tests;

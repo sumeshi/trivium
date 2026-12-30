@@ -8,6 +8,7 @@ import { PAGE_SIZE } from "../table/state.ts";
 import { tableColumnLayout } from "../columns/columnWindow.ts";
 import { createWorkspaceController } from "./controller.ts";
 import { createWorkspaceQuery } from "./query.ts";
+import { createFilterUpdates } from "./filterUpdates.ts";
 import { createWorkspaceNavigation } from "./navigation.ts";
 import { ERROR_MESSAGES } from "../errors.ts";
 import { annotationChanges, annotationVersions, captureAnnotationReview, markAnnotationsChanged, markBulkAnnotationsChanged, forgetAnnotationVersion } from "../annotations/annotationVersions.ts";
@@ -175,6 +176,44 @@ test("revealing a column rechecks selections when the result changed while the c
   assert.equal(get(workspace.selectionNeedsValidation), false);
   assert.equal(calls.length, 3);
   await finish();
+});
+
+test("bulk refresh rechecks selected IDs only if the sorted result changes", async () => {
+  const { workspace, queries, calls, finish } = setup();
+  const filters = createFilterUpdates(workspace, queries, {
+    isActive: () => true, currentViewRow: () => 0, cancelNavigation: () => {},
+  });
+  workspace.sortKey.set("c1");
+  queries.initialize(filters.initialize(0));
+  const first = queries.requestPage(0);
+  await settle();
+  calls[0].resolve(undefined, "sorted");
+  await first;
+  workspace.toggleRowSelection(0);
+  workspace.toggleRowSelection(PAGE_SIZE);
+
+  for (const token of ["sorted", "changed"]) {
+    markBulkAnnotationsChanged("queue-test");
+    assert.equal(get(workspace.selectionReady), false);
+    filters.flush();
+    await settle();
+    const refresh = calls.at(-1)!;
+    assert.equal(refresh.args.selectedRowIds, undefined);
+    assert.equal(get(workspace.selectionReady), false);
+    refresh.resolve(undefined, token);
+    await settle();
+    if (token === "changed") {
+      assert.equal(get(workspace.selectionReady), false);
+      assert.deepEqual(calls.at(-1)!.args.selectedRowIds, [0, PAGE_SIZE]);
+      calls.at(-1)!.resolve([0], token);
+      await settle();
+    }
+    assert.equal(get(workspace.selectionReady), true);
+    assert.deepEqual([...get(workspace.rowSelection).ids], token === "sorted" ? [0, PAGE_SIZE] : [0]);
+  }
+  assert.equal(calls.length, 4);
+  await finish();
+  forgetAnnotationVersion("queue-test");
 });
 
 test("annotation refresh keeps only current result selections, including other pages", async () => {

@@ -23,13 +23,13 @@ export function annotationChangeAffectsResult(
 }
 
 /** Observe only the active case's commits after setup. */
-export function createWorkspaceAnnotationObserver(workspace: WorkspaceController, refresh: () => void) {
+export function createWorkspaceAnnotationObserver(workspace: WorkspaceController, refresh: (resultChanged: boolean) => void) {
   let active = false;
   let disposed = false;
   const unsubscribe = annotationChanges.subscribe(event => {
     if (!active || !event || event.projectId !== get(workspace.currentProjectId)) return;
     const resultChanged = workspace.observeResultChange(event.kind === "single" ? event.change : undefined);
-    if (resultChanged || event.kind === "bulk") refresh();
+    if (resultChanged || event.kind === "bulk") refresh(resultChanged);
   });
   workspace.onDispose(() => {
     disposed = true;

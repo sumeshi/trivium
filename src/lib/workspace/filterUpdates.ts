@@ -26,9 +26,9 @@ export function createFilterUpdates(workspace: WorkspaceController, queries: Wor
   let lastSortDirection: "asc" | "desc";
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  const annotations = createWorkspaceAnnotationObserver(workspace, () => {
+  const annotations = createWorkspaceAnnotationObserver(workspace, resultChanged => {
     if (!options.isActive()) return;
-    queries.invalidateSelection();
+    if (resultChanged) queries.invalidateSelection();
     pendingFilters.update(pending => ({ resetScroll: false, ...pending, annotations: true }));
     schedule(50);
   });

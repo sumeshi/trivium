@@ -22,6 +22,8 @@ fn condition(column: &str, op: Op, value: &str) -> Node {
 
 #[test]
 fn input_format_changes_sort_locate_and_filter_without_reusing_old_membership() {
+    use crate::ops::bulk::{bulk_preview, bulk_update, BulkAnnotatePayload};
+
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("events.csv");
     fs::write(
@@ -87,7 +89,23 @@ fn input_format_changes_sort_locate_and_filter_without_reusing_old_membership() 
     assert_eq!(query(&sorted), [1, 2, 0, 4, 3]);
     assert_eq!(query(&filtered), [0]);
 
+    let edit = BulkAnnotatePayload {
+        project_id: meta.id,
+        target: "filteredExcept".into(),
+        row_indices: Some(vec![3]),
+        spec: sorted.clone(),
+        patch: crate::annotation::AnnotationPatch {
+            flag: Some("safe".into()),
+            ..Default::default()
+        },
+    };
+    let preview = bulk_preview(&store, edit.clone()).unwrap();
+    assert_eq!(preview.count, 4);
     save(Some("dd/MM/yyyy"), "MM/dd/yyyy");
+    assert!(matches!(
+        bulk_update(&store, edit.with_preview(preview.preview_token)),
+        Err(AppError::StalePreview(_))
+    ));
     let mut refined = sorted.clone();
     refined.filters.condition = Some(Node::Group(Group {
         kind: GroupKind::And,
