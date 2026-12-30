@@ -826,19 +826,27 @@ test("a stale match invalidates the searched log and leaves the launching tab al
     });
 });
 
-test("update_flag rejections and storage queue limits do not poison close while write failures do", async () => {
+test("a rejected row edit stops a waiting export but allows refresh, retry and close", async () => {
   for (const rejection of [
     { rejection: "Invalid flag: invalid. Choose a severity." },
     ERROR_MESSAGES.storageQueueFull,
   ]) {
+    const projectId = "flag-rejection";
+    let exports = 0;
     await withBackend(async command => {
+      if (command === "export_project") return { rows: ++exports };
+      if (command === "count_log") return { expectedCount: 1 };
       assert.equal(command, "update_flag");
       throw rejection;
     }, async backend => {
-      await assert.rejects(
-        backend.updateFlag({ projectId: "flag-rejection", rowIndex: 0, flag: "safe" }),
-        typeof rejection === "string" ? /storage queue is full/ : /Invalid flag/,
-      );
+      const output = () => backend.exportProject({ projectId, destination: "/synthetic/rows.csv" });
+      const edit = backend.updateFlag({ projectId, rowIndex: 0, flag: "safe" });
+      await Promise.all([
+        assert.rejects(edit, typeof rejection === "string" ? /storage queue is full/ : /Invalid flag/),
+        assert.rejects(output(), /annotation could not be saved/),
+        backend.countLog({ projectId, filters: {}, literal: "a", time: null }),
+      ]);
+      assert.equal((await output()).rows, 1);
       await flushAllSaves();
     });
   }

@@ -5,6 +5,7 @@ interface AnnotationQueue {
   tail: Promise<void>;
   lastWrite?: Promise<void>;
   filterWrites: number;
+  rollbacks: number;
   failures: number;
   acknowledgedFailures: number;
 }
@@ -18,10 +19,14 @@ class AnnotationSaveBlockedError extends Error {}
 function queueFor(projectId: string): AnnotationQueue {
   let queue = queues.get(projectId);
   if (!queue) {
-    queue = { tail: idle, filterWrites: 0, failures: 0, acknowledgedFailures: 0 };
+    queue = { tail: idle, filterWrites: 0, rollbacks: 0, failures: 0, acknowledgedFailures: 0 };
     queues.set(projectId, queue);
   }
   return queue;
+}
+
+function releaseIfIdle(id: string, queue: AnnotationQueue) {
+  if (queue.tail === idle && queue.failures === queue.acknowledgedFailures && queues.get(id) === queue) queues.delete(id);
 }
 
 function reserve(projectId: string, queue: AnnotationQueue, done: Promise<void>) {
@@ -30,7 +35,7 @@ function reserve(projectId: string, queue: AnnotationQueue, done: Promise<void>)
     if (queue.lastWrite === done) queue.lastWrite = undefined;
     if (queue.tail !== done) return;
     queue.tail = idle;
-    if (queues.get(projectId) === queue && queue.failures === queue.acknowledgedFailures) queues.delete(projectId);
+    releaseIfIdle(projectId, queue);
   });
 }
 
@@ -40,9 +45,10 @@ export function hasPendingFilterWrites(projectId: string): boolean {
 
 export function queueAnnotationWrite<T>(
   projectId: string, write: () => Promise<T>,
-  { expectedFailure, affectsFilters = true }: {
+  { expectedFailure, affectsFilters = true, optimistic = false }: {
     expectedFailure?: (error: unknown) => boolean;
     affectsFilters?: boolean;
+    optimistic?: boolean;
   } = {},
 ): Promise<T> {
   return acceptSave(() => {
@@ -52,7 +58,8 @@ export function queueAnnotationWrite<T>(
       try {
         return await write();
       } catch (error) {
-        if (!isExpectedStorageFailure(error, expectedFailure)) queue.failures += 1;
+        if (!isExpectedStorageFailure(error, expectedFailure)) queue.failures++;
+        else if (optimistic) queue.rollbacks++;
         throw error;
       } finally {
         if (affectsFilters) queue.filterWrites--;
@@ -71,14 +78,36 @@ export function queueAfterAnnotationWrites<T>(projectId: string, read: () => Pro
 
 export type AnnotationReadLabel = "Extraction" | "Grouping" | "Nearby events" | "Log results" | "Project" | "Bookmark jump" | "Bookmarks" | "Tags";
 
+function checkpoint(id: string, queue: AnnotationQueue) {
+  return { id, queue, acknowledgedFailures: queue.acknowledgedFailures, rollbacks: queue.rollbacks };
+}
+
+function pendingSources(projectIds: readonly string[]) {
+  return [...new Set(projectIds)].flatMap(id => {
+    const queue = queues.get(id);
+    return queue ? [checkpoint(id, queue)] : [];
+  });
+}
+
 function checkAnnotationFailures(
-  sources: ReadonlyArray<{ queue: AnnotationQueue; acknowledgedFailures: number }>,
+  sources: ReadonlyArray<ReturnType<typeof checkpoint>>,
   label: AnnotationReadLabel | "Export",
 ): void {
-  const failed = sources.filter(({ queue, acknowledgedFailures }) => queue.failures > acknowledgedFailures);
+  // Reads can refresh after a rollback. A pending export would write values the user did not see.
+  const failed = sources.filter(({ queue, acknowledgedFailures, rollbacks }) =>
+    queue.failures > acknowledgedFailures || (label === "Export" && queue.rollbacks !== rollbacks));
   if (!failed.length) return;
-  for (const { queue } of failed) queue.acknowledgedFailures = queue.failures;
+  for (const { id, queue } of failed) {
+    queue.acknowledgedFailures = queue.failures;
+    releaseIfIdle(id, queue);
+  }
   throw new AnnotationSaveBlockedError(`${label} stopped because an annotation could not be saved. Check the annotations before retrying the ${label.toLowerCase()}.`);
+}
+
+/** Cover the dialog and file picker before the export joins the write queue. */
+export function captureExportCheck(projectId: string) {
+  const sources = pendingSources([projectId]);
+  return () => checkAnnotationFailures(sources, "Export");
 }
 
 /** Reserve all sources together, after earlier saves and before later edits. */
@@ -96,9 +125,9 @@ async function reserveAnnotationRead<T>(
   const done = new Promise<void>(resolve => { release = () => resolve(); });
   const sources = [...new Set(projectIds)].map(id => {
     const queue = queueFor(id);
-    const { tail, acknowledgedFailures } = queue;
+    const { tail } = queue;
     reserve(id, queue, tail.then(() => done));
-    return { queue, tail, acknowledgedFailures };
+    return { ...checkpoint(id, queue), tail };
   });
   // A cancelled analysis may still return a temporary file for its owner to discard.
   // Only exports must keep their reservation through the actual file write.
@@ -123,17 +152,10 @@ export async function awaitAnnotationWritesChecked(
   projectIds: readonly string[], label: AnnotationReadLabel, signal?: AbortSignal,
   isActive?: () => boolean,
 ): Promise<void> {
-  const ids = [...new Set(projectIds)];
-  const sources = ids.flatMap(id => {
-    const queue = queues.get(id);
-    return queue ? [{ id, queue, acknowledgedFailures: queue.acknowledgedFailures }] : [];
-  });
+  const sources = pendingSources(projectIds);
   await Promise.all(sources.map(({ id }) => waitForQueue(id, "lastWrite")));
   if (signal?.aborted) throw new Error(ERROR_MESSAGES.cancelled);
   if (isActive && !isActive()) return;
-  for (const { id, queue } of sources) {
-    if (queue.tail === idle && queues.get(id) === queue) queues.delete(id);
-  }
   checkAnnotationFailures(sources, label);
 }
 

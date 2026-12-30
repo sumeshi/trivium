@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
+  import { captureExportCheck } from '../annotations/annotationWrites';
   import { saveProjectFile } from '../saveDestination';
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
@@ -121,7 +122,7 @@
   let gotoRowInput: number | undefined;
   let appliedDateTimeFormats = 'null';
 
-  let exportSnapshot: ExportSnapshot | null = null;
+  let exportSnapshot: (ExportSnapshot & { checkAnnotations: () => void }) | null = null;
   let exportStage: 'destination' | 'running' | null = null;
   $: isExporting.set(exportStage !== null || exportPending);
 
@@ -416,6 +417,7 @@
     const labelsFor = (ids: string[] = []) => new Map(ids.map(id => [id, $columnLabels.get(id) ?? id]));
     exportSnapshot = {
       ...rows,
+      checkAnnotations: captureExportCheck(projectDetail.project.meta.id),
       totalRows: projectDetail.project.meta.total_records,
       allColumns: [...projectDetail.columns],
       annotationSourceLabels: labelsFor(projectDetail.annotation_source_columns),
@@ -445,6 +447,7 @@
       await saveProjectFile({
         kind: 'project', projectId, sourceName, isCurrent, suggestedName: exportFileName(projectName),
         write: destination => {
+          snapshot.checkAnnotations();
           exportStage = 'running';
           const args = buildExportArgs(projectId, snapshot, options, destination);
           return runProjectExport({ ...args, allowOverwrite: true }, sourceName);

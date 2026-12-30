@@ -286,6 +286,20 @@ assert.deepEqual(notifications,[{message,tone:'error'}]);
 assert.deepEqual(exports,[]);
 assert.equal(view.canAutoNavigate(),true,'a rejected filename leaves the export ready to retry');
 
+const {queueAnnotationWrite}=await import('./src/lib/annotations/annotationWrites.ts');
+const hold=Promise.withResolvers();
+const edit=queueAnnotationWrite('source-case',()=>hold.promise,{optimistic:true});
+state.openExportDialog();await tick();
+const waiting=state.runExport({...options,includeAnnotations:true});
+const refused=assert.rejects(edit,{rejection:'Flag changed.'});
+hold.reject({rejection:'Flag changed.'});
+await refused;
+choose('/chosen/existing.csv');
+await Promise.race([waiting,started]);
+assert.deepEqual(exports,[],'the rejected edit invalidated the export while the picker was open');
+assert.match(notifications.at(-1).message,/Export stopped/);
+assert.deepEqual(forgotten.pop(),{kind:'project',projectId:'source-case',destination:'/chosen/existing.csv'});
+
 state.openExportDialog();await tick();
 const exporting=state.runExport(options);
 assert.equal(view.canAutoNavigate(),false);

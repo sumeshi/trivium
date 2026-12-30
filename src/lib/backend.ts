@@ -680,6 +680,7 @@ class NativeBackend {
       return { ...result, changed: Boolean(change) };
     }, {
       expectedFailure: error => isMemoConflict(error) || isResultChanged(error),
+      optimistic: true,
       affectsFilters: Object.keys(fields).some(key => key !== "memo"),
     });
   }
