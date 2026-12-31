@@ -144,11 +144,11 @@ jobs:
           path: trivium-macos-${{ matrix.arch }}-v*.zip
           if-no-files-found: error
           compression-level: 0
-          retention-days: 7
+          retention-days: 3
 
       - uses: actions/upload-artifact@v6
         with:
           name: trivium-cli-macos-${{ matrix.arch }}
           path: target/artifacts/cli/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3

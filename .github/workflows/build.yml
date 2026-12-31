@@ -146,11 +146,11 @@ jobs:
         with:
           name: trivium-windows-exe
           path: target/artifacts/trivium-windows/
-          retention-days: ${{ github.ref == 'refs/heads/develop' && 3 || 30 }}
+          retention-days: 3
 
       - name: Upload optional Windows automation CLI
         uses: actions/upload-artifact@v6
         with:
           name: trivium-cli-${{ matrix.platform }}
           path: target/artifacts/trivium-cli-windows/
-          retention-days: ${{ github.ref == 'refs/heads/develop' && 3 || 30 }}
+          retention-days: 3
