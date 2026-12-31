@@ -125,21 +125,21 @@ jobs:
         with:
           name: trivium-deb
           path: target/artifacts/trivium-deb/
-          retention-days: ${{ github.ref == 'refs/heads/develop' && 3 || 30 }}
+          retention-days: 3
 
       - name: Upload portable Linux application
         uses: actions/upload-artifact@v6
         with:
           name: trivium-appimage
           path: target/artifacts/trivium-appimage/
-          retention-days: ${{ github.ref == 'refs/heads/develop' && 3 || 30 }}
+          retention-days: 3
 
       - name: Upload optional Linux automation CLI
         uses: actions/upload-artifact@v6
         with:
           name: trivium-cli-linux-x86_64
           path: target/artifacts/trivium-cli-linux/
-          retention-days: ${{ github.ref == 'refs/heads/develop' && 3 || 30 }}
+          retention-days: 3
 
   appimage-smoke:
     needs: build-deb
