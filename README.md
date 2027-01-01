@@ -125,9 +125,9 @@ Compare selected events side by side. Differences are highlighted within each fi
 
 Imported logs, filters, and annotations are saved in local projects. Open or delete multiple projects at once in **Recent**.
 
-Export all rows, filtered results, or a selection to CSV. Include annotations to restore them on reimport.
+Export all rows, filtered results, or a selection to CSV. To keep annotations, select **Include annotations** when exporting and **Restore Trivium annotations** when reimporting.
 
-**Unified timeline** and **Extract** open temporary tabs. Closing one discards its results and annotations. Export them to CSV first if you need them for further analysis.
+Closing a temporary tab (clock icon) discards its results and annotations. Export them to CSV first if needed.
 
 Projects are stored in your operating system’s application data folder, separate from the source files. Projects and CSV exports can contain sensitive data. When the investigation ends, delete any projects you no longer need. This leaves the source files intact.
 
