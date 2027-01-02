@@ -33,6 +33,12 @@
     {
       "text": "HKLMrelative HKZZ\\Software\\Example",
       "values": []
+    },
+    {
+      "text": "key=\"HKCU\\Software\\O'Reilly\\Reader\" value=1",
+      "values": [
+        "HKCU\\Software\\O'Reilly\\Reader"
+      ]
     }
   ]
 }

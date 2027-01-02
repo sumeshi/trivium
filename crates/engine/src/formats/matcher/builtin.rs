@@ -38,6 +38,9 @@ fn previous_patterns(id: &str) -> &'static [&'static str] {
             "44b099f258689f7b2fdc63b6d5d607f5de6ff3e9606e2fe7b75c55c0522fa8ec",
         ],
         "mac" => &["1789c5ce499f5197dcf0fd5a6b57b5532c629f695e341940b531c5aa8d17002c"],
+        "powershell-encoded" => {
+            &["e941f70e0f58e3f1c3d5b090dd6b4dee4755e638a28f38317cb5619f5fcdfa23"]
+        }
         "url" => &[
             "732b3ee502fe9142de9caf7dfa05b89b196d4e48701f5def2171cdb532ea3634",
             "503a5128379827604a31b39a80a90d2e5025cb6cd0ab37d44bb23b7b627e7d6b",

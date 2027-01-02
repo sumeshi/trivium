@@ -9,6 +9,11 @@ use super::{
 use crate::error::AppError;
 
 pub(super) const QUOTED_CAPTURES: [&str; 2] = ["path_in_double_quotes", "path_in_single_quotes"];
+const REGISTRY: &str = r"(?i:HK(?:LM|CU|CR|U|CC|EY_(?:LOCAL_MACHINE|CURRENT_USER|CLASSES_ROOT|USERS|CURRENT_CONFIG)))\\";
+
+fn field_root() -> String {
+    format!(r#"(?:/|(?:[A-Za-z]:|\\\\[^\\\s"'<>|:/]+)\\|{REGISTRY})"#)
+}
 
 /// Skip quoted paths as a unit. An assignment inside a filename is ambiguous
 /// unless the next field itself starts with a path.
@@ -17,16 +22,14 @@ pub(super) fn separate_fields(
     text: &str,
     check: &mut impl FnMut() -> Result<(), AppError>,
 ) -> Result<(), AppError> {
-    const ROOT: &str = concat!(
-        r#"(?:/|(?:[A-Za-z]:|\\\\[^\\\s"'<>|:/]+)\\"#,
-        r#"|(?i:HK(?:LM|CU|CR|U|CC|EY_(?:LOCAL_MACHINE|CURRENT_USER|CLASSES_ROOT|USERS|CURRENT_CONFIG)))\\)"#,
-    );
     static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+        let root = field_root();
         let field = format!(r"[{FIELD_SEPARATORS}][ \t]*(?:{FIELD_NAME}|\p{{L}}[\w.-]*)[ \t]*[=:]");
-        Regex::new(&format!(r#""{ROOT}[^"\r\n]*"|'{ROOT}[^'\r\n]*'|{field}"#)).unwrap()
+        Regex::new(&format!(r#""{root}[^"\r\n]*"|'{root}[^'\r\n]*'|{field}"#)).unwrap()
     });
     static START: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(&format!(r#"\A[ \t]*(?:["']{ROOT}|{ROOT}[^\s"'/<>|])"#)).unwrap()
+        let root = field_root();
+        Regex::new(&format!(r#"\A[ \t]*(?:["']{root}|{root}[^\s"'/<>|])"#)).unwrap()
     });
     for (index, token) in TOKEN.find_iter(text).enumerate() {
         if index.is_multiple_of(256) {
@@ -44,18 +47,22 @@ pub(super) fn separate_fields(
 /// Balanced quotes establish the path boundaries independently of whitespace
 /// and file extensions. Keep the usual pattern for unquoted paths.
 pub(super) fn quoted_pattern(builtin: Option<&str>) -> Option<String> {
-    let (prefix, posix) = match builtin? {
-        "windows-path" => (r"[A-Za-z]:\\", false),
-        "unc-path" => (r"\\\\[^\\\s\x22\x27<>|:/]+\\", false),
-        "posix-path" => ("/", true),
+    let kind = builtin?;
+    let prefix = match kind {
+        "windows-path" => r"[A-Za-z]:\\",
+        "unc-path" => r"\\\\[^\\\s\x22\x27<>|:/]+\\",
+        "posix-path" => "/",
+        "registry-path" => REGISTRY,
         _ => return None,
     };
     let quoted = |name, quote| {
-        let body = if posix {
-            let component = format!(r"[^\x00\r\n/{quote}]+");
-            format!("{component}(?:/{component})*/?")
-        } else {
-            format!(r"[^\x00-\x1F\x22<>|:*?/{quote}]+")
+        let body = match kind {
+            "posix-path" => {
+                let component = format!(r"[^\x00\r\n/{quote}]+");
+                format!("{component}(?:/{component})*/?")
+            }
+            "registry-path" => format!(r"[^\x00\r\n{quote}]+"),
+            _ => format!(r"[^\x00-\x1F\x22<>|:*?/{quote}]+"),
         };
         format!("{quote}(?P<{name}>{prefix}{body}){quote}")
     };

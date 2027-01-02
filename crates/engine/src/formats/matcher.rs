@@ -263,17 +263,28 @@ impl<'a> FormatOccurrences<'a> {
                     } else {
                         whole.end()
                     };
-                    if ordinary_value.is_some() && self.matcher.quoted_path_captures.is_some() {
+                    if ordinary_value.is_some()
+                        && self.matcher.quoted_path_captures.is_some()
+                        && self.matcher.builtin != Some("registry-path")
+                    {
                         let range = value.range();
                         if paths::is_closing_tag(self.text, &range) {
                             continue;
                         }
                         return Ok(Some(self.unquoted_path(range)));
                     }
-                    if (self.matcher.builtin == Some("ipv6")
-                        && !ipv6::accepts_boundary(&self.text[..start], raw))
-                        || (self.matcher.builtin == Some("mac")
-                            && !mac::accepts_boundary(&self.text[..start]))
+                    let boundary_ok = match self.matcher.builtin {
+                        Some("ipv6") => ipv6::accepts_boundary(&self.text[..start], raw),
+                        Some("mac") => mac::accepts_boundary(&self.text[..start]),
+                        Some("powershell-encoded") => match self.text.as_bytes()[..start].last() {
+                            Some(quote @ (b'\'' | b'"')) => {
+                                self.text.as_bytes().get(value.end()) == Some(quote)
+                            }
+                            _ => true,
+                        },
+                        _ => true,
+                    };
+                    if !boundary_ok
                         || self
                             .matcher
                             .definition
