@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from random import Random
 import struct
 import uuid
 import zlib
@@ -17,16 +18,17 @@ from row_navigation import open_project, wait_for
 from runtime import IPC_COMMAND_JS, NormalWindowClose, resolve_app_data_directory
 from checks.appearance.table_wallpaper import verify_table_wallpaper
 from checks.appearance.theme_editor import verify_theme_editor
-from checks.appearance.wallpaper_paint import assert_planes
+from checks.appearance.wallpaper_paint import assert_planes, stable_wallpaper
 
 
 def _png(path: Path) -> bytes:
     def chunk(kind: bytes, data: bytes) -> bytes:
         body = kind + data
         return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
-    width, height = 256, 128
-    pixels = b"".join(b"\0" + bytes(channel for x in range(width)
-        for channel in (x, y * 2, (x + y) % 256, 0 if x < 32 else 255)) for y in range(height))
+    # Keep the encoded data URL above Chromium's CSS custom property limit.
+    width, height = 1024, 512
+    noise = Random(42)
+    pixels = b"".join(b"\0" + noise.randbytes(width * 4) for _ in range(height))
     image = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
              + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
     path.write_bytes(image)
@@ -212,26 +214,16 @@ def verify_appearance(app, data: dict, root: Path, evidence: Path, report: dict)
         wait_for(lambda: web.script("return !!document.querySelector('.wallpaper-layer');"), bool, "managed native wallpaper becomes visible")
         wait_for(lambda: web.script("return document.querySelector('.appearance-dialog .actions button').disabled;"), lambda disabled: disabled is False, "native image operation finishes")
         decoded = web.async_script("""
-          const done=arguments[arguments.length-1],layer=document.querySelector('.wallpaper-base'),
-            raw=getComputedStyle(layer,'::before').backgroundImage.slice(4,-1),url=raw.replace(/^['"]|['"]$/g,''),image=new Image();
+          const done=arguments[arguments.length-1],layer=document.querySelector('.wallpaper-base .wallpaper-image'),
+            raw=getComputedStyle(layer).backgroundImage.slice(4,-1),url=raw.replace(/^['"]|['"]$/g,''),image=new Image();
           image.onload=()=>done({width:image.naturalWidth,height:image.naturalHeight});image.onerror=()=>done({error:true});image.src=url;
         """)
-        assert decoded == {"width": 256, "height": 128}, decoded
+        assert decoded == {"width": 1024, "height": 512}, decoded
         assert not web.script("return !!document.querySelector('#wallpaper-fit')||document.querySelectorAll('.appearance-dialog input[type=checkbox]').length!==1;")
-        assert web.script("return getComputedStyle(document.querySelector('.wallpaper-base'),'::before').backgroundSize;") == "cover"
-        web.script("""
-          const style=CSSStyleDeclaration.prototype.setProperty,surface=document.querySelector('.table-body-surface');
-          window.__appearanceStyle={writes:0,surface,layers:[...surface.querySelectorAll('.wallpaper-layer')],restore:()=>{CSSStyleDeclaration.prototype.setProperty=style;}};
-          CSSStyleDeclaration.prototype.setProperty=function(name,...args){
-            if(this===surface.style&&name==='--wallpaper-image')window.__appearanceStyle.writes++;
-            return style.call(this,name,...args);
-          };
-        """)
-        _strength(web, 64)
-        wait_for(lambda: web.script("return Number(getComputedStyle(document.querySelector('.wallpaper-base'),'::before').opacity);"),
-                 lambda opacity: abs(opacity - .64) < .001, "fixed wallpaper opacity follows native range input")
-        assert web.script("return window.__appearanceStyle.surface===document.querySelector('.table-body-surface')&&window.__appearanceStyle.layers.every((layer,index)=>layer===document.querySelectorAll('.wallpaper-layer')[index])&&window.__appearanceStyle.writes===0;"), "Strength changes must not remount or reassign the image data URL"
-        web.script("window.__appearanceStyle.restore();delete window.__appearanceStyle;")
+        with stable_wallpaper(web):
+            _strength(web, 64)
+            wait_for(lambda: web.script("return Number(getComputedStyle(document.querySelector('.wallpaper-image')).opacity);"),
+                     lambda opacity: abs(opacity - .64) < .001, "fixed wallpaper opacity follows native range input")
         _close(web)
         verify_table_wallpaper(web, data, root, evidence, report, lambda enabled: _set_enabled(web, enabled))
         _horizontal_to(web, 700)
@@ -271,7 +263,7 @@ def verify_appearance(app, data: dict, root: Path, evidence: Path, report: dict)
     finally:
         # Only the isolated profile's uniquely named custom theme is removed.
         try:
-            web.script("window.__appearanceStyle?.restore();delete window.__appearanceStyle;window.__appearancePicker?.restore();delete window.__appearancePicker;")
+            web.script("window.__appearancePicker?.restore();delete window.__appearancePicker;")
             _open(web)
             web.choose('[aria-label="Appearance theme"]', "light")
             wait_for(lambda: web.script("return document.documentElement.dataset.theme;"), lambda value: value == "light", "appearance cleanup returns to Light")

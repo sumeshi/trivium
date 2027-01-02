@@ -9,7 +9,7 @@ from checks.table.column_presentation import _action
 from checks.workspace.feedback import _horizontal_to, _settle
 from fixture_cleanup import delete_fixture_project
 from row_navigation import column_ids, open_project, wait_for
-from checks.appearance.wallpaper_paint import assert_no_text_leak, assert_planes, capture, changed_pixels
+from checks.appearance.wallpaper_paint import assert_no_text_leak, assert_planes, capture, changed_pixels, stable_wallpaper
 
 
 def verify_table_wallpaper(web, data: dict, root: Path, evidence: Path, report: dict,
@@ -61,20 +61,10 @@ def verify_table_wallpaper(web, data: dict, root: Path, evidence: Path, report: 
 
         # The background belongs to the body viewport, not to the virtual rows.
         # Recycling a cached vertical range must preserve both image planes.
-        web.script("""
-          const surface=document.querySelector('.table-body-surface');
-          window.__wallpaperScrollPlanes=[...surface.querySelectorAll('.wallpaper-layer')];
-          window.__wallpaperScrollImage=surface.style.getPropertyValue('--wallpaper-image');
-          document.querySelector('.virtual-viewport').scrollTop=1000;
-        """)
-        wait_for(lambda: web.state()["scrollTop"], lambda top: top >= 999, "real viewport scrolls beneath the fixed wallpaper")
-        _settle(web)
-        assert web.script("""
-          const surface=document.querySelector('.table-body-surface'),layers=[...surface.querySelectorAll('.wallpaper-layer')];
-          const same=window.__wallpaperScrollPlanes.every((layer,index)=>layer===layers[index])&&
-            surface.style.getPropertyValue('--wallpaper-image')===window.__wallpaperScrollImage;
-          delete window.__wallpaperScrollPlanes;delete window.__wallpaperScrollImage;return same;
-        """), "Virtual scrolling must not rebuild the wallpaper"
+        with stable_wallpaper(web):
+            web.script("document.querySelector('.virtual-viewport').scrollTop=1000;")
+            wait_for(lambda: web.state()["scrollTop"], lambda top: top >= 999, "real viewport scrolls beneath the fixed wallpaper")
+            _settle(web)
         assert source.read_bytes() == original
         report["table_wallpaper"] = {"body_only": True, "always_cover": True,
             "shared_background_planes": planes["layers"], "fixed_image_visibility_changed_pixels": visible_fixed,

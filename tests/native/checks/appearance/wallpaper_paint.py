@@ -1,8 +1,29 @@
 """Compare actual WebView screenshots; no external image library is required."""
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 from checks.workspace.feedback import _settle
 from row_navigation import wait_for
+
+
+@contextmanager
+def stable_wallpaper(web):
+    web.script("""
+      const images=[...document.querySelectorAll('.wallpaper-image')];
+      let changed=false;
+      const observer=new MutationObserver(()=>changed=true);
+      for(const image of images)observer.observe(image,{attributes:true,attributeFilter:['style']});
+      window.__checkWallpaper=()=>{
+        observer.disconnect();
+        return images.length>0&&images.every(image=>image.isConnected)&&!changed;
+      };
+    """)
+    try:
+        yield
+    finally:
+        unchanged = web.script("const same=window.__checkWallpaper();delete window.__checkWallpaper;return same;")
+    assert unchanged, "The wallpaper images must stay mounted without reassigning their data URLs"
 
 
 def geometry(web) -> dict:
@@ -19,7 +40,8 @@ def geometry(web) -> dict:
         right=items=>Math.min(v.right,Math.max(v.left,...items.map(e=>e.getBoundingClientRect().right))),
         base=surface.querySelector('.wallpaper-base'),mask=surface.querySelector('.wallpaper-pinned-mask'),
         alpha=color=>{const c=document.createElement('canvas');c.width=c.height=1;const ctx=c.getContext('2d');ctx.fillStyle=color;ctx.fillRect(0,0,1,1);return ctx.getImageData(0,0,1,1).data[3];},
-        paint=e=>{const p=e.getBoundingClientRect(),s=getComputedStyle(e),image=getComputedStyle(e,'::before');
+        imageStyle=e=>getComputedStyle(e.querySelector('.wallpaper-image')),
+        paint=e=>{const p=e.getBoundingClientRect(),s=getComputedStyle(e),image=imageStyle(e);
           return {rect:[p.left,p.top,p.width,p.height],opacity:s.opacity,backing:s.backgroundColor,
             backingAlpha:alpha(s.backgroundColor),clip:s.clipPath,imagePresent:image.backgroundImage!=='none',fit:image.backgroundSize,position:image.backgroundPosition,
             imageOpacity:image.opacity,pointer:s.pointerEvents};},
@@ -32,7 +54,7 @@ def geometry(web) -> dict:
       return {rect:[r.left,r.top,r.width,r.height],rowRect:[rowRect.left,rowRect.top,rowRect.width,rowRect.height],annotationWidth:right(annotations)-r.left,
         pinnedWidth:right(cells)-r.left,base:base?paint(base):null,mask:mask?paint(mask):null,
         layers:surface.querySelectorAll('.wallpaper-layer').length,outside,
-        sharedImage:!!base&&!!mask&&getComputedStyle(base,'::before').backgroundImage===getComputedStyle(mask,'::before').backgroundImage,
+        sharedImage:!!base&&!!mask&&imageStyle(base).backgroundImage===imageStyle(mask).backgroundImage,
         rowOpacity:getComputedStyle(row).opacity,textOpacity:getComputedStyle(row.querySelector('.cell-text')).opacity};
     """)
 

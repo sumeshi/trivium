@@ -2,7 +2,7 @@
   import { wallpaper } from '../../appearance/appearance';
   import { wallpaperVisible } from '../../appearance/appearanceModel';
   export let pinnedWidth = 0;
-  // These primitives keep strength/scroll updates from assigning the image URL.
+  // Chromium rejects large data URLs in custom properties. Paint each image directly.
   $: dataUrl = $wallpaper.image?.dataUrl ?? '';
   $: backgroundImage = dataUrl ? `url("${dataUrl}")` : null;
   $: visible = wallpaperVisible($wallpaper.settings, $wallpaper.image);
@@ -11,13 +11,16 @@
 </script>
 
 <div class="table-body-surface" class:has-wallpaper={visible}
-  style:--wallpaper-image={backgroundImage}
   style:--wallpaper-strength={strength}
   style:--wallpaper-edge={`${edge}px`}>
   {#if visible}
-    <div class="wallpaper-layer wallpaper-base" aria-hidden="true"></div>
+    <div class="wallpaper-layer wallpaper-base" aria-hidden="true">
+      <div class="wallpaper-image" style:background-image={backgroundImage}></div>
+    </div>
     {#if edge > 0}
-      <div class="wallpaper-layer wallpaper-pinned-mask" aria-hidden="true"></div>
+      <div class="wallpaper-layer wallpaper-pinned-mask" aria-hidden="true">
+        <div class="wallpaper-image" style:background-image={backgroundImage}></div>
+      </div>
     {/if}
   {/if}
   <slot />
@@ -33,9 +36,8 @@
     position: absolute; inset: 0; pointer-events: none;
     background: var(--surface); contain: paint;
   }
-  .wallpaper-layer::before {
-    content: ''; position: absolute; inset: 0;
-    background-image: var(--wallpaper-image);
+  .wallpaper-image {
+    position: absolute; inset: 0;
     background-size: cover; background-position: center; background-repeat: no-repeat;
     opacity: var(--wallpaper-strength);
   }
