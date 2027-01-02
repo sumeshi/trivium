@@ -11,6 +11,7 @@ RUN apt-get update -y \
         git \
         python3 \
         fish \
+        sudo \
         patchelf \
         pkg-config \
         libssl-dev \
@@ -41,14 +42,10 @@ ARG USER_UID=1000
 ARG USER_GID=$USER_UID
 
 RUN groupadd --gid $USER_GID $USERNAME \
-    && useradd --uid $USER_UID --gid $USER_GID -m $USERNAME \
-    && apt-get update \
-    && apt-get install -y sudo \
+    && useradd --uid $USER_UID --gid $USER_GID -m -s /usr/bin/fish $USERNAME \
     && echo $USERNAME ALL=\(root\) NOPASSWD:ALL > /etc/sudoers.d/$USERNAME \
     && chmod 0440 /etc/sudoers.d/$USERNAME
 
 RUN chown -R $USERNAME:$USERNAME /usr/local/cargo /usr/local/rustup
-
-RUN chsh -s /usr/bin/fish $USERNAME
 
 USER $USERNAME
