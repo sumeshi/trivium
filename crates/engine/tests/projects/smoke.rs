@@ -13,12 +13,11 @@ use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::ops::rows::QueryFilters;
 
 use trivium_engine::condition::{Condition, Group, GroupKind, Node, Op};
-use trivium_engine::models::{IocEntry, ViewState};
+use trivium_engine::models::ViewState;
 use trivium_engine::ops;
 use trivium_engine::ops::dupes::{DupeMode, DupesPayload};
 use trivium_engine::ops::group::GroupTreePayload;
 use trivium_engine::ops::histogram::{HistogramPayload, HistogramRange};
-use trivium_engine::ops::iocs::SaveIocsPayload;
 use trivium_engine::ops::projects::{CreateProjectPayload, ProjectRequest};
 use trivium_engine::ops::rows::{QueryRowsPayload, QuerySpec};
 use trivium_engine::ops::stats::ColumnStatsPayload;
@@ -1013,21 +1012,7 @@ fn saving_iocs_does_not_flag_rows() {
     )
     .expect("update failed");
 
-    ops::iocs::save_iocs(
-        &store,
-        SaveIocsPayload {
-            project_id: id,
-            expected: vec![].into(),
-            entries: vec![IocEntry {
-                flag: "critical".to_string(),
-                tag: "logon-fail".to_string(),
-                query: common::search(&ids, "EventID", "4625"),
-                pending_apply: false,
-                cell: None,
-            }],
-        },
-    )
-    .expect("save iocs failed");
+    common::save_failed_logon_rule(&store, id, &ids);
 
     let r = common::query(&store, id, QuerySpec::default());
     assert_eq!(r.annotated_total, 2); // two user safe flags
@@ -1035,6 +1020,10 @@ fn saving_iocs_does_not_flag_rows() {
     let flagged: Vec<&trivium_engine::models::ProjectRow> =
         r.rows.iter().filter(|row| row.flag == "critical").collect();
     assert!(flagged.is_empty(), "no row is automatically flagged");
+    assert!(
+        r.rows.iter().all(|row| row.tags.is_empty()),
+        "no IOC tag is applied"
+    );
 
     let row0 = r.rows.iter().find(|row| row.row_index == 0).unwrap();
     assert_eq!(row0.flag, "safe");
@@ -1067,21 +1056,7 @@ fn export_and_reimport_roundtrip() {
         },
     )
     .expect("update failed");
-    ops::iocs::save_iocs(
-        &store,
-        SaveIocsPayload {
-            project_id: id,
-            expected: vec![].into(),
-            entries: vec![IocEntry {
-                flag: "critical".to_string(),
-                tag: "logon-fail".to_string(),
-                query: common::search(&ids, "EventID", "4625"),
-                pending_apply: false,
-                cell: None,
-            }],
-        },
-    )
-    .expect("save iocs failed");
+    common::save_failed_logon_rule(&store, id, &ids);
 
     let destination = root.path().join("exported.csv");
     ops::export::export_project(&store, common::export_payload(id, &destination))
@@ -1117,6 +1092,10 @@ fn export_and_reimport_roundtrip() {
         .iter()
         .filter(|row| row.flag == "suspicious")
         .collect();
+    assert!(
+        r.rows.iter().all(|row| row.tags.is_empty()),
+        "no IOC tag is restored"
+    );
     assert_eq!(suspicious.len(), 1);
     assert_eq!(suspicious[0].row_index, 0);
     assert!(suspicious[0]

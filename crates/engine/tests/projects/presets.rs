@@ -29,23 +29,26 @@ fn write_csv(path: &Path, rows: usize) {
     fs::write(path, text).expect("failed to write fixture");
 }
 
-fn setup() -> (
+fn setup_source() -> common::ProjectFixture {
+    let (root, store) = common::workspace();
+    let path = root.path().join("a.csv");
+    write_csv(&path, 12);
+    let source = common::import(&store, &path);
+    let ids = common::column_ids(&store, source);
+    (root, store, source, ids)
+}
+
+fn setup_pair() -> (
     tempfile::TempDir,
     ProjectsStore,
     Uuid,
     Uuid,
     std::collections::HashMap<String, String>,
 ) {
-    let (root, store) = common::workspace();
-
-    let path_a = root.path().join("a.csv");
-    write_csv(&path_a, 12);
+    let (root, store, id_a, ids) = setup_source();
     let path_b = root.path().join("b.csv");
     write_csv(&path_b, 8);
-
-    let id_a = common::import(&store, &path_a);
     let id_b = common::import(&store, &path_b);
-    let ids = common::column_ids(&store, id_a);
     (root, store, id_a, id_b, ids)
 }
 
@@ -84,24 +87,58 @@ fn nested_condition(ids: &std::collections::HashMap<String, String>) -> Node {
     })
 }
 
+fn empty_payload(project_id: Uuid, destination: &Path) -> SavePresetPayload {
+    SavePresetPayload {
+        project_id,
+        name: None,
+        patterns: Vec::new(),
+        filters: None,
+        allow_overwrite: false,
+        condition: None,
+        hidden_columns: Vec::new(),
+        sort_key: None,
+        sort_direction: None,
+        column_order: None,
+        column_widths: None,
+        destination: destination.to_string_lossy().into_owned(),
+    }
+}
+
 fn save_payload(
     project_id: Uuid,
     ids: &std::collections::HashMap<String, String>,
     destination: &Path,
 ) -> SavePresetPayload {
     SavePresetPayload {
-        patterns: Vec::new(),
-        filters: None,
-        allow_overwrite: false,
-        project_id,
         name: Some("Hunt".into()),
         condition: Some(nested_condition(ids)),
         hidden_columns: vec![common::id(ids, "host")],
         sort_key: Some(common::id(ids, "EventID")),
         sort_direction: Some("desc".into()),
-        column_order: None,
-        column_widths: None,
-        destination: destination.to_string_lossy().to_string(),
+        ..empty_payload(project_id, destination)
+    }
+}
+
+fn search_filters(search: &str, search_columns: Vec<String>) -> PresetFilters {
+    PresetFilters {
+        search: search.into(),
+        search_columns,
+        flag_filter: "all".into(),
+        bookmarked_only: false,
+    }
+}
+
+fn search_payload(
+    project_id: Uuid,
+    destination: &Path,
+    search: &str,
+    columns: Vec<String>,
+) -> SavePresetPayload {
+    SavePresetPayload {
+        name: Some("Hunt".into()),
+        sort_direction: Some("desc".into()),
+        filters: Some(search_filters(search, columns)),
+        ..empty_payload(project_id, destination)
     }
 }
 
@@ -114,7 +151,7 @@ fn load_payload(project_id: Option<Uuid>, source: &Path) -> LoadPresetPayload {
 
 #[test]
 fn preset_round_trips_between_projects() {
-    let (root, store, id_a, id_b, ids) = setup();
+    let (root, store, id_a, id_b, ids) = setup_pair();
     let destination = root.path().join("preset.json");
     save_preset(&store, save_payload(id_a, &ids, &destination)).expect("save failed");
 
@@ -131,27 +168,19 @@ fn preset_round_trips_between_projects() {
 
 #[test]
 fn unscoped_rule_uses_the_restored_search_columns_after_reordering() {
-    let (root, store, source, _, ids) = setup();
+    let (root, store, source, ids) = setup_source();
     let target_csv = root.path().join("reordered.csv");
     fs::write(&target_csv, "proc,host\ncmd,powershell\npowershell,other\n").unwrap();
     let target = common::import(&store, &target_csv);
     let destination = root.path().join("search-scope.json");
-    let mut payload = save_payload(source, &ids, &destination);
     let condition = Node::Condition(Condition {
         column: String::new(),
         op: Op::Contains,
         values: vec!["powershell".into()],
         negated: false,
     });
+    let mut payload = search_payload(source, &destination, "", vec![common::id(&ids, "proc")]);
     payload.condition = Some(condition.clone());
-    payload.hidden_columns.clear();
-    payload.sort_key = None;
-    payload.filters = Some(PresetFilters {
-        search: String::new(),
-        search_columns: vec![common::id(&ids, "proc")],
-        flag_filter: "all".into(),
-        bookmarked_only: false,
-    });
     save_preset(&store, payload).unwrap();
     let loaded = load_preset(&store, load_payload(Some(target), &destination)).unwrap();
     assert!(
@@ -175,7 +204,7 @@ fn unscoped_rule_uses_the_restored_search_columns_after_reordering() {
 
 #[test]
 fn joined_preset_keeps_explicit_and_all_column_order_after_reordering() {
-    let (root, store, _, _, _) = setup();
+    let (root, store) = common::workspace();
     let source_csv = root.path().join("joined-source.csv");
     let target_csv = root.path().join("joined-target.csv");
     fs::write(&source_csv, "a,b\nfoo,bar\nbar,foo\n").unwrap();
@@ -192,23 +221,10 @@ fn joined_preset_keeps_explicit_and_all_column_order_after_reordering() {
         negated: false,
     });
     let preset = |project_id, search_columns| SavePresetPayload {
-        patterns: Vec::new(),
-        project_id,
-        name: None,
         condition: Some(condition.clone()),
-        filters: Some(PresetFilters {
-            search: String::new(),
-            search_columns,
-            flag_filter: "all".into(),
-            bookmarked_only: false,
-        }),
-        hidden_columns: vec![],
-        sort_key: None,
-        sort_direction: None,
-        column_order: None,
-        column_widths: None,
-        destination: destination.to_string_lossy().into_owned(),
+        filters: Some(search_filters("", search_columns)),
         allow_overwrite: true,
+        ..empty_payload(project_id, &destination)
     };
     for (search_columns, implicit) in [
         (
@@ -253,7 +269,7 @@ fn joined_preset_keeps_explicit_and_all_column_order_after_reordering() {
 
 #[test]
 fn preset_reports_unknown_columns_case_insensitively() {
-    let (root, store, id_a, id_b, ids) = setup();
+    let (root, store, id_a, id_b, ids) = setup_pair();
     let destination = root.path().join("preset.json");
     let condition = Node::Group(Group {
         kind: GroupKind::And,
@@ -275,18 +291,10 @@ fn preset_reports_unknown_columns_case_insensitively() {
     save_preset(
         &store,
         SavePresetPayload {
-            patterns: Vec::new(),
-            filters: None,
-            allow_overwrite: false,
-            project_id: id_a,
-            name: None,
             condition: Some(condition),
             hidden_columns: vec!["absent".into()],
             sort_key: Some("absent".into()),
-            sort_direction: None,
-            column_order: None,
-            column_widths: None,
-            destination: destination.to_string_lossy().to_string(),
+            ..empty_payload(id_a, &destination)
         },
     )
     .expect("save failed");
@@ -297,7 +305,7 @@ fn preset_reports_unknown_columns_case_insensitively() {
 
 #[test]
 fn preset_accepts_patch_releases() {
-    let (root, store, _, _, _) = setup();
+    let (root, store) = common::workspace();
     let path = root.path().join("preset.json");
     let mut version = semver::Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
     version.patch += 1;
@@ -308,13 +316,13 @@ fn preset_accepts_patch_releases() {
 
 #[test]
 fn preset_rejects_unsupported_version() {
-    let (root, store, _id_a, id_b, _ids) = setup();
+    let (root, store, project, _) = setup_source();
     let destination = root.path().join("preset.json");
     for version in ["0.6.2", "99.0.1"] {
         let json = serde_json::json!({"version": version, "unrecognized": true});
         let original = serde_json::to_vec(&json).unwrap();
         fs::write(&destination, &original).unwrap();
-        let error = load_preset(&store, load_payload(Some(id_b), &destination))
+        let error = load_preset(&store, load_payload(Some(project), &destination))
             .expect_err("unsupported versions must fail");
         assert!(error.to_string().contains(version), "{error}");
         assert_eq!(fs::read(&destination).unwrap(), original);
@@ -323,23 +331,15 @@ fn preset_rejects_unsupported_version() {
 
 #[test]
 fn preset_without_condition_loads_sort_and_columns() {
-    let (root, store, id_a, id_b, ids) = setup();
+    let (root, store, id_a, id_b, ids) = setup_pair();
     let destination = root.path().join("preset.json");
     save_preset(
         &store,
         SavePresetPayload {
-            patterns: Vec::new(),
-            filters: None,
-            allow_overwrite: false,
-            project_id: id_a,
-            name: None,
-            condition: None,
             hidden_columns: vec![common::id(&ids, "host")],
             sort_key: Some(common::id(&ids, "EventID")),
             sort_direction: Some("asc".into()),
-            column_order: None,
-            column_widths: None,
-            destination: destination.to_string_lossy().to_string(),
+            ..empty_payload(id_a, &destination)
         },
     )
     .expect("save failed");
@@ -354,7 +354,7 @@ fn preset_without_condition_loads_sort_and_columns() {
 
 #[test]
 fn preset_maps_rules_hidden_columns_and_sort_after_source_reordering() {
-    let (root, store, id_a, _id_b, ids) = setup();
+    let (root, store, id_a, ids) = setup_source();
     let reordered = root.path().join("reordered.csv");
     fs::write(
         &reordered,
@@ -378,7 +378,7 @@ fn preset_maps_rules_hidden_columns_and_sort_after_source_reordering() {
 
 #[test]
 fn preset_rejects_missing_or_ambiguous_source_names_in_a_different_schema() {
-    let (root, store, id_a, _id_b, ids) = setup();
+    let (root, store, id_a, ids) = setup_source();
     let destination = root.path().join("preset.json");
     save_preset(&store, save_payload(id_a, &ids, &destination)).unwrap();
     for (name, header) in [
@@ -403,7 +403,7 @@ fn preset_rejects_missing_or_ambiguous_source_names_in_a_different_schema() {
 
 #[test]
 fn matching_duplicate_header_schemas_preserve_their_source_positions() {
-    let (root, store, _id_a, _id_b, _ids) = setup();
+    let (root, store) = common::workspace();
     let mut projects = Vec::new();
     for name in ["first", "second"] {
         let input = root.path().join(format!("duplicate-{name}.csv"));
@@ -416,18 +416,10 @@ fn matching_duplicate_header_schemas_preserve_their_source_positions() {
     save_preset(
         &store,
         SavePresetPayload {
-            patterns: Vec::new(),
-            filters: None,
-            allow_overwrite: false,
-            project_id: projects[0],
-            name: None,
-            condition: None,
             hidden_columns: vec![source.columns[1].id.clone()],
             sort_key: Some(source.columns[0].id.clone()),
             sort_direction: Some("asc".into()),
-            column_order: None,
-            column_widths: None,
-            destination: destination.to_string_lossy().to_string(),
+            ..empty_payload(projects[0], &destination)
         },
     )
     .unwrap();
@@ -573,7 +565,7 @@ fn projected_preset_columns_keep_their_original_occurrence() {
 
 #[test]
 fn an_unmapped_id_never_silently_binds_to_an_extra_target_column() {
-    let (root, store, id_a, _id_b, ids) = setup();
+    let (root, store, id_a, ids) = setup_source();
     let destination = root.path().join("preset.json");
     let mut payload = save_payload(id_a, &ids, &destination);
     payload.hidden_columns = vec!["c000005".into()];
@@ -591,7 +583,7 @@ fn an_unmapped_id_never_silently_binds_to_an_extra_target_column() {
 
 #[test]
 fn preset_output_never_overwrites_source_and_preserves_case_storage() {
-    let (root, store, id_a, _id_b, ids) = setup();
+    let (root, store, id_a, ids) = setup_source();
     let source = root.path().join("a.csv");
     let parquet = store.project_dir(&id_a).join("data.parquet");
     let database = store.project_dir(&id_a).join("project.sqlite");
@@ -620,7 +612,7 @@ fn preset_output_never_overwrites_source_and_preserves_case_storage() {
 
 #[test]
 fn preset_layout_remaps_reordered_sources_and_preserves_omission_and_resets() {
-    let (root, store, source, _other, ids) = setup();
+    let (root, store, source, ids) = setup_source();
     let input = root.path().join("reordered-layout.csv");
     fs::write(&input, "proc,user,EventID,host\ncmd,alice,1,WS01\n").unwrap();
     let target = common::import(&store, &input);
@@ -663,7 +655,7 @@ fn preset_layout_remaps_reordered_sources_and_preserves_omission_and_resets() {
 
 #[test]
 fn invalid_preset_layout_is_rejected_before_replacing_a_file_or_applying() {
-    let (root, store, source, target, ids) = setup();
+    let (root, store, source, target, ids) = setup_pair();
     let destination = root.path().join("invalid-layout.json");
     fs::write(&destination, "keep existing output").unwrap();
     let mut invalid_order = save_payload(source, &ids, &destination);
@@ -699,7 +691,7 @@ fn invalid_preset_layout_is_rejected_before_replacing_a_file_or_applying() {
 
 #[test]
 fn preset_layout_unknown_ids_and_ambiguous_names_cannot_bind_silently() {
-    let (root, store, source, target, ids) = setup();
+    let (root, store, source, target, ids) = setup_pair();
     let destination = root.path().join("unknown-layout.json");
     let mut payload = save_payload(source, &ids, &destination);
     payload.column_order = Some(vec!["missing-order".into()]);
@@ -728,7 +720,7 @@ fn preset_layout_unknown_ids_and_ambiguous_names_cannot_bind_silently() {
 
 #[test]
 fn filter_snapshot_survives_disk_reopen_and_reordered_source_query() {
-    let (root, store, source, _other, ids) = setup();
+    let (root, store, source, ids) = setup_source();
     let reordered = root.path().join("reordered-filters.csv");
     let original = fs::read_to_string(root.path().join("a.csv")).unwrap();
     let mut text = String::from("proc,user,EventID,host\n");
@@ -811,13 +803,7 @@ fn filter_snapshot_survives_disk_reopen_and_reordered_source_query() {
         20,
     );
     assert_eq!(page.total_filtered_rows, 2);
-    assert_eq!(
-        page.rows
-            .iter()
-            .map(|row| row.row_index)
-            .collect::<Vec<_>>(),
-        vec![2, 0]
-    );
+    assert_eq!(common::row_ids(&page), [2, 0]);
     assert_eq!(page.rows[0].flag, "critical");
     assert_eq!(page.rows[1].flag, "safe");
     assert!(page.rows.iter().all(|row| row.bookmarked));
@@ -834,7 +820,7 @@ fn filter_snapshot_survives_disk_reopen_and_reordered_source_query() {
 
 #[test]
 fn absent_filter_snapshot_and_explicit_default_reset_remain_distinct() {
-    let (root, store, source, target, ids) = setup();
+    let (root, store, source, target, ids) = setup_pair();
     let destination = root.path().join("optional-filters.json");
     save_preset(&store, save_payload(source, &ids, &destination)).unwrap();
     let file: serde_json::Value = serde_json::from_slice(&fs::read(&destination).unwrap()).unwrap();
@@ -848,12 +834,7 @@ fn absent_filter_snapshot_and_explicit_default_reset_remain_distinct() {
             .filters
             .is_none()
     );
-    let defaults = PresetFilters {
-        search: String::new(),
-        search_columns: Vec::new(),
-        flag_filter: "all".into(),
-        bookmarked_only: false,
-    };
+    let defaults = search_filters("", vec![]);
     let mut payload = save_payload(source, &ids, &destination);
     payload.allow_overwrite = true;
     payload.filters = Some(defaults.clone());
@@ -875,7 +856,7 @@ fn absent_filter_snapshot_and_explicit_default_reset_remain_distinct() {
 
 #[test]
 fn invalid_rules_and_patterns_cannot_replace_or_load_a_saved_preset() {
-    let (root, store, source, target, ids) = setup();
+    let (root, store, source, target, ids) = setup_pair();
     let destination = root.path().join("working-preset.json");
     save_preset(&store, save_payload(source, &ids, &destination)).unwrap();
     let original = fs::read(&destination).unwrap();
@@ -947,7 +928,7 @@ fn invalid_rules_and_patterns_cannot_replace_or_load_a_saved_preset() {
 
 #[test]
 fn sort_direction_is_validated_even_without_preset_filters() {
-    let (root, store, source, target, ids) = setup();
+    let (root, store, source, target, ids) = setup_pair();
     let destination = root.path().join("sort.json");
     for direction in [None, Some("asc"), Some("desc")] {
         let mut payload = save_payload(source, &ids, &destination);
@@ -980,16 +961,11 @@ fn sort_direction_is_validated_even_without_preset_filters() {
 
 #[test]
 fn invalid_filter_snapshots_cannot_overwrite_a_saved_file_or_load() {
-    let (root, store, source, target, ids) = setup();
+    let (root, store, source, target, ids) = setup_pair();
     let destination = root.path().join("valid-filters.json");
     save_preset(&store, save_payload(source, &ids, &destination)).unwrap();
     let original = fs::read(&destination).unwrap();
-    let defaults = PresetFilters {
-        search: String::new(),
-        search_columns: Vec::new(),
-        flag_filter: "all".into(),
-        bookmarked_only: false,
-    };
+    let defaults = search_filters("", vec![]);
     for invalid in [
         PresetFilters {
             search: "|".into(),
@@ -1047,18 +1023,9 @@ fn invalid_filter_snapshots_cannot_overwrite_a_saved_file_or_load() {
 
 #[test]
 fn search_scope_unknown_ids_and_ambiguous_source_names_cannot_bind_silently() {
-    let (root, store, source, _other, ids) = setup();
+    let (root, store, source, ids) = setup_source();
     let destination = root.path().join("search-scope.json");
-    let mut payload = save_payload(source, &ids, &destination);
-    payload.condition = None;
-    payload.hidden_columns.clear();
-    payload.sort_key = None;
-    payload.filters = Some(PresetFilters {
-        search: "needle".into(),
-        search_columns: vec!["c000005".into()],
-        flag_filter: "all".into(),
-        bookmarked_only: false,
-    });
+    let payload = search_payload(source, &destination, "needle", vec!["c000005".into()]);
     save_preset(&store, payload).unwrap();
     let input = root.path().join("extra-search-column.csv");
     fs::write(
@@ -1071,17 +1038,8 @@ fn search_scope_unknown_ids_and_ambiguous_source_names_cannot_bind_silently() {
     assert_eq!(loaded.unknown_columns, vec!["c000005"]);
     assert_eq!(loaded.filters.unwrap().search_columns, vec!["c000005"]);
 
-    let mut payload = save_payload(source, &ids, &destination);
+    let mut payload = search_payload(source, &destination, "WS01", vec![ids["host"].clone()]);
     payload.allow_overwrite = true;
-    payload.condition = None;
-    payload.hidden_columns.clear();
-    payload.sort_key = None;
-    payload.filters = Some(PresetFilters {
-        search: "WS01".into(),
-        search_columns: vec![ids["host"].clone()],
-        flag_filter: "all".into(),
-        bookmarked_only: false,
-    });
     save_preset(&store, payload).unwrap();
     for (name, header, values) in [
         ("missing", "EventID,other,user,proc", "1,WS01,alice,cmd"),
@@ -1104,18 +1062,9 @@ fn search_scope_unknown_ids_and_ambiguous_source_names_cannot_bind_silently() {
 
 #[test]
 fn qualified_search_is_checked_before_replacing_the_preset_file_or_view() {
-    let (root, store, source, target, ids) = setup();
+    let (root, store, source, target, ids) = setup_pair();
     let destination = root.path().join("qualified-search.json");
-    let mut payload = save_payload(source, &ids, &destination);
-    payload.condition = None;
-    payload.hidden_columns.clear();
-    payload.sort_key = None;
-    payload.filters = Some(PresetFilters {
-        search: "host:WS01".into(),
-        search_columns: Vec::new(),
-        flag_filter: "all".into(),
-        bookmarked_only: false,
-    });
+    let payload = search_payload(source, &destination, "host:WS01", vec![]);
     save_preset(&store, payload).unwrap();
     let original = fs::read(&destination).unwrap();
     for search in [
@@ -1125,12 +1074,7 @@ fn qualified_search_is_checked_before_replacing_the_preset_file_or_view() {
     ] {
         let mut payload = save_payload(source, &ids, &destination);
         payload.allow_overwrite = true;
-        payload.filters = Some(PresetFilters {
-            search: search.into(),
-            search_columns: Vec::new(),
-            flag_filter: "all".into(),
-            bookmarked_only: false,
-        });
+        payload.filters = Some(search_filters(search, vec![]));
         assert!(String::from(save_preset(&store, payload).unwrap_err())
             .contains("Unknown search column: missing"));
         assert_eq!(fs::read(&destination).unwrap(), original);
@@ -1149,48 +1093,52 @@ fn qualified_search_is_checked_before_replacing_the_preset_file_or_view() {
     assert!(load_preset(&store, load_payload(Some(target), &destination)).is_ok());
 }
 
-#[test]
-fn qualified_source_labels_keep_their_text_and_result_after_schema_reordering() {
-    let (root, store, source, _target, ids) = setup();
-    let input = root.path().join("reordered-qualified-columns.csv");
-    fs::write(&input, "host,proc\nWS01,powershell\nWS02,cmd\n").unwrap();
-    let target = common::import(&store, &input);
-    let destination = root.path().join("reordered-qualified-search.json");
-    let search = "proc:powershell|cmd -host:\"WS02\"";
-    let mut payload = save_payload(source, &ids, &destination);
-    payload.condition = None;
-    payload.hidden_columns.clear();
-    payload.sort_key = None;
-    payload.filters = Some(PresetFilters {
-        search: search.into(),
-        search_columns: Vec::new(),
-        flag_filter: "all".into(),
-        bookmarked_only: false,
-    });
-    save_preset(&store, payload).unwrap();
-    let loaded = load_preset(&store, load_payload(Some(target), &destination)).unwrap();
+#[track_caller]
+fn assert_search_round_trip(
+    store: &ProjectsStore,
+    source: Uuid,
+    target: Uuid,
+    destination: &Path,
+    search: &str,
+) {
+    save_preset(store, search_payload(source, destination, search, vec![])).unwrap();
+    let loaded = load_preset(store, load_payload(Some(target), destination)).unwrap();
     let filters = loaded.filters.unwrap();
     assert_eq!(
         filters.search, search,
         "preflight must not rewrite entered text"
     );
     let page = common::page(
-        &store,
+        store,
         target,
         common::filtered(QueryFilters {
             search: Some(filters.search),
-            ..Default::default()
+            search_columns: Some(filters.search_columns),
+            flag_filter: Some(filters.flag_filter),
+            bookmarked_only: Some(filters.bookmarked_only),
+            condition: loaded.condition,
         }),
         0,
         10,
     );
     assert_eq!(page.total_filtered_rows, 1);
-    assert_eq!(page.rows[0].row_index, 0);
+    assert_eq!(common::row_ids(&page), [0]);
+}
+
+#[test]
+fn qualified_source_labels_keep_their_text_and_result_after_schema_reordering() {
+    let (root, store, source, _) = setup_source();
+    let input = root.path().join("reordered-qualified-columns.csv");
+    fs::write(&input, "host,proc\nWS01,powershell\nWS02,cmd\n").unwrap();
+    let target = common::import(&store, &input);
+    let destination = root.path().join("reordered-qualified-search.json");
+    let search = "proc:powershell|cmd -host:\"WS02\"";
+    assert_search_round_trip(&store, source, target, &destination, search);
 }
 
 #[test]
 fn qualified_unicode_labels_keep_their_text_and_result_after_schema_reordering() {
-    let (root, store, _, _, ids) = setup();
+    let (root, store) = common::workspace();
     let input = root.path().join("unicode-saved.csv");
     fs::write(&input, "ΟΣ,İ\nneedle,correct value\n").unwrap();
     let source = common::import(&store, &input);
@@ -1203,52 +1151,16 @@ fn qualified_unicode_labels_keep_their_text_and_result_after_schema_reordering()
     let target = common::import(&store, &input);
     let destination = root.path().join("unicode-qualified-search.json");
     let search = "οσ:needle İ:\"correct value\"";
-    let mut payload = save_payload(source, &ids, &destination);
-    payload.condition = None;
-    payload.hidden_columns.clear();
-    payload.sort_key = None;
-    payload.filters = Some(PresetFilters {
-        search: search.into(),
-        search_columns: Vec::new(),
-        flag_filter: "all".into(),
-        bookmarked_only: false,
-    });
-    save_preset(&store, payload).unwrap();
-    let filters = load_preset(&store, load_payload(Some(target), &destination))
-        .unwrap()
-        .filters
-        .unwrap();
-    assert_eq!(filters.search, search);
-    let page = common::page(
-        &store,
-        target,
-        common::filtered(QueryFilters {
-            search: Some(filters.search),
-            ..Default::default()
-        }),
-        0,
-        10,
-    );
-    assert_eq!(page.total_filtered_rows, 1);
-    assert_eq!(page.rows[0].row_index, 0);
+    assert_search_round_trip(&store, source, target, &destination, search);
 }
 
 #[test]
 fn qualified_search_preflight_keeps_literal_colons_and_tags() {
-    let (root, store, source, target, ids) = setup();
+    let (root, store, source, target, _) = setup_pair();
     let destination = root.path().join("qualified-search-special.json");
     for search in ["\"missing:literal\"", "@tag:review", "-@tag:*"] {
-        let mut payload = save_payload(source, &ids, &destination);
+        let mut payload = search_payload(source, &destination, search, vec![]);
         payload.allow_overwrite = true;
-        payload.condition = None;
-        payload.hidden_columns.clear();
-        payload.sort_key = None;
-        payload.filters = Some(PresetFilters {
-            search: search.into(),
-            search_columns: Vec::new(),
-            flag_filter: "all".into(),
-            bookmarked_only: false,
-        });
         save_preset(&store, payload).unwrap();
         assert_eq!(
             load_preset(&store, load_payload(Some(target), &destination))
@@ -1263,19 +1175,10 @@ fn qualified_search_preflight_keeps_literal_colons_and_tags() {
 
 #[test]
 fn qualified_internal_ids_cannot_silently_target_another_source_after_reordering() {
-    let (root, store, source, same_schema, ids) = setup();
+    let (root, store, source, same_schema, ids) = setup_pair();
     let destination = root.path().join("qualified-internal-id.json");
-    let mut payload = save_payload(source, &ids, &destination);
-    payload.condition = None;
-    payload.hidden_columns.clear();
-    payload.sort_key = None;
     let search = format!("{}:WS01", ids["host"]);
-    payload.filters = Some(PresetFilters {
-        search: search.clone(),
-        search_columns: Vec::new(),
-        flag_filter: "all".into(),
-        bookmarked_only: false,
-    });
+    let payload = search_payload(source, &destination, &search, vec![]);
     save_preset(&store, payload).unwrap();
     let loaded = load_preset(&store, load_payload(Some(same_schema), &destination)).unwrap();
     assert_eq!(loaded.filters.unwrap().search, search);
@@ -1300,7 +1203,7 @@ fn qualified_internal_ids_cannot_silently_target_another_source_after_reordering
 
 #[test]
 fn a_portable_search_cannot_rebind_an_id_like_header_or_a_duplicate_header() {
-    let (root, store, _, _, _) = setup();
+    let (root, store) = common::workspace();
     for (name, first_csv, next_csv, search) in [
         (
             "id-like",
@@ -1323,19 +1226,16 @@ fn a_portable_search_cannot_rebind_an_id_like_header_or_a_duplicate_header() {
         let first = case("first", first_csv);
         let next = case("next", next_csv);
         let result_row = |project_id| {
-            let page = ops::rows::query_project_rows(
+            let page = common::page(
                 &store,
-                ops::rows::QueryRowsPayload {
-                    project_id,
-                    spec: common::filtered(QueryFilters {
-                        search: Some(search.into()),
-                        ..Default::default()
-                    }),
-                    offset: None,
-                    limit: Some(10),
-                },
-            )
-            .unwrap();
+                project_id,
+                common::filtered(QueryFilters {
+                    search: Some(search.into()),
+                    ..Default::default()
+                }),
+                0,
+                10,
+            );
             assert_eq!(page.total_filtered_rows, 1);
             page.rows[0].row_index
         };
@@ -1344,23 +1244,8 @@ fn a_portable_search_cannot_rebind_an_id_like_header_or_a_duplicate_header() {
         save_preset(
             &store,
             SavePresetPayload {
-                patterns: Vec::new(),
-                project_id: first,
-                name: None,
-                condition: None,
-                hidden_columns: vec![],
-                sort_key: None,
-                sort_direction: None,
-                column_order: None,
-                column_widths: None,
-                destination: path.to_string_lossy().into(),
-                allow_overwrite: false,
-                filters: Some(PresetFilters {
-                    search: search.into(),
-                    search_columns: vec![],
-                    flag_filter: "all".into(),
-                    bookmarked_only: false,
-                }),
+                filters: Some(search_filters(search, vec![])),
+                ..empty_payload(first, &path)
             },
         )
         .unwrap();
@@ -1375,7 +1260,7 @@ fn a_portable_search_cannot_rebind_an_id_like_header_or_a_duplicate_header() {
 
 #[test]
 fn preset_search_rejects_display_aliases_that_rebind_to_other_sources() {
-    let (root, store, _, _, ids) = setup();
+    let (root, store) = common::workspace();
     for (filename, source_text, target_text, search, source_scope) in [
         (
             "unnamed.csv",
@@ -1419,16 +1304,7 @@ fn preset_search_rejects_display_aliases_that_rebind_to_other_sources() {
             (0, 0, 1)
         );
         let path = root.path().join(format!("{filename}-preset.json"));
-        let mut payload = save_payload(source, &ids, &path);
-        payload.condition = None;
-        payload.hidden_columns.clear();
-        payload.sort_key = None;
-        payload.filters = Some(PresetFilters {
-            search: search.into(),
-            search_columns: Vec::new(),
-            flag_filter: "all".into(),
-            bookmarked_only: false,
-        });
+        let payload = search_payload(source, &path, search, vec![]);
         save_preset(&store, payload).unwrap();
         assert_eq!(
             load_preset(&store, load_payload(Some(source), &path))
@@ -1447,7 +1323,7 @@ fn preset_search_rejects_display_aliases_that_rebind_to_other_sources() {
 
 #[test]
 fn named_preset_search_preserves_matching_csv_and_json_fields() {
-    let (root, store, _, _, ids) = setup();
+    let (root, store) = common::workspace();
     let csv = root.path().join("named-search.csv");
     let json = root.path().join("named-search.jsonl");
     fs::write(&csv, "host,Host Name\nalpha,matched phrase\nalpha,other\n").unwrap();
@@ -1464,32 +1340,7 @@ fn named_preset_search_preserves_matching_csv_and_json_fields() {
     let search = r#"host:alpha "Host Name":"matched phrase""#;
     for (index, (source, target)) in [(csv, json), (json, csv)].into_iter().enumerate() {
         let path = root.path().join(format!("cross-format-{index}.json"));
-        let mut payload = save_payload(source, &ids, &path);
-        payload.condition = None;
-        payload.hidden_columns.clear();
-        payload.sort_key = None;
-        payload.filters = Some(PresetFilters {
-            search: search.into(),
-            search_columns: Vec::new(),
-            flag_filter: "all".into(),
-            bookmarked_only: false,
-        });
-        save_preset(&store, payload).unwrap();
-        let filters = load_preset(&store, load_payload(Some(target), &path))
-            .unwrap()
-            .filters
-            .unwrap();
-        assert_eq!(filters.search, search);
-        let page = common::query(
-            &store,
-            target,
-            common::filtered(QueryFilters {
-                search: Some(filters.search),
-                ..Default::default()
-            }),
-        );
-        assert_eq!(page.total_filtered_rows, 1);
-        assert_eq!(page.rows[0].row_index, 0);
+        assert_search_round_trip(&store, source, target, &path, search);
     }
 }
 

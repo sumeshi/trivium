@@ -7,11 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 use trivium_engine::annotation::AnnotationPatch;
 
-use csv::ReaderBuilder;
-
-use trivium_engine::models::IocEntry;
 use trivium_engine::ops;
-use trivium_engine::ops::iocs::SaveIocsPayload;
 use trivium_engine::ops::projects::ProjectRequest;
 use trivium_engine::ops::rows::QuerySpec;
 use trivium_engine::store::ProjectsStore;
@@ -30,11 +26,11 @@ fn write_fixture(root: &std::path::Path) -> PathBuf {
             ("4625", "bob")
         };
         body.push_str(&format!(
-            "2024-01-01T00:00:{:02},{},{},WS{},cmd.exe\n",
+            "2024-01-01T00:00:{:02},{},WS{},{},cmd.exe\n",
             i + 1,
             event_id,
-            user,
-            i
+            i,
+            user
         ));
     }
     fs::write(&path, body).expect("failed to write fixture");
@@ -67,137 +63,58 @@ fn setup() -> (tempfile::TempDir, ProjectsStore, uuid::Uuid) {
         .expect("failed to set user flag");
     }
 
-    ops::iocs::save_iocs(
-        &store,
-        SaveIocsPayload {
-            project_id: id,
-            expected: vec![].into(),
-            entries: vec![IocEntry {
-                flag: "critical".to_string(),
-                tag: "logon-fail".to_string(),
-                query: common::search(&ids, "EventID", "4625"),
-                pending_apply: false,
-                cell: None,
-            }],
-        },
-    )
-    .expect("failed to save iocs");
+    common::save_failed_logon_rule(&store, id, &ids);
 
     (root, store, id)
-}
-
-fn query_flags(store: &ProjectsStore, id: uuid::Uuid) -> Vec<(String, Option<String>)> {
-    let response = common::query(store, id, QuerySpec::default());
-    let mut by_index: Vec<(String, Option<String>)> =
-        vec![(Default::default(), None); response.rows.len()];
-    for row in &response.rows {
-        by_index[row.row_index] = (row.flag.clone(), row.memo.clone());
-    }
-    by_index
-}
-
-/// Parses the exported CSV and returns per-row (flag, memo) in row order,
-/// derived from the trivium-* columns.
-fn export_flags(destination: &std::path::Path) -> Vec<(String, String)> {
-    let mut reader = ReaderBuilder::new()
-        .has_headers(true)
-        .from_path(destination)
-        .expect("failed to open export");
-    let headers = reader.headers().expect("failed to read headers").clone();
-    let i_safe = headers.iter().position(|h| h == "trivium-safe").unwrap();
-    let i_susp = headers
-        .iter()
-        .position(|h| h == "trivium-suspicious")
-        .unwrap();
-    let i_crit = headers
-        .iter()
-        .position(|h| h == "trivium-critical")
-        .unwrap();
-    let i_memo = headers.iter().position(|h| h == "trivium-memo").unwrap();
-
-    let mut out = Vec::new();
-    for record in reader.records() {
-        let record = record.expect("failed to read record");
-        let flag = if record.get(i_crit).unwrap() == "1" {
-            "critical"
-        } else if record.get(i_susp).unwrap() == "1" {
-            "suspicious"
-        } else if record.get(i_safe).unwrap() == "1" {
-            "safe"
-        } else {
-            ""
-        };
-        out.push((flag.to_string(), record.get(i_memo).unwrap().to_string()));
-    }
-    out
 }
 
 #[test]
 fn query_export_and_load_show_user_annotations_only() {
     let (root, store, id) = setup();
-
-    // Project load returns the definitions, but opening the project leaves
-    // every row without an automatic flag or tag.
     let loaded = ops::projects::load_project(&store, ProjectRequest { project_id: id })
         .expect("load failed");
-
-    let loaded_rows = common::rows(&store, loaded.project.meta.id);
     assert_eq!(loaded.iocs.len(), 1, "IOC definitions are kept");
     assert_eq!(loaded.project.meta.flagged_records, 2);
-    for row in &loaded_rows {
-        let expected = match row.row_index {
+
+    let opened = common::rows(&store, loaded.project.meta.id);
+    let queried = common::query(&store, id, QuerySpec::default());
+    let destination = root.path().join("exported.csv");
+    ops::export::export_project(&store, common::export_payload(id, &destination))
+        .expect("export failed");
+    let (headers, exported) = common::read_csv(&destination);
+    let [safe, suspicious, critical, memo, tags] = [
+        "trivium-safe",
+        "trivium-suspicious",
+        "trivium-critical",
+        "trivium-memo",
+        "trivium-tags-json",
+    ]
+    .map(|name| common::column_index(&headers, name));
+
+    assert_eq!(opened.len(), 10);
+    assert_eq!(queried.rows.len(), 10);
+    assert_eq!(exported.len(), 10);
+    for (index, record) in exported.iter().enumerate() {
+        let flag = match index {
             0 => "suspicious",
             5 => "safe",
             _ => "",
         };
-        assert_eq!(row.flag, expected, "loaded flag for row {}", row.row_index);
-        assert!(
-            !row.memo.as_deref().unwrap_or("").contains("[logon-fail]"),
-            "loaded memo for row {} must not gain the IOC tag",
-            row.row_index
-        );
-    }
-
-    // Query path.
-    let query = query_flags(&store, id);
-
-    // Export path.
-    let destination = root.path().join("exported.csv");
-    ops::export::export_project(&store, common::export_payload(id, &destination))
-        .expect("export failed");
-    let exported = export_flags(&destination);
-
-    assert_eq!(query.len(), 10);
-    assert_eq!(exported.len(), 10);
-
-    let expected = [
-        "suspicious", // row 0: user flag
-        "",
-        "",
-        "",
-        "",     // rows 1..4: nothing
-        "safe", // row 5: user flag
-        "",     // row 6: memo-only entry, no automatic flag
-        "",
-        "",
-        "", // rows 7..9: no automatic IOC flag
-    ];
-    for i in 0..10 {
-        assert_eq!(query[i].0, expected[i], "query flag for row {i}");
-        assert_eq!(exported[i].0, expected[i], "export flag for row {i}");
-    }
-
-    // The memo-only note survives in both paths and no IOC tag is appended.
-    assert_eq!(query[6].1.as_deref(), Some("memo only"));
-    assert_eq!(exported[6].1, "memo only");
-    for i in [0usize, 5, 6, 7, 8, 9] {
-        assert!(
-            !query[i].1.as_deref().unwrap_or("").contains("[logon-fail]"),
-            "query memo for row {i}"
-        );
-        assert!(
-            !exported[i].1.contains("[logon-fail]"),
-            "export memo for row {i}"
-        );
+        let note = if index == 6 { "memo only" } else { "" };
+        for row in [&opened[index], &queried.rows[index]] {
+            assert_eq!(row.row_index, index);
+            assert_eq!(row.flag, flag, "flag for row {index}");
+            assert_eq!(
+                row.memo.as_deref().unwrap_or_default(),
+                note,
+                "note for row {index}"
+            );
+            assert!(row.tags.is_empty(), "unexpected IOC tag on row {index}");
+        }
+        assert_eq!(record[safe], if index == 5 { "1" } else { "0" });
+        assert_eq!(record[suspicious], if index == 0 { "1" } else { "0" });
+        assert_eq!(record[critical], "0", "unapplied IOC flag on row {index}");
+        assert_eq!(record[memo], note, "export note for row {index}");
+        assert_eq!(record[tags], "[]", "exported IOC tag on row {index}");
     }
 }

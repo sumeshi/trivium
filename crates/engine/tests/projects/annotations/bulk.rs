@@ -19,28 +19,14 @@ use trivium_engine::ops::rows::{QueryRowsResponse, QuerySpec};
 use trivium_engine::storage::load_flags;
 use trivium_engine::store::ProjectsStore;
 
-use super::{event_project, update_single, EventProject};
+use super::update_single;
 use crate::common;
 
-fn setup(with_ioc: bool) -> EventProject {
-    let (root, store, id, ids) = event_project("bulk.csv");
+fn setup(with_ioc: bool) -> common::ProjectFixture {
+    let (root, store, id, ids) = common::event_project("bulk.csv");
 
     if with_ioc {
-        ops::iocs::save_iocs(
-            &store,
-            SaveIocsPayload {
-                project_id: id,
-                expected: vec![].into(),
-                entries: vec![IocEntry {
-                    flag: "critical".to_string(),
-                    tag: "logon-fail".to_string(),
-                    query: common::search(&ids, "EventID", "4625"),
-                    pending_apply: false,
-                    cell: None,
-                }],
-            },
-        )
-        .expect("failed to save iocs");
+        common::save_failed_logon_rule(&store, id, &ids);
     }
 
     (root, store, id, ids)

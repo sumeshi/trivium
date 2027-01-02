@@ -1,16 +1,59 @@
 //! Sorting changes comparison keys, never the evidence displayed or exported.
 
-use std::fs;
-use trivium_engine::ops::rows::QueryFilters;
-
+use std::{fs, path::Path};
 use trivium_engine::condition::{Condition, Node, Op};
 use trivium_engine::ops::export::{export_project, ExportProjectPayload};
-use trivium_engine::ops::rows::{
-    locate_project_row, query_project_rows, LocateRowPayload, QueryRowsPayload, QuerySpec,
-};
+use trivium_engine::ops::rows::{locate_project_row, LocateRowPayload, QueryFilters, QuerySpec};
 use trivium_engine::store::ProjectsStore;
+use uuid::Uuid;
 
 use crate::common;
+
+fn sort(column: &str, direction: &str) -> QuerySpec {
+    QuerySpec {
+        sort_key: Some(column.into()),
+        sort_direction: Some(direction.into()),
+        ..Default::default()
+    }
+}
+
+#[track_caller]
+fn assert_sorted_values(
+    store: &ProjectsStore,
+    project: Uuid,
+    column: &str,
+    spec: QuerySpec,
+    values: &[&str],
+    expected: &[usize],
+    destination: &Path,
+) {
+    let page = common::page(store, project, spec.clone(), 0, 100);
+    assert_eq!(page.total_filtered_rows, expected.len(), "{destination:?}");
+    assert_eq!(common::row_ids(&page), expected, "{destination:?}");
+    let originals: Vec<_> = expected.iter().map(|&index| values[index]).collect();
+    let displayed: Vec<_> = page
+        .rows
+        .iter()
+        .map(|row| common::cell_text(row, column).unwrap())
+        .collect();
+    assert_eq!(displayed, originals, "{destination:?}");
+
+    export_project(
+        store,
+        ExportProjectPayload {
+            scope: Some("filtered".into()),
+            spec,
+            columns: Some(vec![column.into()]),
+            include_annotations: Some(false),
+            ..common::export_payload(project, destination)
+        },
+    )
+    .unwrap();
+    let (headers, exported) = common::read_csv(destination);
+    assert_eq!(headers, ["value"], "{destination:?}");
+    let exported: Vec<_> = exported.iter().map(|row| row[0].as_str()).collect();
+    assert_eq!(exported, originals, "{destination:?}");
+}
 
 #[test]
 fn source_numeric_spelling_is_shared_by_sort_and_ordered_conditions() {
@@ -76,30 +119,24 @@ fn source_numeric_spelling_is_shared_by_sort_and_ordered_conditions() {
             (Op::Lt, "12", vec![1, 7, 10, 14, 15, 16]),
             (Op::Gt, "170141183460469231731687303715884105728", vec![9]),
         ] {
-            let page = query_project_rows(
+            let page = common::page(
                 &store,
-                QueryRowsPayload {
-                    project_id: project,
-                    spec: common::filtered(QueryFilters {
-                        condition: Some(Node::Condition(Condition {
-                            column: column.clone(),
-                            op,
-                            values: vec![bound.into()],
-                            negated: false,
-                        })),
-                        ..Default::default()
-                    }),
-                    offset: None,
-                    limit: Some(100),
-                },
-            )
-            .unwrap();
+                project,
+                common::filtered(QueryFilters {
+                    condition: Some(Node::Condition(Condition {
+                        column: column.clone(),
+                        op,
+                        values: vec![bound.into()],
+                        negated: false,
+                    })),
+                    ..Default::default()
+                }),
+                0,
+                100,
+            );
             assert_eq!(page.total_filtered_rows, expected.len());
             assert_eq!(
-                page.rows
-                    .iter()
-                    .map(|row| row.row_index)
-                    .collect::<Vec<_>>(),
+                common::row_ids(&page),
                 expected,
                 "{extension}: {op:?} {bound}"
             );
@@ -115,58 +152,15 @@ fn source_numeric_spelling_is_shared_by_sort_and_ordered_conditions() {
                 vec![17, 3, 12, 6, 0, 11, 4, 5, 9, 8, 2, 13, 1, 14, 10, 7, 15, 16],
             ),
         ] {
-            let spec = QuerySpec {
-                sort_key: Some(column.clone()),
-                sort_direction: Some(direction.into()),
-                ..Default::default()
-            };
-            let page = query_project_rows(
+            assert_sorted_values(
                 &store,
-                QueryRowsPayload {
-                    project_id: project,
-                    spec: spec.clone(),
-                    offset: None,
-                    limit: Some(100),
-                },
-            )
-            .unwrap();
-            assert_eq!(
-                page.rows
-                    .iter()
-                    .map(|row| row.row_index)
-                    .collect::<Vec<_>>(),
-                expected,
-                "{extension} {direction}: sort must use the same numeric source spelling as conditions"
+                project,
+                &column,
+                sort(&column, direction),
+                &values,
+                &expected,
+                &root.path().join(format!("{extension}-{direction}.csv")),
             );
-            let original_values: Vec<_> = expected.iter().map(|&row| values[row]).collect();
-            assert_eq!(
-                page.rows
-                    .iter()
-                    .map(|row| common::cell_text(row, &column).unwrap())
-                    .collect::<Vec<_>>(),
-                original_values
-            );
-            let destination = root.path().join(format!("{extension}-{direction}.csv"));
-            export_project(
-                &store,
-                ExportProjectPayload {
-                    allow_overwrite: false,
-                    project_id: project,
-                    destination: destination.to_string_lossy().into_owned(),
-                    scope: Some("filtered".into()),
-                    spec,
-                    columns: Some(vec![column.clone()]),
-                    row_indices: None,
-                    include_annotations: Some(false),
-                },
-            )
-            .unwrap();
-            let exported = csv::Reader::from_path(destination)
-                .unwrap()
-                .records()
-                .map(|record| record.unwrap().get(0).unwrap().to_owned())
-                .collect::<Vec<_>>();
-            assert_eq!(exported, original_values, "{extension} {direction}");
         }
         assert_eq!(fs::read(&source).unwrap(), bytes);
     }
@@ -185,28 +179,15 @@ fn internal_sort_ids_ignore_case_across_pages_location_and_export() {
     for (direction, expected, first_position) in
         [("asc", vec![1, 2, 0], 2), ("desc", vec![0, 1, 2], 0)]
     {
-        let spec = QuerySpec {
-            sort_key: Some(uppercase.clone()),
-            sort_direction: Some(direction.into()),
-            ..Default::default()
-        };
-        let page = query_project_rows(
+        let spec = sort(&uppercase, direction);
+        assert_sorted_values(
             &store,
-            QueryRowsPayload {
-                project_id: project,
-                spec: spec.clone(),
-                offset: None,
-                limit: Some(100),
-            },
-        )
-        .unwrap();
-        assert_eq!(
-            page.rows
-                .iter()
-                .map(|row| row.row_index)
-                .collect::<Vec<_>>(),
-            expected,
-            "{direction}: uppercase internal ID must retain the requested sort"
+            project,
+            &column,
+            spec.clone(),
+            &["2", "1", "1"],
+            &expected,
+            &root.path().join(format!("uppercase-{direction}.csv")),
         );
         let middle = common::page(&store, project, spec.clone(), 1, 1);
         assert_eq!(middle.rows.len(), 1);
@@ -216,38 +197,12 @@ fn internal_sort_ids_ignore_case_across_pages_location_and_export() {
             LocateRowPayload {
                 project_id: project,
                 row_index: 0,
-                spec: spec.clone(),
+                spec,
             },
         )
         .unwrap();
         assert_eq!(location.position, Some(first_position));
         assert_eq!(location.total_filtered_rows, 3);
-
-        let destination = root.path().join(format!("uppercase-{direction}.csv"));
-        export_project(
-            &store,
-            ExportProjectPayload {
-                allow_overwrite: false,
-                project_id: project,
-                destination: destination.to_string_lossy().into_owned(),
-                scope: Some("filtered".into()),
-                spec,
-                columns: Some(vec![column.clone()]),
-                row_indices: None,
-                include_annotations: Some(false),
-            },
-        )
-        .unwrap();
-        let values = ["2", "1", "1"];
-        let exported = csv::Reader::from_path(destination)
-            .unwrap()
-            .records()
-            .map(|record| record.unwrap().get(0).unwrap().to_owned())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            exported,
-            expected.iter().map(|&row| values[row]).collect::<Vec<_>>()
-        );
     }
 }
 
@@ -291,62 +246,15 @@ fn exact_numeric_and_datetime_sort_survive_reopen_and_export_original_spellings(
 
         let store = ProjectsStore::new(root.path().to_owned()).unwrap();
         for (direction, expected) in [("asc", ascending), ("desc", descending)] {
-            let spec = QuerySpec {
-                sort_key: Some(column.clone()),
-                sort_direction: Some(direction.into()),
-                ..Default::default()
-            };
-            let page = query_project_rows(
+            assert_sorted_values(
                 &store,
-                QueryRowsPayload {
-                    project_id: project,
-                    spec: spec.clone(),
-                    offset: None,
-                    limit: Some(100),
-                },
-            )
-            .unwrap();
-            assert_eq!(
-                page.rows
-                    .iter()
-                    .map(|row| row.row_index)
-                    .collect::<Vec<_>>(),
-                expected,
-                "{name} {direction}"
+                project,
+                &column,
+                sort(&column, direction),
+                &values,
+                &expected,
+                &root.path().join(format!("{name}-{direction}-export.csv")),
             );
-            let original_values: Vec<_> = expected.iter().map(|&index| values[index]).collect();
-            assert_eq!(
-                page.rows
-                    .iter()
-                    .map(|row| common::cell_text(row, &column).unwrap())
-                    .collect::<Vec<_>>(),
-                original_values
-            );
-            let destination = root.path().join(format!("{name}-{direction}-export.csv"));
-            export_project(
-                &store,
-                ExportProjectPayload {
-                    allow_overwrite: false,
-                    project_id: project,
-                    destination: destination.to_string_lossy().into_owned(),
-                    scope: Some("filtered".into()),
-                    spec,
-                    columns: Some(vec![column.clone()]),
-                    row_indices: None,
-                    include_annotations: Some(false),
-                },
-            )
-            .unwrap();
-            let mut reader = csv::Reader::from_path(&destination).unwrap();
-            assert_eq!(
-                reader.headers().unwrap().iter().collect::<Vec<_>>(),
-                ["value"]
-            );
-            let exported: Vec<_> = reader
-                .records()
-                .map(|record| record.unwrap().get(0).unwrap().to_owned())
-                .collect();
-            assert_eq!(exported, original_values);
         }
         assert_eq!(fs::read_to_string(&source).unwrap(), source_bytes);
     }

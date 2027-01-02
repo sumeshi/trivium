@@ -1,8 +1,6 @@
 //! Hierarchical grouping over matched rows: counts, query parity, and ordering.
 
 use std::collections::HashMap;
-use std::fs;
-use std::path::PathBuf;
 use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
@@ -13,38 +11,8 @@ use trivium_engine::store::ProjectsStore;
 
 use crate::common;
 
-// 12 rows: the first 6 are alice, the last 6 are bob.
-// EventID is spread evenly: 4624 / 4625 / 4688 four rows each.
-fn write_fixture(root: &std::path::Path) -> PathBuf {
-    let path = root.join("group.csv");
-    let body = "ts,EventID,host,user,proc\n\
-2024-01-01T00:00:01,4688,WS01,alice,powershell\n\
-2024-01-01T00:00:02,4624,WS02,alice,explorer\n\
-2024-01-01T00:00:03,4625,WS03,alice,cmd\n\
-2024-01-01T00:00:04,4624,WS04,alice,explorer\n\
-2024-01-01T00:00:05,4625,WS05,alice,cmd\n\
-2024-01-01T00:00:06,4688,WS06,alice,powershell\n\
-2024-01-01T00:00:07,4624,WS07,bob,explorer\n\
-2024-01-01T00:00:08,4625,WS08,bob,cmd\n\
-2024-01-01T00:00:09,4688,WS09,bob,powershell\n\
-2024-01-01T00:00:10,4624,WS10,bob,explorer\n\
-2024-01-01T00:00:11,4625,WS11,bob,cmd\n\
-2024-01-01T00:00:12,4688,WS12,bob,powershell\n";
-    fs::write(&path, body).expect("failed to write fixture");
-    path
-}
-
-fn setup() -> (
-    tempfile::TempDir,
-    ProjectsStore,
-    Uuid,
-    std::collections::HashMap<String, String>,
-) {
-    let (root, store) = common::workspace();
-    let csv = write_fixture(root.path());
-    let id = common::import(&store, &csv);
-    let ids = common::column_ids(&store, id);
-    (root, store, id, ids)
+fn setup() -> common::ProjectFixture {
+    common::event_project("group.csv")
 }
 
 fn payload(id: Uuid, group_columns: Vec<&str>, search: Option<&str>) -> GroupTreePayload {

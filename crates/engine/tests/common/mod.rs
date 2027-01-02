@@ -6,15 +6,17 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
+use std::fs;
 use std::path::Path;
 
 use uuid::Uuid;
 
 use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::error::AppError;
-use trivium_engine::models::{ProjectRow, UpdateFlagResponse};
+use trivium_engine::models::{IocEntry, ProjectRow, UpdateFlagResponse};
 use trivium_engine::ops::export::ExportProjectPayload;
 use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
+use trivium_engine::ops::iocs::{save_iocs, SaveIocsPayload};
 use trivium_engine::ops::projects::{self, CreateProjectPayload, ProjectRequest};
 use trivium_engine::ops::rows::{
     query_project_rows, QueryFilters, QueryRowsPayload, QueryRowsResponse, QuerySpec,
@@ -49,6 +51,59 @@ pub fn import(store: &ProjectsStore, path: &Path) -> Uuid {
         .unwrap()
         .meta
         .id
+}
+
+pub type ProjectFixture = (
+    tempfile::TempDir,
+    ProjectsStore,
+    Uuid,
+    HashMap<String, String>,
+);
+
+// Six events per user, four per EventID, one second apart for time analysis.
+pub fn event_project(filename: &str) -> ProjectFixture {
+    let (root, store) = workspace();
+    let path = root.path().join(filename);
+    let body = "ts,EventID,host,user,proc\n\
+2024-01-01T00:00:01,4688,WS01,alice,powershell\n\
+2024-01-01T00:00:02,4624,WS02,alice,explorer\n\
+2024-01-01T00:00:03,4625,WS03,alice,cmd\n\
+2024-01-01T00:00:04,4624,WS04,alice,explorer\n\
+2024-01-01T00:00:05,4625,WS05,alice,cmd\n\
+2024-01-01T00:00:06,4688,WS06,alice,powershell\n\
+2024-01-01T00:00:07,4624,WS07,bob,explorer\n\
+2024-01-01T00:00:08,4625,WS08,bob,cmd\n\
+2024-01-01T00:00:09,4688,WS09,bob,powershell\n\
+2024-01-01T00:00:10,4624,WS10,bob,explorer\n\
+2024-01-01T00:00:11,4625,WS11,bob,cmd\n\
+2024-01-01T00:00:12,4688,WS12,bob,powershell\n";
+    fs::write(&path, body).expect("failed to write fixture");
+    let id = import(&store, &path);
+    let ids = column_ids(&store, id);
+    (root, store, id, ids)
+}
+
+#[track_caller]
+pub fn save_failed_logon_rule(
+    store: &ProjectsStore,
+    project_id: Uuid,
+    ids: &HashMap<String, String>,
+) {
+    save_iocs(
+        store,
+        SaveIocsPayload {
+            project_id,
+            expected: vec![].into(),
+            entries: vec![IocEntry {
+                flag: "critical".into(),
+                tag: "logon-fail".into(),
+                query: search(ids, "EventID", "4625"),
+                pending_apply: false,
+                cell: None,
+            }],
+        },
+    )
+    .expect("failed to save IOC rule");
 }
 
 pub fn export_payload(project_id: Uuid, path: &Path) -> ExportProjectPayload {

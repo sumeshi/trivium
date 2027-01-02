@@ -18,11 +18,10 @@ use trivium_engine::ops::rows::{QueryRowsResponse, QuerySpec};
 use trivium_engine::ops::time::TimeAnalysisPayload;
 use trivium_engine::store::ProjectsStore;
 
-use super::{event_project, EventProject};
 use crate::common;
 
-fn setup() -> EventProject {
-    event_project("tags.csv")
+fn setup() -> common::ProjectFixture {
+    common::event_project("tags.csv")
 }
 
 fn query(store: &ProjectsStore, id: Uuid, bookmarked_only: Option<bool>) -> QueryRowsResponse {
