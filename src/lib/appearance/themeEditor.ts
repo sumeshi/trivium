@@ -1,4 +1,4 @@
-import { exportTheme, getUserTheme, normalizeThemeHex, parseUserTheme, themeDefinitionTokens } from "./themeModel.ts";
+import { exportTheme, getUserTheme, normalizeThemeHex, parseUserTheme, themeTokens } from "./themeModel.ts";
 import type { Theme, ThemeColor, UserTheme } from "./themeModel.ts";
 
 export const THEME_FIELDS: ReadonlyArray<{ key: ThemeColor; label: string }> = [
@@ -34,7 +34,7 @@ export function createThemeDraft(source: Theme, newId: string): UserTheme {
 }
 
 export function themeContrastWarning(definition: UserTheme): string {
-  const tokens = themeDefinitionTokens(definition);
+  const tokens = themeTokens(definition.base, definition.colors);
   const luminance = (value: string | undefined) => {
     const color = value === undefined ? null : normalizeThemeHex(value);
     if (!color) return null;

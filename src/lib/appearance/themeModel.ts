@@ -1,4 +1,4 @@
-import { BUILTIN_THEMES } from "./themeCatalog.generated.ts";
+import { BASE_TOKENS, BUILTIN_THEMES } from "./themeCatalog.generated.ts";
 import { MAX_THEME_BYTES } from "../generated/engine.ts";
 
 export const DEFAULT_THEME = "light" as const;
@@ -88,13 +88,10 @@ export function getUserTheme(value: Theme): UserTheme | null {
 export function themeBase(value: Theme): BuiltinTheme {
   return getUserTheme(value)?.base ?? parseBuiltinTheme(value) ?? DEFAULT_THEME;
 }
-export function themeDefinitionTokens(definition: UserTheme): Record<string, string> {
-  const base = BUILTIN_THEMES.find(entry => entry.id === definition.base);
-  return { ...(base?.tokens ?? {}), ...definition.colors };
-}
-export function themeTokens(value: Theme): Record<string, string> {
-  const definition = BUILTIN_THEMES.find(definition => definition.id === themeBase(value))!;
-  return { ...definition.tokens, ...getUserTheme(value)?.colors };
+export function themeTokens(value: Theme, colors = getUserTheme(value)?.colors): Record<string, string> {
+  const base = themeBase(value);
+  const definition = BUILTIN_THEMES.find(entry => entry.id === base)!;
+  return { ...BASE_TOKENS, ...definition.tokens, ...colors };
 }
 export function exportTheme(value: Theme, id: string): UserTheme {
   const existing = getUserTheme(value);

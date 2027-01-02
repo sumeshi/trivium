@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseTheme } from "./themeModel.ts";
+import { parseTheme, themeTokens } from "./themeModel.ts";
 import { BUILTIN_THEMES } from "./themeCatalog.generated.ts";
 
 test("existing and new stored theme names are validated without coercion", () => {
@@ -224,8 +224,8 @@ test("new night palettes are dark and bookmarks remain a subtle surface tint", (
 test("every built-in theme defines selected flag borders and omits unused tokens", () => {
   const borders = ["flag-safe-selected-border", "flag-suspicious-selected-border", "flag-critical-selected-border"];
   const unused = ["overlay", "heading", "bookmark-soft", "shadow-soft"];
-  for (const { id, tokens: generated } of BUILTIN_THEMES) {
-    const tokens = cssTokens(id), catalog = generated as Record<string, string>;
+  for (const { id } of BUILTIN_THEMES) {
+    const tokens = cssTokens(id), catalog = themeTokens(id);
     for (const key of borders) {
       assert.equal(typeof catalog[key], "string", `${id} catalog defines ${key}`);
       assert.ok(tokens.has(key), `${id} stylesheet defines ${key}`);
