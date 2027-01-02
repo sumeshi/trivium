@@ -6,8 +6,7 @@
   import { FULL_COLUMN_LIMIT, tableColumnLayout, tableColumnStyle, visibleTableColumns } from '../../columns/columnWindow';
   import type { TableColumn } from '../../columns/columnWindow';
   import { createTableViewport, readScrollTop, writeScrollTop } from '../../table/tableViewport';
-  import { buildVirtualRows, recycleSlots } from '../../table/renderSlots';
-  import type { RenderSlot } from '../../table/renderSlots';
+  import { buildVirtualRows, type VirtualRow } from '../../table/renderSlots';
   import { trackColumnDrag, type ColumnDrop } from '../../columns/columnDrag';
   import { focusIfLost, isTabKey } from '../../utils/keyboard';
   import type { CellLiteral } from '../../ipcValues';
@@ -24,7 +23,7 @@
     SELECT_COL_WIDTH, INDEX_COL_WIDTH, FLAG_COL_WIDTH,
     MIN_MEMO_WIDTH, MIN_DATA_WIDTH, MAX_DATA_WIDTH, BUFFER,
   } from '../../table/state';
-  import type { CachedRow, VirtualRow } from '../../table/state';
+  import type { CachedRow } from '../../table/state';
   import type { Cell } from '../../types';
   import type { SaveDateTimeFormat } from '../../backend';
   import { isRowSelected } from '../../table/selection';
@@ -100,7 +99,6 @@
   let horizontalScrollEl: HTMLDivElement | null = null;
   let selectAllEl: HTMLInputElement | null = null;
   let renderedColumns: readonly TableColumn[] = [];
-  let rowSlots: readonly RenderSlot<VirtualRow>[] = [];
   let focusedColumnId: string | null = null;
   let resizingColumnId: string | null = null;
   let draggedColumnId: string | null = null;
@@ -582,10 +580,6 @@
     return `${label}${formatTitle ? ` (${formatTitle})` : ''}${direction ? `, sorted ${direction === 'asc' ? 'ascending' : 'descending'}` : ''}`;
   };
 
-  $: {
-    const next = recycleSlots(virtualRows, (row) => row.position, rowSlots);
-    if (next !== rowSlots) rowSlots = next;
-  }
   $: overComparisonLimit = $selectedCount > MAX_COMPARE_ROWS;
   function compareRows() {
     if (!$selectionReady || $selectedCount < 2 || overComparisonLimit) return;
@@ -911,8 +905,7 @@
       >
         <div class="virtual-spacer" style={`height: ${totalHeight}px; width: ${effectiveTableWidth}px;`}>
           <div class="virtual-inner" style={`top: ${offsetY}px;`}>
-            {#each rowSlots as entry (entry.slot)}
-              {@const item = entry.value}
+            {#each virtualRows as item (item.slot)}
               {@const page = Math.floor(item.position / $pageSize)}
               {@const largePage = !item.row && ($largePages.has(page)
                 || (!$queryError && !$pendingPageCount && $overflowPages.has(page)))}

@@ -18,7 +18,6 @@ const table=await mountHeadless(Table);await tick();
 let state=table.$capture_state();
 assert.equal(state.totalHeight,160,'restoring scroll geometry does not require mounting placeholder rows');
 assert.deepEqual(state.virtualRows,[],'unknown first results are not evidence rows');
-assert.deepEqual(state.rowSlots,[],'loading and failed initial queries have no recycled controls');
 const memo='Sender: <alice@example.org>\n"quoted"';
 workspace.registerLoadedPage(0,0,[normalizeRow({row_index:0,cells:{
  message:{kind:'string',text:'source',truncated:false},blank:{kind:'string',text:'',truncated:false}},
@@ -56,7 +55,7 @@ assert.equal(table.$capture_state().cellMenu?.preview.text,'','a fetched empty v
 workspace.appliedResultStatus.set('unavailable');workspace.rowsCache.set(new Map());workspace.positionToRowIndex.set(new Map());
 workspace.queryError.set({page:0,message:'Invalid query'});await tick();
 state=table.$capture_state();
-assert.equal(state.totalHeight,160);assert.deepEqual(state.virtualRows,[]);assert.deepEqual(state.rowSlots,[]);
+assert.equal(state.totalHeight,160);assert.deepEqual(state.virtualRows,[]);
 table.$destroy();workspace.dispose();
 `));
 
@@ -97,30 +96,28 @@ assert.equal(state().renderedColumns,rendered);assert.equal(state().frozenViewpo
 workspace.tableWidth.set(1199);await tick();
 assert.equal(state().viewportWidth,'1199px');
 assert.equal(state().columnLayout,geometry,'resizing the viewport preserves unchanged column geometry');
-let previous=state().virtualRows,slots=state().rowSlots;
+let previous=state().virtualRows;
 workspace.registerLoadedPage(3,750,rows(750));await tick();
 assert.equal(state().virtualRows,previous,'offscreen page publication creates no virtual-row wrappers');
-assert.equal(state().rowSlots,slots,'offscreen prefetch leaves every DOM slot entry intact');
 workspace.updateCachedRow(0,row=>({...row,memo:'visible annotation'}));await tick();
 assert.equal(state().virtualRows.filter((item,i)=>item!==previous[i]).length,1);
-assert.equal(state().rowSlots.filter((entry,i)=>entry!==slots[i]).length,1);
+assert.equal(state().virtualRows[0].slot,previous[0].slot);
 assert.equal(state().virtualRows[0].row.memo,'visible annotation');
 workspace.scrollTop.set(100*get(workspace.rowHeight));await tick();
-previous=state().virtualRows;slots=state().rowSlots;
+previous=state().virtualRows;
 workspace.scrollTop.set(101*get(workspace.rowHeight));await tick();
 assert.equal(state().virtualRows,previous);
-assert.equal(state().rowSlots,slots);
 assert.equal(state().windowGeometry.visibleStart,101);
 workspace.scrollTop.set(104*get(workspace.rowHeight));await tick();
 const retained=new Map(previous.map(item=>[item.position,item]));
-const retainedSlots=new Map(slots.map(entry=>[entry.value.position,entry]));
 assert.equal(state().virtualRows.filter(item=>item!==retained.get(item.position)).length,4,'only entering rows need new wrappers');
-assert.equal(state().rowSlots.filter(entry=>entry!==retainedSlots.get(entry.value.position)).length,4);
+assert.deepEqual(new Set(state().virtualRows.map(item=>item.slot)),new Set(previous.map(item=>item.slot)),'entering rows reuse the departing DOM slots');
 workspace.scrollTop.set(230*get(workspace.rowHeight));await tick();
 previous=state().virtualRows;
 const pending=previous.filter(item=>item.row===null).length;assert.ok(pending>0);
 workspace.registerLoadedPage(1,250,rows(250));await tick();
 assert.equal(state().virtualRows.filter((item,i)=>item!==previous[i]).length,pending,'arriving evidence replaces every pending cell');
+assert.ok(state().virtualRows.every((item,i)=>item.slot===previous[i].slot),'filling a pending page preserves its DOM slots');
 assert.ok(state().virtualRows.every(item=>item.row!==null));
 detail={...detail,column_kinds:{c0:'datetime'}};
 workspace.projectDetail.set(detail);await tick();

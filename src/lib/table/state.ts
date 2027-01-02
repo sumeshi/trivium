@@ -52,8 +52,6 @@ export type CachedRow = ProjectRow & {
   readonly cellBytes: number;
 };
 
-export type VirtualRow = { position: number; row: CachedRow | null };
-
 /**
  * Frozen output target captured when the export dialog opens. Background
  * search edits must not change what the dialog is about to write.

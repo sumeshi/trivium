@@ -73,7 +73,6 @@ test('the table clears stale rows on pending and failed searches and refreshes p
     assert.equal(state.totalHeight, 0);
     assert.equal(state.$selectedCount, 0);
     assert.equal(state.virtualRows.length, 0);
-    assert.equal(state.rowSlots.length, 0);
   };
   const applying = search('keep');
   await settle();
