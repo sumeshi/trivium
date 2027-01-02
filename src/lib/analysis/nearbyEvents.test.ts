@@ -175,7 +175,9 @@ table.$destroy();
 workspace.dispose();
 `));
 
-test("Nearby checks offscreen mixed timestamps only when the user opens the dialog", () => runSvelteTest(String.raw`
+test("Nearby checks unloaded mixed timestamps even while a horizontal scroll is fetching them", () => runSvelteTest(String.raw`
+import { get } from 'svelte/store';
+import { normalizeRow } from './src/lib/table/state.ts';
 import { createWorkspaceController } from './src/lib/workspace/controller.ts';
 globalThis.document.documentElement = {style: {setProperty(){}}};
 globalThis.MouseEvent = class {};
@@ -189,24 +191,47 @@ workspace.projectDetail.set({project:{meta:{id:'case',total_records:1}}, columns
 workspace.hiddenColumns.set(new Set(['c199']));
 workspace.currentProjectId.set('case');
 const blank = {kind:'string',text:'blank',length:5,truncated:false};
+workspace.tableWidth.set(900);
+workspace.viewportHeight.set(320);
+workspace.totalFilteredRows.set(1);
+workspace.appliedResultStatus.set('ready');
+const retained = normalizeRow({row_index: 0, cells: {c0: blank}, tags: [], memo: '', flag: '', bookmarked: false});
+workspace.registerLoadedPage(0, 0, [retained]);
 const calls = [];
 workspace.backend.set({getRowTimeColumns:async args=>{
   calls.push(args.columnIds);
-  return ['c198'];
+  return args.columnIds.filter(id => id === 'c198');
 }});
 const table = await mountHeadless(await compileHeadless('table/DataTable'));
-assert.ok(table.$capture_state().hasDatetimeColumn);
 const trigger = {getBoundingClientRect:()=>({left:0,bottom:0})};
-table.$capture_state().openCellMenu({currentTarget: trigger, preventDefault(){}, stopPropagation(){}},
-  {row_index:0,cells:{c0:blank}}, 'c0');
-assert.deepEqual(calls,[]);
-table.$capture_state().openNearbyDialog();
-const dialog = await mountHeadless(await compileHeadless('analysis/NearbyEventsDialog'), table.$capture_state().nearbyDialog);
-await new Promise(resolve=>setImmediate(resolve));await tick();
-assert.deepEqual(calls,[['c195','c198']]);
-assert.deepEqual(dialog.$capture_state().choices,['c198']);
-assert.equal(dialog.$capture_state().columnId,'c198');
-dialog.$destroy(); table.$destroy(); workspace.dispose();
+const Dialog = await compileHeadless('analysis/NearbyEventsDialog');
+const Row = await compileHeadless('table/TableRow');
+for (const left of [0, table.$capture_state().horizontalMaximum]) {
+  workspace.scrollLeft.set(left);
+  await tick();
+  assert.equal(get(workspace.pageColumns).includes('c198'), left !== 0);
+  const {virtualRows, openCellMenu, openNearbyDialog, hasDatetimeColumn, mixedTimeColumns} = table.$capture_state();
+  assert.equal(virtualRows[0].row, retained);
+  const row = await mountHeadless(Row, {row: retained, projectId: 'case', position: 0, hasDatetimeColumn, mixedTimeColumns});
+  assert.ok(row.$capture_state().hasNearbyTime, 'the row number offers Nearby while the timestamp is loading');
+  row.$set({row: {...retained, cells: {...retained.cells, c195: blank, c198: blank}}});
+  await tick();
+  assert.equal(row.$capture_state().hasNearbyTime, false, 'loaded non-timestamps leave no action on the row number');
+  row.$destroy();
+  openCellMenu({currentTarget: trigger, preventDefault(){}, stopPropagation(){}}, retained, 'c0');
+  assert.deepEqual(calls, []);
+  openNearbyDialog();
+  assert.ok(table.$capture_state().nearbyDialog);
+  const dialog = await mountHeadless(Dialog, table.$capture_state().nearbyDialog);
+  await new Promise(resolve => setImmediate(resolve));
+  await tick();
+  assert.deepEqual(calls.shift(), ['c195', 'c198']);
+  assert.deepEqual(dialog.$capture_state().choices, ['c198']);
+  assert.equal(dialog.$capture_state().columnId, 'c198');
+  dialog.$destroy();
+  table.$capture_state().closeNearbyDialog();
+}
+table.$destroy(); workspace.dispose();
 `));
 
 test("Nearby with no valid timestamp stays open without submitting", () => runSvelteTest(String.raw`

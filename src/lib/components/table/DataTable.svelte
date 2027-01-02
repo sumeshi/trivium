@@ -3,7 +3,7 @@
   import Icon from '../Icon.svelte';
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import { get } from 'svelte/store';
-  import { tableColumnLayout, tableColumnStyle, visibleTableColumns } from '../../columns/columnWindow';
+  import { FULL_COLUMN_LIMIT, tableColumnLayout, tableColumnStyle, visibleTableColumns } from '../../columns/columnWindow';
   import type { TableColumn } from '../../columns/columnWindow';
   import { createTableViewport, readScrollTop, writeScrollTop } from '../../table/tableViewport';
   import { buildVirtualRows, recycleSlots } from '../../table/renderSlots';
@@ -30,7 +30,7 @@
   import { isRowSelected } from '../../table/selection';
   import CellContextMenu from './CellContextMenu.svelte';
   import NearbyEventsDialog from '../analysis/NearbyEventsDialog.svelte';
-  import { deferredTimeColumns, nearbyTimeColumns } from '../../analysis/nearbyEvents';
+  import { nearbyTimeColumns } from '../../analysis/nearbyEvents';
   import type { NearbyIntent } from '../../analysis/nearbyEvents';
   import ColumnContextMenu from './ColumnContextMenu.svelte';
   import DecodeDialog from './DecodeDialog.svelte';
@@ -47,7 +47,7 @@
   const workspace = useWorkspace();
   const {
     rowsCache, pendingPageCount, totalRows, totalFilteredRows, filteredFlaggedCount, visibleColumns,
-    orderedColumns, columnOrder, columnKinds, columnFormats, setColumnFormat, columnWidths, columnWindow, pageColumns,
+    orderedColumns, columnOrder, columnKinds, columnFormats, setColumnFormat, columnWidths, columnWindow,
     sortKey, sortDirection, bodyScrollEl, headerScrollEl, viewportHeight, scrollTop, scrollLeft, rowHeight,
     tableWidth, projectDetail, columnLabels, toggleSort,
     positionToRowIndex, largePages, overflowPages, pageSize, rowSelection, selectedCount, selectionReady, captureRows,
@@ -107,8 +107,10 @@
   let dropTarget: ColumnDrop | null = null;
   let columnDrag: { projectId: string; generation: number; columnId: string; cancel(): void } | null = null;
   let suppressSortClick = false;
-  $: deferredTimes = deferredTimeColumns($visibleColumns, $pageColumns, $columnKinds);
-  $: hasDatetimeColumn = Boolean(deferredTimes?.size) || Object.values($columnKinds).includes('datetime');
+  $: hasDatetimeColumn = Object.values($columnKinds).includes('datetime');
+  // During horizontal reads, retained rows can still contain the previous window's cells.
+  $: mixedTimeColumns = $visibleColumns.length > FULL_COLUMN_LIMIT
+    ? new Set($visibleColumns.filter(id => $columnKinds[id] === 'string')) : undefined;
 
   const viewport = createTableViewport(workspace);
   const { resizingRows, queueScroll, syncHorizontal, handleScroll, handleHorizontalScroll, forwardWheel } = viewport;
@@ -363,7 +365,7 @@
     if (!projectId) return;
     const cell = row.cells[column];
     if (column && !cell) return;
-    const timeColumns = nearbyTimeColumns($projectDetail?.columns ?? [], $columnKinds, column, row.cells, $hiddenColumns, deferredTimes);
+    const timeColumns = nearbyTimeColumns($projectDetail?.columns ?? [], $columnKinds, column, row.cells, $hiddenColumns, mixedTimeColumns);
     columnMenu = null;
     if ((!cell || cell.kind === 'missing') && !timeColumns.length) return closeCellMenu(false);
     focusedColumnId = column || null;
@@ -917,7 +919,7 @@
               <TableRow
                 row={item.row} position={item.position} {projectId}
                 jumpTarget={rowLocation !== null && item.row?.row_index === rowLocation.rowIndex && (!rowLocation.bookmark || item.row.bookmarked === true)}
-                {hasDatetimeColumn} hiddenColumns={$hiddenColumns}
+                {hasDatetimeColumn} {mixedTimeColumns} hiddenColumns={$hiddenColumns}
                 selected={item.row ? isRowSelected($rowSelection, item.row.row_index) : false}
                 selectionDisabled={!$selectionReady}
                 {largePage} showLargeNotice={largePage && (item.position === startIndex || item.position % $pageSize === 0)}

@@ -22,6 +22,7 @@
   export let selectionDisabled = false;
   export let jumpTarget = false;
   export let hasDatetimeColumn = false;
+  export let mixedTimeColumns: ReadonlySet<string> | undefined = undefined;
   export let hiddenColumns: ReadonlySet<string> | undefined = undefined;
   export let largePage = false;
   export let showLargeNotice = false;
@@ -35,13 +36,16 @@
   export let focusColumn: (index: number) => void;
   export let openCellMenu: (event: MouseEvent | KeyboardEvent, row: CachedRow, column?: string) => void;
   export let columnTab: (event: KeyboardEvent, index: number, position: number) => void;
-  const rowHasNearbyTimestamp = (cells: CachedRow['cells'], hidden: ReadonlySet<string> | undefined) => {
+  const rowHasNearbyTimestamp = (cells: CachedRow['cells'], hidden?: ReadonlySet<string>, mixed?: ReadonlySet<string>) => {
+    if (mixed) {
+      for (const column of mixed) if (!Object.hasOwn(cells, column)) return true;
+    }
     for (const column in cells) {
       if (Object.hasOwn(cells, column) && isVisibleNearbyTimestamp(column, cells[column], hidden)) return true;
     }
     return false;
   };
-  $: hasNearbyTime = row && (hasDatetimeColumn || rowHasNearbyTimestamp(row.cells, hiddenColumns));
+  $: hasNearbyTime = row && (hasDatetimeColumn || rowHasNearbyTimestamp(row.cells, hiddenColumns, mixedTimeColumns));
   $: selectedFlag = normalizeFlag(row?.flag);
   const activationIdentity = (target: EventTarget | null) => ({
     projectId, rowIndex: row?.row_index ?? null,
