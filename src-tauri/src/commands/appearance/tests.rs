@@ -43,6 +43,15 @@ fn webp_container(chunks: &[u8]) -> Vec<u8> {
     bytes
 }
 
+#[track_caller]
+fn assert_webp_rejected(bytes: &[u8], reason: &str) {
+    // Check the container first so a regression cannot send forged sizes to the codec.
+    let error = validate_webp_container(bytes, MAX_INPUT_PIXELS, MAX_INPUT_EDGE).unwrap_err();
+    assert!(error.contains(reason), "{error}");
+    let error = prepare(bytes).err().expect("invalid WebP was accepted");
+    assert!(error.contains(reason), "{error}");
+}
+
 #[test]
 fn png_jpeg_and_webp_are_normalized_to_static_managed_images() {
     for format in [ImageFormat::Png, ImageFormat::Jpeg, ImageFormat::WebP] {
@@ -140,17 +149,12 @@ fn oversized_header_and_animated_png_are_rejected_before_pixel_decode() {
 #[test]
 fn animated_webp_is_rejected_without_decoding_frames() {
     let still = fixture(ImageFormat::WebP);
-    let mut body = b"WEBP".to_vec();
-    body.extend_from_slice(&webp_chunk(b"VP8X", &[2, 0, 0, 0, 23, 0, 0, 11, 0, 0]));
-    body.extend_from_slice(&webp_chunk(b"ANIM", &[0, 0, 0, 0, 0, 0]));
+    let mut chunks = webp_chunk(b"VP8X", &[2, 0, 0, 0, 23, 0, 0, 11, 0, 0]);
+    chunks.extend_from_slice(&webp_chunk(b"ANIM", &[0; 6]));
     let mut frame = vec![0, 0, 0, 0, 0, 0, 23, 0, 0, 11, 0, 0, 1, 0, 0, 0];
     frame.extend_from_slice(&still[12..]);
-    body.extend_from_slice(&webp_chunk(b"ANMF", &frame));
-    let mut animated = b"RIFF".to_vec();
-    animated.extend_from_slice(&(body.len() as u32).to_le_bytes());
-    animated.extend_from_slice(&body);
-    let error = prepare(&animated).err().unwrap();
-    assert!(error.contains("Animated WebP"), "{error}");
+    chunks.extend_from_slice(&webp_chunk(b"ANMF", &frame));
+    assert_webp_rejected(&webp_container(&chunks), "Animated WebP");
 }
 
 #[test]
@@ -162,11 +166,7 @@ fn webp_metadata_lengths_are_checked_before_the_codec_reads_them() {
         chunks.extend_from_slice(&0xffff_ff00u32.to_le_bytes());
         let bytes = webp_container(&chunks);
         assert_eq!(bytes.len(), 52);
-        // Check the allocation-free preflight first. If it regresses, fail here
-        // without letting the codec request the forged multi-gigabyte buffer.
-        let error = validate_webp_container(&bytes, MAX_INPUT_PIXELS, MAX_INPUT_EDGE).unwrap_err();
-        assert!(error.contains("RIFF"), "{error}");
-        assert!(prepare(&bytes).err().unwrap().contains("RIFF"));
+        assert_webp_rejected(&bytes, "RIFF");
     }
 }
 
@@ -181,11 +181,7 @@ fn unflagged_webp_animation_chunks_cannot_import_unbounded_nested_metadata() {
         chunks.extend_from_slice(&webp_chunk(kind, &nested));
         let bytes = webp_container(&chunks);
         assert_eq!(bytes.len(), 76);
-        // ANMF subchunks are inspected by the codec even when VP8X says the
-        // image is static. Fail here before a regression could allocate EXIF.
-        let error = validate_webp_container(&bytes, MAX_INPUT_PIXELS, MAX_INPUT_EDGE).unwrap_err();
-        assert!(error.contains("Animated WebP"), "{error}");
-        assert!(prepare(&bytes).err().unwrap().contains("Animated WebP"));
+        assert_webp_rejected(&bytes, "Animated WebP");
     }
 }
 
@@ -212,7 +208,7 @@ fn webp_rejects_truncated_headers_padding_and_unvalidated_trailing_chunks() {
 #[test]
 fn webp_checks_embedded_frame_geometry_before_allocating_decoder_buffers() {
     for lossless in [false, true] {
-        let mut chunks = webp_chunk(b"VP8X", &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let mut chunks = webp_chunk(b"VP8X", &[0; 10]);
         let frame = if lossless {
             let header = (16_383u32 - 1) | ((16_383u32 - 1) << 14);
             let mut data = vec![0x2f];
@@ -225,21 +221,13 @@ fn webp_checks_embedded_frame_geometry_before_allocating_decoder_buffers() {
             webp_chunk(b"VP8 ", &data)
         };
         chunks.extend_from_slice(&frame);
-        let bytes = webp_container(&chunks);
-        // As above, fail before entering the codec if the guard ever regresses.
-        let error = validate_webp_container(&bytes, MAX_INPUT_PIXELS, MAX_INPUT_EDGE).unwrap_err();
-        assert!(error.contains("32 million"), "{error}");
-        assert!(prepare(&bytes).err().unwrap().contains("32 million"));
+        assert_webp_rejected(&webp_container(&chunks), "32 million");
     }
 
     let still = fixture(ImageFormat::WebP);
-    let mut chunks = webp_chunk(b"VP8X", &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let mut chunks = webp_chunk(b"VP8X", &[0; 10]);
     chunks.extend_from_slice(&still[12..]);
-    let bytes = webp_container(&chunks);
-    assert!(prepare(&bytes)
-        .err()
-        .unwrap()
-        .contains("do not match its canvas"));
+    assert_webp_rejected(&webp_container(&chunks), "do not match its canvas");
 }
 
 #[test]

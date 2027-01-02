@@ -8,14 +8,36 @@ fn definition(pattern: &str, capture: Option<&str>) -> FormatDefinition {
     .unwrap()
 }
 
-fn ip_pattern_before_sentence_periods(definition: &FormatDefinition) -> String {
-    definition
-        .pattern
-        .replace(r#"|\.(?:\z|[\s"')\]}>;,!?])"#, "")
-        .replace(
-            r"|[0-9A-Fa-f]{0,4}:(?:[0-9A-Fa-f:.]*[0-9A-Fa-f:])?",
-            r"|[0-9A-Fa-f]{0,4}:[0-9A-Fa-f:.]*",
-        )
+fn builtin(id: &str) -> &'static FormatDefinition {
+    catalog::definitions()
+        .unwrap()
+        .iter()
+        .find(|d| d.id == id)
+        .unwrap()
+}
+
+fn check_copy(id: &str, text: &str, expected: &[&str]) -> CompiledFormat {
+    let mut definition = builtin(id).clone();
+    definition.id = "copy".into();
+    check(&definition, text, expected)
+}
+
+fn check(definition: &FormatDefinition, text: &str, expected: &[&str]) -> CompiledFormat {
+    let matcher = CompiledFormat::new(definition).unwrap();
+    let found = matcher.occurrences(text).collect::<Vec<_>>();
+    assert_eq!(
+        found.iter().map(|hit| hit.value).collect::<Vec<_>>(),
+        expected,
+        "{}: {text}",
+        definition.id
+    );
+    for hit in found {
+        assert_eq!(&text[hit.start..hit.end], hit.value);
+        assert!(matcher
+            .has_match_with_check(text, Some(hit.value), &mut || Ok(()))
+            .unwrap());
+    }
+    matcher
 }
 
 #[test]
@@ -73,51 +95,22 @@ fn capture_groups_do_not_reuse_words_consumed_by_the_match() {
     assert!(!matcher.has_match(text, Some("beta")));
 }
 
-mod url_snapshots;
-
-fn assert_obsolete_pattern(definition: &FormatDefinition) {
-    let error = CompiledFormat::new(definition).unwrap_err().to_string();
-    assert!(error.contains("obsolete built-in definition"), "{error}");
-    assert!(
-        error.contains("Recreate this rule or extraction"),
-        "{error}"
-    );
-}
-
 mod fields;
+mod obsolete;
 
 #[test]
 fn builtin_ipv6_matches_colon_delimited_brackets_without_accepting_bare_suffixes() {
-    let current: FormatDefinition =
-        serde_json::from_str(include_str!("../../../../definitions/formats/ipv6.json")).unwrap();
-    let mut previous = current.clone();
-    previous.pattern = ip_pattern_before_sentence_periods(&current).replacen(
-        r"[^\p{L}\p{N}_.%/\[\]]",
-        r"[^\p{L}\p{N}_:.%/\[\]]",
-        1,
-    );
-    previous.examples = None;
-    assert_obsolete_pattern(&previous);
-    {
-        let matcher = CompiledFormat::new(&current).unwrap();
-        let text = "destination:[2001:db8::1]:443, dest:[::] plain=::1 invalid=12345::1";
-        assert_eq!(
-            matcher
-                .occurrences(text)
-                .map(|found| found.value)
-                .collect::<Vec<_>>(),
-            ["[2001:db8::1]:443", "[::]", "::1"],
-        );
-        for malformed in [
-            "dst:2001:db8::1 invalid=12345::1",
-            "outside=:::[::1]",
-            "outside=2001:db8::[::1]",
-            "outside=2001:db8:[::1]",
-            "outside=fe80::1%eth0:[::1]",
-            "outside=[2001:db8::1]:[::1]",
-        ] {
-            assert!(!matcher.has_match(malformed, None), "{malformed}");
-        }
+    let text = "destination:[2001:db8::1]:443, dest:[::] plain=::1 invalid=12345::1";
+    let matcher = check(builtin("ipv6"), text, &["[2001:db8::1]:443", "[::]", "::1"]);
+    for malformed in [
+        "dst:2001:db8::1 invalid=12345::1",
+        "outside=:::[::1]",
+        "outside=2001:db8::[::1]",
+        "outside=2001:db8:[::1]",
+        "outside=fe80::1%eth0:[::1]",
+        "outside=[2001:db8::1]:[::1]",
+    ] {
+        assert!(!matcher.has_match(malformed, None), "{malformed}");
     }
     let mut custom = definition(r":(?P<value>2001:db8::1)", Some("value"));
     custom.id = "ipv6".into();
@@ -128,77 +121,47 @@ fn builtin_ipv6_matches_colon_delimited_brackets_without_accepting_bare_suffixes
 
 #[test]
 fn url_ip_hosts_stop_before_paths_but_standalone_cidr_stays_intact() {
-    for (source, host, endpoint, cidr) in [
+    for (id, host, endpoint, cidr) in [
+        ("ipv4", "192.0.2.1", "192.0.2.1:443", "192.0.2.1/24"),
         (
-            include_str!("../../../../definitions/formats/ipv4.json"),
-            "192.0.2.1",
-            "192.0.2.1:443",
-            "192.0.2.1/24",
-        ),
-        (
-            include_str!("../../../../definitions/formats/ipv6.json"),
+            "ipv6",
             "[2001:db8::1]",
             "[2001:db8::1]:443",
             "2001:db8::/64",
         ),
     ] {
-        let mut definition: FormatDefinition = serde_json::from_str(source).unwrap();
-        definition.id = "copied-ip".into();
-        let matcher = CompiledFormat::new(&definition).unwrap();
         let urls = format!(
             "→ https://{host}/24?format=json,http://{endpoint}/login HXXPS[:]//user@{host}/"
         );
-        assert!(matcher.has_match(&urls, Some(host)));
-        assert!(!matcher.has_match(&urls, Some(cidr)));
         let text = format!(
             "{urls} {cidr} {host}/bad https://{host}:65536/ url=https://{endpoint}|user=me@{host}/test"
         );
-        let hits = matcher.occurrences(&text).collect::<Vec<_>>();
-        assert_eq!(
-            hits.iter().map(|hit| hit.value).collect::<Vec<_>>(),
-            [host, endpoint, host, cidr, endpoint]
-        );
-        for hit in hits {
-            assert_eq!(&text[hit.start..hit.end], hit.value);
-        }
+        let matcher = check_copy(id, &text, &[host, endpoint, host, cidr, endpoint]);
+        assert!(matcher.has_match(&urls, Some(host)));
+        assert!(!matcher.has_match(&urls, Some(cidr)));
     }
 }
 
 #[test]
 fn builtin_ip_periods_keep_sentence_boundaries_without_rescuing_malformed_suffixes() {
-    for (source, text, expected) in [
+    for (id, text, expected) in [
         (
-            include_str!("../../../../definitions/formats/ipv4.json"),
+            "ipv4",
             "宛先 192.0.2.1. dst (192.0.2.1:443.) CIDR 192[.]0[.]2[.]0/24.",
             ["192.0.2.1", "192.0.2.1:443", "192[.]0[.]2[.]0/24"],
         ),
         (
-            include_str!("../../../../definitions/formats/ipv6.json"),
+            "ipv6",
             "宛先 2001:db8::1. dst ([fe80::1%eth0]:443.) CIDR 2001:db8::/32.",
             ["2001:db8::1", "[fe80::1%eth0]:443", "2001:db8::/32"],
         ),
     ] {
-        let current: FormatDefinition = serde_json::from_str(source).unwrap();
-        let previous = FormatDefinition {
-            pattern: ip_pattern_before_sentence_periods(&current),
-            examples: None,
-            ..current.clone()
-        };
-        assert_obsolete_pattern(&previous);
-        {
-            let matcher = CompiledFormat::new(&current).unwrap();
-            let found = matcher.occurrences(text).collect::<Vec<_>>();
-            assert_eq!(
-                found.iter().map(|hit| hit.value).collect::<Vec<_>>(),
-                expected
-            );
-            for hit in found {
-                assert_eq!(&text[hit.start..hit.end], hit.value);
-                assert_eq!(&text[hit.end..hit.end + 1], ".");
-                for suffix in [".9", "..", "./24", ".:80", ".local", ".[.]5"] {
-                    let malformed = format!("value={}{suffix}", hit.value);
-                    assert!(!matcher.has_match(&malformed, None), "{malformed}");
-                }
+        let matcher = check(builtin(id), text, &expected);
+        for hit in matcher.occurrences(text) {
+            assert_eq!(&text[hit.end..hit.end + 1], ".");
+            for suffix in [".9", "..", "./24", ".:80", ".local", ".[.]5"] {
+                let malformed = format!("value={}{suffix}", hit.value);
+                assert!(!matcher.has_match(&malformed, None), "{malformed}");
             }
         }
     }
@@ -208,7 +171,7 @@ fn builtin_ip_periods_keep_sentence_boundaries_without_rescuing_malformed_suffix
 fn builtin_paths_preserve_whitespace_inside_matching_quotes() {
     let cases = [
         (
-            include_str!("../../../../definitions/formats/windows-path.json"),
+            "windows-path",
             r#"Opened "C:\Program Files\Vendor\Logs" and 'D:\Case Files\archive' and C:\Temp\logs."#,
             [
                 r"C:\Program Files\Vendor\Logs",
@@ -218,7 +181,7 @@ fn builtin_paths_preserve_whitespace_inside_matching_quotes() {
             r"C:\Program",
         ),
         (
-            include_str!("../../../../definitions/formats/unc-path.json"),
+            "unc-path",
             r#"Copied "\\fileserver\shared reports\archive" and '\\other\share\case notes' and \\host\share\report.txt"#,
             [
                 r"\\fileserver\shared reports\archive",
@@ -228,7 +191,7 @@ fn builtin_paths_preserve_whitespace_inside_matching_quotes() {
             r"\\fileserver\shared",
         ),
         (
-            include_str!("../../../../definitions/formats/posix-path.json"),
+            "posix-path",
             r#"Wrote "/home/alice/case notes/report.txt" and '/var/log/調査 notes' and /tmp/log"#,
             [
                 "/home/alice/case notes/report.txt",
@@ -238,35 +201,15 @@ fn builtin_paths_preserve_whitespace_inside_matching_quotes() {
             "/home/alice/case",
         ),
     ];
-    for (source, text, expected, truncated) in cases {
-        let definition: FormatDefinition = serde_json::from_str(source).unwrap();
-        let mut previous = definition.clone();
-        previous.examples = None;
-        previous.pattern = definition.pattern.replace(r#"\s"'<>|,;"#, r#"\s"',;"#);
-        assert_obsolete_pattern(&previous);
-        let matcher = CompiledFormat::new(&definition).unwrap();
-        let found = matcher.occurrences(text).collect::<Vec<_>>();
-        assert_eq!(
-            found.iter().map(|hit| hit.value).collect::<Vec<_>>(),
-            expected,
-        );
-        for hit in found {
-            assert_eq!(&text[hit.start..hit.end], hit.value);
-            assert!(matcher
-                .has_match_with_check(text, Some(hit.value), &mut || Ok(()))
-                .unwrap());
-        }
+    for (id, text, expected, truncated) in cases {
+        let matcher = check(builtin(id), text, &expected);
         assert!(!matcher.has_match(text, Some(truncated)));
     }
 }
 
 #[test]
 fn builtin_path_quotes_do_not_join_unterminated_or_non_path_values() {
-    let definition = serde_json::from_str(include_str!(
-        "../../../../definitions/formats/posix-path.json"
-    ))
-    .unwrap();
-    let matcher = CompiledFormat::new(&definition).unwrap();
+    let matcher = CompiledFormat::new(builtin("posix-path")).unwrap();
     let text = "\"/tmp/first partial'\nsecond text\"";
     assert!(!matcher.has_match(text, Some("/tmp/first partial")));
     assert!(!matcher.has_match(text, Some("/tmp/first partial'\nsecond text")));
@@ -281,34 +224,21 @@ fn builtin_path_quotes_do_not_join_unterminated_or_non_path_values() {
 
 #[test]
 fn builtin_mac_matches_colon_delimited_labels_without_salvaging_long_addresses() {
-    let current: FormatDefinition =
-        serde_json::from_str(include_str!("../../../../definitions/formats/mac.json")).unwrap();
-    let mut previous = current.clone();
-    previous.pattern = previous
-        .pattern
-        .replacen(r"[^\p{L}\p{N}_.\-]", r"[^\p{L}\p{N}_.:\-]", 1);
-    previous.examples = None;
-    assert_obsolete_pattern(&previous);
-    {
-        let matcher = CompiledFormat::new(&current).unwrap();
-        let text = "srcmac:00:1A:2b:3C:4d:5E,dst=AA-BB-CC-DD-EE-FF 抽出:001a.2b3c.4d5e";
-        assert_eq!(
-            matcher
-                .occurrences(text)
-                .map(|hit| hit.value)
-                .collect::<Vec<_>>(),
-            ["00:1A:2b:3C:4d:5E", "AA-BB-CC-DD-EE-FF", "001a.2b3c.4d5e"],
-        );
-        for invalid in [
-            "00:11:22:33:44:55:66",
-            "srcmac:00:11:22:33:44:55:66",
-            "srcmac:00:11-22:33:44:55",
-            "12345:00:11:22:33:44:55",
-            "00-11-22-33-44-55:AA:BB:CC:DD:EE:FF",
-            "srcmac::00:11:22:33:44:55",
-        ] {
-            assert!(!matcher.has_match(invalid, None), "{invalid}");
-        }
+    let text = "srcmac:00:1A:2b:3C:4d:5E,dst=AA-BB-CC-DD-EE-FF 抽出:001a.2b3c.4d5e";
+    let matcher = check(
+        builtin("mac"),
+        text,
+        &["00:1A:2b:3C:4d:5E", "AA-BB-CC-DD-EE-FF", "001a.2b3c.4d5e"],
+    );
+    for invalid in [
+        "00:11:22:33:44:55:66",
+        "srcmac:00:11:22:33:44:55:66",
+        "srcmac:00:11-22:33:44:55",
+        "12345:00:11:22:33:44:55",
+        "00-11-22-33-44-55:AA:BB:CC:DD:EE:FF",
+        "srcmac::00:11:22:33:44:55",
+    ] {
+        assert!(!matcher.has_match(invalid, None), "{invalid}");
     }
 }
 
@@ -421,21 +351,10 @@ fn invalid_definitions_and_examples_are_rejected_before_use() {
 
 #[test]
 fn builtin_ipv4_preserves_all_addresses_and_rejects_invalid_boundaries() {
-    let root = std::env::temp_dir().join(format!("trivium-format-test-{}", uuid::Uuid::new_v4()));
-    let entries = list_formats(&root).unwrap().entries;
-    let ipv4 = CompiledFormat::new(
-        &entries
-            .iter()
-            .find(|entry| entry.definition.id == "ipv4")
-            .unwrap()
-            .definition,
-    )
-    .unwrap();
-    assert_eq!(
-        ipv4.occurrences("src:10.0.0.1,8.8.8.8:443")
-            .map(|value| value.value)
-            .collect::<Vec<_>>(),
-        ["10.0.0.1", "8.8.8.8:443"]
+    let ipv4 = check(
+        builtin("ipv4"),
+        "src:10.0.0.1,8.8.8.8:443",
+        &["10.0.0.1", "8.8.8.8:443"],
     );
     assert!(!ipv4.has_match("256.1.2.3 1.2.3.4.5 001.2.3.4", None));
     for address in [
@@ -454,5 +373,4 @@ fn builtin_ipv4_preserves_all_addresses_and_rejects_invalid_boundaries() {
     ] {
         assert_eq!(ipv4.occurrences(address).next().unwrap().value, address);
     }
-    let _ = std::fs::remove_dir_all(root);
 }

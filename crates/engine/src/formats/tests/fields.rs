@@ -1,28 +1,4 @@
-use super::{catalog, CompiledFormat};
-
-fn check(id: &str, text: &str, expected: &[&str]) -> CompiledFormat {
-    let mut definition = catalog::definitions()
-        .unwrap()
-        .iter()
-        .find(|d| d.id == id)
-        .unwrap()
-        .clone();
-    definition.id = "copy".into();
-    let matcher = CompiledFormat::new(&definition).unwrap();
-    let found = matcher.occurrences(text).collect::<Vec<_>>();
-    assert_eq!(
-        found.iter().map(|hit| hit.value).collect::<Vec<_>>(),
-        expected,
-        "{id}: {text}"
-    );
-    for hit in found {
-        assert_eq!(&text[hit.start..hit.end], hit.value);
-        assert!(matcher
-            .has_match_with_check(text, Some(hit.value), &mut || Ok(()))
-            .unwrap());
-    }
-    matcher
-}
+use super::{builtin, check, check_copy, CompiledFormat};
 
 #[test]
 fn arrows_separate_values_without_splitting_hyphens_or_angle_wrapped_fields() {
@@ -45,9 +21,9 @@ fn arrows_separate_values_without_splitting_hyphens_or_angle_wrapped_fields() {
             r"HKLM\Software\Example",
         ),
     ] {
-        check(id, &format!("接続 {a}->{b}<-{a}<->{b}"), &[a, b, a, b]);
+        check_copy(id, &format!("接続 {a}->{b}<-{a}<->{b}"), &[a, b, a, b]);
     }
-    check(
+    check_copy(
         "registry-path",
         r"<HKCU\Software\Case Notes-> HKCU\Software\One -> HKLM\Software\Two",
         &[
@@ -56,7 +32,7 @@ fn arrows_separate_values_without_splitting_hyphens_or_angle_wrapped_fields() {
             r"HKLM\Software\Two",
         ],
     );
-    check(
+    check_copy(
         "ipv4",
         r#"<msg data="192.0.2.1->192.0.2.2->192.0.2.5"/> latency<10 192.0.2.3<-192.0.2.4 latency>10"#,
         &[
@@ -68,7 +44,7 @@ fn arrows_separate_values_without_splitting_hyphens_or_angle_wrapped_fields() {
         ],
     );
     let encoded = "U2FtcGxlIGVuY29kZWQgZm9yZW5zaWMgdGV4dCBjb250ZW50Lg==";
-    check("base64", &format!("<payload: {encoded}>end"), &[encoded]);
+    check_copy("base64", &format!("<payload: {encoded}>end"), &[encoded]);
     let mut custom = super::definition(r"(?P<value>a->b)", Some("value"));
     custom.id = "url".into();
     assert!(CompiledFormat::new(&custom)
@@ -87,7 +63,7 @@ fn builtin_email_quotes_keep_inner_punctuation_and_exact_offsets() {
         "https://example.net/people/one+two@example.org https://example.net/?to=a/b@example.org ",
         "https://example.net/?next=https://a.example/u/bob@example.org&to=second@example.org",
     );
-    let matcher = check(
+    let matcher = check_copy(
         "email",
         text,
         &[
@@ -190,34 +166,28 @@ fn builtin_urls_keep_nested_components_and_return_unmodified_evidence() {
         "https://example.org/incomplete_",
         "https://last.example.org/ok",
     ];
-    let matcher = check("url", text, &expected);
+    let matcher = check_copy("url", text, &expected);
     assert!(!matcher.has_match(text, Some("https://example.org/wiki/Topic_")));
     assert!(!matcher.has_match(text, Some("https://nested.example.org/path")));
 }
 
 #[test]
 fn a_url_inside_an_unmatched_scheme_keeps_its_original_closing_boundary() {
-    let definition =
-        serde_json::from_str(include_str!("../../../../../definitions/formats/url.json")).unwrap();
-    let matcher = CompiledFormat::new(&definition).unwrap();
     let text = "prefixhttps://example.org/a/(alpha(https://inner.example.org/page)) https://other.example.org/topic_(a_(b))";
-    let found = matcher
-        .occurrences(text)
-        .map(|hit| hit.value)
-        .collect::<Vec<_>>();
-    assert_eq!(
-        found,
-        [
+    let matcher = check(
+        builtin("url"),
+        text,
+        &[
             "https://inner.example.org/page",
-            "https://other.example.org/topic_(a_(b))"
-        ]
+            "https://other.example.org/topic_(a_(b))",
+        ],
     );
     assert!(!matcher.has_match(text, Some("https://inner.example.org/page)")));
 }
 
 #[test]
 fn path_fields_split_only_unquoted_assignments_to_another_path() {
-    check(
+    check_copy(
         "registry-path",
         r#"src=HKCU\Software\Case Notes, dst=HKLM\Software\System;fields[copy]:'HKU\A, dst=HKLM\B'|HKCU\A,B;flag=a=b"#,
         &[
@@ -227,7 +197,7 @@ fn path_fields_split_only_unquoted_assignments_to_another_path() {
             r"HKCU\A,B;flag=a=b",
         ],
     );
-    check(
+    check_copy(
         "posix-path",
         r#"cwd='/' src=/tmp/a,dst=/etc/passwd、退避:/var/log/二;next="/tmp/a,dst=/tmp/b" /tmp/a,b;tag=x note='end'"#,
         &[
@@ -238,7 +208,7 @@ fn path_fields_split_only_unquoted_assignments_to_another_path() {
             "/tmp/a,b;tag=x",
         ],
     );
-    check(
+    check_copy(
         "windows-path",
         r#"src=C:\Temp\a,b;v=1,env=HKEY_FAKE\notes.txt,dst="C:\,Temp\O'Brien; dst=HKLM\Other""#,
         &[
@@ -250,7 +220,7 @@ fn path_fields_split_only_unquoted_assignments_to_another_path() {
 
 #[test]
 fn path_lists_keep_internal_punctuation_and_exact_spans() {
-    check(
+    check_copy(
         "posix-path",
         r#"日本 /var/log/auth.log,/var/log/audit.log;/tmp/一, /tmp/二 (/tmp/a(1)) [/tmp/a,b] /tmp/a;b "/tmp/a,/tmp/b" '/tmp/x,' "#,
         &[
@@ -265,7 +235,7 @@ fn path_lists_keep_internal_punctuation_and_exact_spans() {
             "/tmp/x,",
         ],
     );
-    check(
+    check_copy(
         "posix-path",
         r#"(/a,/b,/c) (/tmp/test(2)), /tmp/x(y) "/tmp/a,/tmp/b" "#,
         &[
@@ -277,7 +247,7 @@ fn path_lists_keep_internal_punctuation_and_exact_spans() {
             "/tmp/a,/tmp/b",
         ],
     );
-    check(
+    check_copy(
         "windows-path",
         r#"Opened (C:\Temp\data) C:\Temp\data, file=note.txt C:\Temp\a,b.txt "C:\Temp\a, file=note.txt""#,
         &[
@@ -287,7 +257,7 @@ fn path_lists_keep_internal_punctuation_and_exact_spans() {
             r"C:\Temp\a, file=note.txt",
         ],
     );
-    check(
+    check_copy(
         "unc-path",
         r#"[\\host\share\dir] \\host\share\data; file=note.txt "\\host\share\dir)""#,
         &[
@@ -296,4 +266,26 @@ fn path_lists_keep_internal_punctuation_and_exact_spans() {
             r"\\host\share\dir)",
         ],
     );
+}
+
+#[test]
+fn url_paths_keep_punctuation() {
+    let text = concat!(
+        "URLs: https://example.org/records;view=full;hxxps[:]//other[.]example/red,blue.csv ",
+        "https://例え.テスト/(O'Reilly,https://inside.example/a) ",
+        "https://example.org/owners'/reports 'https://example.org/owners' /reports ",
+        "https://example.org/open?next=/owners'/reports,https://example.org/manual#sections'/links ",
+        "'https://example.org/open?next=/owners' /reports",
+    );
+    let expected = [
+        "https://example.org/records;view=full",
+        "hxxps[:]//other[.]example/red,blue.csv",
+        "https://例え.テスト/(O'Reilly,https://inside.example/a)",
+        "https://example.org/owners'/reports",
+        "https://example.org/owners",
+        "https://example.org/open?next=/owners'/reports",
+        "https://example.org/manual#sections'/links",
+        "https://example.org/open?next=/owners",
+    ];
+    check(builtin("url"), text, &expected);
 }
