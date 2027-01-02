@@ -253,6 +253,42 @@ test("session restores bypass disk while preserving read-only view protection", 
   workspace.dispose();
 });
 
+test("a tab cannot restore rules for missing columns through Back or Forward", async () => {
+  const { workspace, view, notices } = setup();
+  const current = detail("view-test");
+  const original = { ...current, columns: ["c1", "removed"] };
+  workspace.projectDetail.set(original);
+  const record = () => workspace.recordAppliedCondition(0, get(workspace.conditionTree), 0);
+  workspace.filterByValue("c1", "previous");
+  record();
+  const previous = get(workspace.conditionTree);
+  workspace.filterByValue("removed", "before");
+  record();
+  workspace.removeNode(get(workspace.conditionTree).children.at(-1)!.id);
+  workspace.patchCondition(previous.children[0].id, { value: "current" });
+  record();
+  workspace.filterByValue("removed", "after");
+  record();
+  const stale = view.snapshotSession()!;
+  workspace.goBack();
+  workspace.restoreViewConditions(get(workspace.historyRestore)!.tree);
+  const tab = view.snapshotSession()!;
+  assert.equal((await view.loadSavedView(original, tab, () => true))?.session?.history, tab.history);
+
+  const restored = (await view.loadSavedView(current, tab, () => true))!;
+  assert.deepEqual(restored.saved?.condition, tab.view.condition);
+  workspace.restoreHistory(restored.session!.history);
+  assert.equal(get(workspace.canGoForward), false);
+  workspace.goBack();
+  assert.deepEqual(get(workspace.historyRestore)?.tree, previous);
+  assert.equal(view.canFlush("view-test"), true);
+  assert.match(notices[0], /history/);
+
+  assert.deepEqual(await view.loadSavedView(current, stale, () => true), { saved: null, session: null });
+  assert.equal(view.canFlush("view-test"), false);
+  workspace.dispose();
+});
+
 test("Reload only replaces a clean tab when a different saved revision can be read", async () => {
   const id = "reload";
   let disk: LoadViewStateResult = { status: "ok", revision: "one", state: saved() };

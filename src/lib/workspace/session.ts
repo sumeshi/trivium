@@ -30,6 +30,7 @@ export interface ViewSaveFeedback {
 export interface WorkspaceSession {
   projectId: string;
   view: ViewState;
+  sourceColumns: readonly string[];
   rowSelection: RowSelection;
   selectionSignature: string;
   qualifiedSearch?: string;

@@ -1,7 +1,7 @@
 import { isCellKind } from "../ipcValues.ts";
 import type { ViewState } from "../types";
 import { isCompareOp, rootGroup, type EditorGroup, type EditorNode } from "../stores/condition.ts";
-import type { SavedView } from "./viewState";
+import type { History, SavedView } from "./viewState";
 import { isFlagFilterValue } from "../filters/flagFilters.ts";
 import { orderSearchColumns, sameColumnOrder } from "../filters/searchScope.ts";
 import { isColumnDisplayFormat } from "../columns/columnDisplay.ts";
@@ -63,6 +63,16 @@ function conditionTree(value: unknown, known: ReadonlySet<string>): EditorGroup 
     return null;
   }
   return value;
+}
+
+/** Back and Forward can mention columns no longer used in the current view. */
+export function historyForColumns(history: History, columns: readonly string[]): History | null {
+  const known = new Set(columns);
+  const entries = history.entries.filter(({ condition, groupFilter }) =>
+    conditionTree(condition, known) && !groupFilter?.selection.columns.some(id => !known.has(id)));
+  if (entries.length === history.entries.length) return history;
+  const index = entries.indexOf(history.entries[history.index]);
+  return index < 0 ? null : { entries, index };
 }
 
 function strings(value: unknown): value is string[] {

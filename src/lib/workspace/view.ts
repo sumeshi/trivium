@@ -4,10 +4,11 @@ import type { LoadProjectResponse, LoadViewStateResult, ViewState } from "../typ
 import type { WorkspaceController } from "./controller";
 import type { ViewSaveFeedback, ViewSaveNotice, ViewWriter, WorkspaceSession, WorkspaceViewport } from "./session";
 import { readScrollTop } from "../table/tableViewport.ts";
-import { cloneTree, type SavedView } from "./viewState.ts";
+import { cloneTree, emptyHistory, type SavedView } from "./viewState.ts";
 import { saveWorkspaceView, waitForWorkspaceSave } from "./session.ts";
 import { rootGroup } from "../stores/condition.ts";
-import { restoreView } from "./viewStateMapping.ts";
+import { historyForColumns, restoreView } from "./viewStateMapping.ts";
+import { sameColumnOrder } from "../filters/searchScope.ts";
 import { pruneGroupGranularities, type SavedGroupPanel } from "../analysis/grouping.ts";
 
 interface ViewOptions {
@@ -123,7 +124,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     const view = buildViewState(viewport.logicalRow);
     workspace.rememberOffset(viewport.logicalRow);
     const session: WorkspaceSession = {
-      projectId, view, rowSelection: get(workspace.rowSelection),
+      projectId, view, sourceColumns: get(workspace.sourceColumns), rowSelection: get(workspace.rowSelection),
       selectionSignature: viewport.signature, history: workspace.snapshotHistory(),
       qualifiedSearch: get(workspace.qualifiedSearch),
       ...(queryError?.cancelled ? { cancelledSearchPage: queryError.page } : {}),
@@ -245,10 +246,19 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
         notify("Saved view settings are invalid. This session will not overwrite them.");
       }
     }
-    const saved = session && restoreView(session.view, detail.columns);
-    if (session && !saved) {
+    if (!session) return { saved: null, session: null };
+    const saved = restoreView(session.view, detail.columns);
+    if (!saved) {
       writable = false;
       notify("Tab view settings are invalid. This session will not overwrite them.");
+      return { saved: null, session: null };
+    }
+    if (!sameColumnOrder(session.sourceColumns, detail.columns)) {
+      const history = historyForColumns(session.history, detail.columns);
+      if (history !== session.history) {
+        notify("Some Rules history was skipped because the project's columns changed.");
+        session = { ...session, history: history ?? emptyHistory(saved.condition, saved.logicalRow) };
+      }
     }
     return { saved, session };
   };
