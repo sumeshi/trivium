@@ -17,13 +17,13 @@ function uniqueId(id: unknown, ids: Set<string>): boolean {
   return true;
 }
 
-function isNode(value: unknown, ids: Set<string>): value is EditorNode {
+function isNode(value: unknown, ids: Set<string>, isColumn: (id: unknown) => boolean): value is EditorNode {
   if (!isRecord(value) || !uniqueId(value.id, ids)) {
     return false;
   }
   if (value.type === "condition") {
     return (
-      typeof value.column === "string" &&
+      (value.column === "" || isColumn(value.column)) &&
       isCompareOp(value.op) &&
       typeof value.value === "string" &&
       typeof value.negated === "boolean" &&
@@ -35,19 +35,20 @@ function isNode(value: unknown, ids: Set<string>): value is EditorNode {
     );
   }
   if (value.type === "format") {
-    return strings(value.columns) && isFormatDefinition(value.format)
+    return Array.isArray(value.columns) && value.columns.every(isColumn) && isFormatDefinition(value.format)
       && typeof value.negated === "boolean" && (value.equals === undefined || typeof value.equals === "string");
   }
   if (value.type === "tag") {
     return typeof value.tag === "string" && typeof value.negated === "boolean";
   }
   if (value.type === "group") {
+    if (isRecord(value.period) && "column" in value.period && !isColumn(value.period.column)) return false;
     return (
       (value.kind === "and" || value.kind === "or") &&
       typeof value.collapsed === "boolean" &&
       (value.literalEmpty === undefined || value.literalEmpty === true) &&
       Array.isArray(value.children) &&
-      value.children.every((child) => isNode(child, ids)) &&
+      value.children.every((child) => isNode(child, ids, isColumn)) &&
       (value.snippets === undefined || (Array.isArray(value.snippets)
         && (value.snippets.length === 0 || value.id === "root") && value.snippets.every(snippet =>
         isRecord(snippet) && uniqueId(snippet.id, ids) && isFormatDefinition(snippet.format))))
@@ -56,8 +57,9 @@ function isNode(value: unknown, ids: Set<string>): value is EditorNode {
   return false;
 }
 
-function conditionTree(value: unknown): EditorGroup | null {
-  if (!isNode(value, new Set()) || value.type !== "group" || value.id !== "root") {
+function conditionTree(value: unknown, known: ReadonlySet<string>): EditorGroup | null {
+  const isColumn = (id: unknown) => typeof id === "string" && known.has(id);
+  if (!isNode(value, new Set(), isColumn) || value.type !== "group" || value.id !== "root") {
     return null;
   }
   return value;
@@ -93,11 +95,11 @@ export function restoreView(
   }
   const { columnFormats, ...view } = value;
   if (columnFormats !== undefined && !columnMap(columnFormats, isColumnDisplayFormat)) return null;
-  const condition = value.condition === null ? rootGroup() : conditionTree(value.condition);
+  const known = new Set(columns);
+  const condition = value.condition === null ? rootGroup() : conditionTree(value.condition, known);
   if (!condition) {
     return null;
   }
-  const known = new Set(columns);
   const { sortKey, frozenThrough, groupPanel, searchColumns, searchJoinOrder } = value;
   const unknown = (id: string) => !known.has(id);
   if (searchJoinOrder !== undefined && (!strings(searchJoinOrder) || searchJoinOrder.some(unknown)

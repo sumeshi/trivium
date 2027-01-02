@@ -110,6 +110,20 @@ test("preset literal arrays survive engine view JSON and saved-view restoration"
   }
 });
 
+test("tab rules only restore while their columns still exist", () => {
+  const group = { ...condition, id: "nested" };
+  for (const rule of [
+    { ...group, children: [{ ...condition.children[0], column: "removed" }] },
+    { type: "format", id: "pattern", columns: [columns[0], "removed"], negated: false,
+      format: { id: "a", name: "A", pattern: "a" } },
+    { ...group, period: { owner: "timeline", column: "removed", start: "a", end: "b" } },
+  ]) {
+    const view = stored({ condition: { ...condition, children: [rule] } });
+    assert.deepEqual(restoreView(view, [...columns, "removed"]), view);
+    assert.equal(restoreView(view, columns), null);
+  }
+});
+
 test("malformed saved literal arrays are rejected without silently changing the rule", () => {
   for (const sourceValues of [null, "a,b", ["a", null], [1], {}]) {
     const malformed = { ...condition, children: [{ ...condition.children[0], sourceValues }] };
