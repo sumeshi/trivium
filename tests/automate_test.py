@@ -72,7 +72,16 @@ class ExitCleanupTests(unittest.TestCase):
         self.assertTrue(process.stdout.closed)
 
 
-class ReleaseTests(unittest.TestCase):
+class ClientTests(unittest.TestCase):
+    def test_invalid_targets_fail_before_opening_a_workspace(self):
+        for args in (["--source", ""], ["--project", ""], ["--project", "id", "--source", "log.csv"]):
+            with self.subTest(args=args):
+                result = subprocess.run(
+                    [sys.executable, str(ROOT / "examples/automate.py"), "--workspace", "unused",
+                     "--cli", "missing-cli", *args], capture_output=True,
+                )
+                self.assertEqual(result.returncode, 2, result.stderr)
+
     def test_client_accepts_the_current_build_and_other_patches(self):
         version = json.loads((ROOT / "package.json").read_text())["version"]
         self.assertIsNotNone(automate.RELEASE.fullmatch(version))
@@ -157,6 +166,22 @@ for line in sys.stdin:
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("trivium warning [abc]: Cannot read saved case", result.stderr)
             self.assertIn("No saved cases", result.stdout)
+
+    def test_redirected_query_preserves_unicode_and_explicit_target(self):
+        body = """import json, sys
+for line in sys.stdin.buffer:
+    request = json.loads(line)
+    assert request["method"] == "query"
+    print(json.dumps({"version": request["version"], "id": request["id"], "ok": True,
+                      "result": request["params"]}), flush=True)
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "examples/automate.py"), "--workspace", directory,
+                 "--cli", self.fake_cli(directory, body), "--project", "chosen", "--search", "résumé 調査"],
+                env={**os.environ, "PYTHONIOENCODING": "cp1252"}, capture_output=True, check=True,
+            )
+            self.assertEqual(json.loads(result.stdout), {"projectId": "chosen", "search": "résumé 調査"})
 
     def test_unexpected_eof_and_early_exit_clean_up_the_child(self):
         body = """import sys

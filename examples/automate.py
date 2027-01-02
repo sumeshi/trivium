@@ -145,22 +145,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", default="trivium-cli")
     parser.add_argument("--workspace", required=True)
-    parser.add_argument("--source", help="Explicitly import this CSV/JSON/JSONL source")
-    parser.add_argument("--project", help="Saved case UUID; defaults to the newest case")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--source", help="Import this CSV/JSON/JSONL source")
+    target.add_argument("--project", help="Saved case UUID (defaults to the newest case)")
     parser.add_argument("--search", default="")
     args = parser.parse_args()
+    if args.source == "" or args.project == "":
+        parser.error("--source and --project cannot be empty")
     with Trivium(args.cli, args.workspace) as engine:
         project = args.project
-        if args.source:
+        if args.source is not None:
             project = call_result(engine, "import", {"path": args.source})["meta"]["id"]
-        if not project:
+        elif project is None:
             projects = call_result(engine, "list")
             if not projects:
                 print("No saved cases. Use --source to import one.")
                 return
             project = projects[0]["meta"]["id"]
         result = call_result(engine, "query", {"projectId": project, "search": args.search})
-        print(json.dumps(result, ensure_ascii=False, indent=2))
+        print(json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":
