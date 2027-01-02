@@ -3,8 +3,7 @@ import { isExpectedStorageFailure } from "../errors.ts";
 /** Accepted saves outlive components and tabs; closing drains this shared set. */
 const pending = new Set<Promise<unknown>>();
 let sealed = false;
-let failures = 0;
-let acknowledgedFailures = 0;
+let unreportedFailure = false;
 let draining: Promise<void> | null = null;
 
 /** Seal only after accepted flows and the final active-view flush have drained. */
@@ -23,7 +22,7 @@ export function trackAcceptedSave<T>(operation: Promise<T>, expectedFailure?: (e
   void operation.then(
     () => { pending.delete(operation); },
     (error) => {
-      if (!isExpectedStorageFailure(error, expectedFailure)) failures += 1;
+      if (!isExpectedStorageFailure(error, expectedFailure)) unreportedFailure = true;
       pending.delete(operation);
     },
   );
@@ -49,18 +48,13 @@ export function acceptSavePreparation<T>(start: () => Promise<T>): Promise<T> {
 
 /** Wait every accepted save/export, including work owned by closed tabs. */
 export function flushAllSaves(): Promise<void> {
-  if (draining) return draining;
-  const acknowledgedAtStart = acknowledgedFailures;
-  const operation = (async () => {
-    while (pending.size > 0) await Promise.allSettled([...pending]);
-    if (failures > acknowledgedAtStart) {
-      // One close attempt must not consume a failure then silently retry itself.
-      // A later explicit close can continue after the user has checked the state.
-      acknowledgedFailures = failures;
-      throw new Error("A save or export failed. Check your changes before closing again.");
-    }
-  })();
-  draining = operation;
-  void operation.finally(() => { if (draining === operation) draining = null; }).catch(() => {});
-  return operation;
+  return draining ??= drainSaves().finally(() => { draining = null; });
+}
+
+async function drainSaves(): Promise<void> {
+  while (pending.size > 0) await Promise.allSettled([...pending]);
+  if (unreportedFailure) {
+    unreportedFailure = false;
+    throw new Error("A save or export failed. Check your changes before closing again.");
+  }
 }
