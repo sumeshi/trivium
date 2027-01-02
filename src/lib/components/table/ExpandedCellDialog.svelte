@@ -4,6 +4,7 @@
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { derived, get } from 'svelte/store';
   import { errorMessage } from '../../errors';
+  import { emptyFilters } from '../../filters/searchScope';
   import { focusIfLost, isHistoryShortcut, isTabKey, releaseOffscreenFocus } from '../../utils/keyboard';
   import { formatColumnCell } from '../../columns/columnDisplay';
   import { isDecodeFormat } from '../../columns/decode';
@@ -103,12 +104,31 @@
     details.dispose(); reads.dispose(); navigation.dispose(); navigationReads.dispose();
   });
 
-  function jumpToRow() {
+  async function jumpToRow() {
     const target = $expandedCell;
     if (!target) return;
-    const destination = target.row.origin ?? { projectId: target.projectId, rowIndex: target.rowIndex };
+    const { projectId, rowIndex, row: { origin } } = target;
+    if (origin) {
+      try {
+        const api = $backend;
+        if (!api) throw new Error('Source row unavailable.');
+        // A fresh result page checks whether the original log has been replaced.
+        const page = await navigationReads.runUntilCancelled('origin', api, requestId => api.queryProjectRows({
+          ...emptyFilters(), projectId, requestId, sortKey: null, sortDirection: 'asc',
+          offset: rowIndex, limit: 1, pageColumns: [], tableFormats: tableFormats($projectDetail),
+        }));
+        if (!page || !isCurrentTarget(target)) return;
+        const row = page.rows[0];
+        if (row?.row_index !== rowIndex || row.origin?.projectId !== origin.projectId || row.origin.rowIndex !== origin.rowIndex) {
+          throw new Error('The source row is no longer available.');
+        }
+      } catch (error) {
+        if (isCurrentTarget(target)) dispatch('notify', { message: errorMessage(error), tone: 'error' });
+        return;
+      }
+    }
     closeCell();
-    dispatch('jump', destination);
+    dispatch('jump', origin ?? { projectId, rowIndex });
   }
 
   const closeCell = () => {

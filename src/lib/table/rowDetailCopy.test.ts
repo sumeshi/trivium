@@ -164,6 +164,50 @@ for(const outcome of ['enabled','boundary','tabbed','missing','disabled']){
 }
 `));
 
+test('source jumps recheck the original result row even when filtered and sorted', () => runSvelteTest(fixture + String.raw`
+const {createOwnedRequests}=await import('./src/lib/workspace/requests.ts');
+globalThis.__workspace.createReadScope=createOwnedRequests;
+let check;
+globalThis.__workspace.backend.update(api=>({...api,queryProjectRows:args=>{
+  requests.push(args);
+  check=Promise.withResolvers();
+  return check.promise;
+},cancelRequest:async()=>{}}));
+workspace.appliedFilters.update(filters=>({...filters,search:'filtered'}));
+workspace.sortKey.set('focus');
+workspace.sortDirection.set('desc');
+const dialog=await open();
+const jumps=[],notices=[];
+dialog.$on('jump',event=>jumps.push(event.detail));
+dialog.$on('notify',event=>notices.push(event.detail));
+try {
+  const {$expandedCell:target,jumpToRow,closeCell}=dialog.$capture_state();
+  const origin={projectId:'source',rowIndex:42};
+  target.row.origin=origin;
+  for(const stale of [undefined,{...origin,projectId:'other'},{...origin,rowIndex:43}]){
+    const jump=jumpToRow();
+    check.resolve({rows:[{row_index:91,origin:stale}]});
+    await jump;
+    assert.equal(notices.pop()?.tone,'error');
+    assert.equal(dialog.$capture_state().$expandedCell,target);
+  }
+  const {projectId,offset,limit,pageColumns,search,sortKey}=requests[0];
+  assert.deepEqual([projectId,offset,limit,pageColumns,search,sortKey],['case-a',91,1,[],'',null]);
+  const late=jumpToRow();
+  closeCell();
+  check.resolve({rows:[target.row]});
+  await late;
+  assert.deepEqual(jumps,[]);
+  expandedCell.set(target);
+  await tick();
+  const verified=jumpToRow();
+  check.resolve({rows:[target.row]});
+  await verified;
+  assert.deepEqual(jumps,[origin]);
+  assert.equal(dialog.$capture_state().$expandedCell,null);
+} finally {dialog.$destroy();}
+`));
+
 test('a newer page cannot confirm the annotations of an absent detail row', () => runSvelteTest(fixture + String.raw`
 for (const filtered of [true,false]) {
   workspace.invalidateViewRequests();
