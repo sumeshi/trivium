@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { viewState } from "../../../tests/ui/viewFixture.ts";
 import { get } from "svelte/store";
+import { createWorkspaceController } from "./controller.ts";
 import { createProjectController } from "../stores/projects.ts";
 import { saveWorkspaceView, waitForWorkspaceSave } from "./session.ts";
 import type { Backend } from "../backend.ts";
@@ -63,14 +65,36 @@ test("a late discovery failure cannot replace a newer successful project list", 
 
 test("saved IOC definitions update only the active case metadata without reopening its view", async () => {
   let loads = 0;
-  const { controller } = fixture({ loadProject: async id => { loads += 1; return detail(id); } });
+  const { controller, backend } = fixture({
+    loadProject: async id => {
+      loads += 1;
+      return { ...detail(id), ioc_error: id === "a" ? { message: "Invalid rules", revision: "bad" } : undefined };
+    },
+    saveIocs: async ({ expected }) => { assert.equal(expected, "bad"); },
+  });
   await controller.selectProject("a");
   const before = get(controller.state);
-  const entries = [{ flag: "critical", tag: "review", query: "", cell: { column: "c1", value: ' "evidence" ' } }];
-  controller.updateIocs("a", entries);
-  entries[0].cell.value = "later draft edit";
+  let entries: LoadProjectResponse["iocs"] = [];
+  const workspace = createWorkspaceController((id, saved) => {
+    entries = saved;
+    controller.updateIocs(id, saved);
+  });
+  workspace.backend.set(backend);
+  const unsubscribe = controller.state.subscribe(state => workspace.projectDetail.set(state.projectDetail));
+  workspace.iocEditor.initialize("a", []);
+  const draft = workspace.iocEditor.addCell("c1", ' "evidence" ');
+  workspace.iocEditor.selectForApply(draft, false);
+  let publications = 0;
+  const stop = workspace.projectDetail.subscribe(detail => { if (detail?.iocs.length) publications += 1; });
+  assert.equal(await workspace.iocEditor.save(), true);
+  assert.equal(publications, 1);
+  stop();
+  unsubscribe();
+  entries[0].cell!.value = "later draft edit";
+  workspace.dispose();
   const after = get(controller.state);
   assert.equal(loads, 1);
+  assert.equal(after.projectDetail?.ioc_error, undefined);
   assert.equal(after.projectDetail?.iocs[0].cell?.value, ' "evidence" ');
   assert.equal(after.projectDetail?.project, before.projectDetail?.project);
   assert.equal(after.openProjectIds, before.openProjectIds);
@@ -432,12 +456,6 @@ test("Recent keeps edits made during discovery and accepts later refreshes", asy
   controller.dispose();
 });
 
-function view(search = "keep"): ViewState {
-  return { search, searchColumns: ["c1"], flagFilter: "safe", bookmarkedOnly: true,
-    condition: { type: "group", id: "root", kind: "and", collapsed: false, children: [] },
-    sortKey: "c1", sortDirection: "desc", hiddenColumns: ["c2"], columnWidths: { c1: 200 }, logicalRow: 299 };
-}
-
 test("view saves stay ordered across tab instances and reopening waits for the final write", async () => {
   const oldWrite = Promise.withResolvers<void>();
   const calls: string[] = [];
@@ -446,8 +464,8 @@ test("view saves stay ordered across tab instances and reopening waits for the f
     if (state.search === "old") await oldWrite.promise;
     return "saved";
   } };
-  const first = saveWorkspaceView(backend, "project-save-order", view("old"));
-  const secondState = view("new");
+  const first = saveWorkspaceView(backend, "project-save-order", viewState("old"));
+  const secondState = viewState("new");
   const second = saveWorkspaceView(backend, "project-save-order", secondState);
   secondState.search = "mutated after snapshot";
   let reopened = false;

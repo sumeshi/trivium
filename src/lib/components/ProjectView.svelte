@@ -83,15 +83,11 @@
   export let analysisBusy = false;
   export let exportPending = false;
   export let runProjectExport: (args: ExportProjectArgs, sourceName: string) => Promise<boolean | void>;
+  export let updateIocs: (projectId: string, entries: LoadProjectResponse['iocs']) => void;
   export let saveDateTimeFormat: SaveDateTimeFormat;
   export let beginSummary: (projectId: string) => (flagged: number) => void;
 
-  const workspace = createWorkspaceController(
-    (projectId, entries) => dispatch('iocsSaved', { projectId, entries }),
-    bulkEditor,
-    currentViewRow,
-    tabName,
-  );
+  const workspace = createWorkspaceController(updateIocs, bulkEditor, currentViewRow, tabName);
   provideWorkspace(workspace);
   const {
     goBack, goForward, historyRestore, setHistoryProject, projectDetail: projectDetailStore, backend: backendStore,
@@ -110,7 +106,6 @@
     openGroupResults: OpenGroupCsvArgs;
     openNearbyResults: NearbyIntent;
     openLogResults: import('../generated/engine').OpenLogsPayload;
-    iocsSaved: { projectId: string; entries: LoadProjectResponse['iocs'] };
   }>();
 
   let filterControls: FilterControls | undefined;

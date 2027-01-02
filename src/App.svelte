@@ -820,13 +820,13 @@ The project stays in Recent either way.`,
               {analysisBusy}
               exportPending={$pendingExports.some(task => task.projectId === $projectState.selectedProjectId)}
               runProjectExport={projectExports.start}
+              updateIocs={projectController.updateIocs}
               saveDateTimeFormat={projectController.saveDateTimeFormat}
               extractError={$extractState.error?.projectId === $projectState.selectedProjectId ? $extractState.error.message : null}
               onSessionSnapshot={retainUnmountedSession}
               {notifyViewSave} {tabName}
               on:refresh={handleRefreshRequest}
               beginSummary={projectController.beginSummary}
-              on:iocsSaved={event => projectController.updateIocs(event.detail.projectId, event.detail.entries)}
               on:notify={handleNotify}
               on:extract={(event) => void startExtraction(event.detail)}
               on:openGroupResults={(event) => void startGroupResults(event.detail)}
