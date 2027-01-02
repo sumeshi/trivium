@@ -32,7 +32,7 @@ from urllib.error import URLError
 import uuid
 
 
-from runtime import ApplicationSession, IPC_COMMAND_JS, IPC_DELIVERY_JS, PickerStep, PickerTimeout, emit_failure_annotation, isolated_environment, native_driver_default, native_workspace, press_x11_keys, start_driver, stop_driver
+from runtime import ApplicationSession, IPC_COMMAND_JS, IPC_OBSERVER_JS, PickerStep, PickerTimeout, emit_failure_annotation, isolated_environment, native_driver_default, native_workspace, press_x11_keys, start_driver, stop_driver
 
 
 ELEMENT = "element-6066-11e4-a52e-4f735466cecf"
@@ -348,7 +348,7 @@ class WebView:
           addEventListener('error',e=>window.__navigationErrors.push(e.message));
           addEventListener('unhandledrejection',e=>window.__navigationErrors.push(String(e.reason)));
           const original=window.fetch;
-""" + IPC_DELIVERY_JS + """
+""" + IPC_OBSERVER_JS + """
           const wrapped=(input,options,...rest)=>{
 """ + IPC_COMMAND_JS + """
             const promise=original.call(window,input,options,...rest);
@@ -362,25 +362,12 @@ class WebView:
               .filter(key=>key in payload).map(key=>[key,payload[key]]))};
             window.__navigationIpc.push(entry);
             if(window.__navigationIpc.length>300)window.__navigationIpc.shift();
-            return promise.then(response=>{
-              entry.fetch_received=performance.now();
-              // Observe the app's only JSON decode; do not clone or drain the IPC body.
-              const json=response.json.bind(response);
-              response.json=function(...args){
-                entry.decode_started=performance.now();
-                return json(...args).then(result=>{
-                  entry.decode_done=performance.now();entry.elapsed_ms=entry.decode_done-entry.started;
-                  if(response.headers.get('Tauri-Response')!=='ok'){entry.error=String(result);return result;}
-                  const summary={total_rows:result?.total_rows,total_filtered_rows:result?.total_filtered_rows,
-                    position:result?.position,rows:Array.isArray(result?.rows)?result.rows.length:result?.rows};
-                  const hold=name==='locate_project_row'&&window.__navigationHold;
-                  return deliver(entry,result,summary,hold&&!hold.ready?hold:null);
-                },error=>{
-                  entry.decode_failed=performance.now();entry.error=String(error);throw error;
-                });
-              };
-              return response;
-            },error=>{entry.fetch_failed=performance.now();entry.error=String(error);throw error;});
+            return observeResponse(entry,promise,result=>{
+              const summary={total_rows:result?.total_rows,total_filtered_rows:result?.total_filtered_rows,
+                position:result?.position,rows:Array.isArray(result?.rows)?result.rows.length:result?.rows};
+              const hold=name==='locate_project_row'&&window.__navigationHold;
+              return deliver(entry,result,summary,hold&&!hold.ready?hold:null);
+            });
           };
           window.__nativePickerFetch=wrapped;
           window.fetch=wrapped;

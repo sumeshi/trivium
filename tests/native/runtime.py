@@ -632,7 +632,26 @@ IPC_COMMAND_JS = r"""
 """
 
 # The trace may show when decoding finished, but result means the WebView received it.
-IPC_DELIVERY_JS = r"""
+IPC_OBSERVER_JS = r"""
+          const observeResponse=(entry,promise,decoded,failed=(entry,error)=>{entry.error=String(error);})=>
+            promise.then(response=>{
+              entry.fetch_received=performance.now();
+              if(response.status>=400){failed(entry,'IPC HTTP '+response.status);return response;}
+              // Observe the app's only JSON decode; do not clone or drain the IPC body.
+              const json=response.json.bind(response);
+              response.json=(...args)=>{
+                entry.decode_started=performance.now();
+                return json(...args).then(value=>{
+                  entry.decode_done=performance.now();entry.elapsed_ms=entry.decode_done-entry.started;
+                  if(response.headers.get('Tauri-Response')!=='ok'){failed(entry,value);return value;}
+                  return decoded(value);
+                },error=>{
+                  entry.decode_failed=performance.now();failed(entry,error);throw error;
+                });
+              };
+              return response;
+            },error=>{entry.fetch_failed=performance.now();failed(entry,error);throw error;});
+
           const deliver=(entry,value,result,hold,pending)=>{
             const finish=()=>{
               entry.result=result;

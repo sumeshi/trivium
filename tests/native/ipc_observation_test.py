@@ -30,6 +30,7 @@ let reads=0,calls=0,status='ok',failure=null;
 let value={rows:[{row_index:7,cells:{time:'2024-01-01T00:00:00.123456789Z'}}],total_rows:9,total_filtered_rows:9,position:7};
 global.fetch=async()=>{
  calls++;if(failure)throw failure;
+ if(status==='http')return new Response('private error',{status:500});
  const response=new Response(JSON.stringify(value),{headers:{'Tauri-Response':status}}),json=response.json.bind(response);
  response.clone=()=>{throw Error('An IPC response must not be cloned');};
  response.json=(...args)=>{reads++;return json(...args);};return response;
@@ -107,6 +108,10 @@ await response.json();assert(!writing('p1'));
 status='error';value='storage failed';
 await(await call('save_view_state')).json();
 assert(!writing('p1'));assert.equal(diagnostics().ipc.at(-1).error,'storage failed');
+status='http';
+const failed=await call('save_view_state');
+assert(!writing('p1'));assert.equal(diagnostics().ipc.at(-1).error,'IPC HTTP 500');
+assert.equal(await failed.text(),'private error');
 await read.json();
 """.replace("PROJECT_WRITES", json.dumps(sorted(PROJECT_WRITES))))
 

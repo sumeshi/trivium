@@ -69,7 +69,7 @@ from checks.workspace.tab_workspace import verify_tab_workspace
 from checks.workspace.toolbar import verify_toolbar, verify_condition_buttons, verify_drawer_interaction
 from fixture_cleanup import PROJECT_WRITES
 from row_navigation import ELEMENT, WebView, column_ids, free_port, open_project, wait_for
-from runtime import ApplicationSession, IPC_COMMAND_JS, IPC_DELIVERY_JS, PickerTimeout, isolated_environment, native_driver_default, native_workspace, resolve_app_data_directory, start_driver, stop_driver
+from runtime import ApplicationSession, IPC_COMMAND_JS, IPC_OBSERVER_JS, PickerTimeout, isolated_environment, native_driver_default, native_workspace, resolve_app_data_directory, start_driver, stop_driver
 
 
 TOOLS = {"Conditions": "conditions", "Extract": "extract", "Column stats": "stats", "Groups": "groups", "Time analysis": "time", "Timeline": "timeline", "Presets": "presets", "Bulk annotation": "bulk", "IOC rules": "iocs"}
@@ -259,7 +259,7 @@ class WorkspaceView(WebView):
           const original=window.fetch;
           const writes=new Set(""" + json.dumps(sorted(PROJECT_WRITES)) + """);
           const pending=window.__workspacePendingWrites=new Set();
-""" + IPC_DELIVERY_JS + """
+""" + IPC_OBSERVER_JS + """
           const failed=(entry,error)=>{
             pending.delete(entry);
             const detail=error?.sourceError??error?.deleteError??error?.rejection;
@@ -297,32 +297,19 @@ class WorkspaceView(WebView):
                 if(released)return;released=true;resolve(perform());
               };});
             }else promise=perform();
-            return promise.then(response=>{
-              entry.fetch_received=performance.now();
-              // Observe the app's only JSON decode; do not clone or drain the IPC body.
-              const json=response.json.bind(response);
-              response.json=function(...args){
-                entry.decode_started=performance.now();
-                return json(...args).then(value=>{
-                  entry.decode_done=performance.now();entry.elapsed_ms=entry.decode_done-entry.started;
-                  if(response.headers.get('Tauri-Response')!=='ok'){failed(entry,value);return value;}
-                  const result=name==='histogram'?structuredClone(value):{count:value?.count,updated:value?.updated,revision:value?.revision,
-                    rows:Array.isArray(value?.rows)?value.rows.length:value?.rows,
-                    total_rows:value?.total_rows,total_filtered_rows:value?.total_filtered_rows};
-                  const hold=window.__workspaceHold;
-                  const held=hold&&!hold.ready&&hold.name===name&&hold.projectId===request.projectId
-                    &&(!('search' in hold)||hold.search===request.search)
-                    &&(!('offset' in hold)||hold.offset===request.offset)
-                    &&(!('hiddenColumns' in hold)||JSON.stringify(hold.hiddenColumns)===JSON.stringify(request.state?.hiddenColumns))
-                    &&(!('total' in hold)||hold.total===result.total_filtered_rows);
-                  if(held)hold.request=structuredClone(request);
-                  return deliver(entry,value,result,held?hold:null,pending);
-                },error=>{
-                  entry.decode_failed=performance.now();failed(entry,error);throw error;
-                });
-              };
-              return response;
-            },error=>{entry.fetch_failed=performance.now();failed(entry,error);throw error;});
+            return observeResponse(entry,promise,value=>{
+              const result=name==='histogram'?structuredClone(value):{count:value?.count,updated:value?.updated,revision:value?.revision,
+                rows:Array.isArray(value?.rows)?value.rows.length:value?.rows,
+                total_rows:value?.total_rows,total_filtered_rows:value?.total_filtered_rows};
+              const hold=window.__workspaceHold;
+              const held=hold&&!hold.ready&&hold.name===name&&hold.projectId===request.projectId
+                &&(!('search' in hold)||hold.search===request.search)
+                &&(!('offset' in hold)||hold.offset===request.offset)
+                &&(!('hiddenColumns' in hold)||JSON.stringify(hold.hiddenColumns)===JSON.stringify(request.state?.hiddenColumns))
+                &&(!('total' in hold)||hold.total===result.total_filtered_rows);
+              if(held)hold.request=structuredClone(request);
+              return deliver(entry,value,result,held?hold:null,pending);
+            },failed);
           };
           window.__nativePickerFetch=wrapped;
           window.fetch=wrapped;return window.fetch===wrapped;
