@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readClipboardText, writeClipboard } from './clipboard.ts';
+import { get } from 'svelte/store';
+import { beginCopy, copyWithFeedback, readClipboardText } from './clipboard.ts';
+import { clearToasts, toast } from './toast.ts';
+
+const writeClipboard = (text: string) => beginCopy()(text);
 
 async function environment(
   write: ((text: string) => Promise<void>) | undefined,
@@ -76,6 +80,23 @@ test('a denied or absent Clipboard API falls back and restores focus', async () 
       assert.deepEqual(state.copied, ['ordinary', '']);
       assert.equal(state.removed, 2);
       assert.equal(state.restored, 2);
+    });
+  }
+});
+
+test('a superseded write cannot retry or report stale clipboard feedback', async () => {
+  for (const denied of [true, false]) {
+    const pending = Promise.withResolvers<void>();
+    await environment(() => pending.promise, true, async state => {
+      try {
+        const previous = copyWithFeedback('old', 'Previous');
+        await copyWithFeedback('new\r\nfield', 'Latest');
+        if (denied) pending.reject(new Error('Permission denied'));
+        else pending.resolve();
+        await previous;
+        assert.deepEqual(state.pasted, ['new\r\nfield']);
+        assert.equal(get(toast)?.message, 'Latest copied.');
+      } finally { clearToasts(); }
     });
   }
 });

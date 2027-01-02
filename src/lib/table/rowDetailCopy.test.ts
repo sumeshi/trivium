@@ -317,8 +317,9 @@ try {
 } finally {dialog.$destroy();}
 `));
 
-test('a complete response after changing rows, closing or destroying the dialog cannot copy', () => runSvelteTest(fixture + String.raw`
-for(const outcome of ['row','project','closed','destroyed']){
+test('a late row read cannot copy after another copy or a change of target', () => runSvelteTest(fixture + String.raw`
+const {cancelPendingCopy}=await import('./src/lib/utils/clipboard.ts');
+for(const outcome of ['row','project','closed','destroyed','copied']){
   const dialog=await open();
   const notices=[];
   dialog.$on('notify',event=>notices.push(event.detail));
@@ -327,7 +328,8 @@ for(const outcome of ['row','project','closed','destroyed']){
   if(outcome==='project')projectDetail.set({project:{meta:{id:'case-b'}},columns});
   if(outcome==='closed')dialog.$capture_state().closeCell();
   if(outcome==='destroyed')dialog.$destroy();
-  assert.equal(dialog.isCopyingAllFields(),false,outcome);
+  if(outcome==='copied')cancelPendingCopy();
+  else assert.equal(dialog.isCopyingAllFields(),false,outcome);
   await tick();
   pending.at(-1).resolve(fullRow('obsolete evidence'));
   await copying;
@@ -335,7 +337,7 @@ for(const outcome of ['row','project','closed','destroyed']){
   assert.deepEqual(notices,[],outcome);
   if(outcome!=='destroyed')dialog.$destroy();
 }
-assert.equal(requests.length,4);
+requests.length=0;
 
 const reopened=await open();
 try {
@@ -350,7 +352,7 @@ try {
   await oldCopy;
   assert.deepEqual(copied,[],'reopening the same row creates a new owner');
   const duplicate=copy();
-  assert.equal(requests.length,6,'an older completion does not unlock the reopened row');
+  assert.equal(requests.length,2,'an older completion does not unlock the reopened row');
   pending.at(-1).resolve(fullRow('after reopening','fresh'));
   await Promise.all([newCopy,duplicate]);
   assert.deepEqual(copied,['Message: after reopening\nHidden: fresh\nEmpty: \nNullable: null']);

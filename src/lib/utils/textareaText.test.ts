@@ -99,6 +99,27 @@ test("bound fields preserve raw edits, distinguish identical-looking pastes and 
   assert.equal(value, "ordinary");
 });
 
+test("undo restores the exact text and selection when cut dispatches only input", () => {
+  const input = textarea(7);
+  const original = "xyz\r\ng\0i";
+  let value = original;
+  const field = rawText(input, { value, edit: next => value = next });
+  input.selectionStart = 1;
+  input.selectionEnd = 6;
+  input.ownerDocument.execCommand = command => {
+    assert.equal(command, "delete");
+    input.value = "xi";
+    input.selectionStart = input.selectionEnd = 1;
+    return input.dispatchEvent(Object.assign(new Event("input"), { inputType: "deleteContentBackward" }));
+  };
+  input.dispatchEvent(Object.assign(new Event("cut", { cancelable: true }), { clipboardData: { setData() {} } }));
+  assert.equal(value, "xi");
+  menuUndo(input);
+  assert.equal(value, original);
+  assert.deepEqual([input.selectionStart, input.selectionEnd], [1, 6]);
+  field.destroy();
+});
+
 test("native undo and redo recover exact line endings without leaking across drafts", () => {
   const input = textarea(5);
   let value = "first\r\nsecond";

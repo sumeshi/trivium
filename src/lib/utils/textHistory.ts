@@ -1,4 +1,5 @@
 import { on } from "svelte/events";
+import { cancelPendingCopy } from "./clipboard.ts";
 
 type Field = HTMLInputElement | HTMLTextAreaElement;
 type Range = { selectionStart: number; selectionEnd: number };
@@ -31,6 +32,8 @@ export function applyTextHistory(doc: Pick<Document, "activeElement">, forward: 
 }
 
 export function installTextHistory(doc: Document, showMenu?: (menu: EditMenu) => void) {
+  const copy = on(doc, "copy", cancelPendingCopy, { capture: true });
+  const cut = on(doc, "cut", cancelPendingCopy, { capture: true });
   const focus = on(doc, "focusin", () => {
     const input = doc.activeElement;
     if (input instanceof HTMLTextAreaElement || (input instanceof HTMLInputElement
@@ -49,7 +52,7 @@ export function installTextHistory(doc: Document, showMenu?: (menu: EditMenu) =>
     event.preventDefault();
     showMenu({ x: event.clientX, y: event.clientY, ...history.available() });
   });
-  return () => { focus(); menu(); };
+  return () => { focus(); menu(); copy(); cut(); };
 }
 
 function editGroup(type: string | undefined) {
@@ -100,6 +103,11 @@ export function trackTextHistory<T>(input: Field, state: TextState<T>, exact?: E
 
   function syncPlainValue() {
     if (!exact) update({ value: input.value });
+  }
+
+  function captureSelection() {
+    syncPlainValue();
+    selection = { value: input.value, ...range() };
   }
 
   function snapshot({ selectionStart, selectionEnd }: Range): Checkpoint<T> {
@@ -196,8 +204,7 @@ export function trackTextHistory<T>(input: Field, state: TextState<T>, exact?: E
     }),
     on(input, "beforeinput", event => {
       if (handleNativeHistory(event)) return;
-      syncPlainValue();
-      selection = { value: input.value, ...range() };
+      captureSelection();
     }),
     on(input, "input", (event: Event & { inputType?: string }) => {
       if (notifying || handleNativeHistory(event)) return;
@@ -217,7 +224,12 @@ export function trackTextHistory<T>(input: Field, state: TextState<T>, exact?: E
   return {
     update,
     get value() { return state.value; },
-    breakGroup() { group = undefined; },
+    deleteSelection() {
+      // Chromium may dispatch input without beforeinput for a scripted cut.
+      captureSelection();
+      try { input.ownerDocument.execCommand("delete"); }
+      finally { group = selection = undefined; }
+    },
     destroy() {
       histories.delete(input);
       listeners.forEach(remove => remove());

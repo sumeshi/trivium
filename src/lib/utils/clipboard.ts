@@ -1,6 +1,11 @@
 import { showToast } from './toast.ts';
 
 const rawTextMime = 'application/x-trivium-raw-text';
+let copyRevision = 0;
+
+export function cancelPendingCopy() {
+  copyRevision++;
+}
 
 export const needsRawText = (text: string) => /[\r\0]/.test(text);
 export const textForTextarea = (text: string) => plainText(text).replace(/\r\n?/g, '\n');
@@ -30,23 +35,35 @@ export function readClipboardText(clipboard: DataTransfer): string {
 }
 
 export async function copyWithFeedback(value: string, label: string) {
+  const copy = beginCopy();
   try {
-    await writeClipboard(value);
-    showToast(`${label} copied.`);
+    if (await copy(value)) showToast(`${label} copied.`);
   } catch {
     showToast(`Could not copy ${label}.`, 'error');
   }
 }
 
-/** Copy exact field text, falling back for WebViews that deny Clipboard API access. */
-export async function writeClipboard(text: string): Promise<void> {
-  try {
-    if (!needsRawText(text) && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return;
+/** Reserve the clipboard before loading a full cell or row. */
+export function beginCopy() {
+  const revision = ++copyRevision;
+  return async (text: string, current = () => true): Promise<boolean> => {
+    const active = () => revision === copyRevision && current();
+    if (!active()) return false;
+    try {
+      if (!needsRawText(text) && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return active();
+      }
+    } catch {
+      // Some WebViews expose the API without granting permission.
+      if (!active()) return false;
     }
-  } catch { /* Some WebViews expose the API without granting its permission. */ }
+    copyUsingSelection(text);
+    return true;
+  };
+}
 
+function copyUsingSelection(text: string) {
   const textarea = document.createElement('textarea');
   const focused = document.activeElement;
   textarea.value = plainText(text);

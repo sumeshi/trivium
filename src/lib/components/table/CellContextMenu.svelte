@@ -5,7 +5,7 @@
 
   import { cellLiteral, copyText, exactKind, type CellLiteral } from '../../ipcValues';
   import { menuItemIndex } from '../../utils/keyboard';
-  import { writeClipboard } from '../../utils/clipboard';
+  import { beginCopy } from '../../utils/clipboard';
   import { fitsSearchLimit, normalizeSearchText } from '../../filters/searchScope';
   import { tableFormats } from '../../table/state';
   import { ERROR_MESSAGES, errorMessage } from '../../errors';
@@ -137,14 +137,15 @@
   };
 
   const copyValue = async (event: MouseEvent) => {
-    if (kind === 'missing') return;
+    if (busy || kind === 'missing') return;
+    const copy = beginCopy();
     const keyboard = event.detail === 0;
     const cell = await readValue(keyboard);
     if (!cell?.current()) return;
     try {
-      await writeClipboard(cell.value);
+      const copied = await copy(cell.value, cell.current);
       if (!cell.current()) return;
-      dispatch('notify', { message: 'Copied cell value.', tone: 'success' });
+      if (copied) dispatch('notify', { message: 'Copied cell value.', tone: 'success' });
     } catch (error) {
       console.error(error);
       if (!cell.current()) return;

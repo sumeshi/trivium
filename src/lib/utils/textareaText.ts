@@ -86,10 +86,7 @@ export function rawText<T>(input: HTMLTextAreaElement, binding: TextBinding<T>, 
     on(input, "cut", event => {
       if (input.readOnly || input.disabled || event.defaultPrevented || input.ownerDocument.activeElement !== input) return;
       copyTextareaText(history.value, event);
-      if (event.defaultPrevented) {
-        input.ownerDocument.execCommand("delete");
-        history.breakGroup();
-      }
+      if (event.defaultPrevented) history.deleteSelection();
     }),
     on(input, "paste", event => {
       paste = undefined;

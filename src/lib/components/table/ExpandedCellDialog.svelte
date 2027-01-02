@@ -10,7 +10,7 @@
   import { isDecodeFormat } from '../../columns/decode';
   import { cellLiteral, displayName, displayText, exactKind, type CellLiteral } from '../../ipcValues';
   import { createLatestRequest } from '../../utils/latestRequest';
-  import { writeClipboard } from '../../utils/clipboard';
+  import { beginCopy } from '../../utils/clipboard';
   import { dialogControls, dismissOnBackdrop } from '../../utils/dialogBackdrop';
   import { createRowDetails, detailCopyRow, detailCopyValue, detailFilterValue } from '../../table/rowDetails';
   import { createRowDetailsNavigation } from '../../table/rowDetailsNavigation';
@@ -379,41 +379,42 @@
   }
 
   const copyField = async (column: string) => {
-    if (isCopyingAllFields()) return;
+    const target = get(expandedCell);
+    if (!target || !isCurrentTarget(target) || copyingTarget === target) return;
     const text = detailCopyValue(loadedValue(column));
     if (text === null) return;
-    const key = sourceKey;
+    const copy = beginCopy();
+    const current = () => isCurrentTarget(target);
     const label = labelFor(column);
     try {
-      await writeClipboard(text);
-      if (key !== sourceKey || !$expandedCell) return;
+      if (!await copy(text, current) || !current()) return;
       dispatch('notify', { message: text === '' ? `Copied empty string from ${label}.` : `Copied ${label}.`, tone: 'success' });
     } catch (error) {
-      if (key !== sourceKey || !$expandedCell) return;
+      if (!current()) return;
       dispatch('notify', { message: errorMessage(error, 'Failed to copy field value.'), tone: 'error' });
     }
   };
 
   const copyAllFields = async () => {
     const target = get(expandedCell);
-    const project = get(projectDetail);
-    if (!alive || !target || copyingTarget === target || target.projectId !== project?.project.meta.id) return;
+    if (!target || !isCurrentTarget(target) || copyingTarget === target) return;
+    const copy = beginCopy();
+    const current = () => isCurrentTarget(target);
     const labels = get(columnLabels);
     const columns = get(orderedColumns);
     copyingTarget = target;
     try {
       const cells = await readFields(target);
-      if (!isCurrentTarget(target)) return;
+      if (!current()) return;
       const text = detailCopyRow(columns, labels, cells);
       if (text === null) {
         dispatch('notify', { message: 'This row has no field values to copy.', tone: 'error' });
         return;
       }
-      await writeClipboard(text);
-      if (!isCurrentTarget(target)) return;
+      if (!await copy(text, current) || !current()) return;
       dispatch('notify', { message: 'Copied all fields.', tone: 'success' });
     } catch (error) {
-      if (!isCurrentTarget(target)) return;
+      if (!current()) return;
       dispatch('notify', { message: errorMessage(error, 'Failed to copy row fields.'), tone: 'error' });
     } finally {
       if (copyingTarget === target) copyingTarget = null;
