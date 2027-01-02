@@ -177,9 +177,9 @@ export async function visibleColumnWidths({ viewport, header, columns, labels, f
   // the missing previews, in bounded runs of adjacent result positions.
   const batchSize = 256;
   for (let column = 0; column < deferred.length; column += batchSize) {
-    const batch = deferred.slice(column, column + batchSize);
-    const pageSize = projectedReadLimit(batch);
-    for (let start = 0; start < samples.length;) {
+    let batch = deferred.slice(column, column + batchSize);
+    for (let start = 0; start < samples.length && batch.length;) {
+      const pageSize = projectedReadLimit(batch);
       const offset = samples[start].position;
       let end = start + 1;
       while (end < samples.length && end - start < pageSize && samples[end].position === offset + end - start) end++;
@@ -190,6 +190,7 @@ export async function visibleColumnWidths({ viewport, header, columns, labels, f
       }
       for (const row of page) for (const id of batch) include(id, row);
       start = end;
+      if (start < samples.length) batch = batch.filter(id => widths.get(id)! < MAX_DATA_WIDTH);
     }
   }
   return widths;

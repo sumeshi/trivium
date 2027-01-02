@@ -198,3 +198,20 @@ assert.equal(calls.length, 3, 'an empty result leaves the widths untouched');
 table.$destroy();
 workspace.dispose();
 `));
+
+test('auto-fit stops requesting columns once their width reaches the limit', () => runSvelteTest(fixture + String.raw`
+const { visibleColumnWidths } = await import('./src/lib/columns/columnAutoFit.ts');
+const requests = [];
+rows.forEach(row => { row.dataset.position *= 2; });
+const widths = await visibleColumnWidths({
+  viewport: body, header, columns: ['a', 'b', 'c', 'd'], labels: new Map(), formats: {}, cache: new Map(),
+  read: async (offset, limit, ids) => {
+    requests.push(ids);
+    const row_index = rows.find(row => row.dataset.position === offset).dataset.rowIndex;
+    return [{ row_index, cells: { c: text('w'.repeat(200)), d: text(offset === 2 ? 'short' : 'w'.repeat(200)) } }];
+  },
+});
+assert.deepEqual(requests, [['c','d'], ['d']]);
+assert.equal(widths.get('c'), MAX_DATA_WIDTH);
+assert.equal(widths.get('d'), MAX_DATA_WIDTH);
+`));
