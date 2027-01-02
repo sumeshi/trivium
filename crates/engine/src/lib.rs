@@ -21,3 +21,4 @@ pub mod storage;
 pub mod store;
 pub mod value_utils;
 pub mod version;
+mod wire_enum;

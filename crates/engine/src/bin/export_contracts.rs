@@ -167,10 +167,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ] {
         add(&mut out, &format!("type {name} = {fields};"));
     }
-    out.push_str(&format!(
-        "\nexport const CELL_KINDS = {} as const;\n",
-        serde_json::to_string(models::CellKind::ALL)?
-    ));
+    for (name, values) in [
+        ("CELL_KINDS", serde_json::to_string(models::CellKind::ALL)?),
+        (
+            "FORMAT_VALIDATIONS",
+            serde_json::to_string(formats::FormatValidation::ALL)?,
+        ),
+    ] {
+        out.push_str(&format!("\nexport const {name} = {values} as const;\n"));
+    }
     let messages = serde_json::json!({
         "memoConflict": AppError::MemoConflict.to_string(),
         "previewTargetChanged": messages::PREVIEW_TARGET_CHANGED,

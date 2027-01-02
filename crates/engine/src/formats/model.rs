@@ -18,36 +18,35 @@ pub struct FormatDefinition {
     pub examples: Option<Vec<FormatExample>>,
 }
 
-/// Optional local structure checks, shared by search and extraction. These
-/// checks never normalize the captured spelling, access a network, or execute it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
-#[serde(rename_all = "kebab-case")]
-pub enum FormatValidation {
-    Ipv4Like,
-    Ipv6Like,
-    DomainLike,
-    HttpUrlLike,
-    Ipv6,
-    Ipv4Cidr,
-    Ipv6Cidr,
-    IpPort,
-    HttpUrl,
-    Domain,
-    Email,
-    Mac,
-    WindowsSid,
-    Uuid,
-    Cve,
-    DefangedIpv4,
-    DefangedUrl,
-    DefangedDomain,
-    PowershellEncoded,
-    Jwt,
-    Pem,
-    SshPublicKey,
-    BitlockerRecoveryKey,
-    Base64,
-    Hex,
+crate::wire_enum::define! {
+    /// Local checks for a captured value. They never change its spelling.
+    FormatValidation {
+        Ipv4Like => "ipv4-like",
+        Ipv6Like => "ipv6-like",
+        DomainLike => "domain-like",
+        HttpUrlLike => "http-url-like",
+        Ipv6 => "ipv6",
+        Ipv4Cidr => "ipv4-cidr",
+        Ipv6Cidr => "ipv6-cidr",
+        IpPort => "ip-port",
+        HttpUrl => "http-url",
+        Domain => "domain",
+        Email => "email",
+        Mac => "mac",
+        WindowsSid => "windows-sid",
+        Uuid => "uuid",
+        Cve => "cve",
+        DefangedIpv4 => "defanged-ipv4",
+        DefangedUrl => "defanged-url",
+        DefangedDomain => "defanged-domain",
+        PowershellEncoded => "powershell-encoded",
+        Jwt => "jwt",
+        Pem => "pem",
+        SshPublicKey => "ssh-public-key",
+        BitlockerRecoveryKey => "bitlocker-recovery-key",
+        Base64 => "base64",
+        Hex => "hex",
+    }
 }
 
 /// Exact raw values expected from one source cell, including adjacent matches.

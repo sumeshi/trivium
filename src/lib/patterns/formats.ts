@@ -1,21 +1,12 @@
-import type * as Wire from "../generated/engine";
+import * as Wire from "../generated/engine.ts";
 
 /** Frozen wire definitions are shared by filtering, extraction and the catalog. */
 export type FormatDefinition = Wire.FormatDefinition;
 export type FormatCatalog = Wire.FormatCatalog;
 export type FormatCatalogEntry = Wire.FormatCatalogEntry;
 export type FormatCondition = Wire.FormatCondition;
-export type FormatValidation = Wire.FormatValidation;
 
-const VALIDATIONS = {
-  "ipv4-like": true, "ipv6-like": true, "domain-like": true, "http-url-like": true,
-  "ipv6": true, "ipv4-cidr": true, "ipv6-cidr": true, "ip-port": true,
-  "http-url": true, "domain": true, "email": true, "mac": true,
-  "windows-sid": true, "uuid": true, "cve": true, "defanged-ipv4": true,
-  "defanged-url": true, "defanged-domain": true, "powershell-encoded": true, "jwt": true,
-  "pem": true, "ssh-public-key": true, "bitlocker-recovery-key": true, "base64": true,
-  "hex": true,
-} satisfies Record<FormatValidation, true>;
+const validations = new Set<string>(Wire.FORMAT_VALIDATIONS);
 
 function cloneExamples(examples: Wire.FormatExample[]) {
   return examples.map(({ text, values }) => ({ text, values: [...values] }));
@@ -56,7 +47,7 @@ export function isFormatDefinition(value: unknown): value is FormatDefinition {
     || typeof value.name !== "string" || !value.name.trim() || typeof value.pattern !== "string") return false;
   if (Object.keys(value).some(field => !DEFINITION_FIELDS.has(field))) return false;
   if (value.valueGroup !== undefined && typeof value.valueGroup !== "string") return false;
-  if (value.validation !== undefined && (typeof value.validation !== "string" || !Object.hasOwn(VALIDATIONS, value.validation))) return false;
+  if (value.validation !== undefined && (typeof value.validation !== "string" || !validations.has(value.validation))) return false;
   return value.examples === undefined || (Array.isArray(value.examples) && value.examples.every(example =>
     record(example) && Object.keys(example).every(field => field === "text" || field === "values")
     && typeof example.text === "string" && Array.isArray(example.values)

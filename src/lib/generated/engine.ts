@@ -748,6 +748,8 @@ bookmarked?: boolean | null, };
 
 export const CELL_KINDS = ["array","bool","float","int","missing","null","object","string"] as const;
 
+export const FORMAT_VALIDATIONS = ["ipv4-like","ipv6-like","domain-like","http-url-like","ipv6","ipv4-cidr","ipv6-cidr","ip-port","http-url","domain","email","mac","windows-sid","uuid","cve","defanged-ipv4","defanged-url","defanged-domain","powershell-encoded","jwt","pem","ssh-public-key","bitlocker-recovery-key","base64","hex"] as const;
+
 export const ERROR_MESSAGES = {
   "memoConflict": "The saved note changed. Review it before saving again.",
   "previewTargetChanged": "Target changed; preview again.",
