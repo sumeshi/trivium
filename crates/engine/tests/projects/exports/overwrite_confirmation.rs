@@ -10,7 +10,6 @@ use trivium_engine::{
         export::{export_project, ExportProjectPayload},
         iocs::{export_iocs, ExportIocsPayload},
         preset::{save_preset, SavePresetPayload},
-        rows::QuerySpec,
     },
     store::ProjectsStore,
 };
@@ -29,19 +28,13 @@ fn output(
     destination: &Path,
     allow_overwrite: bool,
 ) -> Result<(), AppError> {
-    let destination = destination.to_string_lossy().into_owned();
+    let destination_text = || destination.to_string_lossy().into_owned();
     match kind {
         "CSV" => export_project(
             store,
             ExportProjectPayload {
-                project_id: first,
-                destination,
                 allow_overwrite,
-                scope: None,
-                spec: QuerySpec::default(),
-                columns: None,
-                row_indices: None,
-                include_annotations: None,
+                ..crate::common::export_payload(first, destination)
             },
         )
         .map(|_| ()),
@@ -56,7 +49,7 @@ fn output(
                     cell: None,
                     pending_apply: false,
                 }]),
-                destination,
+                destination: destination_text(),
                 allow_overwrite,
             },
         ),
@@ -73,7 +66,7 @@ fn output(
                 sort_direction: None,
                 column_order: None,
                 column_widths: None,
-                destination,
+                destination: destination_text(),
                 allow_overwrite,
             },
         ),
@@ -83,7 +76,7 @@ fn output(
                 project_id_a: first,
                 project_id_b: second,
                 key_columns: vec!["c000001".into()],
-                destination: Some(destination),
+                destination: Some(destination_text()),
                 allow_overwrite,
             },
         )
@@ -96,12 +89,8 @@ fn output(
 fn every_output_confirms_existing_files_and_honors_explicit_consent() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("store")).unwrap();
-    let first_source = root.path().join("a.csv");
-    let second_source = root.path().join("b.csv");
-    let third_source = root.path().join("c.csv");
-    let first = create(&store, &first_source);
-    let second = create(&store, &second_source);
-    create(&store, &third_source);
+    let first = create(&store, &root.path().join("a.csv"));
+    let second = create(&store, &root.path().join("b.csv"));
     for kind in ["CSV", "IOC", "Preset", "Diff"] {
         let destination = root.path().join(format!("existing-{kind}.out"));
         fs::write(&destination, b"previous output").unwrap();

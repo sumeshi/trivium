@@ -274,18 +274,23 @@ fn mixed_tag_alternatives_keep_matching_rows_but_recheck_unknown_source_terms() 
     assert_eq!(sorted(), [50, 5, 3]);
 }
 
+fn cache_empty_priority_result(store: &ProjectsStore, id: Uuid) -> QuerySpec {
+    let priority = common::filtered(QueryFilters {
+        flag_filter: Some("suspicious|critical".to_string()),
+        ..Default::default()
+    });
+    let before = common::page(store, id, priority.clone(), 0, PAGE);
+    assert_eq!(before.total_filtered_rows, 0);
+    assert_eq!(resolve_count(), 1);
+    priority
+}
+
 #[test]
 fn annotation_filters_miss_after_an_annotation_update() {
     let _guard = cache_test_guard();
     let (_root, store, id) = setup_project();
 
-    let priority = common::filtered(QueryFilters {
-        flag_filter: Some("suspicious|critical".to_string()),
-        ..Default::default()
-    });
-    let before = common::page(&store, id, priority.clone(), 0, PAGE);
-    assert_eq!(before.total_filtered_rows, 0);
-    assert_eq!(resolve_count(), 1);
+    let priority = cache_empty_priority_result(&store, id);
 
     update(&store, id, 1, Some("critical"), None, None);
     let after = common::page(&store, id, priority.clone(), 0, PAGE);
@@ -577,13 +582,7 @@ fn undo_invalidates_a_flag_filtered_result() {
     let _guard = cache_test_guard();
     let (_root, store, id) = setup_project();
 
-    let priority = common::filtered(QueryFilters {
-        flag_filter: Some("suspicious|critical".to_string()),
-        ..Default::default()
-    });
-    let before = common::page(&store, id, priority.clone(), 0, PAGE);
-    assert_eq!(before.total_filtered_rows, 0);
-    assert_eq!(resolve_count(), 1);
+    let priority = cache_empty_priority_result(&store, id);
 
     let payload = BulkAnnotatePayload {
         project_id: id,

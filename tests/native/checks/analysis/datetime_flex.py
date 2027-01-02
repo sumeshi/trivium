@@ -8,7 +8,7 @@ import uuid
 
 from checks.table.column_presentation import _action, _value
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
-from checks.files.import_recovery import _pick, _import
+from checks.files.import_recovery import _cleanup_imports, _pick, _import
 from row_navigation import open_project, wait_for
 
 
@@ -123,11 +123,10 @@ def verify_datetime_flex(web, data: dict, root: Path, evidence: Path, report: di
         writer.writerow(["Timestamp", "Label"])
         writer.writerows((value, f"record-{index}") for index, (value, _) in enumerate(values))
     original = source.read_bytes()
-    created: list[dict] = []
     try:
         web.close_drawer()
         _pick(web, source, csv=True)
-        meta = _import(web, source, len(values), created)
+        meta = _import(web, source, len(values))
         project_id, column = meta["id"], meta["columns"][0]["id"]
         detail = web.command("load_project", {"projectId": project_id}, request=True)
         assert detail["column_kinds"][column] == "datetime", detail["column_kinds"]
@@ -229,14 +228,7 @@ def verify_datetime_flex(web, data: dict, root: Path, evidence: Path, report: di
             "engine_normalized_time_ranges": True, "longest_gap_source_ids": [5, 6], "gap_durations": gaps,
             "constant_timeline_actual_pointer_selection": True, "full_and_truncated_padding_use_engine_keys": True}
     finally:
-        web.close_drawer()
-        open_project(web, data["name"])
-        web.results(data["total"])
-        for item in web.saved_projects():
-            meta = item["meta"]
-            if meta.get("source_file_name") == source.name:
-                delete_fixture_project(web, meta["id"], close_tab=True)
-        source.unlink(missing_ok=True)
+        _cleanup_imports(web, data, source)
     _verify_custom_datetime_format(web, root)
     report["custom_datetime"] = {"source_preview": True, "unmatched_value": True, "apply_and_reset": True,
                                  "invalid_draft_preserves_samples": True, "token_replaces_selection": True,

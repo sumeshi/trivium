@@ -9,8 +9,8 @@ import json
 from pathlib import Path
 import uuid
 
-from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
-from checks.files.import_recovery import _close_report, _import, _open_report, _pick, _set_checkbox, _values
+from fixture_cleanup import wait_for_tab_closed
+from checks.files.import_recovery import _cleanup_imports, _close_report, _import, _open_report, _pick, _set_checkbox, _values
 from row_navigation import open_project, wait_for
 from native_file_picker import approve_test_output
 from checks.workspace.storage_responsiveness import _case_database
@@ -120,7 +120,6 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
                              + '"}\n{"message":"last"}\n'.encode("utf-16le"))
     paths = [tabbed, annotated, broken, unicode_lines]
     originals = {path: path.read_bytes() for path in paths}
-    created: list[dict] = []
     try:
         web.close_drawer()
         start = web.checkpoint()
@@ -160,7 +159,7 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
         web.press("\ue00c")
         wait_for(lambda: web.script("return [...document.querySelectorAll('.preview-table th')].map(th=>th.textContent)"),
                  lambda labels: labels == ["name", "value"], "Escape closes the picker and refreshes only selected columns")
-        previewed = _import(web, tabbed, 2, created)
+        previewed = _import(web, tabbed, 2)
         assert _values(web, previewed) == [["alpha", "00123"], ["beta", "00045"]]
         settings = previewed["import_report"]
         assert settings["excludedColumnCount"] == 1
@@ -182,7 +181,7 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
         wait_for(sampled_ids, lambda ids: ids == ["keep"],
                  "toggling annotation restoration refreshes the preview")
         warning = web.script("return document.querySelector('.preview-warning')?.textContent;")
-        restored = _import(web, annotated, 2, created)
+        restored = _import(web, annotated, 2)
         assert [row[6] for row in _values(web, restored)] == ["keep", "last"]
         restored_report = restored["import_report"]
         assert restored_report["restoreAnnotations"] and restored_report["skippedRecords"] == 1
@@ -192,7 +191,7 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
         _pick(web, broken, csv=False)
         assert not web.script("return document.querySelector('.import-preview').open;"), "A new drawer starts with preview disabled"
         _set_checkbox(web, "Recover readable records", True)
-        recovered = _import(web, broken, 2, created)
+        recovered = _import(web, broken, 2)
         assert _values(web, recovered) == [["first"], ["last"]]
         diagnostics = recovered["import_report"]
         assert diagnostics["issueCount"] == 35 and len(diagnostics["issues"]) == 30, diagnostics
@@ -233,7 +232,7 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
 
         _pick(web, unicode_lines, csv=False)
         _set_checkbox(web, "Recover readable records", True)
-        encoded = _import(web, unicode_lines, 2, created)
+        encoded = _import(web, unicode_lines, 2)
         assert _values(web, encoded) == [["日本語"], ["last"]]
         encoded_report = encoded["import_report"]
         assert encoded_report["encoding"] == "utf-16le" and encoded_report["bom"] is True
@@ -251,14 +250,5 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
             "outside_click_dismisses_report_and_preview": True, "incomplete_skipped_preview_keeps_readable_text": True,
             "utf16_bad_middle_line_recovers_valid_records": True, "original_bytes_and_hashes_preserved": True}
     finally:
-        if web.script("return !!document.querySelector('.import-report-dialog');"):
-            _close_report(web)
-        web.close_drawer()
-        open_project(web, data["name"])
-        web.results(data["total"])
-        saved = [item["meta"] for item in web.saved_projects()
-                 if item["meta"].get("source_file_name") in {path.name for path in paths}]
-        for meta in saved:
-            delete_fixture_project(web, meta["id"], close_tab=True)
-        for path in paths + [exported]:
-            path.unlink(missing_ok=True)
+        _cleanup_imports(web, data, *paths)
+        exported.unlink(missing_ok=True)

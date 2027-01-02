@@ -28,46 +28,26 @@ fn entries(path: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn assert_no_import_leftovers(root: &Path, store: &ProjectsStore) {
-    crate::common::assert_no_partial_case(store);
-    assert!(
-        entries(&root.join("projects")).is_empty(),
-        "a failed import must not leave a project directory"
-    );
-}
-
 #[test]
-fn broken_json_leaves_no_registered_project_or_directories() {
-    let (directory, store) = crate::common::workspace();
-    let root = directory.path();
-    let path = write_file(root, "broken.json", "{\"a\": 1,");
-
-    let err = create_project(&store, crate::common::import_payload(&path))
-        .expect_err("broken JSON must fail");
-    assert!(
-        err.to_string().starts_with("Failed to parse JSON:"),
-        "unexpected error: {}",
-        err
-    );
-
-    assert_no_import_leftovers(root, &store);
-}
-
-#[test]
-fn broken_csv_leaves_no_registered_project_or_directories() {
-    let (directory, store) = crate::common::workspace();
-    let root = directory.path();
-    let path = write_file(root, "broken.csv", "a,b\n1,2\n3\n");
-
-    let err = create_project(&store, crate::common::import_payload(&path))
-        .expect_err("broken CSV must fail");
-    assert!(
-        err.to_string().contains("Failed to parse the CSV data"),
-        "unexpected error: {}",
-        err
-    );
-
-    assert_no_import_leftovers(root, &store);
+fn failed_imports_leave_no_registered_project_or_directories() {
+    for (name, contents, prefix) in [
+        ("broken.json", "{\"a\": 1,", "Failed to parse JSON:"),
+        (
+            "broken.csv",
+            "a,b\n1,2\n3\n",
+            "Failed to parse the CSV data:",
+        ),
+    ] {
+        let (directory, store) = crate::common::workspace();
+        let path = write_file(directory.path(), name, contents);
+        let error = create_project(&store, crate::common::import_payload(&path)).unwrap_err();
+        assert!(error.to_string().starts_with(prefix), "{name}: {error}");
+        crate::common::assert_no_partial_case(&store);
+        assert!(
+            entries(&directory.path().join("projects")).is_empty(),
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -119,10 +99,7 @@ fn constructor_defers_canonical_corruption_to_checked_listing_without_changing_f
     let (directory, store) = crate::common::workspace();
     let root = directory.path();
     let source = write_file(root, "preserved.csv", "id,message\n1,preserved\n");
-    let id = create_project(&store, crate::common::import_payload(&source))
-        .unwrap()
-        .meta
-        .id;
+    let id = crate::common::import(&store, &source);
     let project = store.project_dir(&id);
     let database = project_database_path(&project);
     let parquet = fs::read(project.join("data.parquet")).unwrap();
@@ -165,10 +142,7 @@ fn checked_listing_rejects_case_id_mismatch_without_rewriting_or_moving_the_case
     let (directory, store) = crate::common::workspace();
     let root = directory.path();
     let source = write_file(root, "preserved.csv", "id,message\n1,preserved\n");
-    let id = create_project(&store, crate::common::import_payload(&source))
-        .unwrap()
-        .meta
-        .id;
+    let id = crate::common::import(&store, &source);
     let project = store.project_dir(&id);
     let database = project_database_path(&project);
     let parquet = fs::read(project.join("data.parquet")).unwrap();

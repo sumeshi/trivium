@@ -4,21 +4,19 @@ from __future__ import annotations
 from pathlib import Path
 import uuid
 
-from fixture_cleanup import delete_fixture_project
-from checks.files.import_recovery import _close_report, _import, _open_report, _pick, _set_checkbox
-from row_navigation import open_project, wait_for
+from checks.files.import_recovery import _cleanup_imports, _close_report, _import, _open_report, _pick, _set_checkbox
+from row_navigation import wait_for
 
 
 def verify_review_integrity(web, data: dict, root: Path, evidence: Path, report: dict) -> None:
     source = root / f"review-cr-{uuid.uuid4().hex[:8]}.csv"
     original = b'name,value\r\r"alpha\rinside",1\rbeta\rcharlie,3\r'
     source.write_bytes(original)
-    created: list[dict] = []
     try:
         web.close_drawer()
         _pick(web, source, csv=True)
         _set_checkbox(web, "Recover readable records", True)
-        meta = _import(web, source, 3, created)
+        meta = _import(web, source, 3)
         diagnostics = meta["import_report"]
         assert diagnostics["sourceRecords"] == diagnostics["importedRecords"] == 3
         assert diagnostics["repairedRecords"] == 1 and diagnostics["skippedRecords"] == 0, diagnostics
@@ -57,13 +55,4 @@ def verify_review_integrity(web, data: dict, root: Path, evidence: Path, report:
             "case_switch_closes_report": True, "return_does_not_reopen_report": True,
             "report_and_source_unchanged": True, "no_implicit_export": True}
     finally:
-        if web.script("return !!document.querySelector('.import-report-dialog');"):
-            _close_report(web)
-        web.close_drawer()
-        open_project(web, data["name"])
-        web.results(data["total"])
-        for item in web.saved_projects():
-            meta = item["meta"]
-            if meta.get("source_file_name") == source.name:
-                delete_fixture_project(web, meta["id"], close_tab=True)
-        source.unlink(missing_ok=True)
+        _cleanup_imports(web, data, source)

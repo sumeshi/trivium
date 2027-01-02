@@ -50,15 +50,27 @@ def _set_checkbox(web, label: str, checked: bool) -> None:
              lambda actual: actual == checked, f"{label} is explicitly selected")
 
 
-def _import(web, path: Path, total: int, created: list[dict]) -> dict:
+def _fixture_projects(web, *paths: Path) -> list[dict]:
+    sources = set(paths)
+    matches = []
+    for item in web.saved_projects():
+        meta = item["meta"]
+        saved = meta.get("source_path")
+        # Rust may add the Windows verbatim prefix to the resolved fixture path.
+        if saved and Path(saved.removeprefix("\\\\?\\")) in sources:
+            matches.append(meta)
+    return matches
+
+
+def _import(web, path: Path, total: int) -> dict:
     web.named("Import and open", ".workspace-drawer")
     wait_for(lambda: web.script("return !document.querySelector('.workspace-drawer');"),
              bool, "real import opens its saved investigation")
     web.results(total)
-    known = {meta["id"] for meta in created}
-    meta = next(item["meta"] for item in web.saved_projects()
-                if item["meta"].get("source_file_name") == path.name and item["meta"]["id"] not in known)
-    created.append(meta)
+    matches = _fixture_projects(web, path)
+    assert len(matches) == 1, f"Expected one project for {path.name}, found {len(matches)}"
+    meta = matches[0]
+    assert meta["source_file_name"] == path.name
     assert meta["total_records"] == total
     assert meta["source_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest(), meta
     web.applied(projectId=meta["id"])
@@ -94,6 +106,19 @@ def _close_report(web) -> None:
              bool, "saved import settings close")
 
 
+def _cleanup_imports(web, data: dict, *paths: Path) -> None:
+    if web.script("return !!document.querySelector('.import-report-dialog');"):
+        _close_report(web)
+    web.close_drawer()
+    open_project(web, data["name"])
+    web.results(data["total"])
+    # An import may have succeeded before a UI assertion failed.
+    for meta in _fixture_projects(web, *paths):
+        delete_fixture_project(web, meta["id"], close_tab=True)
+    for path in paths:
+        path.unlink(missing_ok=True)
+
+
 def _show_report(web, expected: dict, screenshot: Path | None = None) -> None:
     fields = _open_report(web)
     assert expected["encoding"] in fields["Encoding"], fields
@@ -120,7 +145,6 @@ def verify_import_recovery(web, data: dict, root: Path, evidence: Path, report: 
     broken_lines.write_bytes(b'{"message":"first"}\n{"broken":}\n{"message":"last"}\n')
     paths = [ragged, headerless, unicode_json, legacy_csv, broken_lines]
     originals = {path: path.read_bytes() for path in paths}
-    created: list[dict] = []
     try:
         web.close_drawer()
         _pick(web, ragged, csv=True)
@@ -137,7 +161,7 @@ def verify_import_recovery(web, data: dict, root: Path, evidence: Path, report: 
             {key: error[key] for key in ("name", "request", "error")})
 
         _set_checkbox(web, "Recover readable records", True)
-        repaired = _import(web, ragged, 3, created)
+        repaired = _import(web, ragged, 3)
         assert [column["label"] for column in repaired["columns"]][:2] == ["name", "value"], repaired
         assert len(repaired["columns"]) == 3
         assert _values(web, repaired) == [["alpha", "one", None], ["beta", None, None], ["charlie", "three", "extra"]]
@@ -161,27 +185,27 @@ def verify_import_recovery(web, data: dict, root: Path, evidence: Path, report: 
         _pick(web, headerless, csv=True)
         _set_checkbox(web, "First row contains column names", False)
         assert web.script("return document.querySelector('[aria-label=\"Restore Trivium annotations\"]').disabled;")
-        no_headers = _import(web, headerless, 2, created)
+        no_headers = _import(web, headerless, 2)
         assert len(no_headers["columns"]) == 2 and all(column["label"] for column in no_headers["columns"])
         assert _values(web, no_headers) == [["alpha", "one"], ["beta", "two"]], "The first source record must remain data"
         assert no_headers["import_report"]["hasHeaders"] is False
         assert no_headers["import_report"]["generatedColumns"] == 2
 
         _pick(web, unicode_json, csv=False)
-        unicode_case = _import(web, unicode_json, 2, created)
+        unicode_case = _import(web, unicode_json, 2)
         assert _values(web, unicode_case) == [["日本語"], ["second"]]
         assert unicode_case["import_report"]["encoding"] == "utf-16le" and unicode_case["import_report"]["bom"]
         assert unicode_case["import_report"]["skippedRecords"] == 0
 
         _pick(web, legacy_csv, csv=True)
         web.choose('select[aria-label="Import encoding"]', "windows-1252")
-        legacy_case = _import(web, legacy_csv, 2, created)
+        legacy_case = _import(web, legacy_csv, 2)
         assert _values(web, legacy_case) == [["café"], ["second"]]
         assert legacy_case["import_report"]["encoding"] == "windows-1252" and not legacy_case["import_report"]["bom"]
 
         _pick(web, broken_lines, csv=False)
         _set_checkbox(web, "Recover readable records", True)
-        recovered = _import(web, broken_lines, 2, created)
+        recovered = _import(web, broken_lines, 2)
         assert _values(web, recovered) == [["first"], ["last"]]
         recovered_report = recovered["import_report"]
         assert recovered_report["sourceRecords"] == 3 and recovered_report["importedRecords"] == 2
@@ -196,14 +220,4 @@ def verify_import_recovery(web, data: dict, root: Path, evidence: Path, report: 
             "explicit_legacy_encoding": "windows-1252",
             "jsonl_skipped_physical_line": 2, "dense_accepted_row_ids": True, "source_hashes_match_original_bytes": True}
     finally:
-        if web.script("return !!document.querySelector('.import-report-dialog');"):
-            _close_report(web)
-        open_project(web, data["name"])
-        web.results(data["total"])
-        # Discover a case even if an assertion failed before _import recorded it.
-        by_name = {path.name: path for path in paths}
-        saved = [item["meta"] for item in web.saved_projects() if item["meta"].get("source_file_name") in by_name]
-        for meta in saved:
-            delete_fixture_project(web, meta["id"], close_tab=True)
-        for path in paths:
-            path.unlink(missing_ok=True)
+        _cleanup_imports(web, data, *paths)
