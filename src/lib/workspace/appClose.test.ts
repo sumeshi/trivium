@@ -6,7 +6,7 @@ import { createAppClose, installAppCloseListener } from "./appClose.ts";
 import type { AppCloseOperations } from "./appClose.ts";
 import { acceptSave, flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from "./saveDrain.ts";
 import { saveWorkspaceView } from "./session.ts";
-import type { ViewState } from "../types.ts";
+import { viewState } from "../../../tests/ui/viewFixture.ts";
 
 function fixture(overrides: Partial<AppCloseOperations> = {}) {
   const calls: string[] = [];
@@ -81,8 +81,7 @@ test("failure recovery finishes before Retry or Keep open can start a competing 
 
 test("strict active-view errors are drained once and repaired saves close on the next explicit attempt", async () => {
   let fail = true, finishes = 0;
-  const view: ViewState = { search: "latest", searchColumns: [], condition: {}, flagFilter: "all",
-    bookmarkedOnly: false, sortKey: null, sortDirection: "asc", hiddenColumns: [], columnWidths: {}, logicalRow: 0 };
+  const view = viewState("latest");
   const { close } = fixture({ drain: flushAllSaves, seal: sealSaveAdmission, resume: reopenSaveAdmission,
     flushActive: () => saveWorkspaceView({ saveViewState: async () => { if (fail) throw new Error("view failed"); return "saved"; } }, "closing-view", view),
     finish: async () => { finishes++; } });

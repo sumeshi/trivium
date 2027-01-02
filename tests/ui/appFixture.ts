@@ -10,6 +10,7 @@ const {get}=await import('svelte/store');
 const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
 const {reopenSaveAdmission}=await import('./src/lib/workspace/saveDrain.ts');
 const temporaryIds=state=>state.projects.filter(p=>p.temporary).map(p=>p.meta.id).sort();
+const {tabSession}=await import('./tests/ui/viewFixture.ts');
 const {workspaceDetail}=await import('./tests/ui/projectFixture.ts');
 const detail=id=>workspaceDetail(id,1,id+'.csv');
 const summary=id=>detail(id).project;
@@ -56,8 +57,6 @@ await state.projectController.loadProjects();
 const extract=()=>state.startExtraction({sourceName:'a.csv',request:{projectId:'a',columns:['c1'],scope:'filtered',
   search:'host:ws01',format:{id:'ipv4',name:'IPv4',pattern:'[0-9.]+'}}});
 const groups=()=>state.startGroupResults({projectId:'a',groupColumns:['c1'],timeColumn:'time',groupSortBy:'count',groupSortDirection:'desc'});
-const tabSession=(id,view,writable=true)=>({projectId:id,view,rowSelection:{ids:new Set()},selectionSignature:'scope',
- history:{entries:[],index:0},scrollLeft:0,writable});
 `;
 
 export function runAppTest(scenario: string) {

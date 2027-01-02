@@ -1,28 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
+import { setImmediate as turn } from 'node:timers/promises';
+import { withBackend } from '../../../tests/ui/backendFixture.ts';
 import { get } from 'svelte/store';
-import { createBackend } from '../backend.ts';
 import { flushAllSaves } from '../workspace/saveDrain.ts';
 import { createExtractScan } from './extractScan.ts';
 import type { ExtractPayload } from './extractTypes';
 
-const turn = () => new Promise<void>(resolve => setImmediate(resolve));
 const request = (projectId: string): ExtractPayload => ({ projectId, columns: ['c1'], scope: 'filtered',
   format: { id: 'test-pattern', name: 'Test', pattern: 'match' },
   search: 'original', flagFilter: 'safe', condition: null });
-async function usingBackend(handler: Parameters<typeof mockIPC>[0], run: (backend: ReturnType<typeof createBackend>) => Promise<void>) {
-  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
-  Object.defineProperty(globalThis, 'window', { value: {}, configurable: true });
-  mockIPC(handler);
-  try { await run(createBackend()); }
-  finally { clearMocks(); if (previous) Object.defineProperty(globalThis, 'window', previous); else Reflect.deleteProperty(globalThis, 'window'); }
-}
 
 test('extraction freezes its request before waiting for earlier annotations and precedes later writes', async () => {
   const saving = Promise.withResolvers<void>(), scanning = Promise.withResolvers<void>();
   const order: string[] = [];
-  await usingBackend(async (command, wire) => {
+  await withBackend(async (command, wire) => {
     const payload = (wire as { payload: Record<string, unknown> }).payload;
     if (command === 'update_flag') {
       if (payload.flag === 'safe') await saving.promise;
@@ -59,7 +51,7 @@ test('extraction freezes its request before waiting for earlier annotations and 
 test('cancelling an extraction queued behind a save never starts the scan or poisons closing', async () => {
   const saving = Promise.withResolvers<void>();
   let scans = 0;
-  await usingBackend(async command => {
+  await withBackend(async command => {
     if (command === 'cancel_request_jobs') return 0;
     if (command === 'update_flag') { await saving.promise; return { entry: { flag: 'safe' }, revision: 1, flaggedRecords: 1 }; }
     if (command === 'extract_values') scans += 1;
@@ -77,7 +69,7 @@ test('cancelling an extraction queued behind a save never starts the scan or poi
 
 test('a failed annotation stops extraction before target resolution and remains a genuine save error', async () => {
   let scans = 0;
-  await usingBackend(command => {
+  await withBackend(command => {
     if (command === 'update_flag') throw new Error('save failed');
     scans += 1; assert.fail(`Unexpected command ${command}`);
   }, async backend => {
@@ -93,7 +85,7 @@ test('canceling a queued extraction leaves an unseen save failure for the next e
   const saving = Promise.withResolvers<void>();
   const projectId = 'canceled-extraction-save-failure';
   let exports = 0;
-  await usingBackend(async command => {
+  await withBackend(async command => {
     if (command === 'cancel_request_jobs') return 0;
     if (command === 'update_flag') { await saving.promise; throw new Error('save failed'); }
     assert.equal(command, 'export_project');

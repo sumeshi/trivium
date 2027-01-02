@@ -488,7 +488,7 @@ assert.notEqual(get(state.closeState).phase,'failed');
 
 test('explicit reload retries a failed view read and keeps the fallback if project metadata reload fails', () => runAppTest(String.raw`
 await state.handleSelectProject('a');
-const fallback=tabSession('a',{search:'session-only'},false);
+const fallback=tabSession('a','session-only',false);
 app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,captureViewport(){}}});
 let fail=true;
 mockIPC((command,args)=>{
@@ -516,7 +516,7 @@ assert.equal(get(state.projectState).projectDetail.project.meta.id,'a');
 test('switching back before a superseded reload uses the retained view', () => runAppTest(String.raw`
 await state.handleSelectProject('b');
 await state.handleSelectProject('a');
-const fallback=tabSession('a',{search:'session-only'},false);
+const fallback=tabSession('a','session-only',false);
 app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,captureViewport(){}}});
 let reloadStarted,finishReload;
 const started=new Promise(resolve=>{reloadStarted=resolve;});

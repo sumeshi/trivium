@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { get } from 'svelte/store';
-import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
-import { createBackend, type Backend, type CreateProjectArgs } from '../backend.ts';
+import { withBackend } from '../../../tests/ui/backendFixture.ts';
+import type { Backend, CreateProjectArgs } from '../backend.ts';
 import { createProjectController } from '../stores/projects.ts';
 import { defaultImportOptions, delimiterLabel, importNeedsAttention, importReportSummary } from './importOptions.ts';
 import type { ImportOptions, ImportReport, ProjectListing, RecentProject } from '../types';
@@ -137,16 +137,12 @@ test('failed imports retain the selected options for retry, while reset and disp
 });
 
 test('native import and preview forward explicit options and leave restoration off by default', async () => {
-  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
-  Object.defineProperty(globalThis, 'window', { value: {}, configurable: true });
   const calls: { command: string; payload: Record<string, unknown> }[] = [];
-  mockIPC((command, args) => {
+  await withBackend((command, args) => {
     const { payload } = args as { payload: Record<string, unknown> };
     calls.push({ command, payload });
     return {};
-  });
-  try {
-    const backend = createBackend();
+  }, async backend => {
     const path = '/source/export.csv';
     for (const restoreAnnotations of [undefined, true, false]) {
       await backend.createProject({ path, delimiter: '\t', restoreAnnotations });
@@ -164,11 +160,7 @@ test('native import and preview forward explicit options and leave restoration o
     assert.deepEqual(calls.map(call => call.command), ['create_project', 'create_project']);
     assert.equal(Object.hasOwn(calls[0].payload, 'importOptions'), false);
     assert.deepEqual(calls[1].payload.importOptions, importOptions);
-  } finally {
-    clearMocks();
-    if (previous) Object.defineProperty(globalThis, 'window', previous);
-    else Reflect.deleteProperty(globalThis, 'window');
-  }
+  });
 });
 
 test('import status distinguishes repairs and known skips from an unreadable, uncounted remainder', () => {

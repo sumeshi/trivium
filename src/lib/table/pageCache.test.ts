@@ -22,14 +22,6 @@ function rowWithText(text: string): CachedRow {
   });
 }
 
-function cachePages(entries: Array<[number, number]>): Map<number, PageCacheEntry> {
-  const pages = new Map<number, PageCacheEntry>();
-  for (const [page, at] of entries) {
-    pages.set(page, { at, bytes: 1024 });
-  }
-  return pages;
-}
-
 test("estimatePageBytes counts the rendered cell strings", () => {
   const text = "x".repeat(10_000);
   const bytes = estimatePageBytes([rowWithText(text)]);
@@ -157,17 +149,13 @@ test("page loads and annotation updates use normalized sizes without scanning so
   assert.deepEqual([...get(pages.loadedPages)], [0]);
 });
 
-test("six pages with the oldest access evicts the oldest, keeping current", () => {
-  const pages = cachePages([
-    [0, 0],
-    [1, 1],
-    [2, 2],
-    [3, 3],
-    [4, 4],
-    [5, 5],
-  ]);
-
+test("the page limit evicts the least recently used page and honors a fresh access", () => {
+  const pages = new Map<number, PageCacheEntry>();
+  for (let page = 0; page < 6; page++) pages.set(page, { at: page, bytes: 1024 });
   assert.deepEqual(selectEvictions(pages, 5, 5, MAX_BYTES), [0]);
+
+  pages.set(0, { at: 99, bytes: 1024 });
+  assert.deepEqual(selectEvictions(pages, 5, 5, MAX_BYTES), [1]);
 });
 
 test("total bytes over the bound evict oldest pages first and keep current", () => {
@@ -187,20 +175,6 @@ test("a page larger than the bound is evicted even when it is current", () => {
   ]);
 
   assert.deepEqual(selectEvictions(pages, 1, 5, MAX_BYTES), [1]);
-});
-
-test("a fresh access keeps a page that would otherwise be oldest", () => {
-  const pages = cachePages([
-    [0, 0],
-    [1, 1],
-    [2, 2],
-    [3, 3],
-    [4, 4],
-    [5, 5],
-  ]);
-  pages.set(0, { at: 99, bytes: 1024 });
-
-  assert.deepEqual(selectEvictions(pages, 5, 5, MAX_BYTES), [1]);
 });
 
 test("small pages retain the full viewport ahead of offscreen reads within the same byte budget", () => {

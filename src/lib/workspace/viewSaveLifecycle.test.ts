@@ -94,7 +94,7 @@ const original=await open();
 original.$capture_state().workspace.search.set('latest');await tick();
 await state.handleSelectProject('b');
 original.$destroy();app.$inject_state({activeView:null});
-state.retainUnmountedSession({...tabSession('b',{search:'failed b'}),saving:Promise.reject(Error('Previous failure'))});
+state.retainUnmountedSession({...tabSession('b','failed b'),saving:Promise.reject(Error('Previous failure'))});
 const restored=await open();
 const closing=state.handleCloseTabs(null);await nextTurn();
 first.reject(Error('Failed while switching tabs'));
@@ -286,7 +286,7 @@ stop();
 test('a write failure in another tab cannot hide a concurrent conflict during Close all', () => runAppTest(viewSaveFixture + String.raw`
 await switchAway('login',true);
 const other=Promise.withResolvers();
-state.retainUnmountedSession(tabSession('b',{search:'logout'}));
+state.retainUnmountedSession(tabSession('b','logout'));
 backend.saveViewState=()=>other.promise;
 const closing=state.handleCloseTabs(null);
 first.resolve(null);await nextTurn();
@@ -299,7 +299,7 @@ stop();
 
 test('inactive tab close reuses a successful teardown and retries a failed one from the retained snapshot', () => runAppTest(String.raw`
 await state.handleSelectProject('a');await state.handleSelectProject('b');
-const snapshot=tabSession('a',{search:'held edits'});
+const snapshot=tabSession('a','held edits');
 const writes=[];
 let writeFails=true;
 mockIPC((command,args)=>{
@@ -349,10 +349,10 @@ await state.projectController.loadProjects(true);
 await state.handleSelectProject('a');
 await state.handleSelectProject('c');
 await state.handleSelectProject('b');
-const inactive=tabSession('a',{search:'held edits'});
+const inactive=tabSession('a','held edits');
 const saving=saveWorkspaceView(state.backend,inactive.projectId,inactive.view);
 state.retainUnmountedSession({...inactive,saving});
-state.retainUnmountedSession({...tabSession('c',{search:'already saved'}),saving:Promise.resolve()});
+state.retainUnmountedSession({...tabSession('c','already saved'),saving:Promise.resolve()});
 await assert.rejects(saving,/Storage offline/);
 await state.close.request();
 assert.equal(get(state.closeState).phase,'failed');
@@ -388,7 +388,7 @@ mockIPC((command,args)=>{
  throw Error('Unexpected command '+command);
 });
 await state.handleSelectProject('a');
-const snapshot=tabSession('a',{search:'held edits'});
+const snapshot=tabSession('a','held edits');
 const saving=saveWorkspaceView(state.backend,snapshot.projectId,snapshot.view);
 state.retainUnmountedSession({...snapshot,saving});
 await assert.rejects(saving,/Storage offline/);
@@ -408,7 +408,7 @@ test('app close retries a failed teardown while the selected tab is still initia
 await state.handleSelectProject('a');
 const writes=[];
 state.backend.saveViewState=async({state})=>{writes.push(state.search);return 'saved';};
-state.retainUnmountedSession({...tabSession('a',{search:'held edits'}),saving:Promise.reject(Error('Storage offline'))});
+state.retainUnmountedSession({...tabSession('a','held edits'),saving:Promise.reject(Error('Storage offline'))});
 const Project=await compileHeadless('ProjectView');
 const pending=Promise.withResolvers();
 const restoring=await mountHeadless(Project,{projectDetail:detail('a'),backend:{loadViewState:()=>pending.promise}});

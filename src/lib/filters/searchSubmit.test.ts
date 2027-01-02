@@ -2,10 +2,9 @@ import { test } from 'node:test';
 import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 
 const projectFixture = String.raw`
-globalThis.window={dispatchEvent(){}};
-globalThis.document={dispatchEvent(){},activeElement:null,documentElement:{style:{setProperty(){}}}};
-globalThis.Element=class {};globalThis.HTMLElement=class {};
-const {get}=await import('svelte/store');
+import { setImmediate as settle } from 'node:timers/promises';
+import { get } from 'svelte/store';
+import { workspaceDetail } from './tests/ui/projectFixture.ts';
 const Project=await compileHeadless('ProjectView');
 const timers=new Map();let nextTimer=0;
 globalThis.setTimeout=(callback,delay)=>{const id=++nextTimer;timers.set(id,{callback,delay});return id;};
@@ -14,15 +13,15 @@ const pendingSearch=()=>[...timers.values()].filter(timer=>timer.delay===160);
 const expireSearch=(delay=160)=>{for(const [id,timer] of [...timers])if(timer.delay===delay){timers.delete(id);timer.callback();}};
 const requests=[],saves=[];
 const rowAt=index=>({row_index:index,cells:{},flag:'',memo:'',tags:[],bookmarked:false});
-const backend={loadViewState:async()=>({status:'missing'}),saveViewState:async args=>{saves.push(args);},cancelRequest:async()=>0,
+const backend={loadViewState:async()=>({status:'missing',state:null,revision:'missing'}),
+ saveViewState:async args=>{saves.push(args);return 'saved';},cancelRequest:async()=>0,
  queryProjectRows:async args=>{requests.push(args);return {offset:args.offset,rows:[],total_rows:100,total_filtered_rows:100,
   annotated_total:0,annotated_filtered:0,annotation_revision:0};}};
-const detail={project:{meta:{id:'search-enter',name:'source.csv',source_file_name:'source.csv',total_records:100,flagged_records:0}},
- columns:['c1','c2'],column_kinds:{c1:'string',c2:'string'},column_max_chars:{},iocs:[]};
+const detail={...workspaceDetail('search-enter',100,'source.csv'),
+ columns:['c1','c2'],column_kinds:{c1:'string',c2:'string'}};
 const project=await mountHeadless(Project,{projectDetail:detail,backend});
-const settle=async()=>{for(let i=0;i<25;i++){await Promise.resolve();await tick();}};
 await settle();
-assert.equal(project.$capture_state().initialized,true);
+assert.ok(project.snapshotSession(),'project is ready');
 const workspace=project.$capture_state().workspace;
 globalThis.__workspace=workspace;
 `;

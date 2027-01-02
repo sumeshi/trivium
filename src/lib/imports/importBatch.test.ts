@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
+import { setImmediate as turn } from "node:timers/promises";
 import { get } from "svelte/store";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { createBackend } from "../backend.ts";
+import { withBackend } from "../../../tests/ui/backendFixture.ts";
 import type { Backend, CreateProjectArgs } from "../backend.ts";
 import { acceptSave, flushAllSaves, reopenSaveAdmission } from "../workspace/saveDrain.ts";
 import { createProjectController } from "../stores/projects.ts";
 import type { ProjectListing, RecentProject } from "../types.ts";
 import { detail, summary } from "../../../tests/ui/projectFixture.ts";
 
-const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 function fixture(create: (args: CreateProjectArgs) => Promise<void> = async () => {}, canAutoNavigate?: () => boolean) {
   const projects: RecentProject[] = [];
   const calls: CreateProjectArgs[] = [], loaded: string[] = [];
@@ -63,42 +62,51 @@ test("import progress and failures identify files using the desktop's path separ
   }
 });
 
+function startImportAndClose(backend: Backend, paths: string[]) {
+  const controller = createProjectController(backend);
+  controller.setPendingFiles(paths);
+  const importing = acceptSave(() => controller.createProjects());
+  let closed = false;
+  const closing = flushAllSaves().then(() => null, (error: Error) => error).finally(() => { closed = true; });
+  return {
+    state: controller.state, importing, closing, get closed() { return closed; },
+    async dispose() {
+      controller.dispose();
+      await Promise.allSettled([importing, closing]);
+    },
+  };
+}
+
 test("a rejected source keeps its diagnostic without blocking close, while a write failure still blocks it", async () => {
-  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
-  Object.defineProperty(globalThis, "window", { value: {}, configurable: true, writable: true });
-  const controller = createProjectController(createBackend());
-  try {
-    for (const rejection of [{ sourceError: "Failed to parse JSONL line 2" }, "Import storage write failed."]) {
-      const ready = Promise.withResolvers<void>();
-      const release = Promise.withResolvers<void>();
-      mockIPC(async (command, args) => {
-        assert.equal(command, "create_project");
-        assert.equal((args as { payload: { path: string } }).payload.path, "/input/example.jsonl");
-        ready.resolve();
-        await release.promise;
-        throw rejection;
-      });
-      controller.setPendingFiles(["/input/example.jsonl"]);
-      const importing = acceptSave(() => controller.createProjects());
-      await ready.promise;
-      let closed = false;
-      const closing = flushAllSaves().then(() => null, (error: Error) => error).finally(() => { closed = true; });
-      await turn();
-      assert.equal(closed, false, "an in-flight import still drains before close");
-      release.resolve();
-      const result = await importing;
-      const detail = typeof rejection === "string" ? rejection : rejection.sourceError;
-      assert.deepEqual(result.failures, [{ path: "/input/example.jsonl", fileName: "example.jsonl", message: detail }]);
-      assert.deepEqual(get(controller.state).projects, []);
-      assert.deepEqual(get(controller.state).pendingFilePaths, ["/input/example.jsonl"]);
-      const failure = await closing;
-      if (typeof rejection === "string") assert.match(failure?.message ?? "", /A save or export failed/);
-      else assert.equal(failure, null);
-    }
-  } finally {
-    controller.dispose(); clearMocks();
-    if (previous) Object.defineProperty(globalThis, "window", previous);
-    else Reflect.deleteProperty(globalThis, "window");
+  const path = "/input/example.jsonl";
+  for (const rejection of [{ sourceError: "Failed to parse JSONL line 2" }, "Import storage write failed."]) {
+    const release = Promise.withResolvers<void>();
+    const calls: unknown[] = [];
+    await withBackend(async (command, args) => {
+      // createProjects catches IPC errors, so assert the request from the test itself.
+      calls.push([command, (args as { payload?: { path?: string } } | undefined)?.payload?.path]);
+      await release.promise;
+      throw rejection;
+    }, async backend => {
+      const batch = startImportAndClose(backend, [path]);
+      try {
+        await turn();
+        assert.deepEqual(calls, [["create_project", path]]);
+        assert.equal(batch.closed, false, "an in-flight import still drains before close");
+        release.resolve();
+        const result = await batch.importing;
+        const message = typeof rejection === "string" ? rejection : rejection.sourceError;
+        assert.deepEqual(result.failures, [{ path, fileName: "example.jsonl", message }]);
+        assert.deepEqual(get(batch.state).projects, []);
+        assert.deepEqual(get(batch.state).pendingFilePaths, [path]);
+        const failure = await batch.closing;
+        if (typeof rejection === "string") assert.match(failure?.message ?? "", /A save or export failed/);
+        else assert.equal(failure, null);
+      } finally {
+        release.resolve();
+        await batch.dispose();
+      }
+    });
   }
 });
 
@@ -494,10 +502,8 @@ test("disposal prevents a completed native import from reviving state or startin
 
 test("normal close drains the whole accepted batch through the actual native backend IPC wrapper", async () => {
   const first = Promise.withResolvers<void>(), second = Promise.withResolvers<void>();
-  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
-  Object.defineProperty(globalThis, "window", { value: {}, configurable: true, writable: true });
   const calls: string[] = [], projects: RecentProject[] = [];
-  mockIPC(async (command, args) => {
+  await withBackend(async (command, args) => {
     if (command === "create_project") {
       const path = (args as { payload: { path: string } }).payload.path;
       calls.push(path); await (path === "a.csv" ? first.promise : second.promise);
@@ -506,26 +512,26 @@ test("normal close drains the whole accepted batch through the actual native bac
     if (command === "load_project") return detail(projects.at(-1)!);
     if (command === "list_projects") return { projects: [...projects], warnings: [] };
     throw new Error(`Unexpected IPC command: ${command}`);
+  }, async backend => {
+    const batch = startImportAndClose(backend, ["a.csv", "b.jsonl"]);
+    try {
+      await turn();
+      assert.deepEqual(calls, ["a.csv"]);
+      assert.equal(batch.closed, false);
+      first.resolve();
+      await turn();
+      assert.deepEqual(calls, ["a.csv", "b.jsonl"]);
+      assert.equal(batch.closed, false, "the second import accepted after close began still belongs to this batch");
+      second.resolve();
+      await batch.importing;
+      assert.equal(await batch.closing, null);
+      assert.deepEqual(get(batch.state).openProjectIds, ["a.csv", "b.jsonl"]);
+    } finally {
+      first.resolve();
+      second.resolve();
+      await batch.dispose();
+    }
   });
-  try {
-    const controller = createProjectController(createBackend());
-    controller.setPendingFiles(["a.csv", "b.jsonl"]);
-    const importing = acceptSave(() => controller.createProjects());
-    let closed = false;
-    const closing = flushAllSaves().then(() => { closed = true; });
-    await turn(); assert.deepEqual(calls, ["a.csv"]); assert.equal(closed, false);
-    first.resolve(); await turn();
-    assert.deepEqual(calls, ["a.csv", "b.jsonl"]);
-    assert.equal(closed, false, "the second import accepted after close began still belongs to this batch");
-    second.resolve(); await Promise.all([importing, closing]);
-    assert.equal(closed, true);
-    assert.deepEqual(get(controller.state).openProjectIds, ["a.csv", "b.jsonl"]);
-    controller.dispose();
-  } finally {
-    clearMocks();
-    if (previous) Object.defineProperty(globalThis, "window", previous);
-    else Reflect.deleteProperty(globalThis, "window");
-  }
 });
 
 test("identical source bytes can open as independent projects without prompting on tab switches", async () => {

@@ -1,17 +1,34 @@
 import { test } from 'node:test';
 import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 
-test('Timeline keeps Show all through a filter reset and restores manual bounds only for the same results', () => runSvelteTest(String.raw`
-const {get}=await import('svelte/store');
-const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
-const {presetCondition}=await import('./src/lib/stores/condition.ts');
-const {parseTimelineNanos}=await import('./src/lib/analysis/timelineRange.ts');
-const flush=async()=>{for(let i=0;i<6;i++){await Promise.resolve();await tick();}};
-const timers=new Map();let nextTimer=0;
-globalThis.setTimeout=(callback,delay=0)=>{const id=++nextTimer;timers.set(id,{callback,delay});return id;};
-globalThis.clearTimeout=id=>timers.delete(id);
-const runTimers=async()=>{const scheduled=[...timers.values()];timers.clear();for(const timer of scheduled)timer.callback();await flush();};
+const timelineFixture = String.raw`
+import { mock } from 'node:test';
+import { setImmediate as flush } from 'node:timers/promises';
+import { get } from 'svelte/store';
+import { createWorkspaceController } from './src/lib/workspace/controller.ts';
+import { parseTimelineNanos } from './src/lib/analysis/timelineRange.ts';
+import { workspaceDetail } from './tests/ui/projectFixture.ts';
+
 const workspace=createWorkspaceController();
+globalThis.__workspace=workspace;
+globalThis.__annotations=writable({});
+const Panel=await compileHeadless('analysis/TimelinePanel');
+let panel;
+const state=()=>panel.$capture_state();
+mock.timers.enable({apis:['setTimeout']});
+const runTimers=async()=>{mock.timers.runAll();await flush();};
+const settle=async()=>{
+ await flush();
+ await runTimers();
+ // A saved viewport outside the new bounds triggers one automatic refocus.
+ if(state().loading)await runTimers();
+ assert.equal(state().loading,false,'timeline request did not settle');
+ assert.equal(state().inFlight,false);
+};
+`;
+
+test('Timeline keeps Show all through a filter reset and restores manual bounds only for the same results', () => runSvelteTest(timelineFixture + String.raw`
+const {presetCondition}=await import('./src/lib/stores/condition.ts');
 const oldStart='1970-01-01T00:00:00.000000001Z';
 const oldEnd='1970-01-01T00:00:00.000000003Z';
 const start='2026-11-19T00:00:00.000000001Z';
@@ -38,29 +55,16 @@ workspace.backend.set({histogram:args=>{
   buckets:args.range?[]:[bucket(remainingRange.min,remainingRange.max,1)],outside:args.range?1:0});
  return Promise.resolve(resultFor(args));
 }});
-workspace.projectDetail.set({project:{meta:{id:'case-a'}},columns:['Timestamp','OtherTime','Host','EventID'],
- column_kinds:{Timestamp:'datetime',OtherTime:'datetime'},column_max_chars:{},iocs:[],});
+workspace.projectDetail.set({...workspaceDetail('case-a',3),columns:['Timestamp','OtherTime','Host','EventID'],
+ column_kinds:{Timestamp:'datetime',OtherTime:'datetime'}});
 workspace.currentProjectId.set('case-a');
 workspace.conditionTree.set(presetCondition(manual));
 workspace.appliedFilters.set(structuredClone(scope));
-globalThis.__workspace=workspace;
-globalThis.__annotations=writable({});
-const Panel=await compileHeadless('analysis/TimelinePanel');
-let panel=await mountHeadless(Panel,{resultReady:true,column:'Timestamp'});
-const state=()=>panel.$capture_state();
+panel=await mountHeadless(Panel,{resultReady:true,column:'Timestamp'});
 const wheel=deltaY=>{
  let consumed=false;
  state().handleWheel({deltaY,preventDefault(){consumed=true;}});
  return consumed;
-};
-const settle=async()=>{
- await flush();
- for(let round=0;round<50;round++){
-  if(timers.size){await runTimers();continue;}
-  if(!state().loading&&!state().inFlight)return;
-  await flush();
- }
- assert.fail('timeline request did not settle');
 };
 const publish=()=>workspace.appliedFilters.update(current=>({...current,condition:structuredClone(get(workspace.conditionPayload))}));
 const reopen=async()=>{
@@ -158,7 +162,7 @@ try{
  assert.equal(requests.at(-1).range,null);
  assert.equal(state().histogram.column,'OtherTime');
  state().showAll();await settle();
- workspace.projectDetail.update(detail=>({...detail,project:{meta:{id:'case-b'}}}));await settle();
+ workspace.projectDetail.update(detail=>({...detail,project:workspaceDetail('case-b',3).project}));await settle();
  assert.equal(requests.at(-1).projectId,'case-b');
  assert.equal(requests.at(-1).focus,true,'another investigation starts with its own initial view');
  assert.equal(state().error,'');
@@ -194,19 +198,10 @@ try{
  const selected=get(workspace.conditionPayload).children.at(-1).children.find(term=>term.op==='ge');
  assert.equal(selected.column,'OtherTime');
  assert.equal(selected.values[0],oldStart,'a fresh gesture filters the interval now on screen');
-}finally{panel.$destroy();workspace.dispose();}
+}finally{panel.$destroy();workspace.dispose();mock.timers.reset();}
 `));
 
-test('a constant timestamp has one centered interval with exact hover, keyboard, flag, tag and filter results', () => runSvelteTest(String.raw`
-const {get}=await import('svelte/store');
-const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
-const {parseTimelineNanos}=await import('./src/lib/analysis/timelineRange.ts');
-const flush=async()=>{for(let i=0;i<6;i++){await Promise.resolve();await tick();}};
-const timers=new Map();let nextTimer=0;
-globalThis.setTimeout=(callback,delay=0)=>{const id=++nextTimer;timers.set(id,{callback,delay});return id;};
-globalThis.clearTimeout=id=>timers.delete(id);
-const runTimers=async()=>{const scheduled=[...timers.values()];timers.clear();for(const timer of scheduled)timer.callback();await flush();};
-const workspace=createWorkspaceController();
+test('a constant timestamp has one centered interval with exact hover, keyboard, flag, tag and filter results', () => runSvelteTest(timelineFixture + String.raw`
 const timestamp='2026-11-19T00:00:00.000000001';
 // The engine puts all rows in the first inclusive bucket and pads its response
 // with empty half-open intervals at the same timestamp.
@@ -221,23 +216,9 @@ workspace.backend.set({histogram:async({tagBreakdown,focus})=>{
  return {column:'Timestamp',kind:'datetime',buckets,missing:1,invalid:1,outside:0,
   full_range:{min:timestamp,max:timestamp},auto_focused:false,...(tagBreakdown?{tags}:{})};
 }});
-workspace.projectDetail.set({project:{meta:{id:'constant-case'}},columns:['Timestamp'],
- column_kinds:{Timestamp:'string'},column_max_chars:{},iocs:[],});
+workspace.projectDetail.set({...workspaceDetail('constant-case',3),columns:['Timestamp'],column_kinds:{Timestamp:'string'}});
 workspace.currentProjectId.set('constant-case');
-globalThis.__workspace=workspace;
-globalThis.__annotations=writable({});
-const Panel=await compileHeadless('analysis/TimelinePanel');
-const panel=await mountHeadless(Panel,{resultReady:true,column:'Timestamp'});
-const state=()=>panel.$capture_state();
-const settle=async()=>{
- await flush();
- for(let round=0;round<50;round++){
-  if(timers.size){await runTimers();continue;}
-  if(!state().loading&&!state().inFlight)return;
-  await flush();
- }
- assert.fail('timeline request did not settle');
-};
+panel=await mountHeadless(Panel,{resultReady:true,column:'Timestamp'});
 try{
  await settle();
  const {axisTicks,barInset,barWidth,bucketTotal,plotLeft,slotWidth,viewWidth}=state();
@@ -287,33 +268,44 @@ try{
   [timestamp,timestamp,true,3],'the selection preview includes the same exact point as the filter');
  state().endDrag();await flush();
  checkExactBounds(get(workspace.conditionPayload));
-}finally{panel.$destroy();workspace.dispose();}
+}finally{panel.$destroy();workspace.dispose();mock.timers.reset();}
 `));
 
-test('reopening a project lets a new timeline selection replace its saved range on another column', () => runSvelteTest(String.raw`
-globalThis.window={dispatchEvent(){}};
-globalThis.document={dispatchEvent(){},activeElement:null,documentElement:{style:{setProperty(){}}}};
-globalThis.Element=class {};globalThis.HTMLElement=class {};
-const {get}=await import('svelte/store');
+const timeProjectFixture = String.raw`
+import { setImmediate as settle } from 'node:timers/promises';
+import { get } from 'svelte/store';
+import { workspaceDetail } from './tests/ui/projectFixture.ts';
+
 const Project=await compileHeadless('ProjectView');
-const detail={project:{meta:{id:'saved-range',name:'two-times.csv',total_records:2,flagged_records:0}},
- columns:['Created','Modified'],column_kinds:{Created:'datetime',Modified:'datetime'},column_max_chars:{},iocs:[]};
-let disk=null;
-const backend={loadViewState:async()=>({status:disk?'ok':'missing',state:disk}),
- saveViewState:async({state})=>{disk=JSON.parse(JSON.stringify(state));},cancelRequest:async()=>0,
- queryProjectRows:async()=>({offset:0,rows:[],total_rows:2,total_filtered_rows:0,annotated_total:0,annotated_filtered:0,annotation_revision:0})};
-const open=async()=>{
+const open=async(detail,backend)=>{
  const project=await mountHeadless(Project,{projectDetail:detail,backend});
- for(let i=0;i<25;i++){await Promise.resolve();await tick();}
- assert.equal(project.$capture_state().initialized,true);
+ await settle();
+ assert.ok(project.snapshotSession(),'project is ready');
  return project;
 };
-const first=await open();
+function timeBackend(total){
+ let disk=null;
+ return {
+  loadViewState:async()=>disk?{status:'ok',state:disk,revision:'saved'}:{status:'missing',state:null,revision:'missing'},
+  saveViewState:async({state})=>{disk=JSON.parse(JSON.stringify(state));return 'saved';},
+  cancelRequest:async()=>0,
+  queryProjectRows:async()=>({offset:0,rows:[],total_rows:total,total_filtered_rows:0,
+   annotated_total:0,annotated_filtered:0,annotation_revision:0}),
+ };
+}
+`;
+
+test('reopening a project lets a new timeline selection replace its saved range on another column', () => runSvelteTest(timeProjectFixture + String.raw`
+const detail={...workspaceDetail('saved-range',2,'two-times.csv'),
+ columns:['Created','Modified'],column_kinds:{Created:'datetime',Modified:'datetime'}};
+const backend=timeBackend(2);
+const first=await open(detail,backend);
 const original=first.$capture_state().workspace;
 original.filterByRange('Created','2026-01-01','2026-01-02');
-await first.$capture_state().view.flushPersist('saved-range');
+await first.saveBeforeTabClose();
+first.markTabViewSaved();
 first.$destroy();
-const reopened=await open();
+const reopened=await open(detail,backend);
 try{
  const workspace=reopened.$capture_state().workspace;
  const filteredColumns=()=>get(workspace.conditionTree).children.map(node=>node.period?.column);
@@ -323,21 +315,13 @@ try{
 }finally{reopened.$destroy();}
 `));
 
-test('switching a time column publishes the next drilldown scope and preserves independent rules', () => runSvelteTest(String.raw`
-globalThis.window={dispatchEvent(){}};
-globalThis.document={dispatchEvent(){},activeElement:null,documentElement:{style:{setProperty(){}}}};
-globalThis.Element=class {};globalThis.HTMLElement=class {};
-const {get}=await import('svelte/store');
-const Project=await compileHeadless('ProjectView');
+test('switching a time column publishes the next drilldown scope and preserves independent rules', () => runSvelteTest(timeProjectFixture + String.raw`
 const Controls=await compileHeadless('filters/FilterControls');
 const Select=await compileHeadless('analysis/TimeColumnSelect');
-const detail={project:{meta:{id:'switch-range',name:'dates.csv',total_records:3,flagged_records:0}},
- columns:['Modified','Created'],column_kinds:{Modified:'datetime',Created:'datetime'},column_max_chars:{},iocs:[]};
-const backend={loadViewState:async()=>({status:'missing'}),saveViewState:async()=>{},cancelRequest:async()=>0,
- queryProjectRows:async()=>({offset:0,rows:[],total_rows:3,total_filtered_rows:0,annotated_total:0,annotated_filtered:0,annotation_revision:0})};
+const detail={...workspaceDetail('switch-range',3,'dates.csv'),
+ columns:['Modified','Created'],column_kinds:{Modified:'datetime',Created:'datetime'}};
 for(const source of ['timeline','time-analysis']){
- const project=await mountHeadless(Project,{projectDetail:detail,backend});
- for(let i=0;i<25;i++)await tick();
+ const project=await open(detail,timeBackend(3));
  const {workspace,submitSearch}=project.$capture_state();
  globalThis.__workspace=workspace;
  const other=source==='timeline'?'time-analysis':'timeline';

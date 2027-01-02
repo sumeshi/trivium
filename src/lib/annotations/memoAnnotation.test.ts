@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { createBackend } from "../backend.ts";
+import { withBackend } from "../../../tests/ui/backendFixture.ts";
 import { buildMemoPatch } from "./memoAnnotation.ts";
 import type { FlagEntry } from "../types.ts";
 
@@ -30,15 +29,13 @@ test("tag edits send exact additions and removals while bookmarks still replace"
 });
 
 test("a note-only save from a stale open editor preserves earlier queued tags and bookmark changes", async () => {
-  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
-  Object.defineProperty(globalThis, "window", { value: {}, configurable: true, writable: true });
   let release!: () => void;
   const held = new Promise<void>(done => { release = done; });
   const opening: FlagEntry = { flag: "safe", memo: "original", tags: [], bookmarked: false };
   let stored: FlagEntry = structuredClone(opening);
   let revision = 0;
   const order: string[] = [];
-  mockIPC(async (command, args) => {
+  await withBackend(async (command, args) => {
     const p = (args as { payload: Record<string, unknown> }).payload;
     if (command === "bulk_preview") { await held; return { count: 1, annotation_snapshot: { revision: 0 }, previewToken: "checked" }; }
     if (command === "bulk_update") {
@@ -56,19 +53,17 @@ test("a note-only save from a stale open editor preserves earlier queued tags an
       order.push("bookmark"); stored = { ...stored, bookmarked: true };
     }
     return { entry: structuredClone(stored), revision: ++revision, changed: true, flaggedRecords: 1 };
+  }, async api => {
+    const apply = api.bulkApply({ projectId: "note-after-bulk", target: "all", flag: "critical", add_tags: ["review"] }, () => true);
+    const bookmark = api.updateFlag({ projectId: "note-after-bulk", rowIndex: 0, bookmarked: true });
+    const note = api.updateFlag({ projectId: "note-after-bulk", rowIndex: 0,
+      ...buildMemoPatch(opening, { memo: "finding", tags: [], bookmarked: false }) });
+    try {
+      release(); await Promise.all([apply, bookmark, note]);
+      assert.deepEqual(order, ["bulk", "bookmark", "note"]);
+      assert.deepEqual(stored, { flag: "critical", memo: "finding", tags: ["review"], bookmarked: true });
+    } finally {
+      release(); await Promise.allSettled([apply, bookmark, note]);
+    }
   });
-  const api = createBackend();
-  const apply = api.bulkApply({ projectId: "note-after-bulk", target: "all", flag: "critical", add_tags: ["review"] }, () => true);
-  const bookmark = api.updateFlag({ projectId: "note-after-bulk", rowIndex: 0, bookmarked: true });
-  const note = api.updateFlag({ projectId: "note-after-bulk", rowIndex: 0,
-    ...buildMemoPatch(opening, { memo: "finding", tags: [], bookmarked: false }) });
-  try {
-    release(); await Promise.all([apply, bookmark, note]);
-    assert.deepEqual(order, ["bulk", "bookmark", "note"]);
-    assert.deepEqual(stored, { flag: "critical", memo: "finding", tags: ["review"], bookmarked: true });
-  } finally {
-    release(); await Promise.allSettled([apply, bookmark, note]); clearMocks();
-    if (previous) Object.defineProperty(globalThis, "window", previous);
-    else Reflect.deleteProperty(globalThis, "window");
-  }
 });

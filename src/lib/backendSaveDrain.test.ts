@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { viewState } from "../../tests/ui/viewFixture.ts";
+import { setImmediate as turn } from "node:timers/promises";
+import { withBackend as withMockBackend } from "../../tests/ui/backendFixture.ts";
 import { get } from "svelte/store";
 import { annotationWriteVersion } from "./annotations/annotationVersions.ts";
 import { hasPendingFilterWrites } from "./annotations/annotationWrites.ts";
-import { createBackend } from "./backend.ts";
 import type { Backend } from "./backend";
 import type { FlagSymbol, IocEntry, LoadProjectResponse, ViewState } from "./types";
 import type { FormatDefinition } from "./patterns/formats.ts";
@@ -15,21 +16,16 @@ import { flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from "./workspa
 import { exportDefinitionFile } from "./saveDestination.ts";
 import { ERROR_MESSAGES } from "./errors.ts";
 
-const turn = () => new Promise<void>(resolve => setImmediate(resolve));
-async function withBackend(handler: Parameters<typeof mockIPC>[0], run: (backend: Backend) => Promise<void>) {
+async function withBackend(handler: Parameters<typeof withMockBackend>[0], run: (backend: Backend) => Promise<void>) {
   reopenSaveAdmission();
   await flushAllSaves().catch(() => {});
-  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
-  Object.defineProperty(globalThis, "window", { value: {}, configurable: true });
-  mockIPC(handler);
-  try { await run(createBackend()); }
-  finally {
-    reopenSaveAdmission();
-    await flushAllSaves().catch(() => {});
-    clearMocks();
-    if (previous) Object.defineProperty(globalThis, "window", previous);
-    else Reflect.deleteProperty(globalThis, "window");
-  }
+  await withMockBackend(handler, async backend => {
+    try { await run(backend); }
+    finally {
+      reopenSaveAdmission();
+      await flushAllSaves().catch(() => {});
+    }
+  });
 }
 
 test("only edits that can change membership delay the export counts", async () => {
@@ -120,9 +116,7 @@ test("format validation rejections keep close available while actual save failur
 });
 
 test("preset and view validation rejections do not block close", async () => {
-  const state: ViewState = { search: "", searchColumns: [], condition: null,
-    flagFilter: "all", bookmarkedOnly: false, sortKey: null, sortDirection: "asc",
-    hiddenColumns: [], columnWidths: {}, logicalRow: 0 };
+  const state = viewState();
   await withBackend(async command => {
     if (command === "save_preset") throw { rejection: "Invalid preset search columns." };
     if (command === "save_view_state") throw { rejection: "Unknown view column." };
@@ -528,9 +522,7 @@ for (const [reason, visible] of [
 test("an accepted view queue dispatches its deferred native save after admission is sealed", async () => {
   const gate = Promise.withResolvers<void>();
   let calls = 0;
-  const state: ViewState = { search: "final state", searchColumns: [],
-    hiddenColumns: [], condition: null, flagFilter: "all", bookmarkedOnly: false,
-    sortKey: null, sortDirection: "asc", columnWidths: {}, logicalRow: 0 };
+  const state = viewState("final state");
   await withBackend(async command => { assert.equal(command, "save_view_state"); calls += 1; }, async backend => {
     const accepted = saveWorkspaceView({ saveViewState: async args => {
       await gate.promise;
@@ -568,9 +560,7 @@ test("native deletion waits for queued teardown views and annotations in that ca
   const projectId = "delete-after-teardown";
   const order: string[] = [];
   let exists = true, viewCalls = 0;
-  const state: ViewState = { search: "initial", searchColumns: [],
-    hiddenColumns: [], condition: null, flagFilter: "all", bookmarkedOnly: false,
-    sortKey: null, sortDirection: "asc", columnWidths: {}, logicalRow: 0 };
+  const state = viewState("initial");
   await withBackend(async (command, args) => {
     const wire = args as { payload?: { projectId: string; state?: ViewState }; request?: { projectId: string } };
     const owner = wire.payload?.projectId ?? wire.request?.projectId;

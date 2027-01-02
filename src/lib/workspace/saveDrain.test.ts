@@ -1,18 +1,12 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
+import { viewState } from "../../../tests/ui/viewFixture.ts";
 import { setImmediate as turn } from "node:timers/promises";
 import { queueAfterAnnotationWrites, queueAnnotationWrite } from "../annotations/annotationWrites.ts";
 import { saveWorkspaceView, waitForWorkspaceSave } from "./session.ts";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { createBackend } from "../backend.ts";
+import { withBackend } from "../../../tests/ui/backendFixture.ts";
 import { acceptSave, flushAllSaves, reopenSaveAdmission, sealSaveAdmission, trackAcceptedSave } from "./saveDrain.ts";
 import type { ViewState } from "../types.ts";
-
-function view(search: string): ViewState {
-  return { search, searchColumns: [], flagFilter: "all", bookmarkedOnly: false,
-    condition: { type: "group", id: "root", kind: "and", collapsed: false, children: [] },
-    sortKey: null, sortDirection: "asc", hiddenColumns: [], columnWidths: {}, logicalRow: 0 };
-}
 
 afterEach(async () => {
   reopenSaveAdmission();
@@ -23,7 +17,7 @@ test("global close waits annotation, view, and export work from every case", asy
   const annotation = Promise.withResolvers<void>(), workspace = Promise.withResolvers<void>(), exporting = Promise.withResolvers<void>();
   const saves = [
     queueAnnotationWrite("close-tab-a", () => annotation.promise),
-    saveWorkspaceView({ saveViewState: () => workspace.promise.then(() => "saved") }, "closed-tab-b", view("new")),
+    saveWorkspaceView({ saveViewState: () => workspace.promise.then(() => "saved") }, "closed-tab-b", viewState("new")),
     queueAfterAnnotationWrites("closed-tab-c", () => exporting.promise),
   ];
   let ready = false;
@@ -42,12 +36,12 @@ test("sealing rejects new producers while already queued saves finish in order",
   const backend = { saveViewState: async ({ state }: { state: ViewState }) => { calls.push(state.search); return "saved"; } };
   const first = queueAnnotationWrite("close-accepted-a", () => held.promise);
   const second = queueAnnotationWrite("close-accepted-a", async () => { calls.push("annotation"); });
-  const workspace = saveWorkspaceView(backend, "close-accepted-a", view("view"));
+  const workspace = saveWorkspaceView(backend, "close-accepted-a", viewState("view"));
   sealSaveAdmission();
   const rejected = [
     queueAnnotationWrite("close-blocked", async () => assert.fail("new flag must not start")),
     queueAfterAnnotationWrites("close-blocked", async () => assert.fail("new export must not start")),
-    saveWorkspaceView(backend, "close-blocked", view("blocked")),
+    saveWorkspaceView(backend, "close-blocked", viewState("blocked")),
   ].map(promise => assert.rejects(promise, /app is closing/));
   held.resolve();
   await Promise.all([first, second, workspace, ...rejected, flushAllSaves()]);
@@ -57,7 +51,7 @@ test("sealing rejects new producers while already queued saves finish in order",
 test("settled failures survive caller catches and queue cleanup until a close warns", async () => {
   await assert.rejects(queueAnnotationWrite("close-old-failure", async () => { throw new Error("flag failed"); }));
   await assert.rejects(saveWorkspaceView({ saveViewState: async () => { throw new Error("view failed"); } },
-    "close-old-failure", view("unsaved")));
+    "close-old-failure", viewState("unsaved")));
   await assert.rejects(queueAfterAnnotationWrites("close-output-failure", async () => { throw new Error("disk full"); }));
   // A later successful save cannot turn this same close attempt into success.
   await queueAnnotationWrite("close-old-failure", async () => {});
@@ -70,44 +64,40 @@ test("settled failures survive caller catches and queue cleanup until a close wa
 
 test("a failed draining save is never silently skipped by a later successful one", async () => {
   const held = Promise.withResolvers<void>();
-  const failed = saveWorkspaceView({ saveViewState: () => held.promise.then(() => "saved") }, "close-inflight-failure", view("failed"));
+  const failed = saveWorkspaceView({ saveViewState: () => held.promise.then(() => "saved") }, "close-inflight-failure", viewState("failed"));
   const rejected = assert.rejects(failed, /storage failed/);
-  const later = saveWorkspaceView({ saveViewState: async () => "saved" }, "close-inflight-failure", view("later"));
+  const later = saveWorkspaceView({ saveViewState: async () => "saved" }, "close-inflight-failure", viewState("later"));
   const closing = assert.rejects(flushAllSaves(), /Check your changes before closing again/);
   held.reject(new Error("storage failed"));
   await Promise.all([rejected, later, closing]);
   reopenSaveAdmission();
-  await saveWorkspaceView({ saveViewState: async () => "saved" }, "close-inflight-failure", view("retried"));
+  await saveWorkspaceView({ saveViewState: async () => "saved" }, "close-inflight-failure", viewState("retried"));
   await flushAllSaves();
 });
 
 test("the whole accepted bulk flow survives a close while its preview is pending", async () => {
   const preview = Promise.withResolvers<void>(), update = Promise.withResolvers<void>();
   const calls: string[] = [];
-  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
-  Object.defineProperty(globalThis, "window", { value: {}, configurable: true });
-  mockIPC(async command => {
+  await withBackend(async command => {
     if (command === "bulk_preview") { calls.push("preview"); await preview.promise; return { count: 1, annotation_snapshot: { revision: 0 }, previewToken: "checked" }; }
     assert.equal(command, "bulk_update");
     calls.push("update"); await update.promise; return { updated: 1 };
+  }, async api => {
+    const operation = api.bulkApply({ projectId: "close-bulk-parent", target: "all", flag: "critical" }, () => true);
+    try {
+      let ready = false;
+      const closing = flushAllSaves().then(() => { ready = true; });
+      await turn(); assert.equal(ready, false);
+      preview.resolve(); await turn();
+      assert.deepEqual(calls, ["preview", "update"]);
+      assert.equal(ready, false, "the whole queued transaction remains pending through its write");
+      update.resolve();
+      assert.deepEqual(await operation, { updated: 1 });
+      await closing; sealSaveAdmission();
+    } finally {
+      preview.resolve(); update.resolve(); await operation.catch(() => {});
+    }
   });
-  const operation = createBackend().bulkApply({ projectId: "close-bulk-parent", target: "all", flag: "critical" }, () => true);
-  try {
-    let ready = false;
-    const closing = flushAllSaves().then(() => { ready = true; });
-    await turn(); assert.equal(ready, false);
-    preview.resolve(); await turn();
-    assert.deepEqual(calls, ["preview", "update"]);
-    assert.equal(ready, false, "the whole queued transaction remains pending through its write");
-    update.resolve();
-    assert.deepEqual(await operation, { updated: 1 });
-    await closing; sealSaveAdmission();
-  } finally {
-    preview.resolve(); update.resolve(); await operation.catch(() => {});
-    clearMocks();
-    if (previous) Object.defineProperty(globalThis, "window", previous);
-    else Reflect.deleteProperty(globalThis, "window");
-  }
 });
 
 test("accepted direct callbacks can finish after sealing and their failures remain visible", async () => {
@@ -124,10 +114,10 @@ test("accepted direct callbacks can finish after sealing and their failures rema
 
 test("workspace revisit waits for a later accepted view save queued while an earlier save is pending", async () => {
   const old = Promise.withResolvers<void>(), next = Promise.withResolvers<void>();
-  const first = saveWorkspaceView({ saveViewState: () => old.promise.then(() => "saved") }, "close-view-revisit", view("old"));
+  const first = saveWorkspaceView({ saveViewState: () => old.promise.then(() => "saved") }, "close-view-revisit", viewState("old"));
   let ready = false;
   const revisiting = waitForWorkspaceSave("close-view-revisit").then(() => { ready = true; });
-  const second = saveWorkspaceView({ saveViewState: () => next.promise.then(() => "saved") }, "close-view-revisit", view("new"));
+  const second = saveWorkspaceView({ saveViewState: () => next.promise.then(() => "saved") }, "close-view-revisit", viewState("new"));
   old.resolve(); await turn();
   assert.equal(ready, false);
   next.resolve(); await Promise.all([first, second, revisiting]);

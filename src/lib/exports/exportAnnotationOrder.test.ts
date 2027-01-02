@@ -1,28 +1,11 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { createBackend } from "../backend.ts";
+import { setImmediate as turn } from "node:timers/promises";
+import { withBackend } from "../../../tests/ui/backendFixture.ts";
 import type { ExportProjectArgs } from "../backend.ts";
 import { flushAllSaves } from "../workspace/saveDrain.ts";
 
-const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
-
 afterEach(async () => { await flushAllSaves().catch(() => {}); });
-
-async function withBackend(
-  handler: Parameters<typeof mockIPC>[0],
-  run: (backend: ReturnType<typeof createBackend>) => Promise<void>,
-) {
-  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
-  Object.defineProperty(globalThis, "window", { value: {}, configurable: true, writable: true });
-  mockIPC(handler);
-  try { await run(createBackend()); }
-  finally {
-    clearMocks();
-    if (previous) Object.defineProperty(globalThis, "window", previous);
-    else Reflect.deleteProperty(globalThis, "window");
-  }
-}
 
 for (const firstSucceeds of [true, false]) {
   for (const lastSucceeds of [true, false]) {

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { withBackend } from "../../tests/ui/backendFixture.ts";
 import * as Wire from "./generated/engine.ts";
-import { createBackend, type AnnotationPatch, type QueryProjectRowsArgs } from "./backend.ts";
+import type { AnnotationPatch, QueryProjectRowsArgs } from "./backend.ts";
 import type { QuerySpec } from "./types.ts";
 
 // Compile-time checks ensure UI normalization still fits actual Rust inputs.
@@ -29,17 +29,12 @@ const applyRequest: Wire.BulkApplyRequest = {
 const selection: Wire.Selection = { schema: "abc", exclude: [1] };
 
 test("backend payloads keep wire keys, explicit clearing, and omitted patch fields", async () => {
-  const globals = globalThis as unknown as Record<string, unknown>;
-  const previousWindow = globals.window;
-  globals.window = { crypto: globalThis.crypto };
   const calls: Array<{ command: string; args: unknown }> = [];
-  mockIPC((command, args) => {
+  await withBackend((command, args) => {
     calls.push({ command, args: structuredClone(args) });
     if (command === "query_project_rows" || command === "update_flag") return {};
     throw new Error("Unexpected IPC " + command);
-  });
-  try {
-    const backend = createBackend();
+  }, async backend => {
     const tableFormats = { c1: "dd/MM/yyyy" };
     await backend.queryProjectRows({ ...uiRequest, tableFormats });
     const queryCall = calls.shift()!;
@@ -76,11 +71,7 @@ test("backend payloads keep wire keys, explicit clearing, and omitted patch fiel
       payload: { projectId: "case", row_index: 4, memo: null },
     });
     assert.equal(calls.length, 0);
-  } finally {
-    clearMocks();
-    if (previousWindow === undefined) delete globals.window;
-    else globals.window = previousWindow;
-  }
+  });
 });
 
 test("generated analysis limits, defaults, and CLI payloads stay available", () => {

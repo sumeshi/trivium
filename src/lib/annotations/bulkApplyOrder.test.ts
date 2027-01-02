@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { createBackend } from "../backend.ts";
+import { setImmediate as turn } from "node:timers/promises";
+import { withBackend } from "../../../tests/ui/backendFixture.ts";
 import { flushAllSaves } from "../workspace/saveDrain.ts";
 import { get } from "svelte/store";
 import {
@@ -9,20 +9,6 @@ import {
   forgetAnnotationVersion, invalidateAnnotationAnalyses,
 } from "./annotationVersions.ts";
 import type { BulkAnnotateArgs, BulkUndoArgs, UpdateFlagArgs } from "../backend.ts";
-
-const turn = () => new Promise<void>(done => setImmediate(done));
-
-async function withBackend(handler: Parameters<typeof mockIPC>[0], run: (api: ReturnType<typeof createBackend>) => Promise<void>) {
-  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
-  Object.defineProperty(globalThis, "window", { value: {}, configurable: true, writable: true });
-  mockIPC(handler);
-  try { await run(createBackend()); }
-  finally {
-    clearMocks();
-    if (previous) Object.defineProperty(globalThis, "window", previous);
-    else Reflect.deleteProperty(globalThis, "window");
-  }
-}
 
 test("stale bulk and export targets trigger a refresh and leave the save queue usable", async () => {
   const projectId = "swapped-result";

@@ -146,20 +146,23 @@ table.$destroy();workspace.dispose();
 `));
 
 const projectFixture = String.raw`
-globalThis.window={dispatchEvent(){}};
-globalThis.document={dispatchEvent(){},addEventListener(){},removeEventListener(){},activeElement:null,documentElement:{style:{setProperty(){}}}};
-globalThis.Element=class {};globalThis.HTMLElement=class {};
-const {get}=await import('svelte/store');
+import { setImmediate as settle } from 'node:timers/promises';
+import { get } from 'svelte/store';
+import { workspaceDetail } from './tests/ui/projectFixture.ts';
 const Project=await compileHeadless('ProjectView');
-const settle=async()=>{for(let i=0;i<25;i++){await Promise.resolve();await tick();}};
+const loadedView=(state=null)=>state?{status:'ok',state,revision:'loaded'}:{status:'missing',state:null,revision:'missing'};
+const viewBackend=state=>({
+ loadViewState:async()=>loadedView(state),
+ saveViewState:async()=> 'saved',
+ cancelRequest:async()=>0,
+});
 `;
 
 test('overlapping searches keep the measured position in compressed results', () => runSvelteTest(projectFixture + String.raw`
 const count=1000000;
-const detail={project:{meta:{id:'compressed',total_records:count}},columns:['c1'],
- column_kinds:{},column_max_chars:{},iocs:[]};
+const detail=workspaceDetail('compressed',count);
 const first=Promise.withResolvers();
-const backend={loadViewState:async()=>({status:'missing'}),cancelRequest:async()=>0,saveViewState:async()=>{},
+const backend={...viewBackend(),
  queryProjectRows:async({offset,search})=>{
    if(search==='a')await first.promise;
    return {rows:[],offset,total_rows:count,total_filtered_rows:count,
@@ -196,10 +199,9 @@ const saved={search:'login',searchColumns:[],flagFilter:'all',bookmarkedOnly:fal
  sortKey:null,sortDirection:'asc',hiddenColumns:[],columnWidths:{},logicalRow:9999,
  condition:{type:'group',id:'root',kind:'and',collapsed:false,children:[]}};
 for(const count of [1000000,350]){
- const detail={project:{meta:{id:'restore-'+count,total_records:1000000}},columns:['c1'],
-  column_kinds:{},column_max_chars:{},iocs:[]};
+ const detail=workspaceDetail('restore-'+count,1000000);
  const requests=[];
- const backend={loadViewState:async()=>({status:'ok',state:saved}),cancelRequest:async()=>0,saveViewState:async()=>{},
+ const backend={...viewBackend(saved),
   queryProjectRows:async({offset,limit})=>{
    requests.push({offset,limit});
    const rows=Array.from({length:Math.min(limit,count-offset)},(_,i)=>({
@@ -225,10 +227,9 @@ for(const count of [1000000,350]){
 test('leaving during the filter debounce saves a viewport belonging to the new result', () => runSvelteTest(projectFixture + String.raw`
 for(const mode of ['tab','close','flag-then-search','reverted']){
  const writes=[];
- const detail={project:{meta:{id:'viewport-'+mode,total_records:500}},columns:['c1','c2'],
-  column_kinds:{},column_max_chars:{},iocs:[]};
- const backend={loadViewState:async()=>({status:writes.length?'ok':'missing',state:writes.at(-1)??null}),cancelRequest:async()=>0,
-  saveViewState:async({state})=>writes.push(state),
+ const detail={...workspaceDetail('viewport-'+mode,500),columns:['c1','c2']};
+ const backend={loadViewState:async()=>loadedView(writes.at(-1)),cancelRequest:async()=>0,
+  saveViewState:async({state})=>{writes.push(state);return 'saved';},
   queryProjectRows:async()=>({rows:[],offset:0,total_rows:500,total_filtered_rows:500,
    annotated_total:250,annotated_filtered:250,annotation_revision:0})};
  const project=await mountHeadless(Project,{projectDetail:detail,backend});
@@ -277,10 +278,9 @@ const state={search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,
  condition:{type:'group',id:'root',kind:'and',collapsed:false,children:rules},
  groupPanel:{open:true,columns:['c1'],granularities:{},sortBy:'name',sortDirection:'asc',
   filter:{ids:rules.map(rule=>rule.id),selection:{columns:['c1'],path:[{label:'',valueKind:'null'}]}}}};
-const detail={project:{meta:{id:'edited-group-sort',total_records:50}},columns:['c1','c2'],
- column_kinds:{c1:'string',c2:'string'},column_max_chars:{},iocs:[]};
+const detail={...workspaceDetail('edited-group-sort',50),columns:['c1','c2'],column_kinds:{c1:'string',c2:'string'}};
 const requests=[];
-const backend={loadViewState:async()=>({status:'ok',state}),saveViewState:async()=>{},cancelRequest:async()=>0,
+const backend={...viewBackend(state),
  queryProjectRows:async args=>{requests.push(args);return {rows:[],offset:args.offset,total_rows:50,
   total_filtered_rows:args.condition?0:50,annotated_total:0,annotated_filtered:0,annotation_revision:0};}};
 const project=await mountHeadless(Project,{projectDetail:detail,backend});
@@ -306,10 +306,9 @@ project.$destroy();
 `));
 
 test('temporary projects keep tab session snapshots without loading or saving view_state', () => runSvelteTest(projectFixture + String.raw`
-const detail={project:{meta:{id:'temporary-view',total_records:2}},columns:['c1'],column_kinds:{},
- column_max_chars:{},iocs:[]};
+const detail=workspaceDetail('temporary-view',2);
 const loads=[],writes=[];
-const backend={loadViewState:async args=>{loads.push(args.projectId);return {status:'missing'};},
+const backend={loadViewState:async args=>{loads.push(args.projectId);return loadedView();},
  saveViewState:async({projectId,state})=>{writes.push([projectId,state.search]);return 'saved';},
  cancelRequest:async()=>0,
  queryProjectRows:async args=>({rows:[],offset:0,total_rows:2,total_filtered_rows:2,
@@ -350,16 +349,15 @@ assert.deepEqual(writes,[]);
 
 test('an unchanged view preserves newer external settings across tab switches and close', () => runSvelteTest(projectFixture + String.raw`
 for(const mode of ['missing','restored','clamped']){
-const detail={project:{meta:{id:'external-view-'+mode,total_records:50}},columns:['c1','c2'],
- column_kinds:{},column_max_chars:{},iocs:[]};
+const detail={...workspaceDetail('external-view-'+mode,50),columns:['c1','c2']};
 const initial={search:'restored',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,
  sortKey:null,sortDirection:'asc',hiddenColumns:[],columnWidths:{},logicalRow:mode==='clamped'?45:0,
  condition:{type:'group',id:'root',kind:'and',collapsed:false,children:[]}};
 let disk=mode==='missing'?null:initial,release;
 const ready=new Promise(resolve=>{release=resolve;});
 const writes=[];
-const backend={loadViewState:async()=>({status:disk?'ok':'missing',state:disk}),cancelRequest:async()=>0,
- saveViewState:async({state})=>{disk=state;writes.push(state.search);},
+const backend={loadViewState:async()=>loadedView(disk),cancelRequest:async()=>0,
+ saveViewState:async({state})=>{disk=state;writes.push(state.search);return 'saved';},
  queryProjectRows:async()=>{await ready;return {rows:[],offset:0,total_rows:50,total_filtered_rows:50,
   annotated_total:0,annotated_filtered:0,annotation_revision:0};}};
 let session;
@@ -398,17 +396,16 @@ for(const action of ['toggle','show-all','save-failure']){
  const requests=[];
  const saved={search:'',searchColumns:[],condition:{type:'group',id:'root',kind:'and',collapsed:false,children:[]},
   flagFilter:'all',bookmarkedOnly:false,hiddenColumns:['c2'],sortKey:null,sortDirection:'asc',columnWidths:{},logicalRow:0};
- const api={loadViewState:async()=>({status:'ok',state:saved}),cancelRequest:async()=>0,
-  saveViewState:async ({state})=>{if(holdSave){observeSave(state);await saving;}},
+ const api={...viewBackend(saved),
+  saveViewState:async ({state})=>{if(holdSave){observeSave(state);await saving;}return 'saved';},
   queryProjectRows:async args=>{requests.push(args);assert.ok(Array.isArray(args.pageColumns),'the page captures the requested presentation columns');
    return {offset:0,rows:[{row_index:0,
    cells:Object.fromEntries([['c1','visible'],['c2','restored source value']]
     .filter(([id])=>args.pageColumns.includes(id)).map(([id,text])=>[id,{kind:'string',text,truncated:false}])),
    flag:'',memo:'',tags:[],bookmarked:false}],total_rows:1,total_filtered_rows:1,
    annotated_total:0,annotated_filtered:0,annotation_revision:0};}};
- const detail={project:{meta:{id:'hidden-'+action,name:'source.csv',source_file_name:'source.csv',total_records:1,flagged_records:0}},
-  columns:['c1','c2'],column_kinds:{c1:'string',c2:'string'},column_max_chars:{},
-  iocs:[]};
+ const detail={...workspaceDetail('hidden-'+action,1,'source.csv'),
+  columns:['c1','c2'],column_kinds:{c1:'string',c2:'string'}};
  const project=await mountHeadless(Project,{projectDetail:detail,backend:api});
  await settle();
  const workspace=project.$capture_state().workspace;
