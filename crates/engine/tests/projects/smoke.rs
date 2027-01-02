@@ -402,6 +402,21 @@ fn column_stats_match_expected_counts() {
     .is_err());
 }
 
+fn user_process_groups(store: &ProjectsStore, id: uuid::Uuid) -> [ops::dupes::DupesResponse; 2] {
+    let ids = common::column_ids(store, id);
+    [DupeMode::Duplicates, DupeMode::Unique].map(|mode| {
+        ops::dupes::duplicate_rows(
+            store,
+            DupesPayload {
+                project_id: id,
+                columns: vec![common::id(&ids, "user"), common::id(&ids, "proc")],
+                mode,
+            },
+        )
+        .unwrap()
+    })
+}
+
 #[test]
 fn duplicate_rows_keep_every_occurrence() {
     let (root, store) = common::workspace();
@@ -412,45 +427,16 @@ fn duplicate_rows_keep_every_occurrence() {
     )
     .expect("write");
     let id = common::import(&store, &csv);
-    let ids = common::column_ids(&store, id);
-    let user_id = common::id(&ids, "user");
-    let proc_id = common::id(&ids, "proc");
-
-    let duplicates = ops::dupes::duplicate_rows(
-        &store,
-        DupesPayload {
-            project_id: id,
-            columns: vec![user_id.clone(), proc_id.clone()],
-            mode: DupeMode::Duplicates,
-        },
-    )
-    .expect("duplicates");
-    assert_eq!(
-        duplicates
+    let [duplicates, unique] = user_process_groups(&store, id);
+    let row_ids = |result: ops::dupes::DupesResponse| {
+        result
             .rows
-            .iter()
+            .into_iter()
             .map(|row| row.row_index)
-            .collect::<Vec<_>>(),
-        vec![0, 1, 2]
-    );
-
-    let unique = ops::dupes::duplicate_rows(
-        &store,
-        DupesPayload {
-            project_id: id,
-            columns: vec![user_id, proc_id],
-            mode: DupeMode::Unique,
-        },
-    )
-    .expect("unique");
-    assert_eq!(
-        unique
-            .rows
-            .iter()
-            .map(|row| row.row_index)
-            .collect::<Vec<_>>(),
-        vec![3]
-    );
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(row_ids(duplicates), [0, 1, 2]);
+    assert_eq!(row_ids(unique), [3]);
     let error = ops::dupes::duplicate_rows(
         &store,
         DupesPayload {
@@ -480,35 +466,10 @@ fn duplicate_rows_match_fixture_duplicates() {
         body.push_str(&format!("solo{index:03},proc{}\n", index % 4));
     }
     fs::write(&csv, body).expect("failed to write duplicate fixture");
-    let expected_rows: u64 = 1000;
-    let expected_dupes: u64 = 600;
-    let expected_unique: u64 = 400;
-    assert_eq!(expected_dupes + expected_unique, expected_rows);
-
     let id = common::import(&store, &csv);
-    let ids = common::column_ids(&store, id);
-    let user_id = common::id(&ids, "user");
-    let proc_id = common::id(&ids, "proc");
-    let duplicates = ops::dupes::duplicate_rows(
-        &store,
-        DupesPayload {
-            project_id: id,
-            columns: vec![user_id.clone(), proc_id.clone()],
-            mode: DupeMode::Duplicates,
-        },
-    )
-    .expect("duplicates");
-    let unique = ops::dupes::duplicate_rows(
-        &store,
-        DupesPayload {
-            project_id: id,
-            columns: vec![user_id, proc_id],
-            mode: DupeMode::Unique,
-        },
-    )
-    .expect("unique");
-    assert_eq!(duplicates.rows.len() as u64, expected_dupes);
-    assert_eq!(unique.rows.len() as u64, expected_unique);
+    let [duplicates, unique] = user_process_groups(&store, id);
+    assert_eq!(duplicates.rows.len(), 600);
+    assert_eq!(unique.rows.len(), 400);
 }
 
 fn bucket_sum(buckets: &[trivium_engine::analysis::HistogramBucket]) -> u64 {

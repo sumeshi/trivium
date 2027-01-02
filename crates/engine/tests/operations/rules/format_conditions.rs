@@ -1,9 +1,8 @@
 //! Format filters use the persisted query path shared by pages, exports and bulk.
-use crate::common;
-use std::{collections::HashMap, fs};
+use crate::common::{self, ReopenedProject};
+use std::fs;
 use trivium_engine::ops::rows::QueryFilters;
 use trivium_engine::{
-    annotation::AnnotationPatch,
     condition::{Condition, FormatCondition, Group, GroupKind, Node, Op},
     formats::{list_formats, CompiledFormat, FormatDefinition},
     ops::{
@@ -13,56 +12,22 @@ use trivium_engine::{
         preset::{LoadPresetPayload, SavePresetPayload},
         rows::{QueryRowsPayload, QuerySpec},
     },
-    store::ProjectsStore,
 };
-use uuid::Uuid;
 
-struct Fixture {
-    root: tempfile::TempDir,
-    store: ProjectsStore,
-    id: Uuid,
-    columns: HashMap<String, String>,
+fn matching(project: &ReopenedProject, condition: Node) -> Vec<usize> {
+    let spec = common::filtered(QueryFilters {
+        condition: Some(condition),
+        ..Default::default()
+    });
+    project.page_ids(spec, 0, 20)
 }
-impl Fixture {
-    fn new(extension: &str, contents: &str) -> Self {
-        let root = tempfile::tempdir().unwrap();
-        let source = root.path().join(format!("input.{extension}"));
-        fs::write(&source, contents).unwrap();
-        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
-        let id = common::import(&store, &source);
-        drop(store);
-        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
-        let columns = common::column_ids(&store, id);
-        Self {
-            root,
-            store,
-            id,
-            columns,
-        }
-    }
-    fn query(&self, node: Node) -> Vec<usize> {
-        common::page(
-            &self.store,
-            self.id,
-            common::filtered(QueryFilters {
-                condition: Some(node),
-                ..Default::default()
-            }),
-            0,
-            20,
-        )
-        .rows
-        .into_iter()
-        .map(|row| row.row_index)
-        .collect()
-    }
-}
-fn ipv4(root: &std::path::Path) -> FormatDefinition {
+
+fn builtin(root: &std::path::Path, id: &str) -> FormatDefinition {
     list_formats(&root.join("formats"))
         .unwrap()
         .entries
         .into_iter()
-        .find(|entry| entry.definition.id == "ipv4")
+        .find(|entry| entry.definition.id == id)
         .unwrap()
         .definition
 }
@@ -155,21 +120,16 @@ fn validated_patterns_have_the_same_raw_values_in_persisted_search_and_extracted
             .map(|value| serde_json::json!({"value":value}).to_string())
             .collect::<Vec<_>>()
             .join("\n");
-        let fixture = Fixture::new("jsonl", &contents);
+        let fixture = ReopenedProject::new("jsonl", &contents);
         let column = fixture.columns["/value"].clone();
-        let definition = list_formats(&fixture.root.path().join("formats"))
-            .unwrap().entries
-            .into_iter()
-            .find(|entry| entry.definition.id == id)
-            .unwrap()
-            .definition;
+        let definition = builtin(fixture.root.path(), id);
         assert!(definition.validation.is_some());
         assert_eq!(
-            fixture.query(format(vec![column.clone()], &definition, None, false)),
+            matching(&fixture, format(vec![column.clone()], &definition, None, false)),
             [1, 2]
         );
         assert_eq!(
-            fixture.query(format(vec![column.clone()], &definition, Some(expected), false)).len(),
+            matching(&fixture, format(vec![column.clone()], &definition, Some(expected), false)).len(),
             source_rows.parse::<usize>().unwrap(),
         );
         let result = ops::extract::extract_values(
@@ -220,55 +180,99 @@ fn validated_patterns_have_the_same_raw_values_in_persisted_search_and_extracted
 
 #[test]
 fn saved_csv_and_jsonl_queries_match_any_source_cell_then_negate_the_aggregate() {
-    for (extension,contents,prefix) in [
+    let inputs = [
         ("csv","source_id,alpha,beta\nr0,src=10.0.0.1,phone\nr1,none,\"8.8.8.8,8.8.4.4\"\nr2,none,256.1.2.3\nr3,10.0.0.1,09012345678\nr4,AA,BB\n",""),
         ("jsonl", "{\"source_id\":\"r0\",\"alpha\":\"src=10.0.0.1\",\"beta\":\"phone\"}\n{\"source_id\":\"r1\",\"alpha\":\"none\",\"beta\":\"8.8.8.8,8.8.4.4\"}\n{\"source_id\":\"r2\",\"alpha\":\"none\",\"beta\":\"256.1.2.3\"}\n{\"source_id\":\"r3\",\"alpha\":\"10.0.0.1\",\"beta\":\"09012345678\"}\n{\"source_id\":\"r4\",\"alpha\":\"AA\",\"beta\":\"BB\"}\n", "/"),
-    ] {
-        let f=Fixture::new(extension,contents);
-        let def=ipv4(f.root.path());
-        let a=common::id(&f.columns,&format!("{prefix}alpha"));
-        let b=common::id(&f.columns,&format!("{prefix}beta"));
-        let id=common::id(&f.columns,&format!("{prefix}source_id"));
-        let columns=vec![a.clone(),b.clone()];
-        let node=format(columns.clone(),&def,None,false);
-        assert_eq!(f.query(node.clone()),[0,1,3]);
-        assert_eq!(f.query(format(columns.clone(),&def,None,true)),[2,4],"NOT applies after checking every selected column");
-        assert_eq!(f.query(format(vec![a.clone()],&def,None,false)),[0,3]);
-        assert_eq!(f.query(format(columns.clone(),&def,Some("8.8.8.8"),false)),[1]);
-        assert!(f.query(format(columns.clone(),&def,Some("8.8.8"),false)).is_empty());
-        let manual=Node::Condition(Condition {column:id.clone(),op:Op::Ne,values:vec!["r3".into()],negated:false});
-        let combined=Node::Group(Group {kind:GroupKind::And,children:vec![manual,node.clone()]});
-        assert_eq!(f.query(combined.clone()),[0,1]);
-        let spec=common::filtered(QueryFilters {
-                condition:Some(combined),
-                ..Default::default()
-            });
-        let destination=f.root.path().join("matched.csv");
-        ops::export::export_project(&f.store,ExportProjectPayload {
-            project_id:f.id,destination:destination.to_string_lossy().into_owned(),scope:Some("filtered".into()),
-            spec:spec.clone(),columns:Some(vec![id]),row_indices:None,include_annotations:Some(false),allow_overwrite:false,
-        }).unwrap();
-        let mut output=csv::Reader::from_path(destination).unwrap();
-        assert_eq!(output.records().map(|record|record.unwrap()[0].to_owned()).collect::<Vec<_>>(),["r0","r1"]);
-        let preview=ops::bulk::bulk_preview(&f.store,BulkAnnotatePayload {
-            project_id:f.id,target:"filtered".into(),spec,row_indices:None,
-            patch:AnnotationPatch{flag:Some("critical".into()),..Default::default()},
-        }).unwrap();
-        assert_eq!(preview.count,2);
-        let mut cross=def.clone(); cross.id="cross-cell".into(); cross.name="Cross cell".into();
-        cross.pattern="(?i)aa bb".into();cross.value_group=None;cross.examples=None;cross.validation=None;
-        assert!(f.query(format(columns,&cross,None,false)).is_empty(),"formats never search a joined or lowercased row blob");
+    ];
+    for (extension, contents, prefix) in inputs {
+        let f = ReopenedProject::new(extension, contents);
+        let def = builtin(f.root.path(), "ipv4");
+        let a = common::id(&f.columns, &format!("{prefix}alpha"));
+        let b = common::id(&f.columns, &format!("{prefix}beta"));
+        let id = common::id(&f.columns, &format!("{prefix}source_id"));
+        let columns = vec![a.clone(), b];
+        let node = format(columns.clone(), &def, None, false);
+        assert_eq!(matching(&f, node.clone()), [0, 1, 3]);
+        assert_eq!(
+            matching(&f, format(columns.clone(), &def, None, true)),
+            [2, 4],
+            "NOT applies after checking every selected column"
+        );
+        assert_eq!(matching(&f, format(vec![a], &def, None, false)), [0, 3]);
+        assert_eq!(
+            matching(&f, format(columns.clone(), &def, Some("8.8.8.8"), false)),
+            [1]
+        );
+        assert!(matching(&f, format(columns.clone(), &def, Some("8.8.8"), false)).is_empty());
+        let manual = Node::Condition(Condition {
+            column: id.clone(),
+            op: Op::Ne,
+            values: vec!["r3".into()],
+            negated: false,
+        });
+        let combined = Node::Group(Group {
+            kind: GroupKind::And,
+            children: vec![manual, node],
+        });
+        assert_eq!(matching(&f, combined.clone()), [0, 1]);
+        let spec = common::filtered(QueryFilters {
+            condition: Some(combined),
+            ..Default::default()
+        });
+        let destination = f.root.path().join("matched.csv");
+        ops::export::export_project(
+            &f.store,
+            ExportProjectPayload {
+                scope: Some("filtered".into()),
+                spec: spec.clone(),
+                columns: Some(vec![id]),
+                include_annotations: Some(false),
+                ..common::export_payload(f.id, &destination)
+            },
+        )
+        .unwrap();
+        let mut output = csv::Reader::from_path(destination).unwrap();
+        assert_eq!(
+            output
+                .records()
+                .map(|record| record.unwrap()[0].to_owned())
+                .collect::<Vec<_>>(),
+            ["r0", "r1"]
+        );
+        let preview = ops::bulk::bulk_preview(
+            &f.store,
+            BulkAnnotatePayload {
+                project_id: f.id,
+                target: "filtered".into(),
+                spec,
+                row_indices: None,
+                patch: common::annotation_patch(Some("critical"), None, None, None),
+            },
+        )
+        .unwrap();
+        assert_eq!(preview.count, 2);
+        let mut cross = def;
+        cross.id = "cross-cell".into();
+        cross.name = "Cross cell".into();
+        cross.pattern = "(?i)aa bb".into();
+        cross.value_group = None;
+        cross.examples = None;
+        cross.validation = None;
+        assert!(
+            matching(&f, format(columns, &cross, None, false)).is_empty(),
+            "formats never search a joined or lowercased row blob"
+        );
     }
 }
 
 #[test]
 fn format_snapshots_and_all_column_references_survive_portable_presets() {
-    let first = Fixture::new("csv", "alpha,beta\n10.0.0.1,none\nnone,8.8.8.8\n");
-    let second = Fixture::new(
+    let first = ReopenedProject::new("csv", "alpha,beta\n10.0.0.1,none\nnone,8.8.8.8\n");
+    let second = ReopenedProject::new(
         "csv",
         "beta,event,alpha\nnone,login,10.0.0.1\n8.8.8.8,logout,none\n",
     );
-    let definition = ipv4(first.root.path());
+    let definition = builtin(first.root.path(), "ipv4");
     let pattern = FormatDefinition {
         id: "login".into(),
         name: "Login".into(),
@@ -330,10 +334,13 @@ fn format_snapshots_and_all_column_references_survive_portable_presets() {
             common::id(&second.columns, "beta")
         ]
     );
-    assert_eq!(second.query(node), [0]);
+    assert_eq!(matching(&second, node), [0]);
     let all_columns = second.columns.values().cloned().collect();
     assert_eq!(
-        second.query(format(all_columns, &loaded.patterns[0], None, false)),
+        matching(
+            &second,
+            format(all_columns, &loaded.patterns[0], None, false)
+        ),
         [0]
     );
 
@@ -358,10 +365,10 @@ fn format_snapshots_and_all_column_references_survive_portable_presets() {
 
 #[test]
 fn invalid_format_scope_is_rejected_and_missing_cells_have_normal_negation_semantics() {
-    let f = Fixture::new("jsonl", "{\"a\":\"10.0.0.1\"}\n{\"a\":null}\n{}\n");
-    let def = ipv4(f.root.path());
+    let f = ReopenedProject::new("jsonl", "{\"a\":\"10.0.0.1\"}\n{\"a\":null}\n{}\n");
+    let def = builtin(f.root.path(), "ipv4");
     let a = common::id(&f.columns, "/a");
-    assert_eq!(f.query(format(vec![a], &def, None, true)), [1, 2]);
+    assert_eq!(matching(&f, format(vec![a], &def, None, true)), [1, 2]);
     for columns in [vec![], vec!["not-a-column".into()], vec!["".into()]] {
         let result = ops::rows::query_project_rows(
             &f.store,

@@ -53,6 +53,36 @@ pub fn import(store: &ProjectsStore, path: &Path) -> Uuid {
         .id
 }
 
+pub struct ReopenedProject {
+    pub root: tempfile::TempDir,
+    pub store: ProjectsStore,
+    pub id: Uuid,
+    pub columns: HashMap<String, String>,
+}
+
+impl ReopenedProject {
+    pub fn new(extension: &str, contents: &str) -> Self {
+        let (root, store) = workspace();
+        let source = root.path().join(format!("input.{extension}"));
+        fs::write(&source, contents).unwrap();
+        let id = import(&store, &source);
+        drop(store);
+        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+        let columns = column_ids(&store, id);
+        Self {
+            root,
+            store,
+            id,
+            columns,
+        }
+    }
+
+    #[track_caller]
+    pub fn page_ids(&self, spec: QuerySpec, offset: usize, limit: usize) -> Vec<usize> {
+        row_ids(&page(&self.store, self.id, spec, offset, limit))
+    }
+}
+
 pub type ProjectFixture = (
     tempfile::TempDir,
     ProjectsStore,

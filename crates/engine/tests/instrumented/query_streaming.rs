@@ -1,6 +1,6 @@
 //! Persisted query scopes and bounded source-order search, including annotations.
-use crate::common;
-use std::{collections::HashMap, fs, sync::Arc};
+use crate::common::{self, ReopenedProject};
+use std::sync::Arc;
 use trivium_engine::ops::rows::QueryFilters;
 
 use trivium_engine::{
@@ -22,42 +22,7 @@ use trivium_engine::{
         reset_project_read_counters, PROJECT_BATCH_ROWS,
     },
     storage::{load_flags, save_flags},
-    store::ProjectsStore,
 };
-use uuid::Uuid;
-
-struct Fixture {
-    root: tempfile::TempDir,
-    store: ProjectsStore,
-    id: Uuid,
-    columns: HashMap<String, String>,
-}
-impl Fixture {
-    fn new(extension: &str, contents: &str) -> Self {
-        let root = tempfile::tempdir().unwrap();
-        let source = root.path().join(format!("input.{extension}"));
-        fs::write(&source, contents).unwrap();
-        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
-        let id = common::import(&store, &source);
-        // Exercise a reopened saved project, rather than an all-column frame.
-        drop(store);
-        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
-        let columns = common::column_ids(&store, id);
-        Self {
-            root,
-            store,
-            id,
-            columns,
-        }
-    }
-    fn query(&self, spec: QuerySpec, offset: usize, limit: usize) -> Vec<usize> {
-        common::page(&self.store, self.id, spec, offset, limit)
-            .rows
-            .into_iter()
-            .map(|row| row.row_index)
-            .collect()
-    }
-}
 
 fn unscoped() -> Node {
     Node::Condition(Condition {
@@ -71,7 +36,7 @@ fn unscoped() -> Node {
 #[test]
 fn only_ambiguous_json_strings_need_a_type_read_for_exact_matches() {
     let _guard = common::serial();
-    let fixture = Fixture::new(
+    let fixture = ReopenedProject::new(
         "jsonl",
         r#"{"v":"alice"}
 {"v":"1"}
@@ -98,7 +63,7 @@ fn only_ambiguous_json_strings_need_a_type_read_for_exact_matches() {
             }
         }))
         .unwrap();
-        assert_eq!(fixture.query(spec, 0, 10), expected);
+        assert_eq!(fixture.page_ids(spec, 0, 10), expected);
         assert_eq!(
             last_column_read_projection().len(),
             if values.contains(&"1") { 2 } else { 1 }
@@ -109,7 +74,7 @@ fn only_ambiguous_json_strings_need_a_type_read_for_exact_matches() {
 #[test]
 fn compound_string_guards_follow_their_column_and_boolean_scope() {
     let _guard = common::serial();
-    let fixture = Fixture::new(
+    let fixture = ReopenedProject::new(
         "jsonl",
         r#"{"user":"alice","zone":"east"}
 {"user":"alice","zone":1}
@@ -137,7 +102,7 @@ fn compound_string_guards_follow_their_column_and_boolean_scope() {
             }
         }))
         .unwrap();
-        assert_eq!(fixture.query(spec, 0, 10), expected);
+        assert_eq!(fixture.page_ids(spec, 0, 10), expected);
         assert_eq!(
             last_column_read_projection().len(),
             if value == "1" { 3 } else { 2 }
@@ -152,7 +117,7 @@ fn persisted_unscoped_conditions_share_projection_for_query_export_bulk_and_loca
         ("csv", "id,host,command,extra\nr0,ws01,powershell,noise\nr1,powershell,cmd,noise\nr2,ws02,notepad,PowerShell -enc\nr3,ws03,net,noise\n", "id", "command", "host"),
         ("jsonl", "{\"id\":\"r0\",\"host\":\"ws01\",\"command\":\"powershell\",\"extra\":\"noise\"}\n{\"id\":\"r1\",\"host\":\"powershell\",\"command\":\"cmd\",\"extra\":\"noise\"}\n{\"id\":\"r2\",\"host\":\"ws02\",\"command\":\"notepad\",\"extra\":\"PowerShell -enc\"}\n{\"id\":\"r3\",\"host\":\"ws03\",\"command\":\"net\",\"extra\":\"noise\"}\n", "/id", "/command", "/host"),
     ] {
-        let fixture = Fixture::new(extension, contents);
+        let fixture = ReopenedProject::new(extension, contents);
         let id_column = common::id(&fixture.columns, id_name);
         for (scope, expected) in [
             (None, vec![0, 1, 2]),
@@ -173,7 +138,7 @@ fn persisted_unscoped_conditions_share_projection_for_query_export_bulk_and_loca
                     sort_direction: Some("desc".into()),
                 };
                 clear_result_cache();
-                assert_eq!(fixture.query(spec.clone(), 0, 20), expected, "{extension} {spec:?}");
+                assert_eq!(fixture.page_ids(spec.clone(), 0, 20), expected, "{extension} {spec:?}");
                 let projection = last_column_read_projection();
                 if let Some(scope) = scope.as_ref().filter(|scope| !scope.is_empty()) {
                     assert!(scope.iter().all(|column| projection.contains(column)));
@@ -228,7 +193,7 @@ fn streaming_search_matches_full_frame_across_batch_boundaries_and_annotation_re
             "x".repeat(80)
         ));
     }
-    let fixture = Fixture::new("csv", &contents);
+    let fixture = ReopenedProject::new("csv", &contents);
     for row in [
         0,
         PROJECT_BATCH_ROWS - 1,
@@ -399,7 +364,7 @@ fn streaming_search_matches_full_frame_across_batch_boundaries_and_annotation_re
             reference.filtered.len().saturating_sub(7),
         ] {
             assert_eq!(
-                fixture.query(spec.clone(), offset, 7),
+                fixture.page_ids(spec.clone(), offset, 7),
                 reference
                     .filtered
                     .iter()
@@ -449,7 +414,7 @@ fn refining_a_dense_result_skips_the_excluded_group_and_preserves_interior_gaps(
         let keep = row < DEFAULT_BATCH_ROWS && row != PROJECT_BATCH_ROWS;
         contents.push_str(if keep { "login,keep\n" } else { "login,omit\n" });
     }
-    let fixture = Fixture::new("csv", &contents);
+    let fixture = ReopenedProject::new("csv", &contents);
     let query = |text: &str| {
         let mut spec = QuerySpec::default();
         spec.filters.search = Some(text.into());
@@ -479,7 +444,7 @@ fn sorted_search_streams_keys_and_refines_in_display_order_across_batches() {
         };
         contents.push_str(&format!("{rank},{command},{status},noise-{row}\n"));
     }
-    let fixture = Fixture::new("csv", &contents);
+    let fixture = ReopenedProject::new("csv", &contents);
     let command = common::id(&fixture.columns, "command");
     let rank = common::id(&fixture.columns, "rank");
     let status = common::id(&fixture.columns, "status");
@@ -555,7 +520,7 @@ fn cancellation_after_decoding_never_publishes_a_partial_streamed_result() {
     for row in 0..ROWS {
         contents.push_str(&format!("r{row},keep {}\n", "x".repeat(512)));
     }
-    let fixture = Fixture::new("csv", &contents);
+    let fixture = ReopenedProject::new("csv", &contents);
     let spec = common::filtered(QueryFilters {
         search: Some("keep".into()),
         ..Default::default()
