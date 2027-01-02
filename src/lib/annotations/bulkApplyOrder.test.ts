@@ -146,8 +146,8 @@ test("a background read cannot authorize an already queued Apply or Undo", async
     throw { rejection: "Annotations changed.", refreshAnnotations: true };
   }, async api => {
     const previous = api.exportProject({ projectId, destination: "/synthetic/rows.csv" });
-    const apply = api.bulkApply({ projectId, target: "all", memo: "reviewed" }, () => true);
     const undo = api.bulkUndo({ projectId });
+    const apply = api.bulkApply({ projectId, target: "all", memo: "reviewed" }, () => true);
     invalidateAnnotationAnalyses(projectId, changed);
     confirmAnnotationPage(projectId, changed);
     held.resolve();
@@ -277,9 +277,10 @@ test("a stale queued Apply skips both native stages and does not block a subsequ
   }, async api => {
     const before = api.updateFlag({ projectId: "stale-whole-apply", rowIndex: 0, flag: "safe" });
     const applying = api.bulkApply({ projectId: "stale-whole-apply", target: "all", flag: "critical" }, () => current);
+    const undo = assert.rejects(api.bulkUndo({ projectId: "stale-whole-apply" }), /Undo cancelled/);
     const output = api.exportProject({ projectId: "stale-whole-apply", destination: "/synthetic/result.csv" });
     current = false; held.resolve();
-    await before; assert.equal(await applying, null); await output;
+    await before; assert.equal(await applying, null); await undo; await output;
     assert.deepEqual(calls, ["update_flag", "export_project"]);
   });
 });
@@ -321,7 +322,9 @@ test("rejections in either bulk stage leave export and close available", async (
     }, async api => {
       const projectId = `rejected-${stage}`;
       const apply = api.bulkApply({ projectId, target: "all", memo: "reviewed" }, () => true);
+      const undo = assert.rejects(api.bulkUndo({ projectId }), /Undo cancelled/);
       await assert.rejects(apply, { message: rejection });
+      await undo;
       await api.exportProject({ projectId, destination: "/synthetic/result.csv" });
       await flushAllSaves();
     });
@@ -342,6 +345,27 @@ test("a failed accepted Apply stops the already queued export before it can writ
     await api.exportProject({ projectId: "failed-whole-apply", destination: "/synthetic/retried.csv" });
     assert.equal(exports, 1);
   });
+});
+
+test("Undo queued behind an empty IOC apply leaves the previous bulk edit for an explicit Undo", async () => {
+  const projectId = "empty-ioc-undo";
+  let undos = 0;
+  await withBackend(command => {
+    if (command === "save_iocs") return;
+    if (command === "bulk_preview") return { count: 0, annotation_snapshot: { revision: 0 } };
+    assert.equal(command, "bulk_undo");
+    undos++;
+    return { updated: 1, revision: 1 };
+  }, async api => {
+    const entries = [{ query: "absent", tag: "", flag: "critical" }];
+    const apply = api.applyIocRule({ projectId, entries, expected: entries, index: 0, saveDefinitions: false }, () => {});
+    await assert.rejects(api.bulkUndo({ projectId }), /Undo cancelled/);
+    assert.equal((await apply).updated, 0);
+    assert.equal(undos, 0);
+    await api.bulkUndo({ projectId });
+    assert.equal(undos, 1);
+  });
+  forgetAnnotationVersion(projectId);
 });
 
 test("queued Undo keeps its project and follows earlier local saves", async () => {

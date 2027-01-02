@@ -297,6 +297,21 @@ function queueBulkWrite<T>(projectId: string, write: (expected: Wire.AnnotationV
   }, { expectedFailure: error => isResultChanged(error) || isIocRuleSourceError(error) });
 }
 
+// A queued Undo belongs to the pending Apply, even if it leaves an older undo record intact.
+const pendingApplies = new Map<string, Promise<BulkApplied | null>>();
+
+function queueBulkApply<T extends BulkApplied | null>(
+  projectId: string, write: (expected: Wire.AnnotationVersion) => Promise<T>,
+): Promise<T> {
+  const apply = queueBulkWrite(projectId, write);
+  pendingApplies.set(projectId, apply);
+  const clear = () => {
+    if (pendingApplies.get(projectId) === apply) pendingApplies.delete(projectId);
+  };
+  void apply.then(clear, clear);
+  return apply;
+}
+
 function bulkFields(args: BulkAnnotateArgs) {
   return {
     projectId: args.projectId,
@@ -567,7 +582,7 @@ class NativeBackend {
     const snapshot = structuredClone(args);
     // Reserve the whole Apply before its internal preview: an export or later
     // edit must not overtake the user's accepted operation while it counts rows.
-    return queueBulkWrite(snapshot.projectId, expected => this.performBulkApply(snapshot, isCurrent, expected));
+    return queueBulkApply(snapshot.projectId, expected => this.performBulkApply(snapshot, isCurrent, expected));
   }
 
   private performBulkApply(args: BulkAnnotateArgs, isCurrent: () => boolean, expected: Wire.AnnotationVersion): Promise<BulkApplied | null> {
@@ -585,7 +600,11 @@ class NativeBackend {
 
   async bulkUndo(args: BulkUndoArgs): Promise<BulkApplied> {
     const snapshot = structuredClone(args);
+    const applying = pendingApplies.get(snapshot.projectId);
     return queueBulkWrite(snapshot.projectId, async expectedAnnotations => {
+      if (applying && !(await applying.catch(() => null))?.updated) {
+        throw new StorageRejectedError("Undo cancelled. Check the result of the pending operation before retrying.");
+      }
       const result = await invokeOwned<Wire.BulkApplied>("bulk_undo", {
         payload: { projectId: snapshot.projectId }, expectedAnnotations,
       }, snapshot).catch(error => rethrowConflict([snapshot.projectId], error));
@@ -601,7 +620,7 @@ class NativeBackend {
   applyIocRule(args: ApplyIocRuleArgs, progress: IocApplyProgress): Promise<IocApplyResult> {
     const snapshot = structuredClone(args);
     // Reserve before saving definitions so later edits and exports cannot overtake Apply.
-    return queueBulkWrite(snapshot.projectId, expected => persistAndApplyIocRule({
+    return queueBulkApply(snapshot.projectId, expected => persistAndApplyIocRule({
       saveIocs: payload => this.performSaveIocs(payload),
       bulkApply: (payload, isCurrent) => this.performBulkApply(payload, isCurrent, expected),
     }, snapshot, progress));
