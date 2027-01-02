@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Assemble release downloads from the tested platform artifacts."""
 import argparse
+from contextlib import contextmanager
+from email.parser import BytesHeaderParser
 import io
 from pathlib import Path
 import plistlib
@@ -18,7 +20,7 @@ DEB_NOTICE_ENTRIES = (
 )
 
 
-def package_binary(root, pattern, target):
+def artifact_files(root, pattern):
     binaries = list(root.glob(pattern))
     if len(binaries) != 1:
         raise SystemExit(f'Expected one binary in {root}: {pattern}')
@@ -28,15 +30,16 @@ def package_binary(root, pattern, target):
         raise SystemExit(f'Missing binary or license in {root}')
     if set(root.iterdir()) != set(files):
         raise SystemExit(f'Unexpected files in {root}')
-    if target.suffix == '.deb':
-        validate_deb(binary)
-        shutil.copyfile(binary, target)
-        return
+    return files
+
+
+def package_binary(root, pattern, target):
+    files = artifact_files(root, pattern)
     with zipfile.ZipFile(target, 'w') as archive:
         for path in files:
             info = zipfile.ZipInfo.from_file(path, arcname=path.name)
             info.create_system = 3
-            executable = path == binary and path.suffix != '.exe'
+            executable = path == files[0] and path.suffix != '.exe'
             info.external_attr = (0o100755 if executable else 0o100644) << 16
             info.compress_type = zipfile.ZIP_DEFLATED
             with path.open('rb') as source, archive.open(info, 'w') as destination:
@@ -87,6 +90,7 @@ def decompress_zstd(source, kind):
         raise SystemExit(f'Invalid Debian {kind} archive: {source}') from error
 
 
+@contextmanager
 def deb_tar_files(source, kind, member):
     name, payload = member
     prefix, _, extension = name.partition('.')
@@ -109,28 +113,39 @@ def deb_tar_files(source, kind, member):
                 name = item.name
                 while name.startswith('./'):
                     name = name[2:]
-                files[name.lstrip('/')] = item.mode
-            return files
+                name = name.lstrip('/')
+                if name in files:
+                    raise SystemExit(f'Duplicate Debian {kind} entry {name}: {source}')
+                files[name] = item
+            yield archive, files
     except (tarfile.TarError, OSError, EOFError) as error:
         raise SystemExit(f'Invalid Debian {kind} archive: {source}') from error
 
 
-def validate_deb(source):
+def validate_deb(source, version):
+    if not source.name.endswith(f'_{version}_amd64.deb'):
+        raise SystemExit(f'Expected Debian filename ending in _{version}_amd64.deb: {source}')
     members = deb_members(source)
     if not members or members[0] != ('debian-binary', b'2.0\n'):
         raise SystemExit(f'Invalid Debian binary marker: {source}')
     archives = [member for member in members[1:] if not member[0].startswith('_')]
     if len(archives) != 2:
         raise SystemExit(f'Expected one control archive and one data archive in Debian package: {source}')
-    if 'control' not in deb_tar_files(source, 'control', archives[0]):
-        raise SystemExit(f'Debian control archive is missing control: {source}')
-    files = deb_tar_files(source, 'data', archives[1])
-    binary = 'usr/bin/trivium-desktop'
-    if not files.get(binary, 0) & stat.S_IXOTH:
-        raise SystemExit(f'Debian package requires a nonempty executable {binary} for all users: {source}')
-    for required in DEB_NOTICE_ENTRIES:
-        if required not in files:
-            raise SystemExit(f'Debian package is missing required notice {required}: {source}')
+    with deb_tar_files(source, 'control', archives[0]) as (archive, files):
+        if 'control' not in files:
+            raise SystemExit(f'Debian control archive is missing control: {source}')
+        with archive.extractfile(files['control']) as stream:
+            fields = BytesHeaderParser().parse(stream)
+        for field, expected in [('Version', version), ('Architecture', 'amd64')]:
+            if fields.get_all(field) != [expected]:
+                raise SystemExit(f'Expected Debian {field} {expected}: {source}')
+    with deb_tar_files(source, 'data', archives[1]) as (_, files):
+        binary = 'usr/bin/trivium-desktop'
+        if binary not in files or not files[binary].mode & stat.S_IXOTH:
+            raise SystemExit(f'Debian package requires a nonempty executable {binary} for all users: {source}')
+        for required in DEB_NOTICE_ENTRIES:
+            if required not in files:
+                raise SystemExit(f'Debian package is missing required notice {required}: {source}')
 
 
 def require_archive_file(archive, name, source, description):
@@ -179,9 +194,11 @@ def main():
     artifacts = Path('artifacts')
     output = Path('release-assets')
     output.mkdir()
+    deb = artifact_files(artifacts / 'trivium-deb', '*.deb')[0]
+    validate_deb(deb, version)
+    shutil.copyfile(deb, output / f'trivium-linux-x64-v{version}.deb')
     packages = [
         ('trivium-windows-exe', f'Trivium-v{version}.exe', f'trivium-windows-x64-v{version}.zip'),
-        ('trivium-deb', f'*_{version}_*.deb', f'trivium-linux-x64-v{version}.deb'),
         ('trivium-appimage', f'*_{version}_*.AppImage', f'trivium-linux-x64-v{version}.zip'),
         ('trivium-cli-x86_64-pc-windows-msvc', 'trivium-cli.exe', f'trivium-cli-windows-x64-v{version}.zip'),
         ('trivium-cli-linux-x86_64', 'trivium-cli', f'trivium-cli-linux-x64-v{version}.zip'),

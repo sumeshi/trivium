@@ -94,19 +94,19 @@ jobs:
       - name: Build deb and AppImage bundles
         run: npm run tauri build -- --bundles deb,appimage
 
-      - name: Verify Debian package license notices
+      - name: Verify Debian package and license notices
         run: |
           app_version=$(node -p "require('./package.json').version")
           shopt -s nullglob
           debs=(target/release/bundle/deb/*_"$app_version"_*.deb)
           test "${#debs[@]}" -eq 1
           dpkg-deb -I "${debs[0]}"
-          python - "${debs[0]}" <<'PY'
+          python - "${debs[0]}" "$app_version" <<'PY'
           import sys
           from pathlib import Path
           sys.path.insert(0, 'scripts')
           from release_assets import validate_deb
-          validate_deb(Path(sys.argv[1]))
+          validate_deb(Path(sys.argv[1]), sys.argv[2])
           PY
 
       - name: Build standalone CLI
@@ -192,11 +192,15 @@ jobs:
           "${images[0]}" --appimage-extract > appimage-extract.log
           test -x squashfs-root/AppRun
           python - <<'PY'
+          import filecmp
           from pathlib import Path
           root = Path('squashfs-root')
-          for pattern in ['libgtk-3.so*', 'libwebkit2gtk-4.1.so*', 'libjavascriptcoregtk-4.1.so*', 'WebKitWebProcess', 'WebKitNetworkProcess', '*.desktop', 'THIRD_PARTY_LICENSES.txt']:
+          for pattern in ['libgtk-3.so*', 'libwebkit2gtk-4.1.so*', 'libjavascriptcoregtk-4.1.so*', 'WebKitWebProcess', 'WebKitNetworkProcess', '*.desktop']:
               if not any(path.is_file() for path in root.rglob(pattern)):
                   raise SystemExit(f'AppImage payload is missing {pattern}')
+          notices = 'THIRD_PARTY_LICENSES.txt'
+          if not any(filecmp.cmp(path, notices, shallow=False) for path in root.rglob(notices)):
+              raise SystemExit('AppImage license notices are missing or differ from the bundled notices')
           PY
           readelf --version-info squashfs-root/usr/bin/trivium-desktop | python -c 'import re,sys; versions=[tuple(map(int,m.split("."))) for m in re.findall(r"GLIBC_([0-9.]+)",sys.stdin.read())]; assert versions and max(versions)<=(2,35), versions; print("Maximum application glibc requirement:",max(versions))'
 

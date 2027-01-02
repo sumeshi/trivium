@@ -20,6 +20,7 @@ BINARIES = {
     'trivium-cli-macos-x86_64': ('trivium-cli', 'cli-macos-x64'),
 }
 DEB_BINARY = 'usr/bin/trivium-desktop'
+DEB_CONTROL = 'Package: trivium\nVersion: 1.2.3\nArchitecture: amd64\n'
 DEB_FILES = {
     f'./{DEB_BINARY}': 'application',
     './usr/share/doc/trivium/copyright': 'trivium deb copyright',
@@ -59,10 +60,10 @@ def tar_payload(entries, binary_mode=0o755):
     return buffer.getvalue()
 
 
-def deb_members(entries=DEB_FILES, *, binary_mode=0o755):
+def deb_members(entries=DEB_FILES, *, binary_mode=0o755, control=DEB_CONTROL):
     return [
         ('debian-binary', b'2.0\n'),
-        ('control.tar.gz', tar_payload({'./control': 'Package: trivium\nVersion: 1.2.3\n'})),
+        ('control.tar.gz', tar_payload({'./control': control})),
         ('data.tar.gz', tar_payload(entries, binary_mode)),
     ]
 
@@ -171,6 +172,26 @@ class ReleaseAssets(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Invalid Debian archive member size', result.stderr)
 
+    def test_rejects_wrong_deb_architecture_or_version(self):
+        for control, message in (
+            (DEB_CONTROL.replace('1.2.3', '1.2.2'), 'Version'),
+            (DEB_CONTROL.replace('amd64', 'arm64'), 'Architecture'),
+            (DEB_CONTROL.replace('Architecture: amd64\n', ''), 'Architecture'),
+            (DEB_CONTROL + 'Architecture: arm64\n', 'Architecture'),
+        ):
+            with self.subTest(control=control):
+                shutil.rmtree(self.root / 'release-assets', ignore_errors=True)
+                write_ar(self.deb, deb_members(control=control))
+                result = self.prepare()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+
+    def test_rejects_mislabeled_deb(self):
+        self.deb.rename(self.deb.with_name('Trivium_1.2.3_arm64.deb'))
+        result = self.prepare()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('_1.2.3_amd64.deb', result.stderr)
+
     def test_rejects_deb_without_a_usable_desktop_executable(self):
         for binary, mode in ((None, 0o755), ('', 0o755), ('application', 0o644), ('application', 0o700)):
             with self.subTest(binary=binary, mode=mode):
@@ -251,8 +272,7 @@ class ReleaseAssets(unittest.TestCase):
         control.mkdir(parents=True)
         control.chmod(0o755)
         (control / 'control').write_text(
-            'Package: trivium\nVersion: 1.2.3\nArchitecture: amd64\n'
-            'Maintainer: Test <test@example.invalid>\nDescription: zstd fixture\n',
+            DEB_CONTROL + 'Maintainer: Test <test@example.invalid>\nDescription: zstd fixture\n',
             encoding='utf-8',
         )
         for name, content in DEB_FILES.items():

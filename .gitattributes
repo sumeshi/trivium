@@ -1,5 +1,6 @@
 # Evidence fixtures must retain their exact committed bytes on every platform.
 crates/engine/tests/fixtures/** -text
 # Generated files are checked against deterministic LF output.
+THIRD_PARTY_LICENSES.txt text eol=lf
 src/lib/generated/engine.ts text eol=lf
 src/lib/appearance/themeCatalog.generated.* text eol=lf

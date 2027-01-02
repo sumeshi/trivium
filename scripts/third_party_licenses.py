@@ -195,14 +195,14 @@ def render():
     return output_for_body('\n'.join(sections) + '\n')
 
 
-def generate():
-    OUTPUT.write_text(render(), encoding='utf-8')
+def write_notices(content):
+    OUTPUT.write_bytes(content.encode('utf-8'))
 
 
 def verify():
     if not OUTPUT.is_file():
         raise ValueError('Dependency notices are missing; run npm ci, cargo fetch, and python scripts/third_party_licenses.py')
-    content = OUTPUT.read_text(encoding='utf-8')
+    content = OUTPUT.read_bytes().decode('utf-8')
     if SYSTEM_MARKER in content:
         raise ValueError('Dependency notices include Linux system components; regenerate without --include-system')
     try:
@@ -239,18 +239,31 @@ def verify():
         )
 
 
-def include_system():
+def distribution_notices(share):
     # AppImage carries system libraries as well as the application. Preserve the
     # distro's original copyright/license/source notices, including dlopen libs.
     # Include all installed notices conservatively; identical texts appear once.
     notices = {}
-    for path in sorted(Path('/usr/share/doc').glob('*/copyright')):
+    for path in sorted((share / 'doc').glob('*/copyright')):
         if path.is_file():
             contents = path.read_text(encoding='utf-8', errors='replace')
             notices.setdefault(contents, []).append(path.parent.name)
     if not notices:
         raise RuntimeError('No Linux distribution copyright notices found')
-    text = OUTPUT.read_text(encoding='utf-8').split(SYSTEM_MARKER)[0]
+    # Debian notices refer to these texts by path, which may not exist on an AppImage host.
+    common = share / 'common-licenses'
+    if not (common / 'LGPL-2.1').is_file():
+        raise RuntimeError('Missing common license text for GTK (LGPL-2.1)')
+    for path in sorted(common.iterdir()):
+        if path.is_file():
+            contents = path.read_text(encoding='utf-8', errors='replace')
+            notices.setdefault(contents, []).append(str(path))
+    return notices
+
+
+def include_system():
+    notices = distribution_notices(Path('/usr/share'))
+    text = OUTPUT.read_bytes().decode('utf-8').split(SYSTEM_MARKER)[0]
     text += SYSTEM_MARKER
     packages = subprocess.check_output([
         'dpkg-query', '--show', '--showformat',
@@ -269,7 +282,7 @@ def include_system():
         text += '\n--- ' + ', '.join(packages) + ' ---\n' + contents + '\n'
     # Distribution copies include the appended system notices, so the declared
     # digest must cover the complete body that ships with the application.
-    OUTPUT.write_text(refresh_body_digest(text), encoding='utf-8')
+    write_notices(refresh_body_digest(text))
     print(f'Included {len(notices)} distinct Linux copyright/license notices')
 
 
@@ -287,7 +300,7 @@ def main():
     elif args.include_system:
         include_system()
     else:
-        generate()
+        write_notices(render())
         print(f'Wrote {OUTPUT.name} ({OUTPUT.stat().st_size:,} bytes)')
 
 

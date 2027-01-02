@@ -40,7 +40,7 @@ def write_check_workspace(root, overrides, body=BODY):
     (root / "scripts/license_overrides.json").write_text(json.dumps(overrides), encoding="utf-8")
     output = root / "THIRD_PARTY_LICENSES.txt"
     with mock.patch.object(licenses, "ROOT", root), mock.patch.object(licenses, "OUTPUT", output):
-        output.write_text(licenses.output_for_body(body), encoding="utf-8")
+        licenses.write_notices(licenses.output_for_body(body))
 
 
 class LicenseOverridesTest(unittest.TestCase):
@@ -98,7 +98,7 @@ class LicenseOverridesTest(unittest.TestCase):
             original = output.read_text(encoding="utf-8")
             output.write_text(original.replace(
                 "=== Rust: example ===", "=== Rust: tampered ==="
-            ), encoding="utf-8")
+            ), encoding="utf-8", newline="\n")
             code, stderr = self.run_check(root, original)
             self.assertEqual(code, 2)
             self.assertIn("body is modified", stderr)
@@ -110,8 +110,8 @@ class LicenseOverridesTest(unittest.TestCase):
             output = root / "THIRD_PARTY_LICENSES.txt"
             original = output.read_text(encoding="utf-8")
             tampered_body = licenses.BODY_INTRO + "\n\n=== Rust: tampered ===\nLicense: MIT\n"
-            with mock.patch.object(licenses, "ROOT", root):
-                output.write_text(licenses.output_for_body(tampered_body), encoding="utf-8")
+            with mock.patch.object(licenses, "ROOT", root), mock.patch.object(licenses, "OUTPUT", output):
+                licenses.write_notices(licenses.output_for_body(tampered_body))
             code, stderr = self.run_check(root, original)
             self.assertEqual(code, 2)
             self.assertIn("does not match generated dependency inputs", stderr)
@@ -130,6 +130,34 @@ class LicenseOverridesTest(unittest.TestCase):
             self.assertEqual(licenses.hashlib.sha256(body.encode("utf-8")).hexdigest(), declared)
             self.assertNotEqual(declared, original.split("Body SHA256: ", 1)[1].split("\n", 1)[0])
             self.assertEqual(header, original.split("Body SHA256: ", 1)[0])
+
+    def test_check_rejects_newline_conversion_in_shipped_body(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_check_workspace(root, {})
+            output = root / "THIRD_PARTY_LICENSES.txt"
+            original = output.read_bytes()
+            self.assertNotIn(b"\r", original)
+            output.write_bytes(original.replace(b"License: MIT\n", b"License: MIT\r\n"))
+            code, stderr = self.run_check(root, original.decode())
+            self.assertEqual(code, 2)
+            self.assertIn("body is modified", stderr)
+
+    def test_linux_notices_include_shared_license_text_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            share = Path(directory)
+            package = share / "doc/libgtk"
+            package.mkdir(parents=True)
+            (package / "copyright").write_text("See /usr/share/common-licenses/LGPL-2.1")
+            common = share / "common-licenses"
+            common.mkdir()
+            with self.assertRaisesRegex(RuntimeError, "LGPL-2.1"):
+                licenses.distribution_notices(share)
+            for name in ("LGPL-2.1", "LGPL"):
+                (common / name).write_text("Full license terms")
+            notices = licenses.distribution_notices(share)
+            self.assertEqual(len(notices), 2)
+            self.assertEqual({Path(path).name for path in notices["Full license terms"]}, {"LGPL-2.1", "LGPL"})
 
     def test_check_rejects_override_content_drift(self):
         with tempfile.TemporaryDirectory() as directory:
