@@ -182,7 +182,8 @@
     notifySave: notifyViewSave,
   });
   const { flushPersist, schedulePersist } = view;
-  export const canFlushView = view.canFlush;
+  export const ownsView = view.ownsView;
+  export const hasViewChanges = view.hasChanges;
   export const captureViewport = view.captureViewport;
   view.watch();
 

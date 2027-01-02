@@ -436,7 +436,7 @@ await state.handleSelectProject('b');
 const active=get(state.projectState).projectDetail;
 let dirty=false,finish;
 const leaving=[];
-app.$inject_state({activeView:{canAutoNavigate:()=>!dirty,captureViewport(){leaving.push(get(state.projectState).selectedProjectId);}}});
+app.$inject_state({activeView:{ownsView:()=>true,hasViewChanges:()=>false,canAutoNavigate:()=>!dirty,captureViewport(){leaving.push(get(state.projectState).selectedProjectId);}}});
 const listing=new Promise(resolve=>{finish=resolve;});
 mockIPC((command,args)=>{
  if(command==='list_projects') return listing;

@@ -5,7 +5,7 @@ import type { WorkspaceController } from "./controller";
 import type { ViewSaveFeedback, ViewSaveNotice, ViewWriter, WorkspaceSession, WorkspaceViewport } from "./session";
 import { readScrollTop } from "../table/tableViewport.ts";
 import { cloneTree, emptyHistory, type SavedView } from "./viewState.ts";
-import { saveWorkspaceView, waitForWorkspaceSave } from "./session.ts";
+import { matchesSavedView, saveWorkspaceView, waitForWorkspaceSave } from "./session.ts";
 import { rootGroup } from "../stores/condition.ts";
 import { historyForColumns, restoreView } from "./viewStateMapping.ts";
 import { sameColumnOrder } from "../filters/searchScope.ts";
@@ -64,9 +64,11 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     if (connected) lastViewport = current;
     return current;
   };
-  const canSave = () => !disposed && writable && writer.revision !== null && options.isReady();
+  const ready = () => !disposed && options.isReady();
+  const ownsView = (id: string | null): id is string => !!id && ready() && id === get(workspace.currentProjectId);
+  const canSave = () => writable && writer.revision !== null;
   const canFlush = (projectId: string | null): projectId is string =>
-    !!projectId && canSave() && projectId === get(workspace.currentProjectId);
+    ownsView(projectId) && canSave();
 
   function restoreControls(saved: SavedView | null, session?: WorkspaceSession | null) {
     workspace.qualifiedSearch.set(session?.qualifiedSearch);
@@ -116,9 +118,10 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
   };
   // Tab snapshots own their Rules. The write queue takes its own copy at admission.
   const buildViewState = (logicalRow?: number) => projectView(logicalRow, cloneTree(get(workspace.conditionTree)));
+  const hasChanges = () => !!latest || !matchesSavedView(writer, projectView());
   const snapshotSession = (mode: "capture" | "switch" = "capture"): WorkspaceSession | null => {
     const projectId = get(workspace.currentProjectId);
-    if (disposed || !options.isReady() || !projectId) return null;
+    if (!ownsView(projectId)) return null;
     const viewport = viewportSnapshot();
     const queryError = get(workspace.queryError);
     const view = buildViewState(viewport.logicalRow);
@@ -140,7 +143,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     return session;
   };
   const markRestored = (session: WorkspaceSession | null) => {
-    if (!session || writer.baseline === JSON.stringify(session.view)) {
+    if (!session || matchesSavedView(writer, session.view)) {
       writer.baseline = JSON.stringify(projectView());
     }
   };
@@ -148,7 +151,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     if (requested === actual || latest) return;
     // Only absorb automatic clamping, never edits made while the page loaded.
     const state = projectView(requested);
-    if (writer.baseline === JSON.stringify(state)) {
+    if (matchesSavedView(writer, state)) {
       writer.baseline = JSON.stringify({ ...state, logicalRow: actual });
     }
   };
@@ -179,7 +182,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     if (canFlush(projectId)) return persist(projectId, mode, projectView());
   };
   const schedulePersist = () => {
-    if (suspended || !canSave()) return;
+    if (suspended || !ready() || !canSave()) return;
     cancelScheduled();
     timer = setTimeout(() => {
       timer = null;
@@ -273,6 +276,6 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     if (value) cancelScheduled();
   };
   const captureViewport = () => { viewportSnapshot(); };
-  return { restoreControls, buildViewState, captureViewport, snapshotSession, canFlush, flushPersist, schedulePersist, watch, cancelScheduled,
-    suspendPersistence, loadSavedView, markRestored, markRestoredRow };
+  return { restoreControls, buildViewState, captureViewport, snapshotSession, ownsView, hasChanges, canFlush, flushPersist,
+    schedulePersist, watch, cancelScheduled, suspendPersistence, loadSavedView, markRestored, markRestoredRow };
 }

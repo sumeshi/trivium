@@ -7,7 +7,7 @@ await state.handleSelectProject('a');
 let release;
 const save=new Promise(resolve=>{release=resolve;});
 app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,captureViewport(){},
- canFlushView:()=>true,saveBeforeTabClose:()=>save,markTabViewSaved:()=>{}}});
+ ownsView:()=>true,saveBeforeTabClose:()=>save,markTabViewSaved:()=>{}}});
 const opening=state.openLogResults({projectId:'a',logs:[{projectId:'a'}]});
 await nextTurn();
 const closing=state.handleCloseTab('a');

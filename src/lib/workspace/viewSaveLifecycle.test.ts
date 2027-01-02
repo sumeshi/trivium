@@ -7,7 +7,7 @@ await state.handleSelectProject('a');
 const {toast}=await import('./src/lib/utils/toast.ts');
 let rejectSave,marks=0;
 app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,captureViewport(){},
- canFlushView:()=>true,saveBeforeTabClose:()=>new Promise((_resolve,reject)=>{rejectSave=reject;}),markTabViewSaved(){marks++;}}});
+ ownsView:()=>true,saveBeforeTabClose:()=>new Promise((_resolve,reject)=>{rejectSave=reject;}),markTabViewSaved(){marks++;}}});
 const initial=state.handleCloseTab('a');
 assert.equal(app.$capture_state().tabCloseBusy,true);
 assert.equal(get(state.projectState).selectedProjectId,'a');
@@ -28,11 +28,11 @@ rejectSave(Error('Temporary storage error'));await retry;
 await assert.rejects(flushAllSaves(),/save or export failed/);
 assert.deepEqual(get(state.projectState).openProjectIds,['a']);
 assert.equal(get(state.projectState).selectedProjectId,'a');
-assert.equal(state.sessions.has('a'),false,'a failed close leaves ownership with the mounted view');
+assert.equal(state.sessions.get('a'),undefined,'a failed close leaves ownership with the mounted view');
 assert.equal(marks,0);
 assert.match(get(toast)?.message,/Temporary storage error.*retry/);
 app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,captureViewport(){},
- canFlushView:()=>true,saveBeforeTabClose:async()=>{},markTabViewSaved(){marks++;}}});
+ ownsView:()=>true,saveBeforeTabClose:async()=>{},markTabViewSaved(){marks++;}}});
 await state.handleCloseTab('a');
 assert.deepEqual(get(state.projectState).openProjectIds,[]);
 assert.equal(marks,1);
@@ -78,6 +78,25 @@ assert.ok(get(state.projectState).openProjectIds.includes('a'));
 await state.handleCloseTab('a');
 assert.deepEqual(writes,['latest','latest','latest']);
 assert.deepEqual(get(state.projectState).openProjectIds,['b']);
+restored.$destroy();
+`));
+
+test('Recent and Close use the restored view even after a failed teardown and a later conflict', () => runAppTest(restoringTab + String.raw`
+await state.handleSelectProject('a');
+state.retainUnmountedSession({...tabSession('a','old'),saving:Promise.reject(Error('Storage offline'))});
+backend.saveViewState=async({state})=>{writes.push(state.search);return null;};
+const restored=await open();
+const search=restored.$capture_state().workspace.search;
+assert.equal(get(search),'old');
+search.set('current');
+listedProjects=['b'];
+await state.projectController.loadProjects(true);
+assert.equal(get(state.projectState).selectedProjectId,'a');
+await restored.saveBeforeTabClose();
+await state.handleCloseTab('a');
+await state.handleCloseTab('a');
+assert.deepEqual(get(state.projectState).openProjectIds,[]);
+assert.deepEqual(writes,['current'],'never retry the old writer after the mounted view takes over');
 restored.$destroy();
 `));
 
@@ -271,6 +290,9 @@ await switchAway('login',true);
 const {showToast}=await import('./src/lib/utils/toast.ts');
 showToast('Export complete');
 first.resolve(null);await nextTurn();
+listedProjects=['b'];
+await state.projectController.loadProjects(true);
+assert.deepEqual(get(state.projectState).openProjectIds,['a','b'],'Recent keeps unsaved local changes after a conflict');
 await state.handleCloseTab('b');
 assert.deepEqual(get(state.projectState).openProjectIds,['a']);
 assert.equal(get(toast).message,'Export complete');
@@ -286,7 +308,7 @@ stop();
 test('a write failure in another tab cannot hide a concurrent conflict during Close all', () => runAppTest(viewSaveFixture + String.raw`
 await switchAway('login',true);
 const other=Promise.withResolvers();
-state.retainUnmountedSession(tabSession('b','logout'));
+state.retainUnmountedSession({...tabSession('b','logout'),saving:Promise.reject(Error('Previous failure'))});
 backend.saveViewState=()=>other.promise;
 const closing=state.handleCloseTabs(null);
 first.resolve(null);await nextTurn();
@@ -303,7 +325,7 @@ const snapshot=tabSession('a','held edits');
 const writes=[];
 let writeFails=true;
 mockIPC((command,args)=>{
- if(command==='list_projects') return {projects:[summary('a'),summary('b')],warnings:[]};
+ if(command==='list_projects') return {projects:listedProjects.map(summary),warnings:[]};
  if(command==='load_project') return detail(args.request.projectId);
  if(command==='save_view_state') {
   writes.push(args.payload);
@@ -320,6 +342,10 @@ await state.handleSelectProject('a');await state.handleSelectProject('b');
 const failed=Promise.reject(Error('Failed while switching tabs'));
 void failed.catch(()=>{});
 state.retainUnmountedSession({...snapshot,saving:failed});
+listedProjects=['b'];
+await state.projectController.loadProjects(true);
+assert.deepEqual(get(state.projectState).openProjectIds,['b','a'],'Recent preserves a failed teardown for retry');
+listedProjects=['a','b'];
 await state.handleCloseTab('a');
 assert.deepEqual(get(state.projectState).openProjectIds,['b','a']);
 assert.equal(state.sessions.get('a').view.search,'held edits');
@@ -421,10 +447,10 @@ restoring.$destroy();pending.resolve({status:'missing'});
 
 test('an inactive bulk draft survives view replacement and protects every destructive exit', () => runAppTest(String.raw`
 await state.handleSelectProject('a');
-const editor=state.bulkEditorFor('a');
+const editor=state.sessions.editorFor('a');
 editor.edit({memo:'review'});
 await state.handleRefreshRequest();
-assert.equal(state.bulkEditorFor('a'),editor);
+assert.equal(state.sessions.editorFor('a'),editor);
 await state.handleSelectProject('b');
 await state.handleCloseTab('a');
 await state.handleCloseTabs(null);
@@ -446,7 +472,7 @@ app.$capture_state().failedEditor.discard();
 await state.handleSelectProject('b');
 await state.handleCloseTab('a');
 assert.deepEqual(get(state.projectState).openProjectIds,['b']);
-assert.ok(!state.bulkEditors.has('a'));
+assert.ok(!state.sessions.editor('a'));
 await state.close.request();
 assert.equal(finished,1);
 `));
@@ -454,7 +480,7 @@ assert.equal(finished,1);
 test('app close drains a pending bulk edit and rechecks the draft if its target changed', () => runAppTest(String.raw`
 const {acceptSave}=await import('./src/lib/workspace/saveDrain.ts');
 await state.handleSelectProject('a');
-const editor=state.bulkEditorFor('a');
+const editor=state.sessions.editorFor('a');
 for(const result of [null,{updated:1}]){
   let finish;
   editor.edit({memo:'review'});

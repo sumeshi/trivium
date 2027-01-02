@@ -7,7 +7,6 @@
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import type { UnlistenFn } from '@tauri-apps/api/event';
   import { confirm } from '@tauri-apps/plugin-dialog';
-  import { createBulkEditor } from './lib/annotations/bulkAnnotation';
   import { flagCountChanges } from './lib/annotations/annotationVersions';
   import { createBackend } from './lib/backend';
   import { listenToJobEvents } from './lib/jobEvents';
@@ -38,21 +37,17 @@
   import { createProjectController, type NavigationMode } from './lib/stores/projects';
   import { formatCount } from './lib/utils/formatCount';
   import { errorMessage } from './lib/errors';
-  import { saveWorkspaceView } from './lib/workspace/session';
-  import type { ViewSaveNotice, WorkspaceSession } from './lib/workspace/session';
+  import { createTabSessions } from './lib/workspace/tabSessions';
+  import type { WorkspaceSession } from './lib/workspace/session';
 
   // The window's native close guard is installed before any editable UI opens.
   sealSaveAdmission();
   const backend: Backend = createBackend();
-  const bulkEditors = new Map<string, ReturnType<typeof createBulkEditor>>();
-  function bulkEdit(id: string) {
-    const editor = bulkEditors.get(id);
-    return editor && get(editor);
-  }
+  const sessions = createTabSessions(backend, notifyViewSave);
   const projectController = createProjectController(backend, {
     canNavigate: mode => !tabCloseBusy && canLeaveView(mode),
     beforeLeave: () => activeView?.captureViewport(),
-    hasDraft: id => !!bulkEdit(id)?.draft,
+    hasDraft: id => sessions.hasDraft(id, mountedView(id)?.hasViewChanges()),
     confirmDuplicate: (name, existing) => confirm(`“${displayName(name)}” has the same SHA-256 as “${displayName(existing)}”. Open it in a separate tab?
 
 The project stays in Recent either way.`,
@@ -75,7 +70,6 @@ The project stays in Recent either way.`,
     close.dispose();
     projectController.dispose();
     sessions.clear();
-    bulkEditors.clear();
     clearToasts();
   });
 
@@ -123,10 +117,10 @@ The project stays in Recent either way.`,
       await tick();
       const draft = unsavedDraftMessage();
       if (draft) throw new Error(draft);
-      const active = activeViewForSave();
+      const active = mountedView($projectState.selectedProjectId);
       const activeId = active ? $projectState.selectedProjectId : null;
       await active?.flushForClose();
-      await retryRetainedViews(activeId);
+      await Promise.all($openProjectIds.filter(id => id !== activeId).map(sessions.retry));
     },
     seal: sealSaveAdmission,
     finish: () => invoke<void>('finish_app_close'),
@@ -211,17 +205,8 @@ The project stays in Recent either way.`,
   $: if (closing) fileDrop.clear();
   $: if (closing) deleteCandidates = null;
 
-  const sessions = new Map<string, WorkspaceSession>();
-  function bulkEditorFor(id: string) {
-    let editor = bulkEditors.get(id);
-    if (!editor) {
-      editor = createBulkEditor();
-      bulkEditors.set(id, editor);
-    }
-    return editor;
-  }
   $: failedEditor = $projectState.detailError && $projectState.selectedProjectId
-    ? bulkEditors.get($projectState.selectedProjectId) : undefined;
+    ? sessions.editor($projectState.selectedProjectId) : undefined;
   $: activeTemporary = $projectState.selectedProjectId !== null && !!projectsById.get($projectState.selectedProjectId)?.temporary;
   $: projectsById = new Map($projects.map(project => [project.meta.id, project]));
   $: recentProjects = sidebarOpen
@@ -245,9 +230,7 @@ The project stays in Recent either way.`,
     ...$pendingExports.filter(task => !$retainedTabs.has(task.projectId))
       .map(task => ({ id: task.projectId, name: task.sourceName })),
   ]);
-  $: for (const entries of [sessions, bulkEditors]) {
-    for (const id of entries.keys()) if (!$retainedTabs.has(id)) entries.delete(id);
-  }
+  $: sessions.prune($retainedTabs);
 
   function tabName(id: string) {
     const meta = projectsById.get(id)?.meta;
@@ -256,7 +239,7 @@ The project stays in Recent either way.`,
 
   function bulkDraftMessage(ids: readonly string[], canWait = false) {
     for (const id of ids) {
-      const edit = bulkEdit(id);
+      const edit = sessions.bulkEdit(id);
       if (!edit?.draft || (edit.busy && canWait)) continue;
       const name = displayName(tabName(id));
       return edit.busy ? 'Wait for the bulk edit in ' + name + ' to finish.'
@@ -273,15 +256,14 @@ The project stays in Recent either way.`,
   const retainUnmountedSession = (session: WorkspaceSession) => {
     // A child being destroyed still sees the previous render's tab list.
     if (!appDestroyed && get(retainedTabs).has(session.projectId)) {
-      sessions.set(session.projectId, session);
-    }
-    void session.saving?.catch(() => {});
+      sessions.retain(session);
+    } else void session.saving?.catch(() => {});
   };
 
   const viewSaveMessage = (message: string, projectId: string) =>
     `Could not save view settings for ${displayName(tabName(projectId))}. ${message}`;
 
-  const notifyViewSave: ViewSaveNotice = (message, projectId, kind) => {
+  function notifyViewSave(message: string, projectId: string, kind: 'conflict' | 'error') {
     if (appDestroyed) return;
     const warning = kind === 'conflict'
       ? `View settings for ${displayName(tabName(projectId))} changed elsewhere. Closing will discard local view changes. Reopen the tab to resume saving.`
@@ -292,7 +274,7 @@ The project stays in Recent either way.`,
     }
     if (warning && close.requireConfirmation(warning)) return;
     queueSaveError(viewSaveMessage(message, projectId), warning ? { projectId, message: warning } : undefined);
-  };
+  }
 
   const handleNotify = (event: CustomEvent<{ message: string; tone: 'success' | 'error' }>) => {
     showToast(event.detail.message, event.detail.tone);
@@ -537,36 +519,17 @@ The project stays in Recent either way.`,
     });
   };
 
-  // A mounted tab may still be waiting for its previous teardown write.
-  const activeViewForSave = () => activeView?.canFlushView($projectState.selectedProjectId) ? activeView : null;
-
-  const saveRetainedView = async (session: WorkspaceSession) => {
-    if (!session.writable) return;
-    const write = () => saveWorkspaceView(backend, session.projectId, session.view, session.writer, { notify: notifyViewSave });
-    // A concurrent restore must wait for the retry before taking over the revision.
-    session.saving = session.saving ? session.saving.catch(write) : write();
-    await session.saving;
-  };
-
-  const retryRetainedViews = async (activeProjectId: string | null) => {
-    const saves: Promise<void>[] = [];
-    for (const id of $openProjectIds) {
-      if (id === activeProjectId || projectsById.get(id)?.temporary) continue;
-      const session = sessions.get(id);
-      if (session?.saving) saves.push(saveRetainedView(session));
-    }
-    await Promise.all(saves);
-  };
+  // Until restoration finishes the previous snapshot still owns any failed save.
+  function mountedView(id: string | null) {
+    return id === $projectState.selectedProjectId && activeView?.ownsView(id) ? activeView : null;
+  }
 
   const saveTabView = async (projectId: string) => {
     if (projectsById.get(projectId)?.temporary) return;
     try {
-      const active = $projectState.selectedProjectId === projectId ? activeViewForSave() : null;
+      const active = mountedView(projectId);
       if (active) await active.saveBeforeTabClose();
-      else {
-        const session = sessions.get(projectId);
-        if (session) await saveRetainedView(session);
-      }
+      else await sessions.retry(projectId);
     } catch (error) {
       const detail = errorMessage(error, 'Could not write view settings.');
       throw new Error(`${viewSaveMessage(detail, projectId)} Close the tab again to retry.`, { cause: error });
@@ -813,7 +776,7 @@ The project stays in Recent either way.`,
               closing={closing || !closeReady || tabSaveCheck?.targets.has($projectState.selectedProjectId) === true}
               temporary={activeTemporary}
               projectDetail={$projectState.projectDetail}
-              bulkEditor={bulkEditorFor($projectState.selectedProjectId)}
+              bulkEditor={sessions.editorFor($projectState.selectedProjectId)}
               session={sessions.get($projectState.selectedProjectId) ?? null}
               reloadView={$projectState.reloadView}
               extractPending={$extractState.pending}

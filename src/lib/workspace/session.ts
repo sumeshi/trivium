@@ -46,6 +46,10 @@ export interface WorkspaceSession {
   analysisInputs?: AnalysisInputs;
 }
 
+export function matchesSavedView(writer: ViewWriter | undefined, state: ViewState) {
+  return writer?.baseline === JSON.stringify(state);
+}
+
 const pendingSaves = new Map<string, Promise<void>>();
 
 /** Serialize writes across old/new component instances for the same project. */
