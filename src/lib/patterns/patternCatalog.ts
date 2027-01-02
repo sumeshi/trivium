@@ -4,6 +4,7 @@ import type { FormatCatalogEntry, FormatDefinition } from "./formats";
 import { cloneFormat, sameFormatDefinition } from "./formats.ts";
 import { acceptSavePreparation } from "../workspace/saveDrain.ts";
 import { errorMessage } from "../errors.ts";
+import { labelMatcher } from "../ipcValues.ts";
 
 export type FormatCatalogBackend = Pick<Backend, "listFormats" | "saveFormat" | "deleteFormat">;
 
@@ -16,6 +17,12 @@ export const formatCatalogLoaded = writable(false);
 let activeBackend: FormatCatalogBackend | null = null;
 let revision = 0;
 let writes = Promise.resolve();
+
+export function filterFormats(entries: FormatCatalogEntry[], query: string) {
+  if (!query) return entries;
+  const matches = labelMatcher(query);
+  return entries.filter(entry => matches(entry.definition.name));
+}
 
 function invalidateRead() {
   revision += 1;

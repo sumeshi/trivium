@@ -6,7 +6,7 @@
   import { get } from 'svelte/store';
   import { useWorkspace } from '../../workspace/context';
   import { showToast } from '../../utils/toast';
-  import { formats, formatCatalogError, formatCatalogLoaded, formatCatalogLoading, ensureFormatsLoaded } from '../../patterns/patternCatalog';
+  import { formats, filterFormats, formatCatalogError, formatCatalogLoaded, formatCatalogLoading, ensureFormatsLoaded } from '../../patterns/patternCatalog';
   import type { FormatDefinition } from '../../patterns/formats';
   import type { ExtractIntent, ExtractPending } from '../../patterns/extractTypes';
   import PatternCatalogStatus from './PatternCatalogStatus.svelte';
@@ -22,7 +22,7 @@
   $: columns = $projectDetail?.columns ?? [];
   $: selection = new Set(selectedColumns ?? columns);
   $: selected = selectedColumns === null ? columns : columns.filter(column => selection.has(column));
-  $: patterns = $formats.filter(entry => entry.definition.name.toLocaleLowerCase().includes(patternSearch.trim().toLocaleLowerCase()));
+  $: patterns = filterFormats($formats, patternSearch);
   $: if ($backend) void ensureFormatsLoaded($backend).catch(() => {});
   $: blocked = !selected.length ? 'No columns selected.'
     : scope === 'filtered' && $resultStatus !== 'ready' ? 'Current results are not ready.' : '';

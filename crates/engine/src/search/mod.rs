@@ -6,6 +6,7 @@ mod tokenize;
 mod validate;
 
 pub(crate) use fold::fold_case;
+pub use fold::simple_fold_table;
 pub(crate) use lex::search_scopes;
 pub use rpn::to_rpn;
 pub(crate) use tags::{

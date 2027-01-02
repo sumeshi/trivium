@@ -45,6 +45,12 @@ test("column selection uses literal text, keeps order and falls back to IDs", ()
   assert.deepEqual(filterColumnLabels(columns, labels, "  "), columns);
 });
 
+test("large pasted headings match to the final character", () => {
+  const prefix = "x.".repeat(50000);
+  const names = new Map([["a", prefix + "ΟΣA"], ["b", prefix + "ΟΣB"]]);
+  assert.deepEqual(filterColumnLabels(["a", "b"], names, prefix + "οςb"), ["b"]);
+});
+
 test("column lookup accepts the visible heading and preserves literal repeated spaces", () => {
   const labels = new Map([["a", "Event ID (column 1)"], ["b", "Event  ID (column 2)"]]);
   assert.deepEqual(filterColumnLabels(["a", "b"], labels, "Event ID (column 2)"), ["b"]);

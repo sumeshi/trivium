@@ -1,13 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
-import { ensureFormatsLoaded, formats, formatCatalogError, formatCatalogWarnings, formatCatalogLoaded, formatCatalogLoading, saveCustomFormat, deleteCustomFormat } from "./patternCatalog.ts";
+import { ensureFormatsLoaded, filterFormats, formats, formatCatalogError, formatCatalogWarnings, formatCatalogLoaded, formatCatalogLoading, saveCustomFormat, deleteCustomFormat } from "./patternCatalog.ts";
 import type { FormatCatalogBackend } from "./patternCatalog.ts";
 import type { FormatCatalog, FormatCatalogEntry, FormatDefinition } from "./formats.ts";
 
 const definition: FormatDefinition = { id: "ip", name: "IPv4", pattern: "[0-9.]+" };
 const entry: FormatCatalogEntry = { definition, builtin: false };
 const catalog: FormatCatalog = { entries: [entry], warnings: [] };
+
+test("pattern pickers match literal names with Unicode case folding", () => {
+  const custom = { ...entry, definition: { ...definition, name: "[ΟΣ]" } };
+  assert.deepEqual(filterFormats([entry, custom], " [οσ] "), [custom]);
+  assert.deepEqual(filterFormats([entry, custom], ".*"), []);
+});
+
 function backend(overrides: Partial<FormatCatalogBackend> = {}): FormatCatalogBackend {
   return { listFormats: async () => catalog,
     saveFormat: async (format: FormatDefinition) => ({ definition: format, builtin: false }),

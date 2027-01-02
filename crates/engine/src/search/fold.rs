@@ -38,7 +38,7 @@ pub(crate) fn fold_case(text: &str) -> Cow<'_, str> {
     Cow::Owned(output)
 }
 
-fn simple_fold_table() -> HashMap<char, char> {
+pub fn simple_fold_table() -> HashMap<char, char> {
     // Start with cased characters, then use regex-syntax's simple fold
     // closure to find each complete equivalence class.
     let hir = Parser::new()

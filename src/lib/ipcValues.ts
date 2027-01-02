@@ -1,4 +1,4 @@
-import { CELL_KINDS, type CellKind } from "./generated/engine.ts";
+import { CELL_KINDS, SIMPLE_FOLD, type CellKind } from "./generated/engine.ts";
 import type { Cell } from "./types";
 
 export function isCellKind(value: unknown): value is CellKind {
@@ -78,6 +78,19 @@ export function previewLabel(text: string): string {
 /** Compare labels as rendered by single-line controls without changing the source text. */
 export function visibleLabel(text: string): string {
   return text.trim().replace(/\s+/g, " ");
+}
+
+// The engine supplies non-ASCII case pairs. Never compile pasted text as a pattern.
+const foldable = new RegExp("[A-Z" + Object.keys(SIMPLE_FOLD).join("") + "]", "gu");
+
+function foldLabel(value: string) {
+  if (!/[^\x00-\x7f]/.test(value)) return value.toLowerCase();
+  return value.replace(foldable, ch => SIMPLE_FOLD[ch] ?? ch.toLowerCase());
+}
+
+export function labelMatcher(query: string) {
+  const term = foldLabel(query.trim());
+  return (label: string) => label.length >= term.length && foldLabel(label).includes(term);
 }
 
 /** Render exact-value labels without hiding whitespace or colliding with placeholders. */

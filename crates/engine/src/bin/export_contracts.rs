@@ -176,6 +176,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ] {
         out.push_str(&format!("\nexport const {name} = {values} as const;\n"));
     }
+    let fold = trivium_engine::search::simple_fold_table()
+        .into_iter()
+        .collect::<std::collections::BTreeMap<_, _>>();
+    out.push_str(&format!(
+        "\nexport const SIMPLE_FOLD: Record<string, string> = {};\n",
+        serde_json::to_string(&fold)?
+    ));
     let messages = serde_json::json!({
         "memoConflict": AppError::MemoConflict.to_string(),
         "previewTargetChanged": messages::PREVIEW_TARGET_CHANGED,

@@ -1,5 +1,5 @@
 import type { ColumnMeta } from "../generated/engine";
-import { displayName, listItemLabel, quoteValue, visibleLabel } from "../ipcValues.ts";
+import { displayName, labelMatcher, listItemLabel, quoteValue, visibleLabel } from "../ipcValues.ts";
 
 class ColumnLabels extends Map<string, string> {
   readonly originals = new Map<string, string>();
@@ -37,15 +37,13 @@ export function filterColumnLabels(
   labels: ReadonlyMap<string, string>,
   query: string,
 ): string[] {
-  // Unicode ignore-case uses simple case folding, like the engine's scoped
-  // search. Escaping keeps column lookup literal.
-  const literal = query.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const matcher = new RegExp(literal, "iu");
+  const matches = labelMatcher(query);
+  const matchVisible = query.includes(" ");
   const originals = labels instanceof ColumnLabels ? labels.originals : undefined;
   return columns.filter(column => {
     const label = labels.get(column) ?? column;
     const original = originals?.get(column);
-    return matcher.test(label) || (original !== undefined && matcher.test(original))
-      || (literal.includes(" ") && matcher.test(visibleLabel(original ?? label)));
+    return matches(label) || (original !== undefined && matches(original))
+      || (matchVisible && matches(visibleLabel(original ?? label)));
   });
 }

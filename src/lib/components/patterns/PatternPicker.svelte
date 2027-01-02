@@ -6,7 +6,7 @@
   import { get } from 'svelte/store';
   import { confirm } from '@tauri-apps/plugin-dialog';
   import { useWorkspace } from '../../workspace/context';
-  import { formats, formatCatalogError, formatCatalogLoading, ensureFormatsLoaded, saveCustomFormat, deleteCustomFormat } from '../../patterns/patternCatalog';
+  import { formats, filterFormats, formatCatalogError, formatCatalogLoading, ensureFormatsLoaded, saveCustomFormat, deleteCustomFormat } from '../../patterns/patternCatalog';
   import { cloneFormat, formatFileName, parseFormatDefinition } from '../../patterns/formats';
   import type { FormatCatalogEntry, FormatDefinition } from '../../patterns/formats';
   import { acceptSavePreparation } from '../../workspace/saveDrain';
@@ -29,7 +29,7 @@
   let newPatternButton: HTMLButtonElement;
   let editTriggerId: string | null = null;
   export function blocksProjectNavigation(): boolean { return busy; }
-  $: visible = $formats.filter(entry => entry.definition.name.toLocaleLowerCase().includes(find.trim().toLocaleLowerCase()));
+  $: visible = filterFormats($formats, find);
   $: originalJson = original === null ? null : JSON.stringify(original, null, 2);
   $: dirty = editing === 'new' ? Boolean(name || pattern || valueGroup)
     : editing === 'json' && (originalJson === null || json !== originalJson);
