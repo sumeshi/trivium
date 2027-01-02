@@ -250,7 +250,6 @@ test("time ranges narrow an existing OR group without replacing its filters", ()
 test("removing the last group level retires errors, pending replies and displayed groups", () => runSvelteTest(String.raw`
 const flush=async()=>{for(let i=0;i<5;i++){await Promise.resolve();await tick();}};
 const pending=[];
-globalThis.__annotations=writable({});
 globalThis.__workspace={backend:writable({groupTree:()=>new Promise((resolve,reject)=>pending.push({resolve,reject}))}),columnFormats:writable({}),
  projectDetail:writable({project:{meta:{id:'case'}},columns:['timestamp'],column_kinds:{timestamp:'datetime'}}),
  columnLabels:writable(new Map()),conditionTree:writable({type:'group',id:'root',kind:'and',children:[]}),
@@ -724,7 +723,6 @@ test("group choices, Back and level changes apply before another click can reuse
 globalThis.window={dispatchEvent(){}};
 globalThis.document={dispatchEvent(){},documentElement:{style:{setProperty(){}}}};
 globalThis.Element=class {};globalThis.HTMLElement=class {};
-globalThis.__annotations=writable({});
 const {get}=await import('svelte/store');
 const nodes=['alpha','beta'].map(label=>({label,count:1,children:[]}));
 const detail={project:{meta:{id:'groups',name:'hosts.csv',total_records:2,flagged_records:0}},
@@ -801,7 +799,6 @@ test("changing a mixed level's calendar grouping retains its order, scope and ke
 const requests = [];
 const focus = [];
 const columns = ['event', 'timestamp'];
-globalThis.__annotations = writable({});
 globalThis.__workspace = {
   backend: writable({groupTree: async request => {
     requests.push(request);
@@ -846,7 +843,6 @@ try {
 test('keyboard grouping keeps focus when the level selectors change', () => runSvelteTest(String.raw`
 const columns=['first','middle','last'];
 globalThis.document={body:{},activeElement:null};
-globalThis.__annotations=writable({});
 globalThis.__workspace={backend:writable(null),columnFormats:writable({}),columnLabels:writable(new Map()),
  projectDetail:writable({project:{meta:{id:'case'}},columns}),groupSelection:writable(null),clearGroupFilter(){},
  analysisQuery:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),

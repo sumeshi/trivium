@@ -11,7 +11,6 @@ import { workspaceDetail } from './tests/ui/projectFixture.ts';
 
 const workspace=createWorkspaceController();
 globalThis.__workspace=workspace;
-globalThis.__annotations=writable({});
 const Panel=await compileHeadless('analysis/TimelinePanel');
 let panel;
 const state=()=>panel.$capture_state();

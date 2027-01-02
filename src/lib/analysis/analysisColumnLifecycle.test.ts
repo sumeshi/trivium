@@ -1,25 +1,24 @@
 import { test } from 'node:test';
 import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 
-test('clearing a datetime column retires results, pending responses and queued timeline scans', () => runSvelteTest(String.raw`
+const setup = String.raw`
+import { mock } from 'node:test';
+import { setImmediate as flush } from 'node:timers/promises';
+import { createWorkspaceController } from './src/lib/workspace/controller.ts';
+`;
+
+test('clearing a datetime column retires results, pending responses and queued timeline scans', () => runSvelteTest(setup + String.raw`
 const {DEFAULT_TIME_ANALYSIS_INPUTS}=await import('./src/lib/analysis/analysisInputs.ts');
-const flush=async()=>{for(let i=0;i<5;i++){await Promise.resolve();await tick();}};
-const timers=new Map();let nextTimer=0;
-globalThis.setTimeout=(callback,delay=0)=>{const id=++nextTimer;timers.set(id,{callback,delay});return id;};
-globalThis.clearTimeout=id=>timers.delete(id);
-const runTimers=async()=>{const scheduled=[...timers.values()];timers.clear();for(const timer of scheduled)timer.callback();await flush();};
+mock.timers.enable({apis:['setTimeout']});
+const runTimers=async()=>{mock.timers.runAll();await flush();};
 for(const name of ['TimePanel','TimelinePanel']){
- const pending=[];let cancelled=0;
- const read=()=>new Promise((resolve,reject)=>pending.push({resolve,reject}));
- const api={timeAnalysis:read,histogram:read};
- globalThis.__annotations=writable({});
- globalThis.__workspace={backend:writable(api),
-  projectDetail:writable({project:{meta:{id:'case'}},columns:['timestamp']}),
-  columnLabels:writable(new Map()),
-  analysisQuery:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
-  filterByRange(){throw Error('Retiring analysis must not change filters.');},
-  beginPanelRead: () => () => false,
-  createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){cancelled++;},cancelAll(){cancelled++;},dispose(){}})};
+ const workspace=globalThis.__workspace=createWorkspaceController();
+ const pending=[],cancelled=[];
+ const read=({requestId})=>new Promise((resolve,reject)=>pending.push({requestId,resolve,reject}));
+ workspace.backend.set({timeAnalysis:read,histogram:read,cancelRequest:async id=>cancelled.push(id)});
+ workspace.currentProjectId.set('case');
+ workspace.projectDetail.set({project:{meta:{id:'case'}},columns:['timestamp']});
+ workspace.filterByRange=()=>assert.fail('Retiring analysis must not change filters.');
  const Panel=await compileHeadless('analysis/'+name);
  const timeInputs=column=>name==='TimePanel'?{inputs:{...DEFAULT_TIME_ANALYSIS_INPUTS,column}}:{column};
  const panel=await mountHeadless(Panel,{resultReady:true,...timeInputs('timestamp')});
@@ -35,12 +34,11 @@ for(const name of ['TimePanel','TimelinePanel']){
  }
  assert.equal(pending.length,1);
  panel.$set(timeInputs(''));await flush();
- const cancelledAtClear=cancelled;
+ assert.deepEqual(cancelled,[pending[0].requestId]);
  pending[0].resolve(result);await flush();
  assert.equal(state()[field],null,'An old response cannot repopulate an unselected column.');
  assert.equal(state().loading,false);
  assert.equal(state().error,'');
- assert.ok(cancelledAtClear>0);
  // Reselecting the same column is a new request, not an already-loaded key.
  panel.$set(timeInputs('timestamp'));await flush();if(name==='TimelinePanel')await runTimers();
  assert.equal(pending.length,2);
@@ -55,17 +53,15 @@ for(const name of ['TimePanel','TimelinePanel']){
  assert.equal(state()[field],null);
  assert.equal(state().error,'',name+': an old failure must not appear under the unselected column.');
  assert.equal(state().loading,false);
- panel.$destroy();
+ panel.$destroy();workspace.dispose();
 }
+mock.timers.reset();
 `));
 
-test('analysis panels wait for current results and refresh only on relevant changes', () => runSvelteTest(String.raw`
-const {mock}=await import('node:test');
-const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
+test('analysis panels wait for current results and refresh only on relevant changes', () => runSvelteTest(setup + String.raw`
 const {DEFAULT_TIME_ANALYSIS_INPUTS}=await import('./src/lib/analysis/analysisInputs.ts');
 const workspace=createWorkspaceController();
 mock.timers.enable({apis:['setTimeout']});
-const flush=async()=>{for(let i=0;i<6;i++)await tick();};
 const runTimers=async(ms=300)=>{mock.timers.tick(ms);await flush();};
 const reads=[],canceled=[];
 const read=(kind,args)=>new Promise(resolve=>reads.push({kind,args,resolve}));
@@ -81,8 +77,7 @@ workspace.appliedFilters.set({search:'keep',searchColumns:['other'],flagFilter:'
 workspace.currentProjectId.set('case');
 workspace.sortKey.set('other');workspace.sortDirection.set('desc');workspace.resultToken.set('displayed');
 globalThis.__workspace=workspace;
-const {annotationVersions,markAnnotationsChanged}=await import('./src/lib/annotations/annotationVersions.ts');
-globalThis.__annotations=annotationVersions;
+const {markAnnotationsChanged}=await import('./src/lib/annotations/annotationVersions.ts');
 const {createWorkspaceAnnotationObserver}=await import('./src/lib/workspace/annotations.ts');
 createWorkspaceAnnotationObserver(workspace,()=>{}).initialize();
 
@@ -240,10 +235,8 @@ try {
 } finally { for(const panel of panels)panel.$destroy();workspace.dispose();mock.timers.reset(); }
 `));
 
-test('Analyze inputs survive tool and project tab transitions without sharing settings', () => runSvelteTest(String.raw`
-const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
+test('Analyze inputs survive tool and project tab transitions without sharing settings', () => runSvelteTest(setup + String.raw`
 const {initialAnalysisInputs}=await import('./src/lib/analysis/analysisInputs.ts');
-document.addEventListener=()=>{};document.removeEventListener=()=>{};
 const workspace=createWorkspaceController();
 const detail=id=>({project:{meta:{id,name:id,total_records:2}},columns:['recorded','received'],
  column_kinds:{recorded:'datetime',received:'datetime'},column_max_chars:{},iocs:[]});
@@ -254,7 +247,6 @@ const edited={
 };
 workspace.projectDetail.set(detail('source'));
 globalThis.__workspace=workspace;
-globalThis.__annotations=writable({});
 const Controls=await compileHeadless('filters/FilterControls');
 const source=await mountHeadless(Controls);
 const {selectTool}=source.$capture_state();
@@ -298,7 +290,7 @@ workspace.filterByRange('recorded','2025-01-01','2025-01-02','time-analysis');
 restored.$capture_state().selectTool('time');
 await tick();
 const panel=await mountHeadless(Panel,{resultReady:true,inputs:restored.snapshotAnalysisInputs().time});
-for(let i=0;i<6;i++){await Promise.resolve();await tick();}
+await flush();
 assert.equal(requests.length,1);
 const {column,gapSeconds,sessionMinutes,burstWindowSeconds,burstMin}=requests[0];
 assert.deepEqual({column,gapSeconds,sessionMinutes,burstWindowSeconds,burstMin},{...edited.time,column:'recorded'},
@@ -306,21 +298,17 @@ assert.deepEqual({column,gapSeconds,sessionMinutes,burstWindowSeconds,burstMin},
 panel.$destroy();restored.$destroy();workspace.dispose();
 `));
 
-test('column stats reloads a numeric histogram after visiting a text column', () => runSvelteTest(String.raw`
-const flush=async()=>{for(let i=0;i<5;i++){await Promise.resolve();await tick();}};
+test('column stats reloads a numeric histogram after visiting a text column', () => runSvelteTest(setup + String.raw`
 for(const settled of [true,false]){
- const pending=[];const columns=[];let cancelled=0;
- const api={
+ const workspace=globalThis.__workspace=createWorkspaceController();
+ const pending=[],columns=[],cancelled=[];
+ workspace.currentProjectId.set('case');
+ workspace.projectDetail.set({project:{meta:{id:'case'}},columns:['amount','message'],column_kinds:{amount:'int',message:'string'}});
+ workspace.backend.set({
   columnStats:async({column})=>{columns.push(column);return {column,kind:column==='amount'?'int':'string',top:[],rare:[]};},
-  histogram:({column,buckets})=>new Promise((resolve,reject)=>pending.push({column,buckets,resolve,reject})),
- };
- globalThis.__annotations=writable({});
- globalThis.__workspace={backend:writable(api),
-  projectDetail:writable({project:{meta:{id:'case'}},columns:['amount','message'],column_kinds:{amount:'int',message:'string'}}),
-  columnLabels:writable(new Map()),
-  analysisQuery:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
-  beginPanelRead: () => () => false,
-  createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){cancelled++;},cancelAll(){cancelled++;},dispose(){}})};
+  histogram:args=>new Promise((resolve,reject)=>pending.push({...args,resolve,reject})),
+  cancelRequest:async id=>cancelled.push(id),
+ });
  const Panel=await compileHeadless('analysis/StatsPanel');
  const panel=await mountHeadless(Panel,{resultReady:true,column:'amount',rareMax:2,bucketCount:3});
  const state=()=>panel.$capture_state();
@@ -330,11 +318,10 @@ for(const settled of [true,false]){
  assert.equal(pending[0].buckets,3);
  assert.deepEqual(columns,['amount']);
  if(settled){pending[0].resolve(result(1));await flush();assert.deepEqual(state().histogram,result(1));}
- const cancelledBefore=cancelled;
  panel.$set({column:'message'});await flush();
  assert.equal(state().histogram,null,'A text column retires the numeric histogram.');
  assert.equal(state().histogramLoading,false,'Retired numeric work must not leave a loading state.');
- assert.ok(cancelled>cancelledBefore);
+ assert.deepEqual(cancelled,settled ? [] : [pending[0].requestId]);
  panel.$set({column:'amount'});await flush();
  assert.equal(pending.length,2,'Returning to the numeric column must request a fresh histogram.');
  assert.equal(pending[1].column,'amount');
@@ -354,12 +341,11 @@ for(const settled of [true,false]){
  pending[2].resolve(result(2));await flush();
  assert.deepEqual(state().histogram,result(2));
  assert.equal(state().histogramLoading,false);
- panel.$destroy();
+ panel.$destroy();workspace.dispose();
 }
 `));
 
-test('column stats explains whitespace in numeric histograms and keeps the histogram when only missing values remain', () => runSvelteTest(String.raw`
-const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
+test('column stats explains whitespace in numeric histograms and keeps the histogram when only missing values remain', () => runSvelteTest(setup + String.raw`
 const workspace=globalThis.__workspace=createWorkspaceController();
 const histogramRequests = [];
 const result = (search) => ({column:'score', kind:'int', missing:search ? 1 : 2, invalid:0, outside:0,
@@ -377,7 +363,7 @@ assert.deepEqual(panel.$capture_state().histogram, result(''));
 assert.equal(panel.$capture_state().stats.top[0].value,'  ');
 assert.match(panel.$capture_state().missingNote,/empty and whitespace-only strings as missing/);
 workspace.appliedFilters.update(filters=>({...filters, search:'keep'}));
-for (let i=0; i<4; i++) await tick();
+await flush();
 const state = panel.$capture_state();
 assert.equal(state.stats.kind, 'null');
 assert.equal(state.numeric, true);
@@ -388,11 +374,9 @@ assert.deepEqual(histogramRequests, ['', 'keep']);
 panel.$destroy();workspace.dispose();
 `));
 
-test('clearing a datetime format does not request a histogram for stale column stats', () => runSvelteTest(String.raw`
-const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
+test('clearing a datetime format does not request a histogram for stale column stats', () => runSvelteTest(setup + String.raw`
 const workspace=createWorkspaceController();
 globalThis.__workspace=workspace;
-globalThis.__annotations=writable({});
 const stats=[],histograms=[];
 workspace.backend.set({
  columnStats:()=>new Promise(resolve=>stats.push(resolve)),
@@ -418,24 +402,18 @@ try {
 } finally { panel.$destroy();workspace.dispose(); }
 `));
 
-test('column stats and histogram enforce the generated analysis boundaries', () => runSvelteTest(String.raw`
+test('column stats and histogram enforce the generated analysis boundaries', () => runSvelteTest(setup + String.raw`
 const {MAX_HISTOGRAM_BUCKETS, MIN_HISTOGRAM_BUCKETS, MIN_RARE_MAX}=await import('./src/lib/generated/engine.ts');
-const flush=async()=>{for(let i=0;i<6;i++){await Promise.resolve();await tick();}};
-const {mock}=await import('node:test');
 mock.timers.enable({apis:['setTimeout']});
 const statsCalls=[],histogramCalls=[];
 const rare=[{value:'6',count:1},{value:'7',count:2},{value:'8',count:3}];
-const api={
+const workspace=globalThis.__workspace=createWorkspaceController();
+workspace.currentProjectId.set('case');
+workspace.projectDetail.set({project:{meta:{id:'case',total_records:6}},columns:['amount'],column_kinds:{amount:'string'}});
+workspace.backend.set({
  columnStats:async args=>{statsCalls.push(args);return {column:'amount',kind:'int',missing:0,unique:3,top:rare.toReversed(),...(args.rareMax<3?{rare:rare.slice(0,2),rareMoreAt:3}:{rare})};},
  histogram:async args=>{histogramCalls.push(args);return {column:'amount',kind:'int',buckets:Array(args.buckets).fill({count:0}),missing:0,invalid:0,outside:0,full_range:null,auto_focused:false};},
-};
-globalThis.__annotations=writable({});
-globalThis.__workspace={backend:writable(api),
- projectDetail:writable({project:{meta:{id:'case',total_records:6}},columns:['amount'],column_kinds:{amount:'string'}}),
- columnLabels:writable(new Map()),
- analysisQuery:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
- beginPanelRead: () => () => false,
- createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){},cancelAll(){},dispose(){}})};
+});
 const panel=await mountHeadless(await compileHeadless('analysis/StatsPanel'),{
  resultReady:true,column:'amount',rareMax:MIN_RARE_MAX,bucketCount:MAX_HISTOGRAM_BUCKETS});
 await flush();
@@ -481,16 +459,12 @@ panel.$set({rareMax:10});await flush();
 mock.timers.tick(200);await flush();
 assert.equal(statsCalls.length,2,'a complete list covers higher thresholds');
 mock.timers.reset();
-panel.$destroy();
+panel.$destroy();workspace.dispose();
 `));
 
-test('a panel reading a restored copy refreshes the table without repeating its own scan', () => runSvelteTest(String.raw`
-const {mock}=await import('node:test');
+test('a panel reading a restored copy refreshes the table without repeating its own scan', () => runSvelteTest(setup + String.raw`
 const {get}=await import('svelte/store');
-const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
-globalThis.__annotations=(await import('./src/lib/annotations/annotationVersions.ts')).annotationVersions;
 mock.timers.enable({apis:['setTimeout']});
-const flush=()=>new Promise(resolve=>setImmediate(resolve));
 for(const name of ['analysis/TimelinePanel','analysis/StatsPanel','annotations/TagsPanel']){
  const w=globalThis.__workspace=createWorkspaceController();
  w.currentProjectId.set(name);

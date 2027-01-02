@@ -109,7 +109,6 @@ async function componentSource(name: string) {
 async function compileComponent(name: string) {
   const { filename, source: original, compiler } = await componentSource(name);
   const source = original.replace(/import \{ useWorkspace \} from [^;]+;/, 'const useWorkspace=()=>globalThis.__workspace;')
-    .replace(/import \{ annotationVersions \} from [^;]+;/, 'const annotationVersions=globalThis.__annotations;')
     .replace(/import (\w+) from ['"][^'"]+\.svelte['"];?/g, 'const $1=class {};');
   const ast = compiler.parse(source);
   const names = new Set<string>();

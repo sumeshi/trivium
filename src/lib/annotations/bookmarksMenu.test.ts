@@ -5,7 +5,6 @@ test('bookmarks show a restored backup and return to the last available page aft
 import { createWorkspaceController } from './src/lib/workspace/controller.ts';
 const workspace = createWorkspaceController();
 globalThis.__workspace = workspace;
-globalThis.__annotations = (await import('./src/lib/annotations/annotationVersions.ts')).annotationVersions;
 workspace.currentProjectId.set('case');
 workspace.observeAnnotations({ revision: 3, generation: "original" });
 let revision = 1;
@@ -65,7 +64,6 @@ import { createWorkspaceController } from './src/lib/workspace/controller.ts';
 import { queueAnnotationWrite } from './src/lib/annotations/annotationWrites.ts';
 const workspace = createWorkspaceController();
 globalThis.__workspace = workspace;
-globalThis.__annotations = (await import('./src/lib/annotations/annotationVersions.ts')).annotationVersions;
 workspace.currentProjectId.set('case');
 workspace.observeAnnotations({ revision: 0 });
 let queries = 0;
