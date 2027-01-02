@@ -12,11 +12,14 @@ export function guardActivation(node: HTMLElement, scope: (control: Element) => 
   type Press = ReturnType<typeof snapshot>;
   let pointer: { id: number; origin: Press } | undefined;
   let space: Press;
+  function block(event: Event) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
   function check(event: Event, origin: Press) {
     const current = snapshot(event);
     if (origin && current && origin.length === current.length && origin.every((value, i) => value === current[i])) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
+    block(event);
   }
 
   const capture = { capture: true };
@@ -37,7 +40,8 @@ export function guardActivation(node: HTMLElement, scope: (control: Element) => 
       pointer = undefined;
     }, capture),
     on(node, 'keydown', event => {
-      if (event.key === ' ' && !event.repeat) space = snapshot(event);
+      if (event.repeat && (event.key === 'Enter' || event.key === ' ')) return block(event);
+      if (event.key === ' ') space = snapshot(event);
     }, capture),
     on(node, 'keyup', event => {
       if (event.key !== ' ') return;

@@ -16,7 +16,7 @@ async function panel() {
   const send = (type: string, detail = 1, pointerId = 1) => node.dispatchEvent(Object.assign(
     new Event(type, { cancelable: true }), { detail, button: type === "contextmenu" ? 2 : 0, pointerId, key: " " },
   ));
-  return { target, send, replaceControl() { control = button(); } };
+  return { node, target, send, replaceControl() { control = button(); } };
 }
 
 test("a press is cancelled when the target changes or becomes available only after the press", async () => {
@@ -47,4 +47,14 @@ test("a retargeted or cancelled tap cannot activate another control, but keyboar
   assert.equal(send("click"), false);
   assert.equal(send("click", 0), true);
   assert.equal(send("contextmenu"), true);
+});
+
+test("holding an activation key cannot repeat a write after the first one completes", async () => {
+  const { node } = await panel();
+  const repeat = (key: string) => node.dispatchEvent(Object.assign(
+    new Event("keydown", { cancelable: true }), { key, repeat: true },
+  ));
+  assert.equal(repeat("Enter"), false);
+  assert.equal(repeat(" "), false);
+  assert.equal(repeat("ArrowDown"), true);
 });
