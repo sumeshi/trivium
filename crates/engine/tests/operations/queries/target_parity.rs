@@ -120,13 +120,10 @@ fn export_column(
         store,
         ExportProjectPayload {
             allow_overwrite: true,
-            project_id,
-            destination: destination.to_string_lossy().to_string(),
             scope: Some(scope.to_string()),
             spec,
             columns: Some(columns),
-            row_indices: None,
-            include_annotations: None,
+            ..common::export_payload(project_id, &destination)
         },
     )
     .expect("export failed");
@@ -219,14 +216,12 @@ fn filtered_exceptions_apply_by_original_id_to_both_export_and_bulk() {
     export_project(
         &store,
         ExportProjectPayload {
-            project_id: id,
-            destination: destination.to_string_lossy().into_owned(),
-            allow_overwrite: false,
             scope: Some(bulk.target.clone()),
             spec: query,
             columns: Some(vec![common::id(&ids, "id")]),
             row_indices: bulk.row_indices.clone(),
             include_annotations: Some(false),
+            ..common::export_payload(id, &destination)
         },
     )
     .unwrap();

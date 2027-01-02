@@ -146,14 +146,12 @@ impl Fixture {
         export_project(
             &self.store,
             ExportProjectPayload {
-                project_id: self.project,
-                destination: destination.to_string_lossy().into_owned(),
                 scope: Some("filtered".into()),
                 spec: spec.clone(),
                 columns: Some(vec![common::id(&self.columns, "id")]),
-                row_indices: None,
                 include_annotations: Some(false),
                 allow_overwrite: true,
+                ..common::export_payload(self.project, &destination)
             },
         )
         .unwrap();
@@ -294,14 +292,11 @@ fn malformed_filters_are_rejected_before_query_export_analysis_or_bulk_can_expan
             let error = export_project(
                 &fixture.store,
                 ExportProjectPayload {
-                    project_id: fixture.project,
-                    destination: destination.to_string_lossy().into_owned(),
                     scope: Some(scope.into()),
                     spec: spec.clone(),
-                    columns: None,
                     row_indices: (scope == "selected").then(|| vec![0]),
                     include_annotations: Some(false),
-                    allow_overwrite: false,
+                    ..common::export_payload(fixture.project, &destination)
                 },
             )
             .err()

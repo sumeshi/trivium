@@ -197,14 +197,11 @@ fn unscoped_exact_and_regex_conditions_preserve_case_across_query_export_and_bul
         let exported = export_project(
             &store,
             ExportProjectPayload {
-                allow_overwrite: false,
-                project_id: project,
-                destination: destination.to_string_lossy().into_owned(),
                 scope: Some("filtered".into()),
                 spec: spec.clone(),
                 columns: Some(vec![id.clone()]),
-                row_indices: None,
                 include_annotations: Some(false),
+                ..common::export_payload(project, &destination)
             },
         )
         .unwrap();

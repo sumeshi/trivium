@@ -199,14 +199,11 @@ fn structural_tag_rule_shares_filtered_export_and_bulk_targets() {
     let exported = ops::export::export_project(
         &f.store,
         ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: f.id,
-            destination: destination.to_string_lossy().into_owned(),
             scope: Some("filtered".into()),
             spec,
             columns: Some(vec![f.columns["message"].clone()]),
-            row_indices: None,
             include_annotations: Some(false),
+            ..common::export_payload(f.id, &destination)
         },
     )
     .unwrap();
@@ -541,17 +538,14 @@ fn tag_result_scope_is_shared_by_group_stats_export_and_bulk_preview() {
     let exported = ops::export::export_project(
         &f.store,
         ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: f.id,
-            destination: destination.to_string_lossy().into_owned(),
             scope: Some("filtered".into()),
             spec: common::filtered(QueryFilters {
                 search: Some(search.into()),
                 ..Default::default()
             }),
             columns: Some(vec![f.columns["message"].clone()]),
-            row_indices: None,
             include_annotations: Some(false),
+            ..common::export_payload(f.id, &destination)
         },
     )
     .unwrap();

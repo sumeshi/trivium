@@ -1,6 +1,6 @@
 //! F27 export options: filtered scope, visible columns, and sort reflection.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::{fs, io::Write};
 use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::ops::rows::QueryFilters;
@@ -14,33 +14,21 @@ use trivium_engine::store::ProjectsStore;
 
 use crate::common;
 
-fn write_fixture(root: &Path) -> PathBuf {
+fn create(store: &ProjectsStore, root: &Path) -> uuid::Uuid {
     let path = root.join("events.csv");
     let text = "ts,eventid,msg\n\
                 2024-01-01T00:00:01,9223372036854775807,max row\n\
                 2024-01-01T00:00:02,9223372036854775806,neighbor row\n\
                 2024-01-01T00:00:03,5,small row\n";
     fs::write(&path, text).expect("failed to write fixture");
-    path
-}
-
-fn create(store: &ProjectsStore, root: &Path) -> uuid::Uuid {
-    let path = write_fixture(root);
     common::import(store, &path)
 }
 
-fn run_export(store: &ProjectsStore, root: &Path, payload: ExportProjectPayload) -> String {
-    let destination = root.join("export.csv");
-    export_project(
-        store,
-        ExportProjectPayload {
-            allow_overwrite: true,
-            destination: destination.to_string_lossy().to_string(),
-            ..payload
-        },
-    )
-    .expect("export failed");
-    fs::read_to_string(&destination).expect("failed to read export")
+fn run_export(store: &ProjectsStore, mut payload: ExportProjectPayload) -> String {
+    payload.allow_overwrite = true;
+    let destination = payload.destination.clone();
+    export_project(store, payload).expect("export failed");
+    fs::read_to_string(destination).expect("failed to read export")
 }
 
 #[test]
@@ -91,14 +79,11 @@ fn export_applies_the_import_width_to_the_final_annotation_prefix() {
         export_project(
             &store,
             ExportProjectPayload {
-                project_id: project.id,
-                destination: destination.to_string_lossy().into(),
                 allow_overwrite: true,
                 scope: Some("all".into()),
-                spec: QuerySpec::default(),
                 columns,
-                row_indices: None,
                 include_annotations: Some(include_annotations),
+                ..common::export_payload(project.id, &destination)
             },
         )
     };
@@ -141,24 +126,7 @@ fn default_scope_exports_every_row() {
     let root = directory.path();
     let id = create(&store, root);
 
-    let exported = run_export(
-        &store,
-        root,
-        ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: String::new(),
-            scope: None,
-            spec: QuerySpec {
-                filters: QueryFilters::default(),
-                sort_key: None,
-                sort_direction: None,
-            },
-            columns: None,
-            row_indices: None,
-            include_annotations: None,
-        },
-    );
+    let exported = run_export(&store, common::export_payload(id, &root.join("export.csv")));
     let lines: Vec<&str> = exported.lines().collect();
     assert_eq!(lines.len(), 4, "header plus every data row");
     assert!(lines[0].starts_with("trivium-safe,"));
@@ -170,40 +138,14 @@ fn filtered_scope_row_count_matches_query_total() {
     let root = directory.path();
     let id = create(&store, root);
 
-    let query = common::query(
-        &store,
-        id,
-        QuerySpec {
-            filters: QueryFilters {
-                search: Some("max row".to_string()),
-                ..Default::default()
-            },
-            sort_key: None,
-            sort_direction: None,
-        },
-    );
-
-    let exported = run_export(
-        &store,
-        root,
-        ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: String::new(),
-            scope: Some("filtered".to_string()),
-            spec: QuerySpec {
-                filters: QueryFilters {
-                    search: Some("max row".to_string()),
-                    ..Default::default()
-                },
-                sort_key: None,
-                sort_direction: None,
-            },
-            columns: None,
-            row_indices: None,
-            include_annotations: None,
-        },
-    );
+    let mut payload = common::export_payload(id, &root.join("export.csv"));
+    payload.scope = Some("filtered".into());
+    payload.spec = common::filtered(QueryFilters {
+        search: Some("max row".into()),
+        ..Default::default()
+    });
+    let query = common::query(&store, id, payload.spec.clone());
+    let exported = run_export(&store, payload);
     let lines: Vec<&str> = exported.lines().collect();
     assert_eq!(
         lines.len() - 1,
@@ -224,24 +166,9 @@ fn columns_option_limits_output_columns() {
     let ids = common::column_ids(&store, id);
     let msg_id = common::id(&ids, "msg");
 
-    let exported = run_export(
-        &store,
-        root,
-        ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: String::new(),
-            scope: None,
-            spec: QuerySpec {
-                filters: QueryFilters::default(),
-                sort_key: None,
-                sort_direction: None,
-            },
-            columns: Some(vec![msg_id]),
-            row_indices: None,
-            include_annotations: None,
-        },
-    );
+    let mut payload = common::export_payload(id, &root.join("export.csv"));
+    payload.columns = Some(vec![msg_id]);
+    let exported = run_export(&store, payload);
     let header = exported.lines().next().expect("export must have a header");
     assert_eq!(
         header.split(',').collect::<Vec<_>>(),
@@ -284,24 +211,7 @@ fn input_flag_and_memo_columns_survive_export_with_annotations() {
     )
     .expect("failed to annotate row");
 
-    let exported = run_export(
-        &store,
-        root,
-        ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: String::new(),
-            scope: None,
-            spec: QuerySpec {
-                filters: QueryFilters::default(),
-                sort_key: None,
-                sort_direction: None,
-            },
-            columns: None,
-            row_indices: None,
-            include_annotations: None,
-        },
-    );
+    let exported = run_export(&store, common::export_payload(id, &root.join("export.csv")));
     let mut csv = csv::Reader::from_reader(exported.as_bytes());
     let headers = csv.headers().expect("export headers").clone();
     let records = csv
@@ -363,29 +273,21 @@ fn sort_options_reflect_exported_row_order() {
     let ids = common::column_ids(&store, id);
     let event_id = common::id(&ids, "eventid");
 
-    let build_payload = |direction: &str| ExportProjectPayload {
-        allow_overwrite: false,
-        project_id: id,
-        destination: String::new(),
-        scope: None,
-        spec: QuerySpec {
-            filters: QueryFilters::default(),
-            sort_key: Some(event_id.clone()),
-            sort_direction: Some(direction.to_string()),
-        },
-        columns: None,
-        row_indices: None,
-        include_annotations: None,
+    let sorted = |direction: &str| {
+        let mut payload = common::export_payload(id, &root.join("export.csv"));
+        payload.spec.sort_key = Some(event_id.clone());
+        payload.spec.sort_direction = Some(direction.into());
+        run_export(&store, payload)
     };
 
-    let asc = run_export(&store, root, build_payload("asc"));
+    let asc = sorted("asc");
     let asc_lines: Vec<&str> = asc.lines().collect();
     assert!(
         asc_lines[1].contains("small row"),
         "ascending export must start with the smallest eventid"
     );
 
-    let desc = run_export(&store, root, build_payload("desc"));
+    let desc = sorted("desc");
     let desc_lines: Vec<&str> = desc.lines().collect();
     assert!(
         desc_lines[1].contains("max row"),
@@ -412,14 +314,11 @@ fn unknown_output_columns_never_silently_drop_requested_data_or_replace_a_destin
                 let error = export_project(
                     &store,
                     ExportProjectPayload {
-                        project_id: id,
-                        destination: destination.to_string_lossy().into(),
                         allow_overwrite: true,
                         scope: Some("all".into()),
-                        spec: QuerySpec::default(),
                         columns: Some(columns.clone()),
-                        row_indices: None,
                         include_annotations: Some(include_annotations),
+                        ..common::export_payload(id, destination)
                     },
                 )
                 .unwrap_err();
@@ -485,14 +384,10 @@ fn export_with_annotations_rejects_a_record_too_large_to_reimport() {
         let error = export_project(
             &store,
             ExportProjectPayload {
-                project_id: project.id,
-                destination: destination.to_string_lossy().into_owned(),
                 allow_overwrite: true,
                 scope: Some("all".into()),
                 spec,
-                columns: None,
-                row_indices: None,
-                include_annotations: None,
+                ..common::export_payload(project.id, &destination)
             },
         )
         .unwrap_err();

@@ -293,14 +293,11 @@ fn imported_phrase_membership_is_identical_in_hidden_projected_query_export_and_
     let exported = export_project(
         &fixture.store,
         ExportProjectPayload {
-            project_id: fixture.id,
-            destination: destination.to_string_lossy().into_owned(),
-            allow_overwrite: false,
             scope: Some("filtered".into()),
             spec: spec.clone(),
             columns: Some(vec![id_column]),
-            row_indices: None,
             include_annotations: Some(false),
+            ..common::export_payload(fixture.id, &destination)
         },
     )
     .unwrap();

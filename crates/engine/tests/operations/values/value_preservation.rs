@@ -191,18 +191,14 @@ fn single_column_csv_preserves_sparse_rows_and_a_literal_leading_bom_in_its_head
         let export = export_project(
             &store,
             ExportProjectPayload {
-                project_id: id,
-                destination: path.to_string_lossy().into_owned(),
-                allow_overwrite: false,
-                scope: None,
                 spec: QuerySpec {
                     sort_key: sorted.then(|| ids["/rank"].clone()),
                     sort_direction: Some("desc".into()),
                     ..Default::default()
                 },
                 columns: Some(vec![ids[&format!("/{header}")].clone()]),
-                row_indices: None,
                 include_annotations: Some(false),
+                ..common::export_payload(id, &path)
             },
         )
         .unwrap();

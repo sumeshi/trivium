@@ -256,14 +256,10 @@ fn mixed_parent_objects_and_arrays_match_in_pages_cells_search_export_and_reopen
             export_project(
                 &store,
                 ExportProjectPayload {
-                    project_id: meta.id,
-                    destination: fixture.path().join(filename).to_string_lossy().into(),
-                    allow_overwrite: false,
                     scope: Some("all".into()),
-                    spec: QuerySpec::default(),
                     columns,
-                    row_indices: None,
                     include_annotations: Some(false),
+                    ..common::export_payload(meta.id, &fixture.path().join(filename))
                 },
             )
             .unwrap()

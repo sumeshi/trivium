@@ -196,14 +196,11 @@ fn flexible_dates_share_sort_filter_analysis_bulk_and_export_instants() {
     ops::export::export_project(
         &store,
         ops::export::ExportProjectPayload {
-            project_id: id,
-            destination: destination.to_string_lossy().into_owned(),
-            allow_overwrite: false,
             scope: Some("filtered".into()),
             spec: filtered,
             columns: Some(vec![column]),
-            row_indices: None,
             include_annotations: Some(false),
+            ..common::export_payload(id, &destination)
         },
     )
     .unwrap();

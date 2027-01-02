@@ -149,9 +149,9 @@ fn persisted_unscoped_conditions_share_projection_for_query_export_bulk_and_loca
                 clear_result_cache();
                 let destination = fixture.root.path().join("filtered.csv");
                 ops::export::export_project(&fixture.store, ExportProjectPayload {
-                    project_id: fixture.id, destination: destination.to_string_lossy().into_owned(),
                     scope: Some("filtered".into()), spec: spec.clone(), columns: Some(vec![id_column.clone()]),
-                    row_indices: None, include_annotations: Some(false), allow_overwrite: true,
+                    include_annotations: Some(false), allow_overwrite: true,
+                    ..common::export_payload(fixture.id, &destination)
                 }).unwrap();
                 let mut reader = csv::Reader::from_path(&destination).unwrap();
                 let values: Vec<String> = reader.records().map(|record| record.unwrap()[0].to_owned()).collect();

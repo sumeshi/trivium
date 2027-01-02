@@ -509,9 +509,6 @@ fn csv_export_and_reimport_keep_trailing_nulls_distinct_from_empty_text() {
             export_project(
                 &store,
                 ExportProjectPayload {
-                    project_id: project.id,
-                    destination: destination.to_string_lossy().into(),
-                    allow_overwrite: false,
                     scope: Some(
                         if row_indices.is_some() {
                             "selected"
@@ -528,6 +525,7 @@ fn csv_export_and_reimport_keep_trailing_nulls_distinct_from_empty_text() {
                     columns,
                     row_indices,
                     include_annotations: Some(annotated),
+                    ..common::export_payload(project.id, destination)
                 },
             )
             .unwrap()

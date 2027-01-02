@@ -121,18 +121,8 @@ fn legacy_tag_columns_are_data_with_a_sharing_warning() {
     let result = export_project(
         &store,
         ExportProjectPayload {
-            project_id: detail.project.meta.id,
-            destination: root
-                .path()
-                .join("shared.csv")
-                .to_string_lossy()
-                .into_owned(),
-            allow_overwrite: false,
-            scope: None,
-            spec: Default::default(),
-            columns: None,
-            row_indices: None,
             include_annotations: Some(false),
+            ..common::export_payload(detail.project.meta.id, &root.path().join("shared.csv"))
         },
     )
     .unwrap();

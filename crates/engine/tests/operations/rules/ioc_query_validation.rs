@@ -488,14 +488,11 @@ fn persisted_queries_and_exports_reject_nonempty_empty_filters_while_blank_searc
         assert!(export_project(
             &f.store,
             ExportProjectPayload {
-                project_id: f.id,
-                destination: destination.to_string_lossy().into(),
                 scope: Some("filtered".into()),
                 spec,
-                columns: None,
-                row_indices: None,
                 include_annotations: Some(true),
                 allow_overwrite: true,
+                ..common::export_payload(f.id, &destination)
             }
         )
         .is_err());
