@@ -18,6 +18,18 @@ release();await closing;
 assert.deepEqual(get(state.projectState).openProjectIds,[]);
 `));
 
+test('closing the launching tab keeps matches from another log in the background', () => runAppTest(String.raw`
+await state.handleSelectProject(['a','b']);
+const opening=state.openLogResults({projectId:'a',logs:[{projectId:'b'}]});
+await nextTurn();
+await state.handleCloseTab('a');
+logJobs.shift()(summary('matches'));
+await opening;
+assert.deepEqual(cancelledRequests,[]);
+assert.deepEqual(get(state.projectState).openProjectIds,['b','matches']);
+assert.equal(get(state.projectState).selectedProjectId,'b');
+`));
+
 test('retiring another input discards a late timeline without cancelling unrelated work', () => runAppTest(String.raw`
 await state.handleSelectProject('b');
 await state.handleSelectProject('a');

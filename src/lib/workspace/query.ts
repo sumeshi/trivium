@@ -652,7 +652,12 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     cancelLookup: () => {
       reads.cancel("locate");
       for (const request of activePageRequests()) {
-        if (request.owner !== "jump" || viewportPriority(request) < Infinity) continue;
+        if (request.owner !== "jump") continue;
+        // Scroll events interrupt the jump before publishing the new viewport.
+        if (viewportPriority(request) < Infinity) {
+          request.owner = "viewport";
+          continue;
+        }
         request.cancelled = true;
         reads.cancel(request.key);
         request.cancelBackoff?.();

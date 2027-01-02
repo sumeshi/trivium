@@ -82,7 +82,7 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
 
   async function open(args: OpenGroupCsvArgs | OpenLogsPayload | NearbyIntent, label: Pending['label'], generate: (id: string) => Promise<RecentProject>) {
     const { projectId } = args;
-    const dependencies = new Set([projectId, ...analysisSourceIds(args)]);
+    const dependencies = new Set(analysisSourceIds(args));
     if (nav.editsBlocked() || !checkSources(dependencies)) return;
     if (get(pending)) return report('Wait for the current results tab to finish opening.');
     const failure = `Could not open ${label}.`;

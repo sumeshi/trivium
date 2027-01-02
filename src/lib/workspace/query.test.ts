@@ -574,6 +574,22 @@ test("replacing a jump that reused a running prefetch releases its slot before t
   await finish();
 });
 
+test("scrolling away from a cancelled jump drops its queued prefetch", async () => {
+  const { workspace, queries, show, calls, pages, finish } = setup();
+  workspace.appliedResultStatus.set("ready");
+  show(5);
+  await settle();
+  assert.deepEqual(pages(), [5, 6]);
+  const jump = queries.readRowAtPosition(4 * PAGE_SIZE);
+  queries.cancelLookup();
+  show(25);
+  calls[0].resolve();
+  await settle();
+  assert.deepEqual(pages(), [5, 6, 25]);
+  assert.equal(await jump, undefined);
+  await finish();
+});
+
 test("original-row lookups take the next slot ahead of queued viewport pages", async () => {
   const { queries, show, calls, pages, finish } = setup();
   void queries.requestPage(0);
