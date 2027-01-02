@@ -15,7 +15,7 @@ type MetadataPatch = Partial<Pick<RecentProject["meta"], "description" | "flagge
 type ListEdits = { patches: Map<string, MetadataPatch>; removed: Set<string> };
 type OpenHashes = Map<string, RecentProject["meta"]>;
 
-export type WorkspaceProject = RecentProject & { temporary?: true };
+type WorkspaceProject = RecentProject & { temporary?: true };
 
 function dateTimeKinds(detail: LoadProjectResponse, formats: LoadProjectResponse["project"]["meta"]["datetime_formats"]) {
   const kinds = { ...detail.column_kinds, ...detail.inferred_column_kinds };
@@ -47,7 +47,7 @@ function remainingWarnings(warnings: ProjectListing["warnings"], removed: Readon
   return warnings.filter(({ project_id }) => project_id === null || !removed.has(project_id));
 }
 
-export interface ProjectsState {
+interface ProjectsState {
   projects: WorkspaceProject[];
   openProjectIds: string[];
   selectedProjectId: string | null;
@@ -76,7 +76,7 @@ export interface ProjectImportFailure {
   message: string;
 }
 
-export interface ProjectImportResult {
+interface ProjectImportResult {
   imported: RecentProject[];
   failures: ProjectImportFailure[];
   cancelled: boolean;

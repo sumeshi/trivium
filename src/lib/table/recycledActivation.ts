@@ -1,4 +1,4 @@
-export interface ActivationIdentity {
+interface ActivationIdentity {
   projectId: string;
   rowIndex: number | null;
   columnId: string | null;

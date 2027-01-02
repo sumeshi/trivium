@@ -4,7 +4,7 @@ import type { ColumnDisplayFormat } from "../columns/columnDisplay";
 import { cloneGroupFilter, type SavedGroupFilter } from "../analysis/grouping.ts";
 import { cloneFormat, sameFormatDefinition } from "../patterns/formats.ts";
 
-export interface HistoryEntry {
+interface HistoryEntry {
   readonly condition: EditorGroup;
   readonly offset: number;
   readonly groupFilter?: SavedGroupFilter;

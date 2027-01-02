@@ -4,7 +4,7 @@ import { formatTimelineNanos, parseTimelineNanos } from "./timelineRange.ts";
 import type { TimelineRange } from "./timelineRange";
 import { tagLabel } from "../filters/tagSearch.ts";
 
-export const TIMELINE_MARKER_FLAGS = ["safe", "suspicious", "critical"] as const;
+const TIMELINE_MARKER_FLAGS = ["safe", "suspicious", "critical"] as const;
 
 /** Presence indicators are separate from the proportional count bars. */
 export function timelineFlagMarkers(bucket: HistogramBucket) {

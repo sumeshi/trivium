@@ -127,7 +127,7 @@ export function copyText(cell: Cell | null | undefined): string {
   return cell.text ?? "";
 }
 
-export type CellCaches = {
+type CellCaches = {
   displayCache: Record<string, string>;
   /** Conservative estimate for source/display text and exact datetime metadata. */
   cellBytes: number;

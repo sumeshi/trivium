@@ -1,7 +1,7 @@
 import type { ColumnKind, CompareOp } from "../types";
 import type { ConditionValuesValidation, ValidateConditionValuesArgs } from "../backend";
 
-export type ConditionValueCheckInput = ValidateConditionValuesArgs;
+type ConditionValueCheckInput = ValidateConditionValuesArgs;
 export type ConditionValueCheckResult = ConditionValuesValidation;
 export type ConditionValueCheckState =
   | { status: "idle" }

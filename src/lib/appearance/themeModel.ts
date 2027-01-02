@@ -4,7 +4,7 @@ import { MAX_THEME_BYTES } from "../generated/engine.ts";
 export const DEFAULT_THEME = "light" as const;
 export const THEME_STORAGE_KEY = "trivium:theme";
 export const THEME_PAINT_STORAGE_KEY = "trivium:theme-paint";
-export type BuiltinTheme = (typeof BUILTIN_THEMES)[number]["id"];
+type BuiltinTheme = (typeof BUILTIN_THEMES)[number]["id"];
 export type Theme = BuiltinTheme | `user:${string}`;
 export const THEME_OPTIONS = BUILTIN_THEMES.map(({ id, name }) => ({ value: id, label: name }));
 
@@ -20,7 +20,7 @@ export interface UserTheme {
   base: BuiltinTheme;
   colors: Partial<Record<ThemeColor, string>>;
 }
-export interface CachedTheme {
+interface CachedTheme {
   theme: Theme;
   base: BuiltinTheme;
   colors: Partial<Record<ThemeColor, string>>;
@@ -41,7 +41,7 @@ function validThemeId(id: string): boolean {
     && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(id)
     && !["__proto__", "constructor", "prototype"].includes(id);
 }
-export function parseBuiltinTheme(value: unknown): BuiltinTheme | null {
+function parseBuiltinTheme(value: unknown): BuiltinTheme | null {
   return BUILTIN_THEMES.some(definition => definition.id === value) ? value as BuiltinTheme : null;
 }
 export function parseTheme(value: unknown): Theme | null {
@@ -105,7 +105,7 @@ export function exportTheme(value: Theme, id: string): UserTheme {
   return parseUserTheme({ type: "trivium-theme", id, name: `${definition.name} copy`, base: definition.id, colors });
 }
 
-export interface ThemePreference { theme: Theme; revision?: string; }
+interface ThemePreference { theme: Theme; revision?: string; }
 
 function themeDefinitionRevision(definition: UserTheme): string {
   const colors = Object.entries(definition.colors).sort(([left], [right]) => left.localeCompare(right));

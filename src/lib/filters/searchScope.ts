@@ -36,7 +36,7 @@ export function normalizeSearchText(search: string): string {
   return search.slice(start, end);
 }
 
-export function ruleUsesSearchScope(rule: ConditionNode | null | undefined): boolean {
+function ruleUsesSearchScope(rule: ConditionNode | null | undefined): boolean {
   if (!rule) return false;
   if ("children" in rule) return rule.children.some(ruleUsesSearchScope);
   return "column" in rule && rule.column === "";

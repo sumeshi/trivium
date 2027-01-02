@@ -1,4 +1,4 @@
-export interface PopoverRect {
+interface PopoverRect {
   left: number;
   top: number;
   right: number;
@@ -7,17 +7,17 @@ export interface PopoverRect {
   height: number;
 }
 
-export interface PopoverSize {
+interface PopoverSize {
   width: number;
   height: number;
 }
 
-export interface PopoverViewport {
+interface PopoverViewport {
   width: number;
   height: number;
 }
 
-export interface PopoverPosition {
+interface PopoverPosition {
   top: number;
   left: number;
   width: number;
@@ -25,7 +25,7 @@ export interface PopoverPosition {
   placement: 'top' | 'bottom';
 }
 
-export interface PopoverPlacementOptions {
+interface PopoverPlacementOptions {
   gap?: number;
   margin?: number;
 }

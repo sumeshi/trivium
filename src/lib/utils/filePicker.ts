@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export type SingleImportKind = "theme" | "pattern" | "preset" | "iocs" | "wallpaper";
-export type ImportKind = SingleImportKind | "data";
+type SingleImportKind = "theme" | "pattern" | "preset" | "iocs" | "wallpaper";
+type ImportKind = SingleImportKind | "data";
 
 /** Native file selection creates one purpose-scoped grant for the chosen path. */
 export async function chooseImportFile(kind: SingleImportKind): Promise<string | null> {

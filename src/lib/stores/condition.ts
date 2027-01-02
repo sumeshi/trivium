@@ -49,7 +49,7 @@ export interface EditorGroup {
   snippets?: FormatSnippet[];
 }
 
-export interface FormatSnippet {
+interface FormatSnippet {
   id: string;
   format: FormatDefinition;
 }

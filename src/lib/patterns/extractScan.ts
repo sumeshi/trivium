@@ -3,7 +3,7 @@ import { errorMessage } from '../errors.ts';
 import type { JobInfo, JobProgress, RecentProject } from '../types';
 import type { ExtractBackend, ExtractIntent, ExtractPending } from './extractTypes';
 
-export interface ExtractScanState {
+interface ExtractScanState {
   pending: ExtractPending | null;
   error: { projectId: string; message: string } | null;
 }

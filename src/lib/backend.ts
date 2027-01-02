@@ -54,11 +54,11 @@ export type SaveDateTimeFormat = (edit: DateTimeFormatEdit) => Promise<void>;
 export type DateTimeFormatSetting = Wire.DateTimeFormatSetting;
 
 /** Transport ownership never participates in query/result identity. */
-export interface RequestOwned {
+interface RequestOwned {
   requestId?: string;
 }
 
-export interface ListProjectTagsArgs extends RequestOwned {
+interface ListProjectTagsArgs extends RequestOwned {
   projectId: string;
   offset?: number;
 }
@@ -82,12 +82,12 @@ export interface PreviewImportArgs extends ImportArgs {
   columnsOnly?: boolean;
 }
 
-export interface PreviewSkippedRecordsArgs extends RequestOwned {
+interface PreviewSkippedRecordsArgs extends RequestOwned {
   projectId: string;
   cursor?: number;
 }
 
-export type ExportImportReportArgs = Wire.ExportImportReportPayload & RequestOwned;
+type ExportImportReportArgs = Wire.ExportImportReportPayload & RequestOwned;
 
 export type ExportImportReportResult = Wire.ExportImportReportResult;
 
@@ -107,15 +107,15 @@ export interface UpdateFlagArgs extends AnnotationPatch, ProjectRowId {
 
 export type UpdateFlagResult = Omit<Wire.UpdateFlagResponse, "change" | "tagMatchChanged"> & { changed: boolean };
 
-export type LoadViewStateArgs = Wire.ViewStateRequest;
+type LoadViewStateArgs = Wire.ViewStateRequest;
 
-export interface SaveViewStateArgs {
+interface SaveViewStateArgs {
   projectId: string;
   expectedRevision: string;
   state: ViewState;
 }
 
-export type ExportScope = "all" | "filtered" | "filteredExcept" | "selected";
+type ExportScope = "all" | "filtered" | "filteredExcept" | "selected";
 
 interface TableRead extends RequestOwned {
   tableFormats?: Wire.ProjectMeta["datetime_formats"];
@@ -148,38 +148,38 @@ export interface SaveIocsArgs {
   entries: IocEntry[];
 }
 
-export interface ImportIocsArgs {
+interface ImportIocsArgs {
   expected: Wire.ExpectedIocs;
   projectId: string;
   path: string;
 }
 
-export interface ExportIocsArgs {
+interface ExportIocsArgs {
   projectId: string;
   destination: string;
   allowOverwrite?: boolean;
   entries?: IocEntry[];
 }
 
-export interface SavePresetArgs extends PresetSettings {
+interface SavePresetArgs extends PresetSettings {
   projectId: string;
   destination: string;
   allowOverwrite?: boolean;
 }
 
-export interface LoadPresetArgs {
+interface LoadPresetArgs {
   projectId?: string | null;
   source: string;
 }
 
 export type AnalysisQuery = QuerySpec & Omit<ResultCheck, keyof RequestOwned>;
-export type ColumnStatsArgs = Omit<Wire.ColumnStatsPayload, keyof QuerySpec> & AnalysisQuery & RequestOwned;
+type ColumnStatsArgs = Omit<Wire.ColumnStatsPayload, keyof QuerySpec> & AnalysisQuery & RequestOwned;
 
 type AnalysisRequest<T> = Omit<T, keyof QuerySpec> & Partial<AnalysisQuery> & RequestOwned;
 
-export type HistogramArgs = AnalysisRequest<Wire.HistogramPayload>;
+type HistogramArgs = AnalysisRequest<Wire.HistogramPayload>;
 
-export type TimeAnalysisArgs = AnalysisRequest<Wire.TimeAnalysisPayload>;
+type TimeAnalysisArgs = AnalysisRequest<Wire.TimeAnalysisPayload>;
 
 export interface QueryProjectRowsArgs extends QuerySpec, TableRead {
   projectId: string;
@@ -193,16 +193,16 @@ export interface QueryProjectRowsArgs extends QuerySpec, TableRead {
 
 type ProjectRowId = Pick<Wire.LocateRowPayload, "projectId" | "rowIndex">;
 
-export type LocateProjectRowArgs = ProjectRowId & QuerySpec & TableRead;
+type LocateProjectRowArgs = ProjectRowId & QuerySpec & TableRead;
 
 export type LocateProjectRowResponse = Wire.LocateRowResponse;
 export type QueryProjectRowsResponse = Omit<Wire.QueryRowsResponse, "rows"> & { rows: ProjectRow[] };
 
-export type GetCellArgs = Wire.GetCellPayload & TableRead;
+type GetCellArgs = Wire.GetCellPayload & TableRead;
 
 /** Full cell value from `getCell`; `text` is never a list preview. */
 export type GetCellResult = Wire.Cell;
-export type GetRowCellsArgs = ProjectRowId & TableRead & { columnIds?: readonly string[] };
+type GetRowCellsArgs = ProjectRowId & TableRead & { columnIds?: readonly string[] };
 type ComparisonRows = ResultCheck & QuerySpec & {
   projectId: string;
   ignoredColumns?: string[];

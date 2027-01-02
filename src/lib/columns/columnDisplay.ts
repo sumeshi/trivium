@@ -24,7 +24,7 @@ export function columnBadge(format?: ColumnDisplayFormat) {
     : { text: format, title: `UTC${format}` };
 }
 
-export interface FormattedCell { text: string; decoded?: string; error?: string }
+interface FormattedCell { text: string; decoded?: string; error?: string }
 const cache = new WeakMap<Cell, { format: ColumnDisplayFormat; result: FormattedCell }>();
 
 function offsetMinutes(value: string): number {

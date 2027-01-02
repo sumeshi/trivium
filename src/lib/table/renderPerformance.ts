@@ -1,6 +1,6 @@
 import { tick } from "svelte";
 
-export type PageStage = "dispatched" | "responded" | "normalizeStarted" | "normalized" | "published";
+type PageStage = "dispatched" | "responded" | "normalizeStarted" | "normalized" | "published";
 export interface PageTiming {
   offset: number;
   limit: number;

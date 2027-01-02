@@ -20,7 +20,7 @@ import {
 import { flagCountDelta, normalizeFlag, normalizeRow, applyAnnotationEntry, tableFormats } from "../table/state.ts";
 import type { CachedRow, MemoEditorTarget } from "../table/state";
 
-export interface AnnotationSaveOptions {
+interface AnnotationSaveOptions {
   /** Message used when the initiating view can no longer report this failure. */
   detachedFailure?: string | ((error: unknown, source: string) => string);
   /** False once the initiating dialog or row target has changed. */
