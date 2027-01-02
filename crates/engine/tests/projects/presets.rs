@@ -658,15 +658,22 @@ fn invalid_preset_layout_is_rejected_before_replacing_a_file_or_applying() {
     let (root, store, source, target, ids) = setup_pair();
     let destination = root.path().join("invalid-layout.json");
     fs::write(&destination, "keep existing output").unwrap();
+    let duplicates = vec![ids["host"].clone(), ids["host"].to_uppercase()];
     let mut invalid_order = save_payload(source, &ids, &destination);
-    invalid_order.column_order = Some(vec![ids["host"].clone(), ids["host"].to_uppercase()]);
-    assert!(save_preset(&store, invalid_order).is_err());
+    invalid_order.column_order = Some(duplicates.clone());
+    let mut invalid_hidden = save_payload(source, &ids, &destination);
+    invalid_hidden.hidden_columns = duplicates.clone();
+    for mut invalid in [invalid_order, invalid_hidden] {
+        invalid.allow_overwrite = true;
+        assert!(save_preset(&store, invalid).is_err());
+    }
     assert_eq!(
         fs::read_to_string(&destination).unwrap(),
         "keep existing output"
     );
     for width in [0.0, -1.0, f64::NAN, f64::INFINITY] {
         let mut invalid = save_payload(source, &ids, &destination);
+        invalid.allow_overwrite = true;
         invalid.column_widths = Some([(ids["host"].clone(), width)].into());
         assert!(save_preset(&store, invalid).is_err(), "{width}");
         assert_eq!(
@@ -675,7 +682,10 @@ fn invalid_preset_layout_is_rejected_before_replacing_a_file_or_applying() {
         );
     }
     for layout in [
-        serde_json::json!({"columnOrder": [ids["host"], ids["host"]]}),
+        serde_json::json!({"columnOrder": duplicates}),
+        serde_json::json!({"hiddenColumns": duplicates}),
+        serde_json::json!({"hiddenColumns": [" "]}),
+        serde_json::json!({"sortKey": ""}),
         serde_json::json!({"columnWidths": {ids["host"].clone(): 0}}),
         serde_json::json!({"columnWidths": {"": 200}}),
     ] {
@@ -686,6 +696,31 @@ fn invalid_preset_layout_is_rejected_before_replacing_a_file_or_applying() {
             .extend(layout.as_object().unwrap().clone());
         fs::write(&destination, serde_json::to_vec(&file).unwrap()).unwrap();
         assert!(load_preset(&store, load_payload(Some(target), &destination)).is_err());
+    }
+}
+
+#[test]
+fn invalid_preset_column_mappings_cannot_merge_layout_entries() {
+    let (root, store, source, target, ids) = setup_pair();
+    let destination = root.path().join("layout.json");
+    let mut payload = empty_payload(source, &destination);
+    payload.column_widths = Some([(ids["host"].clone(), 90.), (ids["user"].clone(), 230.)].into());
+    save_preset(&store, payload).unwrap();
+    let file: serde_json::Value = serde_json::from_slice(&fs::read(&destination).unwrap()).unwrap();
+    for (key, replacement) in [
+        ("id", serde_json::json!("")),
+        ("id", serde_json::json!(ids["host"])),
+        ("id", serde_json::json!("c000009")),
+        ("order", serde_json::json!(1)),
+        ("source", serde_json::json!("host")),
+    ] {
+        let mut edited = file.clone();
+        edited["columns"][2][key] = replacement.clone();
+        fs::write(&destination, edited.to_string()).unwrap();
+        assert!(
+            load_preset(&store, load_payload(Some(target), &destination)).is_err(),
+            "{key}={replacement:?}"
+        );
     }
 }
 

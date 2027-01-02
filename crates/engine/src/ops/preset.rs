@@ -26,35 +26,23 @@ pub struct PresetFilters {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PresetFile {
     pub version: String,
-    #[serde(default)]
     pub name: Option<String>,
-    #[serde(default)]
     pub condition: Option<Node>,
     /// Search patterns follow Search in. Format rules keep their own columns.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub patterns: Vec<FormatDefinition>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub filters: Option<PresetFilters>,
-    #[serde(default, rename = "hiddenColumns")]
+    #[serde(default)]
     pub hidden_columns: Vec<String>,
-    #[serde(default, rename = "sortKey")]
     pub sort_key: Option<String>,
-    #[serde(default, rename = "sortDirection")]
     pub sort_direction: Option<String>,
-    #[serde(
-        default,
-        rename = "columnOrder",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub column_order: Option<Vec<String>>,
-    #[serde(
-        default,
-        rename = "columnWidths",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub column_widths: Option<HashMap<String, f64>>,
     /// Source identities make presets portable across reordered columns.
     #[serde(default)]
@@ -62,40 +50,35 @@ pub struct PresetFile {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SavePresetPayload {
-    #[serde(rename = "projectId")]
     pub project_id: Uuid,
     pub name: Option<String>,
-    #[serde(default)]
     pub condition: Option<Node>,
     #[serde(default)]
     pub patterns: Vec<FormatDefinition>,
-    #[serde(default)]
     pub filters: Option<PresetFilters>,
-    #[serde(default, rename = "hiddenColumns")]
+    #[serde(default)]
     pub hidden_columns: Vec<String>,
-    #[serde(default, rename = "sortKey")]
     pub sort_key: Option<String>,
-    #[serde(default, rename = "sortDirection")]
     pub sort_direction: Option<String>,
-    #[serde(default, rename = "columnOrder")]
     pub column_order: Option<Vec<String>>,
-    #[serde(default, rename = "columnWidths")]
     pub column_widths: Option<HashMap<String, f64>>,
     pub destination: String,
-    #[serde(default, rename = "allowOverwrite")]
+    #[serde(default)]
     pub allow_overwrite: bool,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LoadPresetPayload {
-    #[serde(default, rename = "projectId")]
     pub project_id: Option<Uuid>,
     /// Path to the preset file to read.
     pub source: String,
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PresetData {
     pub version: String,
     pub name: Option<String>,
@@ -104,19 +87,16 @@ pub struct PresetData {
     pub patterns: Vec<FormatDefinition>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub filters: Option<PresetFilters>,
-    #[serde(rename = "hiddenColumns")]
     pub hidden_columns: Vec<String>,
-    #[serde(rename = "sortKey")]
     pub sort_key: Option<String>,
-    #[serde(rename = "sortDirection")]
     pub sort_direction: Option<String>,
-    #[serde(rename = "columnOrder", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub column_order: Option<Vec<String>>,
-    #[serde(rename = "columnWidths", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub column_widths: Option<HashMap<String, f64>>,
     /// References in rules, columns, layout or sorting that could not be
     /// resolved. Empty when no project id was supplied.
-    #[serde(default)]
+    #[serde(rename = "unknown_columns")]
     pub unknown_columns: Vec<String>,
 }
 
@@ -206,18 +186,20 @@ fn resolve_columns(
         validate_qualified_search(&filters.search, target, Some(&preset.columns))?;
     }
     let mut ids = HashMap::with_capacity(preset.columns.len());
+    let mut mapped = HashSet::new();
     for (index, column) in preset.columns.iter().enumerate() {
         let destination = if same_sources {
             Some(&target[index])
         } else {
             targets.get(&column.source_key()).copied().flatten()
         };
-        if ids
-            .insert(column.id.to_lowercase(), (column, destination))
-            .is_some()
-        {
-            return Err(AppError::Message("Invalid preset column mapping.".into()));
+        if !same_sources && destination.is_some_and(|dest| !mapped.insert(&dest.id)) {
+            return Err(AppError::InvalidInput(format!(
+                "Multiple preset columns map to {}.",
+                column.source
+            )));
         }
+        ids.insert(column.id.to_ascii_lowercase(), (column, destination));
     }
     let mut missing = Vec::new();
     let mut remap = |id: &mut String| {
@@ -314,12 +296,29 @@ fn joins_source(node: &Node) -> bool {
 }
 
 fn validate_preset(preset: &PresetFile) -> Result<(), AppError> {
-    fn unique_columns<'a>(columns: impl IntoIterator<Item = &'a String>) -> bool {
+    fn unique_columns<'a>(
+        field: &str,
+        columns: impl IntoIterator<Item = &'a String>,
+    ) -> Result<(), AppError> {
         let mut seen = HashSet::new();
-        columns
-            .into_iter()
-            .all(|column| !column.trim().is_empty() && seen.insert(column.to_lowercase()))
+        for column in columns {
+            if column.trim().is_empty() || !seen.insert(column.to_lowercase()) {
+                return Err(AppError::InvalidInput(format!("Invalid preset {field}.")));
+            }
+        }
+        Ok(())
     }
+
+    for (index, column) in preset.columns.iter().enumerate() {
+        let id = crate::import::column_id(index);
+        if column.order != index || !column.id.eq_ignore_ascii_case(&id) {
+            return Err(AppError::InvalidInput(
+                "Invalid preset column mapping.".into(),
+            ));
+        }
+    }
+    unique_columns("hidden columns", &preset.hidden_columns)?;
+    unique_columns("sort column", &preset.sort_key)?;
     let filters = preset.filters.as_ref();
     let search = filters.map(|filters| filters.search.as_str());
     validate_query_options(
@@ -329,25 +328,17 @@ fn validate_preset(preset: &PresetFile) -> Result<(), AppError> {
     )?;
     validate_filter_snapshot(search, preset.condition.as_ref(), &preset.patterns)?;
     if let Some(filters) = filters {
-        if !unique_columns(&filters.search_columns) {
-            return Err(AppError::InvalidInput(
-                "Invalid preset search columns.".into(),
-            ));
-        }
+        unique_columns("search columns", &filters.search_columns)?;
         validate_qualified_search(&filters.search, &preset.columns, None)?;
     }
     if let Some(order) = &preset.column_order {
-        if !unique_columns(order) {
-            return Err(AppError::InvalidInput(
-                "Invalid preset column order.".into(),
-            ));
-        }
+        unique_columns("column order", order)?;
     }
     if let Some(widths) = &preset.column_widths {
-        if !unique_columns(widths.keys())
-            || widths
-                .values()
-                .any(|width| !width.is_finite() || *width <= 0.0)
+        unique_columns("column widths", widths.keys())?;
+        if widths
+            .values()
+            .any(|width| !width.is_finite() || *width <= 0.0)
         {
             return Err(AppError::InvalidInput(
                 "Invalid preset column widths.".into(),
