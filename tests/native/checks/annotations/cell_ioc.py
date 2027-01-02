@@ -7,7 +7,6 @@ from pathlib import Path
 import uuid
 
 from fixture_cleanup import delete_fixture_project
-from checks.workspace.feedback import _settle
 from row_navigation import ELEMENT, open_project, wait_for
 from runtime import context_click
 
@@ -67,7 +66,7 @@ def _select_rule(web, index: int) -> None:
       const row=arguments[0],list=row.closest('.ioc-table');
       list.scrollTop=(arguments[1]+.5)*row.getBoundingClientRect().height-list.clientHeight/2;
     """, web.node('.ioc-row'), index)
-    _settle(web)
+    web.wait_for_paint()
     button = web.node(f'.ioc-row [aria-label="Edit rule {index + 1}"]')
     point = wait_for(lambda: web.script("""
       const button=arguments[0],r=button.getBoundingClientRect(),list=button.closest('.ioc-table');
@@ -89,7 +88,7 @@ def _select_rule(web, index: int) -> None:
 
 
 def _editor_layout(web) -> dict:
-    _settle(web)
+    web.wait_for_paint()
     return web.script("""
       const editor=document.querySelector('.ioc-editor'),list=document.querySelector('.ioc-table'),
         status=editor.querySelector('.ioc-editor-status').getBoundingClientRect(),
@@ -285,7 +284,7 @@ def _verify_mixed_rule_roundtrip(web, owner: str, raw: str, ids: dict, original:
 
 
 def _context(web, column: str) -> None:
-    _settle(web)
+    web.wait_for_paint()
     target = web.node(f'.data-row[data-row-index="0"] [data-column-id="{column}"]')
     point = web.script("const e=arguments[0],r=e.getBoundingClientRect(),v=document.querySelector('.virtual-viewport').getBoundingClientRect(),x=Math.round((Math.max(r.left,v.left)+Math.min(r.right,v.right))/2),y=Math.round((r.top+r.bottom)/2),hit=document.elementFromPoint(x,y);return {x,y,hit:e.contains(hit),target:hit?.outerHTML.slice(0,200)};", target)
     assert point.pop("hit"), point
@@ -353,7 +352,7 @@ def verify_compact_ioc_list(web, owner: str, root: Path, evidence: Path, report:
                  lambda name: name == target, f"Keyboard navigation reaches {target}")
     assert web.script("return document.querySelector('.ioc-table').scrollTop;") > 0
     assert not web.script("return !!document.querySelector('.ioc-row[aria-posinset=\"1\"]');")
-    _settle(web)
+    web.wait_for_paint()
     web.screenshot(evidence / "ioc-compact-many-rules.png")
     web.named("Discard", ".ioc-panel")
     assert web.script("return Number(document.querySelector('.ioc-row').getAttribute('aria-setsize'));") == count
@@ -558,7 +557,7 @@ def verify_cell_iocs(web, data, root: Path, evidence: Path, report: dict, picker
         assert web.script("return document.querySelector('[aria-label=\"Rule value 1\"]').value;") == raw
         web.close_drawer()
         web.click(web.node(f'.data-row[data-row-index="0"] [data-column-id="{ids["source_id"]}"]'))
-        _settle(web)
+        web.wait_for_paint()
         web.tap(web.node('.row-detail-dialog [aria-label="Create IOC rule for source_id"]'))
         wait_for(lambda: web.script("return document.querySelector('[aria-label=\"Rule value 2\"]')?.value;"), lambda value: value == "r0", "row detail creates a second Critical cell draft")
         assert not web.script("return !!document.querySelector('.row-detail-dialog');")

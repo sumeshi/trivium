@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 import uuid
 
-from checks.workspace.feedback import _settle
 from checks.analysis.refinement_grouping import _row, _rows, _sort, _sort_key
 from fixture_cleanup import delete_fixture_project
 from row_navigation import column_ids, open_project, wait_for
@@ -112,7 +111,7 @@ def verify_datetime_groups(web, data, root: Path, evidence: Path, report: dict) 
         original = web.command("query_project_rows", {"projectId": project_id, "offset": 0, "limit": 20})
         for index in (0, 1, 8):
             assert original["rows"][index]["cells"][columns["timestamp"]]["text"] == records[index]["timestamp"], original["rows"][index]
-        _settle(web)
+        web.wait_for_paint()
         web.screenshot(evidence / "datetime-granular-groups.png")
         report["datetime_groups"] = {"timezone": "UTC", "days": daily, "hours": hourly,
             "day_source_ids": [0, 1, 8], "nested_source_ids": [0, 1],

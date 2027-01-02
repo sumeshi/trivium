@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 
 def verify_tab_workspace(web: WorkspaceView, data: dict[str, Any], root: Path, evidence: Path, report: dict[str, Any]) -> None:
-    web.button("Last")
+    web.boundary("Last")
     web.results(data["total"])
     for flag in ["Critical", "Safe"]:
         button = web.script("return [...document.querySelectorAll('.data-row')].find(e=>e.querySelector('.cell.index')?.textContent.trim()==='512')?.querySelector('.flag-buttons button[aria-label=\"'+arguments[0]+'\"]');", flag)
@@ -24,7 +24,7 @@ def verify_tab_workspace(web: WorkspaceView, data: dict[str, Any], root: Path, e
     wait_for(lambda: web.script("return !!document.querySelector('[role=dialog][aria-label=\"Edit note for row 512\"]');"), bool, "last-row Add note opens")
     web.named("Cancel", ".memo-dialog")
     web.screenshot(evidence / "last-row-flags.png")
-    web.button("First")
+    web.boundary("First")
     web.results(data["total"])
     web.write('[aria-label="Search rows"]', "keep")
     web.applied(search="keep")
@@ -52,7 +52,7 @@ def verify_tab_workspace(web: WorkspaceView, data: dict[str, Any], root: Path, e
         """, f"Move condition {direction}", position), "Keyboard movement follows the same rule at either boundary"
     conditions = web.script("return {kinds:[...document.querySelectorAll('select[aria-label=\"Combine conditions\"]')].map(e=>e.value),values:[...document.querySelectorAll('.condition-value[aria-label=\"Value\"]')].map(e=>e.value)};")
     assert conditions == {"kinds": ["and", "or"], "values": ["100", "keep", "drop"]}, conditions
-    web.async_script("const done=arguments[arguments.length-1];requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)));")
+    web.wait_for_paint()
     boolean_layout = web.script("""
       const outer=document.querySelector('.condition-editor .condition-group'),inner=outer.querySelector('.condition-group');
       return {nestedIndent:inner.getBoundingClientRect().left-outer.getBoundingClientRect().left,
@@ -89,15 +89,14 @@ def verify_tab_workspace(web: WorkspaceView, data: dict[str, Any], root: Path, e
     expected_columns = [column for label, column in data["columns"].items() if label != "col_27"]
     assert configured_before == expected_columns, configured_before
     web.named("Close visible columns", "#visible-column-menu")
-    web.write('.row-jump input[type="number"]', "242")
-    web.button("Go")
-    wait_for(web.state, lambda state: any(row["id"] == 242 and row["top"] >= state["top"] - 1 and row["bottom"] <= state["bottom"] + 1 for row in state.get("rows", [])), "original242fullyvisible")
+    web.locate_row(242)
+    web.results(expected, 242)
     for row in [242, 243]:
         web.click(web.element(f'input[aria-label="Select row {row}"]'))
     web.horizontal(200)
     # Physical scrolling is immediate; the mounted column window follows the
     # next frame. Snapshot the settled viewport, not an old DOM window.
-    web.async_script("const done=arguments[arguments.length-1];requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)));")
+    web.wait_for_paint()
     before = web.results(expected)
     before_query = web.query()
     assert before["selectionTotal"] == 2 and sorted(before["selectedIds"]) == [242, 243], before
@@ -116,7 +115,7 @@ def verify_tab_workspace(web: WorkspaceView, data: dict[str, Any], root: Path, e
     web.results(expected)
     after = wait_for(web.state, lambda state: abs(state["scrollTop"] - before["scrollTop"]) <= 1 and abs(state["scrollLeft"] - before["scrollLeft"]) <= 1,
                      "tab restores actual vertical and horizontal DOM scroll positions")
-    web.async_script("const done=arguments[arguments.length-1];requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)));")
+    web.wait_for_paint()
     after = web.results(expected)
     assert after["search"] == before["search"], (before, after)
     assert web.query() == before_query, (before_query, web.query())
@@ -158,7 +157,7 @@ def verify_tab_workspace(web: WorkspaceView, data: dict[str, Any], root: Path, e
         web.applied(projectId=second_id, search="secondary")
         web.results(256)
         web.script("window.__workspaceHold.release();delete window.__workspaceHold;")
-        web.async_script("const done=arguments[arguments.length-1];requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)));")
+        web.wait_for_paint()
         state = web.results(256)
         assert state["active"] == f"project-tab-{second_id}" and state["search"] == "secondary", state
     finally:

@@ -3,7 +3,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from threading import Thread
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from row_navigation import WebView
 
@@ -28,6 +28,8 @@ class WebDriverTransportTests(unittest.TestCase):
                 if self.path == "/close":
                     self.send_header("Connection", "close")
                 value = {"error": "No matching rows"} if self.path == "/result" else self.path
+                if self.path == "/session":
+                    value = {"sessionId": "owned"}
                 body = json.dumps({"value": value}).encode()
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
@@ -43,6 +45,20 @@ class WebDriverTransportTests(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         return server
+
+    def test_session_uses_the_native_port_and_releases_the_app_if_delete_fails(self):
+        driver, native = self.driver(), self.driver()
+        web = WebView(driver.server_port)
+        app = Mock(capabilities={})
+        web.start_session(app, native.server_port)
+        self.assertEqual(driver.calls, ["/session"])
+        self.assertIn("/session/owned/window/rect", native.calls)
+        with self.assertRaisesRegex(AssertionError, "DELETE /session/owned"):
+            web.close_session()
+        app.close.assert_called_once_with()
+        self.assertIsNone(web.application)
+        self.assertIsNone(web.session)
+        self.assertIsNone(web.connection.sock)
 
     def test_reuses_one_socket_until_the_driver_closes_it_or_the_port_changes(self):
         first = self.driver()

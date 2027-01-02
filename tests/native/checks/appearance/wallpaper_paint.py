@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 
-from checks.workspace.feedback import _settle
 from row_navigation import wait_for
 
 
@@ -60,7 +59,7 @@ def geometry(web) -> dict:
 
 
 def capture(web) -> str:
-    _settle(web)
+    web.wait_for_paint()
     return web.request("GET", web.route("screenshot"))
 
 
@@ -134,4 +133,4 @@ def assert_no_text_leak(web, *, panned_frozen: bool = False) -> dict:
           }
           delete window.__wallpaperPaintRestore;
         """)
-        _settle(web)
+        web.wait_for_paint()

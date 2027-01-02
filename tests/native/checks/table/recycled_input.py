@@ -1,7 +1,6 @@
 """Held native input must never activate a different row in a recycled DOM slot."""
 from __future__ import annotations
 
-from checks.workspace.feedback import _settle
 from row_navigation import wait_for
 
 
@@ -36,17 +35,17 @@ def _activate(web, keyboard: bool) -> None:
         _space(web, False)
     else:
         web.tap(web.script("return window.__recycledInput.button;"))
-    _settle(web)
+    web.wait_for_paint()
 
 
 def verify_recycled_inputs(web, projectId: str, report: dict) -> None:
     checks = report["recycled_inputs"] = []
     try:
         for keyboard, control in [(False, "safe"), (False, "checkbox"), (False, "note"), (True, "safe"), (True, "checkbox")]:
-            web.input('.row-jump input', "50", enter=True)
+            web.enter_row(50)
             wait_for(lambda: web.script('return !!document.querySelector(\'.data-row[data-row-index="49"] .flag-safe\');'),
                 bool, "Go50 warms the first page before a whole-window input test")
-            _settle(web)
+            web.wait_for_paint()
             point = web.script("""
               const v=document.querySelector('.virtual-viewport').getBoundingClientRect();
               const row=[...document.querySelectorAll('.data-row')].find(e=>{
@@ -74,13 +73,13 @@ def verify_recycled_inputs(web, projectId: str, report: dict) -> None:
                     same:s.button.isConnected&&s.button===h?.closest('button,input'),
                     focused:document.activeElement===s.button};
                 """, point["x"], point["y"]), lambda value: value["id"] != before["id"], "the same DOM slot now holds another original row")
-                _settle(web)
+                web.wait_for_paint()
                 assert recycled["same"], recycled
                 if keyboard:
                     assert not recycled["focused"], recycled
             finally:
                 _space(web, False) if keyboard else _pointer(web, [{"type": "pointerUp", "button": 0}])
-            _settle(web)
+            web.wait_for_paint()
             after = _state(web)
             assert not _writes(web, start), "Releasing a recycled control must not write any row's annotation"
             assert after["selected"] == before["selected"] and after["dialog"] is None, after
@@ -112,4 +111,4 @@ def verify_recycled_inputs(web, projectId: str, report: dict) -> None:
         if web.script("return !!document.querySelector('.memo-dialog');"):
             web.named("Cancel", ".memo-dialog")
         web.script("delete window.__recycledInput;")
-        web.button("First")
+        web.boundary("First")

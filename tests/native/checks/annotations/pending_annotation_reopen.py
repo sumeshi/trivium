@@ -43,7 +43,7 @@ def verify_pending_annotation_reopen(web: WorkspaceView, data: dict[str, Any], r
         before = web.checkpoint()
         web.click(card)
         wait_for(lambda: web.state()["active"], lambda value: value == f"project-tab-{project_id}", "reopened pending case selected")
-        web.async_script("const done=arguments[arguments.length-1];requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)));")
+        web.wait_for_paint()
         time.sleep(.2)
         assert web.script("return !document.querySelector('.project-view')&&document.querySelector('main')?.textContent.includes('Loading project');"), "The replacement case must wait instead of querying stale annotations"
         assert not any(entry["name"] == "load_project" and entry["request"].get("projectId") == project_id for entry in web.trace(after=before)), "Pending annotation must settle before metadata-only native load is dispatched"

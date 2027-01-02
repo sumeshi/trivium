@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import uuid
 
-from checks.workspace.feedback import _clear, _settle
+from checks.workspace.feedback import _clear
 from fixture_cleanup import delete_fixture_project
 from checks.workspace.refinement import _scope
 from row_navigation import column_ids, open_project, wait_for
@@ -135,7 +135,7 @@ def _missing_cell_actions(web, project_id: str, filename: str, column_id: str, t
             bubbles:true,cancelable:true,button:2,clientX:rect.left+2,clientY:rect.top+2
           }));
         """, cell)
-        _settle(web)
+        web.wait_for_paint()
 
     context(1)
     nearby = "Show nearby events…"
@@ -268,16 +268,16 @@ def _details(web, project_id: str, filename: str, columns: dict[str, str], first
     assert not web.script("return !!document.querySelector(arguments[0])", hidden)
     wait_for(lambda: web.script("return document.querySelector(arguments[0])?.querySelector('.row-field-value')?.textContent;", f'.row-detail-field[data-column-id="{columns["message"]}"]'),
         lambda value: value == message, "visible long field finishes laying out before clicking another field")
-    _settle(web)
+    web.wait_for_paint()
     web.named("Filter in empty", ".row-detail-dialog")
     web.applied(projectId=project_id, condition=_string_filter(columns["empty"], ""))
     web.results(1)
     _clear(web, total)
     _scope(web, "nullable")
-    _settle(web)
+    web.wait_for_paint()
     left = web.script("return document.querySelector('.virtual-viewport').scrollLeft;")
     context_input = _open_cell_menu(web, columns["message"])
-    _settle(web)
+    web.wait_for_paint()
     assert web.script("return document.querySelector('.virtual-viewport').scrollLeft;") == left, "Right-click must not pan a partly visible column and dismiss its menu"
     assert not web.script("return !!document.querySelector('.row-detail-dialog');"), "A context click must not open row details"
     labels = web.script("return [...document.querySelectorAll('.cell-context-menu [role=menuitem]')].map(e=>e.textContent.trim());")
@@ -297,11 +297,11 @@ def _details(web, project_id: str, filename: str, columns: dict[str, str], first
     back = web.node('[aria-label="Back"][title="Previous rules (Alt+Left)"]')
     assert not web.script("return arguments[0].disabled;", back)
     web.press("\ue012", modifier="alt")
-    _settle(web)
+    web.wait_for_paint()
     assert not web.script("return arguments[0].disabled;", back), "The modal blocks the background history shortcut"
     assert web.query()["condition"] == filter_out
     web.named("Close", ".row-detail-dialog")
-    _settle(web)
+    web.wait_for_paint()
     # WebKit on Xvfb can miss successive native right clicks. The
     # trusted click above covers pointer routing and the menu's scroll behavior.
     search_cell = web.node(f'.data-row[data-row-index="2"] button[data-column-id="{columns["message"]}"]')
@@ -355,7 +355,7 @@ def _verify_timeline_pan_focus(web) -> None:
     for trigger, opposite in ((left, right), (right, left)):
         for _ in range(8):
             web.press("\ue007")
-            _settle(web)
+            web.wait_for_paint()
             if web.script("return arguments[0].disabled;", trigger):
                 break
         assert web.script("""
@@ -416,7 +416,7 @@ def _timeline(web, project_id: str, evidence: Path) -> dict:
     web.request("POST", web.route("actions"), {"actions": [{"type": "pointer", "id": "timeline-detail-pointer", "parameters": {"pointerType": "mouse"}, "actions": [
         {"type": "pointerMove", **point, "duration": 0, "origin": "viewport"},
         {"type": "pointerMove", "x": 40, "y": 20, "duration": 0, "origin": "viewport"}]}]})
-    _settle(web)
+    web.wait_for_paint()
     assert web.script("return document.querySelector('.timeline-bucket-detail').dataset.bucketIndex;") == index
     assert not any(entry["name"] == "histogram" for entry in web.trace(after=reads_before)), "Inspecting intervals must not aggregate again"
     intervals = web.script("return document.querySelector('.bucket-list').closest('details').querySelector('summary');")

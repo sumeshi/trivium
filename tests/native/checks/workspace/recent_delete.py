@@ -4,7 +4,6 @@ from __future__ import annotations
 from pathlib import Path
 import uuid
 
-from checks.workspace.feedback import _settle
 from fixture_cleanup import delete_fixture_project
 from row_navigation import open_project, wait_for
 from checks.workspace.storage_responsiveness import _case_database
@@ -131,7 +130,7 @@ def verify_recent_delete(web, data: dict, root: Path, evidence: Path, report: di
         web.named("Refresh projects", ".workspace-drawer", keyboard=True)
         wait_for(lambda: [entry for entry in web.trace(after=refresh_start) if entry["name"] == "list_projects" and "result" in entry],
                  bool, "the pending-delete refresh receives its real saved-project list")
-        _settle(web)
+        web.wait_for_paint()
         wait_for(lambda: web.script("return arguments[0]?.getAttribute('aria-busy');", _recent(web, name)),
                  lambda busy: busy == "true", "refresh retains the row awaiting deletion acknowledgment")
         web.screenshot(evidence / "recent-delete-pending.png")

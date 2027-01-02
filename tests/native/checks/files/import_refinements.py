@@ -126,7 +126,7 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
         start = web.checkpoint()
         _pick(web, tabbed, csv=True)
         assert not web.script("return document.querySelector('.import-preview').open;"), "Preview is opt-in"
-        web.async_script("const done=arguments[arguments.length-1];requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)));")
+        web.wait_for_paint()
         assert not any(entry["name"] == "preview_import" for entry in web.trace(after=start)), "Disabled preview must not read a file"
         web.named("Preview import", ".workspace-drawer")
         wait_for(lambda: web.script("return document.querySelector('.preview-table tbody')?.textContent;"),

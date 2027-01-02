@@ -191,7 +191,7 @@ def _disappeared_import_source(app, root: Path, report: dict) -> None:
         {key: rejected[0][key] for key in ("name", "request", "error")})
 
     diagnostic = web.diagnostics()
-    target = NormalWindowClose(app.application)
+    target = NormalWindowClose(web.application)
     target.request()
     web = _restart(app, target, diagnostic)
     assert {item["meta"]["id"] for item in web.saved_projects()} == projects_before
@@ -214,7 +214,7 @@ def _pending_tabs(app, data: dict, root: Path, report: dict) -> list[str]:
     _open_case(web, second)
     web.named("Suspicious", ".data-row"); _held(web, b, checkpoint="active flag")
     _save_note(web)
-    target = NormalWindowClose(app.application)
+    target = NormalWindowClose(web.application)
     target.request(); _closing(web)
     assert target.open(), "Pending writes must keep the native window alive"
     _release(web, a)
@@ -259,7 +259,7 @@ def _cancelled_export(app, data: dict, root: Path, report: dict) -> str:
     assert web.script("""return Array.from(document.querySelectorAll('.background-notices button'))
         .some(button => button.getAttribute('aria-label') === arguments[0] && button.disabled);""", cancel_label)
 
-    target = NormalWindowClose(app.application)
+    target = NormalWindowClose(web.application)
     target.request(); _closing(web)
     assert target.open(), "The queued annotation still has to drain"
     assert _entry(root, owner).get("flag", "") == ""
@@ -294,7 +294,7 @@ def _pending_export(app, root: Path, report: dict) -> str:
     _held(web, owner, "export_project", checkpoint="export")
     web.named("Critical", ".data-row")
     _save_note(web)
-    target = NormalWindowClose(app.application)
+    target = NormalWindowClose(web.application)
     target.request(); _closing(web)
     assert target.open() and not destination.exists()
     assert web.script("return window.__normalClose.events.filter(e=>e.owner===arguments[0]).map(e=>e.name);", owner) == ["export_project"], "Later saves cannot overtake the accepted export"
@@ -324,7 +324,7 @@ def _pending_picker(app, root: Path, report: dict) -> str:
     _submit_export(web)
     _held(web, owner, "choose_save_destination", checkpoint="picker")
     assert web.script("return window.__normalClose.events;") == []
-    target = NormalWindowClose(app.application)
+    target = NormalWindowClose(web.application)
     target.request(); _closing(web)
     assert target.open() and not destination.exists()
     assert web.script("return window.__normalClose.events;") == [], "The accepted export is still awaiting the picker, before backend enqueue"
@@ -370,7 +370,7 @@ def _failed_save(app, root: Path, report: dict, *, sqlite_failure=False) -> str:
         assert len(failed) == 1 and any(word in failed[0]["error"].lower() for word in ["locked", "busy"]), failed
         report.setdefault("boundary_expected_errors", []).append({"name": failed[0]["name"],
             "request": failed[0]["request"], "error": failed[0]["error"]})
-    target = NormalWindowClose(app.application)
+    target = NormalWindowClose(web.application)
     target.request()
     wait_for(lambda: web.script("return document.querySelector('#app-close-message')?.textContent??'';"),
              lambda text: "before closing again" in text,

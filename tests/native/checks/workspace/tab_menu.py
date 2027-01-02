@@ -4,7 +4,6 @@ from __future__ import annotations
 from pathlib import Path
 import uuid
 
-from checks.workspace.feedback import _settle
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import open_project, wait_for
 from runtime import context_click
@@ -38,7 +37,7 @@ def _menu(web, owner: str, keyboard: bool = False) -> str:
         mode = context_click(web, point)
     wait_for(lambda: web.script("return [...document.querySelectorAll('.project-tab-context-menu > [role=menuitem]')].map(e=>e.textContent.trim());"),
              lambda items: items == ["Close", "Close others", "Close tabs to the right", "Close all", "Unified timeline…"], "tab context actions open")
-    _settle(web)
+    web.wait_for_paint()
     return mode
 
 
@@ -142,7 +141,7 @@ def verify_tab_close_menu(web, data: dict, root: Path, evidence: Path, report: d
         web.named("Close all", ".project-tab-context-menu")
         wait_for(lambda: _tabs(web), lambda tabs: tabs == [], "Close all leaves no open tabs")
         wait_for_tab_closed(web, base)
-        _settle(web)
+        web.wait_for_paint()
         assert set(expected).issubset({case["meta"]["id"] for case in web.saved_projects()})
         open_project(web, data["name"])
         web.applied(**outer_query); web.results(outer_total)

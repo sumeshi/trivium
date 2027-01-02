@@ -6,7 +6,7 @@ from pathlib import Path
 import time
 import uuid
 
-from checks.workspace.feedback import _horizontal_to, _settle
+from checks.workspace.feedback import _horizontal_to
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import column_ids, open_project, wait_for
 
@@ -250,7 +250,7 @@ def verify_review_fixes(web, data, root: Path, evidence: Path, report: dict) -> 
         _resize_note(web, case, source, report)
         _detail_navigation(web, source.name, columns, report)
         assert source.read_bytes() == original
-        _settle(web)
+        web.wait_for_paint()
         web.screenshot(evidence / "review-fixes.png")
     finally:
         if web.script("return !!document.querySelector('.row-detail-dialog');"):

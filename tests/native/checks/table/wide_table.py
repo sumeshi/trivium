@@ -5,7 +5,6 @@ import csv
 from pathlib import Path
 import uuid
 
-from checks.workspace.feedback import _settle
 from fixture_cleanup import delete_fixture_project
 from row_navigation import column_ids, open_project, wait_for
 from checks.table.recycled_input import verify_recycled_inputs
@@ -17,7 +16,7 @@ def _wheel(web, delta: int) -> None:
     previous = web.state()["scrollTop"]
     web.wheel(point, [(0, delta)])
     wait_for(web.state, lambda value: abs(value["scrollTop"] - previous - delta) <= 1, "trusted wheel advances the wide table")
-    _settle(web)
+    web.wait_for_paint()
 
 
 def _horizontal_wheel(web, target: int) -> None:
@@ -26,7 +25,7 @@ def _horizontal_wheel(web, target: int) -> None:
     web.wheel(point, [(target - left, 0)])
     wait_for(lambda: web.script("return document.querySelector('.virtual-viewport').scrollLeft;"),
         lambda value: abs(value - target) <= 1, "horizontal wheel reaches its requested offset without changing keyboard focus")
-    _settle(web)
+    web.wait_for_paint()
     assert abs(web.script("return document.querySelector('.virtual-viewport').scrollLeft;") - target) <= 1, "The footer must not feed the previous stored horizontal offset back after the frame"
 
 
@@ -57,7 +56,7 @@ def _clipped_header_context_menu(web) -> None:
     assert column, "A wide table must have a partly visible header after panning"
     selector = f'.column-heading[data-column-id="{column}"] .column-sort'
     try:
-        _settle(web)
+        web.wait_for_paint()
         point = web.script("""
           const sort=document.querySelector(arguments[0]), rect=sort.getBoundingClientRect();
           const header=document.querySelector('.table-header-scroll');
@@ -68,18 +67,18 @@ def _clipped_header_context_menu(web) -> None:
         assert point.pop("clipped") and point.pop("hit"), point
         left = web.state()["scrollLeft"]
         context_click(web, point)
-        _settle(web)
+        web.wait_for_paint()
         assert web.script("return !!document.querySelector('.column-context-menu');")
         assert web.state()["scrollLeft"] == left
         web.press("\ue00c")
-        _settle(web)
+        web.wait_for_paint()
         assert web.script("return !document.querySelector('.column-context-menu') && document.activeElement===document.querySelector(arguments[0]);", selector)
         assert web.state()["scrollLeft"] == left
     finally:
         if web.script("return !!document.querySelector('.column-context-menu');"):
             web.press("\ue00c")
         web.script("document.querySelector('.virtual-viewport').scrollLeft=arguments[0];", initial)
-        _settle(web)
+        web.wait_for_paint()
 
 
 def _virtual_row_focus(web, last_column: str) -> None:
@@ -90,20 +89,20 @@ def _virtual_row_focus(web, last_column: str) -> None:
       document.querySelector('.table-horizontal-scroll').focus({preventScroll:true});
       return 19+Math.floor(view.clientHeight/height);
     """)
-    _settle(web)
+    web.wait_for_paint()
     web.press("\ue004", modifier="shift")
     cell = f'.data-row[data-position="{last_row}"] button[data-column-id="{last_column}"]'
     wait_for(lambda: web.script("return document.activeElement.matches(arguments[0]);", cell), bool,
              "Shift+Tab from the scrollbar enters the last visible row")
     web.script("document.activeElement.closest('.data-row').scrollIntoView({block:'start'});")
-    _settle(web)
+    web.wait_for_paint()
     assert web.script("return document.activeElement.matches(arguments[0]);", cell), "reordering retained rows keeps focus"
     web.script("""
       const view=document.querySelector('.virtual-viewport');
       view.scrollTop=view.querySelector('.data-row').getBoundingClientRect().height*20;
       arguments[0].focus({preventScroll:true});
     """, web.node(f'.column-heading[data-column-id="{last_column}"] .column-sort'))
-    _settle(web)
+    web.wait_for_paint()
     web.press("\ue004")
     wait_for(lambda: web.script("""return document.activeElement.matches('.data-row[data-position="20"] .select-cell input');"""),
              bool, "Tab enters the first visible row without visiting the buffer")
@@ -149,7 +148,7 @@ def _empty_result_recovery(web, columns: list[str], total: int) -> dict:
     web.named('Close visible columns', '#visible-column-menu')
     web.write('[aria-label="Search rows"]', '')
     web.results(total)
-    _settle(web)
+    web.wait_for_paint()
     recovered = _geometry(web)
     assert recovered['scrollLeft'] == 0, recovered
     assert [header['id'] for header in recovered['headers']] == kept, recovered
@@ -168,7 +167,7 @@ def _empty_result_recovery(web, columns: list[str], total: int) -> dict:
         web.named('Choose visible columns')
         web.named('Select all', '#visible-column-menu')
         web.named('Close visible columns', '#visible-column-menu')
-        _settle(web)
+        web.wait_for_paint()
     return {'recovered': recovered, 'resized': resized}
 
 
@@ -215,7 +214,7 @@ def verify_wide_table(web, data, root: Path, evidence: Path, report: dict) -> No
         web.press("\ue004", 59)
         wait_for(lambda: web.script("return document.activeElement.closest('[data-column-id]')?.dataset.columnId;"),
             lambda value: value == columns[names[59]], "all middle-header Tab inputs finish before an independent wheel gesture")
-        _settle(web)
+        web.wait_for_paint()
         web.script("window.__wideFocusedHeader=document.activeElement;")
         _horizontal_wheel(web, 0)
         assert web.script("return document.activeElement===window.__wideFocusedHeader&&document.activeElement.closest('[data-column-id]')?.dataset.columnId;" ) == columns[names[59]], "A focused offscreen header must retain its original DOM identity"
@@ -229,7 +228,7 @@ def verify_wide_table(web, data, root: Path, evidence: Path, report: dict) -> No
         web.press("\ue004", 119)
         wait_for(lambda: web.script("return document.activeElement.closest('[data-column-id]')?.dataset.columnId;"),
             lambda value: value == columns[names[-1]], "119 real Tabs reach the last of120 configured columns")
-        _settle(web)
+        web.wait_for_paint()
         last = _geometry(web)
         target = next(header for header in last["headers"] if header["id"] == columns[names[-1]])
         assert target["left"] >= last["viewport"]["left"] + 450 and target["right"] <= last["viewport"]["right"] + 1, last
@@ -246,7 +245,7 @@ def verify_wide_table(web, data, root: Path, evidence: Path, report: dict) -> No
         wait_for(lambda: web.script("return document.activeElement.closest('[data-column-id]')?.dataset.columnId;"),
             lambda value: value == columns[names[0]], "Shift+Tab restores the first column without skipping unmounted headers")
         _virtual_row_focus(web, columns[names[-1]])
-        web.button("First")
+        web.boundary("First")
         _wheel(web, 256)
         web.script("""
           const retained=[...document.querySelectorAll('.data-row')].filter(e=>Number(e.dataset.position)>=10&&Number(e.dataset.position)<=15);
@@ -260,13 +259,13 @@ def verify_wide_table(web, data, root: Path, evidence: Path, report: dict) -> No
         _wheel(web, 128)
         wait_for(lambda: web.script("return Number(document.querySelector('.data-row').dataset.position);"), lambda value: value == 4,
             "virtual-window batch shift is rendered")
-        _settle(web)
+        web.wait_for_paint()
         retained = web.script("""
           const state=window.__wideRetention;state.observer.disconnect();
           return {rows:state.nodes.size,unchanged:[...state.nodes].every(([id,node])=>node.isConnected&&document.querySelector('.data-row[data-position="'+id+'"]')===node),mutations:state.mutations};
         """)
         assert retained["rows"] == 6 and retained["unchanged"] and not retained["mutations"], retained
-        web.button("First")
+        web.boundary("First")
         web.results(total)
         web.tap(web.node('.data-row .flag-safe'))
         wait_for(lambda: web.script("return !!document.querySelector('.data-row .flag-safe.selected');"), bool, "wide-table flag state remains live")
@@ -277,7 +276,7 @@ def verify_wide_table(web, data, root: Path, evidence: Path, report: dict) -> No
             lambda value: value == "Wide-table note", "immutable rows receive completed note updates")
         wait_for(lambda: web.script("return !document.querySelector('.memo-dialog');"), bool,
             "the note write completes and its modal closes before further table input")
-        _settle(web)
+        web.wait_for_paint()
         saved = web.command("query_project_rows", {"projectId": project_id, "offset": 0, "limit": 1})["rows"][0]
         assert saved["row_index"] == 0 and saved["flag"] == "safe" and saved["memo"] == "Wide-table note", saved
 
@@ -290,7 +289,7 @@ def verify_wide_table(web, data, root: Path, evidence: Path, report: dict) -> No
         # already visible. Shift+Tab must skip its disabled loading controls.
         web.script("window.__workspaceHold={name:'query_project_rows',projectId:arguments[0],offset:1250};", project_id)
         try:
-            web.input('.row-jump input', "1501", enter=True)
+            web.enter_row(1501)
             wait_for(lambda: web.script("return !!window.__workspaceHold?.ready;"), bool, "the real previous-page response is held")
             wait_for(lambda: web.script("return !!document.querySelector('.data-row[data-position=\"1500\"] .select-cell input');"),
                 bool, "the next page's first loaded row is visible beside loading placeholders")
@@ -303,7 +302,7 @@ def verify_wide_table(web, data, root: Path, evidence: Path, report: dict) -> No
             web.script("window.__workspaceHold?.release?.();delete window.__workspaceHold;")
         web.results(total)
         _horizontal_wheel(web, 0)
-        web.input('.row-jump input', "100", enter=True)
+        web.enter_row(100)
         wait_for(lambda: web.script("return document.querySelector('.virtual-viewport').scrollTop;"),
             lambda value: value > 0, "the cross-axis check begins below the first row")
         web.script("""

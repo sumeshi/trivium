@@ -1,10 +1,19 @@
 """The native harness must not mistake an old visible page for a completed action."""
 import unittest
 
-from row_navigation import completed_ipc
+from row_navigation import completed_ipc, rows_ready
 
 
 class NavigationWaitTests(unittest.TestCase):
+    def test_rows_fill_the_viewport_or_show_all_results_at_the_current_size(self):
+        view = {"ready": True, "total": 3, "top": 0, "bottom": 80, "viewportHeight": 80,
+                "rows": [{"id": n + 1, "top": n * 24, "bottom": (n + 1) * 24} for n in range(3)]}
+        self.assertTrue(rows_ready(view, 3, 3))
+        self.assertFalse(rows_ready({**view, "rows": view["rows"][:2]}, 3))
+        compact = {**view, "bottom": 64, "viewportHeight": 64}
+        self.assertTrue(rows_ready(compact, 3, 2))
+        self.assertFalse(rows_ready(compact, 3, 3))
+
     def test_identical_source_and_ascending_rows_still_require_the_new_sort_response(self):
         expected = {"projectId": "case", "search": "keep", "sortKey": "score", "sortDirection": "asc", "offset": 0}
         old = {"started": 4, "request": {**expected, "sortKey": None}, "result": {"total_filtered_rows": 2599}}

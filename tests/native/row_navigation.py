@@ -17,7 +17,6 @@ from __future__ import annotations
 import argparse
 import base64
 import csv
-from datetime import datetime, timezone
 from http.client import HTTPConnection
 import json
 import math
@@ -32,7 +31,7 @@ from urllib.error import URLError
 import uuid
 
 
-from runtime import ApplicationSession, IPC_COMMAND_JS, IPC_OBSERVER_JS, PickerStep, PickerTimeout, emit_failure_annotation, isolated_environment, native_driver_default, native_workspace, press_x11_keys, start_driver, stop_driver
+from runtime import ApplicationSession, IPC_COMMAND_JS, IPC_OBSERVER_JS, PickerStep, PickerTimeout, emit_failure_annotation, isolated_environment, native_driver_default, native_report, native_workspace, press_x11_keys, start_driver, stop_driver
 
 
 ELEMENT = "element-6066-11e4-a52e-4f735466cecf"
@@ -105,6 +104,26 @@ def completed_ipc(entries: list[dict[str, Any]], after: float, expected: dict[st
     return None
 
 
+def rows_ready(view: dict[str, Any], count: int, target: int | None = None) -> bool:
+    if not view.get("ready") or view["total"] != count:
+        return False
+    rows = view["rows"]
+    if count == 0:
+        return target is None and not rows and bool(view.get("empty"))
+    if view["viewportHeight"] <= 0 or not rows or any(row["id"] is None for row in rows):
+        return False
+    top, bottom = view["top"], view["bottom"]
+    visible = [r for r in rows if r["bottom"] > top + .5 and r["top"] < bottom - .5]
+    if not visible or visible[0]["top"] > top + 1:
+        return False
+    if len(visible) < count and visible[-1]["bottom"] < bottom - 1:
+        return False
+    return target is None or any(
+        row["id"] == target and row["top"] >= top - 1 and row["bottom"] <= bottom + 1
+        for row in visible
+    )
+
+
 class WebView:
     def __init__(self, port: int):
         self.connection: HTTPConnection | None = None
@@ -117,6 +136,33 @@ class WebView:
         if self.connection is not None:
             self.connection.close()
         self.connection = HTTPConnection("127.0.0.1", port, timeout=600)
+
+    def start_session(self, application: ApplicationSession, native_port: int) -> None:
+        self.application = application
+        session = self.request("POST", "/session", {"capabilities": {"alwaysMatch": application.capabilities}})
+        self.session = session["sessionId"]
+        self.set_port(native_port)
+        self.request("POST", self.route("timeouts"), {"script": 600000, "pageLoad": 60000, "implicit": 0})
+        self.request("POST", self.route("window/rect"), {"width": 1280, "height": 827})
+        wait_for(lambda: self.script("return typeof window.__TAURI_INTERNALS__?.invoke==='function';"), bool, "Tauri IPC ready")
+        wait_for(lambda: self.script("const shell=document.querySelector('.app-shell');return !!shell&&!shell.inert;"), bool, "native close guard ready for editing")
+        assert ":5173" not in self.script("return location.href;"), "Use an embedded custom-protocol build"
+
+    def close_session(self, captured: dict[str, Any] | None = None) -> None:
+        try:
+            if self.session:
+                self.request("DELETE", f"/session/{self.session}")
+        except (AssertionError, OSError) as error:
+            if captured is None:
+                raise
+            # The process may have exited before WebDriver cleanup.
+            captured["closed_session_cleanup"] = type(error).__name__
+        finally:
+            self.session = None
+            self.connection.close()
+            if self.application is not None:
+                application, self.application = self.application, None
+                application.close()
 
     def request(self, method: str, path: str, body: Any = None) -> Any:
         encoded = None if body is None else json.dumps(body).encode("utf-8")
@@ -153,6 +199,9 @@ class WebView:
 
     def async_script(self, source: str, *args: Any) -> Any:
         return self.request("POST", self.route("execute/async"), {"script": source, "args": list(args)})
+
+    def wait_for_paint(self) -> None:
+        self.async_script("const done=arguments[arguments.length-1];requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)));")
 
     def command(self, name: str, payload: dict[str, Any] | None = None, *, request: bool = False) -> Any:
         # Fixture setup uses the same user-approved files as the application.
@@ -207,22 +256,14 @@ class WebView:
         self.request("POST", self.route(f"element/{element[ELEMENT]}/value"),
                      {"text": text + ("\ue007" if enter else "")})
 
-    def button(self, text: str, container: str = ".row-jump") -> None:
-        if text == "Go" and container == ".row-jump":
-            # Row navigation is submitted with Enter; there is no Go button.
-            element = self.element('.row-jump input[type="number"]')
-            self.request("POST", self.route(f"element/{element[ELEMENT]}/value"), {"text": "\ue007"})
-            return
-        element = wait_for(
-            lambda: self.script(
-                "return [...document.querySelectorAll(arguments[0]+' button')]"
-                ".find(e=>(e.textContent.trim()===arguments[1]||e.getAttribute('aria-label')===arguments[1]"
-                "||e.title===({Go:'Find this original row within the current filtered and sorted result',"
-                "First:'First row in the current result',Last:'Last row in the current result'}[arguments[1]]))"
-                "&&!e.disabled&&e.getClientRects().length)??null;",
-                container, text,
-            ), bool, f"enabled {text} button",
-        )
+    def enter_row(self, number: int | str) -> None:
+        self.input('input[aria-label="Original row number"]', str(number), enter=True)
+
+    def boundary(self, label: str) -> None:
+        element = wait_for(lambda: self.script("""
+          const button=document.querySelector(arguments[0]);
+          return button?.getClientRects().length ? button : null;
+        """, f'.row-jump button[aria-label="{label}"]:enabled'), bool, f"enabled {label} button")
         self.click(element)
 
     def read_only_script(self, source: str) -> Any:
@@ -269,7 +310,7 @@ class WebView:
             viewportHeight:viewport.clientHeight,scrollTop:viewport.scrollTop,
             scrollHeight:viewport.scrollHeight,rows,selected,
             search:document.querySelector('[aria-label="Search rows"]')?.value??'',
-            goInput:document.querySelector('.row-jump input')?.value??'',
+            goInput:input?.value??'',
             toast:document.querySelector('.toast[role=status],.toast[role=alert]')?.textContent.trim()??''};
         };
     """
@@ -278,27 +319,8 @@ class WebView:
         return self.read_only_script(self.READ_VIEW_JS + "return readView();")
 
     def result(self, count: int, target: int | None = None, stride: int = 1) -> dict[str, Any]:
-        def good(view: dict[str, Any]) -> bool:
-            if not view.get("ready") or view["total"] != count or view["viewportHeight"] <= 0:
-                return False
-            rows = view["rows"]
-            if not rows or any(row["id"] is None for row in rows):
-                return False
-            visible = [r for r in rows if r["bottom"] > view["top"] + .5 and r["top"] < view["bottom"] - .5]
-            if not visible:
-                return False
-            if target is not None and not any(
-                r["id"] == target and r["top"] >= view["top"] - 1 and r["bottom"] <= view["bottom"] + 1
-                for r in rows
-            ):
-                return False
-            if visible[0]["top"] > view["top"] + 1:
-                return False
-            if count * 32 >= view["viewportHeight"] and visible[-1]["bottom"] < view["bottom"] - 1:
-                return False
-            return True
-
-        view = wait_for(self.view, good, f"{count} results with original #{target} visible")
+        view = wait_for(self.view, lambda value: rows_ready(value, count, target),
+                        f"{count} results with original #{target} visible")
         ids = [row["id"] for row in view["rows"]]
         assert len(ids) == len(set(ids)), view
         assert all(right - left == stride for left, right in zip(ids, ids[1:])), view
@@ -313,19 +335,20 @@ class WebView:
                 assert abs(row["top"] - view["rows"][index - 1]["bottom"]) <= 1, view
         return view
 
-    def go(self, number: int | str, count: int, stride: int = 1, *, enter: bool = False) -> dict[str, Any]:
+    def locate_row(self, number: int) -> None:
         self.navigation_idle()
-        checkpoint = self.script("return performance.now();")
         project_id = self.script("return document.querySelector('[role=tab][aria-selected=true]')?.id.replace(/^project-tab-/, '')??null;")
-        self.input('.row-jump input[type="number"]', str(number), enter=enter)
-        if not enter:
-            self.button("Go")
-        expected = {"rowIndex": int(number) - 1}
+        checkpoint = self.script("return performance.now();")
+        self.enter_row(number)
+        expected = {"rowIndex": number - 1}
         if project_id:
             expected["projectId"] = project_id
         self.wait_ipc("locate_project_row", checkpoint, expected)
         self.navigation_idle()
-        return self.result(count, int(number), stride)
+
+    def go(self, number: int, count: int, stride: int = 1) -> dict[str, Any]:
+        self.locate_row(number)
+        return self.result(count, number, stride)
 
     def navigation_idle(self) -> dict[str, Any]:
         return wait_for(lambda: self.view().get("navigation"),
@@ -408,8 +431,7 @@ def open_project(web: WebView, name: str) -> None:
 def rejection(web: WebView, number: str, expected_count: int, stride: int) -> None:
     wait_for(lambda: web.view().get("toast", ""), lambda value: not value, "previous notification clears")
     before = web.result(expected_count, stride=stride)
-    web.input('.row-jump input[type="number"]', number)
-    web.button("Go")
+    web.enter_row(number)
     notice = wait_for(lambda: web.view().get("toast", ""), bool, "rejected jump is explained")
     after = web.result(expected_count, stride=stride)
     assert after["search"] == before["search"] and after["selected"] == before["selected"], (before, after)
@@ -423,13 +445,12 @@ def stale_lookup(web: WebView, query: str, target: int) -> None:
       window.__navigationHold={ready:false,release:null};
     """)
     try:
-        web.input('.row-jump input[type="number"]', str(target))
-        web.button("Go")
+        web.enter_row(target)
         wait_for(lambda: web.script("return window.__navigationHold.ready;"), bool, "held native lookup response")
         web.input('[aria-label="Search rows"]', query)
         web.result(1, 1)
         web.script("window.__navigationHold.release();delete window.__navigationHold;")
-        web.async_script("const done=arguments[arguments.length-1];requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)));")
+        web.wait_for_paint()
         after = web.result(1, 1)
         assert after["search"] == query, after
     finally:
@@ -519,16 +540,16 @@ def scenario(web: WebView, directory: Path, total: int, progress: dict[str, Any]
             marked = next(row for row in view["rows"] if row["id"] == middle)
             assert marked["critical"] and memo in marked["memo"], marked
     stage("First / Last unfiltered")
-    web.button("First")
+    web.boundary("First")
     web.result(total, 1)
-    web.button("Last")
+    web.boundary("Last")
     web.result(total, total)
 
     stage("search keep")
     web.input('[aria-label="Search rows"]', "keep")
     filtered = total // 2
     web.result(filtered, stride=2)
-    web.button("First")
+    web.boundary("First")
     web.result(filtered, 2, 2)
     header = web.script("return [...document.querySelectorAll('.data-header button')].find(e=>e.querySelector('.header-label')?.textContent.trim()==='score');")
     assert header, "score column header not found"
@@ -556,16 +577,16 @@ def scenario(web: WebView, directory: Path, total: int, progress: dict[str, Any]
     web.go(original, filtered, -2)
     if measure:
         progress["metrics"]["filtered_jump_ms"] = (time.monotonic() - started) * 1000
-    web.button("First")
+    web.boundary("First")
     web.result(filtered, last_even, -2)
-    web.button("Last")
+    web.boundary("Last")
     web.result(filtered, 2, -2)
     stage("rejected jumps preserve query and viewport")
     rejection(web, "1", filtered, -2)
     if total == 5199:
         rejection(web, str(total + 1), filtered, -2)
         rejection(web, "1.5", filtered, -2)
-        web.go(original, filtered, -2, enter=True)
+        web.go(original, filtered, -2)
 
     query = {"search": "keep", "searchColumns": [], "condition": None, "flagFilter": "all",
              "bookmarkedOnly": False, "sortKey": score, "sortDirection": "desc"}
@@ -601,10 +622,8 @@ def main() -> None:
     if any(rows < 100 or rows > 2_000_000 for rows in args.rows):
         parser.error("--rows must be between 100 and 2000000; this is a bounded navigation check")
     binary = args.binary.resolve(strict=True)
-    evidence = args.output.resolve() / uuid.uuid4().hex[:12]
-    evidence.mkdir(parents=True)
-    report: dict[str, Any] = {"started_utc": datetime.now(timezone.utc).isoformat(), "binary": str(binary), "results": [], "passed": False}
-    with native_workspace(prefix="trivium-native-navigation-") as temporary:
+    report: dict[str, Any] = {"binary": str(binary), "results": []}
+    with native_report(args.output, report) as evidence, native_workspace(prefix="trivium-native-navigation-") as temporary:
         root = Path(temporary)
         environment = isolated_environment(root)
         port = free_port()
@@ -612,7 +631,6 @@ def main() -> None:
         while native_port == port:
             native_port = free_port()
         web = WebView(port)
-        application = None
         with (evidence / "driver.log").open("w") as log:
             driver = start_driver([args.driver, "--port", str(port), "--native-port", str(native_port),
                                    "--native-driver", args.native_driver], environment, log)
@@ -627,19 +645,11 @@ def main() -> None:
                         return False
                 wait_for(ready, bool, "tauri-driver starts", 20)
                 application = ApplicationSession(binary, environment, evidence)
-                web.application = application
                 report["startup"] = application.details
-                session = web.request("POST", "/session", {"capabilities": {"alwaysMatch": application.capabilities}})
-                web.session = session["sessionId"]
-                web.set_port(native_port)
+                web.start_session(application, native_port)
                 report["webdriver_transport"] = "tauri-driver session, direct owned native WebDriver commands"
                 report["platform"] = os.name
                 report["native_driver"] = args.native_driver
-                web.request("POST", web.route("timeouts"), {"script": 600000, "pageLoad": 60000, "implicit": 0})
-                web.request("POST", web.route("window/rect"), {"width": 1280, "height": 827})
-                wait_for(lambda: web.script("return typeof window.__TAURI_INTERNALS__?.invoke==='function';"), bool, "Tauri IPC ready")
-                wait_for(lambda: web.script("const shell=document.querySelector('.app-shell');return !!shell&&!shell.inert;"), bool, "native close guard ready for editing")
-                assert ":5173" not in web.script("return location.href;"), "Use an embedded custom-protocol build"
                 web.instrument()
                 for rows in args.rows:
                     result = {"rows": rows, "passed": False}
@@ -649,7 +659,6 @@ def main() -> None:
             except Exception as error:
                 emit_navigation_failure(report["results"][-1] if report["results"] else {}, error)
                 emit_failure_annotation(error)
-                report["passed"] = False
                 report["error"] = str(error)
                 if web.session:
                     try:
@@ -665,21 +674,10 @@ def main() -> None:
                     except Exception:
                         pass
                 report["transport_retries"] = web.transport_retries
-                (evidence / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-                if web.session:
-                    try:
-                        web.request("DELETE", f"/session/{web.session}")
-                    except Exception:
-                        pass
-                web.connection.close()
                 try:
-                    if application is not None:
-                        application.close()
+                    web.close_session(report if "error" in report else None)
                 finally:
                     stop_driver(driver)
-    report["passed"] = True
-    (evidence / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"Evidence: {evidence / 'report.json'}", flush=True)
 
 
 if __name__ == "__main__":

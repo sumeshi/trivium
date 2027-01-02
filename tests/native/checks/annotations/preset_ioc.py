@@ -9,7 +9,6 @@ import sqlite3
 import uuid
 
 from checks.table.column_presentation import _focus_resize, _order, _reorder, _width
-from checks.workspace.feedback import _settle
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from native_file_picker import approve_test_input, approve_test_output
 from row_navigation import open_project, wait_for
@@ -44,7 +43,7 @@ def _load_preset(web, source: Path) -> None:
     web.named("Apply", ".preset-panel")
     wait_for(lambda: web.script("return document.querySelector('#analysis-drawer').textContent;"),
              lambda text: "Preset applied." in text, "preset application completes")
-    _settle(web)
+    web.wait_for_paint()
 
 
 def _invalid_ioc_flags(web, data, case: dict, source: Path, root: Path, original: list[dict]) -> dict:

@@ -7,7 +7,7 @@ import statistics
 import uuid
 
 from checks.analysis.detail_timeline import _copy_audit, _copy_notice, _string_filter
-from checks.workspace.feedback import _clear, _settle
+from checks.workspace.feedback import _clear
 from fixture_cleanup import delete_fixture_project
 from row_navigation import column_ids, open_project, wait_for
 
@@ -77,7 +77,7 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -
             clicked = web.script("return document.querySelector('.data-row .stickyData').closest('[data-column-id]').dataset.columnId;")
             web.click(web.script("return document.querySelector('.data-row .stickyData');"))
             wait_for(lambda: web.script("return document.querySelectorAll('.row-detail-field').length;"), lambda count: count == len(columns), "all67 detail fields render")
-            _settle(web)
+            web.wait_for_paint()
             requested = {column for entry in web.trace(after=opened) if entry["name"] == "get_row_cells"
                          for column in entry["request"]["columnIds"]}
             assert columns["very_long"] not in requested, "An offscreen truncated field waits until it is revealed"
@@ -94,7 +94,7 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -
                     && Math.abs(pane.scrollHeight-pane.clientHeight-pane.scrollTop)<=1;
                 """, columns["very_long"], long_value), bool, "End keeps the last field visible as preceding values wrap")
                 web.press("\ue011")
-                _settle(web)
+                web.wait_for_paint()
             copy = web.node('.row-detail-dialog [aria-label="Copy field_00"]')
             assert web.script("arguments[0].focus();return document.activeElement===arguments[0];", copy)
             _wheel(web, 900)
@@ -114,11 +114,11 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -
                     wait_for(lambda: web.script("return document.querySelector(arguments[0])?.querySelector('.row-field-value')?.textContent;", f'.row-detail-field[data-column-id="{columns["very_long"]}"]'),
                         lambda value: value == long_value, "scrolling reveals and loads the full long field")
                     assert web.script("return !!document.querySelector('.row-detail-dialog [aria-label=\"Copy very_long\"]:enabled');")
-                    _settle(web)
+                    web.wait_for_paint()
                     if _geometry(web, columns["last_field"])["last"]["visible"]:
                         break
                 _wheel(web, 900)
-                _settle(web)
+                web.wait_for_paint()
             wheel_end = _wait_for_last_field(web, columns["last_field"], "Wheel exposes a clickable last detail field")
             web.screenshot(evidence / f"dense-detail-wheel-{height}.png")
             scroll = web.element('[aria-label="Row fields"]')
@@ -129,7 +129,7 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -
             web.press("\ue00f")  # PageDown
             wait_for(lambda: _geometry(web, columns["last_field"]), lambda g: g["scroll"]["top"] > 0, "PageDown scrolls the modal rather than the table")
             web.press("\ue010")  # End
-            _settle(web)
+            web.wait_for_paint()
             keyboard_end = _wait_for_last_field(web, columns["last_field"], "End exposes a clickable last detail field")
             assert web.script("return [...document.querySelectorAll('.row-field-actions button')].every(e=>!e.textContent.trim());"), "Field actions are compact icons with accessible names"
             assert not web.script("return !!document.querySelector('.row-detail-dialog [aria-label^=\"Filter out \"]');")
@@ -143,7 +143,7 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -
                   document.querySelector('.row-detail-scroll').dispatchEvent(new WheelEvent('wheel',{deltaY:-100,bubbles:true}));
                   return link.textContent;
                 """)
-                _settle(web)
+                web.wait_for_paint()
                 assert web.script("return document.activeElement.matches('a.row-detail-number')"), "A wheel gesture supersedes pending Shift+Tab"
                 web.press("\ue004", modifier="shift")
                 wait_for(lambda: web.script("return document.activeElement.getAttribute('aria-label');"),
@@ -162,7 +162,7 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -
             web.script("window.__detailCopyAudit?.restore();delete window.__detailCopyAudit;")
         web.script("document.querySelector('[aria-label=\"Row fields\"]').focus();")
         web.press("\ue010")
-        _settle(web)
+        web.wait_for_paint()
         _wait_for_last_field(web, columns["last_field"], "last field actions remain reachable after copying")
         target = web.node('.row-detail-dialog [aria-label="Filter in last_field"]')
         web.tap(target)

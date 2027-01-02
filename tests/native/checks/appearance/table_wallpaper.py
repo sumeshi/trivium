@@ -6,7 +6,7 @@ from pathlib import Path
 import uuid
 
 from checks.table.column_presentation import _action
-from checks.workspace.feedback import _horizontal_to, _settle
+from checks.workspace.feedback import _horizontal_to
 from fixture_cleanup import delete_fixture_project
 from row_navigation import column_ids, open_project, wait_for
 from checks.appearance.wallpaper_paint import assert_no_text_leak, assert_planes, capture, changed_pixels, stable_wallpaper
@@ -50,7 +50,7 @@ def verify_table_wallpaper(web, data: dict, root: Path, evidence: Path, report: 
         # Pin enough columns to exceed the viewport, then pan the frozen prefix
         # beneath the always-fixed annotations using the real header action.
         web.script("document.querySelector('.data-header [data-column-id=\"'+arguments[0]+'\"] .column-sort').focus({preventScroll:true});", columns[labels[3]])
-        _settle(web)
+        web.wait_for_paint()
         _action(web, columns[labels[3]], "Freeze columns through this column")
         width = web.script("return document.querySelector('.virtual-viewport').clientWidth;")
         prefix = web.script("return [...document.querySelectorAll('.data-header>.sticky')].reduce((sum,e)=>sum+e.getBoundingClientRect().width,0);")
@@ -64,7 +64,7 @@ def verify_table_wallpaper(web, data: dict, root: Path, evidence: Path, report: 
         with stable_wallpaper(web):
             web.script("document.querySelector('.virtual-viewport').scrollTop=1000;")
             wait_for(lambda: web.state()["scrollTop"], lambda top: top >= 999, "real viewport scrolls beneath the fixed wallpaper")
-            _settle(web)
+            web.wait_for_paint()
         assert source.read_bytes() == original
         report["table_wallpaper"] = {"body_only": True, "always_cover": True,
             "shared_background_planes": planes["layers"], "fixed_image_visibility_changed_pixels": visible_fixed,

@@ -6,7 +6,6 @@ from pathlib import Path
 import uuid
 
 from checks.analysis.extract import _close_generated
-from checks.workspace.feedback import _settle
 from checks.workspace.tab_menu import _active, _tabs
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from checks.analysis.refinement_grouping import _row, _rows
@@ -54,13 +53,9 @@ def _row_visible(web, row_id):
 
 
 def _jump(web, row_id):
-    web.navigation_idle()
-    started = web.script("return performance.now();")
-    web.input('input[aria-label="Original row number"]', str(row_id + 1), enter=True)
-    web.wait_ipc("locate_project_row", started, {"rowIndex": row_id})
-    web.navigation_idle()
+    web.locate_row(row_id + 1)
     wait_for(lambda: _row_visible(web, row_id), bool, f"original row #{row_id + 1} is fully visible after lookup")
-    _settle(web)
+    web.wait_for_paint()
 
 
 def _right_click(web, selector):
@@ -121,7 +116,7 @@ def _cell_bounds(web, columns, project_id, evidence):
         if bookmarked:
             web.screenshot(evidence / "first-seen-bookmark.png")
     web.named("Close", ".row-detail-dialog")
-    _settle(web)
+    web.wait_for_paint()
 
 
 def _groups(web, project_id, columns, evidence):
@@ -183,7 +178,7 @@ def _groups(web, project_id, columns, evidence):
     original_window = web.request("GET", web.route("window/rect"))
     try:
         web.request("POST", web.route("window/rect"), {"width": 420, "height": original_window["height"]})
-        _settle(web)
+        web.wait_for_paint()
         assert web.script("""
           const rows=[...document.querySelectorAll('.group-row')];
           return rows.length>0&&rows.every(row=>{
@@ -194,7 +189,7 @@ def _groups(web, project_id, columns, evidence):
         """), "Narrow Groups views retain the column prefix and hierarchy separator"
     finally:
         web.request("POST", web.route("window/rect"), {"width": original_window["width"], "height": original_window["height"]})
-        _settle(web)
+        web.wait_for_paint()
 
     checkpoint = web.checkpoint()
     tabs = set(web.script("return [...document.querySelectorAll('.project-tabs [role=tab]')].map(e=>e.id);"))
@@ -274,7 +269,7 @@ def _groups(web, project_id, columns, evidence):
 
 def _verify_utc_grid_keyboard(web, heading):
     web.script("document.querySelector(arguments[0]).focus({preventScroll:true});", f"{heading} .column-sort")
-    _settle(web)
+    web.wait_for_paint()
     web.press("\ue015")
     trigger = wait_for(lambda: web.script("return document.querySelector('.column-context-menu .show-utc-offsets');"),
                        bool, "keyboard opens datetime column actions")
@@ -346,7 +341,7 @@ def _nearby(web, project_id, original, columns, evidence):
     project_ids = {item["meta"]["id"] for item in web.saved_projects()}
 
     def open_window(minutes, timestamp, expected, check_menu=False):
-        _settle(web)
+        web.wait_for_paint()
         if check_menu:
             _right_click(web, f'{selector} button[data-column-id="{columns["Timestamp"]}"]')
             actions = wait_for(lambda: web.script("""

@@ -13,7 +13,6 @@ import time
 import uuid
 
 from checks.files.import_recovery import _close_report, _open_report
-from checks.workspace.feedback import _settle
 from fixture_cleanup import delete_fixture_project
 from row_navigation import column_ids, open_project, wait_for
 from runtime import context_click
@@ -137,7 +136,7 @@ def _enter(web, source: GtkFileSource, pointer: NativePointer, title: str = "Dro
 def _cancel(web, source: GtkFileSource, pointer: NativePointer, screenshot: Path | None = None) -> None:
     checkpoint = _enter(web, source, pointer)
     if screenshot is not None:
-        _settle(web)
+        web.wait_for_paint()
         web.screenshot(screenshot)
     pointer.move(source.point["x"], source.point["y"])
     wait_for(lambda: _overlay(web), lambda value: value is None, "leaving the app clears the file overlay", timeout=8)
@@ -174,7 +173,7 @@ def _nearby_modal(web, path: Path, pointer: NativePointer, evidence: Path, token
     assert column, "The wide fixture must provide a cell at the viewport edge"
     selector = f'.data-row[data-row-index="0"] button[data-column-id="{column}"]'
     try:
-        _settle(web)
+        web.wait_for_paint()
         point = web.script("""
           const cell=document.querySelector(arguments[0]), rect=cell.getBoundingClientRect();
           const view=document.querySelector(arguments[1]), right=view.getBoundingClientRect().left+view.clientWidth;
@@ -198,14 +197,14 @@ def _nearby_modal(web, path: Path, pointer: NativePointer, evidence: Path, token
             pointer.release()
             source.close()
         web.named("Cancel", modal)
-        _settle(web)
+        web.wait_for_paint()
         assert web.script("return document.activeElement===document.querySelector(arguments[0]);", selector)
         assert web.script("return document.querySelector(arguments[0]).scrollLeft;", viewport) == before
     finally:
         if web.script("return !!document.querySelector(arguments[0]);", modal):
             web.named("Cancel", modal)
         web.script("document.querySelector(arguments[0]).scrollLeft=arguments[1];", viewport, initial_left)
-        _settle(web)
+        web.wait_for_paint()
 
 
 def _import_preserves_note(web, path: Path, pointer: NativePointer, evidence: Path, created: list[dict], *, saving: bool = False) -> dict:
@@ -303,7 +302,7 @@ def _import_preserves_later_drawer(web, path: Path, pointer: NativePointer, evid
         web.script("window.__workspaceHold.release();delete window.__workspaceHold;")
         wait_for(lambda: web.view().get("toast", ""), lambda message: message == f"Imported {imported['name']}",
                  "the earlier import completes and notifies the user")
-        _settle(web)
+        web.wait_for_paint()
         assert preserves_drawer_focus(), "The completed import must preserve the newer drawer and its focus"
         assert web.state()["active"] == f"project-tab-{destination['id']}"
         imported_tab = f"project-tab-{imported['id']}"
@@ -318,7 +317,7 @@ def _import_preserves_later_drawer(web, path: Path, pointer: NativePointer, evid
         remember_drawer_focus()
         web.script("window.__workspaceHold.release();delete window.__workspaceHold;")
         web.applied(projectId=tab_owner)
-        _settle(web)
+        web.wait_for_paint()
         assert preserves_drawer_focus(), "A tab selected before opening Projects must preserve that drawer and its focus"
     finally:
         web.script("window.__workspaceHold?.release?.();delete window.__workspaceHold;delete window.__laterImportDrawer;")
@@ -353,7 +352,7 @@ def verify_file_drop(web, data, root: Path, evidence: Path, report: dict) -> Non
     before_drop = web.checkpoint()
     try:
         web.request("POST", web.route("window/rect"), {"x": 0, "y": 0, "width": 930, "height": 700})
-        _settle(web)
+        web.wait_for_paint()
         pointer = NativePointer()
         _nearby_modal(web, csv, pointer, evidence, token)
         source = GtkFileSource([csv, jsonl], evidence, token)

@@ -4,7 +4,6 @@ from __future__ import annotations
 from pathlib import Path
 import uuid
 
-from checks.workspace.feedback import _settle
 from fixture_cleanup import delete_fixture_project
 from row_navigation import column_ids, open_project
 
@@ -39,7 +38,7 @@ def verify_history_scroll(web, data: dict, root: Path, report: dict) -> None:
         web.press("\ue007")
         web.result(5199, 4001)
         web.drawer("Conditions")
-        _settle(web)
+        web.wait_for_paint()
         saved_row = int(web.state()["scrollTop"] // 32)
         assert saved_row > 3900
         web.named("Add condition", "#analysis-drawer")

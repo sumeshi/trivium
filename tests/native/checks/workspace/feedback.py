@@ -13,10 +13,6 @@ from row_navigation import wait_for
 from runtime import REPO_ROOT
 
 
-def _settle(web) -> None:
-    web.async_script("const done=arguments[arguments.length-1];requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)));")
-
-
 def _valid_value_check(web, kind: str, op: str, value: str, checkpoint: int) -> None:
     entry = wait_for(lambda: next((item for item in reversed(web.trace(after=checkpoint))
         if item["name"] == "validate_condition_values" and item["request"].get("kind") == kind
@@ -32,7 +28,7 @@ def _valid_value_check(web, kind: str, op: str, value: str, checkpoint: int) -> 
 
 def _horizontal_to(web, target: int) -> None:
     wait_for(lambda: web.script("return !document.querySelector('.drawer-backdrop');"), bool, "horizontal controls unobstructed")
-    _settle(web)
+    web.wait_for_paint()
     # A trusted header click settles focus after a case remount. If WebKit
     # swallows that first wheel, retry only the measured remaining distance.
     web.tap(web.element('.data-header .sticky-index'))
@@ -62,9 +58,9 @@ def _horizontal_to(web, target: int) -> None:
             if attempt == 2:
                 probe=web.script("return window.__feedbackWheelProbe;")
                 raise AssertionError(f"{error}; trusted wheel probe: {probe}") from error
-            _settle(web)
+            web.wait_for_paint()
         else:
-            _settle(web)
+            web.wait_for_paint()
             stable = web.script("return [document.querySelector('.virtual-viewport'),document.querySelector('.table-header-scroll'),document.querySelector('.table-horizontal-scroll')].map(e=>e.scrollLeft);")
             assert all(abs(value - target) <= 1 for value in stable), f"Horizontal intent must survive deferred publication: {stable} != {target}"
             return
@@ -278,16 +274,16 @@ def _sticky_feedback(web, data, evidence, report) -> None:
     try:
         web.named("Workspace options"); web.named("Reload saved project")
         web.results(data["total"])
-        _settle(web)
+        web.wait_for_paint()
         # The header wheel is a trusted action and must move the real body.
         _horizontal_to(web, 700)
         for name in ("trivium", "light", "shion"):
-            _theme(web, name); _settle(web)
+            _theme(web, name); web.wait_for_paint()
             sample = _check_sticky(web, ".data-row:not(.loading)", name)
             first = web.node('.data-row .stickyData')
             point = web.script("const r=arguments[0].getBoundingClientRect();return {x:Math.round((r.left+r.right)/2),y:Math.round((r.top+r.bottom)/2)};", first)
             web.request("POST", web.route("actions"), {"actions": [{"type": "pointer", "id": "feedback-hover", "parameters": {"pointerType": "mouse"}, "actions": [{"type": "pointerMove", **point, "duration": 0, "origin": "viewport"}]}]})
-            _settle(web); sample["hover"] = _check_sticky(web, ".data-row:not(.loading)", name + " hover")
+            web.wait_for_paint(); sample["hover"] = _check_sticky(web, ".data-row:not(.loading)", name + " hover")
             samples.append(sample)
             web.screenshot(evidence / f"feedback-sticky-{name}.png")
         _theme(web, "trivium")

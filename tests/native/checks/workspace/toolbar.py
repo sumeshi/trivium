@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from checks.workspace.feedback import _settle, panel_style
+from checks.workspace.feedback import panel_style
 from row_navigation import wait_for
 
 
@@ -61,7 +61,7 @@ def verify_toolbar(web, data, evidence: Path, report: dict) -> None:
     try:
         for width in [1280, 800, 320]:
             web.request("POST", web.route("window/rect"), {"width": width, "height": 827})
-            _settle(web)
+            web.wait_for_paint()
             state = _geometry(web)
             assert not state["overflow"] and not state["goButton"], state
             assert all(item["left"] >= -1 and item["right"] <= state["width"] + 1
@@ -94,15 +94,14 @@ def verify_toolbar(web, data, evidence: Path, report: dict) -> None:
             web.screenshot(evidence / f"toolbar-{width}.png")
             checks.append(state)
         web.request("POST", web.route("window/rect"), {"width": 1280, "height": 827})
-        web.input('.row-jump input[type="number"]', "242", enter=True)
-        wait_for(web.state, lambda state: any(row["id"] == 242 and row["top"] >= state["top"] - 1
-            and row["bottom"] <= state["bottom"] + 1 for row in state.get("rows", [])), "Enter jumps to the original row")
-        web.button("Last")
-        wait_for(web.state, lambda state: any(row["id"] == data["total"] for row in state.get("rows", [])), "Last remains accessible")
+        web.locate_row(242)
+        web.results(data["total"], 242)
+        web.boundary("Last")
+        web.results(data["total"], data["total"])
         report["toolbar"] = {"geometry": checks, "enter_jumps_to_original_row": True}
     finally:
         web.request("POST", web.route("window/rect"), {"width": 1280, "height": 827})
-        web.button("First")
+        web.boundary("First")
         web.results(data["total"])
 
 
@@ -146,7 +145,7 @@ def _verify_toolbar_popup_escape(web) -> None:
             web.write('[aria-label="Pattern name"]', "Keep this draft")
             web.named("Open Filter")
             web.press("\ue00c")
-            _settle(web)
+            web.wait_for_paint()
             assert web.script("""
               const field=document.querySelector('#search-pattern-menu [aria-label="Pattern name"]');
               return field?.getClientRects().length>0 && document.activeElement===field
@@ -206,7 +205,7 @@ def _verify_toolbar_popup_tab_exit(web) -> None:
           return !document.querySelector(arguments[0])&&document.activeElement===document.querySelector(arguments[1]);
         """, popup, following), bool, f"Tab closes {popup} and keeps focus on the following control")
         web.press("\ue00c")
-        _settle(web)
+        web.wait_for_paint()
         assert web.script("return document.activeElement===document.querySelector(arguments[0]);", following)
 
 
@@ -330,7 +329,7 @@ def verify_drawer_interaction(web, data, evidence: Path, report: dict) -> None:
     try:
         for width in [1280, 800, 320]:
             web.request("POST", web.route("window/rect"), {"width": width, "height": 827})
-            _settle(web)
+            web.wait_for_paint()
             for label in ["Filter", "Analyze", "Mark"]:
                 trigger = web.node(f'button[aria-label="Open {label}"]')
                 web.tap(trigger)  # Native hit testing catches controls covered by the drawer.
@@ -366,7 +365,7 @@ def verify_drawer_interaction(web, data, evidence: Path, report: dict) -> None:
                 web.named("Close visible columns", "#visible-column-menu")
             _tap_blank(web, '.brand-name')
         web.request("POST", web.route("window/rect"), {"width": 1280, "height": 827})
-        _settle(web)
+        web.wait_for_paint()
         assert abs(web.view()["viewportHeight"] - baseline) <= 1
         blanks = []
         for selector in ['.table-meta', '.project-tabs', '.app-header']:
@@ -419,7 +418,7 @@ def verify_drawer_interaction(web, data, evidence: Path, report: dict) -> None:
 def verify_condition_buttons(web, evidence: Path, report: dict) -> None:
     web.drawer("Conditions")
     try:
-        _settle(web)
+        web.wait_for_paint()
         rules = web.script("""
           const root=document.querySelector('.condition-editor'),kind=root.querySelector('.group-kind'),s=getComputedStyle(kind);
           return {help:document.querySelector('#tool-tab-conditions').title,

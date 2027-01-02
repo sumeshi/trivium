@@ -12,7 +12,7 @@ import struct
 import uuid
 import zlib
 
-from checks.workspace.feedback import _horizontal_to, _settle
+from checks.workspace.feedback import _horizontal_to
 from native_file_picker import approve_test_input, approve_test_output
 from row_navigation import open_project, wait_for
 from runtime import IPC_COMMAND_JS, NormalWindowClose, resolve_app_data_directory
@@ -45,7 +45,7 @@ def _open(web) -> None:
         web.named("Workspace options")
     web.named("Appearance…", ".workspace-options")
     wait_for(lambda: web.script("return !!document.querySelector('.appearance-dialog');"), bool, "appearance dialog opens")
-    _settle(web)
+    web.wait_for_paint()
 
 
 def _close(web) -> None:
@@ -207,7 +207,7 @@ def verify_appearance(app, data: dict, root: Path, evidence: Path, report: dict)
         wait_for(lambda: _saved(directory / "appearance.json"), lambda value: value == {"enabled": True, "strength": 64}, "simplified background settings reach native storage")
         web.script("localStorage.removeItem('trivium:wallpaper');")
         diagnostic = web.diagnostics()
-        target = NormalWindowClose(app.application)
+        target = NormalWindowClose(web.application)
         target.request()
         wait_for(target.exited, bool, "normal OS close drains appearance saves before exiting")
         app.end_session(captured_diagnostics=diagnostic)

@@ -5,7 +5,7 @@ from pathlib import Path
 import time
 import uuid
 
-from checks.workspace.feedback import _horizontal_to, _settle
+from checks.workspace.feedback import _horizontal_to
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import open_project, wait_for
 
@@ -31,7 +31,7 @@ return {scroll:viewport.scrollLeft,overflow:viewport.scrollWidth>viewport.client
 
 
 def _geometry(web):
-    _settle(web)
+    web.wait_for_paint()
     return wait_for(lambda: web.script(_GEOMETRY), bool, "a loaded row for column measurements")
 
 
@@ -91,7 +91,7 @@ def _unchanged_query(web, start: int, before: dict) -> None:
 def _focus_column(web, index: int, column_id: str):
     web.script("document.querySelector('.data-header [data-column-id] .column-sort').focus();")
     web.press("\ue004", index)
-    _settle(web)
+    web.wait_for_paint()
     state = _geometry(web)
     active = web.script("return document.activeElement.closest('[data-column-id]')?.dataset.columnId;")
     assert active == column_id, {"logical_index": index, "expected": column_id, "active": active, "geometry": state}
@@ -176,7 +176,7 @@ def _wide_column_resize(web) -> dict:
             "End makes the score column wider than a narrow viewport")
         web.press("\ue00c")
         web.request("POST", web.route("window/rect"), {"width": 640, "height": original["height"]})
-        _settle(web)
+        web.wait_for_paint()
         web.script("document.querySelector('.note-heading [role=slider]').focus({preventScroll:true});")
         web.press("\ue004", 2)
         assert web.script("return document.activeElement.getAttribute('aria-label');") == "score"
@@ -186,7 +186,7 @@ def _wide_column_resize(web) -> dict:
     finally:
         web.press("\ue00c")
         web.request("POST", web.route("window/rect"), {"width": original["width"], "height": original["height"]})
-        _settle(web)
+        web.wait_for_paint()
 
 
 def _narrow_note(web, project_id: str) -> dict:
@@ -205,7 +205,7 @@ def _narrow_note(web, project_id: str) -> dict:
         web.wait_for_saved_view(project_id, lambda state: state.get("noteColumnWidth") == 600, "wide Note preference saved")
         for width, pinned in ((800, True), (320, False)):
             web.request("POST", web.route("window/rect"), {"width": width, "height": original["height"]})
-            _settle(web)
+            web.wait_for_paint()
             measurement = wait_for(note, lambda item: item["pinned"] == pinned and (not pinned or item["width"] < 600),
                                    "Note adjusts its pinning to leave evidence reachable")
             web.script("document.querySelector('.table-horizontal-scroll').focus();")
@@ -228,7 +228,7 @@ def _narrow_note(web, project_id: str) -> dict:
             measurements[width] = measurement
     finally:
         web.request("POST", web.route("window/rect"), {"width": original["width"], "height": original["height"]})
-        _settle(web)
+        web.wait_for_paint()
     wait_for(note, lambda item: item["pinned"] and item["width"] == 600, "widening restores the saved Note width")
     return measurements
 
@@ -237,7 +237,7 @@ def _narrow_row_note_focus(web) -> dict:
     original = web.request("GET", web.route("window/rect"))
     try:
         web.request("POST", web.route("window/rect"), {"width": 260, "height": original["height"]})
-        _settle(web)
+        web.wait_for_paint()
         web.script("document.querySelector('.virtual-viewport').scrollTop=0;")
         _horizontal_to(web, 1200)
         web.script("document.querySelector('.data-row[data-position=\"0\"] .flag-safe').focus({preventScroll:true});")
@@ -263,7 +263,7 @@ def _narrow_row_note_focus(web) -> dict:
         return {**focused, "enter_opens_note": True}
     finally:
         web.request("POST", web.route("window/rect"), {"width": original["width"], "height": original["height"]})
-        _settle(web)
+        web.wait_for_paint()
         if web.script("return !!document.querySelector('.memo-dialog');"):
             web.named("Cancel", ".memo-dialog")
 

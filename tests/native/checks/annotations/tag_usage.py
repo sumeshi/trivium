@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import uuid
 
-from checks.workspace.feedback import _check_sticky, _settle
+from checks.workspace.feedback import _check_sticky
 from checks.workspace.refinement import _scope
 from checks.analysis.refinement_grouping import _rows
 from fixture_cleanup import delete_fixture_project
@@ -178,10 +178,10 @@ def verify_tag_usage(web, data, root: Path, evidence: Path, report: dict) -> Non
         assert first["note"] == "Add note" and first["tags"] == "2" and first["height"] == 32, first
         assert not web.script("return !!document.querySelector('.data-row[data-row-index=\"3\"] .row-tags-button');")
         web.script("document.querySelector('.virtual-viewport').scrollLeft=700;")
-        _settle(web)
+        web.wait_for_paint()
         sticky = _check_sticky(web, '.data-row[data-row-index="0"]', "tag-only sticky note cell")
         web.script("document.querySelector('.virtual-viewport').scrollLeft=0;")
-        _settle(web)
+        web.wait_for_paint()
 
         web.script("document.querySelector('.data-row[data-row-index=\"0\"] .memo-button').focus();")
         web.press("\ue004")
@@ -220,7 +220,7 @@ def verify_tag_usage(web, data, root: Path, evidence: Path, report: dict) -> Non
         _scope(web, "id")  # Annotation terms do not depend on source search columns.
         before = web.query()
         web.tap(_badge(web, 0))
-        _settle(web)
+        web.wait_for_paint()
         assert web.query() == before, "Opening tags must not change the result"
         web.named("Search tag review", ".row-tags-menu")
         web.applied(search='@tag:"review"')
@@ -290,7 +290,7 @@ def verify_tag_usage(web, data, root: Path, evidence: Path, report: dict) -> Non
         wait_for(lambda: web.script("return !!document.querySelector('.row-tags-menu')?.contains(document.activeElement);"),
                  bool, "the tag menu owns focus before its row is recycled")
         web.script("document.querySelector('.virtual-viewport').scrollTop=1600;")
-        _settle(web)
+        web.wait_for_paint()
         assert not web.script("return !!document.querySelector('.row-tags-menu');"), "Scrolling/recycling must close the old row's tags"
         assert web.script("return document.activeElement.matches('.virtual-viewport');"), "Recycling returns focus to the table"
         assert web.query()["search"] == ""

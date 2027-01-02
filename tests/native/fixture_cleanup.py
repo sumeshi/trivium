@@ -38,7 +38,7 @@ def delete_fixture_project(web, project_id: str, *, close_tab: bool = False):
           return true;
         """, f"project-tab-{project_id}"), bool, "request fixture tab close")
     wait_for_tab_closed(web, project_id)
-    web.async_script("const done=arguments[arguments.length-1];requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)));")
+    web.wait_for_paint()
 
     # The rolling trace can evict a slow write before its response arrives.
     wait_for(lambda: web.has_pending_writes(project_id), lambda pending: not pending,

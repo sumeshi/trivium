@@ -12,7 +12,6 @@ import sys
 import uuid
 
 from checks.table.column_presentation import _action
-from checks.workspace.feedback import _settle
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import column_ids, open_project, wait_for
 from runtime import NormalWindowClose, context_click, press_x11_keys
@@ -163,7 +162,7 @@ def _verify_pattern_editor_focus(web) -> None:
     rect = web.request("GET", web.route("window/rect"))
     try:
         web.request("POST", web.route("window/rect"), {"width": 310, "height": 430})
-        _settle(web)
+        web.wait_for_paint()
         copy_label = "Copy IPv4-like"
         web.script("document.querySelector('#search-pattern-menu [aria-label=\"Copy IPv4-like\"]').focus();")
         web.press("\ue007")
@@ -200,7 +199,7 @@ def _verify_pattern_editor_focus(web) -> None:
         web.named("Choose search patterns")
     finally:
         web.request("POST", web.route("window/rect"), {key: rect[key] for key in ("width", "height")})
-        _settle(web)
+        web.wait_for_paint()
 
 
 def _custom_pattern(web, name):
@@ -298,7 +297,7 @@ def _scan(web, project_id, values):
     checkpoint = web.checkpoint()
     existing_tabs = set(web.script("return [...document.querySelectorAll('.project-tabs [role=tab]')].map(e=>e.id);"))
     web.write('.extract-panel [aria-label="Find an extraction pattern"]', "IPv4")
-    _settle(web)
+    web.wait_for_paint()
     web.script("""
       const bounds=()=>Object.fromEntries([
         ['search','.extract-panel [aria-label="Find an extraction pattern"]'],
@@ -323,7 +322,7 @@ def _scan(web, project_id, values):
     assert web.script("return document.activeElement.getAttribute('aria-label')==='Extract IPv4-like in a new tab';")
     assert not any(item["name"] in ("load_project", "query_project_rows")
                    and item["request"].get("projectId") == derived_id for item in web.trace(after=checkpoint)), "Background tabs retain metadata without loading row data"
-    _settle(web)
+    web.wait_for_paint()
     layout = web.script("""
       const s=window.__extractLayout;s.samples.push(s.bounds());s.observer.disconnect();
       delete window.__extractLayout;return s.samples;
@@ -592,7 +591,7 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
         web.tab(second["id"]); web.results(1)
         assert source.read_bytes() == original
         before_close = web.diagnostics()
-        target = NormalWindowClose(app.application)
+        target = NormalWindowClose(web.application)
         target.request()
         wait_for(target.exited, bool, "normal window close removes all remaining temporary CSVs before exiting")
         assert all(not Path(item["meta"]["source_path"]).exists() for item in generated)
@@ -616,7 +615,7 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
             "closed_tab_source_copy_removed": True, "normal_exit_cleans_active_and_inactive_csvs": True,
             "same_profile_restart": True, "source_bytes_unchanged": True,
             "unverified": "Native Save dialog interaction; only its chosen path is supplied"}
-        _settle(web)
+        web.wait_for_paint()
     finally:
         # A failed native close or restart can leave a session ID without a
         # reachable WebView. The outer harness owns cleanup after a failure.

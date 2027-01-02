@@ -41,9 +41,8 @@ class FakeWeb:
         self.events.append(("closed", selector))
         return self.closed
 
-    def async_script(self, _source):
+    def wait_for_paint(self):
         self.events.append(("teardown",))
-        return True
 
     def has_pending_writes(self, project_id):
         self.last = next(self.snapshots, self.last)

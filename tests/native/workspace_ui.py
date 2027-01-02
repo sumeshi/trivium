@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -68,8 +67,8 @@ from checks.workspace.tab_menu import verify_tab_close_menu
 from checks.workspace.tab_workspace import verify_tab_workspace
 from checks.workspace.toolbar import verify_toolbar, verify_condition_buttons, verify_drawer_interaction
 from fixture_cleanup import PROJECT_WRITES
-from row_navigation import ELEMENT, WebView, column_ids, free_port, open_project, wait_for
-from runtime import ApplicationSession, IPC_COMMAND_JS, IPC_OBSERVER_JS, PickerTimeout, isolated_environment, native_driver_default, native_workspace, resolve_app_data_directory, start_driver, stop_driver
+from row_navigation import ELEMENT, WebView, column_ids, free_port, open_project, rows_ready, wait_for
+from runtime import ApplicationSession, IPC_COMMAND_JS, IPC_OBSERVER_JS, PickerTimeout, isolated_environment, native_driver_default, native_report, native_workspace, resolve_app_data_directory, start_driver, stop_driver
 
 
 TOOLS = {"Conditions": "conditions", "Extract": "extract", "Column stats": "stats", "Groups": "groups", "Time analysis": "time", "Timeline": "timeline", "Presets": "presets", "Bulk annotation": "bulk", "IOC rules": "iocs"}
@@ -409,18 +408,9 @@ class WorkspaceView(WebView):
         return wait_for(lambda: self.script("return {body:document.querySelector('.virtual-viewport').scrollLeft,header:document.querySelector('.table-header-scroll').scrollLeft};"),
                         lambda value: value["body"] == max(0, before + delta) and value["header"] == value["body"], "actual horizontal wheel synchronizes header and body")
 
-    def results(self, count: int) -> dict[str, Any]:
-        def ready(state: dict[str, Any]) -> bool:
-            if not state.get("ready") or state["total"] != count:
-                return False
-            if count == 0:
-                return state["empty"] and not state["rows"]
-            if not state["rows"] or any(row["id"] is None for row in state["rows"]):
-                return False
-            visible = [row for row in state["rows"] if row["bottom"] > state["top"] + .5 and row["top"] < state["bottom"] - .5]
-            return bool(visible) and visible[0]["top"] <= state["top"] + 1 and (
-                count * 32 < state["viewportHeight"] or visible[-1]["bottom"] >= state["bottom"] - 1)
-        return wait_for(self.state, ready, f"{count} fully loaded workspace results")
+    def results(self, count: int, target: int | None = None) -> dict[str, Any]:
+        return wait_for(self.state, lambda state: rows_ready(state, count, target),
+                        f"{count} fully loaded workspace results with target {target}")
 
     def latest_applied_query(self) -> dict[str, Any] | None:
         return self.read_only_script("""
@@ -506,13 +496,15 @@ class NativeApp:
         self.port, self.native_port = free_port(), free_port()
         while self.native_port == self.port:
             self.native_port = free_port()
-        environment = isolated_environment(root)
-        self.environment = environment
-        self.application = None
-        self.log = (evidence / "driver.log").open("w")
-        self.driver = start_driver([args.driver, "--port", str(self.port), "--native-port", str(self.native_port),
-                                    "--native-driver", args.native_driver], environment, self.log)
+        self.environment = isolated_environment(root)
         self.web = WorkspaceView(self.port)
+        self.log = (evidence / "driver.log").open("w")
+        try:
+            self.driver = start_driver([args.driver, "--port", str(self.port), "--native-port", str(self.native_port),
+                                        "--native-driver", args.native_driver], self.environment, self.log)
+        except BaseException:
+            self.log.close()
+            raise
         self.sessions: list[dict[str, Any]] = []
 
     def start(self) -> WorkspaceView:
@@ -526,23 +518,10 @@ class NativeApp:
                 return False
         wait_for(ready, bool, "native WebDriver ready", 20)
         self.web.set_port(self.port)
-        self.application = ApplicationSession(self.args.binary.resolve(), self.environment, self.evidence)
-        self.web.application = self.application
-        try:
-            session = self.web.request("POST", "/session", {"capabilities": {"alwaysMatch": self.application.capabilities}})
-        except BaseException:
-            self.application.close()
-            self.application = None
-            raise
-        self.web.session = session["sessionId"]
-        self.web.set_port(self.native_port)
-        self.web.request("POST", self.web.route("timeouts"), {"script": 600000, "pageLoad": 60000, "implicit": 0})
-        self.web.request("POST", self.web.route("window/rect"), {"width": 1280, "height": 827})
-        wait_for(lambda: self.web.script("return typeof window.__TAURI_INTERNALS__?.invoke==='function';"), bool, "Tauri IPC ready")
+        application = ApplicationSession(self.args.binary.resolve(), self.environment, self.evidence)
+        self.web.start_session(application, self.native_port)
         resolve_app_data_directory(self.web, self.root)
         wait_for(lambda: self.web.script("return !!document.querySelector('.app-header');"), bool, "native workspace UI ready")
-        wait_for(lambda: self.web.script("const shell=document.querySelector('.app-shell');return !!shell&&!shell.inert;"), bool, "native close guard ready for editing")
-        assert ":5173" not in self.web.script("return location.href;"), "Embedded native app required"
         self.web.instrument()
         self.web.close_initial_menu()
         return self.web
@@ -551,29 +530,17 @@ class NativeApp:
         try:
             if self.web.session:
                 diagnostic = captured_diagnostics if captured_diagnostics is not None else self.web.diagnostics()
-                if self.application is not None:
-                    diagnostic["startup"] = self.application.details
+                diagnostic["startup"] = self.web.application.details
                 self.sessions.append(diagnostic)
-                try:
-                    self.web.request("DELETE", f"/session/{self.web.session}")
-                except (AssertionError, OSError) as error:
-                    if captured_diagnostics is None:
-                        raise
-                    # Normal OS close has already exited the measured process.
-                    diagnostic["closed_session_cleanup"] = type(error).__name__
         finally:
-            self.web.session = None
-            self.web.connection.close()
-            if self.application is not None:
-                self.application.close()
-                self.application = None
+            self.web.close_session(captured_diagnostics)
 
     def close(self) -> None:
-        try:
-            self.end_session()
-        finally:
-            stop_driver(self.driver)
-            self.log.close()
+        with self.log:
+            try:
+                self.end_session()
+            finally:
+                stop_driver(self.driver)
 
 
 def fixture(web: WorkspaceView, root: Path) -> dict[str, Any]:
@@ -684,11 +651,11 @@ def main() -> None:
     if args.binary is None:
         parser.error("the following arguments are required: --binary")
     args.binary.resolve(strict=True)
-    evidence = args.output.resolve() / uuid.uuid4().hex[:12]
-    evidence.mkdir(parents=True)
-    report: dict[str, Any] = {"started_utc": datetime.now(timezone.utc).isoformat(), "passed": False,
-                              "unverified": ["Log import and CSV export picker interaction (selected paths are supplied by the harness)"], "stages": []}
-    with native_workspace(prefix="trivium-native-workspace-") as temporary:
+    report: dict[str, Any] = {
+        "unverified": ["Log import and CSV export picker interaction (selected paths are supplied by the harness)"],
+        "stages": [],
+    }
+    with native_report(args.output, report) as evidence, native_workspace(prefix="trivium-native-workspace-") as temporary:
         root = Path(temporary)
         app = None
         stage = "startup"
@@ -760,10 +727,6 @@ def main() -> None:
             finally:
                 report["sessions"] = app.sessions if app is not None else []
                 report["transport_retries"] = app.web.transport_retries if app is not None else []
-                (evidence / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    report["passed"] = True
-    (evidence / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"Evidence: {evidence / 'report.json'}", flush=True)
 
 
 if __name__ == "__main__":

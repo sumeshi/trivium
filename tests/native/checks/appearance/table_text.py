@@ -9,7 +9,7 @@ from pathlib import Path
 import uuid
 
 from checks.table.column_pin import _prefix
-from checks.workspace.feedback import _horizontal_to, _settle
+from checks.workspace.feedback import _horizontal_to
 from fixture_cleanup import delete_fixture_project
 from row_navigation import open_project, wait_for
 from runtime import resolve_app_data_directory
@@ -39,7 +39,7 @@ def _size(web, action: str | None, expected: int) -> None:
     if not web.script("return !!document.querySelector('.workspace-menu')?.open;"):
         web.named("Workspace options")
     wait_for(lambda: web.script("return !!document.querySelector('.workspace-menu')?.open;"), bool, "workspace settings are open")
-    _settle(web)
+    web.wait_for_paint()
     if action:
         web.tap(web.node(f'[aria-label="{action} table text size"]'))
     last_controls = None
@@ -67,7 +67,7 @@ def _size(web, action: str | None, expected: int) -> None:
             print(f"::error title=Native table text state::{json.dumps(safe, separators=(',', ':'))}", flush=True)
         raise
     web.named("Workspace options")
-    _settle(web)
+    web.wait_for_paint()
     if action:
         assert web.script("return localStorage.getItem('trivium:table-text-size');") == str(expected)
 
@@ -177,18 +177,10 @@ def _change(web, total: int, action: str, percent: int, baseline: dict) -> dict:
             "scroll_top": after["scrollTop"], "scroll_left": after["scrollLeft"], "fonts": sample["fonts"]}
 
 
-def _target(web, total: int, source_row: int) -> None:
-    wait_for(web.state, lambda state: state.get("ready") and state["total"] == total
-             and all(row["id"] is not None for row in state["rows"])
-             and any(row["id"] == source_row and row["top"] >= state["top"] - 1 and row["bottom"] <= state["bottom"] + 1
-                     for row in state["rows"]), f"original #{source_row} is visible at the current density")
-    web.results(total)
-
-
 def _dialog(web) -> dict:
     web.tap(web.node('.data-row[data-row-index="1"] .memo-button'))
     wait_for(lambda: web.script("return !!document.querySelector('.memo-dialog');"), bool, "note editor opens at this text size")
-    _settle(web)
+    web.wait_for_paint()
     return web.script("const e=document.querySelector('.memo-dialog'),r=e.getBoundingClientRect();return {width:r.width,height:r.height,font:getComputedStyle(e).fontSize,inputFont:getComputedStyle(e.querySelector('textarea')).fontSize};")
 
 
@@ -221,7 +213,7 @@ def verify_table_text(app, data, root: Path, evidence: Path, report: dict) -> No
         open_project(web, case["meta"]["name"]); web.results(600)
         web.write('[aria-label="Search rows"]', "cohort:keep")
         web.applied(search="cohort:keep"); web.results(300)
-        web.button("First"); web.result(300, 2, 2); _settle(web)
+        web.boundary("First"); web.result(300, 2, 2); web.wait_for_paint()
         reset = not web.script("return document.querySelector('[aria-label=\"Reset table text size\"]').disabled;")
         _size(web, "Reset" if reset else None, 100)
         if reset:
@@ -235,11 +227,11 @@ def verify_table_text(app, data, root: Path, evidence: Path, report: dict) -> No
         web.click(web.node('input[aria-label="Select row 2"]'))
         checks = [_change(web, 300, "Decrease", percent, baseline) for percent in (85, 70, 55)]
         checks.extend(_change(web, 300, "Increase", percent, baseline) for percent in (70, 85, 100))
-        web.go(300, 300, 2); _settle(web)
+        web.go(300, 300, 2); web.wait_for_paint()
         checks.append(_change(web, 300, "Increase", 115, baseline))
-        web.button("Last"); _target(web, 300, 600); _settle(web)
+        web.boundary("Last"); web.results(300, 600); web.wait_for_paint()
         checks.append(_change(web, 300, "Increase", 130, baseline))
-        web.button("First"); _target(web, 300, 2); _settle(web)
+        web.boundary("First"); web.results(300, 2); web.wait_for_paint()
         checks.append(_change(web, 300, "Increase", 145, baseline))
         web.screenshot(evidence / "table-text-largest.png")
         web.drawer("Conditions")

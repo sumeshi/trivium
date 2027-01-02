@@ -4,7 +4,7 @@ import uuid
 
 from checks.analysis.detail_timeline import _open_cell_menu
 from checks.workspace.tab_menu import _active, _menu, _tabs
-from checks.workspace.feedback import _clear, _settle, panel_style
+from checks.workspace.feedback import _clear, panel_style
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import open_project, wait_for
 
@@ -58,7 +58,7 @@ def verify_investigation(web, data, root, evidence):
         list.querySelector('li input').focus();
         list.scrollTop=20*list.querySelector('li').getBoundingClientRect().height;
     """)
-    _settle(web)
+    web.wait_for_paint()
     web.press("\ue004")  # Tab skips the rows rendered above the viewport.
     _focused(web, '#ignored-fields li[aria-posinset="21"] input')
     for key, position in [("\ue010", len(second["columns"])), ("\ue011", 1)]:
@@ -187,7 +187,7 @@ def verify_investigation(web, data, root, evidence):
             return web.script("return [...document.querySelectorAll('.investigation tbody tr')].map(row => row.cells[0].textContent);")
 
         _open_cell_menu(web, first["columns"][1]["id"])
-        _settle(web)
+        web.wait_for_paint()
         web.script("window.__workspaceBeforeCommit={name:'count_log',projectId:arguments[0],ready:false};", second["id"])
         try:
             web.named("Search across logs…", ".cell-context-menu")

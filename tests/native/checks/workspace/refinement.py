@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from checks.workspace.feedback import _check_sticky, _clear, _horizontal_to, _settle, _theme
+from checks.workspace.feedback import _check_sticky, _clear, _horizontal_to, _theme
 from checks.files.refinement_imports import verify_import_identity
 from checks.analysis.refinement_grouping import verify_grouping
 from row_navigation import wait_for
@@ -22,12 +22,11 @@ def _scope(web, label: str) -> None:
 
 def _scope_without_search(web, data, report) -> None:
     _clear(web, data["total"])
-    web.write('.row-jump input[type="number"]', "242")
-    web.button("Go")
-    wait_for(web.state, lambda state: any(row["id"] == 242 and row["top"] >= state["top"] for row in state["rows"]), "source row242 visible")
+    web.locate_row(242)
+    web.results(data["total"], 242)
     for row in (242, 243):
         web.click(web.element(f'input[aria-label="Select row {row}"]'))
-    _settle(web)
+    web.wait_for_paint()
     before = web.state()
     assert sorted(before["selectedIds"]) == [242, 243], before
     start = web.checkpoint()
@@ -36,7 +35,7 @@ def _scope_without_search(web, data, report) -> None:
     _scope(web, "cohort")
     _scope(web, "source_id")
     time.sleep(.4)  # Wait beyond the real search debounce; no reads should start.
-    _settle(web)
+    web.wait_for_paint()
     after = web.state()
     reads = [entry for entry in web.trace(after=start) if entry["name"] in READS]
     assert not reads, reads
@@ -119,7 +118,7 @@ def _bookmarked_rows(web, data, evidence: Path, report) -> None:
             web.command("update_flag", {"projectId": data["id"], "row_index": index, "bookmarked": True})
         web.named("Workspace options"); web.named("Reload saved project")
         web.results(data["total"])
-        web.button("First")
+        web.boundary("First")
         wait_for(lambda: web.script("return document.querySelectorAll('.data-row.bookmarked').length;"), lambda value: value == 2, "native bookmark edits colour both rows")
         # Scroll on the table body, where an investigator's row gesture lands.
         # Header-wheel forwarding is independently covered by verify_feedback.
@@ -129,7 +128,7 @@ def _bookmarked_rows(web, data, evidence: Path, report) -> None:
         for name in ("light", "dark", "yukari"):
             _theme(web, name)
             web.script("document.querySelector('.table-meta').focus?.();")
-            _settle(web)
+            web.wait_for_paint()
             sample = web.script(_ROW_STYLE)
             for row in sample["rows"]:
                 assert row["bookmarked"] and row["bg"][3] == 255 and row["closerToGold"] and row["marker"] != "none", row

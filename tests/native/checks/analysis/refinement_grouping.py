@@ -7,7 +7,6 @@ import uuid
 
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import column_ids, open_project, wait_for
-from checks.workspace.feedback import _settle
 
 
 DRAWER_FOOTER = ".analysis-drawer-footer"
@@ -19,7 +18,7 @@ def _verify_column_group_keyboard(web, column: str) -> None:
       const heading=document.querySelector('.data-header [data-column-id="'+arguments[0]+'"] .column-sort');
       heading.focus({preventScroll:true});
     """, column)
-    _settle(web)
+    web.wait_for_paint()
     web.press("\ue015")
     wait_for(lambda: web.script("return !!document.querySelector('.column-context-menu')?.contains(document.activeElement);"),
         bool, "ArrowDown opens the column menu and focuses its first action")
@@ -73,7 +72,7 @@ def _verify_keyboard_recalculate(web, project_id: str) -> None:
             &&button.getAttribute('aria-disabled')==='true';
         """, button), "Recalculate remains focused while busy"
         web.press("\ue007")
-        _settle(web)
+        web.wait_for_paint()
         assert len([entry for entry in web.trace(after=checkpoint) if entry["name"] == "group_tree"]) == 1
     finally:
         web.script("window.__workspaceHold?.release?.();delete window.__workspaceHold;")
@@ -112,7 +111,7 @@ def _check_footer_while_scrolling_groups(web) -> None:
     original = web.request("GET", web.route("window/rect"))
     try:
         web.request("POST", web.route("window/rect"), {"width": original["width"], "height": 420})
-        _settle(web)
+        web.wait_for_paint()
         web.script("document.querySelector('.analysis-body').scrollTop=0;")
         before = read()
         assert before["reachable"] and before["overflow"] > 16, before
@@ -121,7 +120,7 @@ def _check_footer_while_scrolling_groups(web) -> None:
         assert after["reachable"] and abs(after["top"] - before["top"]) <= 1, (before, after)
     finally:
         web.request("POST", web.route("window/rect"), {"width": original["width"], "height": original["height"]})
-        _settle(web)
+        web.wait_for_paint()
         web.script("document.querySelector('.analysis-body').scrollTop=0;")
 
 
@@ -166,7 +165,7 @@ def _sort(web, by: str, direction: str) -> None:
     action = f"Sort groups {direction}ending"
     if web.script("return !!document.querySelector(arguments[0]);", f'[aria-label="{action}"]'):
         web.named(action, ".grouping-panel")
-    _settle(web)
+    web.wait_for_paint()
     opposite = "descending" if direction == "asc" else "ascending"
     assert web.script("return !!document.querySelector(arguments[0]);", f'[aria-label="Sort groups {opposite}"]')
 
@@ -248,7 +247,7 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         web.named("Go to Rules", DRAWER_FOOTER)
         wait_for(lambda: web.script("return document.querySelector('#tool-tab-conditions')?.getAttribute('aria-selected');"),
                  lambda value: value == "true", "empty Groups opens Filter Rules")
-        _settle(web)
+        web.wait_for_paint()
         assert web.query() == original_query, "Empty navigation changes no query settings"
         assert not [entry for entry in web.trace(after=checkpoint) if entry["name"] in {"query_project_rows", "group_tree"}], "Empty navigation needs no result scan or grouping request"
         web.close_drawer()
@@ -281,7 +280,7 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         selected_query, checkpoint = web.query(), web.checkpoint()
         for _ in range(3):
             web.click(web.script("return arguments[0].querySelector('.group-value');", _row(web, 0, "alpha")))
-            _settle(web)
+            web.wait_for_paint()
         assert web.query() == selected_query, "Repeated clicks must not duplicate a group filter"
         assert not [entry for entry in web.trace(after=checkpoint) if entry["name"] in {"query_project_rows", "group_tree"}], "Repeated selection must not reload the same results"
         _verify_keyboard_group_removal(web, '.grouping-panel button[title="Remove all grouping levels and their filters"]', "group-next-column")
@@ -322,7 +321,7 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         assert {(row["label"], row["count"]) for row in grandchildren} == {("red", 2), ("blue", 1)}, grandchildren
         assert all(row["column"] == f"level{row['depth'] + 1}" for row in _rows(web)), "Nested values retain their column context"
         _verify_sorting(web)
-        _settle(web)
+        web.wait_for_paint()
         clipped_columns = web.script("return [...document.querySelectorAll('.group-value-column')].filter(e=>e.scrollWidth>e.clientWidth+1).map(e=>e.textContent);")
         assert not clipped_columns, f"Short nested column names must remain readable: {clipped_columns}"
         _check_footer_while_scrolling_groups(web)
@@ -419,7 +418,7 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
             if entry["name"] == "group_tree" and entry["request"].get("projectId") == project_id],
             lambda entries: bool(entries and "result" in entries[0]), "the restored Groups drawer loads its saved selection")
         assert returned_group_reads[0]["request"].get("condition") == expected, "The first restored group request must use the saved filter"
-        _settle(web)
+        web.wait_for_paint()
         web.screenshot(evidence / "group-selected-path.png")
         web.named("Back", ".history-buttons")
         web.applied(projectId=project_id, condition=original_or)
@@ -444,7 +443,7 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         web.results(1)
         checkpoint = web.checkpoint()
         web.click(web.node('nav[aria-label="Selected group path"] [aria-current="step"]'))
-        _settle(web)
+        web.wait_for_paint()
         assert web.query()["condition"] == expected
         assert not [entry for entry in web.trace(after=checkpoint) if entry["name"] in {"query_project_rows", "group_tree"}], "Selecting the current breadcrumb must not duplicate filters or reload"
         web.click(web.node('nav[aria-label="Selected group path"] .path-part'))
@@ -510,7 +509,7 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
                  lambda value: value == "true", "reciprocal navigation returns to the unchanged group Rules")
         checkpoint = web.checkpoint()
         web.named("Convert to Rules", ".condition-editor")
-        _settle(web)
+        web.wait_for_paint()
         assert not web.script("return !!document.querySelector('.managed-rule,.managed-group-actions');")
         assert web.query()["condition"] == _condition(columns, path[:1], original_or), "Conversion changes ownership, not matching rows"
         assert not [entry for entry in web.trace(after=checkpoint) if entry["name"] == "query_project_rows"], "Converting the same query needs no new scan"

@@ -4,7 +4,6 @@ from __future__ import annotations
 from pathlib import Path
 
 from checks.files.import_recovery import choose_sources
-from checks.workspace.feedback import _settle
 from checks.workspace.tab_menu import _active, _menu
 from fixture_cleanup import wait_for_tab_closed
 from row_navigation import wait_for
@@ -41,7 +40,7 @@ def verify_recent_batch(web, root: Path, evidence: Path) -> None:
              lambda counts: counts == ["3/4 columns", "3/4 columns", None],
              "only complete matching headers share the selection")
     assert web.script("return document.activeElement.matches('.apply-columns');")
-    _settle(web)
+    web.wait_for_paint()
     web.screenshot(evidence / "import-matching-columns.png")
     web.click(web.node(".import-options summary"))
     start = web.checkpoint()

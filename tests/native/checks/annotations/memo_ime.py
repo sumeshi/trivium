@@ -9,7 +9,6 @@ import csv
 from pathlib import Path
 import uuid
 
-from checks.workspace.feedback import _settle
 from fixture_cleanup import delete_fixture_project
 from row_navigation import column_ids, open_project, wait_for
 from runtime import IPC_COMMAND_JS
@@ -61,7 +60,7 @@ def _verify_note_keyboard_owner(web, message_column: str) -> None:
     back = web.node('.history-buttons [aria-label="Back"]')
     assert not web.script("return arguments[0].disabled;", back)
     web.press("\ue012", modifier="alt")
-    _settle(web)
+    web.wait_for_paint()
     assert not web.script("return arguments[0].disabled;", back), "Note owns the background history shortcut"
     assert web.query()["condition"] == condition
 
@@ -124,7 +123,7 @@ def verify_memo_ime(app, data: dict, root: Path, evidence: Path, report: dict) -
     if web.state()["active"] != f'project-tab-{data["id"]}':
         open_project(web, data["name"])
     web.applied(projectId=data["id"])
-    _settle(web)
+    web.wait_for_paint()
     outer_query = web.query()
     outer_total = web.state()["total"]
     web.results(outer_total)

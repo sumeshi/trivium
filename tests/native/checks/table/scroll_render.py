@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from checks.workspace.feedback import _settle
 from row_navigation import wait_for
 
 
@@ -21,14 +20,14 @@ def verify_scroll_rendering(web, data, evidence: Path, report: dict) -> None:
     web.results(data["total"])
     samples = []
     try:
-        web.button("First")
+        web.boundary("First")
         for delta in (256, 32, 96):
             before = web.state()["scrollTop"]
             point = web.script("const r=document.querySelector('.virtual-viewport').getBoundingClientRect();return {x:Math.round(r.left+r.width*.7),y:Math.round(r.top+80)};")
             web.wheel(point, [(0, delta)])
             wait_for(web.state, lambda value: abs(value["scrollTop"] - before - delta) <= 1,
                 "trusted vertical wheel shifts the virtual window")
-            _settle(web)
+            web.wait_for_paint()
             first_rendered = web.script("return Number(document.querySelector('.data-row .cell.index')?.textContent);")
             rows = web.script(_ROWS)
             assert rows[0]["background"] != rows[1]["background"], rows
@@ -39,9 +38,9 @@ def verify_scroll_rendering(web, data, evidence: Path, report: dict) -> None:
         assert samples[2]["first_rendered"] > samples[1]["first_rendered"], samples
         assert all(sample["retained_rows"] == samples[0]["retained_rows"] for sample in samples), samples
         web.screenshot(evidence / "scroll-stable-row-stripes.png")
-        web.button("First")
+        web.boundary("First")
         web.results(data["total"])
-        _settle(web)
+        web.wait_for_paint()
         start = web.checkpoint()
         web.script("""
           const e=document.querySelector('.virtual-viewport'),p=window.__scrollTurnCoverage={e,samples:[]};
@@ -70,5 +69,5 @@ def verify_scroll_rendering(web, data, evidence: Path, report: dict) -> None:
             "samples": samples, "loaded_rows_cover_viewport_in_scroll_event_turn": turns}
     finally:
         web.script("const p=window.__scrollTurnCoverage;if(p){p.e.removeEventListener('scroll',p.listen);delete window.__scrollTurnCoverage;}")
-        web.button("First")
+        web.boundary("First")
         web.results(data["total"])

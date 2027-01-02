@@ -8,7 +8,7 @@ import time
 import uuid
 
 from checks.table.column_pin import _menu_items, _prefix
-from checks.workspace.feedback import _horizontal_to, _settle
+from checks.workspace.feedback import _horizontal_to
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import column_ids, open_project, wait_for
 from runtime import context_click
@@ -18,7 +18,7 @@ def _menu(web, column: str) -> list[str]:
     header = web.script("return document.querySelector('.data-header [data-column-id=\"'+arguments[0]+'\"] .column-sort');", column)
     assert header, column
     web.script("arguments[0].focus({preventScroll:true});", header)
-    _settle(web)  # Focus can reveal an offscreen column; finish that scroll before opening its menu.
+    web.wait_for_paint()  # Focus can reveal an offscreen column; finish that scroll before opening its menu.
     web.press("\ue015")
     return _menu_items(web)
 
@@ -28,7 +28,7 @@ def _action(web, column: str, command: str) -> None:
     if command in ["Show ISO datetime", "Show original values"]:
         assert items[-1] == command, items
     web.named(command, ".column-context-menu")
-    _settle(web)
+    web.wait_for_paint()
 
 
 def _order(web) -> list[str]:
@@ -124,7 +124,7 @@ def _drag(web, source: str, target: str, after: bool = False) -> dict:
                     {"type": "pause", "duration": 150}, {"type": "pointerUp", "button": 0},
                 ]}]})
             method = "WebDriver pointer"
-        _settle(web)
+        web.wait_for_paint()
         events = web.script("return window.__columnDrag;")
         pressed = next((event for event in events if event["type"] == "pointerdown" and event["trusted"]), None)
         moved = pressed and any(event["type"] == "pointermove" and event["trusted"]
@@ -166,7 +166,7 @@ def _fit_visible(web, column: str) -> dict:
       return {below:r.top-v.bottom,height:r.height,text:row.querySelector('[data-column-id="'+arguments[0]+'"] .cell-text')?.textContent};
     """, column), lambda value: value is not None and value["below"] >= value["height"] * 2
         and "offscreen-long" in value["text"], "the long cached value is mounted in overscan, below the visible viewport")
-    _settle(web)
+    web.wait_for_paint()
     before, checkpoint = web.query(), web.checkpoint()
     handle = web.node(f'.data-header [data-column-id="{column}"] .column-resize-handle')
     point = web.script("""
@@ -197,7 +197,7 @@ def _fit_visible(web, column: str) -> dict:
           })()}));
         """, column)
         assert visible and all(row["id"] < 82 and row["fits"] for row in visible), visible
-        _settle(web)
+        web.wait_for_paint()
         assert web.query() == before, "Auto-fit changes presentation only"
         assert not [entry for entry in web.trace(after=checkpoint)
                     if entry["name"] in {"query_project_rows", "get_cell", "locate_project_row"}], "Auto-fit must not scan or fetch source data"
@@ -227,12 +227,12 @@ def _blocked_restore_actions(web, project_id: str, first: str) -> dict:
     """, first)
     try:
         method = context_click(web, points["header"])
-        _settle(web)
+        web.wait_for_paint()
         assert not web.script("return !!document.querySelector('.column-context-menu');"), \
             "A header must not open editable column actions while its saved view is restoring"
         web.press("\ue00c")  # Dismiss any platform context menu before the next real input.
         _click_points(web, [points["picker"]])
-        _settle(web)
+        web.wait_for_paint()
         assert not web.script("return !!document.querySelector('#visible-column-menu');"), \
             "The visibility picker must wait for saved-view restoration"
         events = web.script("return window.__columnRestoreEvents;")
@@ -396,7 +396,7 @@ def verify_column_presentation(web, data, root: Path, evidence: Path, report: di
         _action(web, columns["record"], "Auto-fit all visible columns")
         assert _width(web, columns["message"])["header"] == auto_fit["width"]["header"]
         web.script("document.querySelector('.virtual-viewport').scrollTop=0;")
-        _settle(web)
+        web.wait_for_paint()
         _action(web, columns["record"], "Decode values…")
         web.choose(".decode-dialog select", "base64-parts")
         preview = web.script("return [...document.querySelectorAll('.decode-dialog tbody tr:first-child td')].map(e=>e.textContent.trim());")
@@ -496,7 +496,7 @@ def verify_column_presentation(web, data, root: Path, evidence: Path, report: di
             "state": {**saved, "columnFormats": {**saved.get("columnFormats", {}), columns["not_time"]: "iso"}}})
         open_project(web, case["meta"]["name"])
         web.results(2)
-        _settle(web)
+        web.wait_for_paint()
         assert _order(web) == desired and web.query() == query, (_order(web), web.query())
         assert all(abs(width - final_width) <= 1 for width in _width(web, columns["created"]).values())
         assert _value(web, columns["created"]) == "2024-04-01T00:02:03.123456789Z"

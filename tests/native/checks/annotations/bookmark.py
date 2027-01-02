@@ -4,7 +4,6 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
-from checks.workspace.feedback import _settle
 from fixture_cleanup import delete_fixture_project
 from row_navigation import open_project, wait_for
 
@@ -16,7 +15,7 @@ def _verify_bookmarks_tab_exit(web, last_control: str) -> None:
       return document.activeElement===document.querySelector('.flag-trigger')&&!document.querySelector('.bookmark-menu');
     """), bool, "Tab closes Bookmarks and keeps focus on the Flag filter")
     web.press("\ue00c")
-    _settle(web)
+    web.wait_for_paint()
     assert web.script("return document.activeElement===document.querySelector('.flag-trigger');")
 
 

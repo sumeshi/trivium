@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from enum import Enum
 import os
 import json
@@ -16,6 +17,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import build_opener, ProxyHandler
 from urllib.parse import urlsplit
+import uuid
 from startup_diagnostics import startup_diagnostics
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -404,6 +406,20 @@ def _cleanup_workspace(directory, *, platform: str | None = None, timeout: float
             if remaining <= 0:
                 raise
             time.sleep(min(.1, remaining))
+
+
+@contextmanager
+def native_report(output: Path, report: dict):
+    evidence = output.resolve() / uuid.uuid4().hex[:12]
+    evidence.mkdir(parents=True)
+    path = evidence / "report.json"
+    report.update(started_utc=datetime.now(timezone.utc).isoformat(), passed=False)
+    try:
+        yield evidence
+        report["passed"] = True
+    finally:
+        path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"Evidence: {path}", flush=True)
 
 
 @contextmanager
