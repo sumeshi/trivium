@@ -79,7 +79,7 @@ test('turning preview off or closing its component cancels work and ignores late
   assert.equal(cancelled, 2);
 });
 
-test('a schema check shares the visible sample and can fall back when it closes', async () => {
+test('a schema check can fall back as soon as the preview closes, before its native read returns', async () => {
   const reads: PromiseWithResolvers<ImportPreview>[] = [];
   const preview = createImportPreview({
     previewImport: () => { const job = Promise.withResolvers<ImportPreview>(); reads.push(job); return job.promise; },
@@ -90,8 +90,10 @@ test('a schema check shares the visible sample and can fall back when it closes'
   const check = preview.visibleSample(request);
   assert.equal(reads.length, 1);
   preview.configure(null);
-  reads[0].reject(new Error('Cancelled.'));
-  assert.equal(await check, undefined);
+  assert.equal(await Promise.race([check, tick().then(() => 'still waiting')]), undefined);
+  reads[0].resolve(result('late'));
+  await tick();
+  assert.equal(preview.sourceToken(request.path), undefined);
   preview.dispose();
 });
 

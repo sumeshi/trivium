@@ -23,7 +23,7 @@ export function createImportPreview(backend: Pick<Backend, 'previewImport' | 'ca
   const match = writable<{ checking: true; path: string } | (ColumnMatch & { checking: false }) | null>(null);
   const reads = createOwnedRequests();
   let revision = 0;
-  let sample: Promise<ImportPreview> | undefined;
+  let sample: Promise<ImportPreview | undefined> | undefined;
   let signature = '';
   let disposed = false;
   let current: PreviewImportArgs | null = null;
@@ -41,10 +41,10 @@ export function createImportPreview(backend: Pick<Backend, 'previewImport' | 'ca
     reads.cancel('import-preview');
     state.set({ loading: snapshot !== null, result: null, error: '' });
     if (!snapshot) return;
-    sample = reads.run('import-preview', backend,
+    sample = reads.runUntilCancelled('import-preview', backend,
       requestId => backend.previewImport({ ...snapshot, requestId }));
     void sample.then(result => {
-      if (!disposed && current === snapshot) {
+      if (result && !disposed && current === snapshot) {
         if (result.previewToken) sourceTokens.set(snapshot.path, result.previewToken);
         else sourceTokens.delete(snapshot.path);
         state.set({ loading: false, result, error: '' });

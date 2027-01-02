@@ -145,14 +145,13 @@ test('native import and preview forward explicit options and leave restoration o
   }, async backend => {
     const path = '/source/export.csv';
     for (const restoreAnnotations of [undefined, true, false]) {
-      await backend.createProject({ path, delimiter: '\t', restoreAnnotations });
-      await backend.previewImport({ path, restoreAnnotations });
+      const input = { path, delimiter: '\t', restoreAnnotations };
+      await backend.createProject(input);
+      await backend.previewImport(input);
       assert.deepEqual(calls.map(call => call.command), ['create_project', 'preview_import']);
       const [created, preview] = calls.splice(0);
-      assert.equal(created.payload.path, path);
-      assert.equal(created.payload.delimiter, '\t');
-      assert.equal(created.payload.restore_annotations, restoreAnnotations === true);
-      assert.equal(preview.payload.restore_annotations, restoreAnnotations || undefined);
+      assert.deepEqual(preview.payload, { path, delimiter: '\t', restore_annotations: restoreAnnotations === true });
+      assert.deepEqual(created.payload, { ...preview.payload, description: null });
     }
     const importOptions: ImportOptions = { encoding: 'utf-8', hasHeaders: true, recover: true };
     await backend.createProject({ path: '/evidence/log.jsonl' });

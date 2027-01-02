@@ -64,6 +64,7 @@ interface ListProjectTagsArgs extends RequestOwned {
 }
 
 interface ImportArgs extends RequestOwned {
+  path: string;
   delimiter?: string | null;
   /** Explicitly interpret Trivium's exported CSV columns as annotations. */
   restoreAnnotations?: boolean;
@@ -72,14 +73,21 @@ interface ImportArgs extends RequestOwned {
 
 export interface CreateProjectArgs extends ImportArgs {
   description?: string | null;
-  path?: string;
   /** Source snapshot token from `previewImport`; rejects a changed file. */
   previewToken?: string;
 }
 
 export interface PreviewImportArgs extends ImportArgs {
-  path: string;
   columnsOnly?: boolean;
+}
+
+function importFields(args: ImportArgs): Wire.PreviewImportPayload {
+  return {
+    path: args.path,
+    delimiter: args.delimiter ?? null,
+    restore_annotations: args.restoreAnnotations === true,
+    ...(args.importOptions && { importOptions: args.importOptions }),
+  };
 }
 
 interface PreviewSkippedRecordsArgs extends RequestOwned {
@@ -391,11 +399,8 @@ class NativeBackend {
     }
     return acceptSave(() => invokeOwned<RecentProject>("create_project", {
       payload: {
-        path: args.path,
+        ...importFields(args),
         description: args.description ?? null,
-        delimiter: args.delimiter ?? null,
-        restore_annotations: args.restoreAnnotations === true,
-        ...(args.importOptions ? { importOptions: { ...args.importOptions } } : {}),
         ...(args.previewToken ? { previewToken: args.previewToken } : {}),
       },
     }, args), error => importSourceErrorMessage(error) !== null || isJobCancelled(error)).catch((error: unknown) => {
@@ -406,11 +411,9 @@ class NativeBackend {
   }
 
   previewImport(args: PreviewImportArgs): Promise<ImportPreview> {
-    return invokeOwned<ImportPreview>("preview_import", { ...(args.columnsOnly ? { columnsOnly: true } : {}), payload: {
-      path: args.path, delimiter: args.delimiter ?? null,
-      ...(args.importOptions ? { importOptions: { ...args.importOptions } } : {}),
-      ...(args.restoreAnnotations ? { restore_annotations: true } : {}),
-    } }, args);
+    return invokeOwned("preview_import", {
+      payload: importFields(args), ...(args.columnsOnly && { columnsOnly: true }),
+    }, args);
   }
 
   previewSkippedRecords(args: PreviewSkippedRecordsArgs): Promise<Wire.SkippedRecordsPage> {
