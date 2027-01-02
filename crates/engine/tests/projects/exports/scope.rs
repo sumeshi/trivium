@@ -523,36 +523,6 @@ fn data_column_with_trivium_name_renames_the_annotation_column() {
 }
 
 #[test]
-fn destination_equal_to_source_evidence_is_always_rejected() {
-    let (directory, store) = common::workspace();
-    let root = directory.path();
-    let path = root.join("events.csv");
-    let id = create(&store, root);
-    let before = fs::read_to_string(&path).expect("failed to read source");
-
-    for allow_overwrite in [false, true] {
-        let error = export_project(
-            &store,
-            ExportProjectPayload {
-                allow_overwrite,
-                scope: Some("all".to_string()),
-                ..common::export_payload(id, &path)
-            },
-        )
-        .expect_err("replacing the source is never allowed");
-        assert!(
-            error.to_string().contains("original evidence file"),
-            "unexpected error: {error}"
-        );
-        assert_eq!(
-            fs::read_to_string(&path).expect("failed to read source"),
-            before,
-            "the evidence file must not be modified"
-        );
-    }
-}
-
-#[test]
 fn export_and_diff_check_overwrite_consent_before_processing_rows() {
     use trivium_engine::{
         error::AppError,

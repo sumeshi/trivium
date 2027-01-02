@@ -11,7 +11,7 @@ use uuid::Uuid;
 use trivium_engine::models::ViewState;
 use trivium_engine::ops::projects::{self, ProjectRequest};
 use trivium_engine::ops::view::{
-    load_view_state, save_view_state, SaveViewStatePayload, ViewStateRequest,
+    load_view_state, save_view_state, SaveViewStatePayload, ViewStateRequest, ViewStateStatus,
 };
 use trivium_engine::storage::{load_setting_bytes, project_database_path, save_setting_bytes};
 use trivium_engine::store::ProjectsStore;
@@ -44,18 +44,18 @@ fn setup() -> (tempfile::TempDir, ProjectsStore, Uuid, Uuid) {
     (root, store, id_a, id_b)
 }
 
-fn load(store: &ProjectsStore, project_id: Uuid) -> Option<ViewState> {
-    load_view_state(store, ViewStateRequest { project_id })
-        .expect("failed to load view state")
-        .state
+#[track_caller]
+fn load(store: &ProjectsStore, project_id: Uuid) -> ViewState {
+    let view = load_view_state(store, ViewStateRequest { project_id }).unwrap();
+    assert_eq!(view.status, ViewStateStatus::Ok);
+    view.state.expect("expected a saved view")
 }
 
-fn load_status(store: &ProjectsStore, project_id: Uuid) -> String {
-    load_view_state(store, ViewStateRequest { project_id })
-        .expect("failed to load view state")
-        .status
-        .as_str()
-        .to_string()
+#[track_caller]
+fn assert_no_view(store: &ProjectsStore, project_id: Uuid, status: ViewStateStatus) {
+    let view = load_view_state(store, ViewStateRequest { project_id }).unwrap();
+    assert_eq!(view.status, status);
+    assert!(view.state.is_none());
 }
 
 fn save(store: &ProjectsStore, project_id: Uuid, state: &ViewState) {
@@ -168,7 +168,7 @@ fn equivalent_views_keep_the_revision_but_a_real_change_retires_it() {
     let changed = write(&reordered, Some(&initial)).unwrap();
     assert_ne!(initial, changed);
     assert_eq!(write(&state, Some(&initial)), None);
-    assert_eq!(load(&store, project_id), Some(reordered));
+    assert_eq!(load(&store, project_id), reordered);
 }
 
 #[test]
@@ -178,7 +178,7 @@ fn view_state_round_trips_all_fields() {
     state.search_columns.push("c000003".into());
 
     save(&store, id, &state);
-    let loaded = load(&store, id).expect("expected saved view state");
+    let loaded = load(&store, id);
 
     assert_eq!(loaded, state);
 }
@@ -189,7 +189,7 @@ fn saved_view_search_uses_the_shared_search_trim_rule() {
     let mut state = sample_state();
     state.search = " \u{feff} ".into();
     save(&store, id, &state);
-    assert_eq!(load(&store, id).unwrap().search, "");
+    assert_eq!(load(&store, id).search, "");
 }
 
 #[test]
@@ -223,13 +223,13 @@ fn saved_views_validate_search_syntax_and_size_before_replacing_the_view() {
             error.to_string().contains(expected),
             "unexpected error: {error}"
         );
-        assert_eq!(load(&store, id), Some(original.clone()));
+        assert_eq!(load(&store, id), original);
     }
 }
 
 #[test]
 fn saved_views_validate_pattern_rules_before_replacing_the_view() {
-    let (_root, store, id, _) = setup();
+    let (_root, store, id, empty) = setup();
     let state = |pattern: &str| ViewState {
         condition: Some(json!({
             "type": "group", "id": "root", "kind": "and", "collapsed": false,
@@ -241,20 +241,23 @@ fn saved_views_validate_pattern_rules_before_replacing_the_view() {
         })),
         ..Default::default()
     };
+    let original = state("a");
+    save(&store, id, &original);
     for pattern in ["(?<=x)y", "b"] {
-        assert!(save_view_state(
-            &store,
-            SaveViewStatePayload {
-                project_id: id,
-                state: state(pattern),
-                expected_revision: None,
-            }
-        )
-        .is_err());
+        for project_id in [id, empty] {
+            assert!(save_view_state(
+                &store,
+                SaveViewStatePayload {
+                    project_id,
+                    state: state(pattern),
+                    expected_revision: None,
+                }
+            )
+            .is_err());
+        }
+        assert_no_view(&store, empty, ViewStateStatus::Missing);
+        assert_eq!(load(&store, id), original);
     }
-    assert!(load(&store, id).is_none());
-    save(&store, id, &state("a"));
-    assert!(load(&store, id).is_some());
 }
 
 #[test]
@@ -272,7 +275,7 @@ fn minimal_view_payload_saves_without_a_flag_filter_or_rules() {
         .unwrap();
     let stored: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(stored["flagFilter"], "all");
-    let state = load(&store, id).unwrap();
+    let state = load(&store, id);
     assert_eq!(state.search, "powershell");
     assert_eq!(state.flag_filter, "all");
     assert!(state.condition.is_none());
@@ -300,8 +303,7 @@ fn broken_view_state_does_not_block_project_or_annotations() {
     save_setting_bytes(&store.project_dir(&id), "view_state", unreadable)
         .expect("inject malformed canonical view state");
 
-    assert!(load(&store, id).is_none());
-    assert_eq!(load_status(&store, id), "unreadable");
+    assert_no_view(&store, id, ViewStateStatus::Unreadable);
     assert!(save_view_state(
         &store,
         SaveViewStatePayload {
@@ -351,8 +353,7 @@ fn unsupported_saved_view_shapes_are_unreadable_and_preserved() {
     ] {
         let content = serde_json::to_vec(&value).unwrap();
         save_setting_bytes(&directory, "view_state", &content).unwrap();
-        assert!(load(&store, id).is_none());
-        assert_eq!(load_status(&store, id), "unreadable");
+        assert_no_view(&store, id, ViewStateStatus::Unreadable);
         assert!(save_view_state(
             &store,
             SaveViewStatePayload {
@@ -388,10 +389,7 @@ fn atomic_save_replaces_the_sqlite_setting() {
     let mut second = sample_state();
     second.search = "second".to_string();
     save(&store, id, &second);
-    assert_eq!(
-        load(&store, id).expect("expected view state").search,
-        "second"
-    );
+    assert_eq!(load(&store, id).search, "second");
 }
 
 #[test]
@@ -423,10 +421,7 @@ fn failed_save_keeps_existing_canonical_view_state() {
         },
     )
     .expect_err("save must report the failed transaction");
-    assert_eq!(
-        load(&store, id).expect("original view state must remain"),
-        original
-    );
+    assert_eq!(load(&store, id), original);
     assert_eq!(
         load_setting_bytes(&project_dir, "view_state")
             .unwrap()
@@ -436,10 +431,7 @@ fn failed_save_keeps_existing_canonical_view_state() {
     drop(connection);
     drop(store);
     let reopened = ProjectsStore::new(root.path().to_owned()).unwrap();
-    assert_eq!(
-        load(&reopened, id).expect("original view after reopen"),
-        original
-    );
+    assert_eq!(load(&reopened, id), original);
 }
 
 #[test]
@@ -456,10 +448,8 @@ fn projects_keep_independent_view_state() {
     save(&store, id_a, &state_a);
     save(&store, id_b, &state_b);
 
-    assert_eq!(load(&store, id_a).expect("view A").search, "only-a");
-    assert_eq!(load(&store, id_b).expect("view B").search, "only-b");
-    assert_eq!(load(&store, id_a).expect("view A").logical_row, 3);
-    assert_eq!(load(&store, id_b).expect("view B").logical_row, 1);
+    assert_eq!(load(&store, id_a), state_a);
+    assert_eq!(load(&store, id_b), state_b);
 }
 
 #[test]
@@ -494,14 +484,14 @@ fn column_ids_are_stable_for_saved_widths() {
     state.column_widths.insert(host.clone(), 222.0);
     save(&store, id, &state);
 
-    let loaded = load(&store, id).expect("view state");
+    let loaded = load(&store, id);
     save_setting_bytes(
         &store.project_dir(&id),
         "view_state",
         &serde_json::to_vec(&state).unwrap(),
     )
     .unwrap();
-    assert_eq!(load(&store, id).unwrap(), loaded);
+    assert_eq!(load(&store, id), loaded);
     assert!(loaded.search_columns.contains(&host));
     assert_eq!(loaded.sort_key.as_deref(), Some(host.as_str()));
     assert_eq!(loaded.column_widths.get(&host), Some(&222.0));
@@ -521,23 +511,17 @@ fn frozen_boundary_and_explicit_unfreeze_round_trip_with_an_optional_default() {
     state.frozen_through = Some("c000003".to_string());
     state.hidden_columns = vec!["c000002".into(), "c000003".into()];
     save(&store, id_a, &state);
-    assert_eq!(load(&store, id_a), Some(state.clone()));
-    assert!(
-        load(&store, id_b).is_none(),
-        "frozen columns are case-specific"
-    );
+    assert_eq!(load(&store, id_a), state);
+    assert_no_view(&store, id_b, ViewStateStatus::Missing);
     drop(store);
     let reopened = ProjectsStore::new(root.path().to_owned()).unwrap();
     assert_eq!(
-        load(&reopened, id_a).unwrap().frozen_through.as_deref(),
+        load(&reopened, id_a).frozen_through.as_deref(),
         Some("c000003")
     );
     state.frozen_through = Some(String::new());
     save(&reopened, id_a, &state);
-    assert_eq!(
-        load(&reopened, id_a).unwrap().frozen_through.as_deref(),
-        Some("")
-    );
+    assert_eq!(load(&reopened, id_a).frozen_through.as_deref(), Some(""));
     assert_eq!(
         serde_json::to_value(&state).unwrap()["frozenThrough"],
         json!("")

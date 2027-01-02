@@ -145,16 +145,21 @@ fn export_preserves_managed_files_and_aliases_and_supports_annotation_only_outpu
     let source_bytes = fs::read(&source).unwrap();
     let evidence_alias = root.path().join("evidence-alias.csv");
     fs::hard_link(&source, &evidence_alias).unwrap();
-    for allow_overwrite in [false, true] {
-        let mut request = payload(evidence_alias.clone(), None);
-        request.allow_overwrite = allow_overwrite;
-        let error = ops::export::export_project(&store, request).unwrap_err();
-        assert!(
-            error.to_string().contains("original evidence file"),
-            "{error}"
-        );
-        assert_eq!(fs::read(&source).unwrap(), source_bytes);
-        assert_eq!(fs::read(&evidence_alias).unwrap(), source_bytes);
+    for destination in [&source, &evidence_alias] {
+        for allow_overwrite in [false, true] {
+            let request = ExportProjectPayload {
+                scope: Some("all".into()),
+                allow_overwrite,
+                ..payload(destination.clone(), None)
+            };
+            let error = ops::export::export_project(&store, request).unwrap_err();
+            assert!(
+                error.to_string().contains("original evidence file"),
+                "{error}"
+            );
+            assert_eq!(fs::read(&source).unwrap(), source_bytes);
+            assert_eq!(fs::read(&evidence_alias).unwrap(), source_bytes);
+        }
     }
     #[cfg(unix)]
     {
