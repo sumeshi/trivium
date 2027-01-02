@@ -198,11 +198,15 @@ fn saved_views_validate_search_syntax_and_size_before_replacing_the_view() {
     let original = sample_state();
     save(&store, id, &original);
 
+    // Each occurrence of host expands to c000001, even inside quotes.
+    let prefix = r#"host:ok "host":"#;
+    let expanded = format!("{prefix}{}", "a".repeat(64 * 1024 - prefix.len() - 5));
     for (search, expected) in [
         ("|".to_string(), "Invalid search query"),
         ("missing:login".to_string(), "Unknown search column"),
         ("powershell |".to_string(), "Invalid search query"),
         ("a".repeat(64 * 1024 + 1), "64 KiB"),
+        (expanded, "64 KiB"),
     ] {
         let mut invalid = sample_state();
         invalid.search = search;

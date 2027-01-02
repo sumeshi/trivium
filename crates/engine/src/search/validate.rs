@@ -23,10 +23,15 @@ pub fn validate_search_query(input: &str) -> Result<(), String> {
 }
 
 pub(crate) fn validated_tokens(input: &str) -> Result<Vec<SearchToken>, String> {
-    if input.len() > MAX_QUERY_BYTES {
+    validate_search_size(input.len())?;
+    parse_search_query_syntax(input)
+}
+
+pub(crate) fn validate_search_size(bytes: usize) -> Result<(), String> {
+    if bytes > MAX_QUERY_BYTES {
         return Err("Invalid search query: text exceeds the 64 KiB limit.".into());
     }
-    parse_search_query_syntax(input)
+    Ok(())
 }
 
 /// Validate raw tokens before translating annotation predicates into internal scopes.

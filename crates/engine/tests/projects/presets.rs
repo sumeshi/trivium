@@ -1061,6 +1061,30 @@ fn search_scope_unknown_ids_and_ambiguous_source_names_cannot_bind_silently() {
 }
 
 #[test]
+fn preset_search_budgets_the_final_resolved_text_but_keeps_the_original_labels() {
+    let (root, store) = common::workspace();
+    let input = root.path().join("labels.csv");
+    fs::write(&input, "x,Message Field\na,b\n").unwrap();
+    let source = common::import(&store, &input);
+    let path = root.path().join("labels.json");
+
+    // The first scope grows by six bytes and the quoted scope shrinks by six.
+    let prefix = r#"x:ok "Message Field":"#;
+    let search = format!("{prefix}{}", "a".repeat(64 * 1024 - prefix.len()));
+    save_preset(&store, search_payload(source, &path, &search, vec![])).unwrap();
+    let loaded = load_preset(&store, load_payload(Some(source), &path)).unwrap();
+    assert_eq!(loaded.filters.unwrap().search, search);
+
+    let original = fs::read(&path).unwrap();
+    let expanded = format!("x:{}", "a".repeat(64 * 1024 - 2));
+    let mut invalid = search_payload(source, &path, &expanded, vec![]);
+    invalid.allow_overwrite = true;
+    let error = save_preset(&store, invalid).unwrap_err();
+    assert!(error.to_string().contains("64 KiB"), "{error}");
+    assert_eq!(fs::read(&path).unwrap(), original);
+}
+
+#[test]
 fn qualified_search_is_checked_before_replacing_the_preset_file_or_view() {
     let (root, store, source, target, ids) = setup_pair();
     let destination = root.path().join("qualified-search.json");

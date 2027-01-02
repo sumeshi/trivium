@@ -7,7 +7,7 @@ use uuid::Uuid;
 use crate::analysis::group::{MAX_GROUP_LEVELS, MAX_LABEL_BYTES};
 use crate::error::AppError;
 use crate::models::{CellKind, ColumnMeta, SavedGroupPanel, ViewState};
-use crate::ops::query::{QueryFilters, QuerySpec};
+use crate::ops::query::{validate_qualified_search, validate_query_options};
 use crate::storage::setting_revision;
 use crate::store::ProjectsStore;
 
@@ -382,17 +382,12 @@ fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), Ap
             "View condition must be a GUI editor group or null.".into(),
         ));
     }
-    QuerySpec {
-        filters: QueryFilters {
-            search: Some(state.search.clone()),
-            flag_filter: Some(state.flag_filter.clone()),
-            ..Default::default()
-        },
-        sort_direction: Some(state.sort_direction.clone()),
-        ..Default::default()
-    }
-    .validate_filter()?;
-    super::query::validate_qualified_search(&state.search, columns, None)
+    validate_query_options(
+        Some(&state.search),
+        Some(&state.flag_filter),
+        Some(&state.sort_direction),
+    )?;
+    validate_qualified_search(&state.search, columns, None)
 }
 
 /// Returns the new revision, or None if another writer changed the saved view.

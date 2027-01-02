@@ -1,11 +1,10 @@
-use crate::ops::rows::QueryFilters;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::query::{validate_qualified_search, QuerySpec};
+use super::query::{validate_qualified_search, validate_query_options};
 use crate::condition::{eval::validate_filter_snapshot, Node, Op};
 use crate::error::AppError;
 use crate::export::atomic::{validate_destination, write_atomically};
@@ -322,21 +321,13 @@ fn validate_preset(preset: &PresetFile) -> Result<(), AppError> {
             .all(|column| !column.trim().is_empty() && seen.insert(column.to_lowercase()))
     }
     let filters = preset.filters.as_ref();
-    QuerySpec {
-        sort_direction: preset.sort_direction.clone(),
-        filters: QueryFilters {
-            search: filters.map(|filters| filters.search.clone()),
-            flag_filter: filters.map(|filters| filters.flag_filter.clone()),
-            ..Default::default()
-        },
-        ..QuerySpec::default()
-    }
-    .validate_filter()?;
-    validate_filter_snapshot(
-        filters.map(|filters| filters.search.as_str()),
-        preset.condition.as_ref(),
-        &preset.patterns,
+    let search = filters.map(|filters| filters.search.as_str());
+    validate_query_options(
+        search,
+        filters.map(|filters| filters.flag_filter.as_str()),
+        preset.sort_direction.as_deref(),
     )?;
+    validate_filter_snapshot(search, preset.condition.as_ref(), &preset.patterns)?;
     if let Some(filters) = filters {
         if !unique_columns(&filters.search_columns) {
             return Err(AppError::InvalidInput(

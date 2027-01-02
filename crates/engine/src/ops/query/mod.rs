@@ -23,6 +23,7 @@ pub(crate) use result_cache::{cache_after_edit, cache_remove_project};
 pub use result_cache::{clear_result_cache, result_cache_stats, ResultCacheStats};
 pub(super) use sort::source_order;
 pub(crate) use sort::{apply_order, cancellable_order};
+pub(super) use target::validate_query_options;
 pub use target::{QueryFilters, QuerySpec};
 #[cfg(feature = "test-support")]
 pub use test_support::{

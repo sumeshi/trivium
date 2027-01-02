@@ -2,7 +2,7 @@
 
 use std::{
     borrow::Cow,
-    collections::{HashMap, HashSet},
+    collections::{hash_map::Entry, HashMap},
 };
 
 use crate::{
@@ -10,7 +10,8 @@ use crate::{
     import::columns::display_key,
     models::ColumnMeta,
     search::{
-        fold_case, is_tag_scope, search_scopes, trim_search_text, validated_tokens, SearchToken,
+        fold_case, is_tag_scope, search_scopes, trim_search_text, validate_search_size,
+        validated_tokens, SearchToken,
     },
 };
 
@@ -183,23 +184,19 @@ pub(in crate::ops) fn validate_qualified_search(
 ) -> Result<(), AppError> {
     let current = std::cell::OnceCell::new();
     let previous = std::cell::OnceCell::new();
-    let mut checked = HashSet::new();
-    for scope in search_scopes(search) {
-        let column = scope.name;
-        if column.is_empty() || is_tag_scope(column) || !checked.insert(column.to_owned()) {
-            continue;
-        }
+    let resolve = |column: &str| {
+        let unknown = || AppError::InvalidInput(format!("Unknown search column: {column}"));
         let actual = current
             .get_or_init(|| ColumnIndex::new(columns))
             .resolve(column)?
-            .ok_or_else(|| AppError::InvalidInput(format!("Unknown search column: {column}")))?;
+            .ok_or_else(unknown)?;
         let Some(original) = original else {
-            continue;
+            return Ok(actual.id.len());
         };
         let saved = previous
             .get_or_init(|| ColumnIndex::new(original))
             .resolve(column)?
-            .ok_or_else(|| AppError::InvalidInput(format!("Unknown search column: {column}")))?;
+            .ok_or_else(unknown)?;
         let positional =
             actual.id.eq_ignore_ascii_case(column) || saved.id.eq_ignore_ascii_case(column);
         if actual.source_key() != saved.source_key()
@@ -212,8 +209,25 @@ pub(in crate::ops) fn validate_qualified_search(
                 "Preset search column {column} refers to a different source. Use source column names."
             )));
         }
+        Ok(actual.id.len())
+    };
+
+    // Count the same replacements as rewrite_search_scopes without building a
+    // string from preset IDs. A later label can offset an earlier expansion.
+    let search = trim_search_text(search);
+    let mut bytes = search.len();
+    let mut lengths = HashMap::new();
+    for scope in search_scopes(search) {
+        if scope.name.is_empty() || is_tag_scope(scope.name) {
+            continue;
+        }
+        let id_bytes = match lengths.entry(scope.name) {
+            Entry::Occupied(entry) => *entry.get(),
+            Entry::Vacant(entry) => *entry.insert(resolve(scope.name)?),
+        };
+        bytes = bytes - scope.prefix.len() + id_bytes;
     }
-    Ok(())
+    validate_search_size(bytes).map_err(AppError::InvalidInput)
 }
 
 fn same_named_search_source(

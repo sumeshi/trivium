@@ -68,12 +68,6 @@ impl QueryFilters {
             bookmarks: self.bookmarked_only == Some(true),
         })
     }
-
-    fn validate(&self) -> Result<(), AppError> {
-        self.annotation_filter()?;
-        crate::search::validate_search_query(self.search.as_deref().unwrap_or_default())
-            .map_err(AppError::InvalidInput)
-    }
 }
 
 impl QuerySpec {
@@ -98,15 +92,28 @@ impl QuerySpec {
 
     /// Validate options before a metadata/cache fast path can omit resolution.
     pub fn validate_filter(&self) -> Result<(), AppError> {
-        if let Some(direction) = self.sort_direction.as_deref() {
-            if !matches!(direction, "asc" | "desc") {
-                return Err(AppError::InvalidInput(format!(
-                    "Invalid sort direction {direction:?}. Use 'asc' or 'desc'."
-                )));
-            }
-        }
-        self.filters.validate()
+        validate_query_options(
+            self.filters.search.as_deref(),
+            self.filters.flag_filter.as_deref(),
+            self.sort_direction.as_deref(),
+        )
     }
+}
+
+pub(in crate::ops) fn validate_query_options(
+    search: Option<&str>,
+    flag_filter: Option<&str>,
+    sort_direction: Option<&str>,
+) -> Result<(), AppError> {
+    if let Some(direction) = sort_direction {
+        if !matches!(direction, "asc" | "desc") {
+            return Err(AppError::InvalidInput(format!(
+                "Invalid sort direction {direction:?}. Use 'asc' or 'desc'."
+            )));
+        }
+    }
+    flag_mask(flag_filter)?;
+    crate::search::validate_search_query(search.unwrap_or_default()).map_err(AppError::InvalidInput)
 }
 
 const UNFLAGGED: u8 = 8;
