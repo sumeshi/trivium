@@ -1,18 +1,6 @@
 use super::*;
 use serde_json::json;
-use uuid::Uuid;
 
-struct Directory(PathBuf);
-impl Directory {
-    fn new() -> Self {
-        Self(std::env::temp_dir().join(format!("trivium-format-catalog-{}", Uuid::new_v4())))
-    }
-}
-impl Drop for Directory {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 fn custom(id: &str) -> FormatDefinition {
     serde_json::from_value(json!({
         "id": id, "name": "Synthetic marker", "pattern": "MARKER-[0-9]+",
@@ -23,10 +11,11 @@ fn custom(id: &str) -> FormatDefinition {
 
 #[test]
 fn embedded_definitions_are_available_without_any_user_directory() {
-    let directory = Directory::new();
-    let entries = list_formats(&directory.0).unwrap().entries;
+    let workspace = tempfile::tempdir().unwrap();
+    let directory = workspace.path().join("formats");
+    let entries = list_formats(&directory).unwrap().entries;
     assert!(
-        !directory.0.exists(),
+        !directory.exists(),
         "a read must not create a settings directory"
     );
     assert!(entries
@@ -74,18 +63,19 @@ fn embedded_definitions_are_available_without_any_user_directory() {
 
 #[test]
 fn user_definitions_round_trip_update_and_delete_without_touching_builtins() {
-    let directory = Directory::new();
-    let before = list_formats(&directory.0).unwrap().entries;
+    let workspace = tempfile::tempdir().unwrap();
+    let directory = workspace.path().join("formats");
+    let before = list_formats(&directory).unwrap().entries;
     let definition = custom("review-marker");
-    let saved = save_format(&directory.0, &definition, None).unwrap();
+    let saved = save_format(&directory, &definition, None).unwrap();
     assert!(!saved.builtin);
-    let bytes = fs::read(directory.0.join("review-marker.json")).unwrap();
+    let bytes = fs::read(directory.join("review-marker.json")).unwrap();
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["id"],
         "review-marker"
     );
     // A fresh catalog read is also the application-restart path.
-    let reopened = list_formats(&directory.0).unwrap().entries;
+    let reopened = list_formats(&directory).unwrap().entries;
     assert_eq!(reopened.len(), before.len() + 1);
     let saved = reopened
         .iter()
@@ -95,9 +85,9 @@ fn user_definitions_round_trip_update_and_delete_without_touching_builtins() {
     assert_eq!(saved.definition.pattern, "MARKER-[0-9]+");
     let mut updated = definition.clone();
     updated.name = "Revised marker".into();
-    save_format(&directory.0, &updated, Some(&definition)).unwrap();
+    save_format(&directory, &updated, Some(&definition)).unwrap();
     assert_eq!(
-        list_formats(&directory.0)
+        list_formats(&directory)
             .unwrap()
             .entries
             .last()
@@ -107,40 +97,41 @@ fn user_definitions_round_trip_update_and_delete_without_touching_builtins() {
         "Revised marker"
     );
     assert!(matches!(
-        delete_format(&directory.0, &definition),
+        delete_format(&directory, &definition),
         Err(AppError::CatalogRejected(_))
     ));
     assert!(matches!(
-        save_format(&directory.0, &definition, None),
+        save_format(&directory, &definition, None),
         Err(AppError::CatalogRejected(_))
     ));
     assert!(matches!(
-        save_format(&directory.0, &definition, Some(&definition)),
+        save_format(&directory, &definition, Some(&definition)),
         Err(AppError::CatalogRejected(_))
     ));
     assert_eq!(
-        stored_definition(&directory.0.join("review-marker.json"))
+        stored_definition(&directory.join("review-marker.json"))
             .unwrap()
             .as_ref(),
         Some(&updated)
     );
-    delete_format(&directory.0, &updated).unwrap();
+    delete_format(&directory, &updated).unwrap();
     assert!(matches!(
-        save_format(&directory.0, &definition, Some(&updated)),
+        save_format(&directory, &definition, Some(&updated)),
         Err(AppError::CatalogRejected(_))
     ));
     assert_eq!(
-        list_formats(&directory.0).unwrap().entries.len(),
+        list_formats(&directory).unwrap().entries.len(),
         before.len()
     );
-    assert!(!directory.0.join("review-marker.json").exists());
-    delete_format(&directory.0, &updated).unwrap();
+    assert!(!directory.join("review-marker.json").exists());
+    delete_format(&directory, &updated).unwrap();
 }
 
 #[test]
 fn copies_keep_the_builtin_capture_semantics_after_saving_and_reading_back() {
-    let directory = Directory::new();
-    let builtins = list_formats(&directory.0).unwrap().entries;
+    let workspace = tempfile::tempdir().unwrap();
+    let directory = workspace.path().join("formats");
+    let builtins = list_formats(&directory).unwrap().entries;
     for (id, text, expected) in [
         (
             "mac",
@@ -184,8 +175,8 @@ fn copies_keep_the_builtin_capture_semantics_after_saving_and_reading_back() {
         let mut copy = original.clone();
         copy.id = format!("review-{id}-copy");
         copy.name.push_str(" copy");
-        assert!(!save_format(&directory.0, &copy, None).unwrap().builtin);
-        let saved = list_formats(&directory.0)
+        assert!(!save_format(&directory, &copy, None).unwrap().builtin);
+        let saved = list_formats(&directory)
             .unwrap()
             .entries
             .into_iter()
@@ -212,8 +203,9 @@ fn copies_keep_the_builtin_capture_semantics_after_saving_and_reading_back() {
 
 #[test]
 fn changing_a_copied_regex_uses_the_edited_definition() {
-    let directory = Directory::new();
-    let original = list_formats(&directory.0)
+    let workspace = tempfile::tempdir().unwrap();
+    let directory = workspace.path().join("formats");
+    let original = list_formats(&directory)
         .unwrap()
         .entries
         .into_iter()
@@ -225,7 +217,7 @@ fn changing_a_copied_regex_uses_the_edited_definition() {
     edited.name.push_str(" copy");
     edited.pattern = format!("(?:{})", original.pattern);
     let matcher =
-        CompiledFormat::new(&save_format(&directory.0, &edited, None).unwrap().definition).unwrap();
+        CompiledFormat::new(&save_format(&directory, &edited, None).unwrap().definition).unwrap();
     assert_eq!(
         matcher
             .occurrences(r#"Opened "C:\Program Files\Vendor\Logs""#)
@@ -238,15 +230,16 @@ fn changing_a_copied_regex_uses_the_edited_definition() {
 
 #[test]
 fn invalid_replacement_preserves_a_saved_user_definition() {
-    let directory = Directory::new();
+    let workspace = tempfile::tempdir().unwrap();
+    let directory = workspace.path().join("formats");
     let definition = custom("preserved");
-    save_format(&directory.0, &definition, None).unwrap();
-    let path = directory.0.join("preserved.json");
+    save_format(&directory, &definition, None).unwrap();
+    let path = directory.join("preserved.json");
     let original = fs::read(&path).unwrap();
     let mut invalid = definition.clone();
     invalid.pattern = "(?=unsupported-lookahead)".into();
     assert!(matches!(
-        save_format(&directory.0, &invalid, None),
+        save_format(&directory, &invalid, None),
         Err(AppError::CatalogRejected(_))
     ));
     assert_eq!(fs::read(&path).unwrap(), original);
@@ -254,33 +247,34 @@ fn invalid_replacement_preserves_a_saved_user_definition() {
 
 #[test]
 fn builtins_cannot_be_overridden_or_deleted_and_file_identity_is_checked() {
-    let directory = Directory::new();
-    let entries = list_formats(&directory.0).unwrap().entries;
+    let workspace = tempfile::tempdir().unwrap();
+    let directory = workspace.path().join("formats");
+    let entries = list_formats(&directory).unwrap().entries;
     let builtin = entries
         .iter()
         .find(|entry| entry.definition.id == "ipv4")
         .unwrap();
-    assert!(save_format(&directory.0, &builtin.definition, None).is_err());
-    assert!(delete_format(&directory.0, &builtin.definition).is_err());
-    assert!(!directory.0.exists());
-    fs::create_dir_all(&directory.0).unwrap();
+    assert!(save_format(&directory, &builtin.definition, None).is_err());
+    assert!(delete_format(&directory, &builtin.definition).is_err());
+    assert!(!directory.exists());
+    fs::create_dir_all(&directory).unwrap();
     fs::write(
-        directory.0.join("different.json"),
+        directory.join("different.json"),
         serde_json::to_vec(&custom("actual")).unwrap(),
     )
     .unwrap();
-    assert!(list_formats(&directory.0)
+    assert!(list_formats(&directory)
         .unwrap()
         .warnings
         .join(" ")
         .contains("file name"));
-    fs::remove_file(directory.0.join("different.json")).unwrap();
+    fs::remove_file(directory.join("different.json")).unwrap();
     fs::write(
-        directory.0.join("ipv4.json"),
+        directory.join("ipv4.json"),
         serde_json::to_vec(&builtin.definition).unwrap(),
     )
     .unwrap();
-    assert!(list_formats(&directory.0)
+    assert!(list_formats(&directory)
         .unwrap()
         .warnings
         .join(" ")
@@ -289,7 +283,8 @@ fn builtins_cannot_be_overridden_or_deleted_and_file_identity_is_checked() {
 
 #[test]
 fn invalid_and_nonportable_ids_cannot_escape_the_managed_directory() {
-    let directory = Directory::new();
+    let workspace = tempfile::tempdir().unwrap();
+    let directory = workspace.path().join("formats");
     for id in [
         "",
         "../escape",
@@ -304,23 +299,23 @@ fn invalid_and_nonportable_ids_cannot_escape_the_managed_directory() {
     ] {
         assert!(validate_format_id(id).is_err(), "{id:?}");
         assert!(
-            save_format(&directory.0, &custom(id), None).is_err(),
+            save_format(&directory, &custom(id), None).is_err(),
             "{id:?}"
         );
-        assert!(delete_format(&directory.0, &custom(id)).is_err(), "{id:?}");
+        assert!(delete_format(&directory, &custom(id)).is_err(), "{id:?}");
     }
-    assert!(!directory.0.exists());
+    assert!(!directory.exists());
     assert!(validate_format_id("user_ipv4-2").is_ok());
 }
 
 #[test]
 fn malformed_and_oversized_custom_files_are_reported_without_modifying_them() {
-    let directory = Directory::new();
-    fs::create_dir_all(&directory.0).unwrap();
-    let path = directory.0.join("broken.json");
-    save_format(&directory.0, &custom("healthy"), None).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let directory = directory.path();
+    let path = directory.join("broken.json");
+    save_format(directory, &custom("healthy"), None).unwrap();
     fs::write(&path, b"{").unwrap();
-    let catalog = list_formats(&directory.0).unwrap();
+    let catalog = list_formats(directory).unwrap();
     assert!(catalog.entries.iter().any(|entry| entry.builtin));
     assert!(catalog
         .entries
@@ -330,10 +325,10 @@ fn malformed_and_oversized_custom_files_are_reported_without_modifying_them() {
     assert!(catalog.warnings[0].contains("Invalid custom format JSON"));
     assert_eq!(fs::read(&path).unwrap(), b"{");
     fs::write(&path, format!(r#"{{"{}":0}}"#, "x".repeat(4096))).unwrap();
-    let warning = &list_formats(&directory.0).unwrap().warnings[0];
+    let warning = &list_formats(directory).unwrap().warnings[0];
     assert!(warning.contains("unknown field") && warning.len() <= 240);
     fs::write(&path, vec![b' '; MAX_FORMAT_BYTES + 1]).unwrap();
-    assert!(list_formats(&directory.0)
+    assert!(list_formats(directory)
         .unwrap()
         .warnings
         .join(" ")
@@ -346,19 +341,19 @@ fn malformed_and_oversized_custom_files_are_reported_without_modifying_them() {
 
 #[test]
 fn custom_definition_size_limit_accepts_the_exact_boundary_and_rejects_larger_files() {
-    let directory = Directory::new();
-    fs::create_dir_all(&directory.0).unwrap();
-    let path = directory.0.join("boundary-limit.json");
+    let directory = tempfile::tempdir().unwrap();
+    let directory = directory.path();
+    let path = directory.join("boundary-limit.json");
     let mut bytes = serde_json::to_vec(&custom("boundary-limit")).unwrap();
     bytes.resize(MAX_FORMAT_BYTES, b' ');
     fs::write(&path, &bytes).unwrap();
-    let entries = list_formats(&directory.0).unwrap().entries;
+    let entries = list_formats(directory).unwrap().entries;
     assert!(entries
         .iter()
         .any(|entry| entry.definition.id == "boundary-limit"));
     bytes.push(b' ');
     fs::write(&path, &bytes).unwrap();
-    let error = list_formats(&directory.0).unwrap().warnings.join(" ");
+    let error = list_formats(directory).unwrap().warnings.join(" ");
     assert!(error.to_string().contains("256 KiB"), "{error}");
     assert_eq!(
         fs::metadata(&path).unwrap().len(),
@@ -370,18 +365,18 @@ fn custom_definition_size_limit_accepts_the_exact_boundary_and_rejects_larger_fi
 #[test]
 fn managed_directory_and_definition_symlinks_are_rejected() {
     use std::os::unix::fs::symlink;
-    let directory = Directory::new();
-    fs::create_dir_all(&directory.0).unwrap();
-    let outside = directory.0.join("outside");
+    let directory = tempfile::tempdir().unwrap();
+    let directory = directory.path();
+    let outside = directory.join("outside");
     fs::create_dir(&outside).unwrap();
-    let root_link = directory.0.join("linked");
+    let root_link = directory.join("linked");
     symlink(&outside, &root_link).unwrap();
     assert!(matches!(
         save_format(&root_link, &custom("marker"), None),
         Err(AppError::Message(_))
     ));
     assert!(list_formats(&root_link).is_err());
-    let root = directory.0.join("formats");
+    let root = directory.join("formats");
     fs::create_dir(&root).unwrap();
     save_format(&root, &custom("healthy"), None).unwrap();
     let original = outside.join("source.json");
@@ -408,9 +403,8 @@ fn managed_directory_and_definition_symlinks_are_rejected() {
 
 #[test]
 fn nonregular_and_excess_entries_are_skipped_with_warnings() {
-    let directory = Directory::new();
-    let root = &directory.0;
-    fs::create_dir(root).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
     for index in (0..MAX_SKIPPED_DETAILS + 3).rev() {
         fs::create_dir(root.join(format!("bad-{index:03}.json"))).unwrap();
     }
@@ -447,7 +441,8 @@ fn nonregular_and_excess_entries_are_skipped_with_warnings() {
 
 #[test]
 fn checking_capacity_propagates_metadata_errors() {
-    let missing = Directory::new().0.join("missing.json");
+    let directory = tempfile::tempdir().unwrap();
+    let missing = directory.path().join("missing.json");
     assert!(matches!(
         check_capacity(std::iter::once(Ok(missing))),
         Err(AppError::Other(_))
@@ -456,16 +451,17 @@ fn checking_capacity_propagates_metadata_errors() {
 
 #[test]
 fn validation_capture_and_examples_round_trip_as_a_complete_definition_snapshot() {
-    let directory = Directory::new();
+    let workspace = tempfile::tempdir().unwrap();
+    let directory = workspace.path().join("formats");
     let definition: FormatDefinition = serde_json::from_value(json!({
         "id": "exact-ip", "name": "確認用IP",
         "pattern": "(?P<value>2001:db8::1)", "valueGroup": "value", "validation": "ipv6",
         "examples": [{"text": "日本語 2001:db8::1", "values": ["2001:db8::1"]}]
     }))
     .unwrap();
-    let saved = save_format(&directory.0, &definition, None).unwrap();
+    let saved = save_format(&directory, &definition, None).unwrap();
     assert_eq!(saved.definition, definition);
-    let reopened = list_formats(&directory.0).unwrap().entries;
+    let reopened = list_formats(&directory).unwrap().entries;
     let stored = reopened
         .iter()
         .find(|entry| entry.definition.id == "exact-ip")
@@ -478,9 +474,9 @@ fn validation_capture_and_examples_round_trip_as_a_complete_definition_snapshot(
 
 #[test]
 fn unsupported_definition_metadata_is_rejected_without_rewriting_the_file() {
-    let directory = Directory::new();
-    fs::create_dir_all(&directory.0).unwrap();
-    let path = directory.0.join("marker.json");
+    let directory = tempfile::tempdir().unwrap();
+    let directory = directory.path();
+    let path = directory.join("marker.json");
     for property in ["classifier", "classification"] {
         let mut unsupported = serde_json::to_value(custom("marker")).unwrap();
         unsupported[property] = json!({
@@ -489,7 +485,7 @@ fn unsupported_definition_metadata_is_rejected_without_rewriting_the_file() {
         });
         let original = serde_json::to_vec(&unsupported).unwrap();
         fs::write(&path, &original).unwrap();
-        let error = list_formats(&directory.0).unwrap().warnings.join(" ");
+        let error = list_formats(directory).unwrap().warnings.join(" ");
         assert!(error.contains("unknown field"), "{error}");
         assert!(error.contains(property), "{error}");
         assert_eq!(fs::read(&path).unwrap(), original);

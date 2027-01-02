@@ -29,7 +29,7 @@ mod results;
 
 struct Case {
     store: ProjectsStore,
-    root: PathBuf,
+    root: tempfile::TempDir,
     id: uuid::Uuid,
     columns: Vec<String>,
 }
@@ -38,26 +38,13 @@ impl Case {
         Self::new("sample.csv", "CommandLine,Other,Scope\n\"日本語 10.0.0.1,10.0.0.1 and 8.8.8.8\",10.0.0.1,keep\n8.8.8.8,127.0.0.1,drop\n256.1.2.3,,keep\n")
     }
     fn new(name: &str, text: &str) -> Self {
-        let root =
-            std::env::temp_dir().join(format!("trivium-extraction-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let path = root.join(name);
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(name);
         fs::write(&path, text).unwrap();
-        let store = ProjectsStore::new(root.join("store")).unwrap();
-        let meta = create_project(
-            &store,
-            CreateProjectPayload {
-                import_options: None,
-                path: path.to_string_lossy().into(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-
-                preview_token: None,
-            },
-        )
-        .unwrap()
-        .meta;
+        let store = ProjectsStore::new(root.path().join("store")).unwrap();
+        let meta = create_project(&store, CreateProjectPayload::new(path.to_string_lossy()))
+            .unwrap()
+            .meta;
         Self {
             columns: meta
                 .columns
@@ -100,11 +87,6 @@ impl Case {
         assert_eq!(fs::read_dir(self.store.staging_root()).unwrap().count(), 0);
     }
 }
-impl Drop for Case {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
-    }
-}
 fn ipv4() -> FormatDefinition {
     serde_json::from_str(include_str!("../../../../../definitions/formats/ipv4.json")).unwrap()
 }
@@ -138,7 +120,7 @@ fn cancellable() -> jobs::JobGuard {
 #[test]
 fn extracted_csv_is_an_ordinary_queryable_case_with_only_values_and_exact_counts() {
     let case = Case::csv();
-    let original = fs::read(case.root.join("sample.csv")).unwrap();
+    let original = fs::read(case.root.path().join("sample.csv")).unwrap();
     let result = extract_values(&case.store, case.payload(), &JobContext::none()).unwrap();
     assert_eq!(result.meta.total_records, 3);
     assert_eq!(
@@ -173,7 +155,10 @@ fn extracted_csv_is_an_ordinary_queryable_case_with_only_values_and_exact_counts
         result.meta.source_sha256,
         Some(format!("{:x}", Sha256::digest(&bytes)))
     );
-    assert_eq!(fs::read(case.root.join("sample.csv")).unwrap(), original);
+    assert_eq!(
+        fs::read(case.root.path().join("sample.csv")).unwrap(),
+        original
+    );
     case.assert_no_generation_files();
 
     let loaded = load_project(
@@ -309,7 +294,7 @@ fn ordinary_export_and_delete_work_without_an_extract_specific_lifetime_or_pagin
     use crate::ops::export::{export_project, ExportProjectPayload};
     let case = Case::csv();
     let result = extract_values(&case.store, case.payload(), &JobContext::none()).unwrap();
-    let destination = case.root.join("saved.csv");
+    let destination = case.root.path().join("saved.csv");
     let export = |destination: PathBuf| ExportProjectPayload {
         project_id: result.meta.id,
         destination: destination.to_string_lossy().into(),
@@ -433,7 +418,7 @@ fn a_normal_case_named_like_an_extraction_stays_in_recent_and_temporary_cases_su
     let case = Case::new("extract-ipv4-user.csv", "first,second\n10.0.0.1,none\n");
     assert!(!is_temporary_project(&case.store, &case.id));
     let result = extract_values(&case.store, case.payload(), &JobContext::none()).unwrap();
-    let reopened = ProjectsStore::new(case.root.join("store")).unwrap();
+    let reopened = ProjectsStore::new(case.root.path().join("store")).unwrap();
     assert!(reopened.try_find(&result.meta.id).unwrap().is_some());
     assert_eq!(
         list_projects(&reopened)

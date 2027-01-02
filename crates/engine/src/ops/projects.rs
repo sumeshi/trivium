@@ -55,6 +55,19 @@ pub struct CreateProjectPayload {
     pub preview_token: Option<String>,
 }
 
+impl CreateProjectPayload {
+    pub fn new(path: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            description: None,
+            delimiter: None,
+            restore_annotations: None,
+            import_options: None,
+            preview_token: None,
+        }
+    }
+}
+
 /// Column selection confirmed from `preview_import`.
 #[derive(Debug, Deserialize, ts_rs::TS)]
 #[serde(deny_unknown_fields)]

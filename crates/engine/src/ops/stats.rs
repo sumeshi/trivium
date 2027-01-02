@@ -118,25 +118,13 @@ mod tests {
     use crate::ops::rows::QueryFilters;
     #[test]
     fn exact_stats_fail_as_a_whole_and_narrowing_filters_recovers() {
-        let root = std::env::temp_dir().join(format!("trivium-stats-budget-{}", Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        let path = root.join("values.csv");
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("values.csv");
         std::fs::write(&path, "value,scope\na,keep\nb,keep\nc,drop\nd,drop\n").unwrap();
-        let store = ProjectsStore::new(root.clone()).unwrap();
-        let meta = create_project(
-            &store,
-            CreateProjectPayload {
-                import_options: None,
-                path: path.to_string_lossy().into(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-
-                preview_token: None,
-            },
-        )
-        .unwrap()
-        .meta;
+        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+        let meta = create_project(&store, CreateProjectPayload::new(path.to_string_lossy()))
+            .unwrap()
+            .meta;
         let value = meta
             .columns
             .iter()
@@ -189,6 +177,6 @@ mod tests {
             vec!["a", "b"]
         );
         drop(store);
-        std::fs::remove_dir_all(root).unwrap();
+        root.close().unwrap();
     }
 }

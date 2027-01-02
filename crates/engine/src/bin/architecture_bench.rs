@@ -108,18 +108,7 @@ fn run_fixture(fixture: &str) -> Result<()> {
     let mut imported_ids = Vec::new();
     let mut source_sha256 = None;
     let meta = measure("import", || {
-        let summary = create_project(
-            &store,
-            CreateProjectPayload {
-                import_options: None,
-                path: fixture.to_string(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-
-                preview_token: None,
-            },
-        )?;
+        let summary = create_project(&store, CreateProjectPayload::new(fixture))?;
         let digest = summary
             .meta
             .source_sha256

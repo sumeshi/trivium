@@ -48,12 +48,10 @@ fn patch_flag_atomic(
     .response)
 }
 
-struct Fixture(PathBuf);
+struct Fixture(tempfile::TempDir);
 impl Fixture {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("trivium-sqlite-test-{}", Uuid::new_v4()));
-        fs::create_dir_all(&path).unwrap();
-        Self(path)
+        Self(tempfile::tempdir().unwrap())
     }
     fn registered() -> Self {
         let fixture = Self::new();
@@ -67,31 +65,15 @@ impl Fixture {
         let store = ProjectsStore::new(self.path().into()).unwrap();
         let source = self.path().join("events.csv");
         fs::write(&source, csv).unwrap();
-        let project = create_project(
-            &store,
-            CreateProjectPayload {
-                path: source.to_string_lossy().into_owned(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-                import_options: None,
-
-                preview_token: None,
-            },
-        )
-        .unwrap();
+        let project =
+            create_project(&store, CreateProjectPayload::new(source.to_string_lossy())).unwrap();
         (store, project.meta.id)
     }
     fn path(&self) -> &Path {
-        &self.0
+        self.0.path()
     }
     fn flags(&self) -> PathBuf {
-        project_database_path(&self.0)
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        project_database_path(self.path())
     }
 }
 fn entry(flag: &str) -> FlagEntry {

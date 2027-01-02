@@ -105,7 +105,8 @@ mod tests {
     use super::*;
     #[test]
     fn external_rank_index_preserves_query_order_under_small_memory_budget() {
-        let path = std::env::temp_dir().join(format!("trivium-ranks-{}", uuid::Uuid::new_v4()));
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("runs");
         let job = JobContext::none();
         let mut ranks = RowRanks::with_budget(16, &[11, 2, 7, 1], &path, &job, 64).unwrap();
         assert!(matches!(ranks, RowRanks::External { .. }));
@@ -114,6 +115,6 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(found, vec![(1, 3), (2, 1), (7, 2), (11, 0)]);
         drop(ranks);
-        std::fs::remove_dir_all(path).unwrap();
+        directory.close().unwrap();
     }
 }

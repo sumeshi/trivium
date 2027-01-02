@@ -254,10 +254,9 @@ mod tests {
             sync::{Arc, Barrier},
             thread,
         };
-        let root =
-            std::env::temp_dir().join(format!("trivium-publish-race-{}", uuid::Uuid::new_v4()));
-        let store = crate::store::ProjectsStore::new(root.clone()).unwrap();
-        let destination = root.join("shared.csv");
+        let root = tempfile::tempdir().unwrap();
+        let store = crate::store::ProjectsStore::new(root.path().to_owned()).unwrap();
+        let destination = root.path().join("shared.csv");
         let barrier = Arc::new(Barrier::new(2));
         let writers = (0..2)
             .map(|index| {
@@ -305,7 +304,7 @@ mod tests {
                     .starts_with(".trivium-export-")
             })
             .count();
-        fs::remove_dir_all(root).unwrap();
+        root.close().unwrap();
         assert_eq!(
             results.iter().filter(|result| result.is_ok()).count(),
             1,
@@ -325,11 +324,9 @@ mod tests {
     }
     #[test]
     fn destination_created_during_write_requires_confirmation_before_replacement() {
-        let directory =
-            std::env::temp_dir().join(format!("trivium-revalidate-{}", uuid::Uuid::new_v4()));
-        fs::create_dir(&directory).unwrap();
-        let destination = directory.join("output.csv");
-        let store = crate::store::ProjectsStore::new(directory.clone()).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let destination = directory.path().join("output.csv");
+        let store = crate::store::ProjectsStore::new(directory.path().to_owned()).unwrap();
         let result = write_atomically(
             &destination,
             &JobContext::none(),
@@ -348,17 +345,15 @@ mod tests {
             .starts_with("Overwrite confirmation required:"));
         assert_eq!(fs::read(&destination).unwrap(), b"concurrent output");
         assert_eq!(fs::read_dir(&directory).unwrap().count(), 2);
-        fs::remove_dir_all(directory).unwrap();
+        directory.close().unwrap();
     }
     #[test]
     fn cancellation_after_writing_preserves_destination_and_cleans_all_runs() {
         use crate::jobs::{queue_job, request_cancel, JobKind};
-        let directory =
-            std::env::temp_dir().join(format!("trivium-atomic-{}", uuid::Uuid::new_v4()));
-        fs::create_dir(&directory).unwrap();
-        let destination = directory.join("saved.csv");
+        let directory = tempfile::tempdir().unwrap();
+        let destination = directory.path().join("saved.csv");
         fs::write(&destination, b"old destination").unwrap();
-        let store = crate::store::ProjectsStore::new(directory.join("workspace")).unwrap();
+        let store = crate::store::ProjectsStore::new(directory.path().join("workspace")).unwrap();
         let guard = queue_job(JobKind::Export, None).unwrap();
         let id = guard.id();
         let job = JobContext::with_job(guard, None);
@@ -376,6 +371,6 @@ mod tests {
         assert_eq!(result.unwrap_err().to_string(), "Cancelled.");
         assert_eq!(fs::read(&destination).unwrap(), b"old destination");
         assert_eq!(fs::read_dir(&directory).unwrap().count(), 2);
-        fs::remove_dir_all(directory).unwrap();
+        directory.close().unwrap();
     }
 }

@@ -10,9 +10,12 @@ fn a_closed_wal_project_in_a_read_only_directory_needs_no_sidecars() {
         rows::query_project_rows,
     };
 
-    let parent = Fixture::new();
-    let fixture = Fixture(parent.path().join("case #1 ?%23"));
-    fs::create_dir(fixture.path()).unwrap();
+    let fixture = Fixture(
+        tempfile::Builder::new()
+            .prefix("case #1 ?%23")
+            .tempdir()
+            .unwrap(),
+    );
     let (store, id) = fixture.import_csv("event\nlogin\n");
     let dir = store.project_dir(&id);
     let db = store.database_path(&id);

@@ -62,19 +62,11 @@ fn run_fixture(fixture: &str) -> anyhow::Result<()> {
         "  cold=first request in this process with an empty result cache; OS cache not dropped"
     );
 
-    let build_create = || CreateProjectPayload {
-        import_options: None,
-        path: fixture.to_string(),
-        description: None,
-        delimiter: None,
-        restore_annotations: None,
-
-        preview_token: None,
-    };
     let mut imports = Samples::new("import");
     let mut last_id = None;
     for attempt in 0..IMPORT_RUNS {
-        let summary = imports.record(|| create_project(&store, build_create()))?;
+        let summary =
+            imports.record(|| create_project(&store, CreateProjectPayload::new(fixture)))?;
         if attempt + 1 < IMPORT_RUNS {
             delete_project(
                 &store,

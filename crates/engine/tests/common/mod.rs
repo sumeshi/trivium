@@ -58,14 +58,7 @@ pub fn assert_no_partial_case(store: &ProjectsStore) {
 }
 
 pub fn import_payload(path: &Path) -> CreateProjectPayload {
-    CreateProjectPayload {
-        path: path.to_string_lossy().into_owned(),
-        import_options: None,
-        description: None,
-        delimiter: None,
-        restore_annotations: None,
-        preview_token: None,
-    }
+    CreateProjectPayload::new(path.to_string_lossy())
 }
 
 pub fn import(store: &ProjectsStore, path: &Path) -> Uuid {

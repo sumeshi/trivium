@@ -4,15 +4,15 @@ use uuid::Uuid;
 use super::*;
 
 struct Fixture {
-    root: PathBuf,
     store: ProjectsStore,
+    root: tempfile::TempDir,
     preferences: PathBuf,
 }
 impl Fixture {
     fn new(configured: bool) -> Self {
-        let root = std::env::temp_dir().join(format!("trivium-managed-export-{}", Uuid::new_v4()));
-        let preferences = root.join("desktop-preferences");
-        let store = ProjectsStore::new(root.join("workspace")).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let preferences = root.path().join("desktop-preferences");
+        let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
         let store = if configured {
             store.with_preferences_root(preferences.clone())
         } else {
@@ -39,16 +39,11 @@ impl Fixture {
         ]
     }
 }
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
-    }
-}
 
 #[test]
 fn a_directory_is_never_an_output_file_even_with_overwrite_consent() {
     let fixture = Fixture::new(false);
-    let directory = fixture.root.join("exported-files");
+    let directory = fixture.root.path().join("exported-files");
     fs::create_dir(&directory).unwrap();
     for consent in [false, true] {
         let error = validate_destination(&directory, &fixture.store, consent).unwrap_err();
@@ -61,24 +56,16 @@ fn a_directory_is_never_an_output_file_even_with_overwrite_consent() {
 fn existing_outputs_require_a_complete_source_check_but_new_files_do_not() {
     use crate::ops::projects::{create_project, CreateProjectPayload};
     let fixture = Fixture::new(false);
-    let source = fixture.root.join("source.csv");
+    let source = fixture.root.path().join("source.csv");
     fs::write(&source, "id,value\n1,original evidence\n").unwrap();
     let project = create_project(
         &fixture.store,
-        CreateProjectPayload {
-            path: source.to_string_lossy().into_owned(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-            import_options: None,
-
-            preview_token: None,
-        },
+        CreateProjectPayload::new(source.to_string_lossy()),
     )
     .unwrap();
     let empty = fixture.store.project_dir(&Uuid::new_v4());
     fs::create_dir_all(&empty).unwrap();
-    let output = fixture.root.join("output.csv");
+    let output = fixture.root.path().join("output.csv");
     fs::write(&output, b"existing output").unwrap();
 
     assert!(validate_destination(&output, &fixture.store, true).is_ok());
@@ -100,7 +87,7 @@ fn existing_outputs_require_a_complete_source_check_but_new_files_do_not() {
         .unwrap_err()
         .to_string()
         .contains("original evidence file"));
-    let moved = fixture.root.join("moved.csv");
+    let moved = fixture.root.path().join("moved.csv");
     fs::rename(&source, &moved).unwrap();
     assert!(validate_destination(&output, &fixture.store, true).is_ok());
     fs::write(&source, "replacement").unwrap();
@@ -167,7 +154,10 @@ fn hardlink_aliases_cannot_bypass_new_managed_directories_or_preferences() {
     for (index, path) in fixture.managed().into_iter().enumerate() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, b"managed bytes").unwrap();
-        let alias = fixture.root.join(format!("ordinary-output-{index}.csv"));
+        let alias = fixture
+            .root
+            .path()
+            .join(format!("ordinary-output-{index}.csv"));
         fs::hard_link(&path, &alias).unwrap();
         assert!(validate_destination(&alias, &fixture.store, true)
             .unwrap_err()
@@ -181,10 +171,10 @@ fn hardlink_aliases_cannot_bypass_new_managed_directories_or_preferences() {
 fn cli_store_does_not_guess_a_preferences_root_or_block_ordinary_sibling_outputs() {
     let fixture = Fixture::new(false);
     for path in [
-        fixture.root.join("theme.json"),
-        fixture.root.join("themes/user.json"),
+        fixture.root.path().join("theme.json"),
+        fixture.root.path().join("themes/user.json"),
         fixture.preferences.join("appearance/wallpaper.bin"),
-        fixture.root.join("workspace/theme.json"),
+        fixture.root.path().join("workspace/theme.json"),
     ] {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, b"user output").unwrap();
@@ -211,7 +201,7 @@ fn a_configured_preferences_root_protects_only_owned_paths_and_allows_confirmed_
     let fixture = Fixture::new(true);
     for path in [
         fixture.preferences.join("investigation.csv"),
-        fixture.root.join("output.csv"),
+        fixture.root.path().join("output.csv"),
     ] {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, b"ordinary output").unwrap();
@@ -229,7 +219,8 @@ fn a_configured_preferences_root_protects_only_owned_paths_and_allows_confirmed_
 
 #[test]
 fn desktop_layout_detection_protects_parent_preferences_without_blocking_ordinary_stores() {
-    let base = std::env::temp_dir().join(format!("trivium-desktop-detect-{}", Uuid::new_v4()));
+    let directory = tempfile::tempdir().unwrap();
+    let base = directory.path();
 
     let named_root = base.join("named/com.trivium.app");
     fs::create_dir_all(named_root.join("trivium")).unwrap();
@@ -278,7 +269,7 @@ fn desktop_layout_detection_protects_parent_preferences_without_blocking_ordinar
     let output = ordinary_root.join("theme.json");
     fs::write(&output, b"saved output").unwrap();
     assert!(validate_destination(&output, &ordinary_store, true).is_ok());
-    fs::remove_dir_all(base).unwrap();
+    directory.close().unwrap();
 }
 
 #[cfg(unix)]
@@ -288,7 +279,7 @@ fn symlinked_files_and_directory_aliases_preserve_managed_storage() {
     let fixture = Fixture::new(true);
     let formats = fixture.store.formats_dir();
     fs::create_dir_all(&formats).unwrap();
-    let directory_alias = fixture.root.join("format-alias");
+    let directory_alias = fixture.root.path().join("format-alias");
     symlink(&formats, &directory_alias).unwrap();
     assert!(validate_destination(
         &directory_alias.join("new/nested.csv"),
@@ -299,7 +290,7 @@ fn symlinked_files_and_directory_aliases_preserve_managed_storage() {
     fs::create_dir_all(&fixture.preferences).unwrap();
     let setting = fixture.preferences.join("appearance.json");
     fs::write(&setting, b"appearance settings").unwrap();
-    let file_alias = fixture.root.join("export.csv");
+    let file_alias = fixture.root.path().join("export.csv");
     symlink(&setting, &file_alias).unwrap();
     assert!(validate_destination(&file_alias, &fixture.store, true).is_err());
     assert_eq!(fs::read(setting).unwrap(), b"appearance settings");
@@ -312,7 +303,7 @@ fn symlinked_files_and_directory_aliases_preserve_managed_storage() {
 #[test]
 fn parked_selections_do_not_retain_directory_or_file_descriptors() {
     let fixture = Fixture::new(false);
-    let folder = fixture.root.join("descriptor-folder");
+    let folder = fixture.root.path().join("descriptor-folder");
     fs::create_dir(&folder).unwrap();
     let path = folder.join("selected.csv");
     fs::write(&path, b"existing output").unwrap();
@@ -343,7 +334,7 @@ fn parked_selections_do_not_retain_directory_or_file_descriptors() {
 #[test]
 fn unix_selection_identity_is_revalidated_from_metadata_before_publication() {
     let fixture = Fixture::new(false);
-    let folder = fixture.root.join("identity-folder");
+    let folder = fixture.root.path().join("identity-folder");
     fs::create_dir(&folder).unwrap();
     let path = folder.join("result.csv");
     fs::write(&path, b"original").unwrap();
@@ -359,7 +350,7 @@ fn unix_selection_identity_is_revalidated_from_metadata_before_publication() {
     assert_eq!(error.code().as_str(), "invalid_input");
 
     let replacement = SelectedOutput::capture(&path).unwrap();
-    fs::rename(&folder, fixture.root.join("old-folder")).unwrap();
+    fs::rename(&folder, fixture.root.path().join("old-folder")).unwrap();
     fs::create_dir(&folder).unwrap();
     fs::write(&path, b"new directory").unwrap();
     assert!(check(&replacement).is_err());
@@ -372,7 +363,7 @@ fn windows_managed_names_are_protected_before_creation_regardless_of_casing() {
     for path in [
         fixture.preferences.join("THEME.JSON"),
         fixture.preferences.join("THEMES/new.json"),
-        fixture.root.join("workspace/FORMATS/new.json"),
+        fixture.root.path().join("workspace/FORMATS/new.json"),
     ] {
         assert!(
             validate_destination(&path, &fixture.store, true).is_err(),
@@ -386,7 +377,7 @@ fn windows_managed_names_are_protected_before_creation_regardless_of_casing() {
 fn queued_saves_recheck_the_selected_file_and_its_parent_before_publication() {
     use crate::export::write_export_file;
     let fixture = Fixture::new(false);
-    let folder = fixture.root.join("chosen-folder");
+    let folder = fixture.root.path().join("chosen-folder");
     fs::create_dir(&folder).unwrap();
     let path = folder.join("result.json");
 
@@ -429,7 +420,7 @@ fn queued_saves_recheck_the_selected_file_and_its_parent_before_publication() {
     drop(new);
     fs::remove_file(&path).unwrap();
     let moved = grant();
-    fs::rename(&folder, fixture.root.join("moved-folder")).unwrap();
+    fs::rename(&folder, fixture.root.path().join("moved-folder")).unwrap();
     fs::create_dir(&folder).unwrap();
     assert!(write_export_file(&moved, &path, false, b"new output").is_err());
     assert!(!path.exists());

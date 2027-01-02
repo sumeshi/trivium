@@ -162,12 +162,10 @@ fn open_generated<'a, 's>(
     let result = create_temporary_project_with_job(
         store,
         CreateProjectPayload {
-            import_options: None,
-            path: filename.to_owned(),
             description: Some(description),
             delimiter: delimiter.map(str::to_owned),
             restore_annotations: Some(false),
-            preview_token: None,
+            ..CreateProjectPayload::new(filename)
         },
         job,
         |file| write_limited(file, limit, result_too_large, write),

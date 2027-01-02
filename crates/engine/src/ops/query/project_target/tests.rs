@@ -35,19 +35,9 @@ fn input_format_changes_sort_locate_and_filter_without_reusing_old_membership() 
     )
     .unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
-    let meta = create_project(
-        &store,
-        CreateProjectPayload {
-            path: source.to_string_lossy().into_owned(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-            import_options: None,
-            preview_token: None,
-        },
-    )
-    .unwrap()
-    .meta;
+    let meta = create_project(&store, CreateProjectPayload::new(source.to_string_lossy()))
+        .unwrap()
+        .meta;
     let date = &meta.columns[0].id;
     let save = |expected, pattern: &str| {
         save_datetime_format(

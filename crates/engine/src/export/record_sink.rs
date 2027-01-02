@@ -128,9 +128,8 @@ mod tests {
         let expected = [rows[1], rows[2], rows[0]].concat();
         let job = JobContext::none();
         for chunk_size in 1..=encoded.len() {
-            let directory =
-                std::env::temp_dir().join(format!("trivium-records-{}", uuid::Uuid::new_v4()));
-            let mut sorter = ExternalSorter::new(&directory).unwrap();
+            let directory = tempfile::tempdir().unwrap();
+            let mut sorter = ExternalSorter::new(&directory.path().join("runs")).unwrap();
             let mut sink = RecordSink::new(&mut sorter, &[2, 0, 1], &job);
             if json_lines {
                 sink = sink.json_lines();
@@ -151,7 +150,7 @@ mod tests {
                 .write_in_order(&mut output, 3, &job)
                 .unwrap();
             assert_eq!(output, expected, "chunk size {chunk_size}");
-            std::fs::remove_dir_all(directory).unwrap();
+            directory.close().unwrap();
         }
     }
 }

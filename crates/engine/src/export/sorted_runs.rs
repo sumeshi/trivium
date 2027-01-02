@@ -386,7 +386,8 @@ mod tests {
 
     #[test]
     fn oversized_record_is_not_copied_into_the_run_buffer() {
-        let path = std::env::temp_dir().join(format!("trivium-oversized-{}", uuid::Uuid::new_v4()));
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("runs");
         let job = JobContext::none();
         let mut sorter = ExternalSorter::new(&path).unwrap();
         let record = vec![b'x'; RUN_BYTES + 1];
@@ -401,11 +402,12 @@ mod tests {
         );
         assert_eq!(output, record);
         drop(records);
-        std::fs::remove_dir_all(path).unwrap();
+        directory.close().unwrap();
     }
     #[test]
     fn multiple_merge_passes_preserve_every_rank_and_raw_record() {
-        let path = std::env::temp_dir().join(format!("trivium-runs-{}", uuid::Uuid::new_v4()));
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("runs");
         let job = JobContext::none();
         let mut sorter = ExternalSorter::new(&path).unwrap();
         let count = RUN_ROWS * (FAN_IN + 1) + 3;
@@ -422,6 +424,6 @@ mod tests {
         }
         assert_eq!(records.next_rank(&job).unwrap(), None);
         drop(records);
-        std::fs::remove_dir_all(path).unwrap();
+        directory.close().unwrap();
     }
 }
