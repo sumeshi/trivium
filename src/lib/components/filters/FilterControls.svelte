@@ -33,7 +33,7 @@
   const workspace = useWorkspace();
   const {
     hiddenColumns, flagFilter, bookmarkedOnly,
-    isExporting, projectDetail, columnLabels, conditionTree, search, addTagFilter, makeGroupRulesEditable,
+    projectDetail, columnLabels, conditionTree, search, addTagFilter, makeGroupRulesEditable,
   } = workspace;
 
   export let extractPending: ExtractPending | null = null;
@@ -43,6 +43,7 @@
   export let groupSession: GroupPanelSettings | null = null;
   export let groupReady = true;
   export let analysisBusy = false;
+  export let exportBusy = false;
   export let resultReady = true;
   export let jumpToGroupOccurrence: (jump: RowJump) => Promise<boolean | undefined> = async () => undefined;
 
@@ -425,8 +426,8 @@
       bind:open={columnsOpen} on:open={requestPopover}
       on:change={event => hiddenColumns.set(event.detail)} />
 
-    <button type="button" class="tool-button export-button" on:click={() => !$isExporting && dispatch('export')} aria-disabled={$isExporting}
-      aria-label={$isExporting ? 'Exporting rows' : 'Export rows'} title={$isExporting ? 'Exporting rows…' : 'Export rows to CSV'} aria-busy={$isExporting}>
+    <button type="button" class="tool-button export-button" on:click={() => !exportBusy && dispatch('export')} aria-disabled={exportBusy}
+      aria-label={exportBusy ? 'Exporting rows' : 'Export rows'} title={exportBusy ? 'Exporting rows…' : 'Export rows to CSV'} aria-busy={exportBusy}>
       <Icon name="save" />
     </button>
     </div>

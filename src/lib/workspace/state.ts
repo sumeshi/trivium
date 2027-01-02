@@ -134,8 +134,6 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
   };
   const querySignature = (...args: Parameters<typeof prepareQuery>) => prepareQuery(...args).signature;
 
-  const isExporting = writable(false);
-
   /** Current screen generation. Bumped on project changes and on unmount. */
   const viewGeneration = writable(0);
 
@@ -602,7 +600,6 @@ export function createWorkspaceState(notifyError = queueSaveError, tabName?: (id
     querySignature,
     sortKey,
     sortDirection,
-    isExporting,
     rowsCache,
     viewGeneration,
     pendingPageCount,

@@ -91,7 +91,7 @@
   provideWorkspace(workspace);
   const {
     goBack, goForward, historyRestore, setHistoryProject, projectDetail: projectDetailStore, backend: backendStore,
-    visibleColumns, columnLabels, isExporting,
+    visibleColumns, columnLabels,
     totalRows, totalFilteredRows, resultStatus, queryError,
     expandedCell, memoEditor, scrollLeft, pendingJump,
     bodyScrollEl, currentProjectId,
@@ -119,7 +119,6 @@
 
   let exportSnapshot: (ExportSnapshot & { checkAnnotations: () => void }) | null = null;
   let exportStage: 'destination' | 'running' | null = null;
-  $: isExporting.set(exportStage !== null || exportPending);
 
   let destroyed = false;
   let closePrepared = false;
@@ -400,9 +399,7 @@
    * Debounced search input or later edits must not change the exported rows.
    */
   const openExportDialog = () => {
-    if (!projectDetail || closing || exportStage !== null || get(isExporting)) {
-      return;
-    }
+    if (!projectDetail || closing || exportStage !== null || exportPending) return;
     filterUpdates.flush();
     const rows = workspace.captureRows(get(selectedCount) ? 'selection' : 'filtered');
     if (typeof rows === 'string') {
@@ -425,7 +422,7 @@
   };
 
   const runExport = async (options: ExportOptions) => {
-    if (closing || exportStage !== null || get(isExporting)) return;
+    if (closing || exportStage !== null || exportPending) return;
     const snapshot = exportSnapshot;
     exportSnapshot = null;
     if (!snapshot || !projectDetail) {
@@ -497,7 +494,7 @@
 <section class="project-view" inert={!initialized} aria-busy={!initialized}
   style={`--filter-status-height: ${Math.max(26, filterStatusHeight)}px;`}>
   <FilterControls bind:this={filterControls}
-    {extractPending} {extractError} {analysisBusy}
+    {extractPending} {extractError} {analysisBusy} exportBusy={exportStage !== null || exportPending}
     extractSession={session?.projectId === projectDetail.project.meta.id ? session.extractPanel ?? null : null}
     analysisSession={session?.projectId === projectDetail.project.meta.id ? session.analysisInputs ?? null : null}
     groupSession={groupRestore}
