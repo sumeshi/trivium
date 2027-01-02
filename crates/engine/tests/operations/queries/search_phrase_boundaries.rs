@@ -1,6 +1,6 @@
 //! A phrase must occur in one source cell; row-wide AND may span cells.
-use crate::bound_eval;
-use bound_eval::{eval, search_to_node};
+use super::{assert_search_and_condition, query};
+use crate::bound_eval::{eval, search_to_node};
 use trivium_engine::ops::rows::QueryFilters;
 
 use std::{collections::HashMap, fs};
@@ -16,7 +16,7 @@ use trivium_engine::{
     ops::{
         bulk::{bulk_preview, bulk_update, BulkAnnotatePayload},
         export::{export_project, ExportProjectPayload},
-        rows::{query_project_rows_with_projection, resolve_target, QueryRowsPayload, QuerySpec},
+        rows::{query_project_rows_with_projection, QueryRowsPayload, QuerySpec},
     },
     storage::load_flags,
     store::ProjectsStore,
@@ -83,7 +83,6 @@ fn phrase_boundaries_negation_and_selected_scope_share_the_prepared_query() {
         .into(),
     ])
     .unwrap();
-    let columns = vec!["first".into(), "second".into(), "hidden".into()];
     for (query, expected) in [
         ("\"failed login\"", vec![1, 2, 4]),
         ("failed login", vec![0, 1, 2, 3, 4, 5]),
@@ -97,26 +96,7 @@ fn phrase_boundaries_negation_and_selected_scope_share_the_prepared_query() {
         (r#"" login""#, vec![1, 2, 3, 4]),
         (r#"-second:" login""#, vec![0, 1, 4, 5, 6, 7, 8]),
     ] {
-        for converted in [false, true] {
-            let spec = common::filtered(QueryFilters {
-                search: (!converted).then(|| query.into()),
-                condition: if converted {
-                    search_to_node(query).unwrap()
-                } else {
-                    None
-                },
-                ..Default::default()
-            });
-            let target = resolve_target(
-                &frame,
-                &spec,
-                &columns,
-                &HashMap::new(),
-                &JobContext::none(),
-            )
-            .unwrap();
-            assert_eq!(target.filtered, expected, "{spec:?}");
-        }
+        assert_search_and_condition(&frame, query, None, &expected);
     }
     for (scope, expected) in [
         (None, vec![1, 2, 4]),
@@ -125,52 +105,29 @@ fn phrase_boundaries_negation_and_selected_scope_share_the_prepared_query() {
         (Some(vec!["first".into()]), vec![1]),
         (Some(vec!["hidden".into()]), vec![4]),
     ] {
-        let spec = common::filtered(QueryFilters {
+        let filters = QueryFilters {
             condition: Some(unscoped(Op::Contains, "failed login", false)),
             search_columns: scope,
             ..Default::default()
-        });
-        let target = resolve_target(
-            &frame,
-            &spec,
-            &columns,
-            &HashMap::new(),
-            &JobContext::none(),
-        )
-        .unwrap();
-        assert_eq!(target.filtered, expected, "{spec:?}");
+        };
+        assert_eq!(
+            query(&frame, &HashMap::new(), filters.clone()).filtered,
+            expected,
+            "{filters:?}"
+        );
     }
-    let explicit = common::filtered(QueryFilters {
-        search: Some("second:\"failed login\"".into()),
+    let explicit = QueryFilters {
+        search: Some(r#"second:"failed login""#.into()),
         search_columns: Some(vec!["first".into()]),
         ..Default::default()
-    });
-    assert_eq!(
-        resolve_target(
-            &frame,
-            &explicit,
-            &columns,
-            &HashMap::new(),
-            &JobContext::none()
-        )
-        .unwrap()
-        .filtered,
-        [2]
-    );
-    let joined_regex = common::filtered(QueryFilters {
+    };
+    assert_eq!(query(&frame, &HashMap::new(), explicit).filtered, [2]);
+    let joined_regex = QueryFilters {
         condition: Some(unscoped(Op::Regex, "^failed login", false)),
         ..Default::default()
-    });
+    };
     assert_eq!(
-        resolve_target(
-            &frame,
-            &joined_regex,
-            &columns,
-            &HashMap::new(),
-            &JobContext::none()
-        )
-        .unwrap()
-        .filtered,
+        query(&frame, &HashMap::new(), joined_regex).filtered,
         [0, 1, 4]
     );
 }

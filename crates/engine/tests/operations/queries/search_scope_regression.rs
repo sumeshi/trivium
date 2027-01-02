@@ -1,12 +1,9 @@
-use crate::bound_eval;
-use bound_eval::search_to_node;
-
-use std::collections::HashMap;
-
+use super::{assert_search_and_condition, query};
+use crate::bound_eval::search_to_node;
 use polars::prelude::*;
+use std::collections::HashMap;
 use trivium_engine::{
-    jobs::JobContext,
-    ops::rows::{resolve_target, QueryFilters},
+    ops::rows::QueryFilters,
     search::{tokenize_search_query, SearchToken},
 };
 
@@ -96,7 +93,6 @@ fn mixed_or_scopes_find_expected_rows_in_search_and_converted_conditions() {
         .into(),
     ])
     .unwrap();
-    let columns = vec!["host".into(), "user".into(), "command".into()];
     for (query, expected) in [
         ("host:ws01 | user:bob powershell", vec![0, 1, 4]),
         ("host:ws01 | user:\"bob smith\" powershell", vec![0, 4]),
@@ -124,26 +120,7 @@ fn mixed_or_scopes_find_expected_rows_in_search_and_converted_conditions() {
             vec![0, 1, 2, 4, 5],
         ),
     ] {
-        for spec in [
-            crate::common::filtered(QueryFilters {
-                search: Some(query.into()),
-                ..Default::default()
-            }),
-            crate::common::filtered(QueryFilters {
-                condition: Some(search_to_node(query).unwrap().expect("condition tree")),
-                ..Default::default()
-            }),
-        ] {
-            let actual = resolve_target(
-                &frame,
-                &spec,
-                &columns,
-                &HashMap::new(),
-                &JobContext::none(),
-            )
-            .unwrap();
-            assert_eq!(actual.filtered, expected, "query: {query}; spec: {spec:?}");
-        }
+        assert_search_and_condition(&frame, query, None, &expected);
     }
 }
 
@@ -155,8 +132,7 @@ fn unscoped_conditions_use_the_selected_search_columns() {
         Series::new("command".into(), ["notepad", "notepad", "powershell"]).into(),
     ])
     .unwrap();
-    let columns = vec!["host".into(), "user".into(), "command".into()];
-    let query = "host:ws01 | user:bob powershell";
+    let text = "host:ws01 | user:bob powershell";
 
     for (scope, expected) in [
         (None, vec![0, 1, 2]),
@@ -165,41 +141,16 @@ fn unscoped_conditions_use_the_selected_search_columns() {
         (Some(vec!["COMMAND".to_owned()]), vec![0, 2]),
         (Some(vec!["host".to_owned()]), vec![0, 1]),
     ] {
-        for converted in [false, true] {
-            let spec = crate::common::filtered(QueryFilters {
-                search: (!converted).then(|| query.into()),
-                search_columns: scope.clone(),
-                condition: converted
-                    .then(|| search_to_node(query).unwrap().expect("condition tree")),
-                ..Default::default()
-            });
-            let actual = resolve_target(
-                &frame,
-                &spec,
-                &columns,
-                &HashMap::new(),
-                &JobContext::none(),
-            )
-            .unwrap();
-            assert_eq!(actual.filtered, expected, "spec: {spec:?}");
-        }
+        assert_search_and_condition(&frame, text, scope, &expected);
     }
 
     // A scoped search must not prevent an unscoped structured condition from
     // requesting the same joined text as an unscoped search-bar term.
-    let spec = crate::common::filtered(QueryFilters {
+    let filters = QueryFilters {
         search: Some("user:bob".into()),
         search_columns: Some(vec!["command".into()]),
         condition: search_to_node("powershell").unwrap(),
         ..Default::default()
-    });
-    let actual = resolve_target(
-        &frame,
-        &spec,
-        &columns,
-        &HashMap::new(),
-        &JobContext::none(),
-    )
-    .unwrap();
-    assert_eq!(actual.filtered, vec![2]);
+    };
+    assert_eq!(query(&frame, &HashMap::new(), filters).filtered, [2]);
 }

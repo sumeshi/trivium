@@ -1,35 +1,15 @@
-use crate::bound_eval;
-use bound_eval::search_to_node;
-use trivium_engine::annotation::AnnotationPatch;
-use trivium_engine::ops::rows::QueryFilters;
-
+use super::{assert_matches_general, columns, query};
+use crate::{bound_eval::search_to_node, common};
 use std::collections::HashMap;
 
 use polars::prelude::*;
 use trivium_engine::{
+    annotation::AnnotationPatch,
     condition::{Condition, Group, GroupKind, Node, Op},
     jobs::{queue_job, request_cancel, JobContext, JobKind},
     models::FlagEntry,
-    ops::rows::{resolve_target, QuerySpec},
+    ops::rows::{resolve_target, QueryFilters},
 };
-
-fn general(node: Node) -> Node {
-    Node::Group(Group {
-        kind: GroupKind::And,
-        children: vec![Node::Group(Group {
-            kind: GroupKind::Or,
-            children: vec![node],
-        })],
-    })
-}
-
-fn columns(frame: &DataFrame) -> Vec<String> {
-    frame
-        .get_column_names()
-        .into_iter()
-        .map(ToString::to_string)
-        .collect()
-}
 
 fn entry(flag: &str, bookmarked: bool) -> FlagEntry {
     FlagEntry {
@@ -73,7 +53,7 @@ fn simple_and_or_matches_general_evaluation_with_scopes_and_null_chunks() {
         (4, entry("safe", false)),
         (7, entry("critical", true)),
     ]);
-    for search in [
+    let nodes = [
         "powershell event",
         "powershell event -missing",
         "powershell|event",
@@ -85,61 +65,46 @@ fn simple_and_or_matches_general_evaluation_with_scopes_and_null_chunks() {
         "\"powershell event\"|ΟΣ",
         "ς|i",
         "powershell|event foo",
-        "@tag:review event",
+    ]
+    .map(|search| search_to_node(search).unwrap().unwrap());
+    for (scope, tag_rows) in [
+        (None, &[0, 7][..]),
+        (Some(vec![]), &[0, 7]),
+        (Some(vec!["first".into()]), &[]),
+        (Some(vec!["second".into()]), &[0, 7]),
     ] {
-        let node = (!search.starts_with("@tag:")).then(|| search_to_node(search).unwrap().unwrap());
-        for scope in [
-            None,
-            Some(vec![]),
-            Some(vec!["first".into()]),
-            Some(vec!["second".into()]),
+        for (flag_filter, bookmarked_only) in [
+            (None, None),
+            (Some("critical"), None),
+            (Some("none"), None),
+            (None, Some(true)),
         ] {
-            for (flag_filter, bookmarked_only) in [
-                (None, None),
-                (Some("critical"), None),
-                (Some("none"), None),
-                (None, Some(true)),
-            ] {
-                let query = |condition| {
-                    resolve_target(
-                        &frame,
-                        &crate::common::filtered(QueryFilters {
-                            condition: Some(condition),
-                            search_columns: scope.clone(),
-                            flag_filter: flag_filter.map(ToString::to_string),
-                            bookmarked_only,
-                            ..Default::default()
-                        }),
-                        &columns(&frame),
-                        &flags,
-                        &JobContext::none(),
-                    )
-                    .unwrap()
-                };
-                if let Some(node) = &node {
-                    assert_eq!(
-                        query(node.clone()),
-                        query(general(node.clone())),
-                        "{search}, {scope:?}, {flag_filter:?}"
-                    );
-                } else {
-                    let result = resolve_target(
-                        &frame,
-                        &crate::common::filtered(QueryFilters {
-                            search: Some(search.into()),
-                            search_columns: scope.clone(),
-                            flag_filter: flag_filter.map(ToString::to_string),
-                            bookmarked_only,
-                            ..Default::default()
-                        }),
-                        &columns(&frame),
-                        &flags,
-                        &JobContext::none(),
-                    )
-                    .unwrap();
-                    assert!(result.filtered.iter().all(|row| flags.contains_key(row)));
-                }
+            let filters = QueryFilters {
+                search_columns: scope.clone(),
+                flag_filter: flag_filter.map(ToString::to_string),
+                bookmarked_only,
+                ..Default::default()
+            };
+            for node in &nodes {
+                assert_matches_general(&frame, &flags, node, filters.clone());
             }
+            let expected = if flag_filter == Some("none") {
+                &[]
+            } else {
+                tag_rows
+            };
+            let tagged = query(
+                &frame,
+                &flags,
+                QueryFilters {
+                    search: Some("@tag:review event".into()),
+                    ..filters
+                },
+            );
+            assert_eq!(
+                tagged.filtered, expected,
+                "{scope:?}, {flag_filter:?}, {bookmarked_only:?}"
+            );
         }
     }
     for kind in [GroupKind::And, GroupKind::Or] {
@@ -147,20 +112,7 @@ fn simple_and_or_matches_general_evaluation_with_scopes_and_null_chunks() {
             kind,
             children: vec![],
         });
-        let query = |condition| {
-            resolve_target(
-                &frame,
-                &crate::common::filtered(QueryFilters {
-                    condition: Some(condition),
-                    ..Default::default()
-                }),
-                &columns(&frame),
-                &flags,
-                &JobContext::none(),
-            )
-            .unwrap()
-        };
-        assert_eq!(query(node.clone()), query(general(node)));
+        assert_matches_general(&frame, &flags, &node, QueryFilters::default());
     }
 }
 
@@ -178,20 +130,7 @@ fn typed_columns_keep_the_general_text_adapter() {
         "number:8 text:powershell",
     ] {
         let node = search_to_node(search).unwrap().unwrap();
-        let query = |condition| {
-            resolve_target(
-                &frame,
-                &crate::common::filtered(QueryFilters {
-                    condition: Some(condition),
-                    ..Default::default()
-                }),
-                &columns(&frame),
-                &HashMap::new(),
-                &JobContext::none(),
-            )
-            .unwrap()
-        };
-        assert_eq!(query(node.clone()), query(general(node)));
+        assert_matches_general(&frame, &HashMap::new(), &node, QueryFilters::default());
     }
 }
 
@@ -200,36 +139,24 @@ fn no_eligible_rows_still_validate_conditions_and_observe_cancellation() {
     let frame =
         DataFrame::new_infer_height(vec![Series::new("text".into(), ["powershell event"]).into()])
             .unwrap();
-    for node in [
-        Node::Condition(Condition {
-            column: "missing".into(),
-            op: Op::Contains,
-            values: vec!["x".into()],
-            negated: false,
-        }),
-        Node::Condition(Condition {
-            column: "text".into(),
-            op: Op::Regex,
-            values: vec!["[".into()],
-            negated: false,
-        }),
-        Node::Condition(Condition {
-            column: "text".into(),
-            op: Op::Gt,
-            values: vec!["invalid bound".into()],
-            negated: false,
-        }),
+    for (column, op, value) in [
+        ("missing", Op::Contains, "x"),
+        ("text", Op::Regex, "["),
+        ("text", Op::Gt, "invalid bound"),
     ] {
+        let node = Node::Condition(Condition {
+            column: column.into(),
+            op,
+            values: vec![value.into()],
+            negated: false,
+        });
         assert!(resolve_target(
             &frame,
-            &QuerySpec {
-                filters: QueryFilters {
-                    condition: Some(node),
-                    flag_filter: Some("critical".into()),
-                    ..Default::default()
-                },
+            &common::filtered(QueryFilters {
+                condition: Some(node),
+                flag_filter: Some("critical".into()),
                 ..Default::default()
-            },
+            }),
             &columns(&frame),
             &HashMap::new(),
             &JobContext::none()
@@ -240,7 +167,7 @@ fn no_eligible_rows_still_validate_conditions_and_observe_cancellation() {
     request_cancel(guard.info().id);
     let result = resolve_target(
         &frame,
-        &crate::common::filtered(QueryFilters {
+        &common::filtered(QueryFilters {
             search: Some("-missing event".into()),
             flag_filter: Some("critical".into()),
             ..Default::default()
@@ -260,10 +187,10 @@ fn annotation_prefilter_keeps_source_ids_and_tags_across_reader_batches() {
     let path = directory.path().join("input.csv");
     std::fs::write(&path, format!("text\n{}", "event\n".repeat(16_400))).unwrap();
     let store = ProjectsStore::new(directory.path().join("cases")).unwrap();
-    let id = crate::common::import(&store, &path);
+    let id = common::import(&store, &path);
     let expected = vec![8191, 8192, 16_384];
     for index in &expected {
-        crate::common::annotate(
+        common::annotate(
             &store,
             id,
             *index,
@@ -283,10 +210,10 @@ fn annotation_prefilter_keeps_source_ids_and_tags_across_reader_batches() {
         Some("-missing|-absent"),
     ] {
         for (flag_filter, bookmarked_only) in [(Some("critical"), None), (None, Some(true))] {
-            let result = crate::common::page(
+            let result = common::page(
                 &store,
                 id,
-                crate::common::filtered(QueryFilters {
+                common::filtered(QueryFilters {
                     search: search.map(ToString::to_string),
                     flag_filter: flag_filter.map(ToString::to_string),
                     bookmarked_only,
@@ -298,14 +225,7 @@ fn annotation_prefilter_keeps_source_ids_and_tags_across_reader_batches() {
             assert_eq!(result.total_filtered_rows, 3);
             assert_eq!(result.annotated_filtered, 3);
             assert_eq!(result.annotated_total, 3);
-            assert_eq!(
-                result
-                    .rows
-                    .iter()
-                    .map(|row| row.row_index)
-                    .collect::<Vec<_>>(),
-                expected
-            );
+            assert_eq!(common::row_ids(&result), expected);
         }
     }
 }
@@ -315,7 +235,7 @@ fn typed_equality_and_its_complement_keep_json_types_and_absent_fields_distinct(
     use serde_json::json;
     use trivium_engine::ops::rows::query_project_rows;
 
-    let (root, store) = crate::common::workspace();
+    let (root, store) = common::workspace();
     let path = root.path().join("values.jsonl");
     std::fs::write(
         &path,
@@ -327,8 +247,8 @@ fn typed_equality_and_its_complement_keep_json_types_and_absent_fields_distinct(
 "#,
     )
     .unwrap();
-    let id = crate::common::import(&store, &path);
-    let column = &crate::common::column_ids(&store, id)["/v"];
+    let id = common::import(&store, &path);
+    let column = &common::column_ids(&store, id)["/v"];
     let text = |op: &str| json!({"column":column, "op":op, "values":["1"]});
     let kind =
         |negated| json!({"column":column, "op":"kind", "values":["string"], "negated":negated});
@@ -343,13 +263,6 @@ fn typed_equality_and_its_complement_keep_json_types_and_absent_fields_distinct(
             "projectId": id, "condition": {"kind": join, "children":children}
         });
         let result = query_project_rows(&store, serde_json::from_value(payload).unwrap()).unwrap();
-        assert_eq!(
-            result
-                .rows
-                .iter()
-                .map(|row| row.row_index)
-                .collect::<Vec<_>>(),
-            expected
-        );
+        assert_eq!(common::row_ids(&result), expected);
     }
 }

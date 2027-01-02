@@ -134,11 +134,6 @@ fn contains_matches_reference_across_offsets_and_repeated_prefixes() {
 fn column_scan_matches_row_evaluation_across_chunks_scopes_and_negation() {
     use polars::prelude::*;
     use std::collections::HashMap;
-    use trivium_engine::{
-        condition::{Group, GroupKind},
-        jobs::JobContext,
-        ops::rows::resolve_target,
-    };
 
     let mut first = Series::new("first".into(), [Some("failed"), None, Some("failed login")]);
     first
@@ -155,7 +150,6 @@ fn column_scan_matches_row_evaluation_across_chunks_scopes_and_negation() {
         ))
         .unwrap();
     let frame = DataFrame::new_infer_height(vec![first.into(), second.into()]).unwrap();
-    let columns = vec!["first".into(), "second".into()];
     for column in ["", "first", "SECOND"] {
         for values in [
             vec![],
@@ -177,29 +171,15 @@ fn column_scan_matches_row_evaluation_across_chunks_scopes_and_negation() {
                     Some(vec!["first".into()]),
                     Some(vec!["second".into()]),
                 ] {
-                    let query = |condition| {
-                        resolve_target(
-                            &frame,
-                            &crate::common::filtered(QueryFilters {
-                                condition: Some(condition),
-                                search_columns: scope.clone(),
-                                ..Default::default()
-                            }),
-                            &columns,
-                            &HashMap::new(),
-                            &JobContext::none(),
-                        )
-                        .unwrap()
-                    };
-                    // A nested group uses the general row evaluator.
-                    let reference = query(Node::Group(Group {
-                        kind: GroupKind::And,
-                        children: vec![Node::Group(Group {
-                            kind: GroupKind::Or,
-                            children: vec![node.clone()],
-                        })],
-                    }));
-                    assert_eq!(query(node.clone()), reference, "{node:?}, scope={scope:?}");
+                    super::assert_matches_general(
+                        &frame,
+                        &HashMap::new(),
+                        &node,
+                        QueryFilters {
+                            search_columns: scope,
+                            ..Default::default()
+                        },
+                    );
                 }
             }
         }
