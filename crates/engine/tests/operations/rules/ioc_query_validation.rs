@@ -220,6 +220,69 @@ fn invalid_ioc_queries_cannot_replace_saved_rules_or_mutate_annotations() {
 }
 
 #[test]
+fn ioc_query_size_checks_use_the_final_column_names() {
+    const LIMIT: usize = 64 * 1024;
+    let f = Fixture::with_csv("message_field,x\nnotepad,ok\ncmd,ok\n");
+    let dir = f.store.project_dir(&f.id);
+    let saved = load_setting_bytes(&dir, "iocs").unwrap().unwrap();
+    let expected = load_ioc_entries(&dir).unwrap();
+    let query = format!("x:{}", "a".repeat(LIMIT - 2));
+    let error = save_iocs(
+        &f.store,
+        SaveIocsPayload {
+            project_id: f.id,
+            expected: expected.clone().into(),
+            entries: vec![rule(&query)],
+        },
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("64 KiB"), "{error}");
+    assert_eq!(load_setting_bytes(&dir, "iocs").unwrap().unwrap(), saved);
+
+    let source = f.root.path().join("rules.csv");
+    fs::write(
+        &source,
+        format!("flag,tag,query,column,value\ncritical,review,{query},,\n"),
+    )
+    .unwrap();
+    let error = import_iocs(
+        &f.store,
+        ImportIocsPayload {
+            project_id: f.id,
+            expected: expected.into(),
+            path: source.to_string_lossy().into(),
+        },
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("64 KiB"), "{error}");
+    assert_eq!(load_setting_bytes(&dir, "iocs").unwrap().unwrap(), saved);
+
+    // Expanding c000001 adds six bytes, then replacing c000002 removes six.
+    let prefix = "c000001:ok c000002:";
+    let value = "a".repeat(LIMIT - prefix.len());
+    let destination = f.root.path().join("portable.csv");
+    let export = |query: &str, allow_overwrite| {
+        export_iocs(
+            &f.store,
+            ExportIocsPayload {
+                project_id: f.id,
+                entries: Some(vec![rule(query)]),
+                destination: destination.to_string_lossy().into(),
+                allow_overwrite,
+            },
+        )
+    };
+    export(&format!("{prefix}{value}"), false).unwrap();
+    let (_, rows) = common::read_csv(&destination);
+    assert_eq!(rows[0][2], format!("message_field:ok x:{value}"));
+
+    let original = fs::read(&destination).unwrap();
+    let error = export(&query, true).unwrap_err();
+    assert!(error.to_string().contains("64 KiB"), "{error}");
+    assert_eq!(fs::read(&destination).unwrap(), original);
+}
+
+#[test]
 fn unknown_and_ambiguous_ioc_scopes_fail_before_saving_or_exporting() {
     let f = Fixture::with_csv(
         "command,Host Name,line,line\nnotepad,alpha,left,right\ncmd,beta,left,right\n",

@@ -13,9 +13,7 @@ pub(crate) use tags::{
 };
 pub use tokenize::{tokenize_search_query, SearchToken};
 pub use validate::validate_search_query;
-pub(crate) use validate::{
-    parse_search_query_syntax, validate_search_size, validated_tokens, MAX_QUERY_BYTES,
-};
+pub(crate) use validate::{parse_search_query_syntax, validate_search_size, validated_tokens};
 
 pub(crate) fn trim_search_text(value: &str) -> &str {
     value.trim_matches(|ch: char| ch.is_whitespace() || ch == '\u{feff}')

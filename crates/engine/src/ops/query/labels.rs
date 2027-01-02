@@ -149,31 +149,44 @@ impl<'a> ColumnIndex<'a> {
 
 fn rewrite_scopes(input: &str, columns: &[ColumnMeta]) -> Result<String, AppError> {
     let index = std::cell::OnceCell::new();
-    rewrite_search_scopes(input, |scope, _quoted| {
+    let mut output = String::with_capacity(input.len());
+    rewrite_search_scopes(input, Some(&mut output), |scope, _quoted| {
         index
             .get_or_init(|| ColumnIndex::new(columns))
             .resolve(scope)
             .map(|column| column.map(|column| column.id.as_str()))
-    })
+    })?;
+    Ok(output)
 }
 
-/// Replace only explicit field names. Quotes, values, whitespace, negation and OR
-/// syntax remain byte-for-byte as entered.
-pub(in crate::ops) fn rewrite_search_scopes<'a>(
-    input: &str,
-    mut rewrite: impl FnMut(&str, bool) -> Result<Option<&'a str>, AppError>,
-) -> Result<String, AppError> {
-    let mut output = String::with_capacity(input.len());
+/// Check the bytes actually emitted, even when only validating a saved query.
+/// An early expansion can be offset by a shorter name later in the input.
+pub(in crate::ops) fn rewrite_search_scopes<'q, 'a>(
+    input: &'q str,
+    mut output: Option<&mut String>,
+    mut rewrite: impl FnMut(&'q str, bool) -> Result<Option<&'a str>, AppError>,
+) -> Result<(), AppError> {
+    let mut bytes = 0;
+    let mut emit = |text: &str| {
+        bytes += text.len();
+        validate_search_size(bytes).map_err(AppError::InvalidInput)?;
+        if let Some(out) = &mut output {
+            out.push_str(text);
+        }
+        Ok(())
+    };
     let mut copied = 0;
     for scope in search_scopes(input) {
+        if scope.name.is_empty() || is_tag_scope(scope.name) {
+            continue;
+        }
         if let Some(replacement) = rewrite(scope.name, scope.quoted)? {
-            output.push_str(&input[copied..scope.prefix.start]);
-            output.push_str(replacement);
+            emit(&input[copied..scope.prefix.start])?;
+            emit(replacement)?;
             copied = scope.prefix.end;
         }
     }
-    output.push_str(&input[copied..]);
-    Ok(output)
+    emit(&input[copied..])
 }
 
 /// Reuse the query's binding rules without changing the user's search text.
@@ -191,7 +204,7 @@ pub(in crate::ops) fn validate_qualified_search(
             .resolve(column)?
             .ok_or_else(unknown)?;
         let Some(original) = original else {
-            return Ok(actual.id.len());
+            return Ok(actual.id.as_str());
         };
         let saved = previous
             .get_or_init(|| ColumnIndex::new(original))
@@ -209,25 +222,16 @@ pub(in crate::ops) fn validate_qualified_search(
                 "Preset search column {column} refers to a different source. Use source column names."
             )));
         }
-        Ok(actual.id.len())
+        Ok(actual.id.as_str())
     };
 
-    // Count the same replacements as rewrite_search_scopes without building a
-    // string from preset IDs. A later label can offset an earlier expansion.
-    let search = trim_search_text(search);
-    let mut bytes = search.len();
-    let mut lengths = HashMap::new();
-    for scope in search_scopes(search) {
-        if scope.name.is_empty() || is_tag_scope(scope.name) {
-            continue;
-        }
-        let id_bytes = match lengths.entry(scope.name) {
+    let mut bindings = HashMap::new();
+    rewrite_search_scopes(trim_search_text(search), None, |name, _| {
+        Ok(Some(match bindings.entry(name) {
             Entry::Occupied(entry) => *entry.get(),
-            Entry::Vacant(entry) => *entry.insert(resolve(scope.name)?),
-        };
-        bytes = bytes - scope.prefix.len() + id_bytes;
-    }
-    validate_search_size(bytes).map_err(AppError::InvalidInput)
+            Entry::Vacant(entry) => *entry.insert(resolve(name)?),
+        }))
+    })
 }
 
 fn same_named_search_source(
