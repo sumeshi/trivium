@@ -2,8 +2,6 @@ import { on } from "svelte/events";
 import { trackTextHistory, type TextSelection, type TextState } from "./textHistory.ts";
 import { needsRawText, readClipboardText, setClipboardText, textForTextarea } from "./clipboard.ts";
 
-export { textForTextarea };
-
 function rawOffset(value: string, offset: number): number {
   let raw = 0;
   for (let index = 0; index < offset; index++) {
@@ -55,12 +53,12 @@ export function editedTextareaText(value: string, edited: string, caret = edited
   return replaceTextareaRange(value, start, end, edited.slice(start, after));
 }
 
-export function copyTextareaText(value: string, event: ClipboardEvent & { currentTarget: HTMLTextAreaElement }): void {
+function copyTextareaText(value: string, event: ClipboardEvent & { currentTarget: HTMLTextAreaElement }): void {
   const selected = rawSelection(value, event.currentTarget);
   if (selected) setClipboardText(event, selected);
 }
 
-type TextBinding<T> = TextState<T> & { edit: (value: string, metadata?: T) => void };
+type TextBinding<T> = TextState<T> & { edit?: (value: string, metadata?: T) => void };
 
 /** Live filters must not query or persist an unconfirmed IME candidate. */
 export function filterText<T>(input: HTMLTextAreaElement, binding: TextBinding<T>) {
@@ -79,7 +77,7 @@ export function rawText<T>(input: HTMLTextAreaElement, binding: TextBinding<T>, 
       paste = undefined;
       return next;
     },
-    commit({ value, metadata }) { edit(value, metadata); },
+    commit({ value, metadata }) { edit?.(value, metadata); },
   });
   const listeners = [
     on(input, "blur", () => { paste = undefined; }),

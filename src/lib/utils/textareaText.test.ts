@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { applyTextHistory, trackTextHistory } from "./textHistory.ts";
-import { copyTextareaText, editedTextareaText, filterText, rawText, replaceTextareaRange, textForTextarea } from "./textareaText.ts";
+import { textForTextarea } from "./clipboard.ts";
+import { editedTextareaText, filterText, rawText, replaceTextareaRange } from "./textareaText.ts";
 
 test("edits and paste retain the original line endings around the changed exact value", () => {
   const raw = "alpha\r\nbeta\rgamma\n";
@@ -26,17 +27,21 @@ test("deleting, typing or pasting next to a lone CR keeps separate visible line 
 test("copy writes original carriage returns only when they are within the selection", () => {
   const raw = "a\r\nb\rc\nd";
   const copied: [string, string][] = [];
-  let prevented = 0;
-  const event = (selectionStart: number, selectionEnd: number) => ({
-    currentTarget: { selectionStart, selectionEnd },
-    clipboardData: { setData: (format: string, value: string) => copied.push([format, value]) },
-    preventDefault: () => { prevented++; },
-  }) as unknown as ClipboardEvent & { currentTarget: HTMLTextAreaElement };
-  copyTextareaText(raw, event(1, 5));
-  copyTextareaText(raw, event(4, 7));
-  copyTextareaText(raw, event(0, 0));
+  const input = textarea(1, 5);
+  input.readOnly = true;
+  const field = rawText(input, { value: raw });
+  const copy = (start: number, end: number) => {
+    input.selectionStart = start;
+    input.selectionEnd = end;
+    return input.dispatchEvent(Object.assign(new Event("copy", { cancelable: true }), {
+      clipboardData: { setData: (format: string, value: string) => copied.push([format, value]) },
+    }));
+  };
+  assert.equal(copy(1, 5), false);
+  assert.equal(copy(4, 7), true);
+  assert.equal(copy(0, 0), true);
+  field.destroy();
   assert.deepEqual(copied, [["text/plain", "\r\nb\rc"], ["application/x-trivium-raw-text", JSON.stringify("\r\nb\rc")]]);
-  assert.equal(prevented, 1);
 });
 
 function textarea(start: number, end = start): HTMLTextAreaElement {

@@ -8,7 +8,7 @@
   import { buildMemoPatch } from '../../annotations/memoAnnotation';
   import { errorMessage, isMemoConflict } from '../../errors';
   import type { CachedRow } from '../../table/state';
-  import { copyTextareaText, rawText, textForTextarea } from '../../utils/textareaText';
+  import { rawText } from '../../utils/textareaText';
   import { tagLabel } from '../../filters/tagSearch';
   import { useWorkspace } from "../../workspace/context";
   const {
@@ -336,8 +336,7 @@
       {#if conflictMemo !== null}
         <label class="memo-editor-label">
           <span>Saved note</span>
-          <textarea bind:this={savedNoteEl} readonly rows="3" value={textForTextarea(conflictMemo)} placeholder="No saved note"
-            on:copy={event => copyTextareaText(conflictMemo ?? '', event)}></textarea>
+          <textarea bind:this={savedNoteEl} readonly rows="3" use:rawText={{ value: conflictMemo }} placeholder="No saved note"></textarea>
         </label>
       {/if}
       <div class="cell-dialog-actions note-actions dialog-actions">
