@@ -19,9 +19,7 @@ def verify_timeline_gestures(web: WorkspaceView, data: dict[str, Any], report: d
     web.script("window.__workspaceWheelEvents=[];window.addEventListener('wheel',event=>{if(event.target.closest?.('.timeline-svg')&&event.deltaY!==0)window.__workspaceWheelEvents.push({delta:event.deltaY,trusted:event.isTrusted});},true);")
     wheel_supported = True
     try:
-        web.request("POST", web.route("actions"), {"actions": [{"type": "wheel", "id": "native-wheel", "actions": [
-            {"type": "scroll", "x": point["x"], "y": point["y"], "deltaX": 0, "deltaY": -20 * index, "duration": 0} for index in range(1, 11)
-        ]}]})
+        web.wheel(point, [(0, -20 * index) for index in range(1, 11)])
     except AssertionError as error:
         if not any(word in str(error).lower() for word in ["unsupported", "unknown action", "wheel"]):
             raise

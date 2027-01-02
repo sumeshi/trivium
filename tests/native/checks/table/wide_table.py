@@ -15,8 +15,7 @@ from runtime import context_click
 def _wheel(web, delta: int) -> None:
     point = web.script("const r=document.querySelector('.virtual-viewport').getBoundingClientRect();return {x:Math.round(r.left+r.width*.7),y:Math.round(r.top+80)};")
     previous = web.state()["scrollTop"]
-    web.request("POST", web.route("actions"), {"actions": [{"type": "wheel", "id": f"wide-table-wheel-{uuid.uuid4().hex}", "actions": [
-        {"type": "scroll", **point, "deltaX": 0, "deltaY": delta, "duration": 0}]}]})
+    web.wheel(point, [(0, delta)])
     wait_for(web.state, lambda value: abs(value["scrollTop"] - previous - delta) <= 1, "trusted wheel advances the wide table")
     _settle(web)
 
@@ -24,8 +23,7 @@ def _wheel(web, delta: int) -> None:
 def _horizontal_wheel(web, target: int) -> None:
     left = web.script("return document.querySelector('.virtual-viewport').scrollLeft;")
     point = web.script("const r=document.querySelector('.virtual-viewport').getBoundingClientRect();return {x:Math.round(r.left+r.width*.7),y:Math.round(r.top+80)};")
-    web.request("POST", web.route("actions"), {"actions": [{"type": "wheel", "id": f"wide-horizontal-{uuid.uuid4().hex}", "actions": [
-        {"type": "scroll", **point, "deltaX": target - left, "deltaY": 0, "duration": 0}]}]})
+    web.wheel(point, [(target - left, 0)])
     wait_for(lambda: web.script("return document.querySelector('.virtual-viewport').scrollLeft;"),
         lambda value: abs(value - target) <= 1, "horizontal wheel reaches its requested offset without changing keyboard focus")
     _settle(web)

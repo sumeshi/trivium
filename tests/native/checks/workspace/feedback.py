@@ -8,7 +8,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
-import uuid
 
 from row_navigation import wait_for
 from runtime import REPO_ROOT
@@ -55,10 +54,7 @@ def _horizontal_to(web, target: int) -> None:
             assert web.script("return document.querySelector('.table-header-scroll').scrollLeft;") == target
             return
         point = web.script("const r=document.querySelector('.table-header-scroll').getBoundingClientRect();return {x:Math.round(Math.min(r.left+600,innerWidth-20)),y:Math.round(r.top+r.height/2)};")
-        # WebKitWebDriver reuses the previous impulse as wheel-source state.
-        # A fresh source avoids converting +700 after -700 into a +1400 event.
-        web.request("POST", web.route("actions"), {"actions": [{"type": "wheel", "id": f"feedback-wheel-{uuid.uuid4().hex}", "actions": [
-            {"type": "scroll", **point, "deltaX": target-current, "deltaY": 0, "duration": 0}]}]})
+        web.wheel(point, [(target - current, 0)])
         try:
             wait_for(lambda: web.script("return {body:document.querySelector('.virtual-viewport').scrollLeft,header:document.querySelector('.table-header-scroll').scrollLeft};"),
                 lambda value: value["body"] == target and value["header"] == target, "trusted horizontal wheel moves body and header", timeout=2)

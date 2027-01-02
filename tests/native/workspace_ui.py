@@ -370,12 +370,22 @@ class WorkspaceView(WebView):
             tabs:document.querySelectorAll('[role=tab]').length};
         """)
 
+    def wheel(self, point: dict[str, int], deltas: list[tuple[int, int]]) -> None:
+        """Send one gesture at a viewport point, with one (deltaX, deltaY) pair per tick."""
+        # WebKitWebDriver remembers each source's last impulse. A fresh source
+        # keeps a +700 gesture after a -700 gesture from becoming a +1400 event.
+        actions = [
+            {"type": "scroll", "x": point["x"], "y": point["y"], "deltaX": dx, "deltaY": dy, "duration": 0}
+            for dx, dy in deltas
+        ]
+        self.request("POST", self.route("actions"), {"actions": [
+            {"type": "wheel", "id": f"native-wheel-{uuid.uuid4().hex}", "actions": actions}
+        ]})
+
     def horizontal(self, delta: int) -> dict[str, int]:
         before = self.state()["scrollLeft"]
         point = self.script("const r=document.querySelector('.table-header-scroll').getBoundingClientRect();return {x:Math.round(Math.min(r.left+600,innerWidth-20)),y:Math.round(r.top+r.height/2)};")
-        self.request("POST", self.route("actions"), {"actions": [{"type": "wheel", "id": f"native-horizontal-{uuid.uuid4().hex}", "actions": [
-            {"type": "scroll", "x": point["x"], "y": point["y"], "deltaX": delta, "deltaY": 0, "duration": 0}
-        ]}]})
+        self.wheel(point, [(delta, 0)])
         return wait_for(lambda: self.script("return {body:document.querySelector('.virtual-viewport').scrollLeft,header:document.querySelector('.table-header-scroll').scrollLeft};"),
                         lambda value: value["body"] == max(0, before + delta) and value["header"] == value["body"], "actual horizontal wheel synchronizes header and body")
 

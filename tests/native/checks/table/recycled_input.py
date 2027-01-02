@@ -1,8 +1,6 @@
 """Held native input must never activate a different row in a recycled DOM slot."""
 from __future__ import annotations
 
-import uuid
-
 from checks.workspace.feedback import _settle
 from row_navigation import wait_for
 
@@ -69,8 +67,7 @@ def verify_recycled_inputs(web, projectId: str, report: dict) -> None:
             try:
                 # Keeping the exact pointer position is essential: moving it to
                 # another cell would naturally cancel the click and hide this bug.
-                web.request("POST", web.route("actions"), {"actions": [{"type": "wheel", "id": f"recycled-wheel-{uuid.uuid4().hex}",
-                    "actions": [{"type": "scroll", **point, "deltaX": 0, "deltaY": 2304, "duration": 0}]}]})
+                web.wheel(point, [(0, 2304)])
                 recycled = wait_for(lambda: web.script("""
                   const s=window.__recycledInput,h=document.elementFromPoint(arguments[0],arguments[1]);
                   return {id:Number(s.row.dataset.rowIndex),checked:s.button.checked??null,

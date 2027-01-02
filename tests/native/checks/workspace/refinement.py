@@ -124,8 +124,7 @@ def _bookmarked_rows(web, data, evidence: Path, report) -> None:
         # Scroll on the table body, where an investigator's row gesture lands.
         # Header-wheel forwarding is independently covered by verify_feedback.
         point = web.script("const e=document.querySelector('.virtual-viewport'),r=e.getBoundingClientRect();return {x:Math.round(r.left+Math.min(650,r.width-30)),y:Math.round(r.top+80)};")
-        web.request("POST", web.route("actions"), {"actions": [{"type": "wheel", "id": "refinement-body-wheel", "actions": [
-            {"type": "scroll", **point, "deltaX": 700, "deltaY": 0, "duration": 0}]}]})
+        web.wheel(point, [(700, 0)])
         wait_for(lambda: web.script("return document.querySelector('.virtual-viewport').scrollLeft;"), lambda value: value == 700, "trusted body wheel reveals bookmark fixed-cell overlap")
         for name in ("light", "dark", "yukari"):
             _theme(web, name)

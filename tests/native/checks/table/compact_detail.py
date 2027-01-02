@@ -37,8 +37,7 @@ def _wait_for_last_field(web, last_id: str, message: str) -> dict:
 
 def _wheel(web, delta: int) -> None:
     point = web.script("const r=document.querySelector('.row-detail-scroll').getBoundingClientRect();return {x:Math.round(r.left+r.width*.7),y:Math.round(r.top+r.height*.5)};")
-    web.request("POST", web.route("actions"), {"actions": [{"type": "wheel", "id": f"dense-row-detail-wheel-{uuid.uuid4().hex}", "actions": [
-        {"type": "scroll", **point, "deltaX": 0, "deltaY": delta, "duration": 0}]}]})
+    web.wheel(point, [(0, delta)])
 
 
 def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -> None:

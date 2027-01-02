@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-import uuid
 
 from checks.workspace.feedback import _settle
 from row_navigation import wait_for
@@ -26,8 +25,7 @@ def verify_scroll_rendering(web, data, evidence: Path, report: dict) -> None:
         for delta in (256, 32, 96):
             before = web.state()["scrollTop"]
             point = web.script("const r=document.querySelector('.virtual-viewport').getBoundingClientRect();return {x:Math.round(r.left+r.width*.7),y:Math.round(r.top+80)};")
-            web.request("POST", web.route("actions"), {"actions": [{"type": "wheel", "id": f"stripe-wheel-{uuid.uuid4().hex}", "actions": [
-                {"type": "scroll", **point, "deltaX": 0, "deltaY": delta, "duration": 0}]}]})
+            web.wheel(point, [(0, delta)])
             wait_for(web.state, lambda value: abs(value["scrollTop"] - before - delta) <= 1,
                 "trusted vertical wheel shifts the virtual window")
             _settle(web)
@@ -61,8 +59,7 @@ def verify_scroll_rendering(web, data, evidence: Path, report: dict) -> None:
         for delta in (320, -320):
             before = web.state()["scrollTop"]
             count = web.script("return window.__scrollTurnCoverage.samples.length;")
-            web.request("POST", web.route("actions"), {"actions": [{"type": "wheel", "id": f"turn-wheel-{uuid.uuid4().hex}", "actions": [
-                {"type": "scroll", **point, "deltaX": 0, "deltaY": delta, "duration": 0}]}]})
+            web.wheel(point, [(0, delta)])
             wait_for(web.state, lambda value: abs(value["scrollTop"] - before - delta) <= 1, "native wheel moves the cache-warm viewport")
             current = wait_for(lambda: web.script("return window.__scrollTurnCoverage.samples.slice(arguments[0]);", count),
                                bool, "scroll-event microtask records DOM coverage")
