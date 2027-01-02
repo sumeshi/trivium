@@ -3,20 +3,18 @@
 use crate::common;
 use std::{
     collections::HashMap,
-    fs::{self, File},
+    fs::File,
     io::{BufWriter, Write},
     sync::Arc,
 };
 use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::ops::rows::QueryFilters;
 
-use chrono::Utc;
-use polars::prelude::*;
+use polars::prelude::{NamedFrom, Series};
 use uuid::Uuid;
 
 use trivium_engine::{
     jobs::{queue_job, request_cancel, JobContext, JobKind, ProgressFn},
-    models::{ColumnMeta, ProjectMeta},
     ops::rows::{
         locate_project_row, locate_project_row_with_job, query_project_rows, reset_resolve_count,
         resolve_count, LocateRowPayload, LocateRowResponse, QueryRowsPayload, QuerySpec,
@@ -240,57 +238,10 @@ fn running_lookup_observes_cancellation_before_source_data_reads() {
 fn two_million_row_lookup_reaches_source_start_middle_and_end_without_full_reads() {
     let _guard = common::serial();
     let (_root, store) = common::workspace();
-    let id = Uuid::new_v4();
-    let directory = store.project_dir(&id);
-    fs::create_dir_all(&directory).unwrap();
-    let mut frame = DataFrame::new_infer_height(vec![
-        Series::new("c000001".into(), (0..2_000_000u64).collect::<Vec<_>>()).into(),
-        Series::new(
-            "__trivium_source_record".into(),
-            (1..=2_000_000i64).collect::<Vec<_>>(),
-        )
-        .into(),
-    ])
-    .unwrap();
-    trivium_engine::project_io::write_project_dataframe(
-        &directory.join("data.parquet"),
-        id,
-        &mut frame,
-    )
-    .unwrap();
-    drop(frame);
-    store
-        .insert(ProjectMeta {
-            import_report: None,
-            json_parents: None,
-            id,
-            name: "2m source rows".into(),
-            description: None,
-            created_at: Utc::now(),
-            total_records: 2_000_000,
-            flagged_records: 0,
-            source_sha256: None,
-            source_file_name: None,
-            source_format: Some("csv".into()),
-            source_size: None,
-            source_path: None,
-            source_identity: None,
-            import_issues_sha256: None,
-            created_with_version: trivium_engine::version::CURRENT.into(),
-            has_json_types: false,
-            datetime_formats: None,
-            columns: vec![ColumnMeta {
-                id: "c000001".into(),
-                label: "seq".into(),
-                source: "/seq".into(),
-                source_position: None,
-                source_occurrence: None,
-                origin: None,
-                alias: None,
-                order: 0,
-            }],
-        })
-        .unwrap();
+    let id = common::save_series(
+        &store,
+        Series::new("seq".into(), (0..2_000_000u64).collect::<Vec<_>>()),
+    );
     reset_project_read_counters();
     reset_resolve_count();
     for row in [0, 999_999, 1_999_999] {

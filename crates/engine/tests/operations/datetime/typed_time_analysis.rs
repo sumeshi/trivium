@@ -1,20 +1,19 @@
 //! Native temporal columns retain explicit units instead of becoming epoch-like text.
+use crate::common;
 use std::{collections::HashMap, fs};
 
-use chrono::Utc;
-use polars::prelude::{DataFrame, DataType, IntoSeries, NamedFrom, Series, TimeUnit, TimeZone};
+use polars::prelude::{DataType, IntoSeries, NamedFrom, Series, TimeUnit, TimeZone};
 use serde_json::json;
 use trivium_engine::{
     analysis::{
         analyze_series,
         histogram::{histogram_series, histogram_series_annotated},
     },
-    models::{CellKind, ColumnMeta, ProjectMeta},
+    models::CellKind,
     ops,
-    project_io::{read_project_dataframe, write_project_dataframe},
+    project_io::read_project_dataframe,
     store::ProjectsStore,
 };
-use uuid::Uuid;
 
 fn timestamp_series(unit: TimeUnit) -> Series {
     let base_seconds = 1_794_625_445_i64; // 2026-11-14T03:04:05Z.
@@ -180,57 +179,6 @@ fn calendarless_time_and_out_of_range_native_values_are_invalid_without_formatti
     check_invalid(&dates);
 }
 
-fn saved_case(store: &ProjectsStore, mut series: Series) -> Uuid {
-    series.rename("c000001".into());
-    let rows = series.len();
-    let id = Uuid::new_v4();
-    let directory = store.project_dir(&id);
-    fs::create_dir_all(&directory).unwrap();
-    let mut frame = DataFrame::new_infer_height(vec![
-        series.into(),
-        Series::new(
-            "__trivium_source_record".into(),
-            (1..=rows as i64).collect::<Vec<_>>(),
-        )
-        .into(),
-    ])
-    .unwrap();
-    write_project_dataframe(&directory.join("data.parquet"), id, &mut frame).unwrap();
-    store
-        .insert(ProjectMeta {
-            id,
-            name: "native temporal".into(),
-            description: None,
-            created_at: Utc::now(),
-            total_records: frame.height(),
-            flagged_records: 0,
-            source_sha256: None,
-            source_file_name: None,
-            source_format: Some("csv".into()),
-            source_size: None,
-            source_path: None,
-            source_identity: None,
-            import_issues_sha256: None,
-            import_report: None,
-            json_parents: None,
-            created_with_version: trivium_engine::version::CURRENT.into(),
-            has_json_types: false,
-            datetime_formats: None,
-            columns: vec![ColumnMeta {
-                id: "c000001".into(),
-                label: "Timestamp".into(),
-                source: "/Timestamp".into(),
-                source_position: None,
-                source_occurrence: None,
-                origin: None,
-                alias: None,
-                order: 0,
-            }],
-        })
-        .unwrap();
-    id
-}
-
 #[test]
 fn typed_parquet_analysis_survives_reopen_without_changing_stored_units() {
     let root = tempfile::tempdir().unwrap();
@@ -246,7 +194,7 @@ fn typed_parquet_analysis_survives_reopen_without_changing_stored_units() {
         .into_iter()
         .map(|series| {
             let dtype = series.dtype().clone();
-            let id = saved_case(&store, series);
+            let id = common::save_series(&store, series);
             let bytes = fs::read(store.project_dir(&id).join("data.parquet")).unwrap();
             (id, dtype, bytes)
         })
@@ -324,7 +272,7 @@ fn nearby_and_stats_format_saved_zoned_datetimes_as_exact_utc_instants() {
             .clone()
             .into_datetime(TimeUnit::Nanoseconds, zone)
             .into_series();
-        let id = saved_case(&store, series);
+        let id = common::save_series(&store, series);
         let stats = ops::stats::column_stats(
             &store,
             serde_json::from_value(json!({"projectId":id,"column":"c000001"})).unwrap(),
@@ -373,8 +321,8 @@ fn nearby_and_stats_format_saved_zoned_datetimes_as_exact_utc_instants() {
 fn group_and_diff_keys_keep_the_same_dates_across_storage_units() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
-    let ns = saved_case(&store, timestamp_series(TimeUnit::Nanoseconds));
-    let ms = saved_case(&store, timestamp_series(TimeUnit::Milliseconds));
+    let ns = common::save_series(&store, timestamp_series(TimeUnit::Nanoseconds));
+    let ms = common::save_series(&store, timestamp_series(TimeUnit::Milliseconds));
     let column = "c000001";
     for (a, b) in [(ns, ms), (ms, ns)] {
         let groups = ops::group::group_tree(
@@ -414,7 +362,7 @@ fn group_and_diff_keys_keep_the_same_dates_across_storage_units() {
 fn diff_keys_distinguish_non_finite_measurements_from_null() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
-    let id = saved_case(
+    let id = common::save_series(
         &store,
         Series::new(
             "value".into(),
@@ -452,7 +400,7 @@ fn modern_source_strings_keep_their_spelling_and_numeric_text_is_not_an_epoch() 
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
     let raw = " 2026/11/14 12:4:5,123456789 +0900 ";
-    let id = saved_case(
+    let id = common::save_series(
         &store,
         Series::new(
             "Timestamp".into(),

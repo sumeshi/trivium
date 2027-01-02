@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
+    Arc,
 };
 use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::export::set_export_after_write_hook;
@@ -21,18 +21,38 @@ use trivium_engine::store::ProjectsStore;
 
 use crate::common::{self, column_index, read_csv};
 
-static EXPORT_HOOK_LOCK: Mutex<()> = Mutex::new(());
+struct AfterWriteHook {
+    _lock: parking_lot::MutexGuard<'static, ()>,
+    called: Arc<AtomicBool>,
+}
 
-struct AfterWriteHook;
 impl AfterWriteHook {
-    fn set(hook: impl FnMut(&Path) + Send + 'static) -> Self {
-        set_export_after_write_hook(Some(Box::new(hook)));
-        Self
+    fn set(destination: &Path, mut hook: impl FnMut(&Path) + Send + 'static) -> Self {
+        let guard = Self {
+            _lock: common::serial(),
+            called: Arc::new(AtomicBool::new(false)),
+        };
+        let target = destination.to_owned();
+        let called = guard.called.clone();
+        set_export_after_write_hook(Some(Box::new(move |path| {
+            if path == target {
+                called.store(true, Ordering::Relaxed);
+                hook(path);
+            }
+        })));
+        guard
     }
 }
+
 impl Drop for AfterWriteHook {
     fn drop(&mut self) {
         set_export_after_write_hook(None);
+        if !std::thread::panicking() {
+            assert!(
+                self.called.load(Ordering::Relaxed),
+                "export never reached publication"
+            );
+        }
     }
 }
 
@@ -109,9 +129,6 @@ fn local_swaps_stream_in_display_order_but_scattered_rows_still_use_sorted_runs(
     use std::fmt::Write;
     use trivium_engine::project_io::PROJECT_BATCH_ROWS;
 
-    let _lock = EXPORT_HOOK_LOCK
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
     let (directory, store) = common::workspace();
     let root = directory.path();
     let path = root.join("events.csv");
@@ -135,12 +152,9 @@ fn local_swaps_stream_in_display_order_but_scattered_rows_still_use_sorted_runs(
     .unwrap();
     for (key, external) in [("local", false), ("scattered", true)] {
         let destination = root.join(format!("{key}.csv"));
-        let target = destination.clone();
-        let _hook = AfterWriteHook::set(move |path| {
-            if path == target {
-                let workspaces = export_workspaces(path.parent().unwrap());
-                assert_eq!(workspaces[0].join("records").exists(), external);
-            }
+        let _hook = AfterWriteHook::set(&destination, move |path| {
+            let workspaces = export_workspaces(path.parent().unwrap());
+            assert_eq!(workspaces[0].join("records").exists(), external);
         });
         export_rows(
             &store,
@@ -392,23 +406,17 @@ fn filtered_scope_matches_query_row_ids_order_and_count() {
 }
 
 #[test]
-fn annotation_columns_are_independent_and_optional() {
+fn optional_annotation_columns_roundtrip_independently() {
     let (directory, store) = common::workspace();
     let root = directory.path();
     let id = create(&store, root);
-    common::annotate(
-        &store,
-        id,
-        0,
-        AnnotationPatch {
-            flag: Some("safe".to_string()),
-            memo: Some(Some("note".to_string())),
-            tags: Some(vec!["alpha".to_string(), "beta".to_string()]),
-            bookmarked: Some(true),
-            ..Default::default()
-        },
-    )
-    .expect("annotation failed");
+    for (row, flag, memo, tags) in [
+        (0, "safe", "note", vec!["alpha", "beta"]),
+        (1, "critical", "triage", vec!["host", "triage"]),
+    ] {
+        let patch = common::annotation_patch(Some(flag), Some(Some(memo)), Some(tags), Some(true));
+        common::annotate(&store, id, row, patch).unwrap();
+    }
 
     let without = root.join("without-annotations.csv");
     export_rows(
@@ -444,8 +452,26 @@ fn annotation_columns_are_independent_and_optional() {
     );
     assert_eq!(exported[0][tags], r#"["alpha","beta"]"#);
     assert_eq!(exported[0][bookmarked], "1");
-    assert_eq!(exported[1][tags], "[]");
-    assert_eq!(exported[1][bookmarked], "0");
+    assert_eq!(exported[2][tags], "[]");
+    assert_eq!(exported[2][bookmarked], "0");
+
+    let reimported = projects::create_project(
+        &store,
+        CreateProjectPayload {
+            restore_annotations: Some(true),
+            ..common::import_payload(&with)
+        },
+    )
+    .expect("reimport failed");
+    let row = common::query(&store, reimported.meta.id, QuerySpec::default())
+        .rows
+        .into_iter()
+        .find(|row| row.row_index == 1)
+        .expect("row missing");
+    assert_eq!(row.flag, "critical");
+    assert_eq!(row.memo.as_deref(), Some("triage"));
+    assert_eq!(row.tags, vec!["host".to_string(), "triage".to_string()]);
+    assert!(row.bookmarked);
 }
 
 #[test]
@@ -592,21 +618,12 @@ fn export_and_diff_check_overwrite_consent_before_processing_rows() {
 
 #[test]
 fn failed_finalize_keeps_the_existing_destination_and_removes_the_export_workspace() {
-    let _lock = EXPORT_HOOK_LOCK
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
     let (directory, store) = common::workspace();
     let root = directory.path();
     let id = create(&store, root);
 
     let destination = root.join("output.csv");
-    let hook_destination = destination.clone();
-    let observed = Arc::new(AtomicBool::new(false));
-    let hook_observed = Arc::clone(&observed);
-    let _hook = AfterWriteHook::set(move |path| {
-        if path != hook_destination {
-            return;
-        }
+    let _hook = AfterWriteHook::set(&destination, |path| {
         let workspaces = export_workspaces(path.parent().expect("destination parent"));
         assert_eq!(
             workspaces.len(),
@@ -614,7 +631,6 @@ fn failed_finalize_keeps_the_existing_destination_and_removes_the_export_workspa
             "the export workspace must exist before publication"
         );
         assert!(workspaces[0].is_dir());
-        hook_observed.store(true, Ordering::SeqCst);
         fs::write(path, b"concurrent output").expect("failed to create concurrent destination");
     });
 
@@ -627,10 +643,6 @@ fn failed_finalize_keeps_the_existing_destination_and_removes_the_export_workspa
     )
     .expect_err("a destination created during writing requires confirmation");
     drop(_hook);
-    assert!(
-        observed.load(Ordering::SeqCst),
-        "the export must reach publication with its workspace created"
-    );
     assert!(
         error
             .to_string()
@@ -651,9 +663,6 @@ fn failed_finalize_keeps_the_existing_destination_and_removes_the_export_workspa
 
 #[test]
 fn late_cancellation_or_source_change_preserves_the_destination() {
-    let _lock = EXPORT_HOOK_LOCK
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
     let (directory, store) = common::workspace();
     let root = directory.path();
     let id = create(&store, root);
@@ -664,12 +673,8 @@ fn late_cancellation_or_source_change_preserves_the_destination() {
         let guard = queue_job(JobKind::Export, Some(id)).unwrap();
         let job_id = guard.id();
         let job = JobContext::with_job(guard, None);
-        let hook_destination = destination.clone();
         let source = store.project_dir(&id).join("data.parquet");
-        let _hook = AfterWriteHook::set(move |path| {
-            if path != hook_destination {
-                return;
-            }
+        let _hook = AfterWriteHook::set(&destination, move |_| {
             if cancel {
                 assert!(request_cancel(job_id));
             } else {
@@ -703,9 +708,6 @@ fn late_cancellation_or_source_change_preserves_the_destination() {
 fn diff_rechecks_both_inputs_before_replacing_the_destination() {
     use trivium_engine::ops::diff::{diff_projects, DiffProjectsPayload};
 
-    let _lock = EXPORT_HOOK_LOCK
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
     let (directory, store) = common::workspace();
     let root = directory.path();
     let first = create(&store, root);
@@ -714,14 +716,11 @@ fn diff_rechecks_both_inputs_before_replacing_the_destination() {
     let destination = root.join("existing.csv");
     fs::write(&destination, b"existing").unwrap();
     for id in [first, second] {
-        let target = destination.clone();
         let source = store.project_dir(&id).join("data.parquet");
         let replacement = root.join("replacement.parquet");
         fs::copy(&source, &replacement).unwrap();
-        let _hook = AfterWriteHook::set(move |path| {
-            if path == target {
-                fs::rename(&replacement, &source).unwrap();
-            }
+        let _hook = AfterWriteHook::set(&destination, move |_| {
+            fs::rename(&replacement, &source).unwrap();
         });
         let result = diff_projects(
             &store,
@@ -740,52 +739,4 @@ fn diff_rechecks_both_inputs_before_replacing_the_destination() {
         assert_eq!(fs::read(&destination).unwrap(), b"existing");
         assert!(export_workspaces(root).is_empty());
     }
-}
-
-#[test]
-fn export_then_restore_roundtrips_tags_bookmark_and_memo() {
-    let (directory, store) = common::workspace();
-    let root = directory.path();
-    let id = create(&store, root);
-    common::annotate(
-        &store,
-        id,
-        1,
-        AnnotationPatch {
-            flag: Some("critical".to_string()),
-            memo: Some(Some("triage".to_string())),
-            tags: Some(vec!["host".to_string(), "triage".to_string()]),
-            bookmarked: Some(true),
-            ..Default::default()
-        },
-    )
-    .expect("annotation failed");
-
-    let destination = root.join("roundtrip.csv");
-    export_rows(
-        &store,
-        ExportProjectPayload {
-            scope: Some("all".to_string()),
-            include_annotations: Some(true),
-            ..common::export_payload(id, &destination)
-        },
-    );
-
-    let reimported = projects::create_project(
-        &store,
-        CreateProjectPayload {
-            restore_annotations: Some(true),
-            ..common::import_payload(&destination)
-        },
-    )
-    .expect("reimport failed");
-    let row = common::query(&store, reimported.meta.id, QuerySpec::default())
-        .rows
-        .into_iter()
-        .find(|row| row.row_index == 1)
-        .expect("row missing");
-    assert_eq!(row.flag, "critical");
-    assert_eq!(row.memo.as_deref(), Some("triage"));
-    assert_eq!(row.tags, vec!["host".to_string(), "triage".to_string()]);
-    assert!(row.bookmarked);
 }

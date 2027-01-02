@@ -9,11 +9,12 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
+use polars::prelude::{DataFrame, NamedFrom, Series};
 use uuid::Uuid;
 
 use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::error::AppError;
-use trivium_engine::models::{IocEntry, ProjectRow, UpdateFlagResponse};
+use trivium_engine::models::{ColumnMeta, IocEntry, ProjectMeta, ProjectRow, UpdateFlagResponse};
 use trivium_engine::ops::export::ExportProjectPayload;
 use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::iocs::{save_iocs, SaveIocsPayload};
@@ -33,6 +34,61 @@ pub fn workspace() -> (tempfile::TempDir, ProjectsStore) {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().to_owned()).unwrap();
     (root, store)
+}
+
+#[track_caller]
+pub fn save_series(store: &ProjectsStore, mut series: Series) -> Uuid {
+    use trivium_engine::project_io::{write_project_dataframe, INTERNAL_SOURCE_RECORD};
+
+    let label = series.name().to_string();
+    series.rename("c000001".into());
+    let rows = series.len();
+    let id = Uuid::new_v4();
+    let directory = store.project_dir(&id);
+    fs::create_dir_all(&directory).unwrap();
+    let mut frame = DataFrame::new_infer_height(vec![
+        series.into(),
+        Series::new(
+            INTERNAL_SOURCE_RECORD.into(),
+            (1..=rows as i64).collect::<Vec<_>>(),
+        )
+        .into(),
+    ])
+    .unwrap();
+    write_project_dataframe(&directory.join("data.parquet"), id, &mut frame).unwrap();
+    store
+        .insert(ProjectMeta {
+            id,
+            name: label.clone(),
+            description: None,
+            created_at: chrono::Utc::now(),
+            total_records: rows,
+            flagged_records: 0,
+            source_sha256: None,
+            source_file_name: None,
+            source_format: Some("csv".into()),
+            source_size: None,
+            source_path: None,
+            source_identity: None,
+            import_issues_sha256: None,
+            import_report: None,
+            json_parents: None,
+            created_with_version: trivium_engine::version::CURRENT.into(),
+            has_json_types: false,
+            datetime_formats: None,
+            columns: vec![ColumnMeta {
+                id: "c000001".into(),
+                source: format!("/{label}"),
+                label,
+                source_position: None,
+                source_occurrence: None,
+                origin: None,
+                alias: None,
+                order: 0,
+            }],
+        })
+        .unwrap();
+    id
 }
 
 /// Check before listing projects, which sweeps abandoned staging directories and leases.
