@@ -27,7 +27,7 @@ use crate::{
     value_utils::ProjectCells,
 };
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ts_rs::TS)]
 pub struct AnalysisRequest<T> {
     #[serde(flatten)]
     pub selection: T,
@@ -51,6 +51,7 @@ pub struct AnalysisRowsResponse {
     pub total: usize,
 }
 
+pub const DEFAULT_PAGE_SIZE: usize = 250;
 const MAX_PAGE_ITEMS: usize = 100_000;
 const MAX_PAGE_BYTES: usize = 32 * 1024 * 1024;
 const PAGE_TOO_LARGE: &str = "Page exceeds 100,000 rows plus cells or 32 MiB of text. Use offset and limit or reduce pageColumns.";
@@ -177,7 +178,7 @@ impl PageMode {
             Self::Table => usize::MAX,
             Self::Bounded => MAX_PAGE_ITEMS / (1 + columns),
         };
-        let default = super::util::DEFAULT_PAGE_SIZE.min(max_rows);
+        let default = DEFAULT_PAGE_SIZE.min(max_rows);
         let count = match limit {
             Some(limit) => limit.min(available),
             None => default.min(available),

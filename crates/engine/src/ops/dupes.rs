@@ -11,7 +11,7 @@ use crate::value_utils::{json_kind, CellColumns};
 pub use super::rows::AnalysisRowsResponse as DupesResponse;
 use super::{
     query::AnalysisIds,
-    rows::{AnalysisPage, AnalysisRequest, AnalysisScope},
+    rows::{AnalysisRequest, AnalysisScope},
 };
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, ts_rs::TS)]
@@ -30,23 +30,7 @@ pub struct DupesPayload {
 }
 
 /// Paged duplicate-row request used by the CLI.
-#[derive(Debug, Deserialize, ts_rs::TS)]
-#[ts(optional_fields = nullable)]
-pub struct DupesRequest {
-    #[serde(flatten)]
-    pub payload: DupesPayload,
-    #[serde(flatten)]
-    pub page: AnalysisPage,
-}
-
-impl From<DupesRequest> for AnalysisRequest<DupesPayload> {
-    fn from(request: DupesRequest) -> Self {
-        Self {
-            selection: request.payload,
-            page: request.page,
-        }
-    }
-}
+pub type DupesRequest = AnalysisRequest<DupesPayload>;
 
 /// Rows whose key is repeated, or rows whose key appears once. Repeated keys keep every row.
 pub fn duplicate_rows(
@@ -66,7 +50,7 @@ pub fn duplicate_rows_with_job(
 
 pub fn duplicate_rows_page(
     store: &ProjectsStore,
-    request: AnalysisRequest<DupesPayload>,
+    request: DupesRequest,
     job: &JobContext,
 ) -> Result<DupesResponse, AppError> {
     duplicate_rows_read(

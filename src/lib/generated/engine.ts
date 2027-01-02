@@ -378,10 +378,8 @@ rowIndex: number,
 columnIds?: Array<string> | null, };
 export type DupeMode = "duplicates" | "unique";
 export type DupesPayload = { projectId: string, columns: Array<string>, mode: DupeMode, };
-export type DupesRequest = { projectId: string, columns: Array<string>, mode: DupeMode, offset?: number | null, limit?: number | null, pageColumns?: Array<string> | null, };
 export type SurroundMode = "neighbors" | "window";
 export type SurroundingRowsPayload = { projectId: string, rowIndex: number, column: string, mode: SurroundMode, count: number, };
-export type SurroundRequest = { projectId: string, rowIndex: number, column: string, mode: SurroundMode, count: number, offset?: number | null, limit?: number | null, pageColumns?: Array<string> | null, };
 export type DiffProjectsPayload = { projectIdA: string, projectIdB: string, keyColumns: Array<string>, destination?: string | null, allowOverwrite?: boolean, };
 export type DiffEntry = {
 /**
@@ -663,6 +661,8 @@ export type JobInfo = { id: number, kind: JobKind, projectId: string | null,
  */
 requestId?: string, };
 export type JobProgress = { id: number, kind: JobKind, done: number, total: number | null, message: string | null, };
+export type DupesRequest = { projectId: string, columns: Array<string>, mode: DupeMode, offset?: number | null, limit?: number | null, pageColumns?: Array<string> | null, };
+export type SurroundRequest = { projectId: string, rowIndex: number, column: string, mode: SurroundMode, count: number, offset?: number | null, limit?: number | null, pageColumns?: Array<string> | null, };
 export type ExportRequest = { expectedResultToken?: string | null, tableFormats?: { [key in string]?: string } | null, projectId: string, destination: string, allowOverwrite?: boolean, scope?: string | null,
 /**
  * Output only these base columns (derived trivium columns are kept).
@@ -761,6 +761,8 @@ export const ERROR_MESSAGES = {
   "operationQueueFull": "The operation queue is full. Wait for an operation to finish.",
   "storageQueueFull": "The storage queue is full. Wait for a save to finish."
 } as const;
+
+export const DEFAULT_PAGE_SIZE = 250;
 
 export const MAX_COMPARE_ROWS = 100;
 

@@ -96,10 +96,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ops::cell::GetRowCellsPayload,
         ops::dupes::DupeMode,
         ops::dupes::DupesPayload,
-        ops::dupes::DupesRequest,
         ops::surround::SurroundMode,
         ops::surround::SurroundingRowsPayload,
-        ops::surround::SurroundRequest,
         ops::diff::DiffProjectsPayload,
         ops::diff::DiffEntry,
         ops::diff::DiffResult,
@@ -157,6 +155,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         jobs::JobProgress,
     );
     for (name, fields) in [
+        ("DupesRequest", ops::dupes::DupesRequest::inline()),
+        ("SurroundRequest", ops::surround::SurroundRequest::inline()),
         ("ExportRequest", ops::export::ExportRequest::inline()),
         ("GroupTreeRequest", ops::group::GroupTreeRequest::inline()),
         (
@@ -192,6 +192,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         serde_json::to_string_pretty(&messages)?
     ));
     for (name, value) in [
+        ("DEFAULT_PAGE_SIZE", ops::rows::DEFAULT_PAGE_SIZE),
         ("MAX_COMPARE_ROWS", ops::cell::MAX_COMPARE_ROWS),
         ("MAX_GROUP_LEVELS", analysis::group::MAX_GROUP_LEVELS),
         (

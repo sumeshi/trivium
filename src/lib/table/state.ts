@@ -37,7 +37,7 @@ export const MAX_DATA_WIDTH = WIDTH_LIMIT_CHARS * CHAR_PIXEL + COLUMN_PADDING;
 export const STICKY_COLUMNS_WIDTH =
   SELECT_COL_WIDTH + INDEX_COL_WIDTH + FLAG_COL_WIDTH + MEMO_COL_WIDTH;
 
-export const PAGE_SIZE = 250;
+export { DEFAULT_PAGE_SIZE as PAGE_SIZE } from "../generated/engine.ts";
 export const PREFETCH_PAGES = 1;
 
 export function clampDataWidth(width: number): number {

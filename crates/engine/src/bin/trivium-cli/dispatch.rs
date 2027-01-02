@@ -244,21 +244,17 @@ static METHODS: &[Method] = &[
         "surround",
         &[PROJECT, PAGE, &["rowIndex", "column", "mode", "count"]],
         |store, params| {
-            operation(
-                store,
-                params,
-                |store, request: ops::surround::SurroundRequest| {
-                    ops::surround::surrounding_rows_page(store, request.into(), &JobContext::none())
-                },
-            )
+            operation(store, params, |store, request| {
+                ops::surround::surrounding_rows_page(store, request, &JobContext::none())
+            })
         },
     ),
     (
         "dupes",
         &[PROJECT, PAGE, &["columns", "mode"]],
         |store, params| {
-            operation(store, params, |store, request: ops::dupes::DupesRequest| {
-                ops::dupes::duplicate_rows_page(store, request.into(), &JobContext::none())
+            operation(store, params, |store, request| {
+                ops::dupes::duplicate_rows_page(store, request, &JobContext::none())
             })
         },
     ),
