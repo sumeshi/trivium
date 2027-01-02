@@ -120,6 +120,20 @@ test("undo restores the exact text and selection when cut dispatches only input"
   field.destroy();
 });
 
+test("dragging text is allowed unless the selection would lose raw characters", () => {
+  const input = textarea(0);
+  const field = rawText(input, { value: "a\r\nb\0c␀", edit() {} });
+  const drag = (start: number, end: number) => {
+    input.selectionStart = start;
+    input.selectionEnd = end;
+    return input.dispatchEvent(new Event("dragstart", { cancelable: true }));
+  };
+  assert.equal(drag(1, 2), false);
+  assert.equal(drag(3, 4), false);
+  assert.equal(drag(4, 6), true);
+  field.destroy();
+});
+
 test("native undo and redo recover exact line endings without leaking across drafts", () => {
   const input = textarea(5);
   let value = "first\r\nsecond";

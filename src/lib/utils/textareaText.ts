@@ -25,8 +25,10 @@ export function replaceTextareaRange(value: string, start: number, end: number, 
 
 type TextareaRange = Omit<TextSelection, "value">;
 
-function rawSelection(value: string, { selectionStart, selectionEnd }: TextareaRange): string {
-  return value.slice(rawOffset(value, selectionStart), rawOffset(value, selectionEnd));
+function rawSelection(value: string, { selectionStart, selectionEnd }: TextareaRange): string | undefined {
+  if (!needsRawText(value)) return;
+  const selected = value.slice(rawOffset(value, selectionStart), rawOffset(value, selectionEnd));
+  return needsRawText(selected) ? selected : undefined;
 }
 
 /** Textarea offsets count CR and CRLF as LF. Keep raw line endings outside the edit. */
@@ -54,9 +56,8 @@ export function editedTextareaText(value: string, edited: string, caret = edited
 }
 
 export function copyTextareaText(value: string, event: ClipboardEvent & { currentTarget: HTMLTextAreaElement }): void {
-  if (!needsRawText(value)) return;
   const selected = rawSelection(value, event.currentTarget);
-  if (needsRawText(selected)) setClipboardText(event, selected);
+  if (selected) setClipboardText(event, selected);
 }
 
 type TextBinding<T> = TextState<T> & { edit: (value: string, metadata?: T) => void };
@@ -82,6 +83,10 @@ export function rawText<T>(input: HTMLTextAreaElement, binding: TextBinding<T>, 
   });
   const listeners = [
     on(input, "blur", () => { paste = undefined; }),
+    on(input, "dragstart", event => {
+      // Native text moves reinsert only the displayed text after deleting the source.
+      if (rawSelection(history.value, input)) event.preventDefault();
+    }),
     on(input, "copy", event => copyTextareaText(history.value, event)),
     on(input, "cut", event => {
       if (input.readOnly || input.disabled || event.defaultPrevented || input.ownerDocument.activeElement !== input) return;
