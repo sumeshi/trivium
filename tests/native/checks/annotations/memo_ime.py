@@ -5,16 +5,14 @@ Japanese input method. Actual OS IME operation remains an explicit manual check.
 """
 from __future__ import annotations
 
-import argparse
 import csv
-import json
 from pathlib import Path
 import uuid
 
 from checks.workspace.feedback import _settle
 from fixture_cleanup import delete_fixture_project
 from row_navigation import column_ids, open_project, wait_for
-from runtime import IPC_COMMAND_JS, native_driver_default, native_workspace
+from runtime import IPC_COMMAND_JS
 
 
 def _draft(web, selector: str, value: str) -> None:
@@ -265,36 +263,3 @@ def verify_memo_ime(app, data: dict, root: Path, evidence: Path, report: dict) -
         web.applied(**outer_query)
         web.results(outer_total)
         delete_fixture_project(web, owner, close_tab=True)
-
-
-def main() -> None:
-    from workspace_ui import NativeApp, fixture
-
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, required=True)
-    parser.add_argument("--driver", default="tauri-driver")
-    parser.add_argument("--native-driver", default=native_driver_default())
-    parser.add_argument("--output", type=Path, default=Path("target/native-memo-ime"))
-    args = parser.parse_args()
-    evidence = args.output.resolve() / uuid.uuid4().hex[:12]
-    evidence.mkdir(parents=True)
-    report = {"passed": False, "unverified": ["Actual Linux and Windows Japanese IME operation", "Native export destination picker"]}
-    with native_workspace(prefix="trivium-native-memo-") as temporary:
-        root = Path(temporary)
-        app = NativeApp(args, root, evidence)
-        try:
-            web = app.start()
-            data = fixture(web, root, total=12)
-            verify_memo_ime(app, data, root, evidence, report)
-            assert not any(session["js_errors"] for session in app.sessions + [app.web.diagnostics()])
-        finally:
-            try:
-                app.close()
-            finally:
-                (evidence / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    report["passed"] = True
-    (evidence / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-
-
-if __name__ == "__main__":
-    main()

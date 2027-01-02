@@ -576,7 +576,8 @@ class NativeApp:
             self.log.close()
 
 
-def fixture(web: WorkspaceView, root: Path, total: int = 512) -> dict[str, Any]:
+def fixture(web: WorkspaceView, root: Path) -> dict[str, Any]:
+    total = 512
     source = root / f"workspace-{uuid.uuid4().hex[:8]}.csv"
     columns = ["source_id", "score", "cohort", "timestamp"] + [f"col_{i:02d}" for i in range(5, 28)]
     timestamps = {i: f"{'2001-01-01' if i <= 2 else '2026-11-11'}T12:{i // 60:02d}:{i % 60:02d}.{123456000 + i:09d}Z" for i in range(1, total + 1)}
