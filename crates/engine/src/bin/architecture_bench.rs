@@ -20,6 +20,8 @@ use trivium_engine::{
 };
 use uuid::Uuid;
 
+#[path = "bench/fixture.rs"]
+mod fixture;
 #[path = "architecture_bench/instrumentation.rs"]
 mod instrumentation;
 #[path = "architecture_bench/scenarios.rs"]
@@ -34,6 +36,14 @@ fn trials() -> usize {
 }
 const PAGE: usize = 250;
 
+fn pages(total: usize) -> [(&'static str, usize, usize); 3] {
+    [
+        ("first", 0, 0),
+        ("middle", total / 2, total / 2),
+        ("last", total.saturating_sub(PAGE), total - 1),
+    ]
+}
+
 fn status_kib(name: &str) -> Option<u64> {
     fs::read_to_string("/proc/self/status")
         .ok()?
@@ -47,7 +57,8 @@ fn status_kib(name: &str) -> Option<u64> {
         })
 }
 
-fn measure<T>(label: &str, runs: usize, mut operation: impl FnMut() -> Result<T>) -> Result<T> {
+fn measure<T>(label: &str, mut operation: impl FnMut() -> Result<T>) -> Result<T> {
+    let runs = trials();
     let mut samples = Vec::new();
     let mut counters = Vec::new();
     let mut result = None;
@@ -63,7 +74,7 @@ fn measure<T>(label: &str, runs: usize, mut operation: impl FnMut() -> Result<T>
     println!(
         "{}",
         json!({"operation": label, "n": runs, "milliseconds": samples,
-        "min_ms": sorted[0], "median_ms": sorted[sorted.len()/2], "max_ms": sorted[sorted.len()-1],
+        "min_ms": sorted[0], "median_ms": sorted[(runs-1)/2].midpoint(sorted[runs/2]), "max_ms": sorted[sorted.len()-1],
         "peak_rss_kib": status_kib("VmHWM:"), "rss_kib": status_kib("VmRSS:"), "io": counters})
     );
     result.context("benchmark did not run")
@@ -79,23 +90,24 @@ fn query(store: &ProjectsStore, id: Uuid, spec: QuerySpec, offset: usize) -> Res
             limit: Some(PAGE),
         },
     )?;
-    assert!(result.rows.len() <= PAGE);
+    anyhow::ensure!(result.rows.len() <= PAGE, "oversized query page");
     Ok(result.total_filtered_rows)
 }
 
 fn run_fixture(fixture: &str) -> Result<()> {
-    let root = std::env::temp_dir().join(format!("trivium-architecture-bench-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root)?;
-    let store = ProjectsStore::new(root.clone())?;
+    let scratch = tempfile::tempdir()?;
+    let root = scratch.path();
+    let store = ProjectsStore::new(root.to_owned())?;
     println!(
         "{}",
         json!({"build_label":std::env::var("TRIVIUM_BENCH_LABEL").unwrap_or_else(|_| "current".into()),
-        "fixture":fixture,"input_bytes":fs::metadata(fixture)?.len(),
+        "fixture":fixture, "page_size":PAGE,
         "os_cache":"not dropped; generated/warm", "trials":trials(),
         "rss":"cumulative process VmHWM per fixture, engine only", "io_kind":instrumentation::kind()})
     );
     let mut imported_ids = Vec::new();
-    let meta = measure("import", trials(), || {
+    let mut source_sha256 = None;
+    let meta = measure("import", || {
         let summary = create_project(
             &store,
             CreateProjectPayload {
@@ -108,9 +120,19 @@ fn run_fixture(fixture: &str) -> Result<()> {
                 preview_token: None,
             },
         )?;
+        let digest = summary
+            .meta
+            .source_sha256
+            .as_ref()
+            .context("missing source digest")?;
+        anyhow::ensure!(
+            source_sha256.get_or_insert_with(|| digest.clone()) == digest,
+            "fixture changed between imports"
+        );
         imported_ids.push(summary.meta.id);
         Ok(summary.meta)
     })?;
+    anyhow::ensure!(meta.total_records > 0, "fixture must contain rows");
     let id = meta.id;
     for imported_id in imported_ids.into_iter().filter(|saved| *saved != id) {
         delete_project(
@@ -124,41 +146,32 @@ fn run_fixture(fixture: &str) -> Result<()> {
     let schema = read_project_schema_columns(&path)?;
     println!(
         "{}",
-        json!({"rows":meta.total_records,"columns":meta.columns.len(),
+        json!({"source_sha256":source_sha256, "input_bytes":meta.source_size,
+        "rows":meta.total_records,"columns":meta.columns.len(),
         "parquet_bytes":fs::metadata(&path)?.len()})
     );
-    scenarios::isolated_searches(&root, id)?;
-    let column = |source: &str| scenarios::source_column(&meta, source);
-    measure("reopen_metadata", trials(), || {
-        let fresh = ProjectsStore::new(root.clone())?;
+    scenarios::isolated_searches(root, id)?;
+    let column = |source: &str| fixture::source_column(&meta, source);
+    measure("reopen_metadata", || {
+        let fresh = ProjectsStore::new(root.to_owned())?;
         instrumentation::metadata_open(&fresh, id)
     })?;
-    for (name, offset) in [
-        ("page_first", 0),
-        ("page_middle", meta.total_records / 2),
-        ("page_last", meta.total_records.saturating_sub(PAGE)),
-    ] {
-        measure(name, trials(), || {
+    for (name, offset, _) in pages(meta.total_records) {
+        measure(&format!("page_{name}"), || {
             let frame = read_page_dataframe(&path, &schema, offset, PAGE)?;
-            assert_eq!(frame.height(), PAGE.min(meta.total_records));
+            anyhow::ensure!(
+                frame.height() == PAGE.min(meta.total_records - offset),
+                "unexpected page size"
+            );
             Ok(())
         })?;
     }
-    anyhow::ensure!(meta.total_records > 0, "fixture must contain rows");
     let datetime_column = column("ts")?;
-    for (name, offset, row) in [
-        ("first", 0, 0),
-        ("middle", meta.total_records / 2, meta.total_records / 2),
-        (
-            "last",
-            meta.total_records.saturating_sub(PAGE),
-            meta.total_records - 1,
-        ),
-    ] {
-        measure(&format!("query_page_{name}"), trials(), || {
+    for (name, offset, row) in pages(meta.total_records) {
+        measure(&format!("query_page_{name}"), || {
             query(&store, id, QuerySpec::default(), offset)
         })?;
-        measure(&format!("full_cell_{name}"), trials(), || {
+        measure(&format!("full_cell_{name}"), || {
             get_cell(
                 &store,
                 GetCellPayload {
@@ -176,9 +189,12 @@ fn run_fixture(fixture: &str) -> Result<()> {
         meta.total_records / 2,
         meta.total_records - 1,
     ];
-    measure("page_sparse", trials(), || {
+    measure("page_sparse", || {
         let frame = read_page_rows_dataframe(&path, &schema, &sparse)?;
-        assert_eq!(frame.height(), sparse.len());
+        anyhow::ensure!(
+            frame.height() == sparse.len(),
+            "unexpected sparse page size"
+        );
         Ok(())
     })?;
     let spec = QuerySpec {
@@ -188,14 +204,12 @@ fn run_fixture(fixture: &str) -> Result<()> {
         },
         ..QuerySpec::default()
     };
-    measure("query_scoped_cold", trials(), || {
+    measure("query_scoped_cold", || {
         clear_result_cache();
         query(&store, id, spec.clone(), 0)
     })?;
-    measure("query_scoped_cached", trials(), || {
-        query(&store, id, spec.clone(), 0)
-    })?;
-    measure("stats_filtered", trials(), || {
+    measure("query_scoped_cached", || query(&store, id, spec.clone(), 0))?;
+    measure("stats_filtered", || {
         let result = column_stats(
             &store,
             ColumnStatsPayload {
@@ -235,7 +249,7 @@ fn run_fixture(fixture: &str) -> Result<()> {
             sort_key,
             sort_direction: Some("desc".into()),
         };
-        measure(label, trials(), || {
+        measure(label, || {
             clear_result_cache();
             let matched = query(&store, id, sparse_spec.clone(), 0)?;
             anyhow::ensure!(matched == sparse_count, "unexpected sparse target size");
@@ -247,7 +261,7 @@ fn run_fixture(fixture: &str) -> Result<()> {
         sort_direction: Some("desc".into()),
         ..QuerySpec::default()
     };
-    measure("query_all_integer_sorted_cold", trials(), || {
+    measure("query_all_integer_sorted_cold", || {
         clear_result_cache();
         let matched = query(
             &store,
@@ -266,8 +280,8 @@ fn run_fixture(fixture: &str) -> Result<()> {
         Ok(())
     })?;
     scenarios::sorted_pages(&store, id, &meta)?;
-    scenarios::annotated_project(&store, id, &meta, &root)?;
-    measure("export_sorted_all", trials(), || {
+    scenarios::annotated_project(&store, id, &meta, root)?;
+    measure("export_sorted_all", || {
         clear_result_cache();
         let result = export_project(
             &store,
@@ -284,12 +298,12 @@ fn run_fixture(fixture: &str) -> Result<()> {
         )?;
         Ok(result)
     })?;
+    drop(store);
+    scratch.close()?;
     println!(
         "{}",
         json!({"operation":"complete", "peak_rss_kib":status_kib("VmHWM:")})
     );
-    delete_project(&store, ProjectRequest { project_id: id })?;
-    fs::remove_dir_all(root)?;
     Ok(())
 }
 

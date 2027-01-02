@@ -3,6 +3,24 @@ import argparse
 import json
 import math
 from pathlib import Path
+from statistics import median
+
+
+def engine_workload(details, metrics):
+    outcomes = details["cancellation_details"]
+    if len(outcomes) != details["trials"]:
+        raise ValueError("incomplete cancellation trials")
+    latencies = [run["cancel_latency_ms"] for run in outcomes if run["cancelled"]]
+    if latencies:
+        metrics["cancel_latency_ms"] = median(latencies)
+    early = sum(run["completed_before_request"] for run in outcomes)
+    return (
+        f'{Path(details["fixture"]).name} / {details["input_bytes"]} bytes / {details["trials"]} trials'
+        f' / {details["rows"]} rows / {details["columns"]} columns / page size {details["page_size"]}'
+        f' / sort by {details["sort_source"]} / {details["annotation_workload"]} annotated'
+        f' / cancel at {details["request_after_ms"]} ms ({len(latencies)} cancelled, {early} finished early)'
+        f' / SHA-256 {details["source_sha256"]}'
+    )
 
 
 def read(path):
@@ -28,19 +46,27 @@ def read(path):
     for line in text.splitlines():
         value = json.loads(line)
         if "fixture" in value:
-            fixture = Path(value["fixture"]).name
-            key = f'{fixture} / {value["input_bytes"]} bytes / {value["trials"]} trials'
-            if metrics is not None or key in records:
-                raise ValueError(f"{path}: incomplete or duplicate fixture")
-            metrics = records[key] = {}
+            if metrics is not None:
+                raise ValueError(f"{path}: incomplete fixture")
+            details = value
+            metrics = {}
         elif metrics is None:
             raise ValueError(f"{path}: missing fixture header")
         elif value.get("operation") == "complete":
+            key = engine_workload(details, metrics)
+            if key in records:
+                raise ValueError(f"{path}: duplicate fixture")
             if value.get("peak_rss_kib") is not None:
                 metrics["peak_rss_mib"] = value["peak_rss_kib"] / 1024
+            records[key] = metrics
             metrics = None
         elif "operation" in value:
-            metrics[value["operation"] + "_ms"] = value["median_ms"]
+            metric = value["operation"] + "_ms"
+            if value["n"] != details["trials"] or metric in metrics:
+                raise ValueError(f"{path}: inconsistent or repeated metric {metric}")
+            metrics[metric] = value["median_ms"]
+        else:
+            details.update(value)
     if not records or metrics is not None:
         raise ValueError(f"{path}: incomplete benchmark")
     return records

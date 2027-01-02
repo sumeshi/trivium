@@ -70,6 +70,16 @@ def format_ts(moment, index):
     return f"{base}.{moment.microsecond * 1000:09d}"
 
 
+def shuffled_keys(rows, seed):
+    # A coprime step close to the golden angle spreads even a short sorted
+    # page across the file. Its modular inverse maps each source row to a key.
+    step = max(1, round(rows * (3 - math.sqrt(5)) / 2))
+    while step < rows and math.gcd(step, rows) != 1:
+        step += 1
+    stride = pow(step, -1, rows) if rows else 0
+    return ((index * stride + seed) % rows for index in range(rows))
+
+
 def iter_rows(rows, seed, variant, shuffle_sort=False):
     """Yield rows one at a time so large fixtures never sit in memory."""
     rng = random.Random(seed)
@@ -78,9 +88,7 @@ def iter_rows(rows, seed, variant, shuffle_sort=False):
     wide = variant == "wide"
     long = variant == "long"
     previous = None
-    stride = 104729 + 2 * seed
-    while math.gcd(stride, rows) != 1:
-        stride += 2
+    keys = shuffled_keys(rows, seed) if shuffle_sort else None
 
     for index in range(rows):
         if index in gap_positions:
@@ -124,8 +132,8 @@ def iter_rows(rows, seed, variant, shuffle_sort=False):
                 row[column] = long_cell(index, slot)
             for column in LONG_EXTRA_COLUMNS:
                 row[column] = rng.choice(LONG_SHORT_VALUES)
-        if shuffle_sort:
-            row["sort_key"] = str((index * stride + seed) % rows)
+        if keys is not None:
+            row["sort_key"] = str(next(keys))
         previous = row
         yield row
 

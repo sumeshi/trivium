@@ -16,6 +16,7 @@
 //! operations report p50/p95 over at least 20 samples. Import and small export
 //! report min/median/max only; p95 is not derived from 3 trials.
 
+use anyhow::Context;
 use std::fs;
 use std::process::Command;
 use std::time::Instant;
@@ -35,6 +36,8 @@ use trivium_engine::ops::rows::{
 use trivium_engine::project_io::{project_full_reads, reset_project_read_counters};
 use trivium_engine::store::ProjectsStore;
 
+#[path = "bench/fixture.rs"]
+mod fixture;
 #[path = "bench/refinement.rs"]
 mod refinement;
 #[path = "bench/support.rs"]
@@ -49,11 +52,10 @@ fn selected_row_indices(total_records: usize, limit: usize) -> Vec<usize> {
         .collect()
 }
 
-fn run_fixture(fixture: &str) -> Result<(), AppError> {
-    let root = std::env::temp_dir().join(format!("trivium-bench-{}", uuid::Uuid::new_v4()));
-    fs::create_dir_all(&root)
-        .map_err(|e| AppError::Message(format!("failed to create bench dir: {}", e)))?;
-    let store = ProjectsStore::new(root.clone()).map_err(AppError::from)?;
+fn run_fixture(fixture: &str) -> anyhow::Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let root = scratch.path();
+    let store = ProjectsStore::new(root.to_owned())?;
 
     println!("fixture={}", fixture);
     println!(
@@ -84,19 +86,16 @@ fn run_fixture(fixture: &str) -> Result<(), AppError> {
             last_id = Some(summary.meta.id);
         }
     }
-    let id = last_id.ok_or_else(|| AppError::Message("import produced no project".into()))?;
+    let id = last_id.context("import produced no project")?;
     imports.report_low_trials();
 
     let meta = store
-        .try_find(&id)
-        .map_err(AppError::from)?
-        .ok_or_else(|| AppError::Message("project missing after import".into()))?;
-    let input_bytes = fs::metadata(fixture)
-        .map_err(|e| AppError::Message(format!("failed to stat fixture: {}", e)))?
-        .len();
-    let parquet_bytes = fs::metadata(store.project_dir(&id).join("data.parquet"))
-        .map(|m| m.len())
-        .unwrap_or(0);
+        .try_find(&id)?
+        .context("project missing after import")?;
+    anyhow::ensure!(meta.total_records > 0, "fixture must contain rows");
+    let input_bytes = meta.source_size.context("missing source size")?;
+    let parquet_bytes = fs::metadata(store.project_dir(&id).join("data.parquet"))?.len();
+    drop(store);
     out(
         "fixture_shape",
         format!(
@@ -105,35 +104,28 @@ fn run_fixture(fixture: &str) -> Result<(), AppError> {
             meta.columns.len(),
             mib(input_bytes as usize),
             mib(parquet_bytes as usize),
-            input_bytes as f64 / meta.total_records.max(1) as f64
+            input_bytes as f64 / meta.total_records as f64
         ),
     );
     rss_line("rss_after_import");
 
-    let column_id = |source: &str| -> String {
-        meta.columns
-            .iter()
-            .find(|column| column.source == source)
-            .map(|column| column.id.clone())
-            .unwrap_or_else(|| source.to_string())
-    };
-    let ts_id = column_id("ts");
-    let user_id = column_id("user");
-    let host_id = column_id("host");
+    let ts_id = fixture::source_column(&meta, "ts")?;
+    let user_id = fixture::source_column(&meta, "user")?;
+    let host_id = fixture::source_column(&meta, "host")?;
 
     // Reopening builds a new store over the same on-disk project, like an app
     // restart. The first iteration is the in-process cold one.
     let mut reopen = Samples::new("reopen");
     for _ in 0..ITERATIONS {
         let started = Instant::now();
-        let fresh = ProjectsStore::new(root.clone()).map_err(AppError::from)?;
+        let fresh = ProjectsStore::new(root.to_owned())?;
         load_project(&fresh, ProjectRequest { project_id: id })?;
         reopen.push(started.elapsed());
     }
     reopen.report();
     rss_line("rss_after_reopen");
 
-    let store = ProjectsStore::new(root.clone()).map_err(AppError::from)?;
+    let store = ProjectsStore::new(root.to_owned())?;
     clear_result_cache();
     once("page_first_cold", || {
         page(&store, id, None, None, 0).map(|_| ())
@@ -213,7 +205,7 @@ fn run_fixture(fixture: &str) -> Result<(), AppError> {
         page(&store, id, Some(&format!("{}:alice", user_id)), None, 0).map(|_| ())
     })?;
 
-    refinement::measure(&store, &meta)?;
+    refinement::measure(&store, id, &user_id)?;
 
     reset_project_read_counters();
     let mut flag_save = Samples::new("flag_save");
@@ -222,7 +214,7 @@ fn run_fixture(fixture: &str) -> Result<(), AppError> {
             &store,
             UpdateAnnotationPayload {
                 project_id: id,
-                row_index: index,
+                row_index: index % meta.total_records,
                 patch: AnnotationPatch {
                     flag: Some("safe".to_string()),
                     memo: Some(Some(format!("bench-{}", index))),
@@ -266,15 +258,6 @@ fn run_fixture(fixture: &str) -> Result<(), AppError> {
     rss_line("rss_after_export");
 
     let row_indices = selected_row_indices(meta.total_records, 100);
-    assert_eq!(
-        row_indices
-            .iter()
-            .copied()
-            .collect::<std::collections::HashSet<_>>()
-            .len(),
-        row_indices.len(),
-        "selected export row indices must be unique"
-    );
     let mut export_selected = Samples::new("export_selected");
     for _ in 0..EXPORT_RUNS {
         export_selected.record(|| {
@@ -287,11 +270,9 @@ fn run_fixture(fixture: &str) -> Result<(), AppError> {
                 Some(row_indices.clone()),
                 &JobContext::none(),
             )?;
-            assert_eq!(
-                result.rows,
-                row_indices.len(),
-                "selected export must write every requested row"
-            );
+            if result.rows != row_indices.len() {
+                return Err(AppError::Message("incomplete selected export".into()));
+            }
             Ok(())
         })?;
     }
@@ -359,7 +340,8 @@ fn run_fixture(fixture: &str) -> Result<(), AppError> {
     out("rss_before_close", format!("VmHWM={}", hwm_text()));
     rss_line("rss_after_close");
 
-    fs::remove_dir_all(&root).ok();
+    drop(store);
+    scratch.close()?;
     Ok(())
 }
 

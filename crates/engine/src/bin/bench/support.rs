@@ -5,7 +5,7 @@ use std::fs;
 use std::time::{Duration, Instant};
 use trivium_engine::ops::rows::QueryFilters;
 
-use trivium_engine::error::AppError;
+use trivium_engine::error::{AppError, ErrorCode};
 use trivium_engine::jobs::{queue_job, request_cancel, JobContext, JobKind};
 use trivium_engine::ops::export::{export_project_with_job, ExportProjectPayload, ExportResult};
 use trivium_engine::ops::rows::{
@@ -80,7 +80,7 @@ impl Samples {
                 "n={} min={} median={} max={} (p95 not reported)",
                 sorted.len(),
                 ms(sorted[0]),
-                ms(sorted[sorted.len() / 2]),
+                ms((sorted[(sorted.len() - 1) / 2] + sorted[sorted.len() / 2]) / 2),
                 ms(sorted[sorted.len() - 1])
             ),
         );
@@ -226,9 +226,10 @@ pub fn timed_cancel(
     request_cancel(guard.id());
     let context = JobContext::with_job(guard, None);
     let started = Instant::now();
-    if job(&context).is_ok() {
-        return Err(AppError::Message("cancelled job returned Ok".into()));
+    match job(&context) {
+        Err(error) if error.code() == ErrorCode::Cancelled => samples.push(started.elapsed()),
+        Err(error) => return Err(error),
+        Ok(()) => return Err(AppError::Message("cancelled job returned Ok".into())),
     }
-    samples.push(started.elapsed());
     Ok(())
 }

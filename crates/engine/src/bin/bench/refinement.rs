@@ -4,7 +4,6 @@ use trivium_engine::ops::rows::QueryFilters;
 use trivium_engine::{
     condition::{Condition, Node, Op},
     error::AppError,
-    models::ProjectMeta,
     ops::rows::{clear_result_cache, locate_project_row, LocateRowPayload, QuerySpec},
     project_io::{project_read_stats, reset_project_read_counters},
     store::ProjectsStore,
@@ -12,12 +11,11 @@ use trivium_engine::{
 
 use super::support::{out, Samples, ITERATIONS};
 
-pub fn measure(store: &ProjectsStore, meta: &ProjectMeta) -> Result<(), AppError> {
-    let user = meta
-        .columns
-        .iter()
-        .find(|column| column.source == "user" || column.source == "/user")
-        .ok_or_else(|| AppError::Message("refinement fixture has no user column".into()))?;
+pub fn measure(
+    store: &ProjectsStore,
+    project_id: uuid::Uuid,
+    user_id: &str,
+) -> Result<(), AppError> {
     // Generator fixtures place powershell in proc/msg; keep the ordinary all-column scope.
     let base = QuerySpec {
         filters: QueryFilters {
@@ -29,7 +27,7 @@ pub fn measure(store: &ProjectsStore, meta: &ProjectMeta) -> Result<(), AppError
     let refined = QuerySpec {
         filters: QueryFilters {
             condition: Some(Node::Condition(Condition {
-                column: user.id.clone(),
+                column: user_id.to_owned(),
                 op: Op::Eq,
                 values: vec!["alice".into()],
                 negated: false,
@@ -42,7 +40,7 @@ pub fn measure(store: &ProjectsStore, meta: &ProjectMeta) -> Result<(), AppError
         locate_project_row(
             store,
             LocateRowPayload {
-                project_id: meta.id,
+                project_id,
                 row_index: 0,
                 spec: spec.clone(),
             },
@@ -67,10 +65,11 @@ pub fn measure(store: &ProjectsStore, meta: &ProjectMeta) -> Result<(), AppError
         reset_project_read_counters();
         let narrowed = cached.record(|| locate(&refined))?;
         cached_bytes += project_read_stats().column_bytes;
-        assert_eq!(
-            fresh, narrowed,
-            "cached refinement changed membership/counts"
-        );
+        if fresh != narrowed {
+            return Err(AppError::Message(
+                "cached refinement changed membership/counts".into(),
+            ));
+        }
         count = narrowed.total_filtered_rows;
     }
     cold.report();

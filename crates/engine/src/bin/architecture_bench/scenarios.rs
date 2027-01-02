@@ -12,6 +12,7 @@ use anyhow::{Context, Result};
 use serde_json::json;
 use trivium_engine::{
     annotation::AnnotationPatch,
+    error::ErrorCode,
     jobs::{queue_job, request_cancel, JobContext, JobKind},
     models::ProjectMeta,
     ops::{
@@ -27,17 +28,7 @@ use trivium_engine::{
 };
 use uuid::Uuid;
 
-use super::{measure, status_kib, trials, PAGE};
-
-pub(super) fn source_column(meta: &ProjectMeta, source: &str) -> Result<String> {
-    let pointer = format!("/{source}");
-    meta.columns
-        .iter()
-        .find(|column| column.source == source || column.source == pointer)
-        .or_else(|| meta.columns.iter().find(|column| column.label == source))
-        .map(|column| column.id.clone())
-        .with_context(|| format!("fixture has no {source} column"))
-}
+use super::{fixture::source_column, measure, status_kib, trials, PAGE};
 
 fn payload(id: Uuid, spec: QuerySpec, offset: usize) -> QueryRowsPayload {
     QueryRowsPayload {
@@ -101,7 +92,7 @@ pub fn search_child(root: &Path, id: Uuid, mode: &str) -> Result<()> {
         return cancel_search(&store, id, spec);
     }
     let label = format!("query_{mode}_cold_isolated");
-    let response = measure(&label, trials(), || {
+    let response = measure(&label, || {
         clear_result_cache();
         query_project_rows(&store, payload(id, spec.clone(), 0)).map_err(Into::into)
     })?;
@@ -114,7 +105,8 @@ fn cancel_search(store: &ProjectsStore, id: Uuid, spec: QuerySpec) -> Result<()>
         .and_then(|value| value.parse().ok())
         .unwrap_or(20);
     let mut outcomes = Vec::new();
-    measure("query_cancel_delayed", trials(), || {
+    for _ in 0..trials() {
+        super::instrumentation::reset();
         clear_result_cache();
         let guard = queue_job(JobKind::Query, Some(id))?;
         let job_id = guard.id();
@@ -126,19 +118,19 @@ fn cancel_search(store: &ProjectsStore, id: Uuid, spec: QuerySpec) -> Result<()>
         });
         let result = query_project_rows_with_job(store, payload(id, spec.clone(), 0), &context);
         let completed_at = Instant::now();
-        let (requested_at, accepted) = timer.join().expect("cancellation timer panicked");
-        let cancelled = result
-            .as_ref()
-            .is_err_and(|error| error.to_string() == "Cancelled.");
-        if let Err(error) = result {
-            anyhow::ensure!(cancelled, "query failed: {error}");
-        }
+        let (requested_at, accepted) = timer
+            .join()
+            .map_err(|_| anyhow::anyhow!("cancellation timer panicked"))?;
+        let cancelled = match result {
+            Ok(_) => false,
+            Err(error) if error.code() == ErrorCode::Cancelled => true,
+            Err(error) => return Err(error.into()),
+        };
         outcomes.push(json!({"cancelled":cancelled, "request_accepted":accepted,
             "completed_before_request":completed_at < requested_at,
-            "cancel_latency_ms":completed_at.checked_duration_since(requested_at)
-                .map(|duration| duration.as_secs_f64()*1000.0)}));
-        Ok(())
-    })?;
+            "cancel_latency_ms":cancelled.then(|| completed_at.duration_since(requested_at).as_secs_f64()*1000.0),
+            "io":super::instrumentation::snapshot()}));
+    }
     println!(
         "{}",
         json!({"cancellation_details":outcomes, "request_after_ms":delay,
@@ -171,15 +163,12 @@ pub fn sorted_pages(store: &ProjectsStore, id: Uuid, meta: &ProjectMeta) -> Resu
     );
     clear_result_cache();
     query_project_rows(store, payload(id, spec.clone(), 0))?;
-    for (label, offset) in [
-        ("page_sorted_first", 0),
-        ("page_sorted_middle", meta.total_records / 2),
-        ("page_sorted_last", meta.total_records.saturating_sub(PAGE)),
-    ] {
-        let response = measure(label, trials(), || {
+    for (name, offset, _) in super::pages(meta.total_records) {
+        let label = format!("page_sorted_{name}");
+        let response = measure(&label, || {
             query_project_rows(store, payload(id, spec.clone(), offset)).map_err(Into::into)
         })?;
-        page_details(label, &response)?;
+        page_details(&label, &response)?;
     }
     Ok(())
 }
@@ -195,6 +184,11 @@ pub fn annotated_project(
         .and_then(|value| value.parse().ok())
         .unwrap_or(10_000usize)
         .min(meta.total_records);
+    println!(
+        "{}",
+        json!({"annotation_workload":count,
+        "note":"one bulk setup outside timers; flags, notes and two tags per row"})
+    );
     if count == 0 {
         return Ok(());
     }
@@ -216,13 +210,8 @@ pub fn annotated_project(
     };
     let preview = bulk_preview(store, bulk.clone())?;
     bulk_update(store, bulk.with_preview(preview.preview_token))?;
-    println!(
-        "{}",
-        json!({"annotation_workload":count,
-        "note":"one bulk setup outside timers; flags, notes and two tags per row"})
-    );
     let mut critical = false;
-    measure("annotation_update_dense", trials(), || {
+    measure("annotation_update_dense", || {
         critical = !critical;
         let result = update_annotation(
             store,
@@ -248,7 +237,7 @@ pub fn annotated_project(
     // Prime a data-only result, then change annotations. A cached page has to
     // refresh counts at the new revision without changing membership.
     query_project_rows(store, payload(id, spec.clone(), 0))?;
-    let response = measure("query_annotation_recount", trials(), || {
+    let response = measure("query_annotation_recount", || {
         critical = !critical;
         update_annotation(
             store,
@@ -264,7 +253,7 @@ pub fn annotated_project(
         query_project_rows(store, payload(id, spec.clone(), 0)).map_err(Into::into)
     })?;
     page_details("query_annotation_recount", &response)?;
-    measure("reopen_annotated_metadata", trials(), || {
+    measure("reopen_annotated_metadata", || {
         let fresh = ProjectsStore::new(root.to_path_buf())?;
         load_project_with_job(
             &fresh,

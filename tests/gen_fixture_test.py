@@ -16,12 +16,12 @@ _spec.loader.exec_module(fixture)
 
 class FixtureTest(unittest.TestCase):
     def test_permuted_key_is_unique_and_independent_of_record_order(self):
-        for count in (1, 27, 1000, 104813):
-            rows = fixture.iter_rows(count, 42, "ascii", shuffle_sort=True)
-            keys = [int(row["sort_key"]) for row in rows]
+        for count in (1, 27, 1000, 104812, 104813):
+            keys = list(fixture.shuffled_keys(count, 42))
             self.assertEqual(sorted(keys), list(range(count)))
-            if count > 27:
-                self.assertGreater(sum(abs(a - b) for a, b in zip(keys, keys[1:])), count)
+            if count >= 1000:
+                first_page = sorted(range(count), key=keys.__getitem__)[:250]
+                self.assertEqual(len({i * 16 // count for i in first_page}), 16)
 
     def test_default_fixture_values_unchanged_by_optional_sort_key(self):
         normal = list(fixture.iter_rows(20, 42, "long"))
