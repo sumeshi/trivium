@@ -57,7 +57,7 @@ test("long labels keep both ends without cutting supplementary characters", () =
 
 test("table and detail distinguish padded strings without changing the value or flattening detail lines", () => {
   const cell = (text: string): Cell => ({ text, kind: "string", truncated: false, length: text.length });
-  for (const text of ["11 ", "false ", " null", " — ", "a\tb"]) {
+  for (const text of ["11 ", "false ", " null", " — ", "a\tb", "  ", "\t\r\n\u2002"]) {
     assert.equal(displayText(cell(text)), JSON.stringify(text));
     assert.equal(displayText(cell(text), "detail"), JSON.stringify(text));
     assert.equal(copyText(cell(text)), text);

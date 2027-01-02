@@ -146,13 +146,16 @@ test('truncated source previews without a datetime key keep the preview error', 
   }
 });
 
-test('ISO display keeps null, missing, empty and whitespace values unchanged', () => {
+test('datetime display uses the original preview for null, missing, empty and whitespace values', () => {
   assert.deepEqual(formatColumnCell(null), { text: '' });
   assert.deepEqual(formatColumnCell(cell('\u0085')), { text: '"\\u0085"' });
   assert.deepEqual(formatColumnCell(undefined), { text: '' });
   assert.deepEqual(formatColumnCell(cell('', { truncated: false, length: null,  kind: 'null', text: null })), { text: 'null' });
   assert.deepEqual(formatColumnCell(cell('', { truncated: false, length: null,  kind: 'missing', text: null })), { text: '—' });
   for (const source of ['', '  ', '\t\r\n\u2002']) {
-    assert.deepEqual(formatColumnCell(cell(source)), { text: source });
+    const value = cell(source);
+    assert.deepEqual(formatColumnCell(value), { text: displayText(value) });
+    assert.deepEqual(formatColumnCell(value, '+09:00'), { text: displayText(value) });
+    assert.equal(copyText(value), source);
   }
 });

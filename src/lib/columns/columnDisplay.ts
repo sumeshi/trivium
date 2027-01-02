@@ -1,6 +1,6 @@
 import { isDecodeFormat, decodeText, type DecodeFormat } from './decode.ts';
 import type { Cell } from '../types';
-import { previewText, quoteIfHidden } from '../ipcValues.ts';
+import { previewText } from '../ipcValues.ts';
 import { formatTimelineNanos, parseTimelineNanos } from '../analysis/timelineRange.ts';
 
 export type UtcOffset = `${'+' | '-'}${string}`;
@@ -95,10 +95,8 @@ export function formatColumnCell(cell: Cell | null | undefined, format: ColumnDi
     }
   } else if (cell.truncated) {
     result = { text, error: 'Timestamp preview is truncated.' };
-  } else if (/^\p{White_Space}*$/u.test(cell.text ?? '')) {
-    result = { text: quoteIfHidden(cell.text ?? '') };
   } else {
-    result = { text, error: 'Unrecognized timestamp.' };
+    result = /\P{White_Space}/u.test(cell.text ?? '') ? { text, error: 'Unrecognized timestamp.' } : { text };
   }
   cache.set(cell, { format, result });
   return result;

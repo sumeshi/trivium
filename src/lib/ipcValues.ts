@@ -108,7 +108,7 @@ export function displayText(cell: Cell | null | undefined, layout: "row" | "deta
   if (cell.kind !== "string") return escapeControls(text);
   const quoted = decoded === undefined ? cell.quoted : cell.jsonString && jsonLiteralKind(text) !== undefined;
   const multiline = text.includes("\n") || text.includes("\r");
-  if (multiline && layout === "detail" && !quoted && !hidden.test(text)) return text;
+  if (multiline && layout === "detail" && !quoted && !hidden.test(text) && /\S/.test(text)) return text;
   if (quoted || multiline || text.includes("\t") || text.trim() !== text) return quoteValue(text);
   return displayString(text);
 }
