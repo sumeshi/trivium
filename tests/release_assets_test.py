@@ -19,7 +19,9 @@ BINARIES = {
     'trivium-cli-macos-arm64': ('trivium-cli', 'cli-macos-arm64'),
     'trivium-cli-macos-x86_64': ('trivium-cli', 'cli-macos-x64'),
 }
-DEB_NOTICES = {
+DEB_BINARY = 'usr/bin/trivium-desktop'
+DEB_FILES = {
+    f'./{DEB_BINARY}': 'application',
     './usr/share/doc/trivium/copyright': 'trivium deb copyright',
     './usr/share/doc/trivium/LICENSE': 'trivium license',
     './usr/lib/Trivium/LICENSE': 'trivium license',
@@ -45,23 +47,23 @@ def write_ar(path, members, *, pad_last=True):
     path.write_bytes(bytes(package))
 
 
-def tar_payload(entries):
+def tar_payload(entries, binary_mode=0o755):
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode='w:gz') as archive:
         for name, content in entries.items():
             payload = content.encode()
             info = tarfile.TarInfo(name)
             info.size = len(payload)
-            info.mode = 0o644
+            info.mode = binary_mode if name.removeprefix('./') == DEB_BINARY else 0o644
             archive.addfile(info, io.BytesIO(payload))
     return buffer.getvalue()
 
 
-def deb_members(entries=DEB_NOTICES):
+def deb_members(entries=DEB_FILES, *, binary_mode=0o755):
     return [
         ('debian-binary', b'2.0\n'),
         ('control.tar.gz', tar_payload({'./control': 'Package: trivium\nVersion: 1.2.3\n'})),
-        ('data.tar.gz', tar_payload(entries)),
+        ('data.tar.gz', tar_payload(entries, binary_mode)),
     ]
 
 
@@ -169,8 +171,22 @@ class ReleaseAssets(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Invalid Debian archive member size', result.stderr)
 
+    def test_rejects_deb_without_a_usable_desktop_executable(self):
+        for binary, mode in ((None, 0o755), ('', 0o755), ('application', 0o644), ('application', 0o700)):
+            with self.subTest(binary=binary, mode=mode):
+                shutil.rmtree(self.root / 'release-assets', ignore_errors=True)
+                entries = dict(DEB_FILES)
+                if binary is None:
+                    del entries[f'./{DEB_BINARY}']
+                else:
+                    entries[f'./{DEB_BINARY}'] = binary
+                write_ar(self.deb, deb_members(entries, binary_mode=mode))
+                result = self.prepare()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(DEB_BINARY, result.stderr)
+
     def test_rejects_deb_missing_copyright_notice(self):
-        entries = dict(DEB_NOTICES)
+        entries = dict(DEB_FILES)
         del entries['./usr/share/doc/trivium/copyright']
         write_ar(self.deb, deb_members(entries))
         result = self.prepare()
@@ -178,13 +194,13 @@ class ReleaseAssets(unittest.TestCase):
         self.assertIn('usr/share/doc/trivium/copyright', result.stderr)
 
     def test_accepts_deb_notices_without_dot_slash_prefix(self):
-        entries = {name.removeprefix('./'): content for name, content in DEB_NOTICES.items()}
+        entries = {name.removeprefix('./'): content for name, content in DEB_FILES.items()}
         write_ar(self.deb, deb_members(entries))
         result = self.prepare()
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_rejects_deb_missing_resource_notice(self):
-        entries = dict(DEB_NOTICES)
+        entries = dict(DEB_FILES)
         del entries['./usr/lib/Trivium/THIRD_PARTY_LICENSES.txt']
         write_ar(self.deb, deb_members(entries))
         result = self.prepare()
@@ -235,14 +251,15 @@ class ReleaseAssets(unittest.TestCase):
         control.mkdir(parents=True)
         control.chmod(0o755)
         (control / 'control').write_text(
-            'Package: trivium\nVersion: 1.2.3\nArchitecture: all\n'
+            'Package: trivium\nVersion: 1.2.3\nArchitecture: amd64\n'
             'Maintainer: Test <test@example.invalid>\nDescription: zstd fixture\n',
             encoding='utf-8',
         )
-        for name, content in DEB_NOTICES.items():
+        for name, content in DEB_FILES.items():
             path = root / name.removeprefix('./')
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding='utf-8')
+        (root / DEB_BINARY).chmod(0o755)
         subprocess.run(['dpkg-deb', '-Zzstd', '--build', str(root), str(self.deb)], check=True, capture_output=True)
         package = self.deb.read_bytes()
         self.assertIn(b'control.tar.zst', package)

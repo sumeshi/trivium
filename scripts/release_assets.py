@@ -5,6 +5,7 @@ import io
 from pathlib import Path
 import plistlib
 import shutil
+import stat
 import subprocess
 import tarfile
 import zipfile
@@ -101,14 +102,14 @@ def deb_tar_files(source, kind, member):
         mode = modes[extension]
     try:
         with tarfile.open(fileobj=io.BytesIO(payload), mode=mode) as archive:
-            files = set()
+            files = {}
             for item in archive:
                 if not item.isfile() or item.size <= 0:
                     continue
                 name = item.name
                 while name.startswith('./'):
                     name = name[2:]
-                files.add(name.lstrip('/'))
+                files[name.lstrip('/')] = item.mode
             return files
     except (tarfile.TarError, OSError, EOFError) as error:
         raise SystemExit(f'Invalid Debian {kind} archive: {source}') from error
@@ -124,6 +125,9 @@ def validate_deb(source):
     if 'control' not in deb_tar_files(source, 'control', archives[0]):
         raise SystemExit(f'Debian control archive is missing control: {source}')
     files = deb_tar_files(source, 'data', archives[1])
+    binary = 'usr/bin/trivium-desktop'
+    if not files.get(binary, 0) & stat.S_IXOTH:
+        raise SystemExit(f'Debian package requires a nonempty executable {binary} for all users: {source}')
     for required in DEB_NOTICE_ENTRIES:
         if required not in files:
             raise SystemExit(f'Debian package is missing required notice {required}: {source}')
