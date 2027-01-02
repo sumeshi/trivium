@@ -5,7 +5,7 @@
   import { confirm } from '@tauri-apps/plugin-dialog';
   import { beginThemePreview, theme, themeOptions, setTheme, importThemeFile, themeCatalogWarning,
     themeSelectionWarning } from '../../appearance/theme';
-  import { exportTheme, parseTheme, themeBase } from '../../appearance/themeModel';
+  import { exportTheme, MAX_THEME_NAME_LENGTH, parseTheme, themeBase } from '../../appearance/themeModel';
   import type { ThemeColor, UserTheme } from '../../appearance/themeModel';
   import { THEME_FIELDS, createThemeDraft, validThemeDraft, withPreviewColor, themeContrastWarning } from '../../appearance/themeEditor';
   import ThemeColorField from './ThemeColorField.svelte';
@@ -189,7 +189,7 @@
         </div>
         {#if draft && paintedDraft}
           <div class="theme-editor" aria-label="Theme color editor" aria-busy={busy}>
-            <label class="theme-name">Name<input bind:this={themeNameInput} aria-label="Theme name" bind:value={draft.name} aria-invalid={!draft.name.trim()} disabled={busy} maxlength="64" autocomplete="off" /></label>
+            <label class="theme-name">Name<input bind:this={themeNameInput} aria-label="Theme name" bind:value={draft.name} aria-invalid={!draft.name.trim()} disabled={busy} maxlength={MAX_THEME_NAME_LENGTH} autocomplete="off" /></label>
             <fieldset disabled={busy}>
               <legend class="visually-hidden">Theme colors</legend>
               {#each THEME_FIELDS as field}

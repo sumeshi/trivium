@@ -2,6 +2,7 @@ import { BUILTIN_THEMES } from "./themeCatalog.generated.ts";
 import { MAX_THEME_BYTES } from "../generated/engine.ts";
 
 export const DEFAULT_THEME = "light" as const;
+export const MAX_THEME_NAME_LENGTH = 64;
 export const THEME_STORAGE_KEY = "trivium:theme";
 export const THEME_PAINT_STORAGE_KEY = "trivium:theme-paint";
 type BuiltinTheme = (typeof BUILTIN_THEMES)[number]["id"];
@@ -68,7 +69,9 @@ export function parseUserTheme(value: unknown): UserTheme {
   if (Object.keys(record).some(key => !["type", "id", "name", "base", "colors"].includes(key))
     || record.type !== "trivium-theme") throw new Error("Expected a Trivium theme.");
   if (typeof record.id !== "string" || !validThemeId(record.id)) throw new Error("Theme ID must use lowercase letters, digits, dashes or underscores and a regular filename.");
-  if (typeof record.name !== "string" || !record.name.trim() || record.name.length > 64) throw new Error("Theme name must contain 1–64 characters.");
+  if (typeof record.name !== "string" || !record.name.trim() || record.name.length > MAX_THEME_NAME_LENGTH) {
+    throw new Error("Theme name must contain 1–" + MAX_THEME_NAME_LENGTH + " characters.");
+  }
   const base = parseBuiltinTheme(record.base);
   if (!base) throw new Error("Choose an existing built-in theme as the base.");
   const colors = parseColors(record.colors);
@@ -106,7 +109,9 @@ export function exportTheme(value: Theme, id: string): UserTheme {
     }
     if (/^#[\da-f]{3}(?:[\da-f]{3})?$/i.test(color)) colors[key] = color;
   }
-  return parseUserTheme({ type: "trivium-theme", id, name: `${definition.name} copy`, base: definition.id, colors });
+  const suffix = " copy";
+  const name = definition.name.trim().slice(0, MAX_THEME_NAME_LENGTH - suffix.length).replace(/[\uD800-\uDBFF]$/, "").trimEnd();
+  return parseUserTheme({ type: "trivium-theme", id, name: name + suffix, base: definition.id, colors });
 }
 
 interface ThemePreference { theme: Theme; revision?: string; }

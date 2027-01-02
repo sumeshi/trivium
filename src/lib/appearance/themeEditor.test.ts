@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { get } from "svelte/store";
 import { beginThemePreview, importThemeFile, initTheme, setTheme, theme } from "./theme.ts";
 import { createThemeDraft, THEME_FIELDS, themeContrastWarning, validThemeDraft, withPreviewColor } from "./themeEditor.ts";
+import { BUILTIN_THEMES } from "./themeCatalog.generated.ts";
 import { EDITABLE_THEME_COLORS, getUserTheme, normalizeThemeHex, themeTokens } from "./themeModel.ts";
 import { flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from "../workspace/saveDrain.ts";
 
@@ -62,6 +63,16 @@ async function environment(run: (f: {
     }
   }
 }
+
+test("built-in copies leave room for the suffix without splitting a Unicode character", () => {
+  const source = BUILTIN_THEMES[0], original = source.name;
+  try {
+    Object.assign(source, { name: "a".repeat(58) + "🌕".repeat(3) });
+    const draft = createThemeDraft(source.id, "long-name");
+    assert.equal(draft.name, "a".repeat(58) + " copy");
+    assert.ok(validThemeDraft(draft));
+  } finally { Object.assign(source, { name: original }); }
+});
 
 test("six theme controls retain inherited colors without changing built-in or semantic values", () => {
   const original = themeTokens("dark");
