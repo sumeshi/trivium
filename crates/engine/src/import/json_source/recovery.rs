@@ -2,14 +2,11 @@
 //! physical line boundaries; JSON arrays expose only fully parsed elements.
 
 use std::fmt;
-use std::fs::File;
-use std::io::{BufReader, Read};
-use std::path::Path;
+use std::io::Read;
 
 use serde::de::{Deserializer as _, SeqAccess, Visitor};
 use serde_json::{value::RawValue, Deserializer, Value};
 
-use super::{json_parse_error, starts_with_array, strip_utf8_bom};
 use crate::error::AppError;
 use crate::import::strict_json;
 use crate::import::{
@@ -103,19 +100,7 @@ where
     }
 }
 
-fn json_array<F>(
-    reader: BufReader<File>,
-    job: &JobContext,
-    sink: Option<&IssueSink>,
-    visit: &mut F,
-) -> Result<ImportReport, AppError>
-where
-    F: FnMut(usize, Value) -> Result<(), AppError>,
-{
-    json_array_with_budget(reader, job, sink, visit, &RecordBudget::new(job))
-}
-
-fn json_array_with_budget<R: Read, F>(
+pub(super) fn json_array<R: Read, F>(
     reader: R,
     job: &JobContext,
     sink: Option<&IssueSink>,
@@ -163,55 +148,6 @@ where
     Ok(report)
 }
 
-pub(super) fn for_each_record<F>(
-    path: &Path,
-    job: &JobContext,
-    sink: Option<&IssueSink>,
-    mut visit: F,
-) -> Result<ImportReport, AppError>
-where
-    F: FnMut(usize, Value) -> Result<(), AppError>,
-{
-    job.check_cancelled()?;
-    let file = File::open(path)
-        .map_err(|error| AppError::Message(format!("Failed to open file: {error}")))?;
-    let mut reader = BufReader::new(file);
-    strip_utf8_bom(&mut reader)?;
-    let report = if starts_with_array(&mut reader, job)? {
-        json_array(reader, job, sink, &mut visit)?
-    } else {
-        // A single malformed object has no independently safe boundary
-        // from which another source record could be recovered.
-        let value = strict_json::from_reader(RecordBudget::new(job).reader(reader));
-        job.check_cancelled()?;
-        let value = value.map_err(|error| json_parse_error(error, None))?;
-        if !value.is_object() {
-            return Err(AppError::InvalidImportSource(
-                "The JSON file must contain an object or an array of objects.".into(),
-            ));
-        }
-        visit(1, value)?;
-        ImportReport {
-            source_records: 1,
-            imported_records: 1,
-            ..Default::default()
-        }
-    };
-    job.check_cancelled()?;
-    if report.imported_records == 0 && report.issue_count > 0 {
-        let first = &report.issues[0];
-        let position = first
-            .source_record
-            .map(|record| format!(" at source record {record}"))
-            .unwrap_or_default();
-        return Err(AppError::InvalidImportSource(format!(
-            "No readable JSON records were found. No project was created. First issue{position}: {}",
-            first.reason
-        )));
-    }
-    Ok(report)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,7 +158,7 @@ mod tests {
         let job = JobContext::none();
         let budget = RecordBudget::with_limit(&job, 16);
         let mut values = Vec::new();
-        let report = json_array_with_budget(
+        let report = json_array(
             Cursor::new(br#"[{"v":1},{"v":"12345678901234567890"},{"v":3}]"#),
             &job,
             None,
@@ -253,7 +189,7 @@ mod tests {
         let budget = RecordBudget::with_limit(&job, 12);
         let source = format!("[{}]", vec![r#"{"v":1}"#; 100].join(","));
         let mut count = 0;
-        let report = json_array_with_budget(
+        let report = json_array(
             Cursor::new(source),
             &job,
             None,
@@ -286,7 +222,7 @@ mod tests {
             }
         }
         let job = JobContext::none();
-        let error = json_array_with_budget(
+        let error = json_array(
             Broken {
                 prefix: Cursor::new(br#"[{"v":1},"#),
             },

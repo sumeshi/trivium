@@ -228,6 +228,14 @@ fn decode_legacy(
     }
 }
 
+pub(crate) fn utf32_char(unit: [u8; 4], encoding: TextEncoding) -> Option<char> {
+    char::from_u32(if encoding == TextEncoding::Utf32Be {
+        u32::from_be_bytes(unit)
+    } else {
+        u32::from_le_bytes(unit)
+    })
+}
+
 fn decode_utf32(
     input: &mut File,
     output: &mut File,
@@ -253,12 +261,7 @@ fn decode_utf32(
         let complete = available - available % 4;
         decoded.clear();
         for (position, &bytes) in source[..complete].as_chunks::<4>().0.iter().enumerate() {
-            let codepoint = if encoding == TextEncoding::Utf32Be {
-                u32::from_be_bytes(bytes)
-            } else {
-                u32::from_le_bytes(bytes)
-            };
-            let ch = char::from_u32(codepoint)
+            let ch = utf32_char(bytes, encoding)
                 .ok_or_else(|| invalid_encoding(encoding, byte_offset + position as u64 * 4))?;
             decoded.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
         }
@@ -281,7 +284,7 @@ fn read_chunk(input: &mut File, buffer: &mut [u8]) -> Result<usize, AppError> {
     }
 }
 
-fn invalid_encoding(encoding: TextEncoding, offset: u64) -> AppError {
+pub(crate) fn invalid_encoding(encoding: TextEncoding, offset: u64) -> AppError {
     AppError::InvalidImportSource(format!(
         "Invalid {} data near source byte {}. No replacement characters were inserted.",
         label(encoding),

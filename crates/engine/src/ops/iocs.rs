@@ -138,6 +138,18 @@ fn invalid_rules(error: AppError) -> AppError {
     AppError::InvalidIocRules(error.into())
 }
 
+fn rule_column<'a>(
+    columns: &ColumnIndex<'a>,
+    id: &str,
+    rule: usize,
+) -> Result<&'a ColumnMeta, AppError> {
+    columns.id(id).ok_or_else(|| {
+        AppError::Message(format!(
+            "IOC rule {rule}: column {id:?} was not found in this project."
+        ))
+    })
+}
+
 /// Validate all criteria and source IDs before replacing settings or outputs.
 fn prepare_project_entries(
     meta: &ProjectMeta,
@@ -146,12 +158,7 @@ fn prepare_project_entries(
     let index = ColumnIndex::new(&meta.columns);
     let entries = prepare_ioc_entries_checked(entries, |rule, entry| {
         if let Some(cell) = &mut entry.cell {
-            let column = index.id(&cell.column).ok_or_else(|| {
-                AppError::Message(format!(
-                    "IOC rule {rule}: column {:?} was not found in this project.",
-                    cell.column
-                ))
-            })?;
+            let column = rule_column(&index, &cell.column, rule)?;
             cell.column.clone_from(&column.id);
         }
         for scope in search_scopes(&entry.query) {
@@ -197,16 +204,7 @@ fn prepare_csv_entry(
     };
     let source = match direction {
         CsvColumns::Import => cell.column.as_str(),
-        CsvColumns::Export => columns
-            .id(&cell.column)
-            .ok_or_else(|| {
-                AppError::Message(format!(
-                    "IOC rule {rule}: column {:?} was not found in this project.",
-                    cell.column
-                ))
-            })?
-            .source
-            .as_str(),
+        CsvColumns::Export => rule_column(columns, &cell.column, rule)?.source.as_str(),
     };
     if source.trim().is_empty() {
         return Err(AppError::Message(format!(

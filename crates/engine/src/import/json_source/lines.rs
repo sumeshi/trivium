@@ -119,17 +119,6 @@ where
         visit(line, value)?;
         report.imported_records += 1;
     }
-    job.check_cancelled()?;
-    if report.imported_records == 0 && report.issue_count > 0 {
-        let first = &report.issues[0];
-        let position = first
-            .source_record
-            .map(|record| format!(" at source record {record}"))
-            .unwrap_or_default();
-        return Err(AppError::InvalidImportSource(format!(
-            "No readable JSON records were found. No project was created. First issue{position}: {}", first.reason
-        )));
-    }
     Ok(report)
 }
 

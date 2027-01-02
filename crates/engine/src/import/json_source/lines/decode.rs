@@ -7,7 +7,7 @@ use crate::{
     import::{
         diagnostics::{SkippedRecordPreview, MAX_SKIPPED_PREVIEW_BYTES},
         options::TextEncoding,
-        text_encoding::{decoder_encoding, label},
+        text_encoding::{decoder_encoding, label, utf32_char},
     },
     jobs::JobContext,
 };
@@ -121,14 +121,6 @@ pub(super) fn preview_encoded(
             )
         }
     }
-}
-
-fn utf32_char(unit: [u8; 4], encoding: TextEncoding) -> Option<char> {
-    char::from_u32(if encoding == TextEncoding::Utf32Be {
-        u32::from_be_bytes(unit)
-    } else {
-        u32::from_le_bytes(unit)
-    })
 }
 
 fn invalid(encoding: TextEncoding) -> DecodeError {

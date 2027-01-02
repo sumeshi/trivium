@@ -5,18 +5,10 @@ use crate::{
     error::AppError,
     import::{
         options::TextEncoding,
-        text_encoding::{decoder_encoding, label},
+        text_encoding::{decoder_encoding, invalid_encoding, utf32_char},
     },
     jobs::JobContext,
 };
-
-fn invalid_encoding(encoding: TextEncoding, offset: u64) -> AppError {
-    AppError::InvalidImportSource(format!(
-        "Invalid {} data near source byte {}. No replacement characters were inserted.",
-        label(encoding),
-        offset,
-    ))
-}
 
 fn append(text: &mut String, decoded: &str, preview: &mut ImportPreview) -> bool {
     let mut end = (MAX_PREVIEW_BYTES - text.len()).min(decoded.len());
@@ -65,12 +57,7 @@ pub(super) fn prefix(
             if index.is_multiple_of(4096) {
                 job.check_cancelled()?;
             }
-            let value = if encoding == TextEncoding::Utf32Be {
-                u32::from_be_bytes(unit)
-            } else {
-                u32::from_le_bytes(unit)
-            };
-            let Some(ch) = char::from_u32(value) else {
+            let Some(ch) = utf32_char(unit, encoding) else {
                 return Err(invalid_encoding(
                     encoding,
                     source_offset + (index * 4) as u64,

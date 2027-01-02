@@ -133,7 +133,6 @@ struct ArrayVisitor<'a, F> {
     visit: &'a mut F,
     error: &'a mut Option<AppError>,
     failed_record: &'a mut Option<usize>,
-    element: usize,
     job: &'a JobContext,
     budget: &'a RecordBudget,
     numbers: &'a NumberCapture,
@@ -143,33 +142,30 @@ impl<'de, 'a, F> Visitor<'de> for ArrayVisitor<'a, F>
 where
     F: FnMut(usize, Value) -> Result<(), AppError>,
 {
-    type Value = ();
+    type Value = usize;
 
     fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         formatter.write_str("an array of JSON objects")
     }
 
-    fn visit_seq<A>(mut self, mut seq: A) -> Result<Self::Value, A::Error>
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
     where
         A: SeqAccess<'de>,
     {
+        let mut records = 0;
         loop {
             if let Err(err) = self.job.check_cancelled() {
                 *self.error = Some(err);
                 return Err(serde::de::Error::custom("import cancelled"));
             }
             self.budget.reset();
-            let record_no = self.element + 1;
+            let record_no = records + 1;
             let value = seq
-                .next_element_seed(ValueSeed::new(
-                    &mut format!("/{}", self.element),
-                    self.numbers,
-                ))
+                .next_element_seed(ValueSeed::new(&mut format!("/{records}"), self.numbers))
                 .inspect_err(|_| {
                     *self.failed_record = Some(record_no);
                 })?;
             let Some(value) = value else { break };
-            self.element = record_no;
             if !value.is_object() {
                 *self.error = Some(AppError::InvalidImportSource(format!(
                     "Record {} in the JSON array is not an object.",
@@ -181,9 +177,41 @@ where
                 *self.error = Some(err);
                 return Err(serde::de::Error::custom("record visitor failed"));
             }
+            records = record_no;
         }
-        Ok(())
+        Ok(records)
     }
+}
+
+fn strict_array(
+    reader: BufReader<File>,
+    job: &JobContext,
+    visit: &mut impl FnMut(usize, Value) -> Result<(), AppError>,
+    budget: &RecordBudget,
+) -> Result<usize, AppError> {
+    let mut error = None;
+    let mut failed_record = None;
+    let numbers = NumberCapture::default();
+    let visitor = ArrayVisitor {
+        visit,
+        error: &mut error,
+        failed_record: &mut failed_record,
+        job,
+        budget,
+        numbers: &numbers,
+    };
+    let mut deserializer = Deserializer::from_reader(numbers.reader(budget.reader(reader)));
+    let result = deserializer.deserialize_seq(visitor);
+    job.check_cancelled()?;
+    if let Some(error) = error {
+        return Err(error);
+    }
+    let records = result.map_err(|error| json_parse_error(error, failed_record))?;
+    budget.reset();
+    deserializer
+        .end()
+        .map_err(|error| json_parse_error(error, None))?;
+    Ok(records)
 }
 
 /// Calls `visit` once per record without keeping previous records.
@@ -205,61 +233,24 @@ where
     F: FnMut(usize, Value) -> Result<(), AppError>,
 {
     if format == RecordFormat::JsonLines {
-        return lines::for_each_line(path, encoding, recover, job, sink, &mut visit);
+        let report = lines::for_each_line(path, encoding, recover, job, sink, &mut visit)?;
+        return finish_report(report, job);
     }
-    if recover {
-        return recovery::for_each_record(path, job, sink, visit);
-    }
-    let mut report = ImportReport::default();
-    for_each_strict_record(path, job, |record_no, value| {
-        visit(record_no, value)?;
-        report.source_records += 1;
-        report.imported_records += 1;
-        Ok(())
-    })?;
-    Ok(report)
-}
 
-fn for_each_strict_record<F>(path: &Path, job: &JobContext, mut visit: F) -> Result<(), AppError>
-where
-    F: FnMut(usize, Value) -> Result<(), AppError>,
-{
     job.check_cancelled()?;
-
     let mut reader = BufReader::new(
-        File::open(path).map_err(|e| AppError::Message(format!("Failed to open file: {}", e)))?,
+        File::open(path).map_err(|e| AppError::Message(format!("Failed to open file: {e}")))?,
     );
     strip_utf8_bom(&mut reader)?;
-    let is_array = starts_with_array(&mut reader, job)?;
     let budget = RecordBudget::new(job);
-
-    if is_array {
-        let mut error = None;
-        let mut failed_record = None;
-        let mut visit = visit;
-        let numbers = NumberCapture::default();
-        let visitor = ArrayVisitor {
-            visit: &mut visit,
-            error: &mut error,
-            failed_record: &mut failed_record,
-            element: 0,
-            job,
-            budget: &budget,
-            numbers: &numbers,
-        };
-        let mut deserializer = Deserializer::from_reader(numbers.reader(budget.reader(reader)));
-        let result = deserializer.deserialize_seq(visitor);
-        job.check_cancelled()?;
-        if let Some(error) = error {
-            return Err(error);
+    let records = if starts_with_array(&mut reader, job)? {
+        if recover {
+            let report = recovery::json_array(reader, job, sink, &mut visit, &budget)?;
+            return finish_report(report, job);
         }
-        result.map_err(|error| json_parse_error(error, failed_record))?;
-        budget.reset();
-        deserializer
-            .end()
-            .map_err(|error| json_parse_error(error, None))?;
-        Ok(())
+        strict_array(reader, job, &mut visit, &budget)?
     } else {
+        // A single object has no boundary at which recovery can resume.
         let value = strict_json::from_reader(budget.reader(reader));
         job.check_cancelled()?;
         let value = value.map_err(|error| json_parse_error(error, None))?;
@@ -268,8 +259,33 @@ where
                 "The JSON file must contain an object or an array of objects.".into(),
             ));
         }
-        visit(1, value)
+        visit(1, value)?;
+        if recover {
+            job.check_cancelled()?;
+        }
+        1
+    };
+    Ok(ImportReport {
+        source_records: records,
+        imported_records: records,
+        ..Default::default()
+    })
+}
+
+fn finish_report(report: ImportReport, job: &JobContext) -> Result<ImportReport, AppError> {
+    job.check_cancelled()?;
+    if report.imported_records == 0 && report.issue_count > 0 {
+        let first = &report.issues[0];
+        let position = first
+            .source_record
+            .map(|record| format!(" at source record {record}"))
+            .unwrap_or_default();
+        return Err(AppError::InvalidImportSource(format!(
+            "No readable JSON records were found. No project was created. First issue{position}: {}",
+            first.reason
+        )));
     }
+    Ok(report)
 }
 
 fn json_parse_error(error: serde_json::Error, record: Option<usize>) -> AppError {
