@@ -10,12 +10,20 @@ fn empty_params() -> &'static RawValue {
     serde_json::from_str("{}").expect("valid empty params")
 }
 
+// Deserializing Value directly can interpret objects with serde_json's
+// private keys as numbers or embedded JSON, even in the error recovery path.
+fn envelope_field<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Value>, D::Error> {
+    Option::<&RawValue>::deserialize(input)?
+        .map(|raw| parse_json_value(raw.get().as_bytes()).map_err(serde::de::Error::custom))
+        .transpose()
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request<'a> {
-    #[serde(default)]
-    version: Value,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "envelope_field")]
+    version: Option<Value>,
+    #[serde(default, deserialize_with = "envelope_field")]
     id: Option<Value>,
     method: String,
     #[serde(borrow, default = "empty_params")]
@@ -26,6 +34,7 @@ struct Request<'a> {
 /// Untyped parsing would collapse duplicate keys and echo an ambiguous value.
 #[derive(Deserialize)]
 struct RecoveredEnvelope {
+    #[serde(default, deserialize_with = "envelope_field")]
     id: Option<Value>,
 }
 
@@ -73,16 +82,15 @@ pub(super) fn error(id: Option<Value>, code: &str, message: &str) -> Response {
 }
 
 fn valid_id(id: &Value) -> bool {
-    id.is_null() || id.is_string() || id.is_number()
+    id.is_string() || id.is_number()
 }
 
 pub(super) fn respond(store: &ProjectsStore, line: &[u8]) -> Response {
     // Deserialize the envelope directly so duplicate fields cannot be
     // collapsed into one key before serde validates the request structure.
+    let object = line.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'{');
     let request: Request<'_> = match serde_json::from_slice(line) {
-        Ok(request) if line.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'{') => {
-            request
-        }
+        Ok(request) if object => request,
         Ok(_) => {
             return error(
                 None,
@@ -91,12 +99,15 @@ pub(super) fn respond(store: &ProjectsStore, line: &[u8]) -> Response {
             )
         }
         Err(failure) => {
-            let raw = match serde_json::from_slice::<&RawValue>(line) {
-                Ok(raw) => raw.get(),
+            let raw = match std::str::from_utf8(line) {
+                Ok(raw) => raw,
                 Err(syntax) => return error(None, codes::INVALID_JSON, &syntax.to_string()),
             };
+            if let Err(syntax) = serde_json::from_str::<serde::de::IgnoredAny>(raw) {
+                return error(None, codes::INVALID_JSON, &syntax.to_string());
+            }
             // Serde also accepts positional arrays for structs.
-            let id = if raw.starts_with('{') {
+            let id = if object {
                 serde_json::from_str::<RecoveredEnvelope>(raw)
                     .ok()
                     .and_then(|envelope| envelope.id)
@@ -114,8 +125,8 @@ pub(super) fn respond(store: &ProjectsStore, line: &[u8]) -> Response {
             "id must be a string, number, or null.",
         );
     }
-    if request.method != "hello" || !request.version.is_null() {
-        let Some(version) = request.version.as_str() else {
+    if request.method != "hello" || request.version.is_some() {
+        let Some(version) = request.version.as_ref().and_then(Value::as_str) else {
             return error(
                 request.id,
                 codes::UNSUPPORTED_VERSION,

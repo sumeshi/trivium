@@ -745,12 +745,29 @@ fn protocol_errors_are_structured_and_do_not_desynchronize_following_requests() 
             "invalid_request",
             Value::Null,
         ),
+        (
+            "{\"id\":{\"$serde_json::private::Number\":\"23\"},\"method\":\"hello\"}\n",
+            "invalid_request",
+            Value::Null,
+        ),
+        (
+            "{\"id\":{\"$serde_json::private::RawValue\":\"42\"},\"extra\":true}\n",
+            "invalid_request",
+            Value::Null,
+        ),
+        (
+            "{\"version\":{\"$serde_json::private::RawValue\":\"null\"},\"id\":3,\"method\":\"hello\"}\n",
+            "invalid_request",
+            json!(3),
+        ),
     ] {
         let error = cli.raw(request.as_bytes());
         assert_eq!(error["ok"], false);
         assert_eq!(error["id"], id);
         assert_eq!(error["error"]["code"], code);
     }
+    let large = cli.raw(b"{\"id\":18446744073709551616,\"method\":\"hello\"}\n");
+    assert_eq!(large["id"].to_string(), "18446744073709551616");
     assert_eq!(cli.raw(b"{\"method\":\"hello\"}\n")["version"], CURRENT);
     assert_eq!(
         cli.request("missing", json!({}))["error"]["code"],
