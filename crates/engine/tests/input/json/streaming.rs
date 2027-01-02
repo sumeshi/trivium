@@ -90,14 +90,15 @@ fn json_and_jsonl_produce_the_same_columns_and_values() {
     let jsonl_page = query_page(&store, &from_jsonl, 0, 2);
     assert_eq!(json_page.rows.len(), 2);
     assert_eq!(jsonl_page.rows.len(), 2);
-    for column in &from_json.meta.columns {
-        for row in 0..2 {
-            assert_eq!(
-                cell_text(&json_page, row, &column.id),
-                cell_text(&jsonl_page, row, &column.id),
-                "row {row} column {}",
-                column.source
-            );
+    let ids = source_ids(&from_json);
+    for (index, (timestamp, host, number)) in
+        [("t1", "a", "1"), ("t2", "b", "2")].into_iter().enumerate()
+    {
+        let cells = &json_page.rows[index].cells;
+        assert_eq!(cells, &jsonl_page.rows[index].cells);
+        assert_eq!(cells[&ids["/n"]].kind, "int");
+        for (name, value) in [("/ts", timestamp), ("/host/name", host), ("/n", number)] {
+            assert_eq!(cells[&ids[name]].text.as_deref(), Some(value));
         }
     }
 }

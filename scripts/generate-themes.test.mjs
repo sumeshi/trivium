@@ -28,6 +28,8 @@ test('adding one JSON registers its ID, label, order and stylesheet without a ma
     assert.throws(() => generateThemes({ ...options, check: true }), /stale/);
     writeTheme({ id: 'mismatch' });
     assert.throws(() => generateThemes(options), /ID must match its filename/);
+    writeTheme({ tokens: { bg: 'rgba(0,0,0,.5)' } });
+    assert.throws(() => generateThemes(options), /surface bg must be opaque/);
     for (const tokens of [true, [], { accent: ' ' }, { unknown: '#123456' }]) {
       writeTheme({ tokens });
       assert.throws(() => generateThemes(options), /Invalid palette.*future\.json/);
