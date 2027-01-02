@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { guardActivation } from "../../utils/activation";
   import { formatCount } from "../../utils/formatCount";
   import { onDestroy } from "svelte";
   import { rawText } from "../../utils/textareaText";
@@ -22,6 +23,7 @@
   $: error = targetError || operationError;
   let alive = true;
   let generation = 0;
+  const actionScope = () => [generation];
 
   const invalidate = (clearOperationError = true) => {
     generation += 1;
@@ -158,7 +160,7 @@
       use:rawText={{ value: memo, edit: memo => edit({ memo }) }}
       disabled={busy || clearMemo}></textarea>
   </div>
-  <div class="bulk-actions">
+  <div class="bulk-actions" use:guardActivation={actionScope}>
     <button type="button" class="ghost compact-action" on:click={discard} disabled={busy || !$editor.hasPatch}
       title="Clear this form without changing saved annotations">Discard</button>
     <button type="button" class="ghost compact-action" on:click={() => void run("undo")} aria-disabled={busy} title="Undo the last bulk annotation">Undo</button>

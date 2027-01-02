@@ -4,7 +4,7 @@
   import PanelAction from '../PanelAction.svelte';
   import { createEventDispatcher, onMount, tick } from 'svelte';
   import { focusIfLost, isTabKey, menuItemIndex } from '../../utils/keyboard';
-  import { protectRecycledActivation } from '../../table/recycledActivation';
+  import { guardActivation } from '../../utils/activation';
   import { tagLabel, tagSearch } from '../../filters/tagSearch';
 
   export let projectId: string;
@@ -19,7 +19,7 @@
   let menu: HTMLDivElement;
   let left = 0;
   let top = 0;
-  const identity = () => ({ projectId, rowIndex, columnId: null });
+  const rowScope = () => [projectId, rowIndex];
   const close = (restoreFocus = false) => dispatch('close', { restoreFocus });
   const outside = (event: MouseEvent) => {
     if (!menu?.contains(event.target as Node) && !trigger.contains(event.target as Node)) close();
@@ -63,7 +63,7 @@
   on:mousedown={outside} on:blur={() => close()} />
 
 <div class="popover row-tags-menu" id={menuId} bind:this={menu} use:portal use:dismissOnLayoutChange={() => close()}
-  use:protectRecycledActivation={identity} style={`left: ${left}px; top: ${top}px;`}
+  use:guardActivation={rowScope} style={`left: ${left}px; top: ${top}px;`}
   role="menu" aria-label={`Tags for row ${rowIndex + 1}`} tabindex="-1" on:keydown={keydown}>
   <div class="row-tags-heading">
     <span>Tags <span class="tag-count">{tags.length}</span></span>

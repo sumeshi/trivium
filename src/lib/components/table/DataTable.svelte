@@ -10,7 +10,7 @@
   import { trackColumnDrag, type ColumnDrop } from '../../columns/columnDrag';
   import { focusIfLost, isTabKey } from '../../utils/keyboard';
   import type { CellLiteral } from '../../ipcValues';
-  import { protectRecycledActivation } from '../../table/recycledActivation';
+  import { guardActivation } from '../../utils/activation';
   import { moveDisplayColumn } from '../../columns/columnLayoutActions';
   import { visibleColumnWidth, visibleColumnWidths } from '../../columns/columnAutoFit';
   import { errorMessage } from '../../errors';
@@ -51,7 +51,7 @@
     tableWidth, projectDetail, columnLabels, toggleSort,
     positionToRowIndex, largePages, overflowPages, pageSize, rowSelection, selectedCount, selectionReady, captureRows,
     selectAllRows, searchColumns, hiddenColumns, frozenThrough, expandedCell,
-    appliedResultStatus, viewGeneration, queryError,
+    appliedResultStatus, confirmedRows, viewGeneration, queryError,
     backend, createReadScope, analysisQuery, resultStatus,
   } = workspace;
   const noteColumnWidth = columnWidths.note;
@@ -226,10 +226,7 @@
     queryCountKnown && !$pendingPageCount,
   );
   $: if (columnDrag && (columnDrag.projectId !== projectId || columnDrag.generation !== $viewGeneration)) columnDrag.cancel();
-  const headerActivationIdentity = (target: EventTarget | null) => ({
-    projectId, rowIndex: null,
-    columnId: target instanceof Element ? target.closest<HTMLElement>('[data-column-id]')?.dataset.columnId ?? null : null,
-  });
+  const headerScope = (control: Element) => control === selectAllEl ? [projectId, $confirmedRows, $rowSelection] : [projectId];
   $: if (cellMenu && cellMenu.projectId !== projectId) {
     cellMenu = null;
   }
@@ -797,7 +794,7 @@
     >
       <div
         class="data-header"
-        use:protectRecycledActivation={headerActivationIdentity}
+        use:guardActivation={headerScope}
         style={`grid-template-columns: ${gridTemplate}; width: ${effectiveTableWidth}px;`}
       >
         <div class="header-cell sticky-select" class:sticky={annotationLayout.pinControls}>

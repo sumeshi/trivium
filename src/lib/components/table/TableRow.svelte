@@ -7,7 +7,7 @@
   import { FLAG_OPTIONS, normalizeFlag } from '../../table/state';
   import { tableColumnStyle, type TableColumn } from '../../columns/columnWindow';
   import { isTabKey } from '../../utils/keyboard';
-  import { protectRecycledActivation } from '../../table/recycledActivation';
+  import { guardActivation } from '../../utils/activation';
   import { formatColumnCell } from '../../columns/columnDisplay';
   import { isVisibleNearbyTimestamp } from '../../analysis/nearbyEvents';
   import RowTagsMenu from '../annotations/RowTagsMenu.svelte';
@@ -47,10 +47,7 @@
   };
   $: hasNearbyTime = row && (hasDatetimeColumn || rowHasNearbyTimestamp(row.cells, hiddenColumns, mixedTimeColumns));
   $: selectedFlag = normalizeFlag(row?.flag);
-  const activationIdentity = (target: EventTarget | null) => ({
-    projectId, rowIndex: row?.row_index ?? null,
-    columnId: target instanceof Element ? target.closest<HTMLElement>('[data-column-id]')?.dataset.columnId ?? null : null,
-  });
+  const rowScope = () => [projectId, row?.row_index];
 
   let memoButton: HTMLButtonElement | null = null;
   let tagButton: HTMLButtonElement | null = null;
@@ -92,7 +89,7 @@
 
 <div
   class="data-row"
-  use:protectRecycledActivation={activationIdentity}
+  use:guardActivation={rowScope}
   data-position={position}
   data-row-index={row?.row_index}
   class:alt-row={position % 2 === 1}

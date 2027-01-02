@@ -8,6 +8,7 @@
   import { confirm } from '@tauri-apps/plugin-dialog';
   import { IOC_CELL_TYPES, createIocValidator } from '../../annotations/iocRules';
   import { exactValueLabel, quoteIfHidden } from '../../ipcValues';
+  import { guardActivation } from '../../utils/activation';
   import { rawText } from '../../utils/textareaText';
   import { SEARCH_SYNTAX_HELP } from '../../filters/searchHelp';
   import { chooseImportFile, forgetImportFile } from '../../utils/filePicker';
@@ -20,6 +21,7 @@
 
   const { iocEditor, projectDetail, currentProjectId, columnLabels } = useWorkspace();
   const editorState = iocEditor.state;
+  const actionScope = () => [$currentProjectId, $editorState.entries, $editorState.applyId];
   let panel: HTMLDivElement | null = null;
   let addButton: HTMLButtonElement | undefined;
   let picking = false;
@@ -307,7 +309,7 @@
   </div>
   {#if $editorState.error}<p class="memo-error" role="alert">{$editorState.error}</p>
   {:else if $editorState.notice || busy}<p class="condition-count" role="status">{busy ? 'Working…' : $editorState.notice}</p>{/if}
-  <div class="ioc-footer">
+  <div class="ioc-footer" use:guardActivation={actionScope}>
     <button type="button" class="ghost compact-action" on:click={event => run(event, iocEditor.undo)} disabled={busy}
       title="Restore the last bulk operation in this case">Undo</button>
     <span class="ioc-spacer"></span>
