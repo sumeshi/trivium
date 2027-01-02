@@ -328,7 +328,8 @@ assert.deepEqual(loaded,['a','a']);
 test('Keep open after a failed native close preserves every temporary tab and the active result', () => runAppTest(String.raw`
 await state.handleSelectProject('a');
 await state.projectController.adoptTemporaryProject(summary('active'));
-await state.projectController.adoptTemporaryProject(summary('other'),false);
+await state.handleSelectProject('active');
+await state.projectController.adoptTemporaryProject(summary('other'));
 const before=get(state.projectState);
 mockIPC((command,args)=>{
  if(command==='delete_project'){deleted.push(args.request.projectId);return;}

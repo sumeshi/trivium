@@ -402,7 +402,7 @@ for(const patch of [{memo:'checked'},{add_tags:['review']},{tags:[]}]){
  assert.equal(lists,0,'bulk notes and tags leave Recent unchanged');
 }
 app.$inject_state({sidebarOpen:false});await tick();
-await state.projectController.adoptTemporaryProject(summary('temp'),false);
+await state.projectController.adoptTemporaryProject(summary('temp'));
 markBulkAnnotationsChanged('temp');
 await state.handleCloseTab('temp');
 app.$inject_state({sidebarOpen:true});await settle();

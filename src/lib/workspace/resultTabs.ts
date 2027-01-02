@@ -57,7 +57,7 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
     }
     // After publication the new tab owns its detail read.
     if (source) pending.set(null);
-    await projects.adoptTemporaryProject(result, false);
+    await projects.adoptTemporaryProject(result);
     if (nav.closing() || !isOpen(id)) return;
     const selected = get(projects.state).selectedProjectId;
     const activate = source ? selected === source.projectId && source.canActivate() : !selected && nav.canActivate();

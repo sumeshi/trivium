@@ -22,7 +22,8 @@ function fixture(overrides: Partial<Backend> = {}) {
 test('generated CSVs open in the ordinary controller and survive Recent refreshes', async () => {
   const f = fixture();
   await f.controller.loadProjects(); await f.controller.selectProject('source');
-  await f.controller.adoptTemporaryProject(summary('extract'), true);
+  await f.controller.adoptTemporaryProject(summary('extract'));
+  await f.controller.selectProject('extract');
   f.controller.updateFlagCount('extract', 2);
   await f.controller.loadProjects(true);
   const state = get(f.controller.state);
@@ -43,7 +44,7 @@ test('inactive generated CSVs retain only summaries without interrupting Recent 
   await f.controller.selectProject('source');
   const original = summary('extract');
   const refreshing = f.controller.loadProjects();
-  await f.controller.adoptTemporaryProject(original, false);
+  await f.controller.adoptTemporaryProject(original);
   original.meta.name = 'changed outside';
   await refreshing;
   assert.deepEqual(get(f.controller.state).projects.filter(isSourceLog).map(project => project.meta.id), ['source']);
@@ -60,7 +61,8 @@ test('deleting a generated tab waits for teardown and forgets it only after succ
     if (!succeeds) throw new Error('Could not remove generated data.');
   } });
   await f.controller.selectProject('source');
-  await f.controller.adoptTemporaryProject(summary('extract'), true);
+  await f.controller.adoptTemporaryProject(summary('extract'));
+  await f.controller.selectProject('extract');
   await assert.rejects(f.controller.deleteProject('extract', async () => { teardown = true; }), /Could not remove/);
   assert.deepEqual(f.temporaryIds(), ['extract']);
   assert.ok(get(f.controller.state).openProjectIds.includes('extract'));

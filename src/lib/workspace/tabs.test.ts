@@ -115,7 +115,7 @@ test("Recent appends unique tabs, checks duplicates within the batch and loads o
   } });
   await controller.loadProjects();
   await controller.selectProject("c");
-  await controller.adoptTemporaryProject(summary("temporary"), false);
+  await controller.adoptTemporaryProject(summary("temporary"));
   await controller.selectProject(["missing", "temporary", "a", "b", "a", "c"]);
   assert.deepEqual(get(controller.state).openProjectIds, ["c", "temporary", "a"]);
   assert.equal(get(controller.state).selectedProjectId, "a");

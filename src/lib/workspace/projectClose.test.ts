@@ -132,7 +132,7 @@ format.$destroy();table.$destroy();project.$destroy();
 
 test('Close others keeps the target workspace and never deletes saved cases or loads closing tabs', () => runAppTest(String.raw`
 await state.handleSelectProject('a');await state.handleSelectProject('b');
-await state.projectController.adoptTemporaryProject(summary('temporary'),false);
+await state.projectController.adoptTemporaryProject(summary('temporary'));
 await state.handleCloseTabs('a');
 assert.deepEqual(get(state.projectState).openProjectIds,['a']);
 assert.equal(get(state.projectState).selectedProjectId,'a');
@@ -166,8 +166,8 @@ await state.handleSelectProject('a');await state.handleSelectProject('b');
 window.dispatchEvent=()=>true;
 const Project=await compileHeadless('ProjectView');
 const writes=[];
-const backend={loadViewState:async()=>({status:'missing'}),cancelRequest:async()=>0,
- saveViewState:async({state})=>writes.push(state.search),
+const backend={loadViewState:async()=>({status:'missing',revision:'missing'}),cancelRequest:async()=>0,
+ saveViewState:async({state})=>{writes.push(state.search);return 'saved';},
  queryProjectRows:async()=>({rows:[],offset:0,total_rows:1,total_filtered_rows:1,
   annotated_total:0,annotated_filtered:0,annotation_revision:0})};
 const project=await mountHeadless(Project,{projectDetail:detail('b'),backend,onSessionSnapshot:state.retainUnmountedSession});
@@ -319,7 +319,7 @@ assert.equal(finished,1,'confirmed deletion does not leave a failed save');
 
 test('Close all retires the active tab first, drains temporary cleanup and never loads adjacent cases', () => runAppTest(String.raw`
 await state.handleSelectProject('a');await state.handleSelectProject('b');
-await state.projectController.adoptTemporaryProject(summary('temporary'),false);
+await state.projectController.adoptTemporaryProject(summary('temporary'));
 const counts=[];
 const stop=state.projectState.subscribe(({openProjectIds})=>{
  if(counts.at(-1)!==openProjectIds.length)counts.push(openProjectIds.length);
@@ -348,7 +348,7 @@ test('Close all stops on failed temporary cleanup and leaves the failed tab acti
 for(const active of [true,false]){
  ${appFixture}
  await state.handleSelectProject('a');
- await state.projectController.adoptTemporaryProject(summary('temporary'),false);
+ await state.projectController.adoptTemporaryProject(summary('temporary'));
  await state.handleSelectProject('b');
  await state.handleSelectProject(active?'temporary':'a');
  failDelete=true;
@@ -375,7 +375,7 @@ assert.deepEqual(deleted,['cancelled-result']);
 
 test('Close others preserves a kept source extraction completing during temporary-tab cleanup', () => runAppTest(String.raw`
 await state.handleSelectProject('a');
-await state.projectController.adoptTemporaryProject(summary('old-result'),false);
+await state.projectController.adoptTemporaryProject(summary('old-result'));
 const scan=extract();await nextTurn();
 holdDeletes=true;
 const batch=state.handleCloseTabs('a');
@@ -393,8 +393,8 @@ test('Close right selects the context tab only when closing the active tab', () 
 for(const activeRight of [false,true]){
  ${appFixture}
  await state.handleSelectProject('a');await state.handleSelectProject('b');
- await state.projectController.adoptTemporaryProject(summary('right'),activeRight);
- if(!activeRight)await state.handleSelectProject('a');
+ await state.projectController.adoptTemporaryProject(summary('right'));
+ await state.handleSelectProject(activeRight?'right':'a');
  const loads=[...loaded];
  await state.handleCloseTabs('b',true);
  assert.deepEqual(get(state.projectState).openProjectIds,['a','b']);

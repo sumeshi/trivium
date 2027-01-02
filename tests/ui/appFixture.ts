@@ -21,10 +21,11 @@ const holdRead=id=>{
   return {...read,started:started.promise};
 };
 const loaded=[],deleted=[],extractionJobs=[],groupJobs=[],nearbyJobs=[],logJobs=[],deleteJobs=[],cancelledRequests=[];
-let failDelete=false,holdDeletes=false,finished=0;
+let failDelete=false,holdDeletes=false,finished=0,saveView;
 let listedProjects=['a','b'];
 mockIPC((command,args)=>{
   if(command==='list_projects') return {projects:listedProjects.map(summary),warnings:[]};
+  if(command==='save_view_state' && saveView) return saveView(args.payload);
   if(command==='load_project') {
     const id=args.request.projectId;
     loaded.push(id);

@@ -319,29 +319,34 @@ assert.match(get(toast).message,/a\.csv.*changed elsewhere/);
 stop();
 `));
 
-test('inactive tab close reuses a successful teardown and retries a failed one from the retained snapshot', () => runAppTest(String.raw`
-await state.handleSelectProject('a');await state.handleSelectProject('b');
-const snapshot=tabSession('a','held edits');
+const retainedView = String.raw`
+const {saveWorkspaceView}=await import('./src/lib/workspace/session.ts');
+const snapshot={...tabSession('a','held edits'),writer:{revision:'original'}};
 const writes=[];
 let writeFails=true;
-mockIPC((command,args)=>{
- if(command==='list_projects') return {projects:listedProjects.map(summary),warnings:[]};
- if(command==='load_project') return detail(args.request.projectId);
- if(command==='save_view_state') {
-  writes.push(args.payload);
-  if(writeFails) throw Error('Storage offline');
-  return;
- }
- if(command==='cancel_request_jobs') return 0;
- throw Error('Unexpected command '+command);
+saveView=({projectId,state,expectedRevision})=>{
+ assert.equal(expectedRevision,'original');
+ writes.push([projectId,state.search]);
+ if(writeFails)throw Error('Storage offline');
+ return 'saved';
+};
+const retainSaved=session=>state.retainUnmountedSession({
+ ...session,writer:{revision:'saved',baseline:JSON.stringify(session.view)},saving:Promise.resolve()
 });
-state.retainUnmountedSession({...snapshot,saving:Promise.resolve()});
+const failTeardown=async()=>{
+ const saving=saveWorkspaceView(state.backend,snapshot.projectId,snapshot.view,snapshot.writer);
+ state.retainUnmountedSession({...snapshot,saving});
+ await assert.rejects(saving,/Storage offline/);
+};
+`;
+
+test('inactive tab close reuses a successful teardown and retries a failed one from the retained snapshot', () => runAppTest(retainedView + String.raw`
+await state.handleSelectProject('a');await state.handleSelectProject('b');
+retainSaved(snapshot);
 await state.handleCloseTab('a');
 assert.deepEqual(writes,[],'a successful save of this snapshot does not get repeated');
 await state.handleSelectProject('a');await state.handleSelectProject('b');
-const failed=Promise.reject(Error('Failed while switching tabs'));
-void failed.catch(()=>{});
-state.retainUnmountedSession({...snapshot,saving:failed});
+state.retainUnmountedSession({...snapshot,saving:Promise.reject(Error('Failed while switching tabs'))});
 listedProjects=['b'];
 await state.projectController.loadProjects(true);
 assert.deepEqual(get(state.projectState).openProjectIds,['b','a'],'Recent preserves a failed teardown for retry');
@@ -352,34 +357,18 @@ assert.equal(state.sessions.get('a').view.search,'held edits');
 writeFails=false;
 await state.handleCloseTab('a');
 assert.deepEqual(get(state.projectState).openProjectIds,['b']);
-assert.deepEqual(writes.map(item=>[item.projectId,item.state.search]),[['a','held edits'],['a','held edits']]);
+assert.deepEqual(writes,[['a','held edits'],['a','held edits']]);
+assert.equal(snapshot.writer.revision,'saved');
 `));
 
-test('app close retry persists a failed inactive view without rewriting a successfully saved tab', () => runAppTest(String.raw`
-const {saveWorkspaceView}=await import('./src/lib/workspace/session.ts');
-const writes=[];
-let writeFails=true;
-mockIPC((command,args)=>{
- if(command==='list_projects')return {projects:[summary('a'),summary('b'),summary('c')],warnings:[]};
- if(command==='load_project')return detail(args.request.projectId);
- if(command==='save_view_state'){
-  writes.push([args.payload.projectId,args.payload.state.search]);
-  if(writeFails)throw Error('Storage offline');
-  return;
- }
- if(command==='cancel_app_close')return;
- if(command==='finish_app_close'){finished++;return;}
- throw Error('Unexpected command '+command);
-});
+test('app close retry persists a failed inactive view without rewriting a successfully saved tab', () => runAppTest(retainedView + String.raw`
+listedProjects=['a','b','c'];
 await state.projectController.loadProjects(true);
 await state.handleSelectProject('a');
 await state.handleSelectProject('c');
 await state.handleSelectProject('b');
-const inactive=tabSession('a','held edits');
-const saving=saveWorkspaceView(state.backend,inactive.projectId,inactive.view);
-state.retainUnmountedSession({...inactive,saving});
-state.retainUnmountedSession({...tabSession('c','already saved'),saving:Promise.resolve()});
-await assert.rejects(saving,/Storage offline/);
+await failTeardown();
+retainSaved(tabSession('c','already saved'));
 await state.close.request();
 assert.equal(get(state.closeState).phase,'failed');
 assert.equal(finished,0);
@@ -394,55 +383,40 @@ writeFails=false;
 await state.close.retry();
 assert.equal(finished,1);
 assert.deepEqual(writes,[['a','held edits'],['a','held edits'],['a','held edits']]);
+assert.equal(snapshot.writer.revision,'saved');
 `));
 
-test('app close retries the retained view when the selected tab failed to reopen', () => runAppTest(String.raw`
-const {saveWorkspaceView}=await import('./src/lib/workspace/session.ts');
-const writes=[];
-mockIPC((command,args)=>{
- if(command==='load_project'){
-  if(args.request.projectId==='a')throw Error('Case data temporarily unavailable');
-  return detail(args.request.projectId);
- }
- if(command==='save_view_state'){
-  writes.push(args.payload.state.search);
-  if(writes.length===1)throw Error('Storage offline');
-  return;
- }
- if(command==='cancel_app_close')return;
- if(command==='finish_app_close'){finished++;return;}
- throw Error('Unexpected command '+command);
-});
+test('app close retries the retained view when the selected tab failed to reopen', () => runAppTest(retainedView + String.raw`
+failReads.add('a');
 await state.handleSelectProject('a');
-const snapshot=tabSession('a','held edits');
-const saving=saveWorkspaceView(state.backend,snapshot.projectId,snapshot.view);
-state.retainUnmountedSession({...snapshot,saving});
-await assert.rejects(saving,/Storage offline/);
+await failTeardown();
 assert.equal(get(state.projectState).selectedProjectId,'a');
 assert.equal(get(state.projectState).projectDetail,null);
-assert.match(get(state.projectState).detailError,/Case data temporarily unavailable/);
+assert.match(get(state.projectState).detailError,/Project data file missing/);
 
+writeFails=false;
 await state.close.request();
 assert.equal(get(state.closeState).phase,'failed');
 assert.equal(finished,0);
 await state.close.retry();
 assert.equal(finished,1);
-assert.deepEqual(writes,['held edits','held edits']);
+assert.deepEqual(writes,[['a','held edits'],['a','held edits']]);
+assert.equal(snapshot.writer.revision,'saved');
 `));
 
-test('app close retries a failed teardown while the selected tab is still initializing', () => runAppTest(String.raw`
+test('app close retries a failed teardown while the selected tab is still initializing', () => runAppTest(retainedView + String.raw`
 await state.handleSelectProject('a');
-const writes=[];
-state.backend.saveViewState=async({state})=>{writes.push(state.search);return 'saved';};
-state.retainUnmountedSession({...tabSession('a','held edits'),saving:Promise.reject(Error('Storage offline'))});
+writeFails=false;
+state.retainUnmountedSession({...snapshot,saving:Promise.reject(Error('Storage offline'))});
 const Project=await compileHeadless('ProjectView');
 const pending=Promise.withResolvers();
 const restoring=await mountHeadless(Project,{projectDetail:detail('a'),backend:{loadViewState:()=>pending.promise}});
 app.$inject_state({activeView:restoring});
 await state.close.request();
 assert.equal(finished,1);
-assert.deepEqual(writes,['held edits']);
-restoring.$destroy();pending.resolve({status:'missing'});
+assert.deepEqual(writes,[['a','held edits']]);
+assert.equal(snapshot.writer.revision,'saved');
+restoring.$destroy();pending.resolve({status:'missing',revision:'missing'});
 `));
 
 test('an inactive bulk draft survives view replacement and protects every destructive exit', () => runAppTest(String.raw`

@@ -310,14 +310,12 @@ export function createProjectController(backend: Backend, {
       ? { openProjectIds: [...new Set([...latest.openProjectIds, ...targets])] } : undefined);
   }
 
-  /** A generated CSV is already imported; opening it needs no second import. */
-  async function adoptTemporaryProject(summary: RecentProject, activate = true) {
+  async function adoptTemporaryProject(summary: RecentProject) {
     const id = summary.meta.id;
     if (disposed) { await backend.deleteProject(id); return; }
     const snapshot = { meta: { ...summary.meta }, temporary: true as const };
     state.update(value => ({ ...value, projects: [snapshot, ...value.projects.filter(project => project.meta.id !== id)],
       openProjectIds: value.openProjectIds.includes(id) ? value.openProjectIds : [...value.openProjectIds, id] }));
-    if (activate) await selectProject(id);
   }
 
   /** Closing a tab only changes this workspace; it never deletes a project. */
