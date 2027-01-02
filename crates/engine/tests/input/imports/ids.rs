@@ -1,21 +1,21 @@
-//! T08b: CSV and JSONL imports use internal column ids.
+//! CSV and JSONL imports use internal column ids.
 //!
 //! Duplicate/empty CSV headers, reserved-looking source names, JSON Pointer
 //! collisions, and the original record column are covered here.
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use trivium_engine::ops::rows::QueryFilters;
 
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use trivium_engine::condition::{Condition, Node, Op};
+use trivium_engine::models::LoadProjectResponse;
 use trivium_engine::ops::export::{export_project, ExportProjectPayload};
 use trivium_engine::ops::projects::{
     create_project, load_project, CreateProjectPayload, ProjectRequest,
 };
-use trivium_engine::ops::rows::QuerySpec;
+use trivium_engine::ops::rows::{QueryFilters, QuerySpec};
 use trivium_engine::project_io::{
     read_original_records, read_project_dataframe, INTERNAL_SOURCE_RECORD,
 };
@@ -53,7 +53,7 @@ fn export(
     id: Uuid,
     destination: &Path,
     columns: Option<Vec<String>>,
-) -> Vec<Vec<String>> {
+) -> (Vec<String>, Vec<Vec<String>>) {
     export_project(
         store,
         ExportProjectPayload {
@@ -63,25 +63,25 @@ fn export(
     )
     .expect("export failed");
 
-    let mut reader = csv::ReaderBuilder::new()
-        .has_headers(false)
-        .from_path(destination)
-        .expect("failed to open export");
-    reader
-        .records()
-        .map(|record| {
-            record
-                .expect("failed to read export record")
-                .iter()
-                .map(str::to_string)
-                .collect()
-        })
-        .collect()
+    common::read_csv(destination)
 }
 
 const CSV_BODY: &str = "msg,msg,,__trivium_source_record,trivium-memo,trivium-critical,zip,comma,quote,multiline,spaced,bigint\n\
 first,second,,row-zero,memo one,1,00123,\"a,b\",\"say \"\"hi\"\"\",\"line1\nline2\",\"  padded  \",9007199254740993\n\
 alpha,beta,,row-one,,0,00000,plain,quote,single line,space,9223372036854775807\n";
+
+fn load_csv(store: &ProjectsStore, project_id: Uuid, headers: &[String]) -> LoadProjectResponse {
+    let loaded = load_project(store, ProjectRequest { project_id }).expect("load failed");
+    let sources: Vec<_> = loaded
+        .project
+        .meta
+        .columns
+        .iter()
+        .map(|column| column.source.as_str())
+        .collect();
+    assert_eq!(sources, headers);
+    loaded
+}
 
 fn write_csv(root: &Path) -> PathBuf {
     let path = root.join("headers.csv");
@@ -173,14 +173,14 @@ fn visually_identical_headings_keep_distinct_search_names_and_exported_sources()
                 "{file} {name:?}"
             );
         }
-        let rows = export(
+        let (headers, _) = export(
             &store,
             meta.id,
             &root.path().join(format!("out-{file}.csv")),
             None,
         );
         assert_eq!(
-            rows[0][6..],
+            headers[6..],
             [
                 "Event ID",
                 "Event  ID",
@@ -198,73 +198,25 @@ fn csv_duplicate_and_empty_headers_get_positional_ids() {
     let (directory, store) = common::workspace();
     let root = directory.path();
     let path = write_csv(root);
+    let (headers, _) = common::read_csv(&path);
     let summary = create(&store, &path, Some(false));
-    let loaded = load_project(
-        &store,
-        ProjectRequest {
-            project_id: summary.meta.id,
-        },
-    )
-    .expect("load failed");
-
+    let loaded = load_csv(&store, summary.meta.id, &headers);
     let loaded_rows = common::rows(&store, loaded.project.meta.id);
-    let sources: Vec<&str> = loaded
-        .project
-        .meta
-        .columns
-        .iter()
-        .map(|column| column.source.as_str())
-        .collect();
+    let columns = &loaded.project.meta.columns;
     assert_eq!(
-        sources,
-        vec![
-            "msg",
-            "msg",
-            "",
-            "__trivium_source_record",
-            "trivium-memo",
-            "trivium-critical",
-            "zip",
-            "comma",
-            "quote",
-            "multiline",
-            "spaced",
-            "bigint"
-        ]
-    );
-    let ids: Vec<&str> = loaded.columns.iter().map(String::as_str).collect();
-    assert_eq!(
-        ids,
-        vec![
+        loaded.columns,
+        [
             "c000001", "c000002", "c000003", "c000004", "c000005", "c000006", "c000007", "c000008",
             "c000009", "c000010", "c000011", "c000012"
         ],
         "every header position gets its own id, including duplicates and the empty header"
     );
+    let labels: Vec<_> = columns.iter().map(|column| column.label.as_str()).collect();
     assert_eq!(
-        loaded
-            .project
-            .meta
-            .columns
-            .iter()
-            .map(|column| column.label.as_str())
-            .collect::<Vec<_>>(),
-        vec![
-            "msg (column 1)",
-            "msg (column 2)",
-            "column 3",
-            "__trivium_source_record",
-            "trivium-memo",
-            "trivium-critical",
-            "zip",
-            "comma",
-            "quote",
-            "multiline",
-            "spaced",
-            "bigint"
-        ],
-        "an empty header gets an auxiliary label while keeping its empty source"
+        labels[..3],
+        ["msg (column 1)", "msg (column 2)", "column 3"]
     );
+    assert_eq!(labels[3..], headers[3..]);
     assert!(!loaded_rows[0].cells.contains_key(INTERNAL_SOURCE_RECORD));
 }
 
@@ -273,17 +225,16 @@ fn csv_original_cells_and_duplicate_columns_keep_their_values() {
     let (directory, store) = common::workspace();
     let root = directory.path();
     let path = write_csv(root);
+    let (headers, expected) = common::read_csv(&path);
     let summary = create(&store, &path, Some(false));
     let id = summary.meta.id;
 
     let rows = common::rows(&store, id);
-    let mut source = csv::Reader::from_path(&path).unwrap();
-    let expected = source.records().collect::<Result<Vec<_>, _>>().unwrap();
     assert_eq!(rows.len(), expected.len());
-    for (row, values) in rows.iter().zip(expected) {
+    for (row, values) in rows.iter().zip(&expected) {
         assert_eq!(summary.meta.columns.len(), values.len());
         for (column, value) in summary.meta.columns.iter().zip(values.iter()) {
-            assert_eq!(common::cell_text(row, &column.id), Some(value));
+            assert_eq!(common::cell_text(row, &column.id), Some(value.as_str()));
         }
     }
 
@@ -308,29 +259,18 @@ fn csv_original_cells_and_duplicate_columns_keep_their_values() {
         Some("alpha")
     );
 
-    let first_scoped = common::query(
-        &store,
-        id,
-        common::filtered(QueryFilters {
-            search: Some("second".to_string()),
-            search_columns: Some(vec![first_msg.clone()]),
-            ..Default::default()
-        }),
-    );
-    assert_eq!(
-        first_scoped.total_filtered_rows, 0,
-        "a search scoped to the first duplicate must not read the second"
-    );
-    let second_scoped = common::query(
-        &store,
-        id,
-        common::filtered(QueryFilters {
-            search: Some("second".to_string()),
-            search_columns: Some(vec![second_msg.clone()]),
-            ..Default::default()
-        }),
-    );
-    assert_eq!(second_scoped.total_filtered_rows, 1);
+    for (column, count) in [(&first_msg, 0), (&second_msg, 1)] {
+        let scoped = common::query(
+            &store,
+            id,
+            common::filtered(QueryFilters {
+                search: Some("second".to_string()),
+                search_columns: Some(vec![column.clone()]),
+                ..Default::default()
+            }),
+        );
+        assert_eq!(scoped.total_filtered_rows, count, "scoped to {column}");
+    }
 
     let sorted = common::query(
         &store,
@@ -349,58 +289,36 @@ fn csv_original_cells_and_duplicate_columns_keep_their_values() {
     assert_eq!(sorted_second, vec!["beta", "second"]);
 
     let destination = root.join("csv-export.csv");
-    let rows = export(&store, id, &destination, None);
-    assert_eq!(rows.len(), 3, "header plus two data rows");
+    let (exported_headers, exported) = export(&store, id, &destination, None);
     assert_eq!(
-        rows[0],
-        vec![
+        exported_headers[..6],
+        [
             "trivium-safe",
             "trivium-suspicious",
             "trivium-critical_2",
             "trivium-memo_2",
             "trivium-tags-json",
             "trivium-bookmarked",
-            "msg",
-            "msg",
-            "",
-            "__trivium_source_record",
-            "trivium-memo",
-            "trivium-critical",
-            "zip",
-            "comma",
-            "quote",
-            "multiline",
-            "spaced",
-            "bigint"
         ],
-        "the unnamed and duplicate source headers survive, and colliding annotation headers are aliased"
+        "colliding annotation headers are aliased"
     );
-    assert_eq!(rows[1][6], "first");
-    assert_eq!(rows[1][7], "second");
-    assert_eq!(rows[1][9], "row-zero");
-    assert_eq!(rows[1][10], "memo one");
-    assert_eq!(rows[1][13], "a,b");
-    assert_eq!(rows[1][14], "say \"hi\"");
-    assert_eq!(rows[1][15], "line1\nline2");
-    assert_eq!(rows[1][16], "  padded  ");
-    assert_eq!(rows[1][17], "9007199254740993");
-    assert_eq!(rows[2][6], "alpha");
-    assert_eq!(rows[2][7], "beta");
-    assert_eq!(rows[2][9], "row-one");
+    assert_eq!(exported_headers[6..], headers);
+    assert_eq!(exported.len(), expected.len());
+    for (row, original) in exported.iter().zip(&expected) {
+        assert_eq!(row[6..], *original);
+    }
 
-    let msg_only = export(
+    let (headers, msg_only) = export(
         &store,
         id,
         &root.join("csv-msg.csv"),
         Some(vec![first_msg, second_msg]),
     );
-    let selected_start = msg_only[0].len() - 2;
-    assert_eq!(
-        &msg_only[0][selected_start..],
-        &["msg".to_string(), "msg".to_string()]
-    );
-    assert_eq!(msg_only[1][selected_start], "first");
-    assert_eq!(msg_only[1][selected_start + 1], "second");
+    assert_eq!(headers[6..], ["msg", "msg"]);
+    assert_eq!(msg_only.len(), expected.len());
+    for (row, original) in msg_only.iter().zip(&expected) {
+        assert_eq!(row[6..], original[..2]);
+    }
 }
 
 #[test]
@@ -413,6 +331,7 @@ fn restore_annotations_is_explicit_and_keeps_the_columns() {
         "0,0,1,memo one,[],0,first\n0,0,0,,[],0,second\n"
     )).unwrap();
 
+    let (headers, _) = common::read_csv(&path);
     let without = create(&store, &path, None);
     assert_eq!(without.meta.flagged_records, 0);
     let flags = load_flags(&store.database_path(&without.meta.id)).expect("load flags");
@@ -420,25 +339,7 @@ fn restore_annotations_is_explicit_and_keeps_the_columns() {
         flags.is_empty(),
         "trivium-* must not become annotations by default"
     );
-    let loaded_without = load_project(
-        &store,
-        ProjectRequest {
-            project_id: without.meta.id,
-        },
-    )
-    .expect("load failed");
-    assert!(loaded_without
-        .project
-        .meta
-        .columns
-        .iter()
-        .any(|column| column.source == "trivium-memo"));
-    assert!(loaded_without
-        .project
-        .meta
-        .columns
-        .iter()
-        .any(|column| column.source == "trivium-critical"));
+    let loaded_without = load_csv(&store, without.meta.id, &headers);
 
     let with = create(&store, &path, Some(true));
     assert_eq!(with.meta.flagged_records, 1);
@@ -451,26 +352,11 @@ fn restore_annotations_is_explicit_and_keeps_the_columns() {
         "zero flag and blank memo is no entry"
     );
 
-    let loaded_with = load_project(
-        &store,
-        ProjectRequest {
-            project_id: with.meta.id,
-        },
-    )
-    .expect("load failed");
-    assert!(
-        loaded_with
-            .project
-            .meta
-            .columns
-            .iter()
-            .any(|column| column.source == "trivium-memo"),
-        "restoring annotations must not delete the source columns"
-    );
+    let loaded_with = load_csv(&store, with.meta.id, &headers);
+    assert_eq!(loaded_with.columns, loaded_without.columns);
     assert_eq!(
-        loaded_with.columns.len(),
-        loaded_without.columns.len(),
-        "annotation restore must not change the data column set"
+        loaded_with.project.meta.columns, loaded_without.project.meta.columns,
+        "restoring annotations must not change source columns"
     );
 }
 
@@ -490,55 +376,34 @@ fn jsonl_pointer_paths_keep_collisions_apart() {
     let (directory, store) = common::workspace();
     let root = directory.path();
     let path = write_jsonl(root);
+    let expected: Vec<Value> = fs::read_to_string(&path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
     let summary = create(&store, &path, Some(false));
     let id = summary.meta.id;
     let loaded = load_project(&store, ProjectRequest { project_id: id }).expect("load failed");
 
     let loaded_rows = common::rows(&store, loaded.project.meta.id);
-    let sources: Vec<&str> = loaded
-        .project
-        .meta
-        .columns
-        .iter()
-        .map(|column| column.source.as_str())
-        .collect();
+    let labels = [
+        "a.b",
+        "a/b",
+        "__trivium_source_record",
+        "trivium-memo",
+        "only_later",
+        "arr",
+        "empty",
+    ];
+    assert_eq!(loaded.project.meta.columns.len(), labels.len());
+    for (column, label) in loaded.project.meta.columns.iter().zip(labels) {
+        assert_eq!(column.label, label);
+        assert_eq!(column.source, format!("/{label}"));
+    }
     assert_eq!(
-        sources,
-        vec![
-            "/a.b",
-            "/a/b",
-            "/__trivium_source_record",
-            "/trivium-memo",
-            "/only_later",
-            "/arr",
-            "/empty"
-        ]
+        loaded.columns,
+        ["c000001", "c000002", "c000003", "c000004", "c000005", "c000006", "c000007"]
     );
-    let labels: Vec<&str> = loaded
-        .project
-        .meta
-        .columns
-        .iter()
-        .map(|column| column.label.as_str())
-        .collect();
-    assert_eq!(
-        labels,
-        vec![
-            "a.b",
-            "a/b",
-            "__trivium_source_record",
-            "trivium-memo",
-            "only_later",
-            "arr",
-            "empty"
-        ]
-    );
-    let ids: Vec<&str> = loaded.columns.iter().map(String::as_str).collect();
-    assert_eq!(
-        ids,
-        vec!["c000001", "c000002", "c000003", "c000004", "c000005", "c000006", "c000007"]
-    );
-    assert!(!loaded.columns.iter().any(|id| id == "__original"));
     assert!(!loaded_rows[0].cells.contains_key("__original"));
 
     let literal = "c000001".to_string();
@@ -578,35 +443,17 @@ fn jsonl_pointer_paths_keep_collisions_apart() {
     assert_eq!(sorted_non_null, vec!["4", "2"]);
 
     let records = read_original_records(&store.project_dir(&id)).expect("original records failed");
-    assert_eq!(records[1], json!({}));
-    let first = records[0].as_object().expect("first record object");
-    assert_eq!(first.get("a.b"), Some(&json!(1)));
-    assert_eq!(
-        first.get("a").and_then(|value| value.get("b")),
-        Some(&json!(2))
-    );
-    assert_eq!(
-        first.get("__trivium_source_record"),
-        Some(&json!("source-row"))
-    );
-    assert_eq!(first.get("trivium-memo"), Some(&json!("source memo")));
-    assert_eq!(first.get("only_later"), Some(&Value::Null));
-    assert_eq!(first.get("arr"), Some(&json!([1, {"x": 2}])));
+    assert_eq!(records, expected);
 
     let destination = root.join("jsonl-export.csv");
-    let rows = export(&store, id, &destination, None);
-    assert_eq!(rows.len(), 4, "header plus three records");
-    let header = &rows[0];
-    assert!(header.contains(&"a.b".to_string()));
-    assert!(header.contains(&"a/b".to_string()));
+    let (header, rows) = export(&store, id, &destination, None);
+    assert_eq!(rows.len(), 3);
     assert!(
         !header.iter().any(|name| name == "__original"),
         "the internal original record column must not be exported"
     );
-    let literal_index = header.iter().position(|name| name == "a.b").unwrap();
-    let nested_index = header.iter().position(|name| name == "a/b").unwrap();
-    assert_eq!(rows[1][literal_index], "1");
-    assert_eq!(rows[1][nested_index], "2");
+    assert_eq!(rows[0][common::column_index(&header, "a.b")], "1");
+    assert_eq!(rows[0][common::column_index(&header, "a/b")], "2");
 }
 
 fn source_records(store: &ProjectsStore, id: Uuid) -> Vec<i64> {
@@ -625,25 +472,16 @@ fn source_record_numbers_survive_csv_and_json_import() {
     let (directory, store) = common::workspace();
     let root = directory.path();
 
-    // Header line 1; the first record starts on line 2 and spans lines 2-3
-    // because of the embedded newline; the second record starts on line 4.
-    let csv_path = root.join("records.csv");
-    fs::write(&csv_path, "id,msg\n0,\"line\nbreak\"\n1,ok\n").expect("write csv");
-    let csv_id = create(&store, &csv_path, None).meta.id;
-    assert_eq!(source_records(&store, csv_id), vec![2, 4]);
-
-    // Blank JSONL lines are ignored as records but still advance the physical
-    // line number used for errors.
-    let jsonl_path = root.join("records.jsonl");
-    fs::write(&jsonl_path, "{\"id\":1}\n\n{\"id\":2}\n").expect("write jsonl");
-    let jsonl_id = create(&store, &jsonl_path, None).meta.id;
-    assert_eq!(source_records(&store, jsonl_id), vec![1, 3]);
-
-    // JSON array elements use their 1-based element number.
-    let json_path = root.join("records.json");
-    fs::write(&json_path, "[{\"id\":1},{\"id\":2}]").expect("write json");
-    let json_id = create(&store, &json_path, None).meta.id;
-    assert_eq!(source_records(&store, json_id), vec![1, 2]);
+    for (file, body, expected) in [
+        ("records.csv", "id,msg\n0,\"line\nbreak\"\n1,ok\n", [2, 4]),
+        ("records.jsonl", "{\"id\":1}\n\n{\"id\":2}\n", [1, 3]),
+        ("records.json", r#"[{"id":1},{"id":2}]"#, [1, 2]),
+    ] {
+        let path = root.join(file);
+        fs::write(&path, body).unwrap();
+        let id = common::import(&store, &path);
+        assert_eq!(source_records(&store, id), expected, "{file}");
+    }
 }
 
 #[test]

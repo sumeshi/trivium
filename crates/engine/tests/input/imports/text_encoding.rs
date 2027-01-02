@@ -1,10 +1,10 @@
 use crate::common;
-use std::{fs, path::Path, sync::Arc};
+use std::{fs, path::Path};
 
 use tempfile::tempdir;
 use trivium_engine::{
     import::{options::TextEncoding, text_encoding::prepare_source},
-    jobs::{queue_job, request_cancel, JobContext, JobKind, ProgressFn},
+    jobs::JobContext,
 };
 
 fn decoded_text(path: &Path) -> String {
@@ -225,14 +225,7 @@ fn cancellation_during_decoding_removes_its_partial_copy() {
     let destination = root.path().join("decoded");
     let bytes = crate::encode_unicode(&"a".repeat(100_000), TextEncoding::Utf16Le, true);
     fs::write(&source, &bytes).unwrap();
-    let guard = queue_job(JobKind::Import, None).unwrap();
-    let id = guard.id();
-    let emit: ProgressFn = Arc::new(move |progress| {
-        if progress.message.as_deref() == Some("Decoding source") {
-            request_cancel(id);
-        }
-    });
-    let job = JobContext::with_job(guard, Some(emit));
+    let job = crate::cancel_import_at("Decoding source");
     let error = prepare_source(&source, &destination, TextEncoding::Auto, &job)
         .err()
         .unwrap();

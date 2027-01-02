@@ -3,7 +3,6 @@
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
-use std::sync::Arc;
 
 use polars::prelude::{DataFrame, NamedFrom, ParquetReader, SerReader, Series};
 
@@ -12,9 +11,7 @@ use trivium_engine::import::{
     options::TextEncoding,
     text_encoding::prepare_source,
 };
-use trivium_engine::jobs::{
-    queue_job, request_cancel, JobContext, JobKind, JobProgress, ProgressFn,
-};
+use trivium_engine::jobs::JobContext;
 use trivium_engine::models::ColumnMeta;
 use trivium_engine::ops::projects::{create_project_with_job, load_project, ProjectRequest};
 use trivium_engine::storage::{compute_column_max_chars, COLUMN_WIDTH_SAMPLE_ROWS};
@@ -165,14 +162,7 @@ fn cancellation_between_batches_returns_cancelled() {
     let path = root.join("rows.csv");
     fs::write(&path, "id,msg\n1,a\n2,b\n3,c\n").expect("write fixture");
 
-    let guard = queue_job(JobKind::Import, None).expect("begin job");
-    let id = guard.id();
-    let emit: ProgressFn = Arc::new(move |progress: JobProgress| {
-        if progress.message.as_deref() == Some("Reading CSV") {
-            request_cancel(id);
-        }
-    });
-    let job = JobContext::with_job(guard, Some(emit));
+    let job = crate::cancel_import_at("Reading CSV");
     let mut importer = CsvImporter::open(
         &path,
         None,
@@ -207,14 +197,7 @@ fn cancelled_import_leaves_no_staging_or_project() {
     }
     fs::write(&path, body).expect("write fixture");
 
-    let guard = queue_job(JobKind::Import, None).expect("begin job");
-    let id = guard.id();
-    let emit: ProgressFn = Arc::new(move |_progress: JobProgress| {
-        // The first progress report is the copy stage. Cancelling there makes
-        // create_project_with_job fail through the staging guard.
-        request_cancel(id);
-    });
-    let job = JobContext::with_job(guard, Some(emit));
+    let job = crate::cancel_import_at("Copying source");
 
     let error = create_project_with_job(&store, crate::common::import_payload(&path), &job)
         .expect_err("cancelled import must fail");

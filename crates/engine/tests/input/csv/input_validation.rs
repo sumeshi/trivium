@@ -104,31 +104,12 @@ fn ascii_control_delimiters_preserve_values_through_import_export_and_reimport()
     }
 }
 
-fn utf32_bytes(text: &str, big_endian: bool) -> Vec<u8> {
-    let mut bytes = if big_endian {
-        vec![0, 0, 0xFE, 0xFF]
-    } else {
-        vec![0xFF, 0xFE, 0, 0]
-    };
-    for character in text.chars() {
-        let unit = character as u32;
-        bytes.extend(if big_endian {
-            unit.to_be_bytes()
-        } else {
-            unit.to_le_bytes()
-        });
-    }
-    bytes
-}
-
 #[test]
 fn unicode_boms_import_exact_values_and_invalid_utf32_leaves_no_partial_case() {
-    let root = tempfile::tempdir().unwrap();
-    for big_endian in [false, true] {
-        let store =
-            ProjectsStore::new(root.path().join(format!("workspace-{big_endian}"))).unwrap();
+    for encoding in [TextEncoding::Utf32Le, TextEncoding::Utf32Be] {
+        let (root, store) = common::workspace();
         let path = root.path().join("utf32.csv");
-        let bytes = utf32_bytes("value\n00123\n調査😀\n", big_endian);
+        let bytes = crate::encode_unicode("value\n00123\n調査😀\n", encoding, true);
         let mut broken = bytes.clone();
         broken.push(1);
         fs::write(&path, &broken).unwrap();

@@ -129,13 +129,6 @@ fn unconditional_page_moves_read_pages_not_the_whole_frame() {
             common::cell_text(&response.rows[0], &id_column),
             Some(expected.as_str())
         );
-        assert_eq!(
-            response.rows[0]
-                .cells
-                .get(&id_column)
-                .and_then(|cell| cell.text.as_deref()),
-            Some(format!("row{offset:03}").as_str())
-        );
         seen.extend(row_ids(&response));
     }
 

@@ -1,16 +1,13 @@
 use crate::common;
 use std::fs;
 use std::path::Path;
-use std::sync::Arc;
 
 use polars::prelude::DataFrame;
 use tempfile::TempDir;
 use trivium_engine::import::diagnostics::ISSUES_FILE;
 use trivium_engine::import::jsonl::{BatchLimits, JsonImportSummary, JsonImporter, RecordFormat};
 use trivium_engine::import::options::{ImportIssueAction, ImportOptions, ImportReport};
-use trivium_engine::jobs::{
-    queue_job, request_cancel, JobContext, JobKind, JobProgress, ProgressFn,
-};
+use trivium_engine::jobs::JobContext;
 use trivium_engine::ops::import_preview::{preview_import, PreviewImportPayload};
 use trivium_engine::ops::projects::{create_project, CreateProjectPayload};
 use trivium_engine::project_io::{INTERNAL_ORIGINAL, INTERNAL_SOURCE_RECORD};
@@ -331,14 +328,7 @@ fn cancellation_is_observed_even_when_every_scanned_line_is_invalid() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("invalid.jsonl");
     fs::write(&path, "not-json\n".repeat(2_000)).unwrap();
-    let guard = queue_job(JobKind::Import, None).unwrap();
-    let id = guard.id();
-    let emit: ProgressFn = Arc::new(move |progress: JobProgress| {
-        if progress.message.as_deref() == Some("Scanning JSON") {
-            request_cancel(id);
-        }
-    });
-    let job = JobContext::with_job(guard, Some(emit));
+    let job = crate::cancel_import_at("Scanning JSON");
     let error = JsonImporter::open_with_options(
         &path,
         RecordFormat::JsonLines,

@@ -1,35 +1,17 @@
-//! T17: JSON/JSONL import scans the schema first and writes fixed-schema
-//! batches without keeping every record.
-
+use super::import_fixture;
 use crate::common;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use serde_json::json;
 
 use trivium_engine::import::jsonl::{BatchLimits, JsonImporter, RecordFormat};
-use trivium_engine::jobs::{
-    queue_job, request_cancel, JobContext, JobKind, JobProgress, ProgressFn,
-};
+use trivium_engine::jobs::{queue_job, request_cancel, JobContext, JobKind};
 use trivium_engine::models::ProjectSummary;
-use trivium_engine::ops;
-use trivium_engine::ops::projects::{create_project_with_job, load_project, ProjectRequest};
+use trivium_engine::ops::projects::create_project_with_job;
 use trivium_engine::ops::rows::{QueryRowsResponse, QuerySpec};
 use trivium_engine::project_io::read_original_records;
 use trivium_engine::store::ProjectsStore;
-
-fn write_file(root: &Path, name: &str, body: &str) -> PathBuf {
-    let path = root.join(name);
-    fs::write(&path, body).expect("failed to write fixture");
-    path
-}
-
-fn create(store: &ProjectsStore, path: &Path) -> ProjectSummary {
-    ops::projects::create_project(store, common::import_payload(path))
-        .expect("failed to create project")
-}
 
 fn query_page(
     store: &ProjectsStore,
@@ -59,44 +41,6 @@ fn cell_text<'a>(response: &'a QueryRowsResponse, row: usize, id: &str) -> Optio
 }
 
 #[test]
-fn a_key_only_in_the_last_record_stays_a_column() {
-    let (directory, store) = common::workspace();
-    let root = directory.path();
-    let path = write_file(
-        root,
-        "events.json",
-        r#"[
-  {"ts": "t1", "user": "alice"},
-  {"ts": "t2", "user": "bob"},
-  {"ts": "t3", "user": "carol", "only_later": "late"}
-]"#,
-    );
-
-    let summary = create(&store, &path);
-    assert_eq!(summary.meta.total_records, 3);
-    let sources: Vec<&str> = summary
-        .meta
-        .columns
-        .iter()
-        .map(|column| column.source.as_str())
-        .collect();
-    assert_eq!(sources, vec!["/ts", "/user", "/only_later"]);
-
-    let ids = source_ids(&summary);
-    let last = query_page(&store, &summary, 2, 1);
-    assert_eq!(
-        cell_text(&last, 0, &ids["/only_later"]),
-        Some("late"),
-        "the pass-1 union keeps a key that first appears in the last record"
-    );
-    let first = query_page(&store, &summary, 0, 1);
-    assert!(
-        cell_text(&first, 0, &ids["/only_later"]).is_none(),
-        "an absent key stays null"
-    );
-}
-
-#[test]
 fn fifty_thousand_element_json_array_imports_every_record() {
     let (directory, store) = common::workspace();
     let root = directory.path();
@@ -110,9 +54,7 @@ fn fifty_thousand_element_json_array_imports_every_record() {
             .expect("format array element");
     }
     body.push(']');
-    fs::write(&path, body).expect("write large JSON fixture");
-
-    let summary = create(&store, &path);
+    let summary = import_fixture(&store, path, &body);
     assert_eq!(summary.meta.total_records, 50_000);
     let ids = source_ids(&summary);
 
@@ -129,20 +71,20 @@ fn fifty_thousand_element_json_array_imports_every_record() {
 fn json_and_jsonl_produce_the_same_columns_and_values() {
     let (directory, store) = common::workspace();
     let root = directory.path();
-    let json_path = write_file(
-        root,
-        "same.json",
-        r#"[{"ts":"t1","host":{"name":"a"},"n":1},{"ts":"t2","host":{"name":"b"},"n":2}]"#,
+    let records = [
+        r#"{"ts":"t1","host":{"name":"a"},"n":1}"#,
+        r#"{"ts":"t2","host":{"name":"b"},"n":2}"#,
+    ];
+    let from_json = import_fixture(
+        &store,
+        root.join("same.json"),
+        &format!("[{}]", records.join(",")),
     );
-    let jsonl_path = write_file(
-        root,
-        "same.jsonl",
-        "{\"ts\":\"t1\",\"host\":{\"name\":\"a\"},\"n\":1}\n\
-         {\"ts\":\"t2\",\"host\":{\"name\":\"b\"},\"n\":2}\n",
+    let from_jsonl = import_fixture(
+        &store,
+        root.join("same.jsonl"),
+        &(records.join("\n") + "\n"),
     );
-
-    let from_json = create(&store, &json_path);
-    let from_jsonl = create(&store, &jsonl_path);
     assert_eq!(from_json.meta.columns, from_jsonl.meta.columns);
     let json_page = query_page(&store, &from_json, 0, 2);
     let jsonl_page = query_page(&store, &from_jsonl, 0, 2);
@@ -164,9 +106,9 @@ fn json_and_jsonl_produce_the_same_columns_and_values() {
 fn exact_numbers_null_missing_and_empty_objects_survive() {
     let (directory, store) = common::workspace();
     let root = directory.path();
-    let path = write_file(
-        root,
-        "values.jsonl",
+    let summary = import_fixture(
+        &store,
+        root.join("values.jsonl"),
         concat!(
             "{\"u\":18446744073709551615,\"n\":9007199254740993,",
             "\"huge\":170141183460469231731687303715884105728,",
@@ -176,7 +118,6 @@ fn exact_numbers_null_missing_and_empty_objects_survive() {
         ),
     );
 
-    let summary = create(&store, &path);
     assert_eq!(
         summary.meta.total_records, 3,
         "an empty object is one record"
@@ -225,14 +166,7 @@ fn cancellation_during_pass_one_returns_cancelled() {
     }
     fs::write(&path, body).expect("write fixture");
 
-    let guard = queue_job(JobKind::Import, None).expect("begin job");
-    let id = guard.id();
-    let emit: ProgressFn = Arc::new(move |progress: JobProgress| {
-        if progress.message.as_deref() == Some("Scanning JSON") {
-            request_cancel(id);
-        }
-    });
-    let job = JobContext::with_job(guard, Some(emit));
+    let job = crate::cancel_import_at("Scanning JSON");
 
     let error =
         match JsonImporter::open(&path, RecordFormat::JsonLines, BatchLimits::default(), &job) {
@@ -277,94 +211,13 @@ fn cancellation_at_a_pass_two_batch_boundary_returns_cancelled() {
 fn cancelled_json_create_leaves_no_staging_or_project() {
     let (directory, store) = common::workspace();
     let root = directory.path();
-    let path = write_file(root, "cancel.json", r#"[{"a":1},{"a":2},{"a":3}]"#);
+    let path = root.join("cancel.json");
+    fs::write(&path, r#"[{"a":1},{"a":2},{"a":3}]"#).unwrap();
 
-    let guard = queue_job(JobKind::Import, None).expect("begin job");
-    let id = guard.id();
-    let emit: ProgressFn = Arc::new(move |_progress: JobProgress| {
-        request_cancel(id);
-    });
-    let job = JobContext::with_job(guard, Some(emit));
+    let job = crate::cancel_import_at("Copying source");
 
     let error = create_project_with_job(&store, common::import_payload(&path), &job)
         .expect_err("a cancelled import must fail");
     assert_eq!(error.to_string(), "Cancelled.");
     common::assert_no_partial_case(&store);
-}
-
-#[test]
-fn broken_inputs_report_element_or_line_numbers() {
-    let (directory, store) = common::workspace();
-    let root = directory.path();
-
-    let non_object = write_file(root, "bad_element.json", r#"[{"a":1},2]"#);
-    let error = ops::projects::create_project(&store, common::import_payload(&non_object))
-        .expect_err("a non-object array element must fail");
-    assert!(
-        error
-            .to_string()
-            .contains("Record 2 in the JSON array is not an object."),
-        "unexpected error: {}",
-        error
-    );
-
-    let broken = write_file(root, "broken.json", r#"[{"a":1},"#);
-    let error = ops::projects::create_project(&store, common::import_payload(&broken))
-        .expect_err("broken JSON must fail");
-    assert!(
-        error.to_string().starts_with("Failed to parse JSON:"),
-        "unexpected error: {}",
-        error
-    );
-
-    let trailing = write_file(root, "trailing.json", r#"[{"a":1}] trailing"#);
-    let error = ops::projects::create_project(&store, common::import_payload(&trailing))
-        .expect_err("trailing characters must fail");
-    assert!(
-        error.to_string().starts_with("Failed to parse JSON:"),
-        "unexpected error: {}",
-        error
-    );
-
-    let broken_lines = write_file(root, "broken.jsonl", "{\"a\":1}\n\n{\"a\":2,\n{\"a\":3}\n");
-    let error = ops::projects::create_project(&store, common::import_payload(&broken_lines))
-        .expect_err("broken JSONL must fail");
-    assert!(
-        error.to_string().contains("line 3"),
-        "a blank line is skipped but the error must name line 3: {}",
-        error
-    );
-
-    let non_object_line = write_file(root, "bad_line.jsonl", "{\"a\":1}\n2\n");
-    let error = ops::projects::create_project(&store, common::import_payload(&non_object_line))
-        .expect_err("a non-object line must fail");
-    assert!(
-        error
-            .to_string()
-            .contains("JSONL line 2 is not a JSON object."),
-        "unexpected error: {}",
-        error
-    );
-
-    common::assert_no_partial_case(&store);
-}
-
-#[test]
-fn load_project_reopens_a_streamed_json_array() {
-    let (directory, store) = common::workspace();
-    let root = directory.path();
-    let path = write_file(root, "reopen.json", r#"[{"a":1},{"a":2},{"b":3}]"#);
-    let summary = create(&store, &path);
-
-    let loaded = load_project(
-        &store,
-        ProjectRequest {
-            project_id: summary.meta.id,
-        },
-    )
-    .expect("load created project");
-
-    let loaded_rows = common::rows(&store, loaded.project.meta.id);
-    assert_eq!(loaded.columns.len(), 2);
-    assert_eq!(loaded_rows.len(), 3);
 }

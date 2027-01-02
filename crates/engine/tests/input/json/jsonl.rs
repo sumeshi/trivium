@@ -1,8 +1,4 @@
-//! JSONL import: JSON Pointer flattening, column union, typed columns, and
-//! create_project dispatch.
-
-use std::fs;
-use std::path::{Path, PathBuf};
+use super::import_fixture;
 
 use polars::prelude::{AnyValue, DataFrame, DataType};
 
@@ -11,17 +7,6 @@ use trivium_engine::ops;
 use trivium_engine::ops::projects::ProjectRequest;
 use trivium_engine::project_io::read_project_dataframe;
 use trivium_engine::store::ProjectsStore;
-
-fn write_jsonl(root: &Path, name: &str, lines: &[String]) -> PathBuf {
-    let path = root.join(name);
-    fs::write(&path, lines.join("\n")).expect("failed to write fixture");
-    path
-}
-
-fn import(store: &ProjectsStore, path: &Path) -> ProjectSummary {
-    ops::projects::create_project(store, crate::common::import_payload(path))
-        .expect("failed to create project from jsonl fixture")
-}
 
 fn read_frame(store: &ProjectsStore, summary: &ProjectSummary) -> DataFrame {
     read_project_dataframe(&store.project_dir(&summary.meta.id).join("data.parquet"))
@@ -38,17 +23,12 @@ fn value_at<'a>(df: &'a DataFrame, column: &str, row: usize) -> AnyValue<'a> {
 #[test]
 fn nested_objects_flatten_to_pointer_columns() {
     let (directory, store) = crate::common::workspace();
-    let root = directory.path();
-    let path = write_jsonl(
-        root,
-        "nested.jsonl",
-        &[
-            r#"{"ts": "2024-01-01T00:00:01", "host": {"name": "WS01", "ip": "10.0.0.1"}, "user": "alice"}"#.to_string(),
-            r#"{"ts": "2024-01-01T00:00:02", "host": {"name": "WS02", "ip": "10.0.0.2"}, "user": "bob"}"#.to_string(),
-        ],
+    let summary = import_fixture(
+        &store,
+        directory.path().join("nested.jsonl"),
+        r#"{"ts": "2024-01-01T00:00:01", "host": {"name": "WS01", "ip": "10.0.0.1"}, "user": "alice"}
+{"ts": "2024-01-01T00:00:02", "host": {"name": "WS02", "ip": "10.0.0.2"}, "user": "bob"}"#,
     );
-
-    let summary = import(&store, &path);
     assert_eq!(
         summary.meta.flagged_records, 0,
         "jsonl import carries no flag entries"
@@ -84,14 +64,12 @@ fn nested_objects_flatten_to_pointer_columns() {
 #[test]
 fn missing_keys_become_null_across_column_union() {
     let (directory, store) = crate::common::workspace();
-    let root = directory.path();
-    let path = write_jsonl(
-        root,
-        "union.jsonl",
-        &[r#"{"a": 1}"#.to_string(), r#"{"b": "x"}"#.to_string()],
+    let summary = import_fixture(
+        &store,
+        directory.path().join("union.jsonl"),
+        r#"{"a": 1}
+{"b": "x"}"#,
     );
-
-    let summary = import(&store, &path);
     let columns = &summary.meta.columns;
     assert_eq!(
         columns
@@ -117,22 +95,16 @@ fn missing_keys_become_null_across_column_union() {
 #[test]
 fn numeric_and_boolean_values_are_stored_as_exact_text() {
     let (directory, store) = crate::common::workspace();
-    let root = directory.path();
-    let path = write_jsonl(
-        root,
-        "typed.jsonl",
-        &[
-            r#"{"eventid": 4624, "score": 1.5, "ok": true}"#.to_string(),
-            r#"{"eventid": 4688, "score": 2.5, "ok": false}"#.to_string(),
-        ],
+    let summary = import_fixture(
+        &store,
+        directory.path().join("typed.jsonl"),
+        r#"{"eventid": 4624, "score": 1.5, "ok": true}
+{"eventid": 4688, "score": 2.5, "ok": false}"#,
     );
-
-    let summary = import(&store, &path);
     let df = read_frame(&store, &summary);
     let event_id = &summary.meta.columns[0].id;
     let score_id = &summary.meta.columns[1].id;
     let ok_id = &summary.meta.columns[2].id;
-    // T09: values are stored exactly as text; kinds are metadata, not storage.
     for id in [event_id, score_id, ok_id] {
         assert_eq!(
             df.column(id).expect("column").dtype(),
@@ -148,18 +120,12 @@ fn numeric_and_boolean_values_are_stored_as_exact_text() {
 #[test]
 fn ops_create_project_accepts_jsonl_extension() {
     let (directory, store) = crate::common::workspace();
-    let root = directory.path();
-    let path = write_jsonl(
-        root,
-        "events.jsonl",
-        &[
-            r#"{"ts": "2024-01-01T00:00:01", "proc": {"name": "explorer.exe", "pid": 100}}"#
-                .to_string(),
-            r#"{"ts": "2024-01-01T00:00:02", "proc": {"name": "cmd.exe", "pid": 200}}"#.to_string(),
-        ],
+    let summary = import_fixture(
+        &store,
+        directory.path().join("events.jsonl"),
+        r#"{"ts": "2024-01-01T00:00:01", "proc": {"name": "explorer.exe", "pid": 100}}
+{"ts": "2024-01-01T00:00:02", "proc": {"name": "cmd.exe", "pid": 200}}"#,
     );
-
-    let summary = import(&store, &path);
     assert_eq!(summary.meta.total_records, 2);
     assert!(summary.meta.has_json_types);
     assert_eq!(summary.meta.columns.len(), 3);
