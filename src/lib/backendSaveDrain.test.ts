@@ -626,12 +626,18 @@ test("a cancelled project load does not start after annotation writes drain", as
     const projectId = "cancelled-load";
     const editing = backend.updateFlag({ projectId, rowIndex: 0, flag: "safe" });
     await started.promise;
-    const loading = backend.loadProject(projectId, "load-request");
-    await turn();
-    await backend.cancelRequest("load-request");
-    gate.resolve();
-    await editing;
-    await assert.rejects(loading, /Cancelled/);
+    let cancelled = false;
+    const loading = assert.rejects(backend.loadProject(projectId, "load-request"), /Cancelled/)
+      .then(() => { cancelled = true; });
+    try {
+      await turn();
+      await backend.cancelRequest("load-request");
+      await turn();
+      assert.equal(cancelled, true, "navigation should not wait for the previous save");
+    } finally {
+      gate.resolve();
+      await Promise.all([editing, loading]);
+    }
     assert.equal(loads, 0);
     assert.deepEqual(commands, ["update_flag", "cancel_request_jobs"]);
   });

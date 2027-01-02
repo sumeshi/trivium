@@ -50,11 +50,12 @@ for (const firstSucceeds of [true, false]) {
   }
 }
 
-test("native export captures its query and destination before waiting; later writes cannot overtake it", async () => {
+test("native export captures its inputs and blocks later edits until it settles even after a cancel request", async () => {
   const held = Promise.withResolvers<void>(), exporting = Promise.withResolvers<void>();
   const order: string[] = [];
   let flag = "";
   await withBackend(async (command, args) => {
+    if (command === "cancel_operation_request") return 0;
     const payload = (args as { payload: Record<string, unknown> }).payload;
     if (command === "update_flag") {
       if (payload.flag === "safe") await held.promise;
@@ -71,15 +72,21 @@ test("native export captures its query and destination before waiting; later wri
   }, async (backend) => {
     const projectId = "export-captured-scope";
     const first = backend.updateFlag({ projectId, rowIndex: 0, flag: "safe" });
-    const args: ExportProjectArgs = { projectId, destination: "/chosen/original.csv", searchColumns: ["c000001"],
+    const args: ExportProjectArgs = { projectId, requestId: "active-export", destination: "/chosen/original.csv", searchColumns: ["c000001"],
       condition: { column: "c000001", op: "eq", values: ["keep"], negated: false } };
     const output = backend.exportProject(args);
     const last = backend.updateFlag({ projectId, rowIndex: 0, flag: "critical" });
     args.destination = "/changed.csv"; args.searchColumns![0] = "c000002";
     (args.condition as { values: string[] }).values[0] = "changed";
     held.resolve(); await first; await turn();
-    assert.deepEqual(order, ["safe", "export"]);
-    exporting.resolve(); await Promise.all([output, last]);
+    try {
+      await backend.cancelOperation("active-export");
+      await turn();
+      assert.deepEqual(order, ["safe", "export"]);
+    } finally {
+      exporting.resolve();
+      await Promise.all([output, last]);
+    }
     assert.deepEqual(order, ["safe", "export", "critical"]);
   });
 });
@@ -102,7 +109,9 @@ test("cancelling an export waiting on annotations skips native dispatch and drai
   }, async (backend) => {
     const projectId = "queued-export-cancel";
     const first = backend.updateFlag({ projectId, rowIndex: 0, flag: "safe" });
-    const output = assert.rejects(backend.exportProject({ projectId, requestId, destination: "/chosen/result.csv" }), /Cancelled/);
+    let cancelled = false;
+    const output = assert.rejects(backend.exportProject({ projectId, requestId, destination: "/chosen/result.csv" }), /Cancelled/)
+      .then(() => { cancelled = true; });
     const later = backend.updateFlag({ projectId, rowIndex: 0, flag: "critical" });
     await backend.cancelOperation(requestId);
     let drained = false;
@@ -110,6 +119,7 @@ test("cancelling an export waiting on annotations skips native dispatch and drai
     try {
       await turn();
       assert.deepEqual(order, ["cancel"]);
+      assert.equal(cancelled, true, "the user can retry before the earlier save finishes");
       assert.equal(drained, false);
     } finally {
       hold.resolve();

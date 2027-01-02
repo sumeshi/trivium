@@ -72,7 +72,7 @@ export function queueAnnotationWrite<T>(
 }
 
 export function queueAfterAnnotationWrites<T>(projectId: string, read: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-  return acceptSave(() => reserveAnnotationRead([projectId], read, "Export", signal, false), error =>
+  return acceptSave(() => reserveAnnotationRead([projectId], read, "Export", signal), error =>
     error instanceof AnnotationSaveBlockedError || isJobCancelled(error) || isResultChanged(error));
 }
 
@@ -114,12 +114,23 @@ export function captureExportCheck(projectId: string) {
 export function queueAnnotationRead<T>(
   projectIds: readonly string[], read: () => Promise<T>, label: AnnotationReadLabel, signal?: AbortSignal,
 ): Promise<T> {
-  return reserveAnnotationRead(projectIds, read, label, signal, true);
+  return reserveAnnotationRead(projectIds, read, label, signal);
+}
+
+// Stop waiting without cancelling or overtaking the writes themselves.
+function waitForRead(tails: Promise<void>[], signal?: AbortSignal) {
+  if (signal?.aborted) return;
+  const ready = Promise.all(tails);
+  if (!signal || !tails.length) return ready;
+  let cancel!: () => void;
+  const cancelled = new Promise<void>(resolve => { cancel = resolve; });
+  signal.addEventListener("abort", cancel, { once: true });
+  return Promise.race([ready, cancelled]).finally(() => signal.removeEventListener("abort", cancel));
 }
 
 async function reserveAnnotationRead<T>(
   projectIds: readonly string[], read: () => Promise<T>, label: AnnotationReadLabel | "Export",
-  signal: AbortSignal | undefined, releaseOnCancel: boolean,
+  signal?: AbortSignal,
 ): Promise<T> {
   let release!: () => void;
   const done = new Promise<void>(resolve => { release = () => resolve(); });
@@ -129,13 +140,12 @@ async function reserveAnnotationRead<T>(
     reserve(id, queue, tail.then(() => done));
     return { ...checkpoint(id, queue), tail };
   });
-  // A cancelled analysis may still return a temporary file for its owner to discard.
-  // Only exports must keep their reservation through the actual file write.
-  if (releaseOnCancel) signal?.addEventListener("abort", release, { once: true });
   try {
-    await Promise.all(sources.map(source => source.tail));
+    await waitForRead(sources.map(source => source.tail), signal);
     if (signal?.aborted) throw new Error(ERROR_MESSAGES.cancelled);
     checkAnnotationFailures(sources, label);
+    // Once dispatched, exports keep their reservation until the file write finishes.
+    if (label !== "Export") signal?.addEventListener("abort", release, { once: true });
     return await read();
   } finally {
     signal?.removeEventListener("abort", release);
@@ -153,7 +163,7 @@ export async function awaitAnnotationWritesChecked(
   isActive?: () => boolean,
 ): Promise<void> {
   const sources = pendingSources(projectIds);
-  await Promise.all(sources.map(({ id }) => waitForQueue(id, "lastWrite")));
+  await waitForRead(sources.map(({ id }) => waitForQueue(id, "lastWrite")), signal);
   if (signal?.aborted) throw new Error(ERROR_MESSAGES.cancelled);
   if (isActive && !isActive()) return;
   checkAnnotationFailures(sources, label);
