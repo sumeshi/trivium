@@ -1,19 +1,20 @@
 //! Calendar grouping shares query scopes and produces exact datetime drill-downs.
-use std::{collections::HashMap, fs, path::PathBuf};
+use super::{group_payload, predicate};
+use std::{fs, path::PathBuf};
 use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::ops::rows::QueryFilters;
 
 use serde_json::{json, Value};
 use trivium_engine::{
     analysis::group_time::GroupGranularity,
-    condition::{Condition, Group, GroupKind, Node, Op},
+    condition::{Group, GroupKind, Node, Op},
     jobs::JobContext,
     models::{CellKind, ProjectMeta},
     ops::{
         self,
-        group::{open_group_csv, GroupTreeNode, GroupTreePayload, GroupTreeResponse},
+        group::{open_group_csv, GroupTreeNode, GroupTreeResponse},
         projects::ProjectRequest,
-        rows::{QueryRowsPayload, QuerySpec},
+        rows::QuerySpec,
     },
     store::ProjectsStore,
 };
@@ -21,14 +22,7 @@ use uuid::Uuid;
 
 use crate::common;
 
-fn setup(
-    rows: &[Value],
-) -> (
-    tempfile::TempDir,
-    ProjectsStore,
-    Uuid,
-    HashMap<String, String>,
-) {
+fn setup(rows: &[Value]) -> common::ProjectFixture {
     let (root, store) = common::workspace();
     let path = root.path().join("events.jsonl");
     fs::write(
@@ -51,48 +45,12 @@ fn exact_group(store: &ProjectsStore, id: Uuid, columns: &[&str]) -> ProjectMeta
         .meta
 }
 
-fn payload(
-    id: Uuid,
-    columns: Vec<String>,
-    granularities: Vec<GroupGranularity>,
-) -> GroupTreePayload {
-    GroupTreePayload {
-        project_id: id,
-        spec: QuerySpec::default(),
-        group_columns: columns,
-        group_granularities: granularities,
-        time_column: None,
-    }
-}
-
-fn predicate(column: &str, op: Op, value: &str) -> Node {
-    Node::Condition(Condition {
-        column: column.into(),
-        op,
-        values: vec![value.into()],
-        negated: false,
-    })
-}
-
-fn query_total(store: &ProjectsStore, id: Uuid, condition: Option<Node>) -> usize {
-    ops::rows::query_project_rows(
-        store,
-        QueryRowsPayload {
-            project_id: id,
-            offset: None,
-            limit: None,
-            spec: QuerySpec {
-                filters: QueryFilters {
-                    condition,
-                    ..Default::default()
-                },
-                sort_key: None,
-                sort_direction: None,
-            },
-        },
-    )
-    .unwrap()
-    .total_filtered_rows
+fn query_total(store: &ProjectsStore, id: Uuid, condition: Node) -> usize {
+    let spec = common::filtered(QueryFilters {
+        condition: Some(condition),
+        ..Default::default()
+    });
+    common::query(store, id, spec).total_filtered_rows
 }
 
 fn fixture() -> Vec<Value> {
@@ -117,7 +75,7 @@ fn nested_day_groups_share_offsets_and_drill_down_across_nanosecond_edges() {
     let timestamp = common::id(&ids, "/ts");
     let days = ops::group::group_tree(
         &store,
-        payload(id, vec![timestamp.clone()], vec![GroupGranularity::Day]),
+        group_payload(id, vec![timestamp.clone()], vec![GroupGranularity::Day]),
     )
     .unwrap();
     for node in &days.nodes {
@@ -129,7 +87,7 @@ fn nested_day_groups_share_offsets_and_drill_down_across_nanosecond_edges() {
             assert_eq!(node.value_kind, Some(CellKind::String));
         }
     }
-    let mut nested = payload(
+    let mut nested = group_payload(
         id,
         vec![parent.clone(), timestamp.clone()],
         vec![GroupGranularity::Exact, GroupGranularity::Day],
@@ -157,7 +115,7 @@ fn nested_day_groups_share_offsets_and_drill_down_across_nanosecond_edges() {
                 ],
             });
             assert_eq!(
-                query_total(&store, id, Some(conditions)),
+                query_total(&store, id, conditions),
                 child.count,
                 "{} / {}",
                 node.label,
@@ -215,16 +173,7 @@ fn nested_day_groups_share_offsets_and_drill_down_across_nanosecond_edges() {
         2,
         "null and empty stay distinct"
     );
-    let original = ops::rows::query_project_rows(
-        &store,
-        QueryRowsPayload {
-            project_id: id,
-            offset: Some(0),
-            limit: Some(2),
-            spec: QuerySpec::default(),
-        },
-    )
-    .unwrap();
+    let original = common::page(&store, id, QuerySpec::default(), 0, 2);
     assert_eq!(
         common::cell_text(&original.rows[0], &timestamp),
         rows[0]["ts"].as_str()
@@ -254,7 +203,7 @@ fn hour_groups_respect_search_flag_bookmark_and_condition_together() {
         )
         .unwrap();
     }
-    let mut request = payload(id, vec![timestamp.clone()], vec![GroupGranularity::Hour]);
+    let mut request = group_payload(id, vec![timestamp.clone()], vec![GroupGranularity::Hour]);
     request.spec.filters.search = Some("alpha".into());
     request.spec.filters.search_columns = Some(vec![parent]);
     request.spec.filters.flag_filter = Some("critical".into());
@@ -280,12 +229,12 @@ fn invalid_times_are_reported_and_existing_filters_can_exclude_them() {
     ]);
     let timestamp = common::id(&ids, "/ts");
     let exact: GroupTreeResponse =
-        ops::group::group_tree(&store, payload(id, vec![timestamp.clone()], vec![])).unwrap();
+        ops::group::group_tree(&store, group_payload(id, vec![timestamp.clone()], vec![])).unwrap();
     assert_eq!(exact.total, 2);
     assert!(exact.nodes.iter().all(|node| node.range.is_none()));
     let error = ops::group::group_tree(
         &store,
-        payload(id, vec![timestamp.clone()], vec![GroupGranularity::Day]),
+        group_payload(id, vec![timestamp.clone()], vec![GroupGranularity::Day]),
     )
     .unwrap_err()
     .to_string();
@@ -297,14 +246,14 @@ fn invalid_times_are_reported_and_existing_filters_can_exclude_them() {
         !error.contains("not-a-date"),
         "do not dump source values into diagnostics"
     );
-    let mut filtered = payload(id, vec![timestamp.clone()], vec![GroupGranularity::Day]);
+    let mut filtered = group_payload(id, vec![timestamp.clone()], vec![GroupGranularity::Day]);
     filtered.spec.filters.condition = Some(predicate(&timestamp, Op::Ne, "not-a-date"));
     let response = ops::group::group_tree(&store, filtered).unwrap();
     assert_eq!(response.total, 1);
     assert_eq!(response.nodes[0].label, "2026-11-14");
     let mismatch = ops::group::group_tree(
         &store,
-        payload(
+        group_payload(
             id,
             vec![timestamp],
             vec![GroupGranularity::Day, GroupGranularity::Hour],
@@ -336,7 +285,7 @@ fn observed_first_and_last_break_timestamp_ties_by_source_row() {
         json!({"host":"alpha","ts":"2026-11-15T12:12:29.000000002+09:00","scope":"keep"}),
         json!({"host":"alpha","ts":"2026-11-15T03:12:29.000000002Z","scope":"exclude"}),
     ]);
-    let mut request = payload(id, vec![common::id(&ids, "/host")], vec![]);
+    let mut request = group_payload(id, vec![common::id(&ids, "/host")], vec![]);
     request.time_column = Some(common::id(&ids, "/ts"));
     request.spec.filters.search = Some("keep".into());
     request.spec.filters.search_columns = Some(vec![common::id(&ids, "/scope")]);
@@ -367,7 +316,7 @@ fn observed_endpoints_use_filtered_rows_and_exact_instants_at_every_level() {
         json!({"provider":"B","channel":"System","scope":"keep"}),
     ]);
     let timestamp = common::id(&ids, "/ts");
-    let mut request = payload(
+    let mut request = group_payload(
         id,
         vec![common::id(&ids, "/provider"), common::id(&ids, "/channel")],
         vec![],
@@ -662,7 +611,7 @@ fn calendar_regrouping_recognizes_only_the_generated_missing_label() {
         json!({}),
     ]);
     let exact = exact_group(&store, id, &[&ids["/ts"]]);
-    let days = |id, column| payload(id, vec![column], vec![GroupGranularity::Day]);
+    let days = |id, column| group_payload(id, vec![column], vec![GroupGranularity::Day]);
     let column = &exact.columns[0].id;
     let kinds = || {
         ops::projects::load_log_schema_with_job(&store, exact.id, &JobContext::none())
@@ -687,7 +636,7 @@ fn calendar_regrouping_recognizes_only_the_generated_missing_label() {
     let marker = tree.nodes.iter().find(|n| n.range.is_none()).unwrap();
     assert_eq!(marker.value_kind, Some(CellKind::Null));
     assert_eq!(
-        query_total(&store, exact.id, Some(predicate(column, Op::Kind, "null"))),
+        query_total(&store, exact.id, predicate(column, Op::Kind, "null")),
         1
     );
 

@@ -1,261 +1,98 @@
-//! Hierarchical grouping over matched rows: counts, query parity, and ordering.
-
-use std::collections::HashMap;
-use trivium_engine::ops::rows::QueryFilters;
-
-use uuid::Uuid;
-
-use trivium_engine::ops::group::{group_tree, GroupTreeNode, GroupTreePayload, GroupTreeResponse};
-use trivium_engine::ops::rows::QuerySpec;
-use trivium_engine::store::ProjectsStore;
-
+use super::{group_payload, predicate};
 use crate::common;
+use trivium_engine::{
+    condition::Op,
+    jobs::JobContext,
+    ops::group::{group_tree, group_tree_with_job, GroupTreeNode, GroupTreeRequest},
+};
 
-fn setup() -> common::ProjectFixture {
-    common::event_project("group.csv")
-}
-
-fn payload(id: Uuid, group_columns: Vec<&str>, search: Option<&str>) -> GroupTreePayload {
-    GroupTreePayload {
-        project_id: id,
-        spec: common::filtered(QueryFilters {
-            search: search.map(|value| value.to_string()),
-            ..Default::default()
-        }),
-        group_columns: group_columns
-            .into_iter()
-            .map(|name| name.to_string())
-            .collect(),
-        group_granularities: Vec::new(),
-        time_column: None,
-    }
-}
-
-fn run(
-    store: &ProjectsStore,
-    id: Uuid,
-    group_columns: Vec<&str>,
-    search: Option<&str>,
-) -> GroupTreeResponse {
-    group_tree(store, payload(id, group_columns, search)).expect("grouping failed")
-}
-
-fn counts(nodes: &[GroupTreeNode]) -> HashMap<String, usize> {
+fn counts(nodes: &[GroupTreeNode]) -> Vec<(&str, usize)> {
     nodes
         .iter()
-        .map(|node| (node.label.clone(), node.count))
+        .map(|node| (node.label.as_str(), node.count))
         .collect()
 }
 
-fn find<'a>(nodes: &'a [GroupTreeNode], label: &str) -> &'a GroupTreeNode {
-    nodes
-        .iter()
-        .find(|node| node.label == label)
-        .unwrap_or_else(|| panic!("node not found: {label}"))
-}
-
-fn query_total(store: &ProjectsStore, id: Uuid, search: Option<&str>) -> usize {
-    common::query(
-        store,
-        id,
-        QuerySpec {
-            filters: QueryFilters {
-                search: search.map(|value| value.to_string()),
-                ..Default::default()
-            },
-            sort_key: None,
-            sort_direction: None,
-        },
-    )
-    .total_filtered_rows
+#[test]
+fn grouping_matches_table_filters_and_orders_counts_by_label() {
+    let (_root, store, id, ids) = common::event_project("group.csv");
+    let event = common::id(&ids, "EventID");
+    let all = [("4624", 4), ("4625", 4), ("4688", 4)];
+    for (search, expected) in [
+        (None, all.as_slice()),
+        (Some(common::search(&ids, "user", "alice|bob")), &all),
+        (Some("4625".into()), &[("4625", 4)]),
+    ] {
+        let mut request = group_payload(id, vec![event.clone()], vec![]);
+        request.spec.filters.search = search;
+        let page = common::query(&store, id, request.spec.clone());
+        let result = group_tree(&store, request).unwrap();
+        assert_eq!(result.columns, [event.as_str()]);
+        assert_eq!(counts(&result.nodes), expected);
+        assert_eq!(
+            result.total,
+            expected.iter().map(|(_, count)| count).sum::<usize>()
+        );
+        assert_eq!(result.total, page.total_filtered_rows);
+    }
 }
 
 #[test]
-fn grouping_without_filters_matches_query_parity() {
-    let (_root, store, id, ids) = setup();
-    let event_id = common::id(&ids, "EventID");
-    let response = run(&store, id, vec![event_id.as_str()], None);
-
-    assert_eq!(response.columns, vec![event_id]);
-    assert_eq!(response.total, 12);
-    assert_eq!(
-        counts(&response.nodes),
-        HashMap::from([
-            ("4624".to_string(), 4),
-            ("4625".to_string(), 4),
-            ("4688".to_string(), 4),
-        ])
-    );
-    let sum: usize = response.nodes.iter().map(|node| node.count).sum();
-    assert_eq!(sum, response.total, "level-1 counts must add up to total");
-    assert_eq!(response.total, query_total(&store, id, None));
-}
-
-#[test]
-fn grouping_respects_search_filters() {
-    let (_root, store, id, ids) = setup();
-    let event_id = common::id(&ids, "EventID");
-    let or_search = run(
-        &store,
-        id,
-        vec![event_id.as_str()],
-        Some(&common::search(&ids, "user", "alice|bob")),
-    );
-    assert_eq!(or_search.total, 12, "OR search covers every fixture row");
-    assert_eq!(
-        counts(&or_search.nodes),
-        HashMap::from([
-            ("4624".to_string(), 4),
-            ("4625".to_string(), 4),
-            ("4688".to_string(), 4),
-        ])
-    );
-    assert_eq!(
-        or_search.total,
-        query_total(&store, id, Some(&common::search(&ids, "user", "alice|bob")))
-    );
-
-    let narrowed = run(&store, id, vec![event_id.as_str()], Some("4625"));
-    assert_eq!(narrowed.total, 4);
-    assert_eq!(narrowed.nodes.len(), 1);
-    assert_eq!(narrowed.nodes[0].label, "4625");
-    assert_eq!(narrowed.nodes[0].count, 4);
-    assert_eq!(narrowed.total, query_total(&store, id, Some("4625")));
-}
-
-#[test]
-fn grouping_stacks_second_level_counts() {
-    let (_root, store, id, ids) = setup();
-    let user_id = common::id(&ids, "user");
-    let proc_id = common::id(&ids, "proc");
-    let response = run(&store, id, vec![user_id.as_str(), proc_id.as_str()], None);
-
-    assert_eq!(response.columns, vec![user_id, proc_id]);
-    assert_eq!(
-        counts(&response.nodes),
-        HashMap::from([("alice".to_string(), 6), ("bob".to_string(), 6),])
-    );
-
-    let alice = find(&response.nodes, "alice");
-    assert_eq!(
-        counts(&alice.children),
-        HashMap::from([
-            ("cmd".to_string(), 2),
-            ("explorer".to_string(), 2),
-            ("powershell".to_string(), 2),
-        ])
-    );
-    let level_two_sum: usize = alice.children.iter().map(|node| node.count).sum();
-    assert_eq!(level_two_sum, alice.count);
-
-    let bob = find(&response.nodes, "bob");
-    assert_eq!(counts(&bob.children), counts(&alice.children));
-}
-
-#[test]
-fn grouping_orders_children_by_label() {
-    let (_root, store, id, ids) = setup();
-    let event_id = common::id(&ids, "EventID");
-    let response = run(&store, id, vec![event_id.as_str()], None);
-    let labels: Vec<&str> = response
-        .nodes
-        .iter()
-        .map(|node| node.label.as_str())
-        .collect();
-    assert_eq!(labels, ["4624", "4625", "4688"]);
-
-    let nested = run(
-        &store,
-        id,
-        vec![
-            common::id(&ids, "user").as_str(),
-            common::id(&ids, "proc").as_str(),
-        ],
-        None,
-    );
-    let alice = find(&nested.nodes, "alice");
-    let proc_labels: Vec<&str> = alice
-        .children
-        .iter()
-        .map(|node| node.label.as_str())
-        .collect();
-    assert_eq!(proc_labels, ["cmd", "explorer", "powershell"]);
+fn grouping_stacks_ordered_counts_at_each_level() {
+    let (_root, store, id, ids) = common::event_project("group.csv");
+    let columns = vec![common::id(&ids, "user"), common::id(&ids, "proc")];
+    let result = group_tree(&store, group_payload(id, columns.clone(), vec![])).unwrap();
+    assert_eq!(result.columns, columns);
+    assert_eq!(counts(&result.nodes), [("alice", 6), ("bob", 6)]);
+    for user in result.nodes {
+        assert_eq!(
+            counts(&user.children),
+            [("cmd", 2), ("explorer", 2), ("powershell", 2)],
+            "{}",
+            user.label
+        );
+        assert_eq!(
+            user.children.iter().map(|node| node.count).sum::<usize>(),
+            user.count
+        );
+    }
 }
 
 #[test]
 fn grouping_exact_match_tokens_replay_against_the_base_result() {
-    use trivium_engine::{
-        condition::{Condition, Node, Op},
-        jobs::JobContext,
-        ops::group::{group_tree_with_job, GroupTreeRequest},
-    };
-
-    let (_root, store, id, ids) = setup();
+    let (_root, store, id, ids) = common::event_project("group.csv");
     let host = common::id(&ids, "host");
-    let user = common::id(&ids, "user");
-    let exact = Node::Condition(Condition {
-        column: host.clone(),
-        op: Op::Eq,
-        values: vec!["WS01".into()],
-        negated: false,
-    });
-    let request = |token: Option<String>| GroupTreeRequest {
-        action: GroupTreePayload {
-            project_id: id,
-            spec: common::filtered(QueryFilters {
-                condition: Some(Node::Condition(Condition {
-                    column: user.clone(),
-                    op: Op::Eq,
-                    values: vec!["alice".into()],
-                    negated: false,
-                })),
-                ..Default::default()
-            }),
-            group_columns: vec![host.clone()],
-            group_granularities: Vec::new(),
-            time_column: None,
-        },
-        expected_result_token: token,
-        table_formats: None,
+    let run = |token| {
+        let mut action = group_payload(id, vec![host.clone()], vec![]);
+        action.spec.filters.condition = Some(predicate(&ids["user"], Op::Eq, "alice"));
+        group_tree_with_job(
+            &store,
+            GroupTreeRequest {
+                action,
+                expected_result_token: token,
+                table_formats: None,
+            },
+            Some(predicate(&host, Op::Eq, "WS01")),
+            &JobContext::none(),
+        )
+        .unwrap()
     };
-    let first = group_tree_with_job(
-        &store,
-        request(None),
-        Some(exact.clone()),
-        &JobContext::none(),
-    )
-    .unwrap();
+    let first = run(None);
     assert_eq!(first.total, 1);
     let token = first.result_token.expect("filtered base result token");
-    let replayed = group_tree_with_job(
-        &store,
-        request(Some(token.clone())),
-        Some(exact),
-        &JobContext::none(),
-    )
-    .unwrap();
+    let replayed = run(Some(token.clone()));
     assert_eq!(replayed.total, 1);
     assert_eq!(replayed.result_token, Some(token));
 }
 
 #[test]
-fn grouping_rejects_empty_columns() {
-    let (_root, store, id, _ids) = setup();
-    let error = group_tree(&store, payload(id, vec!["  ", ""], None))
-        .expect_err("empty group columns must fail");
-    assert!(
-        error.to_string().contains("must not be empty"),
-        "unexpected error: {error}"
-    );
-}
-
-#[test]
-fn grouping_rejects_missing_columns() {
-    let (_root, store, id, _ids) = setup();
-    let error = group_tree(&store, payload(id, vec!["not_exists"], None))
-        .expect_err("missing group column must fail");
-    assert!(
-        error.to_string().contains("not_exists"),
-        "unexpected error: {error}"
-    );
+fn grouping_rejects_empty_and_missing_columns() {
+    let (_root, store, id, _) = common::event_project("group.csv");
+    for (columns, reason) in [
+        (vec!["  ".into(), "".into()], "must not be empty"),
+        (vec!["not_exists".into()], "not_exists"),
+    ] {
+        let error = group_tree(&store, group_payload(id, columns, vec![])).unwrap_err();
+        assert!(error.to_string().contains(reason), "{error}");
+    }
 }

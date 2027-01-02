@@ -8,7 +8,7 @@ use trivium_engine::{
         histogram_series_annotated, histogram_series_ranged, Histogram, MAX_HISTOGRAM_BUCKETS,
     },
     models::FlagEntry,
-    ops::{self, rows::QueryRowsPayload},
+    ops,
     store::ProjectsStore,
 };
 use uuid::Uuid;
@@ -97,19 +97,9 @@ impl Fixture {
             self.series.len() as u64
         );
         for bucket in &histogram.buckets {
-            let payload: QueryRowsPayload = serde_json::from_value(json!({
-                "projectId":self.id,"limit":10,
-                "condition":{"kind":"and","children":[
-                    {"column":self.column,"op":"ge","values":[bucket.start]},
-                    {"column":self.column,"op":if bucket.end_inclusive {"le"} else {"lt"},"values":[bucket.end]}
-                ]}
-            })).unwrap();
-            let result = ops::rows::query_project_rows(&self.store, payload).unwrap();
-            let ids = result
-                .rows
-                .iter()
-                .map(|row| row.row_index)
-                .collect::<Vec<_>>();
+            let spec = super::bucket_query(&self.column, bucket);
+            let result = common::page(&self.store, self.id, spec, 0, self.series.len());
+            let ids = common::row_ids(&result);
             assert_eq!(
                 result.total_filtered_rows as u64, bucket.count,
                 "{bucket:?}"

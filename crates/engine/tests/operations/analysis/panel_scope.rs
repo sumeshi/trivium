@@ -1,8 +1,3 @@
-//! T25: auxiliary analysis uses the applied QuerySpec.
-//!
-//! Column stats, histograms, and time analysis must not silently ignore the
-//! bookmark-only or explicit search-column scope shown by the table.
-
 use std::fs;
 use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::ops::rows::QueryFilters;
@@ -22,12 +17,7 @@ use trivium_engine::store::ProjectsStore;
 
 use crate::common;
 
-fn setup() -> (
-    tempfile::TempDir,
-    ProjectsStore,
-    Uuid,
-    std::collections::HashMap<String, String>,
-) {
+fn setup() -> common::ProjectFixture {
     let (root, store) = common::workspace();
     let path = root.path().join("panels.csv");
     let body = "id,group,ts\n\
@@ -227,136 +217,64 @@ fn panels_check_the_ordered_table_before_narrowing_to_an_observation() {
 }
 
 #[test]
-fn stats_histogram_and_time_follow_bookmark_and_search_scope() {
+fn analysis_panels_follow_the_table_bookmark_and_search_scope() {
+    use serde_json::{from_value, json, Value};
     let (_root, store, id, ids) = setup();
-    let id_column = common::id(&ids, "id");
-    let group_column = common::id(&ids, "group");
-    let ts_column = common::id(&ids, "ts");
+    let check = |mut params: Value, expected: &[usize]| {
+        let spec = from_value(params.clone()).unwrap();
+        let table = common::query(&store, id, spec);
+        assert_eq!(common::row_ids(&table), expected, "{params}");
+        let total = expected.len() as u64;
 
-    bookmark(&store, id, 1);
-    bookmark(&store, id, 4);
+        params["projectId"] = json!(id);
+        params["column"] = json!(ids["id"]);
+        let stats = ops::stats::column_stats(&store, from_value(params.clone()).unwrap()).unwrap();
+        assert_eq!(stats.unique, total, "{params}");
 
-    let bookmarked = common::filtered(QueryFilters {
-        bookmarked_only: Some(true),
-        ..Default::default()
-    });
-    let stats = ops::stats::column_stats(
-        &store,
-        ColumnStatsPayload {
-            project_id: id,
-            column: id_column.clone(),
-            rare_max: 1,
-            spec: bookmarked.clone(),
-        },
-    )
-    .expect("stats");
-    assert_eq!(stats.unique, 2, "stats must cover only bookmarked rows");
-
-    let histogram = ops::histogram::histogram(
-        &store,
-        HistogramPayload {
-            as_datetime: false,
-            tag_breakdown: false,
-            project_id: id,
-            column: ts_column.clone(),
-            buckets: 6,
-            spec: common::filtered(QueryFilters {
-                bookmarked_only: Some(true),
-                ..Default::default()
-            }),
-            focus: false,
-            range: None,
-        },
-    )
-    .expect("histogram");
-    assert_eq!(
-        histogram
-            .buckets
-            .iter()
-            .map(|bucket| bucket.count)
-            .sum::<u64>(),
-        2,
-        "histogram must cover only bookmarked rows"
-    );
-
-    let time = ops::time::time_analysis(
-        &store,
-        TimeAnalysisPayload {
-            as_datetime: false,
-            project_id: id,
-            column: ts_column.clone(),
-            gap_seconds: 1,
-            session_minutes: 30,
-            burst_window_seconds: 60,
-            burst_min: 10,
-            spec: common::filtered(QueryFilters {
-                bookmarked_only: Some(true),
-                ..Default::default()
-            }),
-        },
-    )
-    .expect("time analysis");
-    let session_rows: u64 = time.sessions.iter().map(|span| span.count).sum();
-    assert_eq!(
-        session_rows, 2,
-        "time analysis must cover only bookmarked rows"
-    );
-
-    // A search scoped to a column that does not contain the term yields no
-    // rows, rather than falling back to the visible-column list.
-    let scoped = common::filtered(QueryFilters {
-        search: Some("alpha".to_string()),
-        search_columns: Some(vec![id_column.clone()]),
-        ..Default::default()
-    });
-    let scoped_stats = ops::stats::column_stats(
-        &store,
-        ColumnStatsPayload {
-            project_id: id,
-            column: group_column.clone(),
-            rare_max: 1,
-            spec: scoped,
-        },
-    )
-    .expect("scoped stats");
-    assert_eq!(scoped_stats.unique, 0);
-
-    for (search_columns, expected) in [
-        (None, 2),
-        (Some(Vec::<String>::new()), 2),
-        (Some(vec![group_column.clone()]), 2),
-        (Some(vec![id_column]), 0),
-    ] {
-        let mut params = serde_json::json!({
-            "projectId": id,
-            "search": "alpha",
-            "searchColumns": search_columns,
-            "bookmarkedOnly": true,
-            "column": ts_column,
-        });
+        params["column"] = json!(ids["ts"]);
         let histogram =
-            ops::histogram::histogram(&store, serde_json::from_value(params.clone()).unwrap())
-                .unwrap();
+            ops::histogram::histogram(&store, from_value(params.clone()).unwrap()).unwrap();
         assert_eq!(
             histogram
                 .buckets
                 .iter()
                 .map(|bucket| bucket.count)
                 .sum::<u64>(),
-            expected,
+            total,
+            "{params}"
         );
-        let time =
-            ops::time::time_analysis(&store, serde_json::from_value(params.clone()).unwrap())
-                .unwrap();
+        let time = ops::time::time_analysis(&store, from_value(params.clone()).unwrap()).unwrap();
         assert_eq!(
             time.sessions.iter().map(|span| span.count).sum::<u64>(),
-            expected
+            total,
+            "{params}"
         );
+
         params.as_object_mut().unwrap().remove("column");
-        params["groupColumns"] = serde_json::json!([group_column]);
-        let grouped =
-            ops::group::group_tree(&store, serde_json::from_value(params).unwrap()).unwrap();
-        assert_eq!(grouped.total as u64, expected);
+        params["groupColumns"] = json!([ids["group"]]);
+        let grouped = ops::group::group_tree(&store, from_value(params).unwrap()).unwrap();
+        assert_eq!(grouped.total, expected.len());
+    };
+
+    bookmark(&store, id, 1);
+    bookmark(&store, id, 4);
+    check(json!({"bookmarkedOnly":true}), &[1, 4]);
+    let scoped = json!({"projectId":id, "column":ids["group"], "search":"alpha", "searchColumns":[ids["id"]]});
+    let stats = ops::stats::column_stats(&store, from_value(scoped).unwrap()).unwrap();
+    assert_eq!(stats.unique, 0);
+
+    // Row 0 matches only the search. Row 2 matches only the bookmark filter.
+    bookmark(&store, id, 2);
+    for (columns, expected) in [
+        (Value::Null, &[1, 4][..]),
+        (json!([]), &[1, 4]),
+        (json!([ids["group"]]), &[1, 4]),
+        (json!([ids["id"]]), &[]),
+    ] {
+        check(
+            json!({"bookmarkedOnly":true, "search":"alpha", "searchColumns":columns}),
+            expected,
+        );
     }
 }
 

@@ -1,15 +1,8 @@
-//! T09: CSV and JSON values are stored exactly; numeric comparisons never
-//! round through floating point.
-
 use std::fs;
-use trivium_engine::ops::rows::QueryFilters;
-
-use serde_json::json;
-
 use trivium_engine::condition::{Condition, Group, GroupKind, Node, Op};
 use trivium_engine::ops::export::{export_project, ExportProjectPayload};
 use trivium_engine::ops::import_preview::{preview_import, PreviewImportPayload};
-use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QuerySpec};
+use trivium_engine::ops::rows::{QueryFilters, QuerySpec};
 use trivium_engine::project_io::read_original_records;
 
 use crate::common;
@@ -21,19 +14,6 @@ fn condition(column: &str, op: Op, value: &str) -> Node {
         values: vec![value.to_string()],
         negated: false,
     })
-}
-
-fn cell(
-    response: &trivium_engine::ops::rows::QueryRowsResponse,
-    row: usize,
-    column: &str,
-) -> serde_json::Value {
-    response.rows[row]
-        .cells
-        .get(column)
-        .and_then(|cell| cell.text.clone())
-        .map(serde_json::Value::String)
-        .unwrap_or(serde_json::Value::Null)
 }
 
 #[test]
@@ -77,12 +57,9 @@ fn json_number_spelling_survives_preview_import_exact_search_and_csv_export() {
         let rows = common::query(&store, id, QuerySpec::default());
         let originals = read_original_records(&store.project_dir(&id)).unwrap();
         for (index, number) in expected.iter().enumerate() {
-            assert_eq!(cell(&rows, index, reading), json!(number), "{name}");
-            assert_eq!(
-                cell(&rows, index, array),
-                json!(format!("[{number}]")),
-                "{name}"
-            );
+            let cells = &rows.rows[index].cells;
+            assert_eq!(cells[reading].text, preview.rows[index][0], "{name}");
+            assert_eq!(cells[array].text, preview.rows[index][1], "{name}");
             assert_eq!(originals[index]["reading"].to_string(), *number, "{name}");
             let matched = common::query(
                 &store,
@@ -106,15 +83,12 @@ fn json_number_spelling_survives_preview_import_exact_search_and_csv_export() {
             },
         )
         .unwrap();
-        assert_eq!(
-            csv::Reader::from_path(output)
-                .unwrap()
-                .records()
-                .map(|row| row.unwrap()[0].to_owned())
-                .collect::<Vec<_>>(),
-            expected,
-            "{name}"
-        );
+        let (headers, exported) = common::read_csv(&output);
+        assert_eq!(headers, ["reading"], "{name}");
+        assert_eq!(exported.len(), expected.len(), "{name}");
+        for (row, number) in exported.iter().zip(expected) {
+            assert_eq!(row, &[*number], "{name}");
+        }
     }
 }
 
@@ -130,38 +104,31 @@ fn csv_cell_text_is_stored_and_exported_verbatim() {
          ,-9223372036854775808,2024-01-03,\"line1\nline2\"\n",
     )
     .expect("write csv");
+    let (headers, expected) = common::read_csv(&csv);
     let id = common::import(&store, &csv);
     let ids = common::column_ids(&store, id);
-
     let response = common::query(&store, id, QuerySpec::default());
     assert_eq!(response.total_rows, 3);
-
-    let id_column = ids.get("id").expect("id column");
-    let n_column = ids.get("n").expect("n column");
-    let ts_column = ids.get("ts").expect("ts column");
-    let note_column = ids.get("note").expect("note column");
-
-    assert_eq!(cell(&response, 0, id_column), json!("00123"));
-    assert_eq!(cell(&response, 1, id_column), json!("00000"));
-    assert_eq!(cell(&response, 2, id_column), json!(""));
-    assert_eq!(cell(&response, 0, n_column), json!("9007199254740993"));
-    assert_eq!(cell(&response, 1, n_column), json!("18446744073709551615"));
-    assert_eq!(cell(&response, 2, n_column), json!("-9223372036854775808"));
-    assert_eq!(
-        cell(&response, 0, ts_column),
-        json!("2024-01-01T00:00:01.123456789")
-    );
-    assert_eq!(cell(&response, 1, note_column), json!("  padded  "));
-    assert_eq!(cell(&response, 2, note_column), json!("line1\nline2"));
+    assert_eq!(response.rows.len(), expected.len());
+    for (row, values) in response.rows.iter().zip(&expected) {
+        for (name, value) in headers.iter().zip(values) {
+            assert_eq!(
+                row.cells[&ids[name]].text.as_ref(),
+                Some(value),
+                "row {} {name}",
+                row.row_index
+            );
+        }
+    }
 
     let destination = root.path().join("out.csv");
     export_project(&store, common::export_payload(id, &destination)).expect("export");
-    let exported = fs::read_to_string(&destination).expect("read export");
-    assert!(exported.contains("00123"), "leading zeros survive export");
-    assert!(exported.contains("9007199254740993"));
-    assert!(exported.contains("18446744073709551615"));
-    assert!(exported.contains("2024-01-01T00:00:01.123456789"));
-    assert!(exported.contains("  padded  "));
+    let (exported_headers, exported) = common::read_csv(&destination);
+    assert_eq!(exported_headers[6..], headers);
+    assert_eq!(exported.len(), expected.len());
+    for (row, original) in exported.iter().zip(expected) {
+        assert_eq!(row[6..], original);
+    }
 }
 
 #[test]
@@ -223,46 +190,54 @@ fn single_column_csv_preserves_sparse_rows_and_a_literal_leading_bom_in_its_head
 fn json_scalars_keep_exact_text_and_null_stays_null() {
     let (root, store) = common::workspace();
     let jsonl = root.path().join("values.jsonl");
-    fs::write(
-        &jsonl,
-        concat!(
-            "{\"n\": 9007199254740993, \"u\": 18446744073709551615, \"small\": -9223372036854775808}\n",
-            "{\"n\": 170141183460469231731687303715884105728, \"u\": 1.5, \"small\": null}\n",
-            "{\"n\": \"\", \"u\": true, \"small\": [1, 2], \"only_later\": {}}\n",
-        ),
-    )
-    .expect("write jsonl");
+    let records = [
+        r#"{"n": 9007199254740993, "u": 18446744073709551615, "small": -9223372036854775808}"#,
+        r#"{"n": 170141183460469231731687303715884105728, "u": 1.5, "small": null}"#,
+        r#"{"n": "", "u": true, "small": [1, 2], "only_later": {}}"#,
+    ];
+    fs::write(&jsonl, records.join("\n") + "\n").unwrap();
     let id = common::import(&store, &jsonl);
     let ids = common::column_ids(&store, id);
     let response = common::query(&store, id, QuerySpec::default());
-
-    let n = ids.get("/n").expect("n");
-    let u = ids.get("/u").expect("u");
-    let small = ids.get("/small").expect("small");
-
-    assert_eq!(cell(&response, 0, n), json!("9007199254740993"));
-    assert_eq!(
-        cell(&response, 1, n),
-        json!("170141183460469231731687303715884105728")
-    );
-    assert_eq!(cell(&response, 2, n), json!(""));
-    assert_eq!(cell(&response, 0, u), json!("18446744073709551615"));
-    assert_eq!(cell(&response, 1, u), json!("1.5"));
-    assert_eq!(cell(&response, 2, u), json!("true"));
-    assert_eq!(cell(&response, 1, small), serde_json::Value::Null);
-    assert_eq!(cell(&response, 2, small), json!("[1,2]"));
-    // A nested empty object remains a present value, distinct from missing.
-    assert_eq!(cell(&response, 2, &ids["/only_later"]), json!("{}"));
     assert_eq!(response.total_rows, 3);
-
-    let originals = read_original_records(&store.project_dir(&id)).expect("originals");
-    assert_eq!(originals[0]["n"], json!(9007199254740993_u64));
+    assert_eq!(response.rows.len(), records.len());
+    for (column, expected) in [
+        (
+            "/n",
+            [
+                Some("9007199254740993"),
+                Some("170141183460469231731687303715884105728"),
+                Some(""),
+            ],
+        ),
+        (
+            "/u",
+            [Some("18446744073709551615"), Some("1.5"), Some("true")],
+        ),
+        (
+            "/small",
+            [Some("-9223372036854775808"), None, Some("[1,2]")],
+        ),
+        ("/only_later", [None, None, Some("{}")]),
+    ] {
+        for (row, value) in response.rows.iter().zip(expected) {
+            assert_eq!(
+                row.cells[&ids[column]].text.as_deref(),
+                value,
+                "row {} {column}",
+                row.row_index
+            );
+        }
+    }
+    let originals = read_original_records(&store.project_dir(&id)).unwrap();
+    assert_eq!(
+        originals,
+        records.map(|s| serde_json::from_str::<serde_json::Value>(s).unwrap())
+    );
     assert_eq!(
         originals[1]["n"].to_string(),
         "170141183460469231731687303715884105728"
     );
-    assert_eq!(originals[1]["small"], serde_json::Value::Null);
-    assert!(originals[2].get("small").is_some());
 }
 
 #[test]
@@ -271,7 +246,7 @@ fn adjacent_long_integers_compare_without_rounding() {
     let csv = root.path().join("longs.csv");
     fs::write(
         &csv,
-        "n\n9007199254740992\n9007199254740993\n18446744073709551614\n18446744073709551615\n",
+        "n\n9007199254740993\n9007199254740992\n18446744073709551615\n18446744073709551614\n",
     )
     .expect("write csv");
     let id = common::import(&store, &csv);
@@ -287,10 +262,7 @@ fn adjacent_long_integers_compare_without_rounding() {
         }),
     );
     assert_eq!(hits.total_filtered_rows, 3);
-    assert!(hits
-        .rows
-        .iter()
-        .all(|row| common::cell_text(row, n) != Some("9007199254740992")));
+    assert_eq!(common::row_ids(&hits), [0, 2, 3]);
 
     let sorted = common::query(
         &store,
@@ -328,19 +300,15 @@ fn decimals_and_large_numeric_comparisons_preserve_exact_source_values() {
     let n = ids.get("n").expect("n");
 
     for (op, expected) in [(Op::Gt, 2), (Op::Lt, 0), (Op::Ge, 2), (Op::Le, 0)] {
-        let result = query_project_rows(
+        let result = common::query(
             &store,
-            QueryRowsPayload {
-                project_id: id,
-                spec: common::filtered(QueryFilters {
-                    condition: Some(condition(n, op, "1")),
-                    ..Default::default()
-                }),
-                offset: None,
-                limit: None,
-            },
+            id,
+            common::filtered(QueryFilters {
+                condition: Some(condition(n, op, "1")),
+                ..Default::default()
+            }),
         );
-        assert_eq!(result.unwrap().total_filtered_rows, expected, "{op:?}");
+        assert_eq!(result.total_filtered_rows, expected, "{op:?}");
     }
 
     // Text equality still works without any numeric conversion.

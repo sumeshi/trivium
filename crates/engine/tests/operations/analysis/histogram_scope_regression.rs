@@ -1,5 +1,5 @@
+use super::bucket_query;
 use std::{collections::HashMap, fs};
-use trivium_engine::ops::rows::QueryFilters;
 
 use polars::prelude::*;
 use serde_json::json;
@@ -8,34 +8,12 @@ use trivium_engine::{
         histogram::{histogram_series_annotated, histogram_series_ranged},
         time::analyze_series,
     },
-    condition::{Condition, Group, GroupKind, Node, Op},
     jobs::JobContext,
     models::FlagEntry,
     ops::{self, rows::resolve_target},
-    store::ProjectsStore,
 };
 
 use crate::common;
-
-fn bounds(column: &str, start: &str, end: &str, inclusive: bool) -> Node {
-    Node::Group(Group {
-        kind: GroupKind::And,
-        children: [
-            (Op::Ge, start),
-            (if inclusive { Op::Le } else { Op::Lt }, end),
-        ]
-        .into_iter()
-        .map(|(op, value)| {
-            Node::Condition(Condition {
-                column: column.into(),
-                op,
-                values: vec![value.into()],
-                negated: false,
-            })
-        })
-        .collect(),
-    })
-}
 
 /// Compare advertised intervals with the real query evaluator, including bins
 /// narrower than one integer/nanosecond and the degenerate single-value case.
@@ -73,15 +51,7 @@ fn assert_histogram_intervals(series: Series, buckets: usize, range: Option<(&st
             rows.len() as u64
         );
         for bucket in histogram.buckets {
-            let spec = common::filtered(QueryFilters {
-                condition: Some(bounds(
-                    series.name(),
-                    &bucket.start,
-                    &bucket.end,
-                    bucket.end_inclusive,
-                )),
-                ..Default::default()
-            });
+            let spec = bucket_query(series.name(), &bucket);
             let target = resolve_target(
                 &frame,
                 &spec,
@@ -209,14 +179,13 @@ fn empty_and_missing_only_selections_keep_the_source_kind() {
 
 #[test]
 fn filtered_blank_text_stays_distinct_without_changing_the_chart_type() {
-    let root = tempfile::tempdir().unwrap();
+    let (root, store) = common::workspace();
     let path = root.path().join("blank.csv");
     fs::write(
         &path,
         "status,n,time,empty\nvalid,42,2026-01-01T00:00:00Z,\nkeep,,,\nkeep, , , \n",
     )
     .unwrap();
-    let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
     let id = common::import(&store, &path);
     let columns = common::column_ids(&store, id);
     for (name, kind) in [("n", "int"), ("time", "datetime"), ("empty", "string")] {
@@ -233,7 +202,7 @@ fn filtered_blank_text_stays_distinct_without_changing_the_chart_type() {
 
 #[test]
 fn empty_null_and_blank_json_selections_reuse_the_source_kind() {
-    let root = tempfile::tempdir().unwrap();
+    let (root, store) = common::workspace();
     let path = root.path().join("selection.jsonl");
     fs::write(
         &path,
@@ -248,7 +217,6 @@ fn empty_null_and_blank_json_selections_reuse_the_source_kind() {
         ),
     )
     .unwrap();
-    let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
     let id = common::import(&store, &path);
     let columns = common::column_ids(&store, id);
     let loaded =
@@ -275,7 +243,7 @@ fn empty_null_and_blank_json_selections_reuse_the_source_kind() {
 
 #[test]
 fn stats_histogram_and_time_analysis_infer_types_from_the_same_filtered_rows() {
-    let root = tempfile::tempdir().unwrap();
+    let (root, store) = common::workspace();
     let path = root.path().join("mixed.jsonl");
     fs::write(
         &path,
@@ -291,7 +259,6 @@ fn stats_histogram_and_time_analysis_infer_types_from_the_same_filtered_rows() {
         .collect::<String>(),
     )
     .unwrap();
-    let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
     let id = common::import(&store, &path);
     let columns = common::column_ids(&store, id);
     let status = common::id(&columns, "/status");
