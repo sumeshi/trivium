@@ -10,10 +10,9 @@ const {get}=await import('svelte/store');
 const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
 const {reopenSaveAdmission}=await import('./src/lib/workspace/saveDrain.ts');
 const temporaryIds=state=>state.projects.filter(p=>p.temporary).map(p=>p.meta.id).sort();
-const summary=id=>({meta:{id,name:id,source_file_name:id+'.csv',created_at:'2026-11-19',
-  total_records:1,flagged_records:0}});
-const detail=id=>({project:summary(id),columns:['c1'],column_max_chars:{},
-  column_kinds:{},iocs:[],});
+const {workspaceDetail}=await import('./tests/ui/projectFixture.ts');
+const detail=id=>workspaceDetail(id,1,id+'.csv');
+const summary=id=>detail(id).project;
 const failReads=new Set(),heldReads=new Map();
 const holdRead=id=>{
   const started=Promise.withResolvers(),read=Promise.withResolvers();
