@@ -8,7 +8,6 @@ import { PREFETCH_PAGES, normalizeRow, tableFormats } from "../table/state.ts";
 import { ERROR_MESSAGES, errorMessage, isJobLimitError } from "../errors.ts";
 import { readScrollTop, setHorizontalPosition, writeScrollTop } from "../table/tableViewport.ts";
 import { logicalRowAt } from "../table/virtualScroll.ts";
-import { beginPageTiming } from "../table/renderPerformance.ts";
 import type { WorkspaceController } from "./controller";
 import type { WorkspaceViewport } from "./session";
 
@@ -255,7 +254,6 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     const pageSize = get(workspace.pageSize);
     const offset = Math.min(...pages) * pageSize;
     const limit = pages.length * pageSize;
-    const timing = beginPageTiming(offset, limit);
     const initialCurrent = initial && beginPageRead(projectId);
     const filters = get(workspace.appliedFilters);
     const payload = {
@@ -274,7 +272,6 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                 const selectionToCheck = get(workspace.selectionNeedsValidation)
                   ? { revision: selectionRevision, selected: get(workspace.rowSelection) } : null;
                 const checkByToken = !attempt && priorSelection && selectionToCheck?.selected === priorSelection.selected;
-                timing?.mark("dispatched");
                 const read = initial && !attempt && !selectionToCheck && initialCurrent?.(readSnapshot(initial.page))
                   ? initial : await reads.runUntilCancelled(key, options.backend, (requestId) => {
                     // The column window can narrow while waiting for a slot.
@@ -287,7 +284,6 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                   });
                 if (!read || request.cancelled || !isCurrent()) return true;
                 const { page: response, summary } = read;
-                timing?.mark("responded");
                 const snapshot = readSnapshot(response);
                 const isFresh = () => !request.cancelled && isCurrent() && annotationsCurrent(snapshot);
                 if (!isFresh()) return false;
@@ -341,8 +337,6 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                 workspace.appliedResultStatus.set("ready");
                 failedPages.delete(page);
                 publishError();
-                timing?.rows(response.rows.length, Object.keys(response.rows[0]?.cells ?? {}).length);
-                timing?.mark("normalizeStarted");
                 const currentColumns = get(workspace.pageColumns);
                 // A wider read may finish after columns were hidden. Cache its
                 // requested subset without a second IPC or charging hidden cells.
@@ -352,7 +346,6 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                         .map(column => [column, row.cells[column]]),
                     ) }))
                   : response.rows.map(normalizeRow);
-                timing?.mark("normalized");
                 const size = fittedPageSize(pageSize, rows);
                 if (size !== pageSize) {
                   retirePageReads();
@@ -363,12 +356,10 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                 workspace.applyFilteredFlagCount(response.annotated_filtered);
                 confirmAnnotationPage(projectId, snapshot);
                 request.observers?.forEach(observe => observe(response));
-                timing?.mark("published");
                 // The first page also reconciles a separately refreshed Recent list.
                 if (firstPage || response.annotated_total !== get(workspace.projectDetail)?.project.meta.flagged_records) {
                   summary?.(response.annotated_total);
                 }
-                timing?.present(isCurrent);
                 return true;
               } finally {
                 request.running = false;
