@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::Path;
 
 use csv::ReaderBuilder;
 use uuid::Uuid;
@@ -17,7 +17,7 @@ fn setup() -> (
     ProjectsStore,
     Uuid,
     Uuid,
-    std::collections::HashMap<String, String>,
+    HashMap<String, String>,
 ) {
     let (root, store) = common::workspace();
 
@@ -43,24 +43,36 @@ fn setup() -> (
     (root, store, id_a, id_b, ids)
 }
 
+fn user_proc(ids: &HashMap<String, String>) -> Vec<String> {
+    vec![common::id(ids, "user"), common::id(ids, "proc")]
+}
+
 fn payload(
-    id_a: Uuid,
-    id_b: Uuid,
-    ids: &std::collections::HashMap<String, String>,
-    destination: Option<PathBuf>,
+    project_id_a: Uuid,
+    project_id_b: Uuid,
+    key_columns: Vec<String>,
+    destination: Option<&Path>,
 ) -> DiffProjectsPayload {
     DiffProjectsPayload {
+        project_id_a,
+        project_id_b,
+        key_columns,
+        destination: destination.map(|path| path.to_string_lossy().into_owned()),
         allow_overwrite: false,
-        project_id_a: id_a,
-        project_id_b: id_b,
-        key_columns: vec![common::id(ids, "user"), common::id(ids, "proc")],
-        destination: destination.map(|path| path.to_string_lossy().to_string()),
     }
+}
+
+fn read_single_key_diff(path: &Path) -> Vec<(String, usize, usize, String)> {
+    csv::Reader::from_path(path)
+        .unwrap()
+        .deserialize()
+        .collect::<Result<_, _>>()
+        .unwrap()
 }
 
 fn find_entry<'a>(
     result: &'a DiffResult,
-    ids: &std::collections::HashMap<String, String>,
+    ids: &HashMap<String, String>,
     user: &str,
     proc: &str,
 ) -> &'a trivium_engine::ops::diff::DiffEntry {
@@ -79,7 +91,8 @@ fn find_entry<'a>(
 #[test]
 fn diff_preserves_duplicate_counts() {
     let (_root, store, id_a, id_b, ids) = setup();
-    let result = diff_projects(&store, payload(id_a, id_b, &ids, None)).expect("diff failed");
+    let result =
+        diff_projects(&store, payload(id_a, id_b, user_proc(&ids), None)).expect("diff failed");
 
     let expected = HashMap::from([
         ("only_a".to_string(), 1usize),
@@ -132,7 +145,7 @@ fn diff_without_csv_rechecks_the_first_input_after_reading_the_second() {
             }
         })),
     );
-    let result = diff_projects_with_job(&store, payload(id_a, id_b, &ids, None), &job);
+    let result = diff_projects_with_job(&store, payload(id_a, id_b, user_proc(&ids), None), &job);
     assert!(matches!(result, Err(AppError::Conflict(_))), "{result:?}");
 }
 
@@ -142,14 +155,14 @@ fn diff_writes_unique_requested_columns_in_status_order() {
     let destination = root.path().join("diff.csv");
     let user_id = common::id(&ids, "user");
     let proc_id = common::id(&ids, "proc");
-    let mut request = payload(id_a, id_b, &ids, Some(destination.clone()));
-    request.key_columns = vec![
+    let keys = vec![
         format!(" {} ", proc_id.to_ascii_uppercase()),
         user_id.clone(),
         proc_id.clone(),
         user_id.to_ascii_uppercase(),
     ];
-    let result = diff_projects(&store, request).expect("diff failed");
+    let result =
+        diff_projects(&store, payload(id_a, id_b, keys, Some(&destination))).expect("diff failed");
     let entry = find_entry(&result, &ids, "alice", "powershell");
     assert_eq!(entry.key.len(), 2);
     assert_eq!((entry.count_a, entry.count_b), (3, 1));
@@ -202,8 +215,7 @@ fn diff_writes_unique_requested_columns_in_status_order() {
 
 #[test]
 fn singleton_diff_preserves_raw_text_keys_in_result_and_csv() {
-    let root = tempfile::tempdir().unwrap();
-    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let (root, store) = common::workspace();
     let path_a = root.path().join("a.csv");
     let path_b = root.path().join("b.csv");
     fs::write(&path_a, "key,message\nalpha0,A\n").unwrap();
@@ -213,25 +225,12 @@ fn singleton_diff_preserves_raw_text_keys_in_result_and_csv() {
     let key = common::id(&common::column_ids(&store, a), "key");
     let destination = root.path().join("diff.csv");
 
-    let result = diff_projects(
-        &store,
-        DiffProjectsPayload {
-            project_id_a: a,
-            project_id_b: b,
-            key_columns: vec![key.clone()],
-            destination: Some(destination.to_string_lossy().into()),
-            allow_overwrite: false,
-        },
-    )
-    .unwrap();
+    let result =
+        diff_projects(&store, payload(a, b, vec![key.clone()], Some(&destination))).unwrap();
 
     assert_eq!(result.entries.len(), 1);
     assert_eq!(result.entries[0].key[&key].as_str(), Some("alpha0"));
-    let rows: Vec<(String, usize, usize, String)> = csv::Reader::from_path(destination)
-        .unwrap()
-        .deserialize()
-        .collect::<Result<_, _>>()
-        .unwrap();
+    let rows = read_single_key_diff(&destination);
     assert_eq!(rows, [("same".into(), 1, 1, "alpha0".into())]);
 }
 
@@ -253,9 +252,13 @@ fn recovered_short_csv_keys_are_distinct_from_empty_and_literal_null_on_disk() {
     .unwrap()
     .meta;
     let destination = root.path().join("keys.csv");
-    let result = diff_projects(&store, from_value(json!({
-        "projectIdA":case.id,"projectIdB":case.id,"keyColumns":[case.columns[1].id],"destination":destination
-    })).unwrap()).unwrap();
+    let request = payload(
+        case.id,
+        case.id,
+        vec![case.columns[1].id.clone()],
+        Some(&destination),
+    );
+    let result = diff_projects(&store, request).unwrap();
     assert_eq!(result.entries.len(), 3);
     let mut keys: Vec<_> = csv::Reader::from_path(destination)
         .unwrap()
@@ -268,8 +271,7 @@ fn recovered_short_csv_keys_are_distinct_from_empty_and_literal_null_on_disk() {
 
 #[test]
 fn json_diff_and_its_csv_preserve_missing_null_empty_literal_types_and_whitespace() {
-    let root = tempfile::tempdir().unwrap();
-    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let (root, store) = common::workspace();
     let import = |name: &str, rows: &[&str]| {
         let path = root.path().join(name);
         fs::write(&path, rows.join("\n")).unwrap();
@@ -295,17 +297,7 @@ fn json_diff_and_its_csv_preserve_missing_null_empty_literal_types_and_whitespac
     );
     let key = common::id(&common::column_ids(&store, a), "/key");
     let destination = root.path().join("keys.csv");
-    let diff = diff_projects(
-        &store,
-        DiffProjectsPayload {
-            project_id_a: a,
-            project_id_b: b,
-            key_columns: vec![key.clone()],
-            destination: Some(destination.to_string_lossy().into()),
-            allow_overwrite: false,
-        },
-    )
-    .unwrap();
+    let diff = diff_projects(&store, payload(a, b, vec![key.clone()], Some(&destination))).unwrap();
     let ones = diff
         .entries
         .iter()
@@ -320,11 +312,7 @@ fn json_diff_and_its_csv_preserve_missing_null_empty_literal_types_and_whitespac
         .map(|entry| (entry.status.as_str(), entry.key_kinds[&key]))
         .collect::<Vec<_>>();
     assert_eq!(absent, [("only_b", "missing"), ("same", "null")]);
-    let rows: Vec<(String, usize, usize, String)> = csv::Reader::from_path(destination)
-        .unwrap()
-        .deserialize()
-        .collect::<Result<_, _>>()
-        .unwrap();
+    let rows = read_single_key_diff(&destination);
     assert_eq!(
         rows,
         [
@@ -342,8 +330,7 @@ fn json_diff_and_its_csv_preserve_missing_null_empty_literal_types_and_whitespac
 
 #[test]
 fn diff_orders_string_keys_by_value_not_encoded_length() {
-    let root = tempfile::tempdir().unwrap();
-    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let (root, store) = common::workspace();
     let path_a = root.path().join("a.csv");
     let path_b = root.path().join("b.csv");
     fs::write(&path_a, "key,extra\nb,1\naa,2\na,3\n10,4\n2,5\n").unwrap();
@@ -351,17 +338,7 @@ fn diff_orders_string_keys_by_value_not_encoded_length() {
     let a = common::import(&store, &path_a);
     let b = common::import(&store, &path_b);
     let key = common::id(&common::column_ids(&store, a), "key");
-    let result = diff_projects(
-        &store,
-        DiffProjectsPayload {
-            allow_overwrite: false,
-            project_id_a: a,
-            project_id_b: b,
-            key_columns: vec![key.clone()],
-            destination: None,
-        },
-    )
-    .unwrap();
+    let result = diff_projects(&store, payload(a, b, vec![key.clone()], None)).unwrap();
     let ordered: Vec<_> = result
         .entries
         .iter()
@@ -387,8 +364,7 @@ fn diff_orders_string_keys_by_value_not_encoded_length() {
 
 #[test]
 fn diff_orders_mixed_typed_keys_by_kind_and_value_inside_status_groups() {
-    let root = tempfile::tempdir().unwrap();
-    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let (root, store) = common::workspace();
     let path_a = root.path().join("a.jsonl");
     let path_b = root.path().join("b.jsonl");
     fs::write(
@@ -412,17 +388,7 @@ fn diff_orders_mixed_typed_keys_by_kind_and_value_inside_status_groups() {
     let a = common::import(&store, &path_a);
     let b = common::import(&store, &path_b);
     let key = common::id(&common::column_ids(&store, a), "/key");
-    let result = diff_projects(
-        &store,
-        DiffProjectsPayload {
-            allow_overwrite: false,
-            project_id_a: a,
-            project_id_b: b,
-            key_columns: vec![key.clone()],
-            destination: None,
-        },
-    )
-    .unwrap();
+    let result = diff_projects(&store, payload(a, b, vec![key.clone()], None)).unwrap();
     let ordered: Vec<_> = result
         .entries
         .iter()
@@ -467,7 +433,7 @@ fn diff_reports_missing_key_column() {
         "__ROWID",
         "__trivium_source_record",
     ] {
-        let mut request = payload(id_a, id_b, &ids, None);
+        let mut request = payload(id_a, id_b, user_proc(&ids), None);
         request.key_columns.push(invalid.to_owned());
         let error = diff_projects(&store, request).expect_err("expected a data column");
         assert!(
@@ -487,17 +453,8 @@ fn compound_keys_with_embedded_separators_remain_distinct() {
     let id_a = common::import(&store, &a);
     let id_b = common::import(&store, &b);
     let ids = common::column_ids(&store, id_a);
-    let result = diff_projects(
-        &store,
-        DiffProjectsPayload {
-            allow_overwrite: false,
-            project_id_a: id_a,
-            project_id_b: id_b,
-            key_columns: vec![common::id(&ids, "/left"), common::id(&ids, "/right")],
-            destination: None,
-        },
-    )
-    .unwrap();
+    let keys = vec![common::id(&ids, "/left"), common::id(&ids, "/right")];
+    let result = diff_projects(&store, payload(id_a, id_b, keys, None)).unwrap();
     assert_eq!(result.entries.len(), 2);
     assert_eq!(result.status_counts["only_a"], 1);
     assert_eq!(result.status_counts["only_b"], 1);
@@ -510,7 +467,7 @@ fn diff_export_never_replaces_source_files_even_with_consent() {
     for source in [root.path().join("a.csv"), root.path().join("b.csv")] {
         let before = fs::read(&source).unwrap();
         for allow_overwrite in [false, true] {
-            let mut request = payload(id_a, id_b, &ids, Some(source.clone()));
+            let mut request = payload(id_a, id_b, user_proc(&ids), Some(&source));
             request.allow_overwrite = allow_overwrite;
             let error = diff_projects(&store, request).unwrap_err();
             assert!(
