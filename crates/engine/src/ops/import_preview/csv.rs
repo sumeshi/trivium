@@ -62,11 +62,9 @@ pub(super) fn preview(
     job: &JobContext,
 ) -> Result<(), AppError> {
     let has_headers = options.has_headers;
-    if restore_annotations && !has_headers {
-        return Err(AppError::InvalidInput(
-            "Restoring Trivium annotations requires a header row.".into(),
-        ));
-    }
+    options
+        .validate_annotation_restore(restore_annotations)
+        .map_err(AppError::InvalidInput)?;
     let separator = crate::import::csv::build_delimiter(delimiter)?.unwrap_or(b',');
     if !result.columns_only && candidate(source, complete, separator).is_none() {
         let candidates = b",\t;|"

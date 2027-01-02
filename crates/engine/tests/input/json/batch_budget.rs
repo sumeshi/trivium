@@ -134,8 +134,7 @@ fn excessive_column_union_is_rejected_without_registering_or_leaving_staging() {
             MAX_JSON_COLUMNS
         )
     );
-    assert!(store.try_all().unwrap().is_empty());
-    assert!(fs::read_dir(store.staging_root()).unwrap().next().is_none());
+    common::assert_no_partial_case(&store);
     assert_eq!(fs::read_to_string(&source).unwrap(), contents);
     // A rejected import must not poison a subsequent import into the same store.
     fs::write(&source, "{\"ok\":1}\n").unwrap();

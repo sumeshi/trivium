@@ -32,8 +32,7 @@ fn fifo_and_device_imports_leave_no_case_or_staged_snapshot() {
     for source in [fifo.as_path(), std::path::Path::new("/dev/zero")] {
         let error = create_project(&store, common::import_payload(source)).unwrap_err();
         assert!(error.to_string().contains("not a regular file"), "{error}");
-        assert!(store.try_all().unwrap().is_empty());
-        assert_eq!(fs::read_dir(store.staging_root()).unwrap().count(), 0);
+        common::assert_no_partial_case(&store);
     }
     assert!(fs::metadata(&fifo).unwrap().file_type().is_fifo());
 }

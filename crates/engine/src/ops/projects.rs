@@ -207,10 +207,10 @@ fn import_staged(
     job.report_progress(1, Some(4), Some("Importing data".into()));
     let parquet_path = staging.path().join("data.parquet");
     let options = payload.import_options.clone().unwrap_or_default();
-    if source_format == "csv" && restore_annotations && !options.has_headers {
-        return Err(AppError::InvalidImportSource(
-            "Restoring Trivium annotations requires a header row.".into(),
-        ));
+    if source_format == "csv" {
+        options
+            .validate_annotation_restore(restore_annotations)
+            .map_err(AppError::InvalidImportSource)?;
     }
     // The JSONL reader decodes original physical lines in both modes so
     // record limits apply before and after decoding.
@@ -247,20 +247,6 @@ fn import_staged(
     job.check_cancelled()?;
     let mut imported = imported?;
     let import_issues_sha256 = diagnostics.finish(imported.report.issue_count)?;
-    imported.report.delimiter = if source_format == "csv" {
-        Some(
-            char::from(
-                crate::import::csv::build_delimiter(payload.delimiter.as_deref())?.unwrap_or(b','),
-            )
-            .to_string(),
-        )
-    } else {
-        None
-    };
-    imported.report.recover = options.recover;
-    imported.report.restore_annotations = source_format == "csv" && restore_annotations;
-    imported.report.excluded_column_count =
-        (!options.excluded_columns.is_empty()).then_some(options.excluded_columns.len());
     imported.report.encoding = prepared.encoding;
     imported.report.bom = prepared.bom;
     if prepared.decoded {

@@ -71,8 +71,7 @@ fn inspect_publication(cancel: bool) {
     assert!(observed.load(Ordering::SeqCst));
     if cancel {
         assert_eq!(result.unwrap_err().to_string(), "Cancelled.");
-        assert!(store.try_all().unwrap().is_empty());
-        assert_eq!(fs::read_dir(store.staging_root()).unwrap().count(), 0);
+        common::assert_no_partial_case(&store);
         assert_eq!(
             fs::read_dir(root.path().join("projects")).unwrap().count(),
             0
@@ -166,8 +165,7 @@ fn malformed_input_is_distinct_from_a_failure_to_create_import_storage() {
             matches!(&error, AppError::InvalidImportSource(message) if message.contains(diagnostic)),
             "{file}: {error:?}"
         );
-        assert!(store.try_all().unwrap().is_empty());
-        assert_eq!(fs::read_dir(store.staging_root()).unwrap().count(), 0);
+        common::assert_no_partial_case(&store);
     }
 
     fs::remove_dir(store.staging_root()).unwrap();

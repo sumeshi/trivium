@@ -152,10 +152,7 @@ fn broken_json_fails_instead_of_falling_back_to_csv() {
         "unexpected error: {}",
         err
     );
-    assert!(
-        store.try_all().unwrap().is_empty(),
-        "a failed import must not register a project"
-    );
+    common::assert_no_partial_case(&store);
 }
 
 #[test]

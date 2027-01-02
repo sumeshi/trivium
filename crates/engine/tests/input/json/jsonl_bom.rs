@@ -47,6 +47,7 @@ fn jsonl_ndjson_strip_only_file_prefix_bom_and_keep_lines_source_hash_and_values
                 && error.contains("利用者"),
             "{error}"
         );
+        crate::common::assert_staging_empty(&store);
         assert_eq!(store.try_all().unwrap().len(), 1);
         assert_eq!(fs::read(&invalid).unwrap(), bad.as_bytes());
 
@@ -56,7 +57,7 @@ fn jsonl_ndjson_strip_only_file_prefix_bom_and_keep_lines_source_hash_and_values
             .unwrap_err()
             .to_string();
         assert!(error.contains("JSONL line 2"), "{error}");
+        crate::common::assert_staging_empty(&store);
         assert_eq!(store.try_all().unwrap().len(), 1);
-        assert_eq!(fs::read_dir(store.staging_root()).unwrap().count(), 0);
     }
 }

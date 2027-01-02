@@ -993,8 +993,8 @@ fn preview_token_binds_import_to_the_previewed_snapshot_until_refreshed() {
         error.to_string().contains("changed since the preview"),
         "{error}"
     );
+    common::assert_staging_empty(&store);
     assert_eq!(store.try_all().unwrap().len(), 1);
-    assert_eq!(fs::read_dir(store.staging_root()).unwrap().count(), 0);
 
     let refreshed = preview_import(payload(&path, ImportOptions::default())).unwrap();
     assert_ne!(refreshed.preview_token, first.preview_token);

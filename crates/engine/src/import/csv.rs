@@ -378,11 +378,12 @@ impl CsvImporter {
 
     pub fn into_summary(mut self) -> CsvImportSummary {
         self.record_generated_columns();
+        let excluded_columns = self.source_width - self.source_indices.len();
         CsvImportSummary {
             columns: self.columns,
             rows: self.rows_read,
             column_max_chars: self.column_max_chars,
-            report: self.report,
+            report: self.report.with_options(self.recover, excluded_columns),
         }
     }
 

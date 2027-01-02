@@ -73,8 +73,7 @@ fn excessive_csv_headers_fail_before_publication_and_leave_evidence_unchanged() 
             "{error}"
         );
         assert!(error.contains("No columns were discarded"), "{error}");
-        assert!(store.try_all().unwrap().is_empty());
-        assert!(fs::read_dir(store.staging_root()).unwrap().next().is_none());
+        common::assert_no_partial_case(&store);
         assert_eq!(fs::read(&path).unwrap(), bytes);
     }
     fs::write(&path, "value\n00123\n").unwrap();
@@ -486,4 +485,8 @@ fn excluded_memos_still_count_toward_the_restoration_budget() {
         assert_eq!(reader.annotations()[0].0, row);
     }
     assert!(reader.next_batch(&job).unwrap().is_none());
+    let report = reader.into_summary().report;
+    assert_eq!(report.excluded_column_count, Some(6));
+    assert!(report.restore_annotations);
+    assert!(!report.recover);
 }

@@ -237,8 +237,7 @@ fn malformed_json_after_long_whitespace_reports_source_lines_and_rolls_back() {
         error.contains("trailing characters") && error.contains("line 9001"),
         "{error}"
     );
-    assert!(store.try_all().unwrap().is_empty());
-    assert_eq!(fs::read_dir(store.staging_root()).unwrap().count(), 0);
+    common::assert_no_partial_case(&store);
     assert_eq!(
         fs::read_dir(fixture.path().join("projects"))
             .unwrap()

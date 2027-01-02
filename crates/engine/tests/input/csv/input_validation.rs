@@ -21,11 +21,6 @@ fn payload(path: &Path, delimiter: Option<String>) -> CreateProjectPayload {
     }
 }
 
-fn assert_no_partial_case(store: &ProjectsStore) {
-    assert!(store.try_all().unwrap().is_empty());
-    assert_eq!(fs::read_dir(store.staging_root()).unwrap().count(), 0);
-}
-
 #[test]
 fn reserved_delimiters_are_rejected_by_both_option_and_direct_reader_apis() {
     let root = tempfile::tempdir().unwrap();
@@ -40,7 +35,7 @@ fn reserved_delimiters_are_rejected_by_both_option_and_direct_reader_apis() {
         assert!(CsvImporter::open(&path, Some(delimiter), BatchLimits::default()).is_err());
         let error = create_project(&store, payload(&path, Some(option))).unwrap_err();
         assert!(error.to_string().contains("Invalid delimiter"));
-        assert_no_partial_case(&store);
+        common::assert_no_partial_case(&store);
         assert_eq!(fs::read(&path).unwrap(), bytes);
     }
     for delimiter in *b"\t ,;|^:\\~" {
@@ -69,11 +64,20 @@ fn ascii_control_delimiters_preserve_values_through_import_export_and_reimport()
         }
         writer.flush().unwrap();
         drop(writer);
-        let imported = create_project(
-            &store,
-            payload(&path, Some(char::from(delimiter).to_string())),
-        )
-        .unwrap();
+        let separator = char::from(delimiter).to_string();
+        let mut reader = CsvImporter::open(&path, Some(delimiter), BatchLimits::default()).unwrap();
+        let job = JobContext::none();
+        while reader.next_batch(&job).unwrap().is_some() {}
+        let report = reader.into_summary().report;
+        assert_eq!(report.delimiter.as_deref(), Some(separator.as_str()));
+        assert!(!report.recover);
+        assert!(!report.restore_annotations);
+        assert_eq!(report.excluded_column_count, None);
+        let imported = create_project(&store, payload(&path, Some(separator))).unwrap();
+        assert_eq!(
+            imported.meta.import_report.as_ref().unwrap().delimiter,
+            report.delimiter
+        );
         let output = root.path().join(format!("export-{delimiter}.csv"));
         export_project(
             &store,
@@ -130,7 +134,7 @@ fn unicode_boms_import_exact_values_and_invalid_utf32_leaves_no_partial_case() {
         fs::write(&path, &broken).unwrap();
         let error = create_project(&store, payload(&path, None)).unwrap_err();
         assert!(error.to_string().contains("Invalid utf-32"), "{error}");
-        assert_no_partial_case(&store);
+        common::assert_no_partial_case(&store);
         assert_eq!(fs::read(&path).unwrap(), broken);
         fs::write(&path, &bytes).unwrap();
         let imported = create_project(&store, payload(&path, None)).unwrap();

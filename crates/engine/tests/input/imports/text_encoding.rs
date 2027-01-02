@@ -359,6 +359,6 @@ fn json_pipeline_does_not_hide_a_second_bom_in_the_actual_payload() {
         result.is_err(),
         "the second U+FEFF is data, not another marker to discard"
     );
-    assert!(store.try_all().unwrap().is_empty());
+    common::assert_no_partial_case(&store);
     assert_eq!(fs::read(source).unwrap(), bytes);
 }

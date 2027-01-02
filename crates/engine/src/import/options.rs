@@ -62,6 +62,13 @@ fn selection_mismatch() -> AppError {
 }
 
 impl ImportOptions {
+    pub(crate) fn validate_annotation_restore(&self, restore: bool) -> Result<(), String> {
+        if restore && !self.has_headers {
+            return Err("Restoring Trivium annotations requires a header row.".into());
+        }
+        Ok(())
+    }
+
     pub fn has_column_selection(&self) -> bool {
         !self.excluded_columns.is_empty()
             || !self.expected_columns.is_empty()
@@ -187,6 +194,12 @@ pub struct ImportReport {
 
 impl ImportReport {
     pub const MAX_ISSUES: usize = 30;
+
+    pub(super) fn with_options(mut self, recover: bool, excluded_columns: usize) -> Self {
+        self.recover = recover;
+        self.excluded_column_count = (excluded_columns > 0).then_some(excluded_columns);
+        self
+    }
 
     pub fn issue(
         &mut self,

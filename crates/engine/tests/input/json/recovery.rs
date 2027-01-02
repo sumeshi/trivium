@@ -275,8 +275,7 @@ fn failed_recovery_never_publishes_an_empty_case() {
         let path = dir.path().join(name);
         fs::write(&path, body).unwrap();
         assert!(create_project(&store, payload(&path, Some(recover()))).is_err());
-        assert!(store.try_all().unwrap().is_empty());
-        assert_eq!(fs::read_dir(store.staging_root()).unwrap().count(), 0);
+        common::assert_no_partial_case(&store);
     }
 }
 
@@ -291,7 +290,13 @@ fn legitimate_empty_sources_are_not_classified_as_failed_recovery() {
         fs::write(&path, body).unwrap();
         let (summary, frames) = read(&path, format);
         assert_eq!(summary.rows, 0);
-        assert_eq!(summary.report, ImportReport::default());
+        assert_eq!(
+            summary.report,
+            ImportReport {
+                recover: true,
+                ..Default::default()
+            }
+        );
         assert!(frames.is_empty());
     }
 }

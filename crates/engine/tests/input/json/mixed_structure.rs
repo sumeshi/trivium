@@ -104,8 +104,7 @@ fn excessive_parent_duplication_rejects_import_atomically_without_limiting_a_lar
         error.contains("record 3") && error.contains("parent-object") && error.contains("8388608"),
         "{error}"
     );
-    assert!(store.try_all().unwrap().is_empty());
-    assert_eq!(fs::read_dir(store.staging_root()).unwrap().count(), 0);
+    common::assert_no_partial_case(&store);
     assert_eq!(fs::read_to_string(&source).unwrap(), body);
     // The pre-existing single-oversized-leaf behavior is not restricted by
     // the additional parent-copy budget.

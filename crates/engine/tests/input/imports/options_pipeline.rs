@@ -5,7 +5,13 @@ use std::{fs, path::Path};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use trivium_engine::{
-    import::options::{ImportOptions, TextEncoding},
+    error::AppError,
+    import::{
+        csv::{BatchLimits, CsvImporter},
+        jsonl::{JsonImporter, RecordFormat},
+        options::{ImportOptions, TextEncoding},
+    },
+    jobs::JobContext,
     models::ProjectSummary,
     ops::{
         import_preview::{preview_import, PreviewImportPayload},
@@ -135,6 +141,7 @@ fn preview_and_import_project_csv_by_source_position_before_storage() {
         };
         assert!(create_project(&store, payload(&path, Some(options))).is_err());
     }
+    common::assert_staging_empty(&store);
     assert_eq!(list_projects(&store).unwrap().projects.len(), 1);
 }
 
@@ -216,6 +223,19 @@ fn projected_json_keeps_unseen_fields_and_prunes_nested_values_from_parent_cells
         expected_columns: preview.column_sources,
         ..options
     };
+    let job = JobContext::none();
+    let direct = JsonImporter::open_with_options(
+        &path,
+        RecordFormat::JsonLines,
+        Default::default(),
+        &options,
+        &job,
+    )
+    .unwrap()
+    .write_batches(&job, |_, _| Ok(()))
+    .unwrap();
+    assert!(direct.report.recover);
+    assert_eq!(direct.report.excluded_column_count, Some(1));
     let project = create_project(&store, payload(&path, Some(options))).unwrap();
     let dir = store.project_dir(&project.meta.id);
     assert_eq!(text(&store, &project, 2, 0), preview.rows[0][2]);
@@ -227,7 +247,13 @@ fn projected_json_keeps_unseen_fields_and_prunes_nested_values_from_parent_cells
     let issues =
         fs::read_to_string(dir.join(trivium_engine::import::diagnostics::ISSUES_FILE)).unwrap();
     assert!(!issues.contains("bad skipped content"));
-    assert_eq!(project.meta.import_report.unwrap().skipped_records, 1);
+    let report = project.meta.import_report.unwrap();
+    assert_eq!(report.skipped_records, 1);
+    assert_eq!(report.recover, direct.report.recover);
+    assert_eq!(
+        report.excluded_column_count,
+        direct.report.excluded_column_count
+    );
 }
 
 #[test]
@@ -248,7 +274,7 @@ fn omitted_and_partial_options_stay_strict_with_headers_and_auto_encoding() {
     let path = root.path().join("ragged.csv");
     fs::write(&path, "A,B\n1,2\n3\n").unwrap();
     assert!(create_project(&store, payload(&path, None)).is_err());
-    assert!(store.try_all().unwrap().is_empty());
+    common::assert_no_partial_case(&store);
 }
 
 #[test]
@@ -407,20 +433,41 @@ fn malformed_encoding_and_incompatible_headerless_restore_publish_nothing() {
     let path = root.path().join("broken.json");
     fs::write(&path, [0xff, 0xfe, b'{', 0, 0x00, 0xd8]).unwrap();
     assert!(create_project(&store, payload(&path, None)).is_err());
+    common::assert_no_partial_case(&store);
     let path = root.path().join("no-header.csv");
     fs::write(&path, "1,2\n").unwrap();
-    let mut args = payload(
-        &path,
-        Some(ImportOptions {
+    for recover in [false, true] {
+        let options = ImportOptions {
             has_headers: false,
+            recover,
             ..Default::default()
-        }),
-    );
-    args.restore_annotations = Some(true);
-    assert!(create_project(&store, args)
-        .unwrap_err()
-        .to_string()
-        .contains("header"));
-    assert!(store.try_all().unwrap().is_empty());
-    assert_eq!(fs::read_dir(store.staging_root()).unwrap().count(), 0);
+        };
+        let direct = CsvImporter::open_with_options(
+            &path,
+            None,
+            BatchLimits::default(),
+            &options,
+            true,
+            &JobContext::none(),
+        )
+        .err()
+        .expect("restoring without a header must fail");
+        let mut args = payload(&path, Some(options));
+        args.restore_annotations = Some(true);
+        let preview = preview_import(PreviewImportPayload {
+            path: args.path.clone(),
+            delimiter: args.delimiter.clone(),
+            import_options: args.import_options.clone(),
+            restore_annotations: args.restore_annotations,
+        })
+        .unwrap_err();
+        let project = create_project(&store, args).unwrap_err();
+        assert!(matches!(preview, AppError::InvalidInput(_)));
+        assert!(matches!(direct, AppError::InvalidImportSource(_)));
+        assert!(matches!(project, AppError::InvalidImportSource(_)));
+        assert!(project.to_string().contains("requires a header row"));
+        assert_eq!(direct.to_string(), project.to_string());
+        assert_eq!(preview.to_string(), project.to_string());
+        common::assert_no_partial_case(&store);
+    }
 }

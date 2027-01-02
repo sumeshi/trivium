@@ -289,17 +289,7 @@ fn cancelled_json_create_leaves_no_staging_or_project() {
     let error = create_project_with_job(&store, common::import_payload(&path), &job)
         .expect_err("a cancelled import must fail");
     assert_eq!(error.to_string(), "Cancelled.");
-    assert!(
-        store.try_all().unwrap().is_empty(),
-        "no project may be registered"
-    );
-    assert!(
-        fs::read_dir(store.staging_root())
-            .expect("staging root")
-            .next()
-            .is_none(),
-        "staging directory must be removed"
-    );
+    common::assert_no_partial_case(&store);
 }
 
 #[test]
@@ -356,10 +346,7 @@ fn broken_inputs_report_element_or_line_numbers() {
         error
     );
 
-    assert!(
-        store.try_all().unwrap().is_empty(),
-        "failed imports must not register projects"
-    );
+    common::assert_no_partial_case(&store);
 }
 
 #[test]

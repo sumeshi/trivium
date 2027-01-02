@@ -233,17 +233,7 @@ fn cancelled_import_leaves_no_staging_or_project() {
     let error = create_project_with_job(&store, crate::common::import_payload(&path), &job)
         .expect_err("cancelled import must fail");
     assert_eq!(error.to_string(), "Cancelled.");
-    assert!(
-        store.try_all().unwrap().is_empty(),
-        "no project may be registered"
-    );
-    assert!(
-        fs::read_dir(store.staging_root())
-            .expect("staging root")
-            .next()
-            .is_none(),
-        "staging directory must be removed"
-    );
+    crate::common::assert_no_partial_case(&store);
 }
 
 #[test]

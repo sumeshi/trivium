@@ -152,7 +152,7 @@ pub struct JsonImporter {
     format: RecordFormat,
     columns: Vec<ColumnMeta>,
     column_index: HashMap<String, usize>,
-    project_fields: bool,
+    excluded_columns: usize,
     limits: BatchLimits,
     expected_size: u64,
     column_max_chars: HashMap<String, usize>,
@@ -242,11 +242,11 @@ impl JsonImporter {
                 (super::columns::identify(&pointers, true), paths, report)
             };
         job.check_cancelled()?;
-        let project_fields = !options.excluded_columns.is_empty();
+        let excluded_columns = options.excluded_columns.len();
         if options.has_column_selection() {
             options.select_columns(&mut columns, None)?;
         }
-        if project_fields {
+        if excluded_columns > 0 {
             paths.index = columns
                 .iter()
                 .map(|c| (c.source.clone(), c.order))
@@ -262,7 +262,7 @@ impl JsonImporter {
             format,
             columns,
             column_index: paths.index,
-            project_fields,
+            excluded_columns,
             limits: limits.normalized(),
             expected_size: metadata.len(),
             column_max_chars,
@@ -297,7 +297,7 @@ impl JsonImporter {
             format,
             columns,
             column_index,
-            project_fields,
+            excluded_columns,
             limits,
             expected_size,
             mut column_max_chars,
@@ -329,7 +329,7 @@ impl JsonImporter {
             None,
             |record_no, mut value| {
                 job.check_cancelled()?;
-                if project_fields {
+                if excluded_columns > 0 {
                     retain_columns(&mut value, &column_index);
                 }
                 let mut cells = Vec::new();
@@ -403,7 +403,7 @@ impl JsonImporter {
             columns,
             rows: rows_read,
             column_max_chars,
-            report,
+            report: report.with_options(recover, excluded_columns),
         })
     }
 }

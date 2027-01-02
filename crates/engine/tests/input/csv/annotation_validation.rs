@@ -52,11 +52,6 @@ fn write_csv(path: &Path, rows: &[[&str; 7]]) {
     writer.flush().unwrap();
 }
 
-fn assert_no_case(store: &ProjectsStore) {
-    assert!(store.try_all().unwrap().is_empty());
-    assert_eq!(fs::read_dir(store.staging_root()).unwrap().count(), 0);
-}
-
 #[test]
 fn restoring_without_recognized_columns_warns_without_inventing_row_issues() {
     let root = tempfile::tempdir().unwrap();
@@ -100,7 +95,7 @@ fn partial_exports_never_use_source_columns_to_restore_or_skip_rows() {
         let error = create_project(&store, request).unwrap_err();
         assert_eq!(preview.to_string(), error.to_string());
         assert!(error.to_string().contains("all six"), "{error}");
-        assert_no_case(&store);
+        common::assert_no_partial_case(&store);
     }
     let ordinary = create_project(&store, payload(&path, false)).unwrap();
     let rows = common::rows(&store, ordinary.meta.id);
@@ -242,7 +237,7 @@ fn restoration_requires_a_unique_leading_block_and_ignores_unrelated_duplicates(
         });
         let error = create_project(&store, request).unwrap_err().to_string();
         assert!(error.contains("all six"), "{error}");
-        assert_no_case(&store);
+        common::assert_no_partial_case(&store);
     }
     let id = create_project(&store, payload(&path, false))
         .unwrap()
@@ -299,7 +294,7 @@ fn unknown_annotation_booleans_fail_atomically_but_ordinary_import_keeps_raw_dat
             assert!(error.contains(HEADERS[column]), "{error}");
             assert!(!error.contains(&format!("{value:?}")), "{error}");
             assert!(error.contains(&format!("column {}", column + 1)), "{error}");
-            assert_no_case(&store);
+            common::assert_no_partial_case(&store);
             let project = create_project(&store, payload(&path, false)).unwrap();
             assert_eq!(project.meta.flagged_records, 0);
             let loaded = load_project(
@@ -346,7 +341,7 @@ fn contradictory_flags_are_rejected_instead_of_picking_a_precedence() {
             "{error}"
         );
         assert!(!error.contains("\"TRUE\""), "{error}");
-        assert_no_case(&store);
+        common::assert_no_partial_case(&store);
         assert_eq!(fs::read(&path).unwrap(), bytes);
     }
 }
@@ -380,7 +375,7 @@ fn invalid_annotations_after_a_written_batch_leave_no_partial_case() {
         )),
         "{error}"
     );
-    assert_no_case(&store);
+    common::assert_no_partial_case(&store);
     assert_eq!(fs::read(&path).unwrap(), bytes);
 }
 
@@ -463,7 +458,11 @@ fn recovery_schema_and_diagnostics_ignore_columns_only_on_skipped_annotation_row
     assert_eq!(importer.columns().len(), HEADERS.len());
     assert_eq!(importer.next_batch(&job).unwrap().unwrap().height(), 2);
     assert!(importer.next_batch(&job).unwrap().is_none());
-    assert_eq!(importer.into_summary().report.issues, report.issues);
+    let direct = importer.into_summary().report;
+    assert!(direct.recover);
+    assert!(direct.restore_annotations);
+    assert_eq!(direct.delimiter.as_deref(), Some(","));
+    assert_eq!(direct.issues, report.issues);
 
     let mut ordinary = payload(&path, false);
     ordinary.import_options = Some(options);
@@ -512,6 +511,7 @@ fn reordering_a_colliding_trivium_export_cannot_turn_source_data_into_a_flag() {
         });
         let error = create_project(&store, request).unwrap_err().to_string();
         assert!(error.contains("all six"), "{error}");
+        common::assert_staging_empty(&store);
         assert_eq!(store.try_all().unwrap().len(), case_count);
     }
     let ordinary = create_project(&store, payload(&reordered, false)).unwrap();

@@ -128,6 +128,9 @@ pub(super) fn prepare(
     columns: ColumnOptions,
 ) -> Result<Prepared, AppError> {
     job.check_cancelled()?;
+    options
+        .validate_annotation_restore(columns.restore_annotations)
+        .map_err(AppError::InvalidImportSource)?;
     let separator = delimiter.unwrap_or(b',');
     if !valid_delimiter(separator) {
         return Err(invalid_delimiter());
@@ -176,6 +179,8 @@ pub(super) fn prepare(
     }
     let mut report = ImportReport {
         has_headers: Some(options.has_headers),
+        delimiter: Some(char::from(separator).to_string()),
+        restore_annotations: columns.restore_annotations,
         ..ImportReport::default()
     };
     let restore_annotations = columns.restore_annotations

@@ -131,8 +131,13 @@ fn staging_cleanup_never_follows_a_symlinked_entry() {
     let outside = root.path().join("outside");
     fs::create_dir(&outside).unwrap();
     fs::write(outside.join("evidence.txt"), b"keep").unwrap();
-    symlink(&outside, staging.join(Uuid::new_v4().to_string())).unwrap();
+    let name = Uuid::new_v4().to_string();
+    let link = staging.join(&name);
+    symlink(&outside, &link).unwrap();
+    let lease = write_lease(&workspace, &name);
 
     let _store = ProjectsStore::new(workspace).unwrap();
+    assert!(link.is_symlink());
+    assert!(lease.is_file());
     assert_eq!(fs::read(outside.join("evidence.txt")).unwrap(), b"keep");
 }

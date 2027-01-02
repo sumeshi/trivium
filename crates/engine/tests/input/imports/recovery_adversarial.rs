@@ -29,7 +29,7 @@ fn invalid_utf8_fields_cannot_combine_into_a_valid_schema_discovery_record() {
     fs::write(&source, bytes).unwrap();
     let store = ProjectsStore::new(dir.path().join("cases")).unwrap();
     assert!(create_project(&store, payload(&source, false)).is_err());
-    assert!(store.try_all().unwrap().is_empty());
+    common::assert_no_partial_case(&store);
     let summary = create_project(&store, payload(&source, true)).unwrap();
     assert_eq!(summary.meta.total_records, 1);
     assert_eq!(summary.meta.columns.len(), 1);
@@ -84,8 +84,7 @@ fn unclosed_csv_quote_is_fatal_by_default_and_only_salvaged_by_explicit_recovery
         error.to_string().contains("Unterminated quoted CSV field"),
         "{error}"
     );
-    assert!(store.try_all().unwrap().is_empty());
-    assert_eq!(fs::read_dir(store.staging_root()).unwrap().count(), 0);
+    common::assert_no_partial_case(&store);
     let summary = create_project(&store, payload(&source, true)).unwrap();
     assert_eq!(summary.meta.total_records, 1);
     let report = summary.meta.import_report.as_ref().unwrap();

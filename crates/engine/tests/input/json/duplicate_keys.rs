@@ -169,21 +169,13 @@ fn failed_duplicate_import_preserves_existing_case_and_removes_staging() {
             .expect_err("reject duplicate import");
         assert!(error.to_string().contains("Duplicate JSON key"), "{error}");
         assert_eq!(fs::read_to_string(&path).expect("source bytes"), source);
-        assert_eq!(
-            store.try_all().unwrap().len(),
-            1,
-            "no failed project registered"
-        );
-        assert_eq!(store.try_all().unwrap()[0].id, existing.meta.id);
+        crate::common::assert_staging_empty(&store);
+        let registered = store.try_all().unwrap();
+        assert_eq!(registered.len(), 1, "no failed project registered");
+        assert_eq!(registered[0].id, existing.meta.id);
         assert_eq!(
             load_flags(&store.database_path(&existing.meta.id)).expect("existing annotations"),
             original_annotations
-        );
-        assert_eq!(
-            fs::read_dir(store.staging_root())
-                .expect("staging entries")
-                .count(),
-            0
         );
         assert_eq!(
             fs::read_dir(root.join("store/projects"))

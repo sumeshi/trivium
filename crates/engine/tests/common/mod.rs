@@ -35,6 +35,28 @@ pub fn workspace() -> (tempfile::TempDir, ProjectsStore) {
     (root, store)
 }
 
+/// Check before listing projects, which sweeps abandoned staging directories and leases.
+#[track_caller]
+pub fn assert_staging_empty(store: &ProjectsStore) {
+    let staging = store.staging_root();
+    let leases = staging.with_file_name(".staging-leases");
+    for path in [staging, leases] {
+        assert!(
+            fs::read_dir(&path).unwrap().next().is_none(),
+            "import left files in {path:?}"
+        );
+    }
+}
+
+#[track_caller]
+pub fn assert_no_partial_case(store: &ProjectsStore) {
+    assert_staging_empty(store);
+    assert!(
+        store.try_all().unwrap().is_empty(),
+        "failed import registered a project"
+    );
+}
+
 pub fn import_payload(path: &Path) -> CreateProjectPayload {
     CreateProjectPayload {
         path: path.to_string_lossy().into_owned(),

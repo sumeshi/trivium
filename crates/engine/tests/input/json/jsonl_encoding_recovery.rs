@@ -91,7 +91,7 @@ fn unicode_jsonl_recovers_an_invalid_middle_line_without_shifting_source_positio
             .unwrap_err()
             .to_string();
         assert!(error.contains("JSONL line 3"), "{error}");
-        assert!(store.try_all().unwrap().is_empty());
+        common::assert_no_partial_case(&store);
         let project = create_project(&store, payload(&source, TextEncoding::Auto, true)).unwrap();
         assert_eq!(project.meta.total_records, 2);
         assert_eq!(
@@ -228,8 +228,7 @@ fn complete_unit_decode_failures_do_not_turn_into_successful_empty_cases() {
         error.to_string().contains("No readable JSON records"),
         "{error}"
     );
-    assert!(store.try_all().unwrap().is_empty());
-    assert_eq!(fs::read_dir(store.staging_root()).unwrap().count(), 0);
+    common::assert_no_partial_case(&store);
 }
 
 #[test]
