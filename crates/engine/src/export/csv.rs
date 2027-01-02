@@ -18,6 +18,7 @@ use crate::{
         analysis_data::{AnalysisInput, AnalysisSource, MatchScope},
         query::{scope_rows, QuerySpec, ResultRequest},
     },
+    project_io::PROJECT_BATCH_ROWS,
     storage::AnnotationPages,
     store::ProjectsStore,
     value_utils::{anyvalue_text, json_kind},
@@ -245,13 +246,23 @@ fn write_source(
                 job,
             );
         }
+        let mut reader = source.selected_reader(&projection, job)?;
+        let interleaved = source.rows.interleaved();
+        let local = match interleaved {
+            Some(ids) => reader.can_stream_in_order(ids, job)?,
+            None => false,
+        };
+        // A local reorder can still turn an annotation scan into one SQLite
+        // lookup per row. Bound those lookups to one batch of stored entries.
+        let index_limit =
+            (local && source.rows.len() > PROJECT_BATCH_ROWS).then_some(PROJECT_BATCH_ROWS);
         let pages = tx
             .as_ref()
-            .map(|tx| AnnotationPages::new(tx, None, job))
+            .map(|tx| AnnotationPages::new(tx, index_limit, job))
             .transpose()?;
-        let mut reader = source.selected_reader(&projection, job)?;
+        let dense = index_limit.is_some() && pages.as_ref().is_some_and(|p| !p.is_sparse());
         let mut pending = source.rows.iter().peekable();
-        let unordered = source.rows.interleaved();
+        let unordered = interleaved.filter(|_| !local || dense);
         let mut ranks = unordered
             .map(|ids| {
                 RowRanks::new(
@@ -292,11 +303,9 @@ fn write_source(
                     annotations::read_columns(pages.as_ref(), &ids[start..], &plan, job)?;
                 let end = start + count;
                 let rows = &ids[start..end];
-                let (&first, &last) = rows
-                    .first()
-                    .zip(rows.last())
-                    .context("empty export batch")?;
-                let selected = if last >= first && last - first + 1 == count {
+                let first = *rows.first().context("empty export batch")?;
+                // Endpoints alone cannot detect a swap inside a streamed batch.
+                let selected = if rows.windows(2).all(|pair| pair[1] == pair[0] + 1) {
                     batch.frame.slice((first - batch.offset) as i64, count)
                 } else {
                     batch

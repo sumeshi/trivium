@@ -105,6 +105,66 @@ fn selected_scope_uses_query_order_and_drops_duplicates() {
 }
 
 #[test]
+fn local_swaps_stream_in_display_order_but_scattered_rows_still_use_sorted_runs() {
+    use std::fmt::Write;
+    use trivium_engine::project_io::PROJECT_BATCH_ROWS;
+
+    let _lock = EXPORT_HOOK_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let (directory, store) = common::workspace();
+    let root = directory.path();
+    let path = root.join("events.csv");
+    let n = PROJECT_BATCH_ROWS;
+    let mut csv = String::from("id,local,scattered\n");
+    for id in 0..2 * n {
+        // The first batch still starts at 0 and ends at n - 1 after this swap.
+        let local = if id == 1 || id == 2 { 3 - id } else { id };
+        let scattered = 2 * (id % n) + id / n;
+        writeln!(csv, "{id},{local},{scattered}").unwrap();
+    }
+    fs::write(&path, csv).unwrap();
+    let id = common::import(&store, &path);
+    let ids = common::column_ids(&store, id);
+    common::annotate(
+        &store,
+        id,
+        1,
+        common::annotation_patch(None, Some(Some("swapped")), None, None),
+    )
+    .unwrap();
+    for (key, external) in [("local", false), ("scattered", true)] {
+        let destination = root.join(format!("{key}.csv"));
+        let target = destination.clone();
+        let _hook = AfterWriteHook::set(move |path| {
+            if path == target {
+                let workspaces = export_workspaces(path.parent().unwrap());
+                assert_eq!(workspaces[0].join("records").exists(), external);
+            }
+        });
+        export_rows(
+            &store,
+            ExportProjectPayload {
+                spec: QuerySpec {
+                    sort_key: Some(common::id(&ids, key)),
+                    ..Default::default()
+                },
+                ..common::export_payload(id, &destination)
+            },
+        );
+        let (headers, rows) = read_csv(&destination);
+        let rank = column_index(&headers, key);
+        let memo = column_index(&headers, "trivium-memo");
+        let source = column_index(&headers, "id");
+        assert_eq!(rows.len(), 2 * n);
+        for (position, row) in rows.iter().enumerate() {
+            assert_eq!(row[rank], position.to_string());
+            assert_eq!(row[memo], if row[source] == "1" { "swapped" } else { "" });
+        }
+    }
+}
+
+#[test]
 fn sorted_export_keeps_large_notes_aligned_across_annotation_batches() {
     let (directory, store) = common::workspace();
     let root = directory.path();
