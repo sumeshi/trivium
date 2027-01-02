@@ -16,39 +16,6 @@ fn decoded_text(path: &Path) -> String {
     String::from_utf8(bytes[3..].to_vec()).unwrap()
 }
 
-fn encode_unicode(text: &str, encoding: TextEncoding, bom: bool) -> Vec<u8> {
-    let mut bytes = match (encoding, bom) {
-        (TextEncoding::Utf16Le, true) => vec![0xff, 0xfe],
-        (TextEncoding::Utf16Be, true) => vec![0xfe, 0xff],
-        (TextEncoding::Utf32Le, true) => vec![0xff, 0xfe, 0, 0],
-        (TextEncoding::Utf32Be, true) => vec![0, 0, 0xfe, 0xff],
-        (_, false) => vec![],
-        _ => unreachable!(),
-    };
-    match encoding {
-        TextEncoding::Utf16Le | TextEncoding::Utf16Be => {
-            for unit in text.encode_utf16() {
-                bytes.extend_from_slice(&if encoding == TextEncoding::Utf16Be {
-                    unit.to_be_bytes()
-                } else {
-                    unit.to_le_bytes()
-                });
-            }
-        }
-        TextEncoding::Utf32Le | TextEncoding::Utf32Be => {
-            for ch in text.chars() {
-                bytes.extend_from_slice(&if encoding == TextEncoding::Utf32Be {
-                    (ch as u32).to_be_bytes()
-                } else {
-                    (ch as u32).to_le_bytes()
-                });
-            }
-        }
-        _ => unreachable!(),
-    }
-    bytes
-}
-
 #[test]
 fn unicode_boms_and_explicit_bomless_encodings_preserve_all_characters() {
     for encoding in [
@@ -68,7 +35,7 @@ fn unicode_boms_and_explicit_bomless_encodings_preserve_all_characters() {
             let root = tempdir().unwrap();
             let source = root.path().join("source");
             let destination = root.path().join("decoded");
-            let bytes = encode_unicode(original, encoding, bom);
+            let bytes = crate::encode_unicode(original, encoding, bom);
             fs::write(&source, &bytes).unwrap();
             let requested = if bom { TextEncoding::Auto } else { encoding };
             let prepared =
@@ -163,7 +130,7 @@ fn multibyte_characters_can_cross_a_decode_buffer_boundary() {
             (bytes, format!("{}日本\r\n", "a".repeat(65_535)))
         } else {
             let text = format!("{}🕵\r\n", "a".repeat(32_767));
-            (encode_unicode(&text, encoding, false), text)
+            (crate::encode_unicode(&text, encoding, false), text)
         };
         fs::write(&source, bytes).unwrap();
         let prepared =
@@ -208,7 +175,11 @@ fn explicit_encoding_conflicts_do_not_override_a_unicode_bom() {
     let root = tempdir().unwrap();
     let source = root.path().join("source");
     let destination = root.path().join("decoded");
-    fs::write(&source, encode_unicode("日本", TextEncoding::Utf16Be, true)).unwrap();
+    fs::write(
+        &source,
+        crate::encode_unicode("日本", TextEncoding::Utf16Be, true),
+    )
+    .unwrap();
     for encoding in [
         TextEncoding::Utf8,
         TextEncoding::Utf16Le,
@@ -252,7 +223,7 @@ fn cancellation_during_decoding_removes_its_partial_copy() {
     let root = tempdir().unwrap();
     let source = root.path().join("source");
     let destination = root.path().join("decoded");
-    let bytes = encode_unicode(&"a".repeat(100_000), TextEncoding::Utf16Le, true);
+    let bytes = crate::encode_unicode(&"a".repeat(100_000), TextEncoding::Utf16Le, true);
     fs::write(&source, &bytes).unwrap();
     let guard = queue_job(JobKind::Import, None).unwrap();
     let id = guard.id();
@@ -300,7 +271,7 @@ fn csv_pipeline_preserves_a_literal_bom_in_headers_and_headerless_first_cells() 
                 bytes.extend_from_slice(text.as_bytes());
                 bytes
             } else {
-                encode_unicode(text, encoding, true)
+                crate::encode_unicode(text, encoding, true)
             };
             fs::write(&source, &bytes).unwrap();
             let summary = create_project(
@@ -352,7 +323,7 @@ fn json_pipeline_does_not_hide_a_second_bom_in_the_actual_payload() {
     let root = tempdir().unwrap();
     let source = root.path().join("source.json");
     let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
-    let bytes = encode_unicode("\u{feff}{\"value\":1}", TextEncoding::Utf16Le, true);
+    let bytes = crate::encode_unicode("\u{feff}{\"value\":1}", TextEncoding::Utf16Le, true);
     fs::write(&source, &bytes).unwrap();
     let result = create_project(&store, common::import_payload(&source));
     assert!(

@@ -387,8 +387,7 @@ fn csv_preview_enforces_the_import_width_with_the_same_annotation_allowance() {
 fn explicit_utf16le_keeps_a_nul_delimiter_after_the_overlapping_bom() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("nul-delimited.csv");
-    let mut bytes = vec![0xFF, 0xFE];
-    bytes.extend("\0id\nx\0y\n".encode_utf16().flat_map(u16::to_le_bytes));
+    let bytes = crate::encode_unicode("\0id\nx\0y\n", TextEncoding::Utf16Le, true);
     fs::write(&path, &bytes).unwrap();
     let options = ImportOptions {
         encoding: TextEncoding::Utf16Le,
@@ -466,12 +465,7 @@ fn source_prefix_and_display_limits_do_not_scan_or_return_the_remaining_data() {
 
 #[test]
 fn bom_unicode_and_explicit_legacy_encoding_preserve_values_without_replacement() {
-    let mut bytes = vec![0xff, 0xfe];
-    bytes.extend(
-        "name,value\n日本語,😀\n"
-            .encode_utf16()
-            .flat_map(u16::to_le_bytes),
-    );
+    let bytes = crate::encode_unicode("name,value\n日本語,😀\n", TextEncoding::Utf16Le, true);
     let (_root, result) = sample("utf16.csv", bytes, ImportOptions::default());
     assert_eq!(result.encoding, "utf-16le");
     assert!(result.bom);

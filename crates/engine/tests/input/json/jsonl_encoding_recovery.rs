@@ -17,32 +17,6 @@ use trivium_engine::{
     store::ProjectsStore,
 };
 
-fn encode(text: &str, encoding: TextEncoding) -> Vec<u8> {
-    match encoding {
-        TextEncoding::Utf16Le => text.encode_utf16().flat_map(u16::to_le_bytes).collect(),
-        TextEncoding::Utf16Be => text.encode_utf16().flat_map(u16::to_be_bytes).collect(),
-        TextEncoding::Utf32Le => text
-            .chars()
-            .flat_map(|c| (c as u32).to_le_bytes())
-            .collect(),
-        TextEncoding::Utf32Be => text
-            .chars()
-            .flat_map(|c| (c as u32).to_be_bytes())
-            .collect(),
-        _ => text.as_bytes().to_vec(),
-    }
-}
-
-fn marker(encoding: TextEncoding) -> Vec<u8> {
-    match encoding {
-        TextEncoding::Utf16Le => vec![0xff, 0xfe],
-        TextEncoding::Utf16Be => vec![0xfe, 0xff],
-        TextEncoding::Utf32Le => vec![0xff, 0xfe, 0, 0],
-        TextEncoding::Utf32Be => vec![0, 0, 0xfe, 0xff],
-        _ => vec![],
-    }
-}
-
 fn invalid_unit(encoding: TextEncoding) -> Vec<u8> {
     match encoding {
         TextEncoding::Utf16Le => 0xd800u16.to_le_bytes().to_vec(),
@@ -76,15 +50,16 @@ fn unicode_jsonl_recovers_an_invalid_middle_line_without_shifting_source_positio
         let root = tempfile::tempdir().unwrap();
         let store = ProjectsStore::new(root.path().join("cases")).unwrap();
         let source = root.path().join("unicode.ndjson");
-        let mut bytes = marker(encoding);
-        bytes.extend(encode(
+        let mut bytes = crate::encode_unicode(
             "{\"message\":\"first 日本語 😀\",\"id\":\"00123\"}\r\n\n{\"bad\":\"",
             encoding,
-        ));
+            true,
+        );
         bytes.extend(invalid_unit(encoding));
-        bytes.extend(encode(
+        bytes.extend(crate::encode_unicode(
             "\"}\n{\"message\":\"last\",\"id\":\"00001\"}\n",
             encoding,
+            false,
         ));
         fs::write(&source, &bytes).unwrap();
         let error = create_project(&store, payload(&source, TextEncoding::Auto, false))
@@ -193,11 +168,11 @@ fn truncated_unicode_unit_is_an_unknown_tail_not_a_guessed_next_record() {
         let root = tempfile::tempdir().unwrap();
         let store = ProjectsStore::new(root.path().join("cases")).unwrap();
         let source = root.path().join("truncated.jsonl");
-        let mut bytes = marker(encoding);
-        bytes.extend(encode(
+        let mut bytes = crate::encode_unicode(
             "{\"message\":\"first\"}\n{\"message\":\"unfinished\"}",
             encoding,
-        ));
+            true,
+        );
         bytes.push(b'x');
         fs::write(&source, &bytes).unwrap();
         let project = create_project(&store, payload(&source, TextEncoding::Auto, true)).unwrap();
@@ -218,10 +193,9 @@ fn complete_unit_decode_failures_do_not_turn_into_successful_empty_cases() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
     let source = root.path().join("invalid.jsonl");
-    let mut bytes = marker(TextEncoding::Utf16Le);
-    bytes.extend(encode("{\"bad\":\"", TextEncoding::Utf16Le));
+    let mut bytes = crate::encode_unicode("{\"bad\":\"", TextEncoding::Utf16Le, true);
     bytes.extend(invalid_unit(TextEncoding::Utf16Le));
-    bytes.extend(encode("\"}\n", TextEncoding::Utf16Le));
+    bytes.extend(crate::encode_unicode("\"}\n", TextEncoding::Utf16Le, false));
     fs::write(&source, bytes).unwrap();
     let error = create_project(&store, payload(&source, TextEncoding::Auto, true)).unwrap_err();
     assert!(
@@ -236,11 +210,11 @@ fn recovery_does_not_hide_a_literal_second_bom_or_override_an_explicit_conflict(
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
     let source = root.path().join("second-bom.jsonl");
-    let mut bytes = marker(TextEncoding::Utf16Le);
-    bytes.extend(encode(
+    let bytes = crate::encode_unicode(
         "\u{feff}{\"message\":\"invalid-prefix\"}\n{\"message\":\"last\"}\n",
         TextEncoding::Utf16Le,
-    ));
+        true,
+    );
     fs::write(&source, &bytes).unwrap();
     for recover in [false, true] {
         let error = create_project(&store, payload(&source, TextEncoding::Utf16Be, recover))

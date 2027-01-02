@@ -6,7 +6,7 @@ use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::{
     import::{
         csv::{BatchLimits, CsvImporter, MAX_CSV_COLUMNS},
-        options::ImportOptions,
+        options::{ImportOptions, TextEncoding},
     },
     jobs::JobContext,
     ops::{
@@ -34,20 +34,19 @@ fn csv_bytes(headers: &[String], rows: &[Vec<String>]) -> Vec<u8> {
     writer.into_inner().unwrap()
 }
 
-fn utf16(text: &str, big_endian: bool) -> Vec<u8> {
-    let mut bytes = if big_endian {
-        vec![0xFE, 0xFF]
-    } else {
-        vec![0xFF, 0xFE]
-    };
-    for unit in text.encode_utf16() {
-        bytes.extend(if big_endian {
-            unit.to_be_bytes()
-        } else {
-            unit.to_le_bytes()
-        });
-    }
-    bytes
+fn encoded_csv(body: &[u8]) -> [(&'static str, Vec<u8>); 3] {
+    let text = std::str::from_utf8(body).unwrap();
+    [
+        ("utf8.csv", body.to_vec()),
+        (
+            "utf16le.csv",
+            crate::encode_unicode(text, TextEncoding::Utf16Le, true),
+        ),
+        (
+            "utf16be.csv",
+            crate::encode_unicode(text, TextEncoding::Utf16Be, true),
+        ),
+    ]
 }
 
 #[test]
@@ -59,11 +58,7 @@ fn excessive_csv_headers_fail_before_publication_and_leave_evidence_unchanged() 
         .collect::<Vec<_>>();
     let body = csv_bytes(&headers, &[]);
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
-    for bytes in [
-        body.clone(),
-        utf16(std::str::from_utf8(&body).unwrap(), false),
-        utf16(std::str::from_utf8(&body).unwrap(), true),
-    ] {
+    for (_, bytes) in encoded_csv(&body) {
         fs::write(&path, &bytes).unwrap();
         let error = create_project(&store, payload(&path, false))
             .unwrap_err()
@@ -138,17 +133,7 @@ fn exact_column_boundary_preserves_blank_duplicate_and_utf16_headers() {
     values[0] = "00123".into();
     values[MAX_CSV_COLUMNS - 1] = "last, \"quoted\"\n値".into();
     let body = csv_bytes(&headers, &[values.clone()]);
-    for (name, bytes) in [
-        ("utf8.csv", body.clone()),
-        (
-            "utf16le.csv",
-            utf16(std::str::from_utf8(&body).unwrap(), false),
-        ),
-        (
-            "utf16be.csv",
-            utf16(std::str::from_utf8(&body).unwrap(), true),
-        ),
-    ] {
+    for (name, bytes) in encoded_csv(&body) {
         let path = root.path().join(name);
         fs::write(&path, &bytes).unwrap();
         let meta = create_project(&store, payload(&path, false)).unwrap().meta;

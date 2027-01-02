@@ -32,6 +32,37 @@ fn setup(with_ioc: bool) -> common::ProjectFixture {
     (root, store, id, ids)
 }
 
+fn annotated_project() -> common::ProjectFixture {
+    let (root, store, id, ids) = setup(false);
+
+    update_single(
+        &store,
+        id,
+        0,
+        Some("suspicious"),
+        Some(Some("note")),
+        Some(vec!["pc", "gpu"]),
+        Some(true),
+    );
+    update_single(
+        &store,
+        id,
+        1,
+        Some("critical"),
+        Some(Some("second")),
+        Some(vec!["server"]),
+        Some(false),
+    );
+    (root, store, id, ids)
+}
+
+fn search_spec(search: Option<&str>) -> QuerySpec {
+    common::filtered(QueryFilters {
+        search: search.map(str::to_owned),
+        ..Default::default()
+    })
+}
+
 fn payload(
     id: Uuid,
     target: &str,
@@ -44,10 +75,7 @@ fn payload(
         project_id: id,
         target: target.to_string(),
         row_indices,
-        spec: common::filtered(QueryFilters {
-            search: search.map(|value| value.to_string()),
-            ..Default::default()
-        }),
+        spec: search_spec(search),
         patch: AnnotationPatch {
             flag: Some(flag.to_string()),
             memo: memo.map(|value| Some(value.to_string())),
@@ -64,18 +92,7 @@ fn previewed(store: &ProjectsStore, payload: BulkAnnotatePayload) -> BulkApplyPa
 }
 
 fn query(store: &ProjectsStore, id: Uuid, search: Option<&str>) -> QueryRowsResponse {
-    common::query(
-        store,
-        id,
-        QuerySpec {
-            filters: QueryFilters {
-                search: search.map(|value| value.to_string()),
-                ..Default::default()
-            },
-            sort_key: None,
-            sort_direction: None,
-        },
-    )
+    common::query(store, id, search_spec(search))
 }
 
 /// Per-row (flag, memo), indexed by row_index.
@@ -427,26 +444,7 @@ fn bulk_clear_leaves_rows_unflagged_with_saved_ioc_definitions() {
 
 #[test]
 fn bulk_flag_only_keeps_existing_memo_tags_and_bookmark() {
-    let (_root, store, id, _ids) = setup(false);
-
-    update_single(
-        &store,
-        id,
-        0,
-        Some("suspicious"),
-        Some(Some("note")),
-        Some(vec!["pc", "gpu"]),
-        Some(true),
-    );
-    update_single(
-        &store,
-        id,
-        1,
-        Some("critical"),
-        Some(Some("second")),
-        Some(vec!["server"]),
-        Some(false),
-    );
+    let (_root, store, id, _) = annotated_project();
     let before = annotations(&store, id);
 
     let applied = bulk_update(
@@ -473,26 +471,7 @@ fn bulk_flag_only_keeps_existing_memo_tags_and_bookmark() {
 
 #[test]
 fn bulk_clear_undo_restores_memo_tags_and_bookmark() {
-    let (_root, store, id, _ids) = setup(false);
-
-    update_single(
-        &store,
-        id,
-        0,
-        Some("suspicious"),
-        Some(Some("note")),
-        Some(vec!["pc", "gpu"]),
-        Some(true),
-    );
-    update_single(
-        &store,
-        id,
-        1,
-        Some("critical"),
-        Some(Some("second")),
-        Some(vec!["server"]),
-        Some(false),
-    );
+    let (_root, store, id, _) = annotated_project();
 
     bulk_update(
         &store,

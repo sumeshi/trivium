@@ -4,7 +4,6 @@ use std::{collections::HashMap, fs};
 use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::ops::rows::QueryFilters;
 
-use polars::prelude::{NamedFrom, Series};
 use serde_json::json;
 use trivium_engine::{
     ops::{
@@ -13,43 +12,23 @@ use trivium_engine::{
         projects::{create_project, load_project, ProjectRequest},
         rows::QuerySpec,
     },
-    project_io::{read_original_records, read_project_dataframe},
+    project_io::read_original_records,
     store::ProjectsStore,
 };
 
 #[test]
 fn existing_case_reads_preserve_storage_original_records_and_saved_annotations() {
-    let fixture = tempfile::tempdir().unwrap();
-    let store = ProjectsStore::new(fixture.path().join("workspace")).unwrap();
-    let source = fixture.path().join("old.jsonl");
-    fs::write(
-        &source,
+    let case = common::ReopenedProject::new(
+        "jsonl",
         "{\"context\":{\"host\":\"foo\"}}\n{\"context\":\"bar\"}\n",
-    )
-    .unwrap();
-    let meta = create_project(&store, common::import_payload(&source))
-        .unwrap()
-        .meta;
-    let parent = &meta
-        .columns
-        .iter()
-        .find(|column| column.source == "/context")
-        .unwrap()
-        .id;
-    let path = store.project_dir(&meta.id).join("data.parquet");
-    // Reproduce the previous importer representation, retaining __original.
-    let mut frame = read_project_dataframe(&path).unwrap();
-    frame
-        .replace(
-            parent,
-            Series::new(parent.as_str().into(), [None, Some("bar")]).into(),
-        )
-        .unwrap();
-    common::rewrite_case_data(&store, meta.id, frame);
+    );
+    let parent = &case.columns["/context"];
+    let directory = case.store.project_dir(&case.id);
+    let path = directory.join("data.parquet");
     let original_bytes = fs::read(&path).unwrap();
     common::annotate(
-        &store,
-        meta.id,
+        &case.store,
+        case.id,
         0,
         AnnotationPatch {
             flag: Some("critical".into()),
@@ -60,29 +39,31 @@ fn existing_case_reads_preserve_storage_original_records_and_saved_annotations()
         },
     )
     .unwrap();
-    let page = common::query(&store, meta.id, QuerySpec::default());
-    // Viewing a saved mixed-shape record must not rewrite its stored evidence.
-    get_cell(
-        &store,
+    let detail = get_cell(
+        &case.store,
         GetCellPayload {
-            project_id: meta.id,
+            project_id: case.id,
             row_index: 0,
             column_id: parent.clone(),
         },
     )
     .unwrap();
+    let page = common::query(&case.store, case.id, QuerySpec::default());
+    assert_eq!(detail.kind, "object");
+    assert_eq!(detail.text.as_deref(), Some(r#"{"host":"foo"}"#));
+    assert_eq!(page.rows[0].cells[parent], detail);
     assert_eq!(page.rows[0].flag, "critical");
     assert_eq!(page.rows[0].memo.as_deref(), Some("Saved investigation"));
     assert_eq!(page.rows[0].tags, ["review"]);
     assert!(page.rows[0].bookmarked);
     assert_eq!(
-        read_original_records(&store.project_dir(&meta.id)).unwrap(),
+        read_original_records(&directory).unwrap(),
         [json!({"context":{"host":"foo"}}), json!({"context":"bar"})]
     );
     assert_eq!(
         fs::read(path).unwrap(),
         original_bytes,
-        "viewing an older case must not modify saved evidence"
+        "reading and annotating a case must preserve the original Parquet bytes"
     );
 }
 

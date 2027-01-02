@@ -279,47 +279,32 @@ fn omitted_and_partial_options_stay_strict_with_headers_and_auto_encoding() {
 
 #[test]
 fn unicode_bom_decodes_for_all_formats_without_changing_source_identity() {
-    for (name, source, encoding, prefix) in [
+    for (name, source, encoding) in [
         (
             "events.json",
             r#"[{"message":"日本語 😀"}]"#,
             TextEncoding::Utf16Le,
-            vec![0xff, 0xfe],
         ),
         (
             "events.ndjson",
             "{\"message\":\"日本語 😀\"}\n",
             TextEncoding::Utf16Be,
-            vec![0xfe, 0xff],
         ),
         (
             "events.csv",
             "message\r\n日本語 😀\r\n",
             TextEncoding::Utf32Le,
-            vec![0xff, 0xfe, 0, 0],
         ),
         (
             "wide.json",
             r#"{"message":"日本語 😀"}"#,
             TextEncoding::Utf32Be,
-            vec![0, 0, 0xfe, 0xff],
         ),
     ] {
         let root = tempfile::tempdir().unwrap();
         let store = ProjectsStore::new(root.path().join("cases")).unwrap();
         let path = root.path().join(name);
-        let mut bytes = prefix;
-        match encoding {
-            TextEncoding::Utf16Le => bytes.extend(source.encode_utf16().flat_map(u16::to_le_bytes)),
-            TextEncoding::Utf16Be => bytes.extend(source.encode_utf16().flat_map(u16::to_be_bytes)),
-            TextEncoding::Utf32Le => {
-                bytes.extend(source.chars().flat_map(|c| (c as u32).to_le_bytes()))
-            }
-            TextEncoding::Utf32Be => {
-                bytes.extend(source.chars().flat_map(|c| (c as u32).to_be_bytes()))
-            }
-            _ => unreachable!(),
-        }
+        let bytes = crate::encode_unicode(source, encoding, true);
         fs::write(&path, &bytes).unwrap();
         let project = create_project(&store, payload(&path, None)).unwrap();
         assert_eq!(

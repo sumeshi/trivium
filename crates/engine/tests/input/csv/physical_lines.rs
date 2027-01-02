@@ -6,7 +6,7 @@ use polars::prelude::DataFrame;
 use trivium_engine::{
     import::{
         csv::{BatchLimits, CsvImportSummary, CsvImporter},
-        options::{ImportIssueAction, ImportOptions},
+        options::{ImportIssueAction, ImportOptions, TextEncoding},
     },
     jobs::JobContext,
     ops::projects::{create_project, CreateProjectPayload},
@@ -135,19 +135,11 @@ fn utf16_bom_inputs_keep_quoted_cr_bytes_and_physical_record_starts() {
     let dir = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(dir.path().join("cases")).unwrap();
     let text = "name,note\rfirst,\"調査\rinside\"\rsecond\r";
-    for big_endian in [false, true] {
-        let (name, mut bytes) = if big_endian {
-            ("utf16be.csv", vec![0xfe, 0xff])
-        } else {
-            ("utf16le.csv", vec![0xff, 0xfe])
-        };
-        for unit in text.encode_utf16() {
-            bytes.extend_from_slice(&if big_endian {
-                unit.to_be_bytes()
-            } else {
-                unit.to_le_bytes()
-            });
-        }
+    for (name, encoding) in [
+        ("utf16le.csv", TextEncoding::Utf16Le),
+        ("utf16be.csv", TextEncoding::Utf16Be),
+    ] {
+        let bytes = crate::encode_unicode(text, encoding, true);
         let path = dir.path().join(name);
         fs::write(&path, &bytes).unwrap();
         let project = create_project(

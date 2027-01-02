@@ -321,10 +321,7 @@ fn only_one_encoding_marker_is_removed_and_literal_bom_characters_survive() {
     let text = "\u{feff}first,value\nsecond,value\n";
     let mut utf8 = vec![0xEF, 0xBB, 0xBF];
     utf8.extend_from_slice(text.as_bytes());
-    let mut utf16 = vec![0xFF, 0xFE];
-    for unit in text.encode_utf16() {
-        utf16.extend_from_slice(&unit.to_le_bytes());
-    }
+    let utf16 = crate::encode_unicode(text, TextEncoding::Utf16Le, true);
     for bytes in [utf8, utf16] {
         fs::write(&path, &bytes).unwrap();
         let source = prepare_source(

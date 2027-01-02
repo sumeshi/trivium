@@ -42,23 +42,6 @@ fn import_with_limits(path: &Path, limits: BatchLimits) -> (Vec<ColumnMeta>, Vec
     (columns, rows)
 }
 
-fn utf16_bytes(text: &str, big_endian: bool) -> Vec<u8> {
-    let mut out = if big_endian {
-        vec![0xFE, 0xFF]
-    } else {
-        vec![0xFF, 0xFE]
-    };
-    for unit in text.encode_utf16() {
-        let bytes = if big_endian {
-            unit.to_be_bytes()
-        } else {
-            unit.to_le_bytes()
-        };
-        out.extend_from_slice(&bytes);
-    }
-    out
-}
-
 #[test]
 fn quoted_newlines_commas_and_quotes_survive_tiny_buffers() {
     let directory = tempfile::tempdir().unwrap();
@@ -114,9 +97,12 @@ fn utf16_le_and_be_match_utf8_across_decode_and_csv_buffer_boundaries() {
     assert_eq!(utf8_rows.len(), 3);
     assert_eq!(utf8_rows[1][1], "emoji 😀 and \"quotes\"");
     assert_eq!(utf8_rows[2][1], format!("surrogate pair {padding}😀😀"));
-    for (name, big_endian) in [("utf16le", false), ("utf16be", true)] {
+    for (name, encoding) in [
+        ("utf16le", TextEncoding::Utf16Le),
+        ("utf16be", TextEncoding::Utf16Be),
+    ] {
         let path = root.join(format!("{name}.csv"));
-        let bytes = utf16_bytes(&body, big_endian);
+        let bytes = crate::encode_unicode(&body, encoding, true);
         fs::write(&path, &bytes).expect("write UTF-16 fixture");
         let source = prepare_source(
             &path,

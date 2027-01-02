@@ -4,7 +4,7 @@ use crate::common;
 use std::{fs, path::Path};
 
 use trivium_engine::error::AppError;
-use trivium_engine::import::csv;
+use trivium_engine::import::{csv, options::TextEncoding};
 use trivium_engine::models::ProjectSummary;
 use trivium_engine::ops::projects::{create_project, CreateProjectPayload};
 use trivium_engine::project_io::read_project_dataframe;
@@ -50,23 +50,6 @@ fn fixture_text(separator: char) -> String {
         text.push('\n');
     }
     text
-}
-
-fn utf16_bytes(text: &str, big_endian: bool) -> Vec<u8> {
-    let mut out = if big_endian {
-        vec![0xFE, 0xFF]
-    } else {
-        vec![0xFF, 0xFE]
-    };
-    for unit in text.encode_utf16() {
-        let bytes = if big_endian {
-            unit.to_be_bytes()
-        } else {
-            unit.to_le_bytes()
-        };
-        out.extend_from_slice(&bytes);
-    }
-    out
 }
 
 fn import(
@@ -160,15 +143,15 @@ fn create_project_records_source_sha256() {
 fn utf16_fixtures_match_utf8_for_default_and_explicit_delimiters() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
-    for (name, separator, delimiter, big_endian) in [
-        ("utf16le.csv", ',', None, false),
-        ("utf16be.csv", ',', None, true),
-        ("utf16le.tsv", '\t', Some("\t"), false),
+    for (name, separator, delimiter, encoding) in [
+        ("utf16le.csv", ',', None, TextEncoding::Utf16Le),
+        ("utf16be.csv", ',', None, TextEncoding::Utf16Be),
+        ("utf16le.tsv", '\t', Some("\t"), TextEncoding::Utf16Le),
     ] {
         let baseline_path = root.path().join(format!("utf8-{name}"));
         let encoded_path = root.path().join(name);
         let source = fixture_text(separator);
-        let encoded_bytes = utf16_bytes(&source, big_endian);
+        let encoded_bytes = crate::encode_unicode(&source, encoding, true);
         fs::write(&baseline_path, &source).unwrap();
         fs::write(&encoded_path, &encoded_bytes).unwrap();
 
