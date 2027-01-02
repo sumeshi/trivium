@@ -368,6 +368,28 @@ test("Undo queued behind an empty IOC apply leaves the previous bulk edit for an
   forgetAnnotationVersion(projectId);
 });
 
+test("a queued Undo cannot follow a restored copy back to an older undo record", async () => {
+  const projectId = "restored-before-undo";
+  const original = { revision: 1, generation: "original" };
+  const restore = () => {
+    invalidateAnnotationAnalyses(projectId, original);
+    confirmAnnotationPage(projectId, original);
+  };
+  restore();
+  await withBackend(command => {
+    if (command === "bulk_preview") return { count: 1, annotation_snapshot: original, previewToken: "ok" };
+    if (command === "bulk_update") return { updated: 1, revision: 2, generation: "new" };
+    assert.equal(command, "export_project");
+    restore();
+    return { rows: 1 };
+  }, async api => {
+    const apply = api.bulkApply({ projectId, target: "all", flag: "critical" }, () => true);
+    const output = api.exportProject({ projectId, destination: "/synthetic/rows.csv" });
+    await Promise.all([apply, output, assert.rejects(api.bulkUndo({ projectId }), /Undo cancelled/)]);
+  });
+  forgetAnnotationVersion(projectId);
+});
+
 test("queued Undo keeps its project and follows earlier local saves", async () => {
   const projectId = "local-edits";
   const held = Promise.withResolvers<void>();

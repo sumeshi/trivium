@@ -298,18 +298,18 @@ function queueBulkWrite<T>(projectId: string, write: (expected: Wire.AnnotationV
 }
 
 // A queued Undo belongs to the pending Apply, even if it leaves an older undo record intact.
-const pendingApplies = new Map<string, Promise<BulkApplied | null>>();
+const pendingApplies = new Map<string, { review: number | null; result: Promise<BulkApplied | null> }>();
 
 function queueBulkApply<T extends BulkApplied | null>(
   projectId: string, write: (expected: Wire.AnnotationVersion) => Promise<T>,
 ): Promise<T> {
-  const apply = queueBulkWrite(projectId, write);
+  const apply = { review: currentAnnotationVersion(projectId).review, result: queueBulkWrite(projectId, write) };
   pendingApplies.set(projectId, apply);
   const clear = () => {
     if (pendingApplies.get(projectId) === apply) pendingApplies.delete(projectId);
   };
-  void apply.then(clear, clear);
-  return apply;
+  void apply.result.then(clear, clear);
+  return apply.result;
 }
 
 function bulkFields(args: BulkAnnotateArgs) {
@@ -602,8 +602,9 @@ class NativeBackend {
     const snapshot = structuredClone(args);
     const applying = pendingApplies.get(snapshot.projectId);
     return queueBulkWrite(snapshot.projectId, async expectedAnnotations => {
-      if (applying && !(await applying.catch(() => null))?.updated) {
-        throw new StorageRejectedError("Undo cancelled. Check the result of the pending operation before retrying.");
+      if (applying && (!(await applying.result.catch(() => null))?.updated
+          || currentAnnotationVersion(snapshot.projectId).review !== applying.review)) {
+        throw new StorageRejectedError("Undo cancelled. Review the current annotations before retrying.");
       }
       const result = await invokeOwned<Wire.BulkApplied>("bulk_undo", {
         payload: { projectId: snapshot.projectId }, expectedAnnotations,
