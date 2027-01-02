@@ -190,8 +190,7 @@ fn invalid_explicit_tag_json_rejects_restore_with_record_number_and_no_partial_c
         let error = import(&store, &source, true).unwrap_err();
         assert!(error.contains("CSV record 2 (line 3)"), "{text:?}: {error}");
         assert!(error.contains("trivium-tags-json"), "{text:?}: {error}");
-        assert!(store.try_all().unwrap().is_empty());
-        assert_eq!(fs::read_dir(store.staging_root()).unwrap().count(), 0);
+        common::assert_no_partial_case(&store);
         assert_eq!(fs::read(&source).unwrap(), before);
     }
     let source = fixture.path().join("invalid.csv");

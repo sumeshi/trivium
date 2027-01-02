@@ -144,7 +144,6 @@ fn replacing_the_source_during_copy_is_rejected_even_with_same_size_and_mtime() 
             .contains("Source file changed during import"),
         "{error}"
     );
-    assert!(store.try_all().unwrap().is_empty());
-    assert!(fs::read_dir(store.staging_root()).unwrap().next().is_none());
+    crate::common::assert_no_partial_case(&store);
     assert_eq!(fs::read(&source).unwrap(), replacement_bytes);
 }

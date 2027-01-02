@@ -129,6 +129,29 @@ fn preserve_legacy_temporary_cases_and_release_leases_on_normal_delete() {
     assert!(restarted.project_dir(&legacy).is_dir());
 }
 
+#[cfg(unix)]
+#[test]
+fn deleting_a_result_never_removes_a_lease_through_a_replaced_parent() {
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().unwrap();
+    let workspace = root.path().join("workspace");
+    let store = ProjectsStore::new(workspace.clone()).unwrap();
+    let source = import_source(&store, &root.path().join("source.csv"));
+    let project_id = open_result(&store, source);
+    let leases = workspace.join(".temporary-leases");
+    let outside = root.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    let marker = outside.join(project_id.to_string());
+    fs::write(&marker, b"external lease").unwrap();
+    fs::rename(&leases, root.path().join("old-leases")).unwrap();
+    symlink(outside, leases).unwrap();
+
+    delete_project(&store, ProjectRequest { project_id }).unwrap();
+    assert!(!store.project_dir(&project_id).exists());
+    assert_eq!(fs::read(marker).unwrap(), b"external lease");
+}
+
 #[test]
 fn exit_only_discards_owned_results_and_leaves_failed_deletions_for_the_next_scan() {
     let root = tempfile::tempdir().unwrap();

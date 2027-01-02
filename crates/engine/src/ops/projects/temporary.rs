@@ -1,5 +1,5 @@
 use std::{
-    fs::{self, TryLockError},
+    fs,
     io::Read,
     path::{Path, PathBuf},
 };
@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::{
     error::AppError,
-    store::{ProjectsStore, TemporaryLease},
+    store::{lease, ProjectsStore, TemporaryLease},
 };
 
 use super::{delete_project, ProjectRequest};
@@ -73,19 +73,11 @@ pub(super) fn publish(
     staging: &Path,
     project_dir: &Path,
 ) -> anyhow::Result<()> {
-    let directory = store.temporary_leases_dir();
-    crate::store::ensure_ordinary_directory(&directory)
-        .context("failed to create temporary result leases")?;
     let lease_path = lease_path(store, &id);
-    let lease = tempfile::NamedTempFile::new_in(&directory)?;
-    lease
-        .as_file()
-        .try_lock()
-        .context("failed to lock temporary result lease")?;
-    let lease = lease.persist_noclobber(&lease_path)?;
+    let lease = lease::create(&lease_path).context("failed to create temporary result lease")?;
     if let Err(error) = fs::rename(staging, project_dir) {
         drop(lease);
-        remove_lease(&lease_path);
+        lease::remove(&lease_path);
         return Err(error.into());
     }
     store.temporary_leases.lock().insert(
@@ -98,18 +90,10 @@ pub(super) fn publish(
     Ok(())
 }
 
-fn remove_lease(path: &Path) {
-    if let Err(error) = fs::remove_file(path) {
-        if error.kind() != std::io::ErrorKind::NotFound {
-            eprintln!("[projects] failed to remove temporary result lease {path:?}: {error}");
-        }
-    }
-}
-
 pub(super) fn release(store: &ProjectsStore, id: &Uuid) {
     if let Some(lease) = store.temporary_leases.lock().remove(id) {
         drop(lease);
-        remove_lease(&lease_path(store, id));
+        lease::remove(&lease_path(store, id));
     }
 }
 
@@ -125,42 +109,14 @@ pub fn discard_owned_results(store: &ProjectsStore) {
     }
 }
 
-/// Called only for verified temporary results. Older versions did not
-/// record a lease, so their cases cannot be distinguished from live tabs.
+/// An unmarked result has no provable owner and may still be in use.
 pub(super) fn reap_abandoned(store: &ProjectsStore, id: Uuid) -> anyhow::Result<()> {
     let path = lease_path(store, &id);
-    match fs::symlink_metadata(&path) {
-        Ok(meta) if meta.file_type().is_file() => {}
-        Ok(_) => return Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
-    }
-    if !fs::symlink_metadata(store.temporary_leases_dir())?
-        .file_type()
-        .is_dir()
-    {
+    let Some(lease) = lease::try_lock(&path) else {
         return Ok(());
-    }
-    // Exclusive flock on NFS requires a writable handle. Never create a
-    // lease here: only the publisher can establish ownership.
-    let mut options = fs::OpenOptions::new();
-    options.read(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let lease = options.open(&path)?;
-    if !lease.metadata()?.is_file() {
-        return Ok(());
-    }
-    match lease.try_lock() {
-        Ok(()) => {}
-        Err(TryLockError::WouldBlock) => return Ok(()),
-        Err(TryLockError::Error(error)) => return Err(error.into()),
-    }
+    };
     delete_project(store, ProjectRequest { project_id: id })?;
     drop(lease);
-    remove_lease(&path);
+    lease::remove(&path);
     Ok(())
 }

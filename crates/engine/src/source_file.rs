@@ -1,4 +1,4 @@
-//! Open input files without accepting devices or pipes.
+//! Open existing files without accepting devices or pipes.
 use std::{
     fs::{self, File, OpenOptions},
     io,
@@ -7,14 +7,26 @@ use std::{
 
 /// User-selected files may be reached through links.
 pub fn open_regular(path: &Path) -> io::Result<File> {
-    open_file(path, false)
+    open_file(path, Kind::Selected)
 }
 
 pub(crate) fn open_data_file(path: &Path) -> io::Result<File> {
-    open_file(path, true)
+    open_file(path, Kind::Data)
 }
 
-fn open_file(path: &Path, managed: bool) -> io::Result<File> {
+// Exclusive locking on NFS requires a writable handle. Never create a missing lease.
+pub(crate) fn open_lease(path: &Path) -> io::Result<File> {
+    open_file(path, Kind::Lease)
+}
+
+enum Kind {
+    Selected,
+    Data,
+    Lease,
+}
+
+fn open_file(path: &Path, kind: Kind) -> io::Result<File> {
+    let managed = !matches!(kind, Kind::Selected);
     let (metadata, message) = if managed {
         (
             fs::symlink_metadata(path)?,
@@ -28,7 +40,7 @@ fn open_file(path: &Path, managed: bool) -> io::Result<File> {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
     }
     let mut options = OpenOptions::new();
-    options.read(true);
+    options.read(true).write(matches!(kind, Kind::Lease));
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -50,25 +62,10 @@ fn open_file(path: &Path, managed: bool) -> io::Result<File> {
 mod tests {
     use super::*;
     use std::io::Read;
-    struct Fixture(std::path::PathBuf);
-    impl Fixture {
-        fn new() -> Self {
-            let path = std::env::temp_dir()
-                .join(format!("trivium-regular-source-{}", uuid::Uuid::new_v4()));
-            fs::create_dir(&path).unwrap();
-            Self(path)
-        }
-    }
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
     #[test]
     fn regular_files_are_read_only_and_directories_are_rejected() {
-        let root = Fixture::new();
-        let path = root.0.join("source.csv");
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("source.csv");
         fs::write(&path, b"value\nexact\n").unwrap();
         let mut file = open_regular(&path).unwrap();
         let mut bytes = Vec::new();
@@ -76,7 +73,7 @@ mod tests {
         assert_eq!(bytes, b"value\nexact\n");
         assert_eq!(fs::read(&path).unwrap(), bytes);
         assert_eq!(
-            open_regular(&root.0).unwrap_err().kind(),
+            open_regular(root.path()).unwrap_err().kind(),
             io::ErrorKind::InvalidInput
         );
     }
@@ -85,8 +82,8 @@ mod tests {
     #[test]
     fn fifo_and_devices_are_rejected_without_opening_them_and_regular_symlinks_work() {
         use std::{os::unix::fs::symlink, process::Command};
-        let root = Fixture::new();
-        let fifo = root.0.join("pipe.csv");
+        let root = tempfile::tempdir().unwrap();
+        let fifo = root.path().join("pipe.csv");
         assert!(Command::new("mkfifo")
             .arg(&fifo)
             .status()
@@ -100,8 +97,8 @@ mod tests {
             open_regular(Path::new("/dev/zero")).unwrap_err().kind(),
             io::ErrorKind::InvalidInput
         );
-        let path = root.0.join("source.csv");
-        let alias = root.0.join("alias.csv");
+        let path = root.path().join("source.csv");
+        let alias = root.path().join("alias.csv");
         fs::write(&path, b"value\nexact\n").unwrap();
         symlink(&path, &alias).unwrap();
         let mut bytes = Vec::new();

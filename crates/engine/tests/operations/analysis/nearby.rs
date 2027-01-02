@@ -222,6 +222,7 @@ impl Case {
     }
 
     fn assert_only_source(&self) {
+        common::assert_staging_empty(&self.store);
         assert_eq!(
             self.store
                 .try_all()
@@ -231,7 +232,6 @@ impl Case {
                 .collect::<Vec<_>>(),
             [self.id]
         );
-        assert_eq!(self.store.staging_root().read_dir().unwrap().count(), 0);
     }
 }
 
@@ -595,8 +595,8 @@ fn nearby_preserves_source_columns_at_the_derived_limit_and_exports_reimportable
             && error.to_string().contains(&MAX_CSV_COLUMNS.to_string()),
         "{error}"
     );
+    common::assert_staging_empty(&store);
     assert_eq!(store.try_all().unwrap().len(), before);
-    assert_eq!(store.staging_root().read_dir().unwrap().count(), 0);
 }
 
 #[test]
@@ -681,11 +681,7 @@ fn invalid_nearby_inputs_do_not_create_cases_or_staging_files() {
             open_nearby_csv(&case.store, payload, &JobContext::none()).is_err(),
             "{outcome}"
         );
-        // Early failures may not need to create the staging root at all.
-        assert_eq!(case.store.try_all().unwrap().len(), 1);
-        if case.store.staging_root().exists() {
-            assert_eq!(case.store.staging_root().read_dir().unwrap().count(), 0);
-        }
+        case.assert_only_source();
     }
 }
 

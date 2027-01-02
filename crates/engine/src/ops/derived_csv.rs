@@ -225,7 +225,7 @@ impl Drop for PendingResult<'_> {
                 );
                 // This newly generated directory is exclusively ours. A failed
                 // annotation write may also leave its metadata unreadable.
-                crate::store::remove_workspace_directory(
+                crate::store::remove_managed_workspace(
                     &self.store.project_dir(&self.meta.id),
                     "temporary result workspace",
                 )
@@ -383,8 +383,8 @@ mod tests {
 
     #[test]
     fn result_csv_limit_counts_escaped_bytes_and_cleans_failed_staging() {
-        let root = std::env::temp_dir().join(format!("trivium-csv-limit-{}", uuid::Uuid::new_v4()));
-        let store = ProjectsStore::new(root.clone()).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
         let job = JobContext::none();
         let expected = b"Value,Count\n\"a\"\"b\",1\n";
         let open = |bytes| {
@@ -407,28 +407,21 @@ mod tests {
         };
         let error = open(expected.len() - 1).err().unwrap();
         assert_eq!(error.to_string(), result_too_large().to_string());
-        assert!(store.try_all().unwrap().is_empty());
         assert_eq!(store.staging_root().read_dir().unwrap().count(), 0);
+        assert!(store.try_all().unwrap().is_empty());
 
         let project = open(expected.len()).unwrap();
         let path = project.meta.source_path.as_ref().unwrap();
         assert_eq!(fs::read(path).unwrap(), expected);
         assert_eq!(store.staging_root().read_dir().unwrap().count(), 0);
-        drop(project);
-        fs::remove_dir_all(root).unwrap();
     }
 
-    #[test]
-    fn pending_result_drop_releases_the_temporary_lease_when_deletion_fails() {
-        let root =
-            std::env::temp_dir().join(format!("trivium-pending-drop-{}", uuid::Uuid::new_v4()));
-        let store = ProjectsStore::new(root.clone()).unwrap();
-        let job = JobContext::none();
-        let result = open_csv(
-            &store,
+    fn pending_result(store: &ProjectsStore) -> PendingResult<'_> {
+        open_csv(
+            store,
             "result.csv",
             "Result fixture".into(),
-            &job,
+            &JobContext::none(),
             CsvOptions::default(),
             |csv| {
                 csv.write_record(["Value"]).context("write header")?;
@@ -436,7 +429,36 @@ mod tests {
                 Ok(None)
             },
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pending_result_cleanup_refuses_a_replaced_projects_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+        let result = pending_result(&store);
+        let id = result.meta.id;
+        let projects = store.checked_projects_root().unwrap();
+        let outside = root.path().join("outside");
+        let target = outside.join(id.to_string());
+        fs::create_dir_all(&target).unwrap();
+        let evidence = target.join("evidence.txt");
+        fs::write(&evidence, b"keep").unwrap();
+        fs::rename(&projects, root.path().join("owned")).unwrap();
+        std::os::unix::fs::symlink(outside, projects).unwrap();
+
+        drop(result);
+        assert_eq!(fs::read(evidence).unwrap(), b"keep");
+        assert!(store.temporary_leases_dir().join(id.to_string()).is_file());
+        assert!(!store.temporary_leases.lock().contains_key(&id));
+    }
+
+    #[test]
+    fn pending_result_drop_releases_the_temporary_lease_when_deletion_fails() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+        let result = pending_result(&store);
         let id = result.meta.id;
         let lease_path = store.temporary_leases_dir().join(id.to_string());
         assert!(lease_path.is_file());
@@ -449,7 +471,5 @@ mod tests {
         assert!(!store.project_dir(&id).exists());
         assert!(!lease_path.exists());
         assert!(!store.temporary_leases.lock().contains_key(&id));
-        drop(store);
-        fs::remove_dir_all(root).unwrap();
     }
 }

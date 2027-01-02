@@ -29,17 +29,10 @@ fn entries(path: &Path) -> Vec<PathBuf> {
 }
 
 fn assert_no_import_leftovers(root: &Path, store: &ProjectsStore) {
-    assert!(
-        store.try_all().unwrap().is_empty(),
-        "a failed import must not register a project"
-    );
+    crate::common::assert_no_partial_case(store);
     assert!(
         entries(&root.join("projects")).is_empty(),
         "a failed import must not leave a project directory"
-    );
-    assert!(
-        entries(&store.staging_root()).is_empty(),
-        "a failed import must not leave a staging directory"
     );
 }
 
@@ -107,10 +100,7 @@ fn successful_import_records_source_metadata_and_zero_based_row_ids() {
 
     let project_dir = store.project_dir(&meta.id);
     assert!(project_dir.join("data.parquet").exists());
-    assert!(
-        entries(&store.staging_root()).is_empty(),
-        "a successful import must remove its staging directory"
-    );
+    crate::common::assert_staging_empty(&store);
 
     let rows = crate::common::rows(&store, meta.id);
     assert!(rows.iter().map(|row| row.row_index).eq(0..3));
@@ -364,9 +354,9 @@ fn the_same_input_can_be_imported_again() {
         create_project(&store, crate::common::import_payload(&path)).expect("second create failed");
 
     assert_ne!(first.meta.id, second.meta.id);
+    crate::common::assert_staging_empty(&store);
     assert_eq!(store.try_all().unwrap().len(), 2);
     assert_eq!(first.meta.source_sha256, second.meta.source_sha256);
     assert_eq!(first.meta.source_format.as_deref(), Some("jsonl"));
     assert_eq!(second.meta.source_format.as_deref(), Some("jsonl"));
-    assert!(entries(&store.staging_root()).is_empty());
 }

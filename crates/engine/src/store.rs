@@ -18,10 +18,11 @@ use crate::{
     storage::{self, PROJECT_DATABASE},
 };
 
+pub(crate) mod lease;
 mod staging;
 #[cfg(feature = "test-support")]
 pub use staging::{fail_workspace_removal_for, WorkspaceRemoveFault};
-pub(crate) use staging::{remove_workspace_directory, StagingDir};
+pub(crate) use staging::{remove_managed_workspace, remove_workspace_directory, StagingDir};
 
 pub(crate) struct TemporaryLease {
     pub _file: File,
@@ -120,6 +121,10 @@ pub fn ordinary_directory_exists(path: &Path) -> std::io::Result<bool> {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
     }
+}
+
+fn ordinary_parent_exists(path: &Path) -> std::io::Result<bool> {
+    ordinary_directory_exists(path.parent().expect("managed paths have a parent"))
 }
 
 pub fn ensure_ordinary_directory(path: &Path) -> std::io::Result<()> {

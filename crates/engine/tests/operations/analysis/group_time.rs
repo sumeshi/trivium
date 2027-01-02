@@ -436,6 +436,7 @@ fn grouped_csv_opens_sorted_leaf_rows_in_a_temporary_project() {
     }))
     .unwrap();
     let project = open_group_csv(&store, request, &JobContext::none()).unwrap();
+    common::assert_staging_empty(&store);
     assert!(ops::projects::is_temporary_project(
         &store,
         &project.meta.id
@@ -507,7 +508,6 @@ fn grouped_csv_opens_sorted_leaf_rows_in_a_temporary_project() {
     )
     .unwrap();
     assert!(!derived_path.exists());
-    assert_eq!(fs::read_dir(store.staging_root()).unwrap().count(), 0);
     root.close().unwrap();
 }
 

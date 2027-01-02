@@ -624,10 +624,10 @@ fn timeline_discards_the_generated_project_if_an_earlier_input_was_deleted() {
         logs,
     };
     open_logs_csv(&store, payload, &job).unwrap_err();
+    common::assert_staging_empty(&store);
     let projects = store.try_all().unwrap();
     assert_eq!(projects.len(), 1);
     assert_eq!(projects[0].id, second);
-    assert_eq!(store.staging_root().read_dir().unwrap().count(), 0);
 }
 
 #[test]

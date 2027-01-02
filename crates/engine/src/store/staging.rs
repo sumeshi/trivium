@@ -1,4 +1,7 @@
-use super::{ensure_ordinary_directory, ordinary_directory_exists, ProjectsStore};
+use super::{
+    ensure_ordinary_directory, lease, ordinary_directory_exists, ordinary_parent_exists,
+    ProjectsStore,
+};
 use anyhow::{Context, Result};
 use std::{
     fs::{self, File},
@@ -33,20 +36,12 @@ impl StagingDir {
 
 impl Drop for StagingDir {
     fn drop(&mut self) {
-        if !self.published && !remove_workspace_directory(&self.path, "staging workspace") {
+        if !self.published && !remove_managed_workspace(&self.path, "staging workspace") {
             // Leave an unlocked marker so the next sweep can retry.
             return;
         }
         self.lease.take();
-        remove_lease(&self.lease_path);
-    }
-}
-
-fn remove_lease(path: &Path) {
-    if let Err(error) = fs::remove_file(path) {
-        if error.kind() != std::io::ErrorKind::NotFound {
-            eprintln!("[workspace] failed to remove lease {path:?}: {error}");
-        }
+        lease::remove(&self.lease_path);
     }
 }
 
@@ -90,6 +85,21 @@ fn workspace_removal_armed(path: &Path) -> bool {
         .get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
         .lock()
         .is_ok_and(|paths| paths.contains(path))
+}
+
+pub(crate) fn remove_managed_workspace(path: &Path, label: &str) -> bool {
+    fn exists(path: &Path) -> std::io::Result<bool> {
+        Ok(ordinary_parent_exists(path)? && ordinary_directory_exists(path)?)
+    }
+
+    match exists(path) {
+        Ok(true) => remove_workspace_directory(path, label),
+        Ok(false) => true,
+        Err(error) => {
+            eprintln!("[workspace] skipped removal of {label} {path:?}: {error}");
+            false
+        }
+    }
 }
 
 /// Retry an owned workspace removal once and leave a visible log record if it
@@ -180,23 +190,13 @@ impl ProjectsStore {
         context: &'static str,
     ) -> Result<StagingDir> {
         ensure_ordinary_directory(&self.staging_root()).context(context)?;
-        let directory = self.staging_leases_dir();
-        ensure_ordinary_directory(&directory)
-            .with_context(|| format!("failed to create staging lease directory {directory:?}"))?;
-        let lease_path = directory.join(path.file_name().context("Invalid staging lease name.")?);
-        let lease = tempfile::NamedTempFile::new_in(&directory)
-            .context("failed to create staging lease")?;
-        lease
-            .as_file()
-            .try_lock()
-            .context("failed to lock staging lease")?;
-        let file = lease
-            .persist_noclobber(&lease_path)
-            .map_err(|failure| failure.error)
-            .with_context(|| format!("failed to publish staging lease {lease_path:?}"))?;
+        let lease_path = self
+            .staging_leases_dir()
+            .join(path.file_name().context("Invalid staging lease name.")?);
+        let file = lease::create(&lease_path).context(context)?;
         if let Err(error) = crate::storage::create_private_dir(&path).context(context) {
             drop(file);
-            remove_lease(&lease_path);
+            lease::remove(&lease_path);
             return Err(error);
         }
         Ok(StagingDir {
@@ -212,13 +212,15 @@ impl ProjectsStore {
     /// processes hold an exclusive lease, so their directories are skipped.
     pub(crate) fn cleanup_staging_workspaces(&self) {
         let staging = self.staging_root();
-        if let Err(error) = ordinary_directory_exists(&staging) {
-            eprintln!("[workspace] skipped staging cleanup for {staging:?}: {error}");
-            return;
-        }
         visit_leases(&self.staging_leases_dir(), |name, lease_path| {
             if lease_id(name.strip_prefix(RESULT_PREFIX).unwrap_or(name)).is_some() {
-                self.cleanup_leased_staging_workspace(&staging.join(name), lease_path);
+                let Some(lease) = lease::try_lock(lease_path) else {
+                    return;
+                };
+                if remove_managed_workspace(&staging.join(name), "abandoned staging workspace") {
+                    drop(lease);
+                    lease::remove(lease_path);
+                }
             }
         });
     }
@@ -233,68 +235,15 @@ impl ProjectsStore {
             if !absent() {
                 return;
             }
-            let Some(lease) = try_lock_lease(lease_path) else {
+            let Some(lease) = lease::try_lock(lease_path) else {
                 return;
             };
             // A publisher may have renamed its project into place before we locked the marker.
             if absent() {
                 drop(lease);
-                remove_lease(lease_path);
+                lease::remove(lease_path);
             }
         });
-    }
-
-    fn cleanup_leased_staging_workspace(&self, path: &Path, lease_path: &Path) {
-        let Some(lease) = try_lock_lease(lease_path) else {
-            return;
-        };
-        match fs::symlink_metadata(path) {
-            Ok(metadata) if metadata.file_type().is_dir() => {
-                if remove_workspace_directory(path, "abandoned staging workspace") {
-                    drop(lease);
-                    remove_lease(lease_path);
-                }
-                // A failed cleanup leaves the unlocked lease marker so the
-                // next sweep can retry.
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                drop(lease);
-                remove_lease(lease_path);
-            }
-            Err(error) => {
-                eprintln!("[workspace] failed to inspect staging workspace {path:?}: {error}");
-            }
-        }
-    }
-}
-
-fn try_lock_lease(lease_path: &Path) -> Option<File> {
-    let mut options = fs::OpenOptions::new();
-    options.read(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let lease = match options.open(lease_path) {
-        Ok(lease) => lease,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(error) => {
-            eprintln!("[workspace] failed to open lease {lease_path:?}: {error}");
-            return None;
-        }
-    };
-    if !lease.metadata().is_ok_and(|metadata| metadata.is_file()) {
-        return None;
-    }
-    match lease.try_lock() {
-        Ok(()) => Some(lease),
-        Err(fs::TryLockError::WouldBlock) => None,
-        Err(fs::TryLockError::Error(error)) => {
-            eprintln!("[workspace] failed to lock lease {lease_path:?}: {error}");
-            None
-        }
     }
 }
 
@@ -321,5 +270,37 @@ fn failed_workspace_drop_leaves_a_retryable_lease_for_both_kinds_of_staging() {
         store.cleanup_staging_workspaces();
         assert!(!path.exists());
         assert!(!marker.exists());
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn workspace_drop_never_follows_replaced_staging_or_lease_parents() {
+    use std::os::unix::fs::symlink;
+
+    // Exercise lease release independently of a refused workspace removal.
+    for swap_staging in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
+        let workspace = store.stage_project().unwrap();
+        let name = workspace.path().file_name().unwrap();
+        let leases = root.path().join("outside-leases");
+        let staging = root.path().join("outside-staging");
+        fs::create_dir(&leases).unwrap();
+        fs::create_dir_all(staging.join(name)).unwrap();
+        let marker = leases.join(name);
+        let file = staging.join(name).join("evidence.txt");
+        fs::write(&marker, b"external lease").unwrap();
+        fs::write(&file, b"keep").unwrap();
+
+        fs::rename(store.staging_leases_dir(), root.path().join("old-leases")).unwrap();
+        symlink(leases, store.staging_leases_dir()).unwrap();
+        if swap_staging {
+            fs::rename(store.staging_root(), root.path().join("old-staging")).unwrap();
+            symlink(staging, store.staging_root()).unwrap();
+        }
+        drop(workspace);
+        assert_eq!(fs::read(file).unwrap(), b"keep");
+        assert_eq!(fs::read(marker).unwrap(), b"external lease");
     }
 }
