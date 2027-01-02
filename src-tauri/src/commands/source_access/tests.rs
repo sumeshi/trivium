@@ -2,14 +2,13 @@ use super::*;
 
 #[test]
 fn drops_grant_only_individual_regular_data_files() {
-    let root = std::env::temp_dir().join(format!("trivium-drop-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir(&root).unwrap();
-    let file = root.join("events.CSV");
-    let sibling = root.join("sibling.csv");
-    let ignored = root.join("other.txt");
-    let directory = root.join("folder.csv");
-    let dotfile = root.join(".csv");
-    let removed = root.join("removed.csv");
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("events.CSV");
+    let sibling = root.path().join("sibling.csv");
+    let ignored = root.path().join("other.txt");
+    let directory = root.path().join("folder.csv");
+    let dotfile = root.path().join(".csv");
+    let removed = root.path().join("removed.csv");
     for path in [&file, &sibling, &ignored, &dotfile, &removed] {
         std::fs::write(path, "id\n1\n").unwrap();
     }
@@ -111,15 +110,14 @@ fn drops_grant_only_individual_regular_data_files() {
         drops.allows(other, &target),
         "unprocessed files stay available for retry"
     );
-    std::fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 
 #[test]
 fn picker_grants_are_purpose_scoped_consumed_replaced_and_expiring() {
-    let root = std::env::temp_dir().join(format!("trivium-picker-{}", Uuid::new_v4()));
-    std::fs::create_dir(&root).unwrap();
-    let first = root.join("first.json");
-    let second = root.join("second.csv");
+    let root = tempfile::tempdir().unwrap();
+    let first = root.path().join("first.json");
+    let second = root.path().join("second.csv");
     std::fs::write(&first, "{}").unwrap();
     std::fs::write(&second, "a\n1\n").unwrap();
     let first_canonical = first.canonicalize().unwrap();
@@ -189,7 +187,7 @@ fn picker_grants_are_purpose_scoped_consumed_replaced_and_expiring() {
         &second_canonical,
         now + PICK_GRANT_TTL
     ));
-    std::fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 
 #[test]
@@ -273,11 +271,12 @@ fn non_utf8_dropped_paths_are_reported_instead_of_counted_as_unsupported() {
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;
 
-    let root = std::env::temp_dir().join(format!("trivium-drop-encoding-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir(&root).unwrap();
-    let valid = root.join("valid.csv");
+    let root = tempfile::tempdir().unwrap();
+    let valid = root.path().join("valid.csv");
     std::fs::write(&valid, "id\n1\n").unwrap();
-    let invalid = root.join(OsString::from_vec(b"bad-\xff.csv".to_vec()));
+    let invalid = root
+        .path()
+        .join(OsString::from_vec(b"bad-\xff.csv".to_vec()));
     let drops = DroppedSources::default();
     let position = tauri::PhysicalPosition::new(0., 0.);
     let hover = drops.event(&DragDropEvent::Enter {
@@ -314,5 +313,5 @@ fn non_utf8_dropped_paths_are_reported_instead_of_counted_as_unsupported() {
         .offered
         .as_ref()
         .is_some_and(|offer| { offer.id == batch && offer.files.len() == 1 }));
-    std::fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }

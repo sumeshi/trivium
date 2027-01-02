@@ -24,8 +24,8 @@ webkit2gtk = "2"
 serde_json.workspace = true
 tauri-build = { version = "2", features = [] }
 
-# Release settings live in the workspace root Cargo.toml. Keeping a second
-# profile here makes Cargo warn that the non-root profile is ignored.
+[dev-dependencies]
+tempfile.workspace = true
 
 [features]
 default = []

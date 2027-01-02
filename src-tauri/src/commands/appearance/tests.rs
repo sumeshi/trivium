@@ -1,21 +1,8 @@
 use super::*;
 use image::{Rgb, RgbImage, Rgba, RgbaImage};
 
-struct Directory(PathBuf);
-impl Directory {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("trivium-wallpaper-test-{}", Uuid::new_v4()));
-        fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-    fn managed(&self) -> PathBuf {
-        self.0.join("appearance").join(MANAGED_NAME)
-    }
-}
-impl Drop for Directory {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn managed(directory: &tempfile::TempDir) -> PathBuf {
+    directory.path().join("appearance").join(MANAGED_NAME)
 }
 
 fn fixture(format: ImageFormat) -> Vec<u8> {
@@ -251,15 +238,15 @@ fn lossy_lossless_and_extended_webp_still_accept_bounded_metadata() {
 
 #[test]
 fn failed_import_keeps_the_previous_copy_and_never_changes_the_source() {
-    let directory = Directory::new();
-    let source = directory.0.join("selected.webp");
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("selected.webp");
     let original = fixture(ImageFormat::WebP);
     fs::write(&source, &original).unwrap();
-    let path = directory.managed();
+    let path = managed(&directory);
     let response = import_file(&path, &source).unwrap();
     assert_eq!(fs::read(&source).unwrap(), original);
     let saved = fs::read(&path).unwrap();
-    let wrong = directory.0.join("other.json");
+    let wrong = directory.path().join("other.json");
     fs::write(&wrong, b"{}").unwrap();
     let invalid = import_file(&path, &wrong).unwrap_err();
     assert!(matches!(invalid, WallpaperImportError::Source { .. }));
@@ -291,14 +278,14 @@ fn picker_denial_is_reported_as_a_source_error() {
 
 #[test]
 fn oversized_files_are_refused_without_reading_them_into_memory() {
-    let directory = Directory::new();
-    let source = directory.0.join("oversized.png");
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("oversized.png");
     fs::File::create(&source)
         .unwrap()
         .set_len(MAX_BYTES as u64 + 1)
         .unwrap();
     assert!(read_bounded(&source).err().unwrap().contains("16 MiB"));
-    assert!(!directory.managed().exists());
+    assert!(!managed(&directory).exists());
     let mut buffer = BoundedBuffer::default();
     buffer.bytes.resize(MAX_BYTES, 0);
     assert!(buffer.write_all(&[1]).is_err());
@@ -308,31 +295,31 @@ fn oversized_files_are_refused_without_reading_them_into_memory() {
 
 #[test]
 fn managed_copy_is_profile_local_and_corruption_is_not_forwarded_to_the_webview() {
-    let first = Directory::new();
-    let other = Directory::new();
-    let source = first.0.join("selected.png");
+    let first = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let source = first.path().join("selected.png");
     fs::write(&source, fixture(ImageFormat::Png)).unwrap();
-    import_file(&first.managed(), &source).unwrap();
-    assert!(load_file(&other.managed()).unwrap().is_none());
-    fs::write(first.managed(), b"not an image").unwrap();
-    assert!(load_file(&first.managed()).is_err());
+    import_file(&managed(&first), &source).unwrap();
+    assert!(load_file(&managed(&other)).unwrap().is_none());
+    fs::write(managed(&first), b"not an image").unwrap();
+    assert!(load_file(&managed(&first)).is_err());
 }
 
 #[cfg(unix)]
 #[test]
 fn managed_directory_cannot_redirect_reads_or_deletion_outside_the_profile() {
-    let profile = Directory::new();
-    let elsewhere = Directory::new();
-    let source = profile.0.join("selected.png");
+    let profile = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let source = profile.path().join("selected.png");
     let original = fixture(ImageFormat::Png);
     fs::write(&source, &original).unwrap();
-    let external = elsewhere.0.join(MANAGED_NAME);
+    let external = elsewhere.path().join(MANAGED_NAME);
     fs::write(&external, &original).unwrap();
-    std::os::unix::fs::symlink(&elsewhere.0, profile.0.join("appearance")).unwrap();
-    assert!(load_file(&profile.managed()).is_err());
-    assert!(clear_file(&profile.managed()).is_err());
+    std::os::unix::fs::symlink(elsewhere.path(), profile.path().join("appearance")).unwrap();
+    assert!(load_file(&managed(&profile)).is_err());
+    assert!(clear_file(&managed(&profile)).is_err());
     assert!(matches!(
-        import_file(&profile.managed(), &source),
+        import_file(&managed(&profile), &source),
         Err(WallpaperImportError::Other(_))
     ));
     assert_eq!(fs::read(external).unwrap(), original);
@@ -343,10 +330,10 @@ fn managed_directory_cannot_redirect_reads_or_deletion_outside_the_profile() {
 #[test]
 fn created_wallpaper_directory_and_copy_are_private() {
     use std::os::unix::fs::PermissionsExt;
-    let directory = Directory::new();
-    let source = directory.0.join("selected.png");
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("selected.png");
     fs::write(&source, fixture(ImageFormat::Png)).unwrap();
-    let path = directory.managed();
+    let path = managed(&directory);
     import_file(&path, &source).unwrap();
     assert_eq!(
         fs::metadata(path.parent().unwrap())

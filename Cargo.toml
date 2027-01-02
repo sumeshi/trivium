@@ -10,6 +10,7 @@ polars = { version = "0.55.2", default-features = false, features = ["parquet", 
 serde = { version = "1.0", features = ["derive"] }
 # Update alongside the patch-specific number constructor in strict_json.rs.
 serde_json = { version = "=1.0.157", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
+tempfile = "3.27"
 thiserror = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 

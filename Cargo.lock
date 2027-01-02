@@ -5871,6 +5871,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-fs",
+ "tempfile",
  "trivium-engine",
  "uuid",
  "webkit2gtk",

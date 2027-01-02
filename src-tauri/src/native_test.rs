@@ -258,28 +258,21 @@ mod tests {
     }
 
     struct TestWorkspace {
-        root: PathBuf,
+        root: tempfile::TempDir,
         app_data: PathBuf,
     }
 
     impl TestWorkspace {
         fn new() -> Self {
-            let root =
-                std::env::temp_dir().join(format!("trivium-native-test-{}", uuid::Uuid::new_v4()));
-            let app_data = root.join("data").join(NATIVE_TEST_IDENTIFIER);
+            let root = tempfile::tempdir().unwrap();
+            let app_data = root.path().join("data").join(NATIVE_TEST_IDENTIFIER);
             fs::create_dir_all(&app_data).unwrap();
             fs::write(
-                root.join(NATIVE_WORKSPACE_MARKER),
+                root.path().join(NATIVE_WORKSPACE_MARKER),
                 NATIVE_WORKSPACE_MARKER_TEXT,
             )
             .unwrap();
             Self { root, app_data }
-        }
-    }
-
-    impl Drop for TestWorkspace {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.root);
         }
     }
 
@@ -304,7 +297,7 @@ mod tests {
     #[test]
     fn app_data_isolation_requires_a_marked_workspace_and_matching_layout() {
         let missing_marker = TestWorkspace::new();
-        fs::remove_file(missing_marker.root.join(NATIVE_WORKSPACE_MARKER)).unwrap();
+        fs::remove_file(missing_marker.root.path().join(NATIVE_WORKSPACE_MARKER)).unwrap();
         assert!(app_data_root(
             NATIVE_TEST_IDENTIFIER,
             Some(missing_marker.app_data.as_os_str())
@@ -313,7 +306,7 @@ mod tests {
 
         let invalid_marker = TestWorkspace::new();
         fs::write(
-            invalid_marker.root.join(NATIVE_WORKSPACE_MARKER),
+            invalid_marker.root.path().join(NATIVE_WORKSPACE_MARKER),
             "not the marker",
         )
         .unwrap();
@@ -331,7 +324,11 @@ mod tests {
         assert!(app_data_root(NATIVE_TEST_IDENTIFIER, Some(with_parent.as_os_str())).is_err());
 
         let wrong_parent = TestWorkspace::new();
-        let misplaced = wrong_parent.root.join("other").join(NATIVE_TEST_IDENTIFIER);
+        let misplaced = wrong_parent
+            .root
+            .path()
+            .join("other")
+            .join(NATIVE_TEST_IDENTIFIER);
         fs::create_dir_all(&misplaced).unwrap();
         assert!(app_data_root(NATIVE_TEST_IDENTIFIER, Some(misplaced.as_os_str())).is_err());
 
@@ -352,31 +349,23 @@ mod tests {
         use std::os::unix::fs::symlink;
 
         let workspace = TestWorkspace::new();
-        let alias = workspace.root.with_file_name(format!(
-            "trivium-native-test-alias-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let external = tempfile::tempdir().unwrap();
+        let alias = external.path().join("alias");
         symlink(&workspace.root, &alias).unwrap();
         let aliased_root = alias.join("data").join(NATIVE_TEST_IDENTIFIER);
         assert!(app_data_root(NATIVE_TEST_IDENTIFIER, Some(aliased_root.as_os_str())).is_err());
         fs::remove_file(&alias).unwrap();
 
         let linked = TestWorkspace::new();
-        let target = std::env::temp_dir().join(format!(
-            "trivium-native-test-target-{}",
-            uuid::Uuid::new_v4()
-        ));
-        fs::create_dir_all(&target).unwrap();
         fs::remove_dir(&linked.app_data).unwrap();
-        symlink(&target, &linked.app_data).unwrap();
+        symlink(external.path(), &linked.app_data).unwrap();
         assert!(app_data_root(NATIVE_TEST_IDENTIFIER, Some(linked.app_data.as_os_str())).is_err());
         fs::remove_file(&linked.app_data).unwrap();
-        let _ = fs::remove_dir_all(&target);
 
         let marker_link = TestWorkspace::new();
-        let marker_target = marker_link.root.join("marker-target");
+        let marker_target = marker_link.root.path().join("marker-target");
         fs::write(&marker_target, NATIVE_WORKSPACE_MARKER_TEXT).unwrap();
-        let marker = marker_link.root.join(NATIVE_WORKSPACE_MARKER);
+        let marker = marker_link.root.path().join(NATIVE_WORKSPACE_MARKER);
         fs::remove_file(&marker).unwrap();
         symlink(&marker_target, &marker).unwrap();
         assert!(app_data_root(

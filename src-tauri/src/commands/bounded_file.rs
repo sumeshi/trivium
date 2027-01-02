@@ -130,24 +130,7 @@ mod tests {
     use super::*;
     use std::fs;
     use std::io::{self, Cursor};
-    use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use uuid::Uuid;
-
-    struct Directory(PathBuf);
-    impl Directory {
-        fn new() -> Self {
-            let path =
-                std::env::temp_dir().join(format!("trivium-bounded-text-{}", Uuid::new_v4()));
-            fs::create_dir(&path).unwrap();
-            Self(path)
-        }
-    }
-    impl Drop for Directory {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
 
     #[test]
     fn imports_use_the_engine_limits_and_reject_unknown_kinds() {
@@ -158,8 +141,8 @@ mod tests {
 
     #[test]
     fn pattern_import_accepts_the_exact_engine_limit_and_rejects_one_more_byte() {
-        let directory = Directory::new();
-        let path = directory.0.join("pattern.json");
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("pattern.json");
         let mut definition = br#"{"id":"boundary","name":"Boundary","pattern":"alpha"}"#.to_vec();
         definition.resize(MAX_FORMAT_BYTES, b' ');
         fs::write(&path, &definition).unwrap();
@@ -175,8 +158,8 @@ mod tests {
 
     #[test]
     fn text_preserves_unicode_and_accepts_a_utf8_bom() {
-        let directory = Directory::new();
-        let path = directory.0.join("theme.json");
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("theme.json");
         fs::write(&path, "\u{feff}{\"name\":\"紫\"}").unwrap();
         assert_eq!(
             read_text(&path, ImportTextKind::Theme).unwrap(),
@@ -190,13 +173,13 @@ mod tests {
 
     #[test]
     fn file_limit_counts_encoded_bytes_and_rejects_directories() {
-        let directory = Directory::new();
-        let path = directory.0.join("theme.json");
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("theme.json");
         fs::write(&path, "界".repeat(21_846)).unwrap();
         assert!(read_text(&path, ImportTextKind::Theme)
             .unwrap_err()
             .contains("64 KiB"));
-        assert!(read_text(&directory.0, ImportTextKind::Theme).is_err());
+        assert!(read_text(directory.path(), ImportTextKind::Theme).is_err());
         assert!(read_text(&path, ImportTextKind::Pattern).is_ok());
     }
 
@@ -218,12 +201,12 @@ mod tests {
 
     #[test]
     fn text_import_requires_a_selected_file_except_for_managed_theme_profiles() {
-        let directory = Directory::new();
-        let app_data = directory.0.join("managed");
+        let directory = tempfile::tempdir().unwrap();
+        let app_data = directory.path().join("managed");
         let themes = app_data.join("themes");
         fs::create_dir_all(&themes).unwrap();
         let profile = themes.join("saved.json");
-        let outside = directory.0.join("unselected.json");
+        let outside = directory.path().join("unselected.json");
         fs::write(&profile, "{}").unwrap();
         fs::write(&outside, "private fixture").unwrap();
         assert!(authorize_import(&outside, ImportTextKind::Theme, &app_data, |_| false).is_err());
@@ -258,11 +241,11 @@ mod tests {
     #[test]
     fn managed_theme_import_rejects_symlinks_to_files_and_directories_outside_the_catalog() {
         use std::os::unix::fs::symlink;
-        let directory = Directory::new();
-        let app_data = directory.0.join("managed");
+        let directory = tempfile::tempdir().unwrap();
+        let app_data = directory.path().join("managed");
         let themes = app_data.join("themes");
         fs::create_dir_all(&themes).unwrap();
-        let outside = directory.0.join("outside.json");
+        let outside = directory.path().join("outside.json");
         fs::write(&outside, "private fixture").unwrap();
         let linked_profile = themes.join("linked.json");
         symlink(&outside, &linked_profile).unwrap();
@@ -271,7 +254,7 @@ mod tests {
         );
         fs::remove_file(&linked_profile).unwrap();
         fs::remove_dir(&themes).unwrap();
-        symlink(&directory.0, &themes).unwrap();
+        symlink(directory.path(), &themes).unwrap();
         assert!(authorize_import(
             &themes.join("outside.json"),
             ImportTextKind::Theme,

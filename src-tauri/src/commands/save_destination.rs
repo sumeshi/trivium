@@ -300,7 +300,8 @@ mod tests {
     fn save_authorization_is_exact_scoped_and_consumed_once() {
         let grants = SaveDestinations::default();
         let case = Some(Uuid::new_v4());
-        let file = std::env::temp_dir().join(format!("trivium-output-{}.csv", Uuid::new_v4()));
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("output.csv");
         let path = file.to_str().unwrap();
         grants.remember(Approval {
             kind: SaveKind::Project,
@@ -384,9 +385,8 @@ mod tests {
     fn abandoned_save_approvals_expire_are_bounded_and_can_be_forgotten() {
         let grants = SaveDestinations::default();
         let now = Instant::now();
-        let folder = std::env::temp_dir().join(format!("trivium-approval-{}", Uuid::new_v4()));
-        std::fs::create_dir(&folder).unwrap();
-        let path_buf = folder.join("output.csv");
+        let folder = tempfile::tempdir().unwrap();
+        let path_buf = folder.path().join("output.csv");
         let path = path_buf.to_str().unwrap();
         let selection = || SelectedOutput::capture(Path::new(path)).unwrap();
         let approval = |kind: SaveKind, project: Option<Uuid>, created_at: Instant| Approval {
@@ -420,7 +420,7 @@ mod tests {
         assert!(grants.take_at(SaveKind::Project, None, path, now).is_ok());
 
         for index in 0..MAX_APPROVALS + 2 {
-            let unique_buf = folder.join(format!("output-{index}.csv"));
+            let unique_buf = folder.path().join(format!("output-{index}.csv"));
             let unique = unique_buf.to_str().unwrap();
             grants.remember_at(
                 Approval {
@@ -439,19 +439,18 @@ mod tests {
             .iter()
             .any(|grant| grant.path.ends_with("output-0.csv")));
         drop(approvals);
-        std::fs::remove_dir_all(folder).unwrap();
+        folder.close().unwrap();
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn parked_save_approvals_do_not_retain_open_descriptors() {
         let grants = SaveDestinations::default();
-        let folder = std::env::temp_dir().join(format!("trivium-save-fd-{}", Uuid::new_v4()));
-        std::fs::create_dir(&folder).unwrap();
+        let folder = tempfile::tempdir().unwrap();
         let canonical_folder = std::fs::canonicalize(&folder).unwrap();
         let now = Instant::now();
         for index in 0..MAX_APPROVALS {
-            let file = folder.join(format!("output-{index}.csv"));
+            let file = folder.path().join(format!("output-{index}.csv"));
             std::fs::write(&file, b"output").unwrap();
             let path = file.to_str().unwrap().to_owned();
             grants.remember_at(
@@ -475,7 +474,7 @@ mod tests {
             retained.is_empty(),
             "parked approvals retained open descriptors: {retained:?}"
         );
-        std::fs::remove_dir_all(folder).unwrap();
+        folder.close().unwrap();
     }
 
     #[test]

@@ -131,7 +131,8 @@ mod tests {
 
     #[test]
     fn preference_files_are_bounded_and_selected_by_key() {
-        let directory = std::env::temp_dir().join(format!("trivium-prefs-{}", Uuid::new_v4()));
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("prefs");
         let key = Preference::TableTextSize;
         assert!(serde_json::from_str::<Preference>(r#""extra.json""#).is_err());
         assert!(read(&directory, key).unwrap().is_none());
@@ -151,7 +152,7 @@ mod tests {
         )
         .unwrap();
         assert!(read(&directory, key).is_err());
-        fs::remove_dir_all(directory).unwrap();
+        root.close().unwrap();
     }
 
     #[cfg(unix)]
@@ -159,7 +160,8 @@ mod tests {
     fn preference_root_symlink_is_allowed_while_child_links_still_fail() {
         use std::os::unix::fs::symlink;
 
-        let base = std::env::temp_dir().join(format!("trivium-prefs-link-{}", Uuid::new_v4()));
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path();
         let real = base.join("data");
         let linked = base.join("linked");
         fs::create_dir_all(&real).unwrap();
@@ -189,7 +191,7 @@ mod tests {
         );
 
         fs::remove_file(&linked).unwrap();
-        fs::remove_dir_all(&base).unwrap();
+        root.close().unwrap();
     }
 
     #[cfg(unix)]
@@ -197,7 +199,8 @@ mod tests {
     fn new_preference_directories_and_files_are_private() {
         use std::os::unix::fs::PermissionsExt;
 
-        let directory = std::env::temp_dir().join(format!("trivium-prefs-mode-{}", Uuid::new_v4()));
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("prefs");
         write(&directory, Preference::TableTextSize, "90").unwrap();
         let directory_mode = fs::metadata(&directory).unwrap().permissions().mode() & 0o777;
         let file_mode = fs::metadata(directory.join("table-text-size.json"))
@@ -207,6 +210,6 @@ mod tests {
             & 0o777;
         assert_eq!(directory_mode, 0o700);
         assert_eq!(file_mode, 0o600);
-        fs::remove_dir_all(directory).unwrap();
+        root.close().unwrap();
     }
 }
