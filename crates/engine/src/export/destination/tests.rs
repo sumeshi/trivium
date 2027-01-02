@@ -56,7 +56,9 @@ fn a_directory_is_never_an_output_file_even_with_overwrite_consent() {
 fn existing_outputs_require_a_complete_source_check_but_new_files_do_not() {
     use crate::ops::projects::{create_project, CreateProjectPayload};
     let fixture = Fixture::new(false);
-    let source = fixture.root.path().join("source.csv");
+    let folder = fixture.root.path().join("logs");
+    fs::create_dir(&folder).unwrap();
+    let source = folder.join("source.csv");
     fs::write(&source, "id,value\n1,original evidence\n").unwrap();
     let project = create_project(
         &fixture.store,
@@ -90,6 +92,14 @@ fn existing_outputs_require_a_complete_source_check_but_new_files_do_not() {
     let moved = fixture.root.path().join("moved.csv");
     fs::rename(&source, &moved).unwrap();
     assert!(validate_destination(&output, &fixture.store, true).is_ok());
+    fs::create_dir(&source).unwrap();
+    assert!(validate_destination(&output, &fixture.store, true).is_ok());
+    fs::remove_dir(&source).unwrap();
+    fs::remove_dir(&folder).unwrap();
+    fs::write(&folder, "now a file").unwrap();
+    assert!(validate_destination(&output, &fixture.store, true).is_ok());
+    fs::remove_file(&folder).unwrap();
+    fs::create_dir(&folder).unwrap();
     fs::write(&source, "replacement").unwrap();
     assert!(validate_destination(&moved, &fixture.store, true)
         .unwrap_err()

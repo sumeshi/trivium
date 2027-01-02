@@ -189,7 +189,7 @@ fn existing_output(output: &Path, store: &ProjectsStore) -> Result<Option<Source
                 pending.push(entry.context("failed to inspect managed entry")?.path());
             }
         } else if metadata.is_file()
-            && same_file_if_present(&path, &destination)
+            && same_regular_file(&path, &metadata, &destination)
                 .context("failed to inspect managed file identity")?
         {
             return Err(managed_error());
@@ -229,10 +229,23 @@ fn matches_original_source(
             continue;
         };
         let source = Path::new(&source);
-        if identity.as_deref() == Some(evidence_id)
-            || matches_managed_path(path, source, false)
-            || same_file_if_present(source, destination)?
-        {
+        if identity.as_deref() == Some(evidence_id) || matches_managed_path(path, source, false) {
+            return Ok(true);
+        }
+        // A moved source's old path can now be a directory or have a file as an ancestor.
+        let metadata = match fs::metadata(source) {
+            Ok(metadata) => metadata,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                continue
+            }
+            Err(error) => return Err(error.into()),
+        };
+        if metadata.is_file() && same_regular_file(source, &metadata, destination)? {
             return Ok(true);
         }
     }
@@ -260,20 +273,21 @@ fn regular_file_identity(path: &Path) -> io::Result<RegularFile> {
     same_file::Handle::from_path(path)
 }
 
-fn same_file_if_present(path: &Path, destination: &RegularFile) -> io::Result<bool> {
-    let file = match regular_file_identity(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error),
-    };
+fn same_regular_file(
+    _path: &Path,
+    _file: &fs::Metadata,
+    destination: &RegularFile,
+) -> io::Result<bool> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        Ok(file.dev() == destination.dev() && file.ino() == destination.ino())
+        Ok(_file.dev() == destination.dev() && _file.ino() == destination.ino())
     }
     #[cfg(not(unix))]
-    {
-        Ok(&file == destination)
+    match same_file::Handle::from_path(_path) {
+        Ok(file) => Ok(&file == destination),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
     }
 }
 
