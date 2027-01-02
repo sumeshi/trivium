@@ -14,13 +14,23 @@ def verify_export_focus(web, report: dict) -> None:
       window.addEventListener('keydown',window.__exportFocusCapture,true);
       window.addEventListener('keydown',window.__exportFocusListener);""")
     try:
+        web.script("""document.querySelector('.export-dialog input[value="filtered"]').focus();""")
+        web.press("\ue012")
+        web.press("\ue004")
+        web.press("\ue014")
+        assert web.script("""
+          const dialog = document.querySelector('.export-dialog');
+          const choices = [...dialog.querySelectorAll('input[type=radio]:checked')];
+          return choices.length === 2 && choices[0].value === 'all'
+            && choices[1].value === 'visible' && document.activeElement === choices[1];
+        """), "Arrows change one export option and Tab moves between Rows and Columns"
         focused = set()
         for modifier in [None, "shift"]:
             for _ in range(12):
                 web.press("\ue004", modifier=modifier)
                 assert web.script("return document.querySelector('.export-dialog').contains(document.activeElement);"), "Tab must not reach the background table"
                 focused.add(web.script("return [...document.querySelectorAll('.export-dialog button,.export-dialog input')].indexOf(document.activeElement);"))
-        assert web.script("return window.__exportFocusObserved.tabs;") == 24, "Every Tab must reach the owned WebView"
+        assert web.script("return window.__exportFocusObserved.tabs;") == 25, "Every Tab must reach the owned WebView"
         assert len(focused) > 2, "Real Tab input must move among dialog controls"
         assert web.script("return window.__exportFocusKeys;") == 0, "Export keyboard input leaked into workspace shortcuts"
         web.press("\ue00c")

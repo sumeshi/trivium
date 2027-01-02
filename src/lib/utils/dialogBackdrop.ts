@@ -48,6 +48,24 @@ export function dialogControls(dialog: HTMLElement) {
   return [...dialog.querySelectorAll<HTMLElement>(controls)].filter(canTab);
 }
 
+// Let the browser handle tab order inside the dialog, including radio groups.
+export function handleDialogKey(event: KeyboardEvent, dialog: HTMLElement, dismiss: () => void) {
+  event.stopPropagation();
+  if (event.defaultPrevented) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    dismiss();
+    return;
+  }
+  if (!isTabKey(event) || event.altKey || event.ctrlKey || event.metaKey) return;
+  const stops = dialogControls(dialog);
+  const active = document.activeElement as HTMLElement;
+  if (stops.includes(active) && active !== (event.shiftKey ? stops[0] : stops.at(-1))) return;
+  event.preventDefault();
+  const next = event.shiftKey ? stops.at(-1) : stops[0];
+  (next ?? dialog).focus({ preventScroll: true });
+}
+
 export function cycleDialogFocus(dialog: HTMLElement, backwards: boolean) {
   // Stop at the next control without measuring the rest of a long list.
   const accepts = (node: Node) => node !== dialog && node instanceof HTMLElement && node.matches(controls) && canTab(node);

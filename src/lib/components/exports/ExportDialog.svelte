@@ -2,8 +2,7 @@
   import { incompleteParents } from '../../columns/jsonParents';
   import PanelHeader from '../PanelHeader.svelte';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
-  import { dialogControls, dismissOnBackdrop } from '../../utils/dialogBackdrop';
-  import { isTabKey } from '../../utils/keyboard';
+  import { dismissOnBackdrop, handleDialogKey } from '../../utils/dialogBackdrop';
   import type { ExportOptions, ExportSnapshot } from '../../table/state';
 
   export let snapshot: ExportSnapshot;
@@ -45,30 +44,7 @@
     if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
   });
 
-  const keyboard = (event: KeyboardEvent) => {
-    event.stopPropagation();
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      dispatch('close');
-      return;
-    }
-    if ((!isTabKey(event) && event.keyCode !== 9) || event.altKey || event.ctrlKey || event.metaKey) return;
-    const controls = dialogControls(dialogEl);
-    const first = controls[0], last = controls.at(-1);
-    if (!first || !last) {
-      event.preventDefault();
-      dialogEl.focus({ preventScroll: true });
-    } else if (!controls.includes(document.activeElement as HTMLElement)) {
-      event.preventDefault();
-      (event.shiftKey ? last : first).focus({ preventScroll: true });
-    } else if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus({ preventScroll: true });
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus({ preventScroll: true });
-    }
-  };
+  const keyboard = (event: KeyboardEvent) => handleDialogKey(event, dialogEl, () => dispatch('close'));
 
   const submit = () => {
     if (!canExport) return;
@@ -98,16 +74,16 @@
         <legend>Rows</legend>
         <div class="export-options">
           <label class="export-option">
-            <input type="radio" value="all" bind:group={scope} />
+            <input type="radio" name="export-rows" value="all" bind:group={scope} />
             <span>All rows ({snapshot.totalRows.toLocaleString()})</span>
           </label>
           <label class="export-option">
-            <input type="radio" value="filtered" bind:group={scope} />
+            <input type="radio" name="export-rows" value="filtered" bind:group={scope} />
             <span>Current results ({snapshot.totalFilteredRows.toLocaleString()})</span>
           </label>
           <label class="export-option" class:disabled={snapshot.selectedCount === 0}>
             <input
-              type="radio"
+              type="radio" name="export-rows"
               value="selected"
               bind:group={scope}
               disabled={snapshot.selectedCount === 0}
@@ -121,11 +97,11 @@
         <legend>Columns</legend>
         <div class="export-options">
           <label class="export-option">
-            <input type="radio" value="all" bind:group={columnMode} />
+            <input type="radio" name="export-columns" value="all" bind:group={columnMode} />
             <span>All data columns</span>
           </label>
           <label class="export-option">
-            <input type="radio" value="visible" bind:group={columnMode} />
+            <input type="radio" name="export-columns" value="visible" bind:group={columnMode} />
             <span>Visible columns ({snapshot.visibleColumns.length})</span>
           </label>
           {#if jsonParentLabels.length}

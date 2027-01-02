@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createEventDispatcher, onMount } from 'svelte';
-  import { isTabKey } from '../../utils/keyboard';
+  import { handleDialogKey } from '../../utils/dialogBackdrop';
 
   export let names: string[];
   const dispatch = createEventDispatcher<{ cancel: void; confirm: void }>();
@@ -9,18 +9,7 @@
 
   onMount(() => cancelButton?.focus());
 
-  const keyboard = (event: KeyboardEvent) => {
-    event.stopPropagation();
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      dispatch('cancel');
-    } else if (isTabKey(event)) {
-      const controls = [...dialog.querySelectorAll<HTMLElement>('button, [tabindex="0"]')];
-      const first = controls[0], last = controls.at(-1);
-      if (event.shiftKey && document.activeElement === first && last) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && document.activeElement === last && first) { event.preventDefault(); first.focus(); }
-    }
-  };
+  const keyboard = (event: KeyboardEvent) => handleDialogKey(event, dialog, () => dispatch('cancel'));
 </script>
 
 <div class="dialog-backdrop delete-project-backdrop">
