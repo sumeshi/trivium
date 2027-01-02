@@ -119,14 +119,11 @@ impl Fixture {
         export_project(
             &self.store,
             ExportProjectPayload {
-                project_id: self.id,
-                destination: destination.to_string_lossy().into(),
-                allow_overwrite: false,
                 scope: Some("filtered".into()),
                 spec: spec.clone(),
                 columns: Some(vec![self.col("label")]),
-                row_indices: None,
                 include_annotations: Some(false),
+                ..common::export_payload(self.id, &destination)
             },
         )
         .unwrap();
@@ -151,10 +148,6 @@ fn group(kind: GroupKind, children: Vec<Node>) -> Node {
     Node::Group(Group { kind, children })
 }
 
-fn ids(response: &QueryRowsResponse) -> Vec<usize> {
-    response.rows.iter().map(|row| row.row_index).collect()
-}
-
 fn assert_projection(expected: &[String]) {
     let mut actual = last_column_read_projection();
     let mut expected = expected.to_vec();
@@ -167,7 +160,7 @@ fn assert_projection(expected: &[String]) {
 
 fn compare_fresh(fixture: &Fixture, spec: &QuerySpec, expected: &[usize]) {
     let cached = fixture.query(spec);
-    assert_eq!(ids(&cached), expected);
+    assert_eq!(common::row_ids(&cached), expected);
     clear_result_cache();
     let fresh = fixture.query(spec);
     assert_eq!(
@@ -178,7 +171,7 @@ fn compare_fresh(fixture: &Fixture, spec: &QuerySpec, expected: &[usize]) {
 
 fn assert_contracts(fixture: &Fixture, spec: &QuerySpec, expected: &[usize]) {
     let cached = fixture.query(spec);
-    assert_eq!(ids(&cached), expected);
+    assert_eq!(common::row_ids(&cached), expected);
     assert_eq!(cached.total_filtered_rows, expected.len());
     for row in 0..cached.total_rows {
         let found = fixture.locate(row, spec);
@@ -571,7 +564,7 @@ fn json_numeric_refinements_preserve_exact_decimals_null_missing_and_cell_text()
     assert_eq!(f.locate(3, &spec).total_filtered_rows, 4);
     assert_projection(&[f.col("n")]);
     let page = f.query(&spec);
-    assert_eq!(ids(&page), [0, 1, 2, 3]);
+    assert_eq!(common::row_ids(&page), [0, 1, 2, 3]);
     let note = f.col("note");
     let n = f.col("n");
     assert_eq!(page.rows[0].cells[&note].kind, "null");

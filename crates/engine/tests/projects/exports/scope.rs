@@ -19,7 +19,7 @@ use trivium_engine::ops::projects::{self, CreateProjectPayload};
 use trivium_engine::ops::rows::{QueryFilters, QuerySpec};
 use trivium_engine::store::ProjectsStore;
 
-use crate::common;
+use crate::common::{self, column_index, read_csv};
 
 static EXPORT_HOOK_LOCK: Mutex<()> = Mutex::new(());
 
@@ -75,37 +75,6 @@ fn export_rows(store: &ProjectsStore, payload: ExportProjectPayload) -> ExportRe
     export_project(store, payload).expect("export failed")
 }
 
-fn read_csv(path: &Path) -> (Vec<String>, Vec<Vec<String>>) {
-    let mut reader = csv::ReaderBuilder::new()
-        .has_headers(true)
-        .from_path(path)
-        .expect("failed to open export");
-    let headers = reader
-        .headers()
-        .expect("failed to read header")
-        .iter()
-        .map(str::to_string)
-        .collect();
-    let rows = reader
-        .records()
-        .map(|record| {
-            record
-                .expect("failed to read record")
-                .iter()
-                .map(str::to_string)
-                .collect()
-        })
-        .collect();
-    (headers, rows)
-}
-
-fn column_index(headers: &[String], name: &str) -> usize {
-    headers
-        .iter()
-        .position(|header| header == name)
-        .unwrap_or_else(|| panic!("column not found: {name}"))
-}
-
 #[test]
 fn selected_scope_uses_query_order_and_drops_duplicates() {
     let (directory, store) = common::workspace();
@@ -115,21 +84,17 @@ fn selected_scope_uses_query_order_and_drops_duplicates() {
     let id_column = common::id(&ids, "id");
 
     let query = common::query(&store, id, search_spec(id_column.clone()));
-    let result_order: Vec<usize> = query.rows.iter().map(|row| row.row_index).collect();
-    assert_eq!(result_order, vec![4, 2, 0]);
+    assert_eq!(common::row_ids(&query), vec![4, 2, 0]);
 
     let destination = root.join("selected.csv");
     let result = export_rows(
         &store,
         ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: destination.to_string_lossy().to_string(),
             scope: Some("selected".to_string()),
             spec: search_spec(id_column.clone()),
             columns: Some(vec![id_column]),
             row_indices: Some(vec![2, 0, 2]),
-            include_annotations: None,
+            ..common::export_payload(id, &destination)
         },
     );
     let (headers, exported) = read_csv(&destination);
@@ -288,15 +253,11 @@ fn selected_scope_rejects_rows_outside_the_applied_result() {
     let error = export_project(
         &store,
         ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: destination.to_string_lossy().to_string(),
             scope: Some("selected".to_string()),
             spec: search_spec(id_column),
-            columns: None,
             // Row 1 is "beta" and is not in the "alpha" result.
             row_indices: Some(vec![0, 1]),
-            include_annotations: None,
+            ..common::export_payload(id, &destination)
         },
     )
     .expect_err("a selection outside the applied result must fail");
@@ -356,14 +317,10 @@ fn filtered_scope_matches_query_row_ids_order_and_count() {
     let result = export_rows(
         &store,
         ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: destination.to_string_lossy().to_string(),
             scope: Some("filtered".to_string()),
             spec: search_spec(id_column.clone()),
             columns: Some(vec![id_column]),
-            row_indices: None,
-            include_annotations: None,
+            ..common::export_payload(id, &destination)
         },
     );
     let (headers, exported) = read_csv(&destination);
@@ -492,13 +449,8 @@ fn destination_equal_to_source_evidence_is_always_rejected() {
             &store,
             ExportProjectPayload {
                 allow_overwrite,
-                project_id: id,
-                destination: path.to_string_lossy().to_string(),
                 scope: Some("all".to_string()),
-                spec: QuerySpec::default(),
-                columns: None,
-                row_indices: None,
-                include_annotations: None,
+                ..common::export_payload(id, &path)
             },
         )
         .expect_err("replacing the source is never allowed");
@@ -668,13 +620,8 @@ fn late_cancellation_or_source_change_preserves_the_destination() {
             &store,
             ExportProjectPayload {
                 allow_overwrite: true,
-                project_id: id,
-                destination: destination.to_string_lossy().into_owned(),
                 scope: Some("all".into()),
-                spec: QuerySpec::default(),
-                columns: None,
-                row_indices: None,
-                include_annotations: None,
+                ..common::export_payload(id, &destination)
             },
             &job,
         )

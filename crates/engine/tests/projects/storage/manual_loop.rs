@@ -20,7 +20,7 @@ use trivium_engine::ops::rows::{
 };
 use trivium_engine::store::ProjectsStore;
 
-use crate::common;
+use crate::common::{self, column_index, read_csv, row_ids};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/manual");
 
@@ -39,10 +39,6 @@ fn query_all(store: &ProjectsStore, id: Uuid, spec: QuerySpec) -> QueryRowsRespo
     common::page(store, id, spec, 0, 100)
 }
 
-fn row_ids(response: &QueryRowsResponse) -> Vec<usize> {
-    response.rows.iter().map(|row| row.row_index).collect()
-}
-
 fn cell_text<'a>(row: &'a trivium_engine::models::ProjectRow, id: &str) -> Option<&'a str> {
     row.cells
         .get(id)
@@ -57,37 +53,6 @@ fn cell_kind<'a>(row: &'a trivium_engine::models::ProjectRow, id: &str) -> &'a s
         .unwrap_or_else(|| panic!("missing cell for column {id}"))
         .kind
         .as_str()
-}
-
-fn read_csv(path: &Path) -> (Vec<String>, Vec<Vec<String>>) {
-    let mut reader = csv::ReaderBuilder::new()
-        .has_headers(true)
-        .from_path(path)
-        .expect("failed to open exported CSV");
-    let headers = reader
-        .headers()
-        .expect("failed to read header")
-        .iter()
-        .map(str::to_string)
-        .collect();
-    let rows = reader
-        .records()
-        .map(|record| {
-            record
-                .expect("failed to read record")
-                .iter()
-                .map(str::to_string)
-                .collect()
-        })
-        .collect();
-    (headers, rows)
-}
-
-fn column_index(headers: &[String], name: &str) -> usize {
-    headers
-        .iter()
-        .position(|header| header == name)
-        .unwrap_or_else(|| panic!("column not found: {name}; headers={headers:?}"))
 }
 
 #[test]
@@ -355,14 +320,12 @@ fn sorted_pages_selection_bulk_and_selected_export_agree() {
     let result = export_project(
         &store,
         ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: destination.to_string_lossy().to_string(),
             scope: Some("selected".to_string()),
             spec: sorted,
             columns: Some(vec![zip]),
             row_indices: Some(selection),
             include_annotations: Some(true),
+            ..common::export_payload(id, &destination)
         },
     )
     .expect("selected export failed");

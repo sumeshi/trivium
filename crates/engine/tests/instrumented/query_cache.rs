@@ -1,6 +1,6 @@
 //! T19: repeated page requests reuse resolved row ids.
 
-use crate::common;
+use crate::common::{self, row_ids};
 use std::fs;
 use trivium_engine::ops::rows::QueryFilters;
 
@@ -14,7 +14,7 @@ use trivium_engine::ops::bulk::{
 use trivium_engine::ops::projects::ProjectRequest;
 use trivium_engine::ops::rows::{
     clear_result_cache, query_project_rows, reset_resolve_count, resolve_count, result_cache_stats,
-    QueryRowsPayload, QueryRowsResponse, QuerySpec,
+    QueryRowsPayload, QuerySpec,
 };
 use trivium_engine::store::ProjectsStore;
 
@@ -45,10 +45,6 @@ fn setup_project() -> (tempfile::TempDir, ProjectsStore, Uuid) {
     let id = common::import(&store, &csv);
 
     (root, store, id)
-}
-
-fn row_ids(response: &QueryRowsResponse) -> Vec<usize> {
-    response.rows.iter().map(|row| row.row_index).collect()
 }
 
 fn update(

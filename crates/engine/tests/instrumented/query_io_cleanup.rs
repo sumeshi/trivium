@@ -1,6 +1,6 @@
 //! Query-local metadata reuse must preserve saved annotations and row ordering.
 
-use crate::common;
+use crate::common::{self, row_ids};
 use std::{fs, fs::File, sync::Arc};
 use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::ops::rows::QueryFilters;
@@ -64,10 +64,6 @@ impl Fixture {
         )
         .unwrap()
     }
-}
-
-fn row_ids(response: &QueryRowsResponse) -> Vec<usize> {
-    response.rows.iter().map(|row| row.row_index).collect()
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! T20a: the query page path reads only the requested page and columns.
 
-use crate::common;
+use crate::common::{self, row_ids};
 use std::fs;
 use trivium_engine::ops::rows::QueryFilters;
 
@@ -10,7 +10,7 @@ use trivium_engine::jobs::JobContext;
 use trivium_engine::ops::rows::{
     clear_result_cache, query_project_rows, query_project_rows_bounded,
     query_project_rows_with_projection, reset_resolve_count, resolve_count, QueryRowsPayload,
-    QueryRowsResponse, QuerySpec,
+    QuerySpec,
 };
 use trivium_engine::project_io::{
     last_column_read_projection, last_page_projection, project_full_reads, project_page_reads,
@@ -42,10 +42,6 @@ fn setup_project() -> (
     let id = common::import(&store, &csv);
     let ids = common::column_ids(&store, id);
     (root, store, id, ids)
-}
-
-fn row_ids(response: &QueryRowsResponse) -> Vec<usize> {
-    response.rows.iter().map(|row| row.row_index).collect()
 }
 
 #[test]

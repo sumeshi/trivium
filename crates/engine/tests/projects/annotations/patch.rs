@@ -3,21 +3,20 @@
 //! Clearing a flag or a memo must not delete tags and bookmarks, and saving a
 //! memo must not rewrite the flag, tags, or bookmark of other fields.
 
+use super::update_single as update;
 use crate::common;
 use std::fs;
 use std::path::PathBuf;
-use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
 
-use trivium_engine::annotation::AnnotationPatch;
-use trivium_engine::models::{FlagEntry, UpdateFlagResponse};
+use trivium_engine::models::FlagEntry;
 use trivium_engine::ops;
 use trivium_engine::ops::bulk::{bulk_preview, bulk_update, BulkAnnotatePayload};
 use trivium_engine::ops::export::{export_project, ExportProjectPayload};
 use trivium_engine::ops::flags::UpdateAnnotationPayload;
 use trivium_engine::ops::projects::{load_project, CreateProjectPayload, ProjectRequest};
-use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QuerySpec};
+use trivium_engine::ops::rows::QuerySpec;
 use trivium_engine::storage::load_flags;
 use trivium_engine::store::ProjectsStore;
 
@@ -38,30 +37,6 @@ fn setup() -> (tempfile::TempDir, ProjectsStore, Uuid) {
     (root, store, id)
 }
 
-fn update(
-    store: &ProjectsStore,
-    id: Uuid,
-    row_index: usize,
-    flag: Option<&str>,
-    memo: Option<Option<&str>>,
-    tags: Option<Vec<&str>>,
-    bookmarked: Option<bool>,
-) -> UpdateFlagResponse {
-    common::annotate(
-        store,
-        id,
-        row_index,
-        AnnotationPatch {
-            flag: flag.map(str::to_string),
-            memo: memo.map(|value| value.map(str::to_string)),
-            tags: tags.map(|values| values.into_iter().map(str::to_string).collect()),
-            bookmarked,
-            ..Default::default()
-        },
-    )
-    .expect("update_annotation failed")
-}
-
 fn bulk(
     store: &ProjectsStore,
     id: Uuid,
@@ -74,17 +49,8 @@ fn bulk(
         project_id: id,
         target: "all".to_string(),
         row_indices: None,
-        spec: QuerySpec {
-            filters: QueryFilters::default(),
-            ..Default::default()
-        },
-        patch: AnnotationPatch {
-            flag: flag.map(str::to_string),
-            memo: memo.map(|value| value.map(str::to_string)),
-            tags: tags.map(|values| values.into_iter().map(str::to_string).collect()),
-            bookmarked,
-            ..Default::default()
-        },
+        spec: QuerySpec::default(),
+        patch: common::annotation_patch(flag, memo, tags, bookmarked),
     };
     let preview = bulk_preview(store, payload.clone()).expect("preview failed");
     bulk_update(store, payload.with_preview(preview.preview_token))
@@ -290,16 +256,7 @@ fn note_text_survives_update_reopen_query_export_and_restore() {
 
         let loaded_rows = common::rows(&reopened, loaded.project.meta.id);
         assert_eq!(loaded_rows[0].memo.as_deref(), Some(*note));
-        let rows = query_project_rows(
-            &reopened,
-            QueryRowsPayload {
-                project_id: id,
-                spec: QuerySpec::default(),
-                offset: None,
-                limit: None,
-            },
-        )
-        .expect("query reopened note");
+        let rows = common::query(&reopened, id, QuerySpec::default());
         assert_eq!(rows.rows[0].memo.as_deref(), Some(*note));
         let updated = update(
             &reopened,
@@ -322,15 +279,9 @@ fn note_text_survives_update_reopen_query_export_and_restore() {
             },
         )
         .expect("export note");
-        let mut reader = csv::Reader::from_path(&destination).expect("read exported CSV");
-        let memo_column = reader
-            .headers()
-            .unwrap()
-            .iter()
-            .position(|header| header == "trivium-memo")
-            .expect("memo header");
-        let record = reader.records().next().unwrap().expect("exported row");
-        assert_eq!(record.get(memo_column), Some(*note));
+        let (headers, exported) = common::read_csv(&destination);
+        let memo_column = common::column_index(&headers, "trivium-memo");
+        assert_eq!(exported[0][memo_column], *note);
 
         let restored = ops::projects::create_project(
             &reopened,

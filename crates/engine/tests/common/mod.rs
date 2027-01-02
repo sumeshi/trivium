@@ -64,6 +64,44 @@ pub fn export_payload(project_id: Uuid, path: &Path) -> ExportProjectPayload {
     }
 }
 
+#[track_caller]
+pub fn read_csv(path: &Path) -> (Vec<String>, Vec<Vec<String>>) {
+    let mut reader = csv::Reader::from_path(path).expect("failed to open exported CSV");
+    let headers = reader
+        .headers()
+        .expect("failed to read header")
+        .iter()
+        .map(str::to_string)
+        .collect();
+    let rows = reader
+        .deserialize()
+        .collect::<Result<_, _>>()
+        .expect("failed to read record");
+    (headers, rows)
+}
+
+pub fn column_index(headers: &[String], name: &str) -> usize {
+    headers
+        .iter()
+        .position(|header| header == name)
+        .unwrap_or_else(|| panic!("column not found: {name}; headers={headers:?}"))
+}
+
+pub fn annotation_patch(
+    flag: Option<&str>,
+    memo: Option<Option<&str>>,
+    tags: Option<Vec<&str>>,
+    bookmarked: Option<bool>,
+) -> AnnotationPatch {
+    AnnotationPatch {
+        flag: flag.map(str::to_string),
+        memo: memo.map(|value| value.map(str::to_string)),
+        tags: tags.map(|values| values.into_iter().map(str::to_string).collect()),
+        bookmarked,
+        ..Default::default()
+    }
+}
+
 pub fn annotate(
     store: &ProjectsStore,
     project_id: Uuid,
@@ -156,6 +194,10 @@ pub fn page(
 #[track_caller]
 pub fn rows(store: &ProjectsStore, project_id: Uuid) -> Vec<ProjectRow> {
     read_page(store, project_id, QuerySpec::default(), Some(0), None).rows
+}
+
+pub fn row_ids(response: &QueryRowsResponse) -> Vec<usize> {
+    response.rows.iter().map(|row| row.row_index).collect()
 }
 
 pub fn rewrite_case_data(store: &ProjectsStore, id: Uuid, mut frame: polars::prelude::DataFrame) {

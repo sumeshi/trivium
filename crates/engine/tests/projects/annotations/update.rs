@@ -6,14 +6,14 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use trivium_engine::annotation::AnnotationPatch;
 
 use uuid::Uuid;
 
 use trivium_engine::models::{AnnotationChange, UpdateFlagResponse};
-use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::storage::{load_page_flag_snapshot, project_database_path, project_revision};
 use trivium_engine::store::ProjectsStore;
+
+use crate::common;
 
 fn load_flag(
     path: &Path,
@@ -33,9 +33,9 @@ fn write_fixture(root: &Path, rows: usize) -> PathBuf {
 }
 
 fn setup(rows: usize) -> (tempfile::TempDir, ProjectsStore, Uuid) {
-    let (root, store) = crate::common::workspace();
+    let (root, store) = common::workspace();
     let csv = write_fixture(root.path(), rows);
-    let id = crate::common::import(&store, &csv);
+    let id = common::import(&store, &csv);
     (root, store, id)
 }
 
@@ -48,19 +48,11 @@ fn update(
     tags: Option<Vec<&str>>,
     bookmarked: Option<bool>,
 ) -> Result<UpdateFlagResponse, trivium_engine::error::AppError> {
-    update_annotation(
+    common::annotate(
         store,
-        UpdateAnnotationPayload {
-            project_id: id,
-            row_index,
-            patch: AnnotationPatch {
-                flag: flag.map(str::to_string),
-                memo: memo.map(|value| value.map(str::to_string)),
-                tags: tags.map(|values| values.into_iter().map(str::to_string).collect()),
-                bookmarked,
-                ..Default::default()
-            },
-        },
+        id,
+        row_index,
+        common::annotation_patch(flag, memo, tags, bookmarked),
     )
 }
 
