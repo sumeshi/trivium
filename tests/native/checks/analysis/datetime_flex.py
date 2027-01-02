@@ -45,17 +45,31 @@ def _verify_custom_datetime_format(web, root: Path) -> None:
         wait_for(preview, lambda values: values == ["No match"] * 3, "automatic detection previews all three source values")
         web.named("Cancel", popup)
         wait_for(header_focus, bool, "Cancel restores focus to the column header")
-        web.write('[aria-label="Search rows"]', "")
+        web.named("Clear search")
+        web.results(3)
+        web.press("z", modifier="ctrl")
+        web.applied(search="no-such-value")
+        web.press("y", modifier="ctrl")
+        web.applied(search="")
         web.results(3)
 
         _action(web, column, "Parse date/time…")
         web.choose(f"{popup} select", "custom")
-        web.fill(f"{popup} input", "M/d/yyy h:mm:ss a")
+        invalid = "M/d/yyy h:mm:ss a"
+        web.fill(f"{popup} input", invalid)
         wait_for(lambda: web.script("return document.querySelector('.datetime-format-dialog .error')?.textContent.trim();"),
                  bool, "invalid year token shows an error")
         assert preview(1) == raw, "An invalid draft keeps all source values visible"
-        web.script("arguments[0].setSelectionRange(4, 7);", web.node(f"{popup} input"))
+        field = web.node(f"{popup} input")
+        web.script("arguments[0].setSelectionRange(4, 7);", field)
         web.named("yy", popup)
+        web.press("z", modifier="ctrl")
+        assert web.script("const f=arguments[0];return [f.value,f.selectionStart,f.selectionEnd];", field) == [invalid, 4, 7]
+        web.press("y", modifier="ctrl")
+        assert web.script("return arguments[0].value;", field) == pattern
+        web.named("Clear", popup)
+        assert web.script("return arguments[0].value;", field) == ""
+        web.press("z", modifier="ctrl")
         wait_for(preview, lambda values: values == [first, second, "No match"], "custom format previews UTC results and unmatched source text")
         web.named("Apply", popup)
         wait_for(header_focus, bool, "applied format returns focus to the column header")

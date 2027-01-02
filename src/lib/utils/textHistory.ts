@@ -31,6 +31,18 @@ export function applyTextHistory(doc: Pick<Document, "activeElement">, forward: 
   if (doc.activeElement) histories.get(doc.activeElement)?.restore(forward);
 }
 
+/** Button edits need the same selection snapshot and input notification as typing. */
+export function replaceFieldText(input: Field, range: "selection" | "all", text: string) {
+  if (input.disabled || input.readOnly) return;
+  input.focus({ preventScroll: true });
+  const { selectionStart, selectionEnd } = input;
+  if (selectionStart === null || selectionEnd === null) return;
+  const edit = { bubbles: true, inputType: "insertReplacementText", data: text };
+  if (!input.dispatchEvent(new InputEvent("beforeinput", { ...edit, cancelable: true }))) return;
+  input.setRangeText(text, range === "all" ? 0 : selectionStart, range === "all" ? input.value.length : selectionEnd, "end");
+  input.dispatchEvent(new InputEvent("input", edit));
+}
+
 export function installTextHistory(doc: Document, showMenu?: (menu: EditMenu) => void) {
   const copy = on(doc, "copy", cancelPendingCopy, { capture: true });
   const cut = on(doc, "cut", cancelPendingCopy, { capture: true });

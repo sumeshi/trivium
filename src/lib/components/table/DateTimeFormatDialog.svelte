@@ -5,6 +5,7 @@
   import type { DateTimeFormatPreview, SaveDateTimeFormat } from '../../backend';
   import { isUnixFormat, unixModes } from '../../columns/dateTimeFormats';
   import { errorMessage } from '../../errors';
+  import { replaceFieldText } from '../../utils/textHistory';
   import { useWorkspace } from '../../workspace/context';
 
   export let projectId: string;
@@ -80,13 +81,9 @@
     (patternInput ?? modeSelect)?.focus({ preventScroll: true });
   }
 
-  function insertToken(token: string) {
+  function editPattern(token?: string) {
     if (!patternInput || saving) return;
-    patternInput.focus({ preventScroll: true });
-    const { selectionStart, selectionEnd } = patternInput;
-    if (selectionStart === null || selectionEnd === null) return;
-    patternInput.setRangeText(token, selectionStart, selectionEnd, 'end');
-    pattern = patternInput.value;
+    replaceFieldText(patternInput, token === undefined ? 'all' : 'selection', token ?? '');
   }
 
   function queuePreview(value: string | null) {
@@ -207,7 +204,7 @@
           <input id="datetime-format-input" type="text" bind:value={pattern} bind:this={patternInput} readonly={saving}
             required autocomplete="off" spellcheck="false" placeholder="dd/MM/yyyy HH:mm:ss" />
           <button type="button" class="ghost compact-action" disabled={saving || !pattern}
-            on:click={() => { pattern = ''; focusDraft(); }}>Clear</button>
+            on:click={() => editPattern()}>Clear</button>
         </div>
         {#each tokenGroups as group}
           <div class="tokens" role="group" aria-label={group.name}>
@@ -221,7 +218,7 @@
                       aria-label={meaning ? token + ', ' + meaning + ', for example ' + example : undefined}
                       on:mouseenter={() => hovered = tip} on:mouseleave={() => hovered = undefined}
                       on:focus={() => focused = tip} on:blur={() => focused = undefined}
-                      on:mousedown|preventDefault on:click={() => insertToken(token)}>
+                      on:mousedown|preventDefault on:click={() => editPattern(token)}>
                       {token === ' ' ? 'Space' : token}
                     </button>
                   {/each}

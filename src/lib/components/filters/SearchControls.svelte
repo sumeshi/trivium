@@ -5,6 +5,7 @@
   import { useWorkspace } from '../../workspace/context';
   import { RULES_FEATURES, SEARCH_EXAMPLES, SEARCH_PLACEHOLDER, SEARCH_SYNTAX_HELP } from '../../filters/searchHelp';
   import { createCompositionGuard } from '../../utils/keyboard';
+  import { replaceFieldText } from '../../utils/textHistory';
   import { columnLabelList } from '../../columns/columnLabelFilter';
   import ColumnList from './ColumnList.svelte';
   import { filterText } from '../../utils/textareaText';
@@ -89,7 +90,7 @@
     event.preventDefault();
     dispatch('submit');
   };
-  const clearSearch = () => { $search = ''; focusInput(); };
+  const clearSearch = () => { if (searchInput) replaceFieldText(searchInput, 'all', ''); };
   const removePatternChip = (id: string, event?: MouseEvent) => {
     const source = event?.currentTarget as HTMLElement | null | undefined;
     const active = typeof document !== 'undefined' ? document.activeElement as HTMLElement | null : null;
