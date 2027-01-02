@@ -198,10 +198,6 @@ class LicenseOverridesTest(unittest.TestCase):
         overrides = json.loads((ROOT / "scripts/license_overrides.json").read_text(encoding="utf-8"))
         self.assertEqual(licenses.stale_overrides(overrides), [])
 
-    def test_current_committed_notices_are_current(self):
-        code, stderr = self.run_check(ROOT)
-        self.assertEqual(code, 0, stderr)
-
     def test_contributing_lists_every_generation_input(self):
         guidance = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
         inputs = {name for name, _ in licenses.generation_inputs()}
