@@ -109,7 +109,7 @@
   let suppressSortClick = false;
   $: hasDatetimeColumn = Object.values($columnKinds).includes('datetime');
   // During horizontal reads, retained rows can still contain the previous window's cells.
-  $: mixedTimeColumns = $visibleColumns.length > FULL_COLUMN_LIMIT
+  $: mixedTimeColumns = $orderedColumns.length > FULL_COLUMN_LIMIT
     ? new Set($visibleColumns.filter(id => $columnKinds[id] === 'string')) : undefined;
 
   const viewport = createTableViewport(workspace);

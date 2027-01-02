@@ -206,10 +206,14 @@ const table = await mountHeadless(await compileHeadless('table/DataTable'));
 const trigger = {getBoundingClientRect:()=>({left:0,bottom:0})};
 const Dialog = await compileHeadless('analysis/NearbyEventsDialog');
 const Row = await compileHeadless('table/TableRow');
-for (const left of [0, table.$capture_state().horizontalMaximum]) {
-  workspace.scrollLeft.set(left);
+for (const stage of ['initial', 'scrolling', 'narrowed']) {
+  if (stage === 'scrolling') workspace.scrollLeft.set(table.$capture_state().horizontalMaximum);
+  if (stage === 'narrowed') {
+    const pending = new Set(get(workspace.pageColumns));
+    workspace.hiddenColumns.set(new Set(columns.filter(column => !pending.has(column))));
+  }
   await tick();
-  assert.equal(get(workspace.pageColumns).includes('c198'), left !== 0);
+  assert.equal(get(workspace.pageColumns).includes('c198'), stage !== 'initial');
   const {virtualRows, openCellMenu, openNearbyDialog, hasDatetimeColumn, mixedTimeColumns} = table.$capture_state();
   assert.equal(virtualRows[0].row, retained);
   const row = await mountHeadless(Row, {row: retained, projectId: 'case', position: 0, hasDatetimeColumn, mixedTimeColumns});
