@@ -1,5 +1,5 @@
 use super::{ensure_ordinary_directory, ordinary_directory_exists, ProjectsStore};
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use std::{
     fs::{self, File},
     path::{Path, PathBuf},
@@ -7,54 +7,38 @@ use std::{
 use uuid::Uuid;
 
 const STAGING_LEASES_DIR: &str = ".staging-leases";
+const RESULT_PREFIX: &str = "derived-result-";
 
 /// A locked sidecar outside the workspace lets cleanup distinguish an active
 /// process from a crashed one, and keeps Windows publication able to rename
 /// the workspace directory while the lease is held.
-pub(crate) struct StagingLease {
+pub(crate) struct StagingDir {
+    pub(crate) id: Uuid,
     path: PathBuf,
-    file: Option<File>,
-    retain_marker: bool,
+    lease_path: PathBuf,
+    lease: Option<File>,
+    published: bool,
 }
 
-impl StagingLease {
-    fn acquire(directory: &Path, name: &str) -> Result<Self> {
-        if name.is_empty() || name.contains(['/', '\\']) || name == "." || name == ".." {
-            bail!("Invalid staging lease name.");
-        }
-        ensure_ordinary_directory(directory)
-            .with_context(|| format!("failed to create staging lease directory {directory:?}"))?;
-        let path = directory.join(name);
-        let lease =
-            tempfile::NamedTempFile::new_in(directory).context("failed to create staging lease")?;
-        lease
-            .as_file()
-            .try_lock()
-            .context("failed to lock staging lease")?;
-        let file = lease
-            .persist_noclobber(&path)
-            .map_err(|failure| failure.error)
-            .with_context(|| format!("failed to publish staging lease {path:?}"))?;
-        Ok(Self {
-            path,
-            file: Some(file),
-            retain_marker: true,
-        })
+impl StagingDir {
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
     }
 
-    /// Remove the sidecar once the workspace is gone. Leaving it unlocked marks
-    /// a failed cleanup for retry on the next sweep.
-    pub(crate) fn release(&mut self) {
-        self.retain_marker = false;
+    /// Called only after the completed project has been renamed into place.
+    pub(crate) fn mark_published(mut self) {
+        self.published = true;
     }
 }
 
-impl Drop for StagingLease {
+impl Drop for StagingDir {
     fn drop(&mut self) {
-        self.file.take();
-        if !self.retain_marker {
-            remove_lease(&self.path);
+        if !self.published && !remove_workspace_directory(&self.path, "staging workspace") {
+            // Leave an unlocked marker so the next sweep can retry.
+            return;
         }
+        self.lease.take();
+        remove_lease(&self.lease_path);
     }
 }
 
@@ -174,8 +158,54 @@ impl ProjectsStore {
         self.root_dir.join(STAGING_LEASES_DIR)
     }
 
-    pub(crate) fn acquire_staging_lease(&self, name: &str) -> Result<StagingLease> {
-        StagingLease::acquire(&self.staging_leases_dir(), name)
+    pub(crate) fn stage_project(&self) -> Result<StagingDir> {
+        let id = Uuid::new_v4();
+        self.create_staging_dir(
+            id,
+            self.staging_dir(&id),
+            "failed to create import workspace",
+        )
+    }
+
+    pub(crate) fn stage_result(&self) -> Result<StagingDir> {
+        let id = Uuid::new_v4();
+        let path = self.staging_root().join(format!("{RESULT_PREFIX}{id}"));
+        self.create_staging_dir(id, path, "failed to create result workspace")
+    }
+
+    fn create_staging_dir(
+        &self,
+        id: Uuid,
+        path: PathBuf,
+        context: &'static str,
+    ) -> Result<StagingDir> {
+        ensure_ordinary_directory(&self.staging_root()).context(context)?;
+        let directory = self.staging_leases_dir();
+        ensure_ordinary_directory(&directory)
+            .with_context(|| format!("failed to create staging lease directory {directory:?}"))?;
+        let lease_path = directory.join(path.file_name().context("Invalid staging lease name.")?);
+        let lease = tempfile::NamedTempFile::new_in(&directory)
+            .context("failed to create staging lease")?;
+        lease
+            .as_file()
+            .try_lock()
+            .context("failed to lock staging lease")?;
+        let file = lease
+            .persist_noclobber(&lease_path)
+            .map_err(|failure| failure.error)
+            .with_context(|| format!("failed to publish staging lease {lease_path:?}"))?;
+        if let Err(error) = crate::storage::create_private_dir(&path).context(context) {
+            drop(file);
+            remove_lease(&lease_path);
+            return Err(error);
+        }
+        Ok(StagingDir {
+            id,
+            path,
+            lease_path,
+            lease: Some(file),
+            published: false,
+        })
     }
 
     /// Remove abandoned staging and generated-result workspaces. Active
@@ -187,7 +217,7 @@ impl ProjectsStore {
             return;
         }
         visit_leases(&self.staging_leases_dir(), |name, lease_path| {
-            if lease_id(name.strip_prefix("derived-result-").unwrap_or(name)).is_some() {
+            if lease_id(name.strip_prefix(RESULT_PREFIX).unwrap_or(name)).is_some() {
                 self.cleanup_leased_staging_workspace(&staging.join(name), lease_path);
             }
         });
@@ -265,5 +295,31 @@ fn try_lock_lease(lease_path: &Path) -> Option<File> {
             eprintln!("[workspace] failed to lock lease {lease_path:?}: {error}");
             None
         }
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+#[test]
+fn failed_workspace_drop_leaves_a_retryable_lease_for_both_kinds_of_staging() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+    for workspace in [
+        store.stage_project().unwrap(),
+        store.stage_result().unwrap(),
+    ] {
+        let path = workspace.path().to_owned();
+        let marker = workspace.lease_path.clone();
+        store.cleanup_staging_workspaces();
+        assert!(path.is_dir());
+        assert!(marker.is_file());
+
+        let fault = fail_workspace_removal_for(&path);
+        drop(workspace);
+        assert!(path.is_dir());
+        assert!(marker.is_file());
+        drop(fault);
+        store.cleanup_staging_workspaces();
+        assert!(!path.exists());
+        assert!(!marker.exists());
     }
 }

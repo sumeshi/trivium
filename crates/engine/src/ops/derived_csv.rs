@@ -1,11 +1,9 @@
 use std::{
     collections::{BTreeMap, HashMap},
     io::Write,
-    path::PathBuf,
 };
 
 use anyhow::Context;
-use uuid::Uuid;
 
 use crate::{
     analysis::group_time::GroupGranularity,
@@ -15,7 +13,7 @@ use crate::{
     models::{ColumnMeta, ColumnOrigin, JsonParent, ProjectMeta, ProjectSummary},
     source_identity::DataRevision,
     storage::update_project_meta,
-    store::{ProjectsStore, StagingLease},
+    store::ProjectsStore,
 };
 
 use super::projects::{
@@ -36,37 +34,6 @@ pub(super) fn check_datetime_formats(
         }
     }
     Ok(())
-}
-
-/// Scratch files for sorting records before the staged result is complete.
-pub(super) struct GeneratedWorkspace {
-    pub(super) path: PathBuf,
-    lease: StagingLease,
-}
-
-impl GeneratedWorkspace {
-    pub(super) fn new(store: &ProjectsStore) -> Result<Self, AppError> {
-        crate::store::ensure_ordinary_directory(&store.staging_root())
-            .context("failed to create result workspace")?;
-        let name = format!("derived-result-{}", Uuid::new_v4());
-        let path = store.staging_root().join(&name);
-        let mut lease = store.acquire_staging_lease(&name)?;
-        if let Err(error) =
-            crate::storage::create_private_dir(&path).context("failed to create result workspace")
-        {
-            lease.release();
-            return Err(error.into());
-        }
-        Ok(Self { path, lease })
-    }
-}
-
-impl Drop for GeneratedWorkspace {
-    fn drop(&mut self) {
-        if crate::store::remove_workspace_directory(&self.path, "generated result workspace") {
-            self.lease.release();
-        }
-    }
 }
 
 const RESULT_GIB: u64 = 4;
@@ -453,7 +420,8 @@ mod tests {
 
     #[test]
     fn pending_result_drop_releases_the_temporary_lease_when_deletion_fails() {
-        let root = std::env::temp_dir().join(format!("trivium-pending-drop-{}", Uuid::new_v4()));
+        let root =
+            std::env::temp_dir().join(format!("trivium-pending-drop-{}", uuid::Uuid::new_v4()));
         let store = ProjectsStore::new(root.clone()).unwrap();
         let job = JobContext::none();
         let result = open_csv(

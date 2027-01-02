@@ -1,6 +1,6 @@
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::Context;
 use chrono::Utc;
@@ -12,7 +12,7 @@ use crate::{
     jobs::JobContext,
     models::{ProjectListing, ProjectMeta, ProjectSummary, ProjectWarning, RecentMeta},
     project_io::project_data_schema,
-    store::{ProjectsStore, StagingLease},
+    store::{ProjectsStore, StagingDir},
 };
 
 use super::{derived_csv::GeneratedColumns, query::cache_remove_project};
@@ -34,55 +34,6 @@ pub use test_support::{arm_delete_fault, DeleteFault, DeleteFaultGuard};
 
 pub(super) fn release_temporary_lease(store: &ProjectsStore, id: &Uuid) {
     temporary::release(store, id);
-}
-
-/// Removes an in-progress staging directory on every exit path, including a
-/// panic. It is disarmed only after the completed directory has been renamed
-/// into place.
-struct StagingDir {
-    id: Uuid,
-    path: PathBuf,
-    keep: bool,
-    lease: StagingLease,
-}
-
-impl StagingDir {
-    fn create(store: &ProjectsStore) -> Result<Self, AppError> {
-        crate::store::ensure_ordinary_directory(&store.staging_root())
-            .context("failed to create import workspace")?;
-        let id = Uuid::new_v4();
-        let name = id.to_string();
-        let path = store.staging_dir(&id);
-        let mut lease = store.acquire_staging_lease(&name)?;
-        if let Err(error) = crate::storage::create_private_dir(&path)
-            .with_context(|| format!("failed to create staging dir {:?}", path))
-        {
-            lease.release();
-            return Err(error.into());
-        }
-        Ok(Self {
-            id,
-            path,
-            keep: true,
-            lease,
-        })
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-
-    fn disarm(&mut self) {
-        self.keep = false;
-    }
-}
-
-impl Drop for StagingDir {
-    fn drop(&mut self) {
-        if !self.keep || crate::store::remove_workspace_directory(&self.path, "staging workspace") {
-            self.lease.release();
-        }
-    }
 }
 
 #[derive(Debug, Deserialize, ts_rs::TS)]
@@ -206,7 +157,7 @@ pub fn create_project_from_path_with_job(
             "Selected file no longer exists.".into(),
         ));
     }
-    let staging = StagingDir::create(store)?;
+    let staging = store.stage_project()?;
     job.report_progress(0, Some(4), Some("Copying source".into()));
     let staged = source::stage(
         staging.path().join("source"),
@@ -227,7 +178,7 @@ pub(super) fn create_temporary_project_with_job<'a>(
     write: impl FnOnce(&mut BufWriter<File>) -> Result<GeneratedColumns<'a>, AppError>,
 ) -> Result<ProjectSummary, AppError> {
     job.check_cancelled()?;
-    let staging = StagingDir::create(store)?;
+    let staging = store.stage_project()?;
     let format = crate::import::source_format(Path::new(&payload.path));
     let path = staging.path().join(temporary::source_name(format));
     let mut file =
@@ -243,7 +194,7 @@ fn import_staged(
     store: &ProjectsStore,
     payload: &CreateProjectPayload,
     job: &JobContext,
-    mut staging: StagingDir,
+    staging: StagingDir,
     staged: source::StagedSource,
     columns: Option<GeneratedColumns<'_>>,
 ) -> Result<ProjectSummary, AppError> {
@@ -396,7 +347,7 @@ fn import_staged(
     published
         .with_context(|| format!("failed to move staged project to {:?}", project_dir))
         .map_err(AppError::from)?;
-    staging.disarm();
+    staging.mark_published();
 
     Ok(ProjectSummary { meta: metadata })
 }

@@ -336,14 +336,14 @@ impl SourceRows<'_> {
         };
         // Interleaved timestamps would repeatedly decode the same batches.
         // Encode in source order, then merge the records by their output positions.
-        let workspace = derived_csv::GeneratedWorkspace::new(self.store)?;
+        let workspace = self.store.stage_result()?;
         let mut ranks = RowRanks::new(
             reader.total_rows(),
             interleaved,
-            &workspace.path.join("ranks"),
+            &workspace.path().join("ranks"),
             job,
         )?;
-        let mut sorter = ExternalSorter::new(&workspace.path.join("records"))?;
+        let mut sorter = ExternalSorter::new(&workspace.path().join("records"))?;
         let mut remaining = derived_csv::RESULT_BYTES;
         let mut positions = Vec::new();
         while let Some(batch) = reader.next_with_job(job) {

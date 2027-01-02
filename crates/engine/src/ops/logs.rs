@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::{
     analysis_data::{AnalysisInput, AnalysisSource, MatchScope},
-    derived_csv::{self, check_datetime_formats, open_csv, CsvOptions, GeneratedWorkspace},
+    derived_csv::{self, check_datetime_formats, open_csv, CsvOptions},
     query::{QueryFilters, QuerySpec},
 };
 use crate::{
@@ -183,8 +183,8 @@ pub fn open_logs_csv(
         }
     }
     let mut counts = Vec::new();
-    let workspace = GeneratedWorkspace::new(store)?;
-    let mut events = ExternalSorter::new(&workspace.path.join("events"))?;
+    let workspace = store.stage_result()?;
+    let mut events = ExternalSorter::new(&workspace.path().join("events"))?;
     let mut event_count = 0;
     let mut revisions = Vec::with_capacity(logs.len());
     let mut history = None;
