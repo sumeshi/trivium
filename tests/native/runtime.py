@@ -630,3 +630,17 @@ IPC_COMMAND_JS = r"""
                 name=decodeURIComponent(url.pathname.slice(1));
             } catch {}
 """
+
+# The trace may show when decoding finished, but result means the WebView received it.
+IPC_DELIVERY_JS = r"""
+          const deliver=(entry,value,result,hold,pending)=>{
+            const finish=()=>{
+              entry.result=result;
+              pending?.delete(entry);
+              return value;
+            };
+            if(!hold)return finish();
+            hold.ready=true;hold.result=result;
+            return new Promise(resolve=>{hold.release=()=>resolve(finish());});
+          };
+"""

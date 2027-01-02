@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import unittest
 
+from fixture_cleanup import PROJECT_WRITES
 from row_navigation import WebView
 from workspace_ui import WorkspaceView
 
@@ -52,9 +53,11 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
         checkpoint = WorkspaceView.checkpoint(Capture())
         trace = WorkspaceView.trace(Capture(), after=0)
         diagnostics = WorkspaceView.diagnostics(Capture())
+        pending = WorkspaceView.has_pending_writes(Capture(), "")
         applied = WorkspaceView.latest_applied_query(Capture())
         return (f"const checkpoint=new Function({json.dumps(checkpoint)});"
                 f"const trace=after=>new Function({json.dumps(trace)})(after);"
+                f"const writing=new Function({json.dumps(pending)});"
                 f"const applied=new Function({json.dumps(applied)});"
                 f"const diagnostics=new Function({json.dumps(diagnostics)});\n")
 
@@ -86,6 +89,27 @@ assert.deepEqual(window.__workspaceIpc.at(-1).request,{});
 assert.equal(window.__workspaceIpc.length,3);
 """)
 
+    def test_only_outstanding_writes_for_the_requested_project_block_cleanup(self):
+        self.check(WorkspaceView, self.workspace_cursor_api() + r"""
+const read=await call('query_project_rows');
+assert(!writing('p1'));
+for(const name of PROJECT_WRITES){
+  const response=await call(name);
+  assert(writing('p1'));assert(!writing('p2'));
+  await response.json();assert(!writing('p1'));
+}
+window.__workspaceHold={name:'update_flag',projectId:'p1'};
+const follower=(await call('update_flag')).json().then(()=>call('save_view_state'));await tick();
+assert(window.__workspaceHold.ready);assert(writing('p1'));
+window.__workspaceHold.release();
+const response=await follower;assert(writing('p1'));
+await response.json();assert(!writing('p1'));
+status='error';value='storage failed';
+await(await call('save_view_state')).json();
+assert(!writing('p1'));assert.equal(diagnostics().ipc.at(-1).error,'storage failed');
+await read.json();
+""".replace("PROJECT_WRITES", json.dumps(sorted(PROJECT_WRITES))))
+
     def test_workspace_diagnostics_retain_evicted_and_late_errors_without_duplicate_entries(self):
         self.check(WorkspaceView, self.workspace_cursor_api() + r"""
 value='Cancelled.';status='error';await(await call('query_project_rows')).json();
@@ -94,8 +118,9 @@ window.__workspaceBeforeCommit={name:'update_flag',projectId:'p1',ready:false};
 const pending=call('update_flag');await tick();
 value={};status='ok';for(let i=0;i<2000;i++)await(await call('list_projects')).json();
 assert.equal(window.__workspaceIpc.length,2000);assert.equal(window.__workspaceIpc[0].sequence,3);
+assert(writing('p1'),'Cleanup still sees an outstanding write after trace eviction');
 failure=Error('late native transport failure');window.__workspaceBeforeCommit.release();
-await assert.rejects(pending,/late native transport failure/);
+await assert.rejects(pending,/late native transport failure/);assert(!writing('p1'));
 const result=diagnostics(),errors=result.ipc.filter(entry=>'error' in entry);
 assert.equal(result.ipc.length,2002);assert.equal(result.ipc_errors_lost,0);
 assert.deepEqual(errors.map(entry=>[entry.sequence,entry.name]),[[1,'query_project_rows'],[2,'update_flag']]);
@@ -173,7 +198,7 @@ assert.ok(window.TRACE.at(-1).fetch_failed>=0);assert.equal(reads,2);
 """.replace('TRACE', trace))
 
     def test_workspace_dispatch_and_decoded_response_holds_remain_distinct(self):
-        self.check(WorkspaceView, r"""
+        self.check(WorkspaceView, self.workspace_cursor_api() + r"""
 window.__workspaceBeforeCommit={name:'update_flag',projectId:'p1',rowIndex:7,ready:false};
 const pending=call('update_flag',{projectId:'p1',row_index:7});await tick();
 assert.equal(calls,0);assert.equal(window.__workspaceBeforeCommit.ready,true);
@@ -182,12 +207,14 @@ window.__workspaceBeforeCommit.release();window.__workspaceBeforeCommit.release(
 const response=await pending;assert.equal(calls,1);assert.equal(reads,0);
 assert.deepEqual(await response.json(),value);delete window.__workspaceBeforeCommit;
 window.__workspaceHold={name:'query_project_rows',projectId:'p1',search:'keep',offset:250,total:9,ready:false};
-const held=await call('query_project_rows',{projectId:'p1',search:'keep',offset:250});
+const held=await call('query_project_rows',{projectId:'p1',search:'keep',offset:250,searchColumns:[],flagFilter:'all'});
 let settled=false;const decoded=held.json().then(result=>{settled=true;return result;});await tick();
 assert.equal(window.__workspaceHold.ready,true);assert.equal(settled,false);
 assert.equal(window.__workspaceHold.result.rows,1);
 assert.equal(window.__workspaceIpc.at(-1).decode_done!==undefined,true);
+assert.equal(applied(),null,'A decoded but withheld query is not yet applied');
 window.__workspaceHold.release();assert.deepEqual(await decoded,value);assert.equal(reads,2);
+assert.equal(applied().search,'keep');
 delete window.__workspaceHold;
 const histogram=await(await call('histogram')).json();histogram.rows.length=0;
 assert.equal(window.__workspaceIpc.at(-1).result.rows.length,1,'The histogram trace retains the native snapshot');
@@ -199,8 +226,10 @@ window.__navigationHold={ready:false};
 const response=await call('locate_project_row');assert.equal(reads,0);
 let settled=false;const result=response.json().then(value=>{settled=true;return value;});await tick();
 assert.equal(window.__navigationHold.ready,true);assert.equal(settled,false);
-assert.equal(window.__navigationIpc.at(-1).result.position,7);
+assert.equal(window.__navigationHold.result.position,7);
+assert.equal(window.__navigationIpc.at(-1).result,undefined);
 window.__navigationHold.release();assert.deepEqual(await result,value);assert.equal(reads,1);
+assert.equal(window.__navigationIpc.at(-1).result.position,7);
 """)
 
 

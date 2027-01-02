@@ -32,7 +32,7 @@ from urllib.error import URLError
 import uuid
 
 
-from runtime import ApplicationSession, IPC_COMMAND_JS, PickerStep, PickerTimeout, emit_failure_annotation, isolated_environment, native_driver_default, native_workspace, press_x11_keys, start_driver, stop_driver
+from runtime import ApplicationSession, IPC_COMMAND_JS, IPC_DELIVERY_JS, PickerStep, PickerTimeout, emit_failure_annotation, isolated_environment, native_driver_default, native_workspace, press_x11_keys, start_driver, stop_driver
 
 
 ELEMENT = "element-6066-11e4-a52e-4f735466cecf"
@@ -348,6 +348,7 @@ class WebView:
           addEventListener('error',e=>window.__navigationErrors.push(e.message));
           addEventListener('unhandledrejection',e=>window.__navigationErrors.push(String(e.reason)));
           const original=window.fetch;
+""" + IPC_DELIVERY_JS + """
           const wrapped=(input,options,...rest)=>{
 """ + IPC_COMMAND_JS + """
             const promise=original.call(window,input,options,...rest);
@@ -369,17 +370,11 @@ class WebView:
                 entry.decode_started=performance.now();
                 return json(...args).then(result=>{
                   entry.decode_done=performance.now();entry.elapsed_ms=entry.decode_done-entry.started;
-                  if(response.headers.get('Tauri-Response')==='ok'){
-                    entry.result={total_rows:result?.total_rows,total_filtered_rows:result?.total_filtered_rows,
-                      position:result?.position,rows:Array.isArray(result?.rows)?result.rows.length:result?.rows};
-                  }else entry.error=String(result);
-                  const hold=window.__navigationHold;
-                  if(name==='locate_project_row'&&hold){
-                    return new Promise(resolve=>{
-                      hold.ready=true;hold.release=()=>resolve(result);
-                    });
-                  }
-                  return result;
+                  if(response.headers.get('Tauri-Response')!=='ok'){entry.error=String(result);return result;}
+                  const summary={total_rows:result?.total_rows,total_filtered_rows:result?.total_filtered_rows,
+                    position:result?.position,rows:Array.isArray(result?.rows)?result.rows.length:result?.rows};
+                  const hold=name==='locate_project_row'&&window.__navigationHold;
+                  return deliver(entry,result,summary,hold&&!hold.ready?hold:null);
                 },error=>{
                   entry.decode_failed=performance.now();entry.error=String(error);throw error;
                 });

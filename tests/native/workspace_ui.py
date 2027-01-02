@@ -67,26 +67,22 @@ from checks.workspace.storage_responsiveness import verify_storage_responsivenes
 from checks.workspace.tab_menu import verify_tab_close_menu
 from checks.workspace.tab_workspace import verify_tab_workspace
 from checks.workspace.toolbar import verify_toolbar, verify_condition_buttons, verify_drawer_interaction
+from fixture_cleanup import PROJECT_WRITES
 from row_navigation import ELEMENT, WebView, column_ids, free_port, open_project, wait_for
-from runtime import ApplicationSession, IPC_COMMAND_JS, PickerTimeout, isolated_environment, native_driver_default, native_workspace, resolve_app_data_directory, start_driver, stop_driver
+from runtime import ApplicationSession, IPC_COMMAND_JS, IPC_DELIVERY_JS, PickerTimeout, isolated_environment, native_driver_default, native_workspace, resolve_app_data_directory, start_driver, stop_driver
 
 
 TOOLS = {"Conditions": "conditions", "Extract": "extract", "Column stats": "stats", "Groups": "groups", "Time analysis": "time", "Timeline": "timeline", "Presets": "presets", "Bulk annotation": "bulk", "IOC rules": "iocs"}
-IPC_COMMANDS = frozenset({
-    "show_text_menu", "read_import_text", "read_preference", "write_preference", "preview_import", "preview_skipped_records",
-    "choose_import_files", "forget_import_file", "choose_save_destination", "forget_save_destination",
-    "export_definition_file", "export_import_report", "list_project_tags",
-    "preview_datetime_format", "save_datetime_format", "cancel_operation_request",
-    "list_formats", "save_format", "delete_format", "extract_values",
-    "import_wallpaper", "load_wallpaper", "clear_wallpaper", "save_theme_profile",
-    "list_projects", "create_project", "delete_project", "project_exists", "load_project", "load_log_schema", "query_project_rows",
-    "locate_project_row", "get_cell", "get_row_cells", "get_row_time_columns", "get_comparison_rows", "cancel_request_jobs",
-    "save_iocs", "import_iocs", "export_iocs", "update_flag", "export_project", "save_project_description",
-    "column_stats", "histogram", "group_tree", "open_group_csv", "open_nearby_csv", "count_log", "open_logs_csv",
-    "time_analysis", "bulk_preview", "bulk_update", "bulk_undo",
-    "save_preset", "load_preset", "validate_condition_values",
-    "load_view_state", "save_view_state", "finish_app_close", "cancel_app_close", "app_close_requested",
-})
+
+
+def registered_commands() -> frozenset[str]:
+    """Only publish names from the desktop command registry in CI diagnostics."""
+    main = Path(__file__).resolve().parents[2] / "src-tauri" / "src" / "main.rs"
+    handlers = main.read_text(encoding="utf-8").partition("tauri::generate_handler![")[2].partition("]")[0]
+    return frozenset(re.findall(r"\b([a-z][a-z0-9_]*)\s*(?=,|$)", handlers))
+
+
+IPC_COMMANDS = registered_commands()
 
 
 def _ipc_error_category(error: Any) -> str:
@@ -261,7 +257,11 @@ class WorkspaceView(WebView):
           addEventListener('unhandledrejection',e=>window.__workspaceErrors.push({stage:window.__workspaceTestStage,
             message:String(e.reason),name:e.reason?.name,rejection:true}));
           const original=window.fetch;
+          const writes=new Set(""" + json.dumps(sorted(PROJECT_WRITES)) + """);
+          const pending=window.__workspacePendingWrites=new Set();
+""" + IPC_DELIVERY_JS + """
           const failed=(entry,error)=>{
+            pending.delete(entry);
             const detail=error?.sourceError??error?.deleteError??error?.rejection;
             entry.error=typeof detail==='string'?detail:String(error);
             if(typeof error?.rejection==='string')entry.rejected=true;
@@ -284,6 +284,7 @@ class WorkspaceView(WebView):
               (typeof args?.projectId==='string'?{projectId:args.projectId}:{});
             const entry={sequence:++window.__workspaceIpcSequence,name,request,requestId:args.requestId??null,
               started:performance.now()};
+            if(writes.has(name)&&request.projectId)pending.add(entry);
             window.__workspaceIpc.push(entry);
             if(window.__workspaceIpc.length>2000)window.__workspaceIpc.shift();
             const perform=()=>{entry.dispatched=true;return original.call(window,input,options,...rest);};
@@ -304,21 +305,18 @@ class WorkspaceView(WebView):
                 entry.decode_started=performance.now();
                 return json(...args).then(value=>{
                   entry.decode_done=performance.now();entry.elapsed_ms=entry.decode_done-entry.started;
-                  if(response.headers.get('Tauri-Response')==='ok'){
-                    entry.result=name==='histogram'?structuredClone(value):{count:value?.count,updated:value?.updated,revision:value?.revision,
-                      rows:Array.isArray(value?.rows)?value.rows.length:value?.rows,
-                      total_rows:value?.total_rows,total_filtered_rows:value?.total_filtered_rows};
-                  }else failed(entry,value);
+                  if(response.headers.get('Tauri-Response')!=='ok'){failed(entry,value);return value;}
+                  const result=name==='histogram'?structuredClone(value):{count:value?.count,updated:value?.updated,revision:value?.revision,
+                    rows:Array.isArray(value?.rows)?value.rows.length:value?.rows,
+                    total_rows:value?.total_rows,total_filtered_rows:value?.total_filtered_rows};
                   const hold=window.__workspaceHold;
-                  if(hold&&!hold.ready&&entry.result&&hold.name===name&&hold.projectId===request.projectId
+                  const held=hold&&!hold.ready&&hold.name===name&&hold.projectId===request.projectId
                     &&(!('search' in hold)||hold.search===request.search)
                     &&(!('offset' in hold)||hold.offset===request.offset)
                     &&(!('hiddenColumns' in hold)||JSON.stringify(hold.hiddenColumns)===JSON.stringify(request.state?.hiddenColumns))
-                    &&(!('total' in hold)||hold.total===entry.result.total_filtered_rows)){
-                    hold.request=structuredClone(request);hold.result=entry.result;hold.ready=true;
-                    return new Promise(resolve=>{hold.release=()=>resolve(value);});
-                  }
-                  return value;
+                    &&(!('total' in hold)||hold.total===result.total_filtered_rows);
+                  if(held)hold.request=structuredClone(request);
+                  return deliver(entry,value,result,held?hold:null,pending);
                 },error=>{
                   entry.decode_failed=performance.now();failed(entry,error);throw error;
                 });
@@ -344,6 +342,9 @@ class WorkspaceView(WebView):
             throw Error('Native IPC checkpoint exceeded retained history');
           return entries.filter(entry=>entry.sequence>after);
         """, after)
+
+    def has_pending_writes(self, project_id: str) -> bool:
+        return self.script("return [...window.__workspacePendingWrites].some(entry=>entry.request.projectId===arguments[0]);", project_id)
 
     def visible_column_count(self) -> int:
         return self.script("return Number(document.querySelector('[aria-label=\"Choose visible columns\"] .count-chip').textContent.split('/')[0]);")

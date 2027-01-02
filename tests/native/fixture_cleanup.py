@@ -40,11 +40,7 @@ def delete_fixture_project(web, project_id: str, *, close_tab: bool = False):
     wait_for_tab_closed(web, project_id)
     web.async_script("const done=arguments[arguments.length-1];requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)));")
 
-    def pending():
-        # A completed write can dispatch its serialized successor in the same
-        # JS microtask drain, before WebDriver's next trace-reading task runs.
-        return sum(entry["name"] in PROJECT_WRITES and entry.get("request", {}).get("projectId") == project_id
-                   and "result" not in entry and "error" not in entry for entry in web.trace())
-
-    wait_for(pending, lambda count: count == 0, "closed fixture finishes its pending project saves")
+    # The rolling trace can evict a slow write before its response arrives.
+    wait_for(lambda: web.has_pending_writes(project_id), lambda pending: not pending,
+             "closed fixture finishes its pending project saves")
     return web.command("delete_project", {"projectId": project_id}, request=True)
