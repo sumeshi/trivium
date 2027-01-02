@@ -12,10 +12,11 @@ import threading
 import time
 import uuid
 
+from checks.files.import_recovery import _close_report, _open_report
 from checks.workspace.feedback import _settle
 from fixture_cleanup import delete_fixture_project
 from row_navigation import column_ids, open_project, wait_for
-from runtime import IPC_COMMAND_JS, context_click
+from runtime import context_click
 
 
 class GtkFileSource:
@@ -349,14 +350,7 @@ def verify_file_drop(web, data, root: Path, evidence: Path, report: dict) -> Non
     created: list[dict] = []
     pointer = source = None
     web.close_drawer()
-    assert web.script("""
-      const previous=window.fetch;window.__fileDropAudit={pickers:0,restore:()=>{window.fetch=previous;}};
-      window.fetch=function(input,options,...rest){
-    """ + IPC_COMMAND_JS + """
-        if(name==='choose_import_files')window.__fileDropAudit.pickers++;
-        return previous.call(window,input,options,...rest);
-      };return true;
-    """), "Observe picker calls without substituting native drag events or selection data"
+    before_drop = web.checkpoint()
     try:
         web.request("POST", web.route("window/rect"), {"x": 0, "y": 0, "width": 930, "height": 700})
         _settle(web)
@@ -391,7 +385,7 @@ def verify_file_drop(web, data, root: Path, evidence: Path, report: dict) -> Non
         assert web.script("return [...document.querySelectorAll('.pending-files li')].map(e=>e.title);") == expected
         time.sleep(.35)
         assert not any(entry["name"] == "create_project" for entry in web.trace(after=start)), "File drop stages paths for review; it must not import automatically"
-        assert web.script("return window.__fileDropAudit.pickers;") == 0
+        assert not any(entry["name"] == "choose_import_files" for entry in web.trace(after=before_drop))
         web.tap(web.node(".workspace-drawer .button.primary"))
         wait_for(lambda: web.script("return !document.querySelector('.workspace-drawer');"), bool, "trusted Import and open completes both dropped files")
         web.results(2)
@@ -412,9 +406,7 @@ def verify_file_drop(web, data, root: Path, evidence: Path, report: dict) -> Non
         requests = [entry for entry in web.trace(after=start) if entry["name"] == "create_project"]
         assert [entry["request"]["path"] for entry in requests] == expected, requests
         assert [entry["request"]["delimiter"] for entry in requests] == ["\t", ""], requests
-        web.named("Workspace options")
-        web.named("Import report…", ".workspace-options")
-        wait_for(lambda: web.script("return !!document.querySelector('.import-report-dialog');"), bool, "source import report opens")
+        _open_report(web)
         try:
             source = GtkFileSource([csv], evidence, f"{token}-report-open")
             blocked = "Close the dialog before adding files."
@@ -426,7 +418,7 @@ def verify_file_drop(web, data, root: Path, evidence: Path, report: dict) -> Non
             if source:
                 source.close()
                 source = None
-            web.named("Close import report", ".import-report-dialog")
+            _close_report(web)
         note_guard = _import_preserves_note(web, note_import, pointer, evidence, created)
         saving_guard = _import_preserves_note(web, saving_import, pointer, evidence, created, saving=True)
         _import_preserves_later_drawer(web, drawer_import, pointer, evidence, created, data)
@@ -437,7 +429,7 @@ def verify_file_drop(web, data, root: Path, evidence: Path, report: dict) -> Non
             lambda value: value == "Only CSV / JSON / JSONL / NDJSON files are supported.", "unsupported dropped files show a format notice", timeout=8)
         assert not web.script("return !!document.querySelector('.workspace-drawer');")
         assert not any(entry["name"] == "create_project" for entry in web.trace(after=unsupported_start))
-        assert web.script("return window.__fileDropAudit.pickers;") == 0
+        assert not any(entry["name"] == "choose_import_files" for entry in web.trace(after=before_drop))
         assert all(path.read_bytes() == original for path, original in originals.items())
         web.screenshot(evidence / "native-external-file-drop.png")
         report["file_drop"] = {"input": "Cross-process GTK text/uri-list with XTest pointer input",
@@ -462,7 +454,6 @@ def verify_file_drop(web, data, root: Path, evidence: Path, report: dict) -> Non
         # The outer harness owns the isolated workspace on failure. Its first
         # assertion may explain why these controls are currently unavailable.
         if sys.exc_info()[0] is None:
-            web.script("window.__fileDropAudit?.restore();delete window.__fileDropAudit;")
             if web.script("return !!document.querySelector('.workspace-drawer');"):
                 web.named("Close workspace menu", ".workspace-drawer")
             web.request("POST", web.route("window/rect"), {"width": 1280, "height": 827})

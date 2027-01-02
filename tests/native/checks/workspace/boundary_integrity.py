@@ -13,7 +13,6 @@ from checks.annotations.preset_ioc import _open_iocs
 from fixture_cleanup import delete_fixture_project
 from native_file_picker import approve_test_input, approve_test_output
 from row_navigation import open_project, wait_for
-from runtime import IPC_COMMAND_JS
 
 
 def _rows(web, owner: str) -> list[dict]:
@@ -88,39 +87,15 @@ def _ioc_queries(web, owner: str, root: Path, report: dict) -> None:
                                      "ordinary_empty_search_returns_all": True}
 
 
-def _install_export_transport(web) -> None:
-    web.script("""
-      const previous=window.fetch;
-      window.__boundaryTransport={path:null,pickers:0,failNext:false,restore:()=>{window.fetch=previous;}};
-      window.fetch=(input,options,...rest)=>{
-    """ + IPC_COMMAND_JS + """
-        const state=window.__boundaryTransport;
-        if(name==='choose_save_destination'&&state.path!==null){
-          const path=state.path;state.path=null;state.pickers++;
-          return Promise.resolve(new Response(JSON.stringify(path),
-            {headers:{'Content-Type':'application/json','Tauri-Response':'ok'}}));
-        }
-        if(name==='update_flag'&&state.failNext){
-          state.failNext=false;
-          return Promise.resolve(new Response(JSON.stringify('Synthetic annotation write failure'),
-            {headers:{'Content-Type':'application/json','Tauri-Response':'error'}}));
-        }
-        return previous.call(window,input,options,...rest);
-      };
-    """)
-
-
-def _export(web, destination: Path, expected_rows: int) -> None:
-    before = web.script("return window.__boundaryTransport.pickers;")
-    web.script("window.__boundaryTransport.path=arguments[0];", str(destination))
+def _export(web, chosen: str, expected_rows: int) -> None:
+    web.picker_reply("project", chosen, save=True)
     web.named("Export rows")
     label = wait_for(lambda: web.script("""
         return document.querySelector('.export-dialog input[value="filtered"]')?.parentElement.textContent.trim();
     """), bool, "filtered export count")
     assert label == f"Current results ({expected_rows})", label
     web.named("Export…", ".export-dialog")
-    wait_for(lambda: web.script("return window.__boundaryTransport.pickers;"),
-             lambda value: value == before + 1, "the GUI Save picker returns its selected output path")
+    web.wait_for_picker()
 
 
 def _export_calls(web, owner: str, start: int) -> list[dict]:
@@ -140,8 +115,7 @@ def _ordered_export(web, meta: dict, root: Path, report: dict) -> None:
     unfiltered = root / "queued-export.csv"
     destination = root / "ordered-export.csv"
     blocked = root / "blocked-export.csv"
-    approve_test_output(web, unfiltered, "project", owner)
-    _install_export_transport(web)
+    chosen = approve_test_output(web, unfiltered, "project", owner)
     held = False
     try:
         web.script("window.__workspaceBeforeCommit={name:'update_flag',projectId:arguments[0],rowIndex:0,ready:false};", owner)
@@ -155,12 +129,14 @@ def _ordered_export(web, meta: dict, root: Path, report: dict) -> None:
         web.named("Export rows")
         wait_for(lambda: web.script("return document.querySelector('.toast.error')?.textContent??'';"),
                  lambda text: "Wait for annotation changes" in text, "stale counts are blocked during flag saves")
-        assert web.script("return !document.querySelector('.export-dialog') && !window.__boundaryTransport.pickers;")
+        assert web.script("return !document.querySelector('.export-dialog');")
+
+        assert not any(entry["name"] == "choose_save_destination" for entry in web.trace(after=start))
 
         # An unfiltered count is already valid, but the CSV must still wait for both saves.
         web.flags()
         web.results(2)
-        _export(web, unfiltered, 2)
+        _export(web, chosen, 2)
         web.async_script("const done=arguments[arguments.length-1];setTimeout(()=>done(true),150);")
         assert not _export_calls(web, owner, start) and not unfiltered.exists()
         web.script("window.__workspaceBeforeCommit.release();delete window.__workspaceBeforeCommit;")
@@ -174,8 +150,8 @@ def _ordered_export(web, meta: dict, root: Path, report: dict) -> None:
         web.flags(["critical"])
         web.results(1)
         start = web.checkpoint()
-        approve_test_output(web, destination, "project", owner)
-        _export(web, destination, 1)
+        chosen = approve_test_output(web, destination, "project", owner)
+        _export(web, chosen, 1)
         wait_for(destination.exists, bool, "filtered CSV matches the refreshed count")
         _read_critical(destination)
         entries = _export_calls(web, owner, start)
@@ -186,21 +162,20 @@ def _ordered_export(web, meta: dict, root: Path, report: dict) -> None:
         # A rejected save must not replace an existing output with old data.
         sentinel = b"existing output must survive\n"
         blocked.write_bytes(sentinel)
-        approve_test_output(web, blocked, "project", owner)
-        web.script("window.__boundaryTransport.failNext=true;")
+        chosen = approve_test_output(web, blocked, "project", owner)
+        web.reject_next_flag(owner)
         web.named("Safe", '.data-row[data-row-index="0"]')
         web.wait_for_flag_failure(meta["source_file_name"])
-        assert web.script("return !window.__boundaryTransport.failNext;")
         start = web.checkpoint()
-        _export(web, blocked, 1)
+        _export(web, chosen, 1)
         wait_for(lambda: web.script("return document.querySelector('.toast.error')?.textContent??'';"),
                  lambda text: "Export stopped" in text and "annotation could not be saved" in text,
                  "export explicitly reports the earlier failed save")
         assert not _export_calls(web, owner, start) and blocked.read_bytes() == sentinel
         # The user explicitly checks the state and retries a new export.
         assert _rows(web, owner)[0]["flag"] == "critical"
-        approve_test_output(web, blocked, "project", owner)
-        _export(web, blocked, 1)
+        chosen = approve_test_output(web, blocked, "project", owner)
+        _export(web, chosen, 1)
         wait_for(lambda: blocked.read_bytes(), lambda value: value != sentinel, "a fresh explicit export retry succeeds")
         _read_critical(blocked)
         assert len(_export_calls(web, owner, start)) == 1
@@ -211,7 +186,6 @@ def _ordered_export(web, meta: dict, root: Path, report: dict) -> None:
     finally:
         if held:
             web.script("window.__workspaceBeforeCommit?.release?.();delete window.__workspaceBeforeCommit;")
-        web.script("window.__boundaryTransport?.restore();delete window.__boundaryTransport;")
 
 
 def verify_boundary_integrity(web, data: dict, root: Path, evidence: Path, report: dict) -> None:

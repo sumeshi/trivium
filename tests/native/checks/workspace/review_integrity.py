@@ -5,8 +5,7 @@ from pathlib import Path
 import uuid
 
 from fixture_cleanup import delete_fixture_project
-from checks.files.import_recovery import _install_picker, _pick, _set_checkbox, _import
-from checks.files.import_refinements import _open_report, _close_report
+from checks.files.import_recovery import _close_report, _import, _open_report, _pick, _set_checkbox
 from row_navigation import open_project, wait_for
 
 
@@ -15,7 +14,6 @@ def verify_review_integrity(web, data: dict, root: Path, evidence: Path, report:
     original = b'name,value\r\r"alpha\rinside",1\rbeta\rcharlie,3\r'
     source.write_bytes(original)
     created: list[dict] = []
-    _install_picker(web)
     try:
         web.close_drawer()
         _pick(web, source, csv=True)
@@ -62,7 +60,6 @@ def verify_review_integrity(web, data: dict, root: Path, evidence: Path, report:
         if web.script("return !!document.querySelector('.import-report-dialog');"):
             _close_report(web)
         web.close_drawer()
-        web.script("window.__recoveryPicker?.restore();delete window.__recoveryPicker;")
         open_project(web, data["name"])
         web.results(data["total"])
         for item in web.saved_projects():

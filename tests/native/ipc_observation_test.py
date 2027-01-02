@@ -62,6 +62,33 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
                 f"const applied=new Function({json.dumps(applied)});"
                 f"const diagnostics=new Function({json.dumps(diagnostics)});\n")
 
+    def test_picker_replies_are_single_use_and_match_the_native_result_shape(self):
+        replies = []
+
+        class Capture:
+            def script(self, source, *args):
+                replies.append([source, args])
+                return True
+        web = Capture()
+        WorkspaceView.picker_reply(web, "theme", "one.json")
+        WorkspaceView.picker_reply(web, "data", "a.csv", "b.csv")
+        WorkspaceView.picker_reply(web, "data")
+        WorkspaceView.picker_reply(web, "project", "out.csv", save=True)
+        self.check(WorkspaceView, f"const replies={json.dumps(replies)};" + r"""
+const stage=i=>new Function(replies[i][0])(...replies[i][1]);
+const pick=(kind,command='choose_import_files')=>fetch('ipc://localhost/'+command,{body:JSON.stringify({kind})});
+assert.equal(stage(0),true);
+assert.equal(stage(1),false);
+assert.throws(()=>pick('data'),/Unexpected file picker/);
+assert.deepEqual(await(await pick('theme')).json(),['one.json']);
+stage(1);assert.deepEqual(await(await pick('data')).json(),['a.csv','b.csv']);
+stage(2);assert.equal(await(await pick('data')).json(),null);
+stage(3);assert.equal(await(await pick('project','choose_save_destination')).json(),'out.csv');
+assert.equal(calls,0);
+await(await pick('data')).json();
+assert.equal(calls,1);
+""")
+
     def test_workspace_query_waits_for_the_latest_request_even_if_an_older_one_succeeded(self):
         self.check(WorkspaceView, self.workspace_cursor_api() + r"""
 const request={projectId:'p1',searchColumns:[],flagFilter:[]};

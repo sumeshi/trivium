@@ -47,7 +47,7 @@ for(const [action,chooser,command,path] of [
  await pickerStarted;
  assert.equal(workspace.iocEditor.isBusy(),false,'the picker precedes the case write');
  assert.equal(controls.blocksToolNavigation(),true,'navigation ownership includes the clean picker');
- resolvePicker(path);await workStarted;
+ resolvePicker(action==='import' ? [path] : path);await workStarted;
  assert.equal(controls.blocksToolNavigation(),true);
  finishWork();await choosing;
  assert.equal(document.activeElement,button);
@@ -59,7 +59,7 @@ const before=get(editor.state).entries;
 const declined=[];
 mockIPC((name,args)=>{
  declined.push(name);
- if(name==='choose_import_files'){assert.equal(args.kind,'iocs');return '/approved/import.csv';}
+ if(name==='choose_import_files'){assert.equal(args.kind,'iocs');return ['/approved/import.csv'];}
  if(name==='plugin:dialog|message')return 'Keep rules';
  if(name==='forget_import_file')return;
  throw new Error('Unexpected IPC '+name);
@@ -70,7 +70,7 @@ assert.deepEqual(get(editor.state).entries,before);
 const failedConfirm=[];
 mockIPC(name=>{
  failedConfirm.push(name);
- if(name==='choose_import_files') return '/approved/import.csv';
+ if(name==='choose_import_files') return ['/approved/import.csv'];
  if(name==='plugin:dialog|message') throw new Error('Dialog closed');
  if(name==='forget_import_file') return;
  throw new Error('Unexpected IPC '+name);

@@ -408,7 +408,6 @@ _SAVE_TITLES = {"theme": "Export theme", "pattern": "Export pattern", "iocs": "E
 
 
 def _choose(web, path: Path, kind=None, project_id=None, *, input_kind="data") -> str:
-    from runtime import IPC_COMMAND_JS
     path = Path(path).resolve()
     save = kind is not None
     assert path.parent.is_dir() and (save or path.is_file()), "Only select owned fixture files"
@@ -420,18 +419,13 @@ def _choose(web, path: Path, kind=None, project_id=None, *, input_kind="data") -
         title = OPEN_TITLES[input_kind]
         command = "choose_import_files"
         args = {"kind": input_kind}
-    web.script("""
-      const command=arguments[0],args=arguments[1],state=window.__nativePermissionPicker={done:false};
-      const previous=window.fetch,native=window.__nativePickerFetch??previous;
-      function dispatch(input,options,...rest){
-    """ + IPC_COMMAND_JS + """
-        return (name===command?native:previous).call(window,input,options,...rest);
-      }
-      window.fetch=dispatch;
-      window.__TAURI_INTERNALS__.invoke(command,args)
-        .then(value=>Object.assign(state,{done:true,value}),error=>Object.assign(state,{done:true,error:String(error)}))
-        .finally(()=>{if(window.fetch===dispatch)window.fetch=previous;});
-    """, command, args)
+    assert web.script("""
+      if(window.__workspacePicker&&!window.__workspacePicker.args)return false;
+      const state=window.__nativePermissionPicker={done:false};
+      window.__TAURI_INTERNALS__.invoke(arguments[0],arguments[1])
+        .then(value=>Object.assign(state,{done:true,value}),error=>Object.assign(state,{done:true,error:String(error)}));
+      return true;
+    """, command, args), "A staged GUI reply cannot grant native file access"
 
     def result():
         state = web.script("return window.__nativePermissionPicker;")

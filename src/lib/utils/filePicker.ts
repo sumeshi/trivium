@@ -3,18 +3,13 @@ import { invoke } from "@tauri-apps/api/core";
 type SingleImportKind = "theme" | "pattern" | "preset" | "iocs" | "wallpaper";
 type ImportKind = SingleImportKind | "data";
 
-/** Native file selection creates one purpose-scoped grant for the chosen path. */
-export async function chooseImportFile(kind: SingleImportKind): Promise<string | null> {
-  const selected = await invoke<string[] | string | null>("choose_import_files", { kind });
-  if (!selected) return null;
-  return Array.isArray(selected) ? selected[0] ?? null : selected;
+/** Native selection grants access to each chosen path for the requested purpose. */
+export function chooseImportFiles(kind: ImportKind): Promise<string[] | null> {
+  return invoke("choose_import_files", { kind });
 }
 
-/** Multi-file data selection creates purpose-scoped grants for every path. */
-export async function chooseImportFiles(): Promise<string[] | null> {
-  const selected = await invoke<string[] | string | null>("choose_import_files", { kind: "data" });
-  if (!selected) return null;
-  return Array.isArray(selected) ? selected : [selected];
+export async function chooseImportFile(kind: SingleImportKind): Promise<string | null> {
+  return (await chooseImportFiles(kind))?.[0] ?? null;
 }
 
 export function forgetImportFile(kind: ImportKind, path: string): Promise<void> {

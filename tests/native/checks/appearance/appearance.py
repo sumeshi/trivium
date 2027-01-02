@@ -54,34 +54,6 @@ def _close(web) -> None:
         wait_for(lambda: web.script("return !document.querySelector('.appearance-dialog');"), bool, "appearance dialog closes")
 
 
-def _install_pickers(web) -> None:
-    assert web.script("""
-      const previous=window.fetch;
-      window.__appearancePicker={queue:[],count:0,restore:()=>{window.fetch=previous;}};
-      window.fetch=function(input,options,...rest){
-    """ + IPC_COMMAND_JS + """
-        const state=window.__appearancePicker;
-        if((name==='choose_import_files'||name==='choose_save_destination')&&state.queue.length){
-          const next=state.queue.shift();
-          if(next.name!==name)throw new Error('Unexpected appearance picker kind');
-          state.count++;
-          return Promise.resolve(new Response(JSON.stringify(next.path),
-            {headers:{'Tauri-Response':'ok','Content-Type':'application/json'}}));
-        }
-        return previous.call(window,input,options,...rest);
-      };return true;
-    """), "Only the native appearance picker response is substituted"
-
-
-def _pick(web, action: str, path: Path, *, save: bool = False) -> None:
-    before = web.script("return window.__appearancePicker.count;")
-    web.script("window.__appearancePicker.queue.push({name:arguments[0],path:arguments[1]});",
-               "choose_save_destination" if save else "choose_import_files", str(path))
-    web.named(action, ".appearance-dialog")
-    wait_for(lambda: web.script("return window.__appearancePicker.count;"), lambda count: count == before + 1,
-             "appearance picker response is consumed")
-
-
 def _profile_directory(web, root: Path) -> Path:
     return resolve_app_data_directory(web, root)
 
@@ -179,7 +151,6 @@ def verify_appearance(app, data: dict, root: Path, evidence: Path, report: dict)
     image_bytes = _png(image_source)
     managed_theme = directory / "themes" / f"{theme_id}.json"
     extra_themes: list[Path] = []
-    _install_pickers(web)
     restored = False
     try:
         open_project(web, data["name"])
@@ -199,18 +170,19 @@ def verify_appearance(app, data: dict, root: Path, evidence: Path, report: dict)
             bodyHint:/table body only/i.test(heading.closest('.settings-section').textContent)};
         """)
         assert wallpaper_heading == {"title": "Table wallpaper", "formats": "PNG / JPEG / WebP", "inline": True, "bodyHint": False}, wallpaper_heading
-        _pick(web, "Import JSON…", theme_source)
+        web.picker_reply("theme", theme_source)
+        web.named("Import JSON…", ".appearance-dialog")
         wait_for(lambda: web.script("""
           return {value:document.querySelector('[aria-label="Appearance theme"]').value,
             base:document.documentElement.dataset.theme,accent:getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()};
         """), lambda value: value == {"value": user_theme, "base": "dark", "accent": "#aabbdd"}, "imported theme applies actual root color overrides")
         wait_for(lambda: _saved(managed_theme), lambda value: value == definition, "custom theme reaches the owned native catalog")
         saved_theme = verify_theme_editor(web, definition, managed_theme, directory, extra_themes, report)
-        approve_test_output(web, exported, "theme")
-        _pick(web, "Export theme…", exported, save=True)
+        web.picker_reply("theme", approve_test_output(web, exported, "theme"), save=True)
+        web.named("Export theme…", ".appearance-dialog")
         wait_for(lambda: _saved(exported), lambda value: value == saved_theme, "exported theme preserves its stable ID and edited palette")
-        image_path = approve_test_input(web, image_source, "wallpaper")
-        _pick(web, "Choose image…", Path(image_path))
+        web.picker_reply("wallpaper", approve_test_input(web, image_source, "wallpaper"))
+        web.named("Choose image…", ".appearance-dialog")
         wait_for(lambda: web.script("return !!document.querySelector('.wallpaper-layer');"), bool, "managed native wallpaper becomes visible")
         wait_for(lambda: web.script("return document.querySelector('.appearance-dialog .actions button').disabled;"), lambda disabled: disabled is False, "native image operation finishes")
         decoded = web.async_script("""
@@ -263,7 +235,6 @@ def verify_appearance(app, data: dict, root: Path, evidence: Path, report: dict)
     finally:
         # Only the isolated profile's uniquely named custom theme is removed.
         try:
-            web.script("window.__appearancePicker?.restore();delete window.__appearancePicker;")
             _open(web)
             web.choose('[aria-label="Appearance theme"]', "light")
             wait_for(lambda: web.script("return document.documentElement.dataset.theme;"), lambda value: value == "light", "appearance cleanup returns to Light")

@@ -8,7 +8,7 @@ import uuid
 
 from checks.table.column_presentation import _action, _value
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
-from checks.files.import_recovery import _install_picker, _pick, _import
+from checks.files.import_recovery import _pick, _import
 from row_navigation import open_project, wait_for
 
 
@@ -110,7 +110,6 @@ def verify_datetime_flex(web, data: dict, root: Path, evidence: Path, report: di
         writer.writerows((value, f"record-{index}") for index, (value, _) in enumerate(values))
     original = source.read_bytes()
     created: list[dict] = []
-    _install_picker(web)
     try:
         web.close_drawer()
         _pick(web, source, csv=True)
@@ -216,7 +215,6 @@ def verify_datetime_flex(web, data: dict, root: Path, evidence: Path, report: di
             "engine_normalized_time_ranges": True, "longest_gap_source_ids": [5, 6], "gap_durations": gaps,
             "constant_timeline_actual_pointer_selection": True, "full_and_truncated_padding_use_engine_keys": True}
     finally:
-        web.script("window.__recoveryPicker?.restore();delete window.__recoveryPicker;")
         web.close_drawer()
         open_project(web, data["name"])
         web.results(data["total"])

@@ -33,6 +33,7 @@ search.$inject_state({patternPicker:pattern,searchToolsEl:{
 }});
 filters.$inject_state({searchControls:search});
 const definition={id:'audit-pattern',name:'Audit pattern',pattern:'[0-9]+'};
+const path='/selected/pattern.json';
 for (const [operation,chooser,transfer] of [
  ['exportPattern','choose_save_destination','export_definition_file'],
  ['importPattern','choose_import_files','read_import_text'],
@@ -43,7 +44,7 @@ for (const [operation,chooser,transfer] of [
  mockIPC((command,args)=>{
   if(command===chooser)return new Promise(resolve=>{choose=resolve;enteredPicker();});
   assert.equal(command,transfer);
-  assert.equal(operation==='exportPattern'?args.destination:args.path,'/selected/pattern.json');
+  assert.equal(operation==='exportPattern'?args.destination:args.path,path);
   if(operation==='exportPattern')assert.deepEqual(JSON.parse(args.contents),definition);
   return new Promise(resolve=>{finishTransfer=resolve;enteredTransfer();});
  });
@@ -55,7 +56,7 @@ for (const [operation,chooser,transfer] of [
  assert.equal(pattern.$capture_state().dirty,false,'a clean picker still owns this tab');
  assert.equal(filters.blocksToolNavigation(),true);
  assert.equal(filters.$capture_state().selectTool('groups'),false);
- choose('/selected/pattern.json');await transferStarted;
+ choose(operation==='importPattern' ? [path] : path);await transferStarted;
  assert.equal(filters.blocksToolNavigation(),true);
  search.$capture_state().outside({composedPath:()=>[]});
  assert.equal(search.$capture_state().popover,'patterns','an outside click cannot unmount the accepted file operation');
@@ -227,7 +228,7 @@ for(const [path,destination] of [[null,importButton],[null,other],['/chosen/patt
  await entered;
  document.activeElement=body;
  if(destination===other)other.focus();
- resolveCall(path);
+ resolveCall(path ? [path] : null);
  await running;
  assert.equal(document.activeElement,destination);
 }

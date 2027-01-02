@@ -325,9 +325,8 @@ The project stays in Recent either way.`,
     if (editsBlocked()) return;
     const owner = claimSidebar();
     try {
-      const selected = await chooseImportFiles();
-      const paths = (selected ?? []).filter((path): path is string => typeof path === 'string' && path.length > 0);
-      if (!paths.length) return;
+      const paths = await chooseImportFiles('data');
+      if (!paths?.length) return;
       if (owner !== sidebarOwner || appDestroyed || editsBlocked() || $projectState.creating) {
         forgetUnusedFiles(paths, appDestroyed ? [] : get(projectState).pendingFilePaths);
         return;

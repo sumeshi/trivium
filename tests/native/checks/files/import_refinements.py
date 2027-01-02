@@ -10,27 +10,10 @@ from pathlib import Path
 import uuid
 
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
-from checks.files.import_recovery import _install_picker, _pick, _set_checkbox, _import, _values
+from checks.files.import_recovery import _close_report, _import, _open_report, _pick, _set_checkbox, _values
 from row_navigation import open_project, wait_for
-from runtime import IPC_COMMAND_JS
+from native_file_picker import approve_test_output
 from checks.workspace.storage_responsiveness import _case_database
-
-
-def _open_report(web) -> dict:
-    web.named("Workspace options")
-    web.named("Import report…", ".workspace-options")
-    wait_for(lambda: web.script("return !!document.querySelector('.import-report-dialog');"),
-             bool, "saved import settings open")
-    return web.script("""
-      return Object.fromEntries([...document.querySelectorAll('.import-report-dialog dt')]
-        .map(node=>[node.textContent,node.nextElementSibling.textContent]));
-    """)
-
-
-def _close_report(web) -> None:
-    web.named("Close import report", ".import-report-dialog")
-    wait_for(lambda: web.script("return !document.querySelector('.import-report-dialog');"),
-             bool, "saved import settings close")
 
 
 def _verify_import_report_keyboard_return(web) -> None:
@@ -116,22 +99,6 @@ def _check_incomplete_skipped_preview(web, root: Path, project: dict) -> None:
         journal.write_bytes(saved)
 
 
-def _save_picker(web) -> None:
-    web.script("""
-      const previous=window.fetch;
-      window.__refinementSave={path:null,restore:()=>{window.fetch=previous;}};
-      window.fetch=function(input,options,...rest){
-    """ + IPC_COMMAND_JS + """
-        if(name==='choose_save_destination'&&window.__refinementSave.path!==null){
-          const path=window.__refinementSave.path;window.__refinementSave.path=null;
-          return Promise.resolve(new Response(JSON.stringify(path),
-            {headers:{'Tauri-Response':'ok','Content-Type':'application/json'}}));
-        }
-        return previous.call(window,input,options,...rest);
-      };
-    """)
-
-
 def verify_import_refinements(web, data: dict, root: Path, evidence: Path, report: dict) -> None:
     token = uuid.uuid4().hex[:8]
     tabbed = root / f"preview-tab-{token}.csv"
@@ -154,8 +121,6 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
     paths = [tabbed, annotated, broken, unicode_lines]
     originals = {path: path.read_bytes() for path in paths}
     created: list[dict] = []
-    _install_picker(web)
-    _save_picker(web)
     try:
         web.close_drawer()
         start = web.checkpoint()
@@ -236,10 +201,11 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
         fields = _open_report(web)
         assert fields["Mode"] == "Recovery", fields
         assert web.script("return document.querySelectorAll('.import-report-dialog tbody tr').length;") == 30
-        from native_file_picker import approve_test_output
-        approve_test_output(web, exported, "importReport", recovered["id"])
-        web.script("window.__refinementSave.path=arguments[0];", str(exported))
+        destination = approve_test_output(web, exported, "importReport", recovered["id"])
+        web.picker_reply("importReport", destination, save=True)
         web.named("Export JSONL", ".import-report-dialog")
+        args = web.wait_for_picker()
+        assert args["projectId"] == recovered["id"], args
         wait_for(exported.is_file, bool, "real engine exports every import diagnostic")
         wait_for(lambda: web.script("return document.querySelector('.import-report-dialog [role=status]')?.textContent;"),
                  lambda text: text == "Report exported.", "report export reports completion")
@@ -288,7 +254,6 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
         if web.script("return !!document.querySelector('.import-report-dialog');"):
             _close_report(web)
         web.close_drawer()
-        web.script("window.__refinementSave?.restore();delete window.__refinementSave;window.__recoveryPicker?.restore();delete window.__recoveryPicker;")
         open_project(web, data["name"])
         web.results(data["total"])
         saved = [item["meta"] for item in web.saved_projects()

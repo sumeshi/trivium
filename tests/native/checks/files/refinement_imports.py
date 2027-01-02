@@ -11,24 +11,13 @@ from pathlib import Path
 import uuid
 
 from fixture_cleanup import delete_fixture_project
-from native_file_picker import approve_test_input
+from checks.files.import_recovery import choose_sources
 from row_navigation import open_project, wait_for
-from runtime import IPC_COMMAND_JS
-
-
-def _pick(web, result: str | list[str] | None) -> None:
-    paths = [result] if isinstance(result, str) else (result or [])
-    for path in paths:
-        approve_test_input(web, Path(path))
-    web.script("window.__refinementDialog.path=arguments[0];window.__refinementDialog.ready=true;", result)
-    web.click(web.node(".workspace-drawer .choose-file"))
 
 
 def _cancel_import_and_retry(web, source: Path, report: dict) -> dict:
     web.named("Open project menu")
-    _pick(web, str(source))
-    wait_for(lambda: web.script("return document.querySelector('.pending-file')?.textContent.trim();"),
-             lambda name: name == source.name, "cancel fixture is selected")
+    choose_sources(web, source)
     web.choose('select[aria-label="CSV delimiter"]', ";")
     web.script("document.querySelector('.import-options summary').focus();")
     web.press("\ue004")
@@ -99,21 +88,7 @@ def verify_import_identity(web, data, root: Path, report: dict) -> None:
     web.named("Close workspace menu", ".workspace-drawer")
     wait_for(lambda: web.script("return !document.querySelector('.drawer-backdrop');"), bool, "initial project menu closes")
 
-    assert web.script("""
-      const previous=window.fetch;
-      window.__refinementDialog={path:null,ready:false,count:0,multiple:[],restore:()=>{window.fetch=previous;}};
-      window.fetch=function(input,options,...rest){
-    """ + IPC_COMMAND_JS + """
-        if(name==='choose_import_files'&&window.__refinementDialog.ready){
-          let args={};
-          try{args=JSON.parse(typeof options.body==='string'?options.body:new TextDecoder().decode(options.body));}catch{}
-          window.__refinementDialog.multiple.push(args.kind==='data');
-          const path=window.__refinementDialog.path;window.__refinementDialog.ready=false;window.__refinementDialog.count++;
-          return Promise.resolve(new Response(JSON.stringify(path),{headers:{'Tauri-Response':'ok','Content-Type':'application/json'}}));
-        }
-        return previous.call(window,input,options,...rest);
-      };return true;
-    """), "Substitute only the OS picker response"
+    before_count = web.picker_count()
     created: list[tuple[str, Path]] = []
     source_paths: list[Path] = []
     checks = []
@@ -130,8 +105,7 @@ def verify_import_identity(web, data, root: Path, report: dict) -> None:
             source.write_text(text, encoding="utf-8")
             before = source.read_bytes()
             web.named("Open project menu")
-            _pick(web, str(source))
-            wait_for(lambda: web.script("return document.querySelector('.pending-file')?.textContent.trim();"), lambda value: value == source.name, "native picker path populates the import form")
+            choose_sources(web, source)
             controls = web.script("return !!document.querySelector('[aria-label=\"CSV delimiter\"]');")
             assert controls == (extension == "csv"), (extension, controls)
             if controls:
@@ -141,10 +115,7 @@ def verify_import_identity(web, data, root: Path, report: dict) -> None:
                 wait_for(lambda: web.script("return document.querySelector('[aria-label=\"Restore Trivium annotations\"]').checked;"),
                          bool, "annotation restoration is selected before cancelling the picker")
                 trace_start = web.checkpoint()
-                before_count = web.script("return window.__refinementDialog.count;")
-                _pick(web, None)
-                wait_for(lambda: web.script("return window.__refinementDialog.count;"),
-                         lambda count: count == before_count + 1, "native picker cancellation returns")
+                choose_sources(web)
                 pending = web.script("""
                   return {name:document.querySelector('.pending-file').textContent.trim(),
                     delimiter:document.querySelector('[aria-label="CSV delimiter"]').value,
@@ -183,10 +154,7 @@ def verify_import_identity(web, data, root: Path, report: dict) -> None:
         batch_ndjson.write_text('{"host":"x","message":"alpha"}\n{"host":"y","message":"beta"}\n', encoding="utf-8")
         originals = {source: source.read_bytes() for source in batch_sources}
         web.named("Open project menu")
-        _pick(web, [str(source) for source in batch_sources])
-        expected_names = [source.name for source in batch_sources]
-        wait_for(lambda: web.script("return [...document.querySelectorAll('.pending-files li')].map(e=>e.textContent.trim());"),
-                 lambda names: names == expected_names, "multiple native picker paths populate the import form in order")
+        choose_sources(web, *batch_sources)
         web.choose('select[aria-label="CSV delimiter"]', "\t")
         web.named(batch_bad.name, ".pending-files")
         wait_for(lambda: web.script("return !document.querySelector('[aria-label=\"CSV delimiter\"]');"),
@@ -260,10 +228,8 @@ def verify_import_identity(web, data, root: Path, report: dict) -> None:
         cancelled_source.write_text("host;message\nx;cancel\ny;retry\n", encoding="utf-8")
         retried = _cancel_import_and_retry(web, cancelled_source, report)
         created.append((retried["id"], cancelled_source))
-        assert web.script("return window.__refinementDialog.count;") == 5
-        assert web.script("return window.__refinementDialog.multiple.every(Boolean);")
+        assert web.picker_count() == before_count + 5
     finally:
-        web.script("window.__refinementDialog?.restore();delete window.__refinementDialog;")
         open_project(web, data["name"])
         web.results(data["total"])
         known = {project_id for project_id, _ in created}

@@ -12,33 +12,23 @@ import uuid
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from native_file_picker import approve_test_input
 from row_navigation import open_project, wait_for
-from runtime import IPC_COMMAND_JS
 
 
-def _install_picker(web) -> None:
-    assert web.script("""
-      const previous=window.fetch;
-      window.__recoveryPicker={path:null,restore:()=>{window.fetch=previous;}};
-      window.fetch=function(input,options,...rest){
-    """ + IPC_COMMAND_JS + """
-        if(name==='choose_import_files'&&window.__recoveryPicker.path!==null){
-          const path=window.__recoveryPicker.path;window.__recoveryPicker.path=null;
-          return Promise.resolve(new Response(JSON.stringify(path),
-            {headers:{'Tauri-Response':'ok','Content-Type':'application/json'}}));
-        }
-        return previous.call(window,input,options,...rest);
-      };return true;
-    """), "Only substitute the native file picker's result"
+def choose_sources(web, *paths: Path) -> None:
+    web.picker_reply("data", *(approve_test_input(web, path) for path in paths))
+    web.named("Choose files", ".workspace-drawer")
+    web.wait_for_picker()
+    if paths:
+        selector = ".pending-file" if len(paths) == 1 else ".pending-files li"
+        expected = [path.name for path in paths]
+        wait_for(lambda: web.script("return [...document.querySelectorAll(arguments[0])].map(e=>e.textContent.trim());", selector),
+                 lambda names: names == expected, "selected files populate the import form in order")
 
 
 def _pick(web, path: Path, *, csv: bool) -> None:
     if not web.script("return !!document.querySelector('.workspace-drawer');"):
         web.named("Open project menu")
-    approve_test_input(web, path)
-    web.script("window.__recoveryPicker.path=arguments[0];", str(path))
-    web.click(web.node(".workspace-drawer .choose-file"))
-    wait_for(lambda: web.script("return document.querySelector('.pending-file')?.textContent.trim();"),
-             lambda value: value == path.name, "selected recovery fixture populates import form")
+    choose_sources(web, path)
     if not web.script("return document.querySelector('.import-options').open;"):
         web.click(web.node(".import-options summary"))
     defaults = web.script("""
@@ -89,19 +79,31 @@ def _values(web, meta: dict) -> list[list[str | None]]:
     return values
 
 
-def _show_report(web, expected: dict, screenshot: Path | None = None) -> None:
+def _open_report(web) -> dict:
     web.named("Workspace options")
     web.named("Import report…", ".workspace-options")
-    content = wait_for(lambda: web.script("return document.querySelector('.import-report-dialog')?.textContent;"),
-                       bool, "persisted import diagnostics open from workspace options")
-    assert "Import report" in content and expected["encoding"] in content, content
+    return wait_for(lambda: web.script("""
+      return Object.fromEntries([...document.querySelectorAll('.import-report-dialog dt')]
+        .map(node=>[node.textContent,node.nextElementSibling.textContent]));
+    """), bool, "saved import settings open")
+
+
+def _close_report(web) -> None:
+    web.named("Close import report", ".import-report-dialog")
+    wait_for(lambda: web.script("return !document.querySelector('.import-report-dialog');"),
+             bool, "saved import settings close")
+
+
+def _show_report(web, expected: dict, screenshot: Path | None = None) -> None:
+    fields = _open_report(web)
+    assert expected["encoding"] in fields["Encoding"], fields
+    content = web.script("return document.querySelector('.import-report-dialog').textContent;")
+    assert "Import report" in content, content
     if expected["issues"]:
         assert expected["issues"][0]["reason"] in content, content
     if screenshot is not None:
         web.screenshot(screenshot)
-    web.named("Close import report", ".import-report-dialog")
-    wait_for(lambda: web.script("return !document.querySelector('.import-report-dialog');"),
-             bool, "import report closes")
+    _close_report(web)
 
 
 def verify_import_recovery(web, data: dict, root: Path, evidence: Path, report: dict) -> None:
@@ -119,7 +121,6 @@ def verify_import_recovery(web, data: dict, root: Path, evidence: Path, report: 
     paths = [ragged, headerless, unicode_json, legacy_csv, broken_lines]
     originals = {path: path.read_bytes() for path in paths}
     created: list[dict] = []
-    _install_picker(web)
     try:
         web.close_drawer()
         _pick(web, ragged, csv=True)
@@ -196,8 +197,7 @@ def verify_import_recovery(web, data: dict, root: Path, evidence: Path, report: 
             "jsonl_skipped_physical_line": 2, "dense_accepted_row_ids": True, "source_hashes_match_original_bytes": True}
     finally:
         if web.script("return !!document.querySelector('.import-report-dialog');"):
-            web.named("Close import report", ".import-report-dialog")
-        web.script("window.__recoveryPicker?.restore();delete window.__recoveryPicker;")
+            _close_report(web)
         open_project(web, data["name"])
         web.results(data["total"])
         # Discover a case even if an assertion failed before _import recorded it.

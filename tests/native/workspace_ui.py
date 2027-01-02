@@ -279,9 +279,22 @@ class WorkspaceView(WebView):
             if(!name||name.startsWith('plugin:'))return original.call(window,input,options,...rest);
             let args={};
             try{args=JSON.parse(typeof options.body==='string'?options.body:new TextDecoder().decode(options.body));}catch{}
+            const picker=window.__workspacePicker;
+            if(picker&&!picker.args&&(name==='choose_import_files'||name==='choose_save_destination')){
+              if(name!==picker.command||args.kind!==picker.kind)throw Error('Unexpected file picker');
+              picker.args=args;
+              picker.count++;
+              return Promise.resolve(new Response(JSON.stringify(picker.value),
+                {headers:{'Tauri-Response':'ok','Content-Type':'application/json'}}));
+            }
             const rawRequest=args?.payload??args?.request;
             const request=rawRequest&&typeof rawRequest==='object'?rawRequest:
               (typeof args?.projectId==='string'?{projectId:args.projectId}:{});
+            if(name==='update_flag'&&window.__rejectFlagFor&&request.projectId===window.__rejectFlagFor){
+              delete window.__rejectFlagFor;
+              return Promise.resolve(new Response(JSON.stringify('Synthetic annotation write failure'),
+                {headers:{'Content-Type':'application/json','Tauri-Response':'error'}}));
+            }
             const entry={sequence:++window.__workspaceIpcSequence,name,request,requestId:args.requestId??null,
               started:performance.now()};
             if(writes.has(name)&&request.projectId)pending.add(entry);
@@ -311,9 +324,28 @@ class WorkspaceView(WebView):
               return deliver(entry,value,result,held?hold:null,pending);
             },failed);
           };
-          window.__nativePickerFetch=wrapped;
           window.fetch=wrapped;return window.fetch===wrapped;
         """), "Real native IPC instrumentation must be active"
+
+    def picker_reply(self, kind: str, *paths: str | Path, save: bool = False) -> None:
+        """Replay one approved selection to the GUI, or cancel with no paths."""
+        command = "choose_save_destination" if save else "choose_import_files"
+        assert len(paths) <= 1 or (not save and kind == "data")
+        selected = [str(path) for path in paths]
+        value = selected[0] if save and selected else selected or None
+        assert self.script("""
+          const previous=window.__workspacePicker;
+          if(previous&&!previous.args)return false;
+          window.__workspacePicker={command:arguments[0],kind:arguments[1],value:arguments[2],count:previous?.count??0};
+          return true;
+        """, command, kind, value), "The previous picker reply was not consumed"
+
+    def picker_count(self) -> int:
+        return self.script("return window.__workspacePicker?.count??0;")
+
+    def wait_for_picker(self) -> dict[str, Any]:
+        return wait_for(lambda: self.script("return window.__workspacePicker?.args;"), bool,
+                        "the GUI consumes the file picker reply")
 
     def checkpoint(self) -> int:
         """Use an issued-request sequence, not an index into the bounded trace."""
@@ -406,10 +438,14 @@ class WorkspaceView(WebView):
         return wait_for(lambda: self.command("load_view_state", {"projectId": project_id}, request=True)["state"],
                         lambda state: state is not None and predicate(state), description)
 
+    def reject_next_flag(self, project_id: str) -> None:
+        self.script("window.__rejectFlagFor=arguments[0];", project_id)
+
     def wait_for_flag_failure(self, source_name: str) -> None:
         wait_for(lambda: self.script("return document.querySelector('.toast.error')?.textContent.trim();"),
                  lambda text: text == f"Failed to save flag for {source_name}.",
                  "the flag save failure identifies its source")
+        assert self.script("return !window.__rejectFlagFor;"), "The staged flag rejection must reach the GUI"
 
     def query(self) -> dict[str, Any]:
         request = self.applied()

@@ -6,18 +6,11 @@ import json
 from pathlib import Path
 import uuid
 
+from checks.files.import_recovery import choose_sources
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
-from native_file_picker import approve_test_input, approve_test_output
+from native_file_picker import approve_test_output
 from row_navigation import open_project, wait_for
 from runtime import IPC_COMMAND_JS
-
-
-def _pick(web, source: Path) -> None:
-    approve_test_input(web, source)
-    web.script("window.__annotationRestorePicker.path=arguments[0];", str(source))
-    web.click(web.node(".workspace-drawer .choose-file"))
-    wait_for(lambda: web.script("return document.querySelector('.pending-file')?.textContent.trim();"),
-             lambda value: value == source.name, "selected file populates the import form")
 
 
 def _displayed_annotations(web, annotations: list[dict]) -> None:
@@ -59,7 +52,7 @@ def _source_display(web, columns: list[dict], first_record: list[str], total: in
 def _export_gui(web, destination: Path, scope: str = "filtered") -> dict:
     project_id = web.query()["projectId"]
     checkpoint = web.checkpoint()
-    approve_test_output(web, destination, "project", project_id)
+    approved = approve_test_output(web, destination, "project", project_id)
     web.named("Export rows")
     assert web.script("return arguments[0].checked;", web.node(".export-annotations input"))
     assert web.script("""
@@ -70,7 +63,7 @@ def _export_gui(web, destination: Path, scope: str = "filtered") -> dict:
           button.contains(document.elementFromPoint(rect.left+rect.width/2, rect.top+rect.height/2));
     """), "Export must stay visible when the dialog lists original and possible annotation columns"
     web.tap(web.node(f'.export-section input[type="radio"][value="{scope}"]'))
-    web.script("window.__annotationRestorePicker.path=arguments[0];", str(destination))
+    web.picker_reply("project", approved, save=True)
     web.named("Export…", ".export-dialog")
     # The modal closes on submit and the file can appear before the renderer
     # receives the reply. Wait until the export operation releases its control.
@@ -117,17 +110,13 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
     created: list[tuple[str, str]] = [(owner, source.name)]
     web.script("""
       const previous=window.fetch;
-      window.__annotationRestorePicker={path:null,matches:[],restore:()=>{window.fetch=previous;}};
+      window.__annotationRestoreDialog={matches:[],restore:()=>{window.fetch=previous;}};
       window.fetch=function(input,options,...rest){
     """ + IPC_COMMAND_JS + """
-        if((name==='choose_import_files'||name==='choose_save_destination')&&window.__annotationRestorePicker.path!==null){
-          const path=window.__annotationRestorePicker.path;window.__annotationRestorePicker.path=null;
-          return Promise.resolve(new Response(JSON.stringify(path),{headers:{'Tauri-Response':'ok','Content-Type':'application/json'}}));
-        }
         if(name==='plugin:dialog|message'){
           const args=JSON.parse(typeof options.body==='string'?options.body:new TextDecoder().decode(options.body));
           if(args.title==='Matching log'){
-            window.__annotationRestorePicker.matches.push(args.message);
+            window.__annotationRestoreDialog.matches.push(args.message);
             return Promise.resolve(new Response(JSON.stringify('Open anyway'),{headers:{'Tauri-Response':'ok','Content-Type':'application/json'}}));
           }
         }
@@ -155,16 +144,16 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
         imported = []
         for restore in [False, True]:
             web.named("Open project menu")
-            _pick(web, exported)
+            choose_sources(web, exported)
             assert not web.script("return document.querySelector('[aria-label=\"Restore Trivium annotations\"]').checked;"), "CSV restore defaults off for every selected file"
             if restore:
                 web.tap(web.node('.restore-annotations'))
                 wait_for(lambda: web.script("return document.querySelector('[aria-label=\"Restore Trivium annotations\"]').checked;"),
                          bool, "annotation restoration is selected before choosing another file")
                 # Opt-in must not leak to another selected file or JSON input.
-                _pick(web, selected_json)
+                choose_sources(web, selected_json)
                 assert not web.script("return !!document.querySelector('[aria-label=\"Restore Trivium annotations\"]');")
-                _pick(web, exported)
+                choose_sources(web, exported)
                 assert not web.script("return document.querySelector('[aria-label=\"Restore Trivium annotations\"]').checked;")
                 web.tap(web.node('.restore-annotations'))
                 wait_for(lambda: web.script("return document.querySelector('[aria-label=\"Restore Trivium annotations\"]').checked;"),
@@ -223,7 +212,7 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
             imported.append({"restore": restore, "flagged": loaded["project"]["meta"]["flagged_records"],
                              "annotations_exact": True, "colliding_source_columns_preserved": True})
 
-        prompts = web.script("return window.__annotationRestorePicker.matches;")
+        prompts = web.script("return window.__annotationRestoreDialog.matches;")
         assert len(prompts) == 1 and exported.name in prompts[0] and "SHA-256" in prompts[0], prompts
         plain, restored = (item[0] for item in created[-2:])
         for project_id in (plain, restored):
@@ -250,7 +239,7 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
         web.tab(restored)
         web.results(len(records))
         _displayed_annotations(web, latest)
-        assert len(web.script("return window.__annotationRestorePicker.matches;")) == 1
+        assert len(web.script("return window.__annotationRestoreDialog.matches;")) == 1
         second = root / f"annotation-export-second-{uuid.uuid4().hex[:8]}.csv"
         _export_gui(web, second)
         (evidence / "csv-export-second.csv").write_bytes(second.read_bytes())
@@ -268,7 +257,7 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
         web.named(f"Delete {label}", ".workspace-drawer")
         assert web.script("return document.querySelector('.delete-project-name')?.textContent;") == label
         web.named("Cancel", ".delete-project-dialog")
-        _pick(web, second)
+        choose_sources(web, second)
         web.tap(web.node('.restore-annotations'))
         wait_for(lambda: web.script("return document.querySelector('[aria-label=\"Restore Trivium annotations\"]').checked;"), bool, "second GUI restore is explicitly enabled")
         start = web.checkpoint()
@@ -346,7 +335,7 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
         restored_scopes = []
         for destination, original_indices in scoped_exports:
             web.named("Open project menu")
-            _pick(web, destination)
+            choose_sources(web, destination)
             web.tap(web.node('.restore-annotations'))
             wait_for(lambda: web.script("return document.querySelector('[aria-label=\"Restore Trivium annotations\"]').checked;"),
                      bool, "subset CSV restoration is explicitly enabled")
@@ -378,7 +367,7 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
             "unverified": "Native picker and duplicate confirmation buttons; dialog replies are supplied"}
     finally:
         web.script("window.__workspaceHold?.release?.();delete window.__workspaceHold;delete window.__annotationRestoreHoldNextQuery;")
-        web.script("window.__annotationRestorePicker?.restore();delete window.__annotationRestorePicker;")
+        web.script("window.__annotationRestoreDialog?.restore();delete window.__annotationRestoreDialog;")
 
     # Leave the failing dialog in place for the runner's screenshot and original traceback.
     web.close_drawer()

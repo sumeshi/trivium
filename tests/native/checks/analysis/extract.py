@@ -15,7 +15,7 @@ from checks.table.column_presentation import _action
 from checks.workspace.feedback import _settle
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import column_ids, open_project, wait_for
-from runtime import IPC_COMMAND_JS, NormalWindowClose, context_click, press_x11_keys
+from runtime import NormalWindowClose, context_click, press_x11_keys
 
 
 def _top(web, element):
@@ -360,19 +360,7 @@ def _close_generated(web, case):
 
 def _export(web, destination, project_id):
     from native_file_picker import approve_test_output
-    approve_test_output(web, destination, "project", project_id)
-    web.script("""
-      const previous=window.fetch;
-      window.__extractPicker={path:arguments[0],count:0,restore:()=>{window.fetch=previous;}};
-      window.fetch=(input,options,...rest)=>{
-    """ + IPC_COMMAND_JS + """
-        if(name==='choose_save_destination'&&window.__extractPicker.path!==null){
-          const path=window.__extractPicker.path;window.__extractPicker.path=null;window.__extractPicker.count++;
-          return Promise.resolve(new Response(JSON.stringify(path),{headers:{'Tauri-Response':'ok','Content-Type':'application/json'}}));
-        }
-        return previous.call(window,input,options,...rest);
-      };
-    """, str(destination))
+    web.picker_reply("project", approve_test_output(web, destination, "project", project_id), save=True)
     web.named("Export rows")
     web.tap(web.node('.export-dialog input[type="radio"][value="all"]'))
     checkbox = web.node('.export-dialog .export-annotations input')
@@ -384,8 +372,7 @@ def _export(web, destination, project_id):
         lambda value: bool(value and ("result" in value or "error" in value)), "normal CSV export writes extracted values")
     assert "result" in entry and "error" not in entry, entry
     assert entry["request"]["scope"] == "all" and entry["request"]["includeAnnotations"] is False
-    assert web.script("return window.__extractPicker.count;") == 1
-    web.script("window.__extractPicker.restore();delete window.__extractPicker;")
+    assert web.wait_for_picker()["projectId"] == project_id
     with destination.open(encoding="utf-8", newline="") as handle:
         return list(csv.DictReader(handle))
 
@@ -635,7 +622,6 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
         # reachable WebView. The outer harness owns cleanup after a failure.
         if web.session and sys.exc_info()[0] is None:
             web.script("window.__extractLayout?.observer?.disconnect();delete window.__extractLayout;")
-            web.script("window.__extractPicker?.restore();delete window.__extractPicker;")
             web.close_drawer()
             for item in generated:
                 if web.script("return !!document.getElementById(arguments[0]);", f"project-tab-{item['id']}"):

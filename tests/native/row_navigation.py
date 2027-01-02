@@ -369,7 +369,6 @@ class WebView:
               return deliver(entry,result,summary,hold&&!hold.ready?hold:null);
             });
           };
-          window.__nativePickerFetch=wrapped;
           window.fetch=wrapped;
           return window.fetch===wrapped;
         """), "Native IPC fetch interception must be writable"

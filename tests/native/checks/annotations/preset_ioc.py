@@ -22,13 +22,11 @@ from checks.workspace.storage_responsiveness import _case_database
 def _picker(web, path: Path, *, output_kind: str | None = None, project_id: str | None = None,
             answer: str = "Replace rules", input_kind: str = "preset") -> None:
     if output_kind:
-        chosen = approve_test_output(web, path, output_kind, project_id)
-        command = "choose_save_destination"
+        web.picker_reply(output_kind, approve_test_output(web, path, output_kind, project_id), save=True)
     else:
-        chosen = approve_test_input(web, path, input_kind)
-        command = "choose_import_files"
-    web.script("Object.assign(window.__presetIocPicker,{path:arguments[0],command:arguments[1],answer:arguments[2],messages:[]});",
-               str(chosen), command, answer)
+        if input_kind == "iocs":
+            web.script("Object.assign(window.__presetIocPicker,{answer:arguments[0],messages:[]});", answer)
+        web.picker_reply(input_kind, approve_test_input(web, path, input_kind))
 
 
 def _open_iocs(web) -> None:
@@ -171,38 +169,31 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
     web.command("update_flag", {"projectId": project_id, "row_index": 0, "flag": "safe", "memo": "human note", "tags": ["manual"], "bookmarked": True})
     open_project(web, case["meta"]["name"])
     web.results(3)
-    assert web.script("""
+    web.script("""
       const previous=window.fetch;
-      const picker=window.__presetIocPicker={path:null,calls:[],restore:()=>{window.fetch=previous;}};
-      const reply=value=>Promise.resolve(new Response(JSON.stringify(value),{headers:{'Tauri-Response':'ok','Content-Type':'application/json'}}));
+      const dialog=window.__presetIocPicker={restore:()=>{window.fetch=previous;}};
       window.fetch=function(input,options,...rest){
     """ + IPC_COMMAND_JS + """
-        if(name==='plugin:dialog|message'||(name===picker.command&&picker.path!==null)){
-          let args={};try{args=JSON.parse(typeof options.body==='string'?options.body:new TextDecoder().decode(options.body));}catch{}
-          if(name===picker.command){
-            picker.calls.push({name,args});
-            const path=picker.path;picker.path=null;
-            return reply(path);
-          }
+        if(name==='plugin:dialog|message'){
+          const args=JSON.parse(typeof options.body==='string'?options.body:new TextDecoder().decode(options.body));
           if(args.title==='Replace IOC rules?'){
-            picker.messages.push(args.message);
-            return reply(picker.answer);
+            dialog.messages.push(args.message);
+            return Promise.resolve(new Response(JSON.stringify(dialog.answer),{headers:{'Tauri-Response':'ok','Content-Type':'application/json'}}));
           }
         }
         return previous.call(window,input,options,...rest);
-      };return true;
-    """), "Only native picker responses are substituted"
+      };
+    """)
     try:
         web.drawer("Presets")
         preset_path = root / "portable-preset.json"
         _picker(web, preset_path, output_kind="preset", project_id=project_id)
         web.named("Save preset file", "#analysis-drawer")
+        picker = web.wait_for_picker()
+        assert picker == {"kind": "preset", "suggestedName": f"trivium-preset-{source.stem}.json", "projectId": project_id}, picker
         wait_for(lambda: preset_path.exists(), bool, "preset is written by the native engine")
         wait_for(lambda: web.script("return document.querySelector('#analysis-drawer').textContent;"), lambda text: "Preset saved." in text, "preset save completes in the editor")
         saved = json.loads(preset_path.read_text(encoding="utf-8"))
-        picker = web.script("return window.__presetIocPicker.calls[0];")
-        assert picker["name"] == "choose_save_destination" and picker["args"] == {
-            "kind": "preset", "suggestedName": f"trivium-preset-{source.stem}.json", "projectId": project_id}, picker
         assert saved["version"] == case["meta"]["created_with_version"] and [item["source"] for item in saved["columns"]] == ["host", "message", "score"], saved
         assert "columnOrder" not in saved and "columnWidths" not in saved, "Unchanged layout must be omitted"
         assert saved["filters"] == {"search": "", "searchColumns": [], "flagFilter": "all", "bookmarkedOnly": False}
@@ -318,7 +309,7 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
         invalid_flags = _invalid_ioc_flags(web, data, case, source, root, original)
         verify_compact_ioc_list(web, project_id, root, evidence, report, _picker)
         verify_cell_iocs(web, data, root, evidence, report, _picker)
-        report["presets_iocs"] = {"preset_default_name": picker["args"]["suggestedName"], "portable_column_metadata": True,
+        report["presets_iocs"] = {"preset_default_name": picker["suggestedName"], "portable_column_metadata": True,
             "layout": layout,
             "state": preset_state,
             "filter_snapshot": filter_snapshot,

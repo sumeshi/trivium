@@ -3,11 +3,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from checks.files.import_recovery import _install_picker
+from checks.files.import_recovery import choose_sources
 from checks.workspace.feedback import _settle
 from checks.workspace.tab_menu import _active, _menu
 from fixture_cleanup import wait_for_tab_closed
-from native_file_picker import approve_test_input
 from row_navigation import wait_for
 
 
@@ -20,14 +19,9 @@ def verify_recent_batch(web, root: Path, evidence: Path) -> None:
     }
     web.close_drawer()
     web.named("Open project menu")
-    _install_picker(web)
-    try:
-        for path, contents in sources.items():
-            path.write_bytes(contents)
-        web.script("window.__recoveryPicker.path=arguments[0];", [approve_test_input(web, path) for path in sources])
-        web.named("Choose files", ".workspace-drawer")
-    finally:
-        web.script("window.__recoveryPicker.restore();delete window.__recoveryPicker;")
+    for path, contents in sources.items():
+        path.write_bytes(contents)
+    choose_sources(web, *sources)
     web.named("Preview import", ".workspace-drawer")
     for event in ("scroll", "resize"):
         web.named("Choose columns to import", ".workspace-drawer")

@@ -72,7 +72,7 @@ const fixed={columns:['a'],format:login,negated:false,equals:'alice'};
 const preset={version,condition:fixed,patterns:[login],hiddenColumns:[],sortKey:null,sortDirection:'asc',unknown_columns:[],
  filters:{search:'loaded',searchColumns:[],flagFilter:'all',bookmarkedOnly:false}};
 mockIPC((command,args)=>{
- if(command==='choose_import_files') return '/chosen/preset.json';
+ if(command==='choose_import_files') return ['/chosen/preset.json'];
  if(command==='load_preset') return preset;
  throw new Error('Unexpected IPC '+command);
 });
@@ -307,7 +307,7 @@ assert.equal(controls.$capture_state().closeTool(false),false,'the owning tool s
 const request=new Event('open',{cancelable:true});
 controls.$capture_state().requestPopover(request);
 assert.equal(request.defaultPrevented,true);
-choosePreset('/chosen/preset.json');await readStarted;
+choosePreset(['/chosen/preset.json']);await readStarted;
 assert.equal(project.canAutoNavigate(),false,'the original view owns the pending preset read');
 const outside=new Element();
 outside.closest=()=>null;
