@@ -5,7 +5,7 @@ import { errorMessage } from '../errors.ts';
 import { createOwnedRequests } from '../workspace/requests.ts';
 import { columnLayout, isCsvSource, sameSources, type ImportColumns } from './importOptions.ts';
 
-interface ImportPreviewState {
+export interface ImportPreviewState {
   loading: boolean;
   result: ImportPreview | null;
   error: string;

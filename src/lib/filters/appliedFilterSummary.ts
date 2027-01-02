@@ -77,7 +77,7 @@ export function summaryField(label: string, text: string, fullValue?: () => stri
   return { label, value };
 }
 
-interface AppliedFilterDescription {
+export interface AppliedFilterDescription {
   filters: SummaryField[];
   active: boolean;
   text: string;

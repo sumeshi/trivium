@@ -7,7 +7,7 @@ import { createCellIocEntry, iocEntryError, IocRuleSourceError, isIocRuleSourceE
 import { errorMessage, isResultChanged } from '../errors.ts';
 import { acceptSave, acceptSavePreparation } from '../workspace/saveDrain.ts';
 
-interface IocEditorState {
+export interface IocEditorState {
   entries: IocEntry[];
   draftId: string | null;
   applyId: string | null;
