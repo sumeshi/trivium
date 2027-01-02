@@ -18,8 +18,7 @@ fn finishing(state: &CloseState) {
     }
 }
 
-#[test]
-fn exit_waits_for_accepted_storage_and_happens_once() {
+fn close_during_write(cancel_first: bool) {
     let pool = Arc::new(StorageWorker::new(1, 8).unwrap());
     let state = Arc::new(CloseState::default());
     let exits = Arc::new(AtomicUsize::new(0));
@@ -30,16 +29,30 @@ fn exit_waits_for_accepted_storage_and_happens_once() {
             Ok(())
         })
         .unwrap();
-    let (closing, storage, exit_count) = (state.clone(), pool.clone(), exits.clone());
-    let close = tauri::async_runtime::spawn(async move {
-        finish_with(&closing, &storage, || {
-            exit_count.fetch_add(1, Ordering::SeqCst);
-        })
-        .await
-    });
-    finishing(&state);
-    assert_eq!(exits.load(Ordering::SeqCst), 0);
-    assert!(pool.submit(Uuid::new_v4(), || Ok(())).is_err());
+    let begin_close = || {
+        let (closing, storage, exit_count) = (state.clone(), pool.clone(), exits.clone());
+        let close = tauri::async_runtime::spawn(async move {
+            finish_with(&closing, &storage, || {
+                exit_count.fetch_add(1, Ordering::SeqCst);
+            })
+            .await
+        });
+        finishing(&state);
+        assert_eq!(exits.load(Ordering::SeqCst), 0);
+        assert!(pool.submit(Uuid::new_v4(), || Ok(())).is_err());
+        close
+    };
+    if cancel_first {
+        let first = begin_close();
+        state.cancel(&pool).unwrap();
+        assert!(tauri::async_runtime::block_on(first)
+            .unwrap()
+            .unwrap_err()
+            .contains("cancelled"));
+        assert!(!state.approved());
+        assert_eq!(exits.load(Ordering::SeqCst), 0);
+    }
+    let close = begin_close();
     release.send(()).unwrap();
     tauri::async_runtime::block_on(close).unwrap().unwrap();
     assert!(tauri::async_runtime::block_on(write.recv())
@@ -48,6 +61,16 @@ fn exit_waits_for_accepted_storage_and_happens_once() {
     assert!(state.approved());
     assert_eq!(exits.load(Ordering::SeqCst), 1);
     assert!(state.cancel(&pool).is_err());
+}
+
+#[test]
+fn exit_waits_for_accepted_storage_and_happens_once() {
+    close_during_write(false);
+}
+
+#[test]
+fn a_retried_close_still_waits_for_the_write_after_cancellation() {
+    close_during_write(true);
 }
 
 #[test]
@@ -82,44 +105,6 @@ fn failed_dropped_reply_blocks_exit_until_error_is_acknowledged() {
     }))
     .unwrap();
     assert!(state.approved());
-    assert_eq!(exits.load(Ordering::SeqCst), 1);
-}
-
-#[test]
-fn cancelling_an_inflight_close_prevents_its_late_exit() {
-    let pool = Arc::new(StorageWorker::new(1, 8).unwrap());
-    let state = Arc::new(CloseState::default());
-    let exits = Arc::new(AtomicUsize::new(0));
-    let (release, gate) = mpsc::channel();
-    let mut write = pool
-        .submit(Uuid::new_v4(), move || {
-            gate.recv().unwrap();
-            Ok(())
-        })
-        .unwrap();
-    let (closing, storage, exit_count) = (state.clone(), pool.clone(), exits.clone());
-    let close = tauri::async_runtime::spawn(async move {
-        finish_with(&closing, &storage, || {
-            exit_count.fetch_add(1, Ordering::SeqCst);
-        })
-        .await
-    });
-    finishing(&state);
-    state.cancel(&pool).unwrap();
-    assert!(tauri::async_runtime::block_on(close)
-        .unwrap()
-        .unwrap_err()
-        .contains("cancelled"));
-    release.send(()).unwrap();
-    assert!(tauri::async_runtime::block_on(write.recv())
-        .unwrap()
-        .is_ok());
-    assert_eq!(exits.load(Ordering::SeqCst), 0);
-    assert!(!state.approved());
-    tauri::async_runtime::block_on(finish_with(&state, &pool, || {
-        exits.fetch_add(1, Ordering::SeqCst);
-    }))
-    .unwrap();
     assert_eq!(exits.load(Ordering::SeqCst), 1);
 }
 
