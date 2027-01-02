@@ -17,8 +17,8 @@ test("existing and new stored theme names are validated without coercion", () =>
 // pinned cell when the table uses these theme backgrounds.
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { createCachedTheme, createThemePreference, DEFAULT_THEME, parseCachedTheme, parseCachedThemePaint,
-  parseSavedTheme, parseSavedThemeReference, parseUserTheme, registerUserTheme, THEME_OPTIONS } from "./themeModel.ts";
+import { createCachedTheme, createThemePreference, DEFAULT_THEME, parseCachedThemePaint,
+  parseSavedThemeReference, parseUserTheme, registerUserTheme, THEME_OPTIONS } from "./themeModel.ts";
 
 const stylesheet = readFileSync(new URL("./themeCatalog.generated.css", import.meta.url), "utf8")
   + readFileSync(new URL("../../app.css", import.meta.url), "utf8");
@@ -98,47 +98,35 @@ test("neutral Light and the retained palettes keep their current names and disti
 test("theme preferences accept known themes", () => {
   for (const { value } of THEME_OPTIONS) {
     const saved = createThemePreference(value);
-    assert.equal(parseSavedTheme(saved), value);
-    assert.equal(parseSavedTheme(JSON.stringify(saved)), value);
-    assert.equal(parseSavedTheme(value), null);
+    assert.equal(parseSavedThemeReference(saved), value);
+    assert.equal(parseSavedThemeReference(JSON.stringify(saved)), value);
+    assert.equal(parseSavedThemeReference(value), null);
   }
   for (const invalid of [null, [], {}, "bad json", { extra: true, theme: "light" }, { theme: "unknown" }]) {
-    assert.equal(parseSavedTheme(invalid), null);
+    assert.equal(parseSavedThemeReference(invalid), null);
   }
-  assert.equal(parseSavedTheme({ theme: "light" }), "light");
-  assert.equal(parseSavedTheme("light") ?? DEFAULT_THEME, "light");
 });
 
 test("cached theme paint requires a matching preference, base and editable hex colours", () => {
-  const userPaint = { theme: "user:cached-paint", base: "dark", colors: { accent: "#ABC" } };
-  const revision = "0123456789abcdef";
-  assert.deepEqual(parseCachedTheme(userPaint), { ...userPaint, colors: { accent: "#abc" } });
-  assert.deepEqual(parseCachedThemePaint(JSON.stringify({ theme: "user:cached-paint" }), userPaint),
+  const selected = { theme: "user:cached-paint", revision: "0123456789abcdef" };
+  const userPaint = { ...selected, base: "dark", colors: { accent: "#ABC" } };
+  assert.deepEqual(parseCachedThemePaint(JSON.stringify(selected), userPaint),
     { ...userPaint, colors: { accent: "#abc" } });
-  assert.deepEqual(parseCachedTheme({ ...userPaint, revision }),
-    { ...userPaint, colors: { accent: "#abc" }, revision });
-  assert.deepEqual(parseCachedThemePaint({ theme: "user:cached-paint", revision }, { ...userPaint, revision }),
-    { ...userPaint, colors: { accent: "#abc" }, revision });
-  assert.equal(parseCachedThemePaint({ theme: "user:cached-paint", revision: "fedcba9876543210" },
-    { ...userPaint, revision }), null);
-  assert.equal(parseCachedThemePaint({ theme: "user:cached-paint", revision }, userPaint), null);
-  assert.equal(parseCachedThemePaint(JSON.stringify({ theme: "user:cached-paint" }), { ...userPaint, revision }), null,
-    "only paint with its definition revision reaches the startup parser");
-  assert.deepEqual(parseCachedTheme(userPaint), { ...userPaint, colors: { accent: "#abc" } });
-  assert.equal(parseCachedTheme({ ...userPaint, revision: "bad" }), null);
-  assert.deepEqual(parseCachedTheme({ theme: "dark", base: "dark", colors: {} }),
+  assert.deepEqual(parseCachedThemePaint({ theme: "dark" }, { theme: "dark", base: "dark", colors: {} }),
     { theme: "dark", base: "dark", colors: {} });
+  assert.equal(parseCachedThemePaint({ theme: "dark" }, { theme: "dark", base: "dark", colors: userPaint.colors }), null);
+  assert.equal(parseCachedThemePaint({ theme: "light" }, { theme: "light", base: "dark", colors: {} }), null);
   for (const invalid of [
     null, {}, { ...userPaint, extra: true }, { ...userPaint, base: "user:dark" }, { ...userPaint, base: "missing" },
     { ...userPaint, colors: { positive: "#fff" } }, { ...userPaint, colors: { accent: "transparent" } },
     { ...userPaint, colors: { accent: "#12345678" } }, { ...userPaint, theme: "dark" },
-    { ...userPaint, theme: "dark", base: "dark" },
-  ]) assert.equal(parseCachedTheme(invalid), null);
-  assert.equal(parseCachedThemePaint({ theme: "user:other" }, userPaint), null);
+    { ...userPaint, revision: "bad" }, { ...userPaint, revision: undefined },
+  ]) assert.equal(parseCachedThemePaint(selected, invalid), null);
+  assert.equal(parseCachedThemePaint({ ...selected, theme: "user:other" }, userPaint), null);
   assert.equal(parseCachedThemePaint("{broken", userPaint), null);
 });
 
-test("theme preferences and paint carry content revisions and legacy paint reaches the startup parser", () => {
+test("custom theme paint requires a matching content revision at startup", () => {
   const id = "revision-test-theme";
   const definition = parseUserTheme({
     type: "trivium-theme", id, name: "Revision", base: "dark", colors: { accent: "#aabbcc" },
@@ -148,8 +136,8 @@ test("theme preferences and paint carry content revisions and legacy paint reach
   const paint = createCachedTheme(value);
   assert.match(preference.revision!, /^[0-9a-f]{16}$/);
   assert.equal(preference.revision, paint.revision);
-  assert.equal(parseSavedTheme({ ...preference }), value);
-  assert.equal(parseSavedTheme({ ...preference, revision: "invalid" }), null);
+  assert.equal(parseTheme(parseSavedThemeReference(preference)), value);
+  assert.equal(parseSavedThemeReference({ ...preference, revision: "invalid" }), null);
   assert.equal(parseSavedThemeReference({ theme: value }), value);
   assert.equal(parseSavedThemeReference({ theme: "user:unloaded-but-valid" }), "user:unloaded-but-valid");
   assert.equal(parseSavedThemeReference({ theme: "user:Bad ID" }), null);
@@ -162,8 +150,7 @@ test("theme preferences and paint carry content revisions and legacy paint reach
   assert.equal(parseCachedThemePaint(changedPreference, paint), null);
   assert.equal(parseCachedThemePaint(preference, changedPaint), null);
   assert.equal(parseCachedThemePaint({ ...preference, revision: undefined }, paint), null);
-  assert.equal(parseCachedThemePaint(
-    { ...preference, revision: undefined }, { ...paint, revision: undefined })?.theme, value);
+  assert.equal(parseCachedThemePaint({ theme: value }, { ...paint, revision: undefined }), null);
 });
 
 test("all themes keep ordinary, muted and input text readable on every opaque surface", () => {
@@ -275,7 +262,7 @@ test("Trivium follows the near-black blue reference and Shion inherits the purpl
   assert.equal(colour(trivium, "surface"), "#11111b");
   assert.equal(colour(trivium, "accent"), "#879de9");
   assert.equal(colour(shion, "accent"), "#cbb8ee");
-  assert.equal(parseSavedTheme({ theme: "shion" }), "shion");
+  assert.equal(parseSavedThemeReference({ theme: "shion" }), "shion");
 });
 
 

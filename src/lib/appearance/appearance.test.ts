@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { get } from "svelte/store";
 import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
-import { DEFAULT_THEME, EDITABLE_THEME_COLORS, exportTheme, getUserTheme, parseCachedThemePaint, parseSavedTheme, parseUserTheme,
+import { DEFAULT_THEME, EDITABLE_THEME_COLORS, exportTheme, getUserTheme, parseCachedThemePaint, parseSavedThemeReference, parseUserTheme,
   registerUserTheme, THEME_OPTIONS, themeBase, themeTokens } from "./themeModel.ts";
 import type { UserTheme } from "./themeModel.ts";
 import { ERROR_MESSAGES, MAX_THEME_BYTES, MAX_USER_THEMES } from "../generated/engine.ts";
@@ -27,7 +27,7 @@ test("theme templates round-trip all offered bases without exposing semantic or 
     assert.deepEqual(Object.keys(definition.colors).sort(), [...EDITABLE_THEME_COLORS].sort());
     const registered = registerUserTheme(definition);
     assert.equal(themeBase(registered), option.value);
-    assert.equal(parseSavedTheme({ theme: registered }), registered);
+    assert.equal(parseSavedThemeReference({ theme: registered }), registered);
     const inherited = themeTokens(registered), original = themeTokens(option.value);
     for (const key of ["positive", "warning", "danger", "flag-safe-selected-bg"]) assert.equal(inherited[key], original[key]);
   }
@@ -154,29 +154,38 @@ test("custom theme import saves an owned copy before registering and restores it
     const writes = f.writes.length;
     await initTheme();
     assert.equal(get(theme), "user:restored-from-disk");
-    assert.equal(parseSavedTheme(f.cache.get("trivium:theme")), "user:restored-from-disk");
+    assert.equal(parseSavedThemeReference(f.cache.get("trivium:theme")), "user:restored-from-disk");
     assert.equal(f.writes.length, writes);
   });
 });
 
-test("a failed custom theme catalog load preserves the cached preference and paint", async () => {
-  await environment(async f => {
-    const definition = custom("unresolved-theme");
-    const preference = JSON.stringify({ theme: "user:unresolved-theme" });
-    const paint = JSON.stringify({ theme: "user:unresolved-theme", base: "dark", colors: definition.colors });
-    f.files.set("/managed/theme.json", preference);
-    f.files.set("/managed/themes/unresolved-theme.json", JSON.stringify(definition));
-    f.cache.set("trivium:theme", preference);
-    f.cache.set("trivium:theme-paint", paint);
-    f.readHandler(async path => {
-      if (path === "/managed/themes/unresolved-theme.json") throw new Error("Catalog unavailable");
-      return [...new TextEncoder().encode(f.files.get(path) ?? "")];
+test("a failed catalog read preserves the selection, but only matching paint can be reused", async () => {
+  for (const revision of ["0123456789abcdef", undefined]) {
+    await environment(async f => {
+      const definition = custom(revision ? "matching-paint" : "uncertain-paint");
+      const selected = { theme: `user:${definition.id}`, revision };
+      const preference = JSON.stringify(selected);
+      const paint = JSON.stringify({ ...selected, base: "dark", colors: definition.colors });
+      if (revision) f.files.set("/managed/theme.json", JSON.stringify(selected, null, 2));
+      const profile = `/managed/themes/${definition.id}.json`;
+      f.files.set(profile, JSON.stringify(definition));
+      f.cache.set("trivium:theme", preference);
+      f.cache.set("trivium:theme-paint", paint);
+      f.readHandler(async (path, bytes) => {
+        if (path === profile) throw new Error("Catalog unavailable");
+        return bytes;
+      });
+      await initTheme();
+      assert.equal(get(theme), DEFAULT_THEME);
+      assert.equal(f.cache.get("trivium:theme"), preference);
+      assert.equal(f.cache.get("trivium:theme-paint"), paint);
+      assert.equal(parseCachedThemePaint(preference, paint)?.theme, revision ? selected.theme : undefined);
+      f.readHandler(async (_, bytes) => bytes);
+      await initTheme();
+      assert.equal(get(theme), selected.theme);
+      assert.equal(parseCachedThemePaint(f.cache.get("trivium:theme"), f.cache.get("trivium:theme-paint"))?.theme, selected.theme);
     });
-    await initTheme();
-    assert.equal(get(theme), "light");
-    assert.equal(f.cache.get("trivium:theme"), preference);
-    assert.equal(f.cache.get("trivium:theme-paint"), paint);
-  });
+  }
 });
 
 test("catalog errors cannot preserve an unrelated theme or stale paint revision", async () => {
@@ -271,7 +280,7 @@ test("invalid native settings cannot revive stale cached preferences", async () 
     assert.equal(get(theme), DEFAULT_THEME);
     assert.deepEqual(get(wallpaper).settings, DEFAULT_WALLPAPER);
     assert.equal(f.writes.length, 0);
-    assert.equal(parseSavedTheme(f.cache.get("trivium:theme")), DEFAULT_THEME);
+    assert.equal(parseSavedThemeReference(f.cache.get("trivium:theme")), DEFAULT_THEME);
     assert.equal(parseCachedThemePaint(f.cache.get("trivium:theme"), f.cache.get("trivium:theme-paint"))?.theme, DEFAULT_THEME);
     assert.match(get(themeSelectionWarning), /selected theme/);
     f.readHandler(async () => { throw new Error("Native preferences are not available"); });
@@ -321,7 +330,7 @@ test("late native appearance reads preserve explicit preferences chosen during s
     await startup;
     assert.equal(get(theme), "dark");
     assert.deepEqual(get(wallpaper).settings, chosen);
-    assert.equal(parseSavedTheme(f.cache.get("trivium:theme")), "dark");
+    assert.equal(parseSavedThemeReference(f.cache.get("trivium:theme")), "dark");
     assert.deepEqual(parseWallpaperSettings(f.cache.get("trivium:wallpaper")), chosen);
   });
 });

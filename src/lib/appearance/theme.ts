@@ -3,7 +3,7 @@ import { cachedPreference, readPreference, saveLivePreference, writePreference }
 import { invoke } from "@tauri-apps/api/core";
 import { appLocalDataDir, join } from "@tauri-apps/api/path";
 import { derived, get, writable } from "svelte/store";
-import { createCachedTheme, createThemePreference, DEFAULT_THEME, EDITABLE_THEME_COLORS, getUserTheme, parseCachedThemePaint,
+import { createCachedTheme, createThemePreference, DEFAULT_THEME, EDITABLE_THEME_COLORS, getUserTheme, sameThemePreference,
   parseSavedThemeReference, parseTheme, parseUserTheme, registerUserTheme, THEME_OPTIONS, THEME_PAINT_STORAGE_KEY,
   THEME_STORAGE_KEY, themeBase } from "./themeModel.ts";
 import type { Theme, UserTheme } from "./themeModel.ts";
@@ -83,10 +83,6 @@ function cacheThemePreference(theme: Theme, preference: string) {
   try { localStorage.setItem(THEME_KEY, preference); } catch {}
   try { localStorage.setItem(THEME_PAINT_KEY, JSON.stringify(createCachedTheme(theme))); } catch {}
 }
-function hasMatchingCachedPaint(preference: string | null): boolean {
-  const paint = parseCachedThemePaint(cachedPreference(THEME_KEY), cachedPreference(THEME_PAINT_KEY));
-  return paint !== null && parseCachedThemePaint(preference, paint) !== null;
-}
 
 export async function initTheme() {
   const revision = ++themeRevision;
@@ -135,9 +131,9 @@ export async function initTheme() {
   if (revision !== themeRevision) return;
   const saved = parseTheme(reference);
   const next = saved ?? DEFAULT_THEME;
-  // Keep matching paint for a custom theme whose file could not be checked.
+  // A failed catalog read cannot invalidate the saved selection.
   const unavailable = !saved && selectedFile && (catalogFailed || invalid.includes(selectedFile));
-  if (!unavailable || !hasMatchingCachedPaint(raw)) {
+  if (!unavailable || !sameThemePreference(raw, cachedPreference(THEME_KEY))) {
     cacheThemePreference(next, JSON.stringify(createThemePreference(next)));
   }
   themeSelectionWarning.set(raw !== null && !saved ? "Could not load the selected theme. Using the default theme." : "");

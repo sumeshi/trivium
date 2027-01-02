@@ -48,6 +48,16 @@ export function parseTheme(value: unknown): Theme | null {
   if (parseBuiltinTheme(value)) return value as BuiltinTheme;
   return typeof value === "string" && value.startsWith("user:") && userThemes.has(value.slice(5)) ? value as Theme : null;
 }
+function parseColors(value: unknown): UserTheme["colors"] {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Theme colors must be an object.");
+  const colors: UserTheme["colors"] = {};
+  for (const [key, color] of Object.entries(value)) {
+    if (!EDITABLE_THEME_COLORS.includes(key as ThemeColor)) throw new Error(`Unsupported theme color: ${key}`);
+    if (typeof color !== "string" || !/^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(color)) throw new Error(`Use an opaque hex color for ${key}.`);
+    colors[key as ThemeColor] = color.toLowerCase();
+  }
+  return colors;
+}
 export function parseUserTheme(value: unknown): UserTheme {
   if (typeof value === "string") {
     if (utf8.encode(value).length > MAX_THEME_BYTES) throw new Error(`Theme JSON must be ${MAX_THEME_BYTES / 1024} KiB or smaller.`);
@@ -61,13 +71,7 @@ export function parseUserTheme(value: unknown): UserTheme {
   if (typeof record.name !== "string" || !record.name.trim() || record.name.length > 64) throw new Error("Theme name must contain 1–64 characters.");
   const base = parseBuiltinTheme(record.base);
   if (!base) throw new Error("Choose an existing built-in theme as the base.");
-  if (!record.colors || typeof record.colors !== "object" || Array.isArray(record.colors)) throw new Error("Theme colors must be an object.");
-  const colors: UserTheme["colors"] = {};
-  for (const [key, color] of Object.entries(record.colors)) {
-    if (!EDITABLE_THEME_COLORS.includes(key as ThemeColor)) throw new Error(`Unsupported theme color: ${key}`);
-    if (typeof color !== "string" || !/^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(color)) throw new Error(`Use an opaque hex color for ${key}.`);
-    colors[key as ThemeColor] = color.toLowerCase();
-  }
+  const colors = parseColors(record.colors);
   return { type: "trivium-theme", id: record.id, name: record.name.trim(), base, colors };
 }
 export function registerUserTheme(definition: UserTheme): Theme {
@@ -119,7 +123,7 @@ function themeDefinitionRevision(definition: UserTheme): string {
   }
   return first.toString(16).padStart(8, "0") + second.toString(16).padStart(8, "0");
 }
-function parsePreferenceRecord(value: unknown, cached = false): Record<string, unknown> | null {
+function parsePreferenceRecord(value: unknown, cached = false): (ThemePreference & Record<string, unknown>) | null {
   let record = value;
   if (typeof record === "string") { try { record = JSON.parse(record); } catch { return null; } }
   if (!record || typeof record !== "object" || Array.isArray(record)) return null;
@@ -129,18 +133,20 @@ function parsePreferenceRecord(value: unknown, cached = false): Record<string, u
     || !own(candidate, "theme") || typeof candidate.theme !== "string") return null;
   if (candidate.revision !== undefined
     && (typeof candidate.revision !== "string" || !THEME_REVISION_PATTERN.test(candidate.revision))) return null;
-  return candidate;
-}
-export function parseSavedTheme(value: unknown): Theme | null {
-  const candidate = parsePreferenceRecord(value);
-  return candidate ? parseTheme(candidate.theme) : null;
+  const theme = candidate.theme;
+  if (!parseBuiltinTheme(theme) && !(theme.startsWith("user:") && validThemeId(theme.slice(5)))) return null;
+  return candidate as ThemePreference & Record<string, unknown>;
 }
 export function parseSavedThemeReference(value: unknown): Theme | null {
-  const candidate = parsePreferenceRecord(value);
-  if (!candidate) return null;
-  const theme = candidate.theme as string;
-  if (parseBuiltinTheme(theme)) return theme as Theme;
-  return theme.startsWith("user:") && validThemeId(theme.slice(5)) ? theme as Theme : null;
+  return parsePreferenceRecord(value)?.theme ?? null;
+}
+function matchesPreference(preference: unknown, candidate: ThemePreference): boolean {
+  const selected = parsePreferenceRecord(preference);
+  return selected?.theme === candidate.theme && selected.revision === candidate.revision;
+}
+export function sameThemePreference(preference: unknown, cached: unknown): boolean {
+  const selection = parsePreferenceRecord(cached);
+  return selection !== null && matchesPreference(preference, selection);
 }
 export function createThemePreference(value: Theme, definition?: UserTheme): ThemePreference {
   const source = value.startsWith("user:") ? definition ?? getUserTheme(value) : null;
@@ -156,30 +162,14 @@ export function createCachedTheme(value: Theme): CachedTheme {
     ? { theme: value, base, colors: { ...definition.colors }, revision: themeDefinitionRevision(definition) }
     : { theme: value, base, colors: {} };
 }
-export function parseCachedTheme(value: unknown): CachedTheme | null {
-  const candidate = parsePreferenceRecord(value, true);
-  if (!candidate || typeof candidate.theme !== "string" || typeof candidate.base !== "string"
-    || !candidate.colors || typeof candidate.colors !== "object" || Array.isArray(candidate.colors)) return null;
-  const base = parseBuiltinTheme(candidate.base);
-  if (!base) return null;
-  const theme = candidate.theme;
-  const builtin = parseBuiltinTheme(theme);
-  if (builtin ? builtin !== base : !(theme.startsWith("user:") && validThemeId(theme.slice(5)))) return null;
-  const colors: Partial<Record<ThemeColor, string>> = {};
-  for (const [key, color] of Object.entries(candidate.colors as Record<string, unknown>)) {
-    if (!EDITABLE_THEME_COLORS.includes(key as ThemeColor)) return null;
-    if (typeof color !== "string" || !/^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(color)) return null;
-    colors[key as ThemeColor] = color.toLowerCase();
-  }
-  if (builtin && Object.keys(colors).length > 0) return null;
-  const paint: CachedTheme = { theme: theme as Theme, base, colors };
-  if (candidate.revision !== undefined) paint.revision = candidate.revision as string;
-  return paint;
-}
 export function parseCachedThemePaint(preference: unknown, cached: unknown): CachedTheme | null {
-  const candidate = parsePreferenceRecord(preference);
-  if (!candidate) return null;
-  const paint = parseCachedTheme(cached);
-  if (!paint || paint.theme !== candidate.theme) return null;
-  return candidate.revision === paint.revision ? paint : null;
+  const paint = parsePreferenceRecord(cached, true);
+  if (!paint || !matchesPreference(preference, paint)) return null;
+  const base = parseBuiltinTheme(paint.base);
+  if (!base) return null;
+  const { theme, revision } = paint;
+  let colors: UserTheme["colors"];
+  try { colors = parseColors(paint.colors); } catch { return null; }
+  if (theme === base) return Object.keys(colors).length ? null : { theme: base, base, colors };
+  return theme.startsWith("user:") && revision ? { theme, base, colors, revision } : null;
 }

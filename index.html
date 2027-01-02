@@ -6,7 +6,7 @@
     <title>Trivium</title>
     <link rel="icon" href="/src-tauri/icons/icon.ico" />
     <script type="module">
-      import { DEFAULT_THEME, parseCachedThemePaint, parseSavedTheme, parseSavedThemeReference, THEME_PAINT_STORAGE_KEY, THEME_STORAGE_KEY } from "/src/lib/appearance/themeModel.ts";
+      import { DEFAULT_THEME, parseCachedThemePaint, parseSavedThemeReference, THEME_PAINT_STORAGE_KEY, THEME_STORAGE_KEY } from "/src/lib/appearance/themeModel.ts";
       (() => {
         const root = document.documentElement;
         try {
@@ -17,14 +17,12 @@
             for (const [key, value] of Object.entries(cached.colors)) root.style.setProperty(`--${key}`, value);
             return;
           }
-          const theme = parseSavedTheme(preference);
-          if (theme) {
-            root.setAttribute("data-theme", theme);
+          const reference = parseSavedThemeReference(preference);
+          if (reference && !reference.startsWith("user:")) {
+            root.setAttribute("data-theme", reference);
             return;
           }
-          const reference = parseSavedThemeReference(preference);
-          const dark = reference?.startsWith("user:")
-            && typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches;
+          const dark = reference && typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches;
           root.setAttribute("data-theme", dark ? "dark" : DEFAULT_THEME);
         } catch (_) {
           root.setAttribute("data-theme", DEFAULT_THEME);
