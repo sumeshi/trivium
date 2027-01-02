@@ -21,14 +21,14 @@ test("same-name logs use UUIDs independent of tab order, including matching pref
   assert.deepEqual(logLabels(logs.reverse()), labels);
 });
 
-test("visible log names stay distinct when spaces collapse, including literal ID suffixes", () => {
+test("equivalent log names keep their original spelling and distinct ID suffixes", () => {
   const labels = logLabels([
-    { id: "12345678-a", name: "Server Logs.csv" },
-    { id: "12345678-b", name: "Server  Logs.csv" },
-    { id: "other", name: "Server Logs.csv [12345678-b]" },
+    { id: "12345678-a", name: "Café Logs.csv" },
+    { id: "12345678-b", name: "Cafe\u0301  Logs.csv" },
+    { id: "other", name: "Café Logs.csv [12345678-b]" },
   ]);
-  assert.equal(labels.get("12345678-a"), "Server Logs.csv [12345678-a]");
-  assert.equal(labels.get("12345678-b"), "Server  Logs.csv [12345678-b] [12345678-b]");
+  assert.equal(labels.get("12345678-a"), "Café Logs.csv [12345678-a]");
+  assert.equal(labels.get("12345678-b"), "Cafe\u0301  Logs.csv [12345678-b] [12345678-b]");
   assert.equal(labels.has("other"), false);
 });
 

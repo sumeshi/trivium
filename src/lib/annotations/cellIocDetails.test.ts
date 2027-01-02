@@ -4,20 +4,21 @@ import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 test('row detail IOC actions use loaded raw fields, close first, and reject stale owners', () => runSvelteTest(String.raw`
 globalThis.document={dispatchEvent:()=>true,activeElement:null};globalThis.HTMLElement=class {};
 const {get}=await import('svelte/store');
-const projectDetail=writable({project:{meta:{id:'case'}},columns:['c1','c2']});
-const expandedCell=writable(null);let reads=0;
+const {createWorkspaceState}=await import('./src/lib/workspace/state.ts');
+const workspace=createWorkspaceState();
+const {projectDetail,expandedCell}=workspace;
+projectDetail.set({project:{meta:{id:'case'}},columns:['c1','c2']});
+let reads=0;
 const full=(text,kind='string')=>({text,kind,jsonString:kind==='string',truncated:false,length:text===null?null:text.length});
 const row=(value)=>({row_index:91,cells:{c1:full(value),c2:full('')},tags:[],flag:'',bookmarked:false});
 const target=(value)=>({projectId:'case',rowIndex:91,columnId:'c1',row:row(value),annotationSnapshot:{revision:0}});
-globalThis.__workspace={backend:writable({
+globalThis.__workspace={...workspace,backend:writable({
  getRowCells:()=>{reads++;throw Error('complete detail values must not be fetched');},
  locateProjectRow:async()=>({position:0,annotation_revision:0,total_filtered_rows:1,total_rows:1})}),
- projectDetail,expandedCell,columnLabels:writable(new Map([['c1','duplicate'],['c2','duplicate']])),hiddenColumns:writable(new Set()),
- orderedColumns:writable(['c1','c2']),visibleColumns:writable(['c1','c2']),
+ columnLabels:writable(new Map([['c1','duplicate'],['c2','duplicate']])),
  addFilterCondition(){throw Error('IOC creation must not filter or annotate');},
  createReadScope:()=>({run:(_key,api,request)=>request('detail-read'),cancelAll(){},dispose(){}}),
- appliedFilters:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
- sortKey:writable(null),sortDirection:writable('asc'),viewGeneration:writable(0),resultAnnotationVersion:writable(0),externalAnnotationRevision:writable(0)};
+};
 const Dialog=await compileHeadless('table/ExpandedCellDialog');
 for(const [kind,value] of [['string',''],['string','  -x:y|z "quoted" C:\\Temp\\  '],['array','["quoted","array"]'],['object','{"object":"value"}']]){
  const source=target(value);source.row.cells.c1.kind=kind;expandedCell.set(source);

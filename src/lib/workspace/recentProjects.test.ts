@@ -20,7 +20,7 @@ test('recent project cards use valid phrasing content inside the action button',
   const html = render({
     projects: [{ meta: {
       id: 'case-1', name: 'case.csv', total_records: 3, flagged_records: 1,
-      created_at: '2026-01-01T00:00:00Z', description: 'Network capture',
+      created_at: '2026-01-01T00:00:00Z', description: 'Network capture ' + 'x'.repeat(53) + '🔑',
     } }],
     recentLabels: new Map(), selectedProjectId: null, deleteErrors: new Map(),
     deletingProjectIds: new Set(), isLoadingProjects: false, projectsError: '',
@@ -28,7 +28,7 @@ test('recent project cards use valid phrasing content inside the action button',
   const button = html.match(/<button[^>]*class="project-card[^"]*"[^>]*>([\s\S]*?)<\/button>/)?.[1];
   assert.ok(button, 'a project card button is rendered');
   assert.match(button, /case\.csv/);
-  assert.match(button, /<span class="project-desc[^"]*">Network capture<\/span>/);
+  assert.match(button, /<span class="project-desc[^"]*">Network capture x{53}…<\/span>/);
   assert.doesNotMatch(button, /<(?:button|a|input|select|textarea|div|p|section|ul|ol|li|h[1-6])\b/i);
 });
 

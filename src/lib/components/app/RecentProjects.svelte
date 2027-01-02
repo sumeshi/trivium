@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { displayName } from '../../ipcValues';
+  import { displayName, previewPrefix } from '../../ipcValues';
   import { createEventDispatcher } from 'svelte';
   import { logTitle } from '../../utils/logLabels';
   import { formatCount } from '../../utils/formatCount';
@@ -77,7 +77,7 @@
   };
 
   const truncateText = (text: string, length: number) => {
-    return text.length > length ? `${text.slice(0, length)}…` : text;
+    return text.length > length ? `${previewPrefix(text, length)}…` : text;
   };
 </script>
 

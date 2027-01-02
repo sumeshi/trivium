@@ -11,7 +11,7 @@
   import type { ExtractIntent, ExtractPending } from '../../patterns/extractTypes';
   import PatternCatalogStatus from './PatternCatalogStatus.svelte';
   import PatternLabel from './PatternLabel.svelte';
-  const { backend, projectDetail, columnLabels, resultStatus, totalFilteredRows, filterByFormat, captureRows } = useWorkspace();
+  const { backend, projectDetail, columnLabels, resultStatus, totalFilteredRows, filterByFormat, captureRows, sourceName } = useWorkspace();
   export let pending: ExtractPending | null = null;
   export let error: string | null = null;
   export let selectedColumns: string[] | null = null;
@@ -44,7 +44,7 @@
     }
     columnMenuOpen = false;
     dispatch('extract', {
-      sourceName: detail.project.meta.source_file_name || detail.project.meta.name,
+      sourceName: sourceName(detail.project.meta),
       request: { projectId: detail.project.meta.id, columns: selected, format, scope, ...rows.query },
     });
   };

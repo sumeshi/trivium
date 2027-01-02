@@ -3,7 +3,7 @@ import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 
 const fixture = String.raw`
 const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
-const workspace=createWorkspaceController();
+const workspace=createWorkspaceController(undefined, undefined, undefined, id => 'source.csv [' + id + ']');
 workspace.projectDetail.set({project:{meta:{id:'source',name:'source',source_file_name:'source.csv',total_records:4}},
  columns:['first','second'],column_kinds:{},column_max_chars:{},
  iocs:[]});
@@ -55,7 +55,10 @@ panel.$destroy();workspace.dispose();
 test('Extract dispatches only selected columns and closes the popover without changing its scope', () => runSvelteTest(fixture + String.raw`
 const format={id:'ipv4',name:'IPv4',pattern:'[0-9.]+'};
 let request=null;
-panel.$on('extract',event=>request=event.detail.request);
+panel.$on('extract',event=>{
+  assert.equal(event.detail.sourceName, 'source.csv [source]');
+  request=event.detail.request;
+});
 panel.$set({selectedColumns:['second'],scope:'all'});
 panel.$inject_state({columnMenuOpen:true});
 await tick();

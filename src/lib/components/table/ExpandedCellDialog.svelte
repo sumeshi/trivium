@@ -8,7 +8,7 @@
   import { focusIfLost, isHistoryShortcut, isTabKey, releaseOffscreenFocus } from '../../utils/keyboard';
   import { formatColumnCell } from '../../columns/columnDisplay';
   import { isDecodeFormat } from '../../columns/decode';
-  import { cellLiteral, displayName, displayText, exactKind, type CellLiteral } from '../../ipcValues';
+  import { cellLiteral, displayText, exactKind, type CellLiteral } from '../../ipcValues';
   import { createLatestRequest } from '../../utils/latestRequest';
   import { beginCopy } from '../../utils/clipboard';
   import { dialogControls, dismissOnBackdrop } from '../../utils/dialogBackdrop';
@@ -23,7 +23,7 @@
   import CellObservations from './CellObservations.svelte';
 
   const {
-    backend, columnFormats, columnLabels, expandedCell, hiddenColumns, orderedColumns, visibleColumns, projectDetail,
+    backend, columnFormats, columnLabels, expandedCell, hiddenColumns, orderedColumns, visibleColumns, projectDetail, sourceLabel,
     addFilterCondition, createReadScope, appliedFilters, resultStatus, sortKey, sortDirection,
     viewGeneration, externalAnnotationRevision, resultAnnotationVersion, saveAnnotation, prepareDetailRead,
   } = useWorkspace();
@@ -51,7 +51,7 @@
   let anchor: { field: HTMLElement; top: number } | 'end' | null = null;
   let navigationState: DetailNavigationState = { busy: false, position: null, total: 0, error: '' };
   let navigationScope: DetailResultScope | null = null;
-  $: detailFileName = displayName($projectDetail?.project.meta.source_file_name || $projectDetail?.project.meta.name || 'Row details');
+  $: detailFileName = $projectDetail ? sourceLabel($projectDetail.project.meta) : 'Row details';
   const resultScopeKey = derived(
     [viewGeneration, appliedFilters, sortKey, sortDirection, resultAnnotationVersion, externalAnnotationRevision],
     values => JSON.stringify(values),

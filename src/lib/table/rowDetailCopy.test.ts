@@ -18,7 +18,7 @@ Object.defineProperty(globalThis,'navigator',{
 });
 const columns=['focus','hidden','empty','nullable','absent'];
 const {createWorkspaceState}=await import('./src/lib/workspace/state.ts');
-const workspace=createWorkspaceState();
+const workspace=createWorkspaceState(undefined,id=>'access.csv ['+id+']');
 const {projectDetail,expandedCell}=workspace;
 workspace.hiddenColumns.set(new Set(['hidden']));
 workspace.totalFilteredRows.set(2);
@@ -93,6 +93,7 @@ const target=makeTarget(91);
 target.row.cells=fullRow('null');
 expandedCell.set(target);
 const html=render({});
+assert.ok(html.includes('access.csv [case-a]'));
 const definitions=[...html.matchAll(/<dd [^>]*data-value-kind="([^"]+)"[^>]*>([^<]+)<\/dd>/g)];
 assert.deepEqual(definitions.map(match=>match.slice(1)),[
   ['empty','Empty string'],['null','null'],['missing','Missing field'],

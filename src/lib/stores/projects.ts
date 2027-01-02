@@ -1,8 +1,7 @@
 import { derived, get, writable } from "svelte/store";
 import { createOwnedRequests } from "../workspace/requests.ts";
 import { errorMessage, isJobCancelled } from "../errors.ts";
-import { visibleLabel } from "../ipcValues.ts";
-import { logLabels } from "../utils/logLabels.ts";
+import { logLabels, logNameKey } from "../utils/logLabels.ts";
 import type { Backend, DateTimeFormatEdit } from "../backend";
 import type { IocEntry, LoadProjectResponse, ProjectListing, RecentProject } from "../types";
 import { createImportDraft, initialImportDraft, type ImportDraft, type ProjectImportFailure } from "../imports/importDraft.ts";
@@ -248,7 +247,7 @@ export function createProjectController(backend: Backend, {
     if (!match || !confirmDuplicate) return;
     const name = meta.source_file_name || meta.name;
     const existing = match.source_file_name || match.name;
-    if (visibleLabel(name) !== visibleLabel(existing)) return confirmDuplicate(name, existing);
+    if (logNameKey(name) !== logNameKey(existing)) return confirmDuplicate(name, existing);
     const incoming = { id: meta.id, name: meta.source_path || name };
     const open = { id: match.id, name: match.source_path || existing };
     const labels = logLabels([incoming, open]);
