@@ -655,7 +655,7 @@ export type ConditionValueValidation = { valid: boolean, error: string | null,
  * Decimal nanoseconds, never a JavaScript number or rewritten input.
  */
 parsedNanos: string | null, };
-export type ConditionValuesValidation = { valid: boolean, hint: string | null, values: Array<ConditionValueValidation>, };
+export type ConditionValuesValidation = { valid: boolean, values: Array<ConditionValueValidation>, };
 export type JobKind = "import" | "query" | "export" | "load" | "analysis" | "mutation";
 export type JobInfo = { id: number, kind: JobKind, projectId: string | null,
 /**

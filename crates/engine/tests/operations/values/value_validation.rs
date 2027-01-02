@@ -71,7 +71,6 @@ fn exact_nanoseconds_and_offsets_match_the_query_parser_without_rewriting_input(
     }
     let wire = serde_json::to_value(&result).unwrap();
     assert!(wire["values"][0]["parsedNanos"].is_string());
-    assert!(result.hint.unwrap().contains("UTC"));
 }
 
 #[test]
@@ -159,11 +158,6 @@ fn equality_and_text_operators_keep_original_source_text_semantics() {
             .iter()
             .all(|value| value.parsed_nanos.is_none()));
     }
-    let result = validate("datetime", Op::Eq, &["2026-11-12T12:04:05.123456789+09:00"]);
-    assert!(result
-        .hint
-        .unwrap()
-        .contains("original timestamp text exactly"));
     assert!(!evaluated(
         "2026-11-12T03:04:05.123456789Z",
         Op::Eq,
@@ -210,10 +204,7 @@ fn ordered_decimals_work_while_invalid_numbers_and_text_are_explained() {
 fn empty_values_and_unknown_kinds_do_not_produce_a_false_success() {
     let empty = validate("datetime", Op::Ge, &[]);
     assert!(!empty.valid);
-    assert_eq!(
-        empty.hint.as_deref(),
-        Some("Enter at least one condition value.")
-    );
+    assert!(empty.values.is_empty());
     let error = validate_condition_values(ValidateConditionValuesPayload {
         kind: "imaginary".into(),
         op: Op::Eq,

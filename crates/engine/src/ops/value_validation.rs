@@ -31,11 +31,8 @@ pub struct ConditionValueValidation {
 #[derive(Debug, Serialize, ts_rs::TS)]
 pub struct ConditionValuesValidation {
     pub valid: bool,
-    pub hint: Option<String>,
     pub values: Vec<ConditionValueValidation>,
 }
-
-const DATETIME_HINT: &str = "Use a year-first date (-, /, or .) or an English month with a four-digit year. Both support date-only values. Use up to 9 fractional digits after a dot or comma. Zones include Z, UTC, GMT and ±HH:mm or ±HHmm. The default is UTC.";
 
 /// Checks what a condition value means without evaluating or reading rows.
 /// The result is advisory: it does not change existing query semantics.
@@ -51,16 +48,6 @@ pub fn validate_condition_values(
         ));
     }
     let ordered = matches!(payload.op, Op::Gt | Op::Ge | Op::Lt | Op::Le);
-    let hint = match (payload.op, payload.kind.as_str()) {
-        (Op::Kind, _) => "Matches the source type of each cell.".into(),
-        (Op::Regex, _) => "Use a Rust regular expression. Patterns are case-sensitive unless a flag such as (?i) is included.".into(),
-        (_, "datetime") if ordered => DATETIME_HINT.into(),
-        (Op::Eq | Op::Ne | Op::In, "datetime") => "Equality compares the original timestamp text exactly, including its time zone and fractional digits. Use <, ≤, > or ≥ to compare instants.".into(),
-        (_, "int" | "float") if ordered => "Enter a finite number: integers, decimals and exponent notation keep their full precision.".into(),
-        (_, _) if ordered => "Ordered comparisons require an exact number or a recognized datetime. Text is not sorted lexicographically by these conditions.".into(),
-        (Op::Contains | Op::StartsWith | Op::EndsWith, _) => "Matches text without case sensitivity; this is not a numeric or datetime comparison.".into(),
-        _ => "Matches the original text exactly. Empty text, null and missing values remain distinct.".into(),
-    };
     let values: Vec<_> = payload
         .values
         .iter()
@@ -108,11 +95,6 @@ pub fn validate_condition_values(
         .collect();
     Ok(ConditionValuesValidation {
         valid: !values.is_empty() && values.iter().all(|value| value.valid),
-        hint: Some(if values.is_empty() {
-            "Enter at least one condition value.".into()
-        } else {
-            hint
-        }),
         values,
     })
 }

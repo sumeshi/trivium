@@ -9,7 +9,7 @@ import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
 const row = (patch: Partial<EditorCondition>): EditorCondition => ({
   type: "condition", id: "row", column: "ts", op: "ge", value: "", negated: false, ...patch,
 });
-const response = (valid: boolean): ConditionValueCheckResult => ({ valid, hint: null, values: [] });
+const response = (valid: boolean): ConditionValueCheckResult => ({ valid, values: [] });
 const flush = async () => { for (let i = 0; i < 4; i++) await Promise.resolve(); };
 test("validation consumes the exact query values without rounding or splitting exact source cells", () => {
   const source = "2026-11-12T09:30:00.123456789+09:00";
@@ -23,7 +23,7 @@ test("validation consumes the exact query values without rounding or splitting e
 test("value hints distinguish exact text from ordered datetime and numeric comparisons", () => {
   assert.match(conditionValueHelp("datetime", "eq").hint, /Exact text comparison/);
   assert.match(conditionValueHelp("datetime", "ge").hint, /9 fractional digits/);
-  assert.match(conditionValueHelp("datetime", "ge").hint, /date-only/);
+  assert.match(conditionValueHelp("datetime", "ge").hint, /date-only.*UTC/);
   assert.match(conditionValueHelp("string", "in", true).hint, /commas are part of it/);
   assert.match(conditionValueHelp("float", "ge").hint, /decimals and exponents/);
   assert.match(conditionValueHelp("int", "lt").hint, /keep their precision/);
@@ -113,20 +113,21 @@ for(const [column,op,value,hint] of [
  assert.equal(control.$capture_state().checkMessage,'','pending checks must not add a text row');
  assert.match(control.$capture_state().inputHint,/Checking format/);
  await check();
- calls.at(-1).resolve({valid:true,hint:'Parser detail on hover.',values:[{valid:true,error:null,parsedNanos:null}]});
+ calls.at(-1).resolve({valid:true,values:[{valid:true,error:null,parsedNanos:null}]});
  await flush();
  const state=control.$capture_state();
  assert.equal(state.checkMessage,'','successful datetime, number and regex checks need no visible acknowledgement');
  assert.equal(state.invalid,false);
  assert.ok(state.inputHint.includes(hint));
- assert.match(state.inputHint,/Parser detail on hover/);
+ assert.equal(state.inputHint.split('\n').length,1);
  assert.doesNotMatch(state.inputHint,/accepted\./);
 }
-control.$set({node:node('text','in',', ')});await flush();await check();
-assert.deepEqual(calls.at(-1).request.values,[]);
-calls.at(-1).resolve({valid:false,hint:'Enter at least one condition value.',values:[]});
-await flush();assert.match(control.$capture_state().checkMessage,/at least one/);
+const dates=['2026-12-01','2026-12-02'];
+control.$set({node:{...node('timestamp','ge',dates.join(',')),sourceValues:dates}});await flush();
+assert.match(control.$capture_state().inputHint,/Editing replaces this list.*9 fractional digits/s);
 const checked=calls.length;
+control.$set({node:node('text','in',', ')});await flush();await check();
+assert.match(control.$capture_state().checkMessage,/at least one/);
 const single={...node('text','in','alice,bob'),sourceValues:['alice,bob']};
 control.$set({node:single});await flush();await check();
 assert.equal(control.$capture_state().checkMessage,'');
@@ -146,7 +147,7 @@ for(const op of ['eq','ne','contains','startsWith','endsWith']){
 }
 assert.equal(calls.length,checked,'literal comparisons need no parser call');
 control.$set({node:node('timestamp','ge','bad-date')});await flush();await check();
-calls.at(-1).resolve({valid:false,hint:'Use an ISO timestamp.',values:[{valid:false,error:'Invalid timestamp.',parsedNanos:null}]});
+calls.at(-1).resolve({valid:false,values:[{valid:false,error:'Invalid timestamp.',parsedNanos:null}]});
 await flush();
 assert.equal(control.$capture_state().checkMessage,'Invalid timestamp.');
 assert.equal(control.$capture_state().invalid,true);
@@ -155,7 +156,7 @@ control.$set({node:node('timestamp','ge','1767225598012')});await flush();await 
 assert.equal(calls.at(-1).request.kind,'string');
 assert.match(control.$capture_state().inputHint,/exact numbers or timestamps/);
 control.$set({node:node('text','contains','')});await flush();
-calls.at(-1).resolve({valid:false,hint:'Late result',values:[]});await flush();
+calls.at(-1).resolve({valid:false,values:[]});await flush();
 assert.equal(control.$capture_state().checkMessage,'');
 assert.match(control.$capture_state().inputHint,/Enter text to apply this rule/);
 control.$destroy();

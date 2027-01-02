@@ -53,14 +53,12 @@
   $: checkedValues = state.status === "checked" ? state.result.values : [];
   $: errors = checkedValues.flatMap((value, index) => value.error
     ? [`${checkedValues.length > 1 ? `Value ${index + 1}: ` : ""}${value.error}`] : []);
-  $: validationHint = state.status === "checked" ? state.result.hint : null;
   $: statusHint = draft ? "Enter text to apply this rule."
     : state.status === "checking" ? "Checking format…"
       : state.status === "unavailable" ? "Format check unavailable." : null;
-  $: inputHint = [savedValuesHint ? `${savedValuesHint}. Editing replaces this list.` : help.hint,
-    validationHint && validationHint !== help.hint ? validationHint : null, statusHint]
+  $: inputHint = [savedValuesHint && `${savedValuesHint}. Editing replaces this list.`, help.hint, statusHint]
     .filter(Boolean).join("\n");
-  $: checkMessage = invalid ? errors.join(" ") || validationHint || "This value is not valid for the comparison." : "";
+  $: checkMessage = invalid ? errors.join(" ") || "Enter at least one condition value." : "";
 
   type Literal = Pick<EditorCondition, "exact" | "sourceValues">;
   $: literal = hasLiteralValues(node) ? { sourceValues: node.sourceValues, exact: node.exact } : undefined;

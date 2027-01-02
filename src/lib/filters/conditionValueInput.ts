@@ -69,6 +69,10 @@ export function createConditionValueChecker(options: {
       if (disposed) return;
       const ticket = ++generation;
       clear();
+      if (!input.values.length) {
+        options.publish({ status: "checked", result: { valid: false, values: [] } });
+        return;
+      }
       if (!needsConditionCheck(input)) {
         options.publish({ status: "idle" });
         return;
