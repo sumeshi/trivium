@@ -54,6 +54,7 @@ workspace.dispose(); clearMocks();
 `));
 
 test('applying a preset without layout fields leaves destination order and widths unchanged', () => runSvelteTest(String.raw`
+import { version } from './tests/ui/projectFixture.ts';
 globalThis.window={};
 const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
 const {get}=await import('svelte/store');
@@ -68,7 +69,7 @@ workspace.search.set('original');
 globalThis.__workspace=workspace;
 const login={id:'login',name:'Login',pattern:'login'};
 const fixed={columns:['a'],format:login,negated:false,equals:'alice'};
-const preset={version:'0.8.0',condition:fixed,patterns:[login],hiddenColumns:[],sortKey:null,sortDirection:'asc',unknown_columns:[],
+const preset={version,condition:fixed,patterns:[login],hiddenColumns:[],sortKey:null,sortDirection:'asc',unknown_columns:[],
  filters:{search:'loaded',searchColumns:[],flagFilter:'all',bookmarkedOnly:false}};
 mockIPC((command,args)=>{
  if(command==='choose_import_files') return '/chosen/preset.json';
@@ -207,6 +208,7 @@ panel.$destroy();workspace.dispose();clearMocks();
 `));
 
 test('preset pickers and previews restore focus unless the user moved elsewhere', () => runSvelteTest(String.raw`
+import { version } from './tests/ui/projectFixture.ts';
 const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
 const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
 const workspace=createWorkspaceController();globalThis.__workspace=workspace;
@@ -217,7 +219,7 @@ const panel=await mountHeadless(Presets);
 const focused=[];
 const loadButton={isConnected:true,matches:()=>false,focus(){focused.push('load');}};
 const saveButton={isConnected:true,matches:()=>false,focus(){focused.push('save');}};
-const preview={projectId:'case',name:'P',data:{version:'0.8.0',condition:null,hiddenColumns:[],
+const preview={projectId:'case',name:'P',data:{version,condition:null,hiddenColumns:[],
  columnWidths:{},sortKey:null,sortDirection:'asc'}};
 workspace.backend.set({});
 panel.$inject_state({loadButton,saveButton});
@@ -248,6 +250,7 @@ panel.$destroy();workspace.dispose();
 `));
 
 test('presets wait for saved-view restoration and retain the source through Load', () => runSvelteTest(String.raw`
+import { version, workspaceDetail } from './tests/ui/projectFixture.ts';
 globalThis.window={dispatchEvent(){},getSelection(){return null;}};
 globalThis.document={dispatchEvent(){},removeEventListener(){},activeElement:null,documentElement:{style:{setProperty(){}}}};
 globalThis.Element=class {};globalThis.HTMLElement=class {};
@@ -263,13 +266,12 @@ const readStarted=new Promise(resolve=>{startRead=resolve;});
 const api={loadViewState:()=>restoring,saveViewState:async args=>{viewWrites.push(args.state);},cancelRequest:async()=>0,
  savePreset:async payload=>{exported.push(payload);},
  loadPreset:async()=>{loads++;startRead();await reading;
-  return {version:'0.8.0',condition:null,hiddenColumns:['c1'],columnWidths:{c1:347},sortKey:null,sortDirection:'asc',unknown_columns:[],
+  return {version,condition:null,hiddenColumns:['c1'],columnWidths:{c1:347},sortKey:null,sortDirection:'asc',unknown_columns:[],
     filters:{search:'loaded-preset',searchColumns:['c1'],flagFilter:'critical',bookmarkedOnly:true}};},
  queryProjectRows:async()=>({offset:0,rows:[],total_rows:1,total_filtered_rows:0,annotated_total:0,annotated_filtered:0,annotation_revision:0})};
-const detail={project:{meta:{id:'case',name:'case',source_file_name:'case.csv',total_records:1,flagged_records:0,
- columns:[{id:'c1',label:'Message',source:'Message',order:0},{id:'c2',label:'Other',source:'Other',order:1}]}},
- columns:['c1','c2'],column_kinds:{c1:'string',c2:'string'},
- column_max_chars:{c1:20},iocs:[]};
+const detail={...workspaceDetail('case',1,'case.csv'),columns:['c1','c2'],
+ column_kinds:{c1:'string',c2:'string'},column_max_chars:{c1:20}};
+detail.project.meta.columns=[{id:'c1',label:'Message',source:'Message',order:0},{id:'c2',label:'Other',source:'Other',order:1}];
 const Project=await compileHeadless('ProjectView');
 const project=await mountHeadless(Project,{projectDetail:detail,backend:api});
 const settle=async()=>{for(let i=0;i<20;i++){await Promise.resolve();await tick();}};
@@ -319,7 +321,7 @@ assert.equal(escapeConsumed,true);
 assert.equal(controls.$capture_state().activeTool,'presets');
 readPreset();await loadingPreset;await settle();
 assert.equal(get(workspace.search),'saved-original');
-assert.equal(panel.$capture_state().preview.data.version,'0.8.0');
+assert.equal(panel.$capture_state().preview.data.version,version);
 panel.$capture_state().applyPreset();await settle();
 assert.equal(panel.$capture_state().preview,null);
 assert.equal(project.canAutoNavigate(),true);

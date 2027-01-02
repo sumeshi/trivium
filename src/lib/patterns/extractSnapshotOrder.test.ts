@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate as turn } from 'node:timers/promises';
 import { withBackend } from '../../../tests/ui/backendFixture.ts';
+import { summary } from '../../../tests/ui/projectFixture.ts';
 import { get } from 'svelte/store';
 import { flushAllSaves } from '../workspace/saveDrain.ts';
 import { createExtractScan } from './extractScan.ts';
@@ -26,9 +27,9 @@ test('extraction freezes its request before waiting for earlier annotations and 
     assert.deepEqual(payload.columns, ['c1']);
     assert.equal((payload.format as { pattern: string }).pattern, 'match');
     assert.equal(payload.requestId, undefined);
-    order.push('scan'); await scanning.promise; return { meta: { description: null, source_sha256: null, source_format: null, source_size: null, source_path: null, created_with_version: "0.8.0", has_json_types: false, columns: [], id: 'snapshot', name: 'Extract Test',
-      source_file_name: 'Extract Test.csv', created_at: '2026-11-16', total_records: 1,
-      flagged_records: 0 } };
+    order.push('scan');
+    await scanning.promise;
+    return summary('snapshot', 'Extract Test.csv');
   }, async backend => {
     const first = backend.updateFlag({ projectId: 'extract-snapshot', rowIndex: 0, flag: 'safe' });
     const args = request('extract-snapshot');

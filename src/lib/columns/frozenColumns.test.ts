@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
+import { workspaceDetail } from "../../../tests/ui/projectFixture.ts";
 import { annotationColumnLayout, frozenColumnViewport, horizontalScrollForColumn } from "./frozenColumns.ts";
 import { tableColumnLayout, visibleTableColumns } from "./columnWindow.ts";
 import type { TableColumn } from "./columnWindow.ts";
@@ -9,7 +10,7 @@ import { createWorkspaceController } from "../workspace/controller.ts";
 import { createWorkspaceView } from "../workspace/view.ts";
 import { applyPresetView } from "../presets/presetView.ts";
 import type { Backend } from "../backend.ts";
-import type { LoadProjectResponse, LoadViewStateResult, ViewState } from "../types.ts";
+import type { LoadViewStateResult, ViewState } from "../types.ts";
 
 const columns = ["source", "host", "TimeCreated", "message", "extra"];
 const widths = [90, 120, 210, 260, 140];
@@ -109,12 +110,7 @@ test("per-case pin state survives save/reload and tab copies without changing fi
   const writes: ViewState[] = [];
   const backend = { saveViewState: async ({ state }: { state: ViewState }) => { writes.push(structuredClone(state)); },
     loadViewState: async (): Promise<LoadViewStateResult> => ({ status: "ok", revision: "loaded", state: writes.at(-1)! }) } as unknown as Backend;
-  const detail: LoadProjectResponse = {
-    project: { meta: { description: null, source_sha256: null, source_file_name: null, source_format: null, source_size: null, source_path: null, created_with_version: "0.8.0", has_json_types: false, columns: [], id: "pin-case", name: "pin-case", created_at: "2026-11-12", total_records: 100,
-      flagged_records: 0 } },
-    columns, column_max_chars: {}, column_kinds: {},
-    iocs: [],
-  };
+  const detail = { ...workspaceDetail("pin-case", 100), columns };
   const workspace = createWorkspaceController();
   workspace.currentProjectId.set("pin-case"); workspace.projectDetail.set(detail);
   workspace.search.set("keep query"); workspace.searchColumns.set(["message"]);

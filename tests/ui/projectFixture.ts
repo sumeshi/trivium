@@ -1,9 +1,12 @@
+import manifest from "../../package.json" with { type: "json" };
 import type { LoadProjectResponse, RecentProject } from "../../src/lib/types.ts";
+
+export const version = manifest.version;
 
 export function summary(id: string, name = id): RecentProject {
   return { meta: {
     id, name, source_file_name: name, description: null, source_sha256: null, source_path: null,
-    created_with_version: "0.9.0", created_at: "2026-11-15", total_records: 2, flagged_records: 0,
+    created_with_version: version, created_at: "2026-11-15", total_records: 2, flagged_records: 0,
   } };
 }
 

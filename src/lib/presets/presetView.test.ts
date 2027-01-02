@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
+import { version } from "../../../tests/ui/projectFixture.ts";
 import { applyPresetView, changedPresetLayout, presetPreview } from "./presetView.ts";
 import { columnPickerLabels } from "../columns/columnLabelFilter.ts";
 import { createWorkspaceController } from "../workspace/controller.ts";
@@ -12,7 +13,7 @@ function previewFields(items: ReturnType<typeof presetPreview>) {
 
 test("the preview distinguishes omitted settings from explicit resets and shows grouped rules", () => {
   const labels = new Map([["c1", "Name"], ["c2", "Address"]]);
-  const base = { version: "0.8.0", hiddenColumns: [], sortKey: null, sortDirection: null, unknown_columns: [] };
+  const base = { version, hiddenColumns: [], sortKey: null, sortDirection: null, unknown_columns: [] };
   assert.deepEqual(previewFields(presetPreview(base, labels, ["c1"])), {
     Patterns: "None", Rules: "None", "Hidden columns": "None", Sort: "None",
   });
@@ -37,7 +38,7 @@ test("preset previews distinguish literal searches and names from resets and lis
     { id: "a", label: "None" }, { id: "b", label: "Source order" }, { id: "c", label: "All columns" },
   ]);
   const preview = (search: string, names: string[] = []) => previewFields(presetPreview({
-    version: "0.9.0", unknown_columns: [], sortKey: null, sortDirection: null,
+    version, unknown_columns: [], sortKey: null, sortDirection: null,
     filters: { search, searchColumns: ["c"], flagFilter: "all", bookmarkedOnly: false },
     hiddenColumns: ["a"], columnOrder: ["b"],
     patterns: names.map((name, i) => ({ id: String(i), name, pattern: "test" })),
@@ -59,7 +60,7 @@ test("preset previews distinguish literal searches and names from resets and lis
 test("preset previews defer large lists until expanded and retain quoted values in order", () => {
   const values = Array.from({ length: 20 }, (_, i) => `name, "${i}"`);
   const fields = presetPreview({
-    version: "0.9.0", unknown_columns: [], hiddenColumns: [], sortKey: null, sortDirection: null,
+    version, unknown_columns: [], hiddenColumns: [], sortKey: null, sortDirection: null,
     filters: { search: "one\r\ntwo", searchColumns: [], flagFilter: "all", bookmarkedOnly: false },
     condition: { column: "c1", op: "in", values, negated: false },
   }, new Map([["c1", "Name"]]), []);
@@ -151,7 +152,7 @@ test("presets restore only present column order fields and can explicitly reset 
   other.columnOrder.set(["other-order"]);
   const preset = { condition: null, hiddenColumns: ["c3"], sortKey: null, sortDirection: null, unknown_columns: [] };
   applyPresetView(workspace, preset);
-  assert.deepEqual(get(workspace.columnOrder), ["c3", "c1", "c2"], "older/omitted layout retains the current order");
+  assert.deepEqual(get(workspace.columnOrder), ["c3", "c1", "c2"], "omitted layout retains the current order");
   const order = ["c2", "c3", "c1"];
   applyPresetView(workspace, { ...preset, columnOrder: order });
   order.reverse();
