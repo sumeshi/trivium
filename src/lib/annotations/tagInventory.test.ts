@@ -43,7 +43,10 @@ assert.equal(panel.$capture_state().inventory.total, 0);
 panel.$destroy();
 `));
 
-test('the tag list stays on a clamped page when the available tags grow again', () => runSvelteTest(setup + String.raw`
+test('the tag list follows revisions and stays on the page returned by the engine', () => runSvelteTest(setup + String.raw`
+globalThis.__workspace.beginPanelRead = () => snapshot => {
+  if (snapshot) globalThis.__annotations.set({ case: { tags: snapshot.revision } });
+};
 const panel = await mountHeadless(Panel);
 const state = () => panel.$capture_state();
 const revision = async value => { globalThis.__annotations.set({ case: { tags: value } }); await flush(); };
@@ -70,6 +73,7 @@ await flush();
 assert.equal(pending.length,3,'unrelated edits keep the inventory and page');
 await revision(1);
 assert.equal(pending[3].offset, 200);
+assert.equal(state().inventory, null, 'old tag counts and actions retire as soon as the revision changes');
 await complete(3, 100, 199);
 assert.equal(state().offset, 100, 'Accept the page the engine actually returned.');
 assert.equal(state().loading, false, 'The clamped response completes loading.');
@@ -81,6 +85,7 @@ await revision(3);
 assert.equal(pending[5].offset, 100);
 await complete(4, 0, 0);
 assert.equal(state().offset, 100, 'An older revision cannot move the current page.');
+assert.equal(state().inventory, null, 'an older response cannot revive the tag list');
 assert.equal(state().loading, true);
 await complete(5, 100, 201);
 
@@ -92,8 +97,11 @@ await complete(7, 0, 0);
 assert.equal(state().offset, 0);
 await revision(5);
 assert.equal(pending[8].offset, 0);
-await complete(8, 0, 201);
+pending[8].resolve({ offset: 0, total: 1, pageSize: 100, tags: [{ tag: 'new', count: 2 }], annotation_snapshot: { revision: 6 } });
+await flush();
 assert.equal(state().inventory.offset, 0);
+assert.equal(state().inventory.tags[0].tag, 'new');
+assert.equal(pending.length, 9, 'observing the response revision must not trigger another read');
 assert.equal(state().loading, false);
 panel.$destroy();
 `));
@@ -116,7 +124,6 @@ pending[1].reject(new Error('Network dropped'));
 await flush();
 assert.equal(state().error, 'Network dropped');
 assert.equal(state().inventory.offset, 0, 'a pagination error keeps the existing inventory');
-assert.equal(state().lastKey, 'case:100:0');
 state().movePage(1);
 await flush();
 assert.equal(pending.length, 2, 'page navigation is disabled while the failed page is shown');
@@ -146,7 +153,6 @@ pending[3].reject(new Error('Catalog unavailable'));
 await flush();
 assert.equal(freshState().inventory, null);
 assert.equal(freshState().error, 'Catalog unavailable');
-assert.equal(freshState().lastKey, 'case:0:0');
 focused = '';
 document.activeElement = document.body;
 fresh.$inject_state({
@@ -167,6 +173,7 @@ globalThis.__annotations.set({ case: { tags: 1 } });
 await flush();
 pending[5].reject(new Error('Unavailable'));
 await flush();
+assert.equal(freshState().inventory, null, 'a failed refresh must not expose outdated tag actions');
 freshState().retry();
 await flush();
 pending[6].reject(new Error('Still unavailable'));

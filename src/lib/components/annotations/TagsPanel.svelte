@@ -28,12 +28,11 @@
     void reload($backend, $currentProjectId, offset, $annotationVersions[$currentProjectId]?.tags ?? 0);
   }
 
-  const pageKey = (projectId: string, offset: number, revision: number) => `${projectId}:${offset}:${revision}`;
-  let lastKey = '';
+  let lastPage: { projectId: string; revision: number; offset: number } | undefined;
   async function reload(api: Backend, projectId: string, requestedOffset: number, revision: number, retrying = false) {
-    const key = pageKey(projectId, requestedOffset, revision);
-    if (!retrying && key === lastKey) return;
-    lastKey = key;
+    if (lastPage?.projectId !== projectId || lastPage.revision !== revision) inventory = null;
+    else if (!retrying && lastPage.offset === requestedOffset) return;
+    lastPage = { projectId, revision, offset: requestedOffset };
     reads.cancel('tags');
     const ticket = requests.next();
     const isCurrent = () => requests.isCurrent(ticket) && offset === requestedOffset
@@ -51,7 +50,7 @@
       pager?.showPage(panelEl, inventory?.offset !== result.offset);
       inventory = result;
       // The response already contains the page the engine clamped to.
-      lastKey = pageKey(projectId, result.offset, get(annotationVersions)[projectId]?.tags ?? 0);
+      lastPage = { projectId, revision: get(annotationVersions)[projectId]?.tags ?? 0, offset: result.offset };
       offset = result.offset;
     } catch (cause) {
       if (!isCurrent()) return;
